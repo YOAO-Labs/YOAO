@@ -10,6 +10,7 @@ from app.modules.assets_catalog.spatial_values import (
 )
 from app.schemas.user import UserBrief
 from app.schemas.image_pyramid import ImagePyramidSummary
+from app.schemas.original import OriginalIdentity
 
 
 class TaskContentIdentity(BaseModel):
@@ -145,6 +146,7 @@ class PointCloudCameraOut(BaseModel):
     dataset_item_id: UUID
     link_id: UUID | None = None
     original_identity_path: str | None = None
+    original_identity: OriginalIdentity | None = None
     image_url: str | None = None
     width: int | None = None
     height: int | None = None
@@ -156,6 +158,7 @@ class PointCloudCameraOut(BaseModel):
 class TaskPointCloudManifestResponse(BaseModel):
     task_id: UUID
     original_identity_path: str | None = None
+    original_identity: OriginalIdentity | None = None
     point_cloud_url: str | None = None
     point_cloud_format: str = "pcd"
     cameras: list[PointCloudCameraOut]

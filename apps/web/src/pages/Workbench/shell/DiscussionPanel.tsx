@@ -17,6 +17,7 @@ import { DiscussionIssuesTab } from "./DiscussionIssuesTab";
 import { useActiveIssueStore } from "../state/useActiveIssueStore";
 import { Button } from "@/components/ui/Button";
 import { useTaskDiscussion } from "@/hooks/useTaskDiscussion";
+import { useWorkbenchSecondaryReady } from "../state/workbenchReadySignal";
 import type {
   DiscussionNavigation,
   DiscussionReplyFocus,
@@ -141,7 +142,17 @@ export function DiscussionPanel({
   const [annotationReadRequest, setAnnotationReadRequest] =
     useState<DiscussionAnnotationReadRequest | null>(null);
   const consumedAnnotationRequestRef = useRef<string | null>(null);
-  const commentCountQuery = useTaskDiscussion(taskId, "all", null, Boolean(projectId), projectId);
+  const secondaryReady = useWorkbenchSecondaryReady(taskId);
+  const commentCountQuery = useTaskDiscussion(
+    taskId,
+    "all",
+    null,
+    Boolean(projectId) &&
+      (secondaryReady ||
+        Boolean(commentFocus) ||
+        (navigation != null && navigation.state.status !== "idle")),
+    projectId,
+  );
 
   const detailOwner = JSON.stringify([currentUserId, projectId, taskId]);
   const detailOwnerRef = useRef(detailOwner);

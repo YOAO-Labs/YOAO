@@ -11,8 +11,8 @@ import {
 } from "@/api/originals";
 import { useAuthStore } from "@/stores/authStore";
 
-const PREFETCH_BYTES = 64 * 1024 * 1024;
-const READY_ENTRIES = 2;
+const PREFETCH_BYTES = 128 * 1024 * 1024;
+const READY_ENTRIES = 12;
 type Download = { identity: OriginalIdentity; blob: Blob };
 type Priority = "active" | "prefetch";
 interface Options {
@@ -58,15 +58,6 @@ function trim() {
   }
 }
 
-function sameBinding(a: OriginalIdentity, b: OriginalIdentity): boolean {
-  return (
-    a.download_path === b.download_path &&
-    a.owner_kind === b.owner_kind &&
-    a.size_bytes === b.size_bytes &&
-    a.media_type === b.media_type
-  );
-}
-
 function startEntry(
   key: string,
   resource: OriginalResource,
@@ -86,8 +77,8 @@ function startEntry(
   };
   entries.set(key, entry);
   async function load(): Promise<Download | null> {
-    if (!identity && priority === "active" && resource.kind === "task") {
-      return readTaskOriginalImage(resource, { owner, signal, priority });
+    if (!identity && resource.kind === "task") {
+      return readTaskOriginalImage(resource, { owner, signal, priority: entry.priority });
     }
     entry.identity = identity ?? (await describeOriginal(resource, { owner, signal }));
     if (priority === "prefetch" && entry.identity.size_bytes > PREFETCH_BYTES) return null;
@@ -174,26 +165,13 @@ export async function readOriginalImage(
   resource: OriginalResource,
   options: Options,
 ): Promise<Download | null> {
-  const { owner, signal, priority } = options;
+  const { owner, signal } = options;
   const assertCurrent = () => {
     if (signal.aborted || !isOriginalOwnerCurrent(owner)) throw aborted();
   };
   assertCurrent();
   const key = JSON.stringify([owner.userId, owner.sessionId, originalResourcePath(resource)]);
-  if (!entries.has(key)) return consume(key, startEntry(key, resource, options), options);
-
-  const identity = await describeOriginal(resource, { owner, signal });
-  assertCurrent();
-  if (priority === "prefetch" && identity.size_bytes > PREFETCH_BYTES) return null;
-  let entry = entries.get(key);
-  while (entry && (!entry.identity || sameBinding(entry.identity, identity))) {
-    const download = await consume(key, entry, options);
-    assertCurrent();
-    if (download && sameBinding(download.identity, identity))
-      return { identity, blob: download.blob };
-    const latest = entries.get(key);
-    if (latest === entry) break;
-    entry = latest;
-  }
-  return consume(key, startEntry(key, resource, options, identity), options);
+  const existing = entries.get(key);
+  if (!existing) return consume(key, startEntry(key, resource, options), options);
+  return consume(key, existing, options);
 }

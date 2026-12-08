@@ -30,7 +30,7 @@ import type {
   VideoTrackPolylineGeometry,
 } from "@/types";
 import type { VideoStageControls } from "../../stage/videoStageControls";
-import { stageModules } from "../stageModules";
+import { getLoadedVideoKonvaStage, stageModules } from "../stageModules";
 import type { VideoSamCandidateShape } from "../../stage/VideoSamCandidateOverlay";
 import type { AiBox } from "../../state/transforms";
 import type { WorkbenchCommonPreferences } from "@/api/auth";
@@ -159,7 +159,7 @@ export interface VideoWorkbenchProps {
   onSeekIssueFrame?: (frame: number) => void;
 }
 
-const VideoKonvaStage = lazy(stageModules.video);
+const LazyVideoKonvaStage = lazy(stageModules.video);
 
 const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps>(
   function VideoWorkbenchSession(
@@ -268,6 +268,17 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       () => resolveAnnotationVisual(workbenchConfig.common),
       [workbenchConfig.common],
     );
+    const [VideoKonvaStage] = useState(() => getLoadedVideoKonvaStage() ?? LazyVideoKonvaStage);
+    const initialContentKeyRef = useRef<string | null>(null);
+    if (original.contentKey && initialContentKeyRef.current === null) {
+      initialContentKeyRef.current = original.contentKey;
+    }
+    const stageResetKey =
+      original.contentKey &&
+      initialContentKeyRef.current &&
+      original.contentKey !== initialContentKeyRef.current
+        ? original.contentKey
+        : "initial";
     return (
       <Suspense
         fallback={
@@ -280,7 +291,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
         }
       >
         <VideoKonvaStage
-          key={original.contentKey ?? "pending-original"}
+          key={stageResetKey}
           maskCompareStore={maskCompareStore}
           overlays={overlays}
           ref={ref}

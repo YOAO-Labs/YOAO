@@ -8,6 +8,7 @@ import {
 } from "@/api/originals";
 import { useAuthStore } from "@/stores/authStore";
 import { loadOriginalImage } from "@/utils/originalImageLoad";
+import { getDecodedOriginalImage } from "@/utils/verifiedAssetCache";
 import {
   recordOriginalManualRetrySuccess,
   recordOriginalReadError,
@@ -19,6 +20,20 @@ import {
 } from "./useVerifiedImage";
 
 let addressVersion = 0;
+const urlVersionMap = new Map<string, number>();
+
+function versionForUrl(url: string): number {
+  let version = urlVersionMap.get(url);
+  if (version === undefined) {
+    version = ++addressVersion;
+    urlVersionMap.set(url, version);
+    if (urlVersionMap.size > 64) {
+      const oldest = urlVersionMap.keys().next().value;
+      if (oldest !== undefined) urlVersionMap.delete(oldest);
+    }
+  }
+  return version;
+}
 
 function resourceIdentityTemplate(resource: OriginalResource): string {
   switch (resource.kind) {
@@ -49,6 +64,12 @@ export function useOriginalImage(
   }
   const scope = fence.current;
   const usable = !!token && isOriginalOwnerCurrent(captureOriginalOwner());
+  const syncCached = (() => {
+    if (!usable || !resource || attempt > 0) return null;
+    const owner = captureOriginalOwner();
+    if (!owner) return null;
+    return getDecodedOriginalImage(owner, JSON.stringify(resource));
+  })();
   const [result, setResult] = useState<{
     identity: string;
     epoch: number;
@@ -62,6 +83,10 @@ export function useOriginalImage(
     const owner = captureOriginalOwner();
     if (!resourceKey || !usable || !owner) return;
     const target = JSON.parse(resourceKey) as OriginalResource;
+    if (attempt === 0 && getDecodedOriginalImage(owner, JSON.stringify(target))) {
+      opening?.take(target, sourceKey, owner)?.dispose();
+      return;
+    }
     const load = opening?.take(target, sourceKey, owner) ?? loadOriginalImage(target, owner);
     scope.active = true;
     const epoch = ++scope.epoch;
@@ -92,7 +117,7 @@ export function useOriginalImage(
             epoch,
             url: prepared.url,
             image: prepared.image,
-            version: ++addressVersion,
+            version: versionForUrl(prepared.url),
             error: null,
             errorReceipt: null,
           });
@@ -135,6 +160,18 @@ export function useOriginalImage(
       setResult((value) => (value?.identity === identity && value.epoch === epoch ? null : value));
     };
   }, [attempt, identity, resourceKey, scope, usable, opening, sourceKey]);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  if (syncCached) {
+    return {
+      url: syncCached.url,
+      image: syncCached.image,
+      version: versionForUrl(syncCached.url),
+      error: null,
+      errorReceipt: null,
+      ready: true,
+      retry,
+    };
+  }
   const owned =
     usable &&
     resource &&
@@ -150,6 +187,6 @@ export function useOriginalImage(
     error: owned?.error ?? null,
     errorReceipt: owned?.errorReceipt ?? null,
     ready: !!owned?.url,
-    retry: useCallback(() => setAttempt((value) => value + 1), []),
+    retry,
   };
 }

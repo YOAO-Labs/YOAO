@@ -478,6 +478,12 @@ export function ImageStage({
   const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number } | null>(null);
   const [snapIndicator, setSnapIndicator] = useState<{ x: number; y: number } | null>(null);
   const closeContextMenu = contextMenu.close;
+  useEffect(() => {
+    setPolygonCursor(null);
+    setSnapIndicator(null);
+    rightDownRef.current = null;
+    closeContextMenu();
+  }, [closeContextMenu, imageIdentity]);
 
   const toImg = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {

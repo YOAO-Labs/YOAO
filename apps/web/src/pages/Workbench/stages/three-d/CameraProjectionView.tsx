@@ -213,7 +213,7 @@ export function CameraProjectionView({
   const [hover, setHover] = useState<{ depth: number; point: [number, number, number] } | null>(
     null,
   );
-  const originalImage = useCameraOriginalImage(imageUrl);
+  const originalImage = useCameraOriginalImage(visible ? imageUrl : null);
   const displayUrl = originalImage.url;
   const imageFailed = !imageUrl || originalImage.failed || failedImageUrl === displayUrl;
   const imageReady = !!displayUrl && loadedImageUrl === displayUrl && !imageFailed;

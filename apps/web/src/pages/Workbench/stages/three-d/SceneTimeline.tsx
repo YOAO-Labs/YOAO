@@ -25,6 +25,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { TASK_STATUS_LABELS } from "@/constants/roles";
 import { useSceneTimeline, SCENE_TIMELINE_QUERY_KEY } from "@/hooks/useSceneTimeline";
+import { taskOptions } from "@/hooks/workbenchOpeningQueries";
 import { cn } from "@/lib/utils";
 import {
   beginPointCloudNavigationTrace,
@@ -44,6 +45,7 @@ import {
   timelineZoomOffset,
   type TimelineFrameRange,
 } from "./sceneTimelineVirtualization";
+import { useWorkbenchPrimaryReady } from "../../state/workbenchReadySignal";
 import { prefetchPointCloudFrameAssets } from "./pointCloudAssetCache";
 import { CrossFrameJobCenter } from "./CrossFrameJobCenter";
 import {
@@ -60,6 +62,7 @@ interface SceneTimelineProps {
   trackId: string | null;
   prefetchDepthRasters?: boolean;
   prefetchDecimateThreshold?: number;
+  visibleCameraRoles?: ReadonlySet<string>;
   selectedAnnotationIds?: string[];
   boxCount?: number;
   readOnly?: boolean;
@@ -298,6 +301,7 @@ export function SceneTimeline({
   trackId,
   prefetchDepthRasters = false,
   prefetchDecimateThreshold,
+  visibleCameraRoles,
   selectedAnnotationIds = [],
   boxCount = 0,
   readOnly = false,
@@ -403,9 +407,20 @@ export function SceneTimeline({
           (scrollRef.current?.clientWidth ?? 600) / 2,
       );
       manuallyBrowsedRef.current = false;
-      setRange({
-        startFrame: Math.max(sceneStart, (currentFrame ?? sceneStart) - 30),
-        endFrame: Math.min(sceneEnd, (currentFrame ?? sceneStart) + 49),
+      const targetStart = Math.max(sceneStart, (currentFrame ?? sceneStart) - 30);
+      const targetEnd = Math.min(sceneEnd, (currentFrame ?? sceneStart) + 49);
+      setRange((previous) => {
+        const cur = currentFrame ?? sceneStart;
+        if (
+          cur >= previous.startFrame &&
+          cur <= previous.endFrame &&
+          previous.endFrame >= sceneEnd
+        ) {
+          return previous;
+        }
+        return previous.startFrame === targetStart && previous.endFrame === targetEnd
+          ? previous
+          : { startFrame: targetStart, endFrame: targetEnd };
       });
       if (scrollRef.current) virtualizer.scrollToOffset(savedScrollRef.current);
     }
@@ -457,10 +472,19 @@ export function SceneTimeline({
     (summary: SceneTimelineFrameSummary) => {
       if (summary.state !== "available" || !summary.task_id || summary.task_id === taskId)
         return Promise.resolve();
+      const targetTaskId = summary.task_id;
+      void queryClient.prefetchQuery(taskOptions(targetTaskId)).catch(() => {});
+      void queryClient
+        .prefetchQuery({
+          queryKey: ["annotations", targetTaskId],
+          queryFn: ({ signal }) => tasksApi.getAnnotations(targetTaskId, undefined, { signal }),
+          staleTime: 30_000,
+        })
+        .catch(() => {});
       return queryClient
         .fetchQuery({
-          queryKey: pointCloudManifestQueryKey(summary.task_id),
-          queryFn: ({ signal }) => tasksApi.getPointCloudManifest(summary.task_id!, { signal }),
+          queryKey: pointCloudManifestQueryKey(targetTaskId),
+          queryFn: ({ signal }) => tasksApi.getPointCloudManifest(targetTaskId, { signal }),
           staleTime: 5 * 60 * 1000,
         })
         .then((manifest) =>
@@ -468,6 +492,7 @@ export function SceneTimeline({
             ? undefined
             : prefetchPointCloudFrameAssets(manifest, {
                 depthRasters: prefetchDepthRasters,
+                visibleCameraRoles,
                 ...(prefetchDecimateThreshold === undefined
                   ? {}
                   : { decimateThreshold: prefetchDecimateThreshold }),
@@ -475,7 +500,14 @@ export function SceneTimeline({
         )
         .catch(() => {});
     },
-    [originalOwner, prefetchDecimateThreshold, prefetchDepthRasters, queryClient, taskId],
+    [
+      originalOwner,
+      prefetchDecimateThreshold,
+      prefetchDepthRasters,
+      queryClient,
+      taskId,
+      visibleCameraRoles,
+    ],
   );
 
   const cancelManual = useCallback(() => {
@@ -575,7 +607,7 @@ export function SceneTimeline({
         annotationId: summary.selected_track?.annotation_id ?? null,
         frameIndex: summary.frame_index,
       };
-      if (navigationInFlightRef.current)
+      if (navigationInFlightRef.current) {
         publishPointCloudNavigationTrace({
           source: "timeline",
           type: "navigation-intent-queued",
@@ -585,10 +617,13 @@ export function SceneTimeline({
           frameIndex: summary.frame_index,
           pending: true,
         });
-      navigationTimerRef.current = window.setTimeout(
-        runPendingNavigation,
-        FRAME_NAVIGATION_SETTLE_MS,
-      );
+        navigationTimerRef.current = window.setTimeout(
+          runPendingNavigation,
+          FRAME_NAVIGATION_SETTLE_MS,
+        );
+        return;
+      }
+      runPendingNavigation();
     },
     [cancelManual, onPlaybackActiveChange, runPendingNavigation, taskId],
   );
@@ -730,8 +765,16 @@ export function SceneTimeline({
     }
   }, [onPlaybackTrackChange, playbackActive]);
 
+  const activeFrameReady = useWorkbenchPrimaryReady(taskId);
+
   useEffect(() => {
-    if (!taskId || query.isPlaceholderData || currentFrame == null) return;
+    if (
+      !taskId ||
+      query.isPlaceholderData ||
+      currentFrame == null ||
+      (!playbackActive && !activeFrameReady)
+    )
+      return;
     const controller = new AbortController();
     if (playbackActive) {
       void resolveAccessible(currentFrame + 1, 1, controller.signal)
@@ -750,6 +793,7 @@ export function SceneTimeline({
     }
     return () => controller.abort();
   }, [
+    activeFrameReady,
     currentFrame,
     frameByIndex,
     playbackActive,

@@ -13,9 +13,9 @@ import {
 } from "./geometry/triview";
 import type { GpuCameraTextureSample } from "./rendering/cameraTextureColorNode";
 import type { PointCloudActualBackend, PointCloudRenderer } from "./rendering/pointCloudRenderer";
-import {
-  createWebGpuPointCloudLayer,
-  type WebGpuPointCloudLayer,
+import type {
+  createWebGpuPointCloudLayer as CreateWebGpuPointCloudLayerFn,
+  WebGpuPointCloudLayer,
 } from "./rendering/webgpuPointCloudLayer";
 
 export interface ClientRectSnapshot {
@@ -222,6 +222,7 @@ export class PointCloudTriViewPass {
   constructor(
     private readonly backend: PointCloudActualBackend,
     private readonly pixelRatio: number,
+    private readonly createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn,
   ) {
     if (backend === "legacy-webgl2") {
       this.material = new THREE.PointsMaterial({
@@ -252,13 +253,15 @@ export class PointCloudTriViewPass {
     if (!geometry) return true;
     if (this.material) {
       this.points = new THREE.Points(geometry, this.material);
-    } else {
-      this.webGpuPointLayer = createWebGpuPointCloudLayer(geometry, {
+    } else if (this.createWebGpuLayer) {
+      this.webGpuPointLayer = this.createWebGpuLayer(geometry, {
         pointSize: 2,
         sizeAttenuation: false,
         clipping: true,
       });
       this.points = this.webGpuPointLayer.object;
+    } else {
+      throw new Error("WebGPU point cloud layer factory not initialized");
     }
     this.points.frustumCulled = false;
     this.scene.add(this.points);

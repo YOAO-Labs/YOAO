@@ -60,6 +60,7 @@ import {
 } from "../state/DiscussionDraftProvider";
 import type { DiscussionDraftStore } from "../state/useDiscussionDraftStore";
 import type { DiscussionCommentFocus } from "../state/useDiscussionNavigation";
+import { useWorkbenchSecondaryReady } from "../state/workbenchReadySignal";
 
 type Tab = "comments" | "history";
 type CommentInputProps = ComponentProps<typeof CommentInput>;
@@ -390,11 +391,16 @@ export function CommentsPanel({
   const effectiveScope: DiscussionReadScope =
     scopeForTask === "annotation" && readAnnotationEligible ? "annotation" : scopeForTask;
 
+  const secondaryReady = useWorkbenchSecondaryReady(taskId);
+  const discussionDeferredReady =
+    secondaryReady || Boolean(commentFocus) || Boolean(annotationDiscussionRequest);
   const taskDiscussionQuery = useTaskDiscussion(
     taskId,
     effectiveScope,
     effectiveScope === "annotation" ? readAnnotationId : null,
-    taskContext && (effectiveScope !== "annotation" || readAnnotationEligible),
+    discussionDeferredReady &&
+      taskContext &&
+      (effectiveScope !== "annotation" || readAnnotationEligible),
     projectId,
   );
   const legacyAnnotationQuery = useAnnotationCommentsInfinite(
@@ -464,7 +470,9 @@ export function CommentsPanel({
   ]);
   const total = taskContext ? taskDiscussionQuery.data?.pages[0]?.total : discussionItems.length;
 
-  const { data: mentionCandidates } = useProjectMentionCandidates(projectId ?? "");
+  const { data: mentionCandidates } = useProjectMentionCandidates(
+    discussionDeferredReady ? (projectId ?? "") : "",
+  );
   const memberOptions = useMemo<UserPickerOption[]>(
     () =>
       (mentionCandidates ?? []).map((candidate) => ({

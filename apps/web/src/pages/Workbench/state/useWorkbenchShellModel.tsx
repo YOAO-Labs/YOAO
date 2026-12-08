@@ -129,6 +129,7 @@ import {
   videoAnnotationQueriesEnabled,
 } from "./useWorkbenchShellModel.helpers";
 import { useWorkbenchState, type VideoTool } from "./useWorkbenchState";
+import { markWorkbenchPrimaryAssetReady, useWorkbenchSecondaryReady } from "./workbenchReadySignal";
 import { isWorkbenchInteractionBlocked } from "./workbenchInteractionGuards";
 import { resolveSubmitBlockedReason, useWorkbenchTaskFlow } from "./useWorkbenchTaskFlow";
 import { useWorkbenchTaskImage } from "./useWorkbenchTaskImage";
@@ -272,8 +273,32 @@ export function useWorkbenchShellModel({
   const projectName = currentProject?.name ?? "标注工作台";
   const projectDisplayId = currentProject?.display_id ?? "—";
 
+  const s = useWorkbenchState();
+  const meUserId = useAuthStore((state) => state.user?.id);
+  const secondaryReady = useWorkbenchSecondaryReady(s.currentTaskId ?? requestedTaskId);
+  const projectPaintedRef = useRef<{ owner: string | null; projectId: string | undefined }>({
+    owner: null,
+    projectId: undefined,
+  });
+  const currentOwnerKey = meUserId ?? null;
+  if (
+    projectPaintedRef.current.owner !== currentOwnerKey ||
+    projectPaintedRef.current.projectId !== projectId
+  ) {
+    projectPaintedRef.current = { owner: currentOwnerKey, projectId: undefined };
+  }
+  if (secondaryReady && projectId) {
+    projectPaintedRef.current = { owner: currentOwnerKey, projectId };
+  }
+  const projectSecondaryReady =
+    secondaryReady ||
+    (Boolean(projectId) &&
+      projectPaintedRef.current.owner === currentOwnerKey &&
+      projectPaintedRef.current.projectId === projectId);
+  const secondaryProjectId = projectSecondaryReady ? projectId : undefined;
+
   const aiRouting = useWorkbenchAiRouting({
-    projectId,
+    projectId: secondaryProjectId,
     currentProject,
   });
   const {
@@ -289,12 +314,10 @@ export function useWorkbenchShellModel({
     pipelineMissingBackends,
   } = aiRouting;
 
-  const meUserId = useAuthStore((s) => s.user?.id);
   const continuousOwnerKey = useAuthStore((state) =>
     state.user?.id && state.sessionId ? JSON.stringify([state.user.id, state.sessionId]) : null,
   );
   const { hasPermission } = usePermissions();
-  const s = useWorkbenchState();
   const pendingDiscussionTaskSwitch = Boolean(
     s.currentTaskId &&
     (discussionRequest.status === "invalid" ||
@@ -305,8 +328,8 @@ export function useWorkbenchShellModel({
     if (pendingDiscussionTaskSwitch) return;
     setSelectedBatchId((prev) => (prev === requestedBatchId ? prev : requestedBatchId));
   }, [requestedBatchId, pendingDiscussionTaskSwitch]);
-  const { data: batchList } = useBatches(projectId ?? "", undefined);
-  useBatchEventsSocket(projectId);
+  const { data: batchList } = useBatches(secondaryProjectId ?? "", undefined);
+  useBatchEventsSocket(secondaryProjectId);
   const isOwner = useIsProjectOwner(currentProject ?? null);
   const activeBatches = useMemo(() => {
     if (mode === "review") {
@@ -328,7 +351,13 @@ export function useWorkbenchShellModel({
     () => workbenchQueueParams(mode, selectedBatchId),
     [mode, selectedBatchId],
   );
-  const taskListQuery = useTaskList(routeId, taskListParams);
+  const deferQueueList = Boolean(
+    currentProject?.type_key === "lidar" &&
+    requestedTaskId &&
+    discussionRequest.status !== "invalid" &&
+    !projectSecondaryReady,
+  );
+  const taskListQuery = useTaskList(deferQueueList ? undefined : routeId, taskListParams);
   const {
     data: taskListData,
     hasNextPage,
@@ -443,7 +472,19 @@ export function useWorkbenchShellModel({
     return () => clearTimeout(t);
   }, [s.confThreshold]);
 
-  const task: TaskResponse | undefined = useMemo(() => {
+  const retainedTaskRef = useRef<{
+    owner: string | null;
+    projectId: string | undefined;
+    task: TaskResponse | undefined;
+  }>({ owner: null, projectId: undefined, task: undefined });
+  if (
+    retainedTaskRef.current.owner !== currentOwnerKey ||
+    retainedTaskRef.current.projectId !== projectId
+  ) {
+    retainedTaskRef.current = { owner: currentOwnerKey, projectId, task: undefined };
+  }
+
+  const resolvedTask: TaskResponse | undefined = useMemo(() => {
     if (!projectId) return undefined;
     const loaded = tasks.find((t) => t.id === currentTaskId);
     if (loaded) return loaded;
@@ -463,6 +504,24 @@ export function useWorkbenchShellModel({
     queryClient,
     projectId,
   ]);
+  if (resolvedTask && projectId) {
+    retainedTaskRef.current = { owner: currentOwnerKey, projectId, task: resolvedTask };
+  }
+  const hasRetainedTask = Boolean(
+    projectId &&
+    retainedTaskRef.current.owner === currentOwnerKey &&
+    retainedTaskRef.current.projectId === projectId &&
+    retainedTaskRef.current.task,
+  );
+  const directTaskTransitioning = Boolean(
+    hasRetainedTask &&
+    shouldLoadDirectTask &&
+    directTaskQuery.isLoading &&
+    !directTaskQuery.isError &&
+    discussionRequest.status !== "invalid",
+  );
+  const task: TaskResponse | undefined =
+    resolvedTask ?? (directTaskTransitioning ? retainedTaskRef.current.task : undefined);
   const taskId = task?.id;
   const currentTaskIdRef = useRef(taskId);
   currentTaskIdRef.current = taskId;
@@ -515,6 +574,11 @@ export function useWorkbenchShellModel({
   const isVideoTask = task?.file_type === "video" || currentProject?.type_key === "video-track";
   const stageKind = currentProject?.type_key === "lidar" ? "3d" : isVideoTask ? "video" : "image";
   useEffect(() => {
+    if (stageKind === "image" && taskId && workbenchImageSource && !imageReadPending) {
+      markWorkbenchPrimaryAssetReady(taskId);
+    }
+  }, [stageKind, taskId, workbenchImageSource, imageReadPending]);
+  useEffect(() => {
     const identityTaskId = taskId ?? currentTaskId ?? requestedTaskId;
     if (!identityTaskId || stageKind !== "3d") return;
     const generation =
@@ -535,7 +599,7 @@ export function useWorkbenchShellModel({
       pending: directTaskQuery.isFetching,
     });
   }, [currentTaskId, directTaskQuery.isFetching, requestedTaskId, stageKind, taskId]);
-  const maskCapabilities = useMaskCapabilities(taskId, !!taskId && !isVideoTask);
+  const maskCapabilities = useMaskCapabilities(taskId, secondaryReady && !!taskId && !isVideoTask);
   const imageMaskSizeSupported =
     !imageWidth || !imageHeight || !maskCapabilities.data
       ? true
@@ -890,8 +954,8 @@ export function useWorkbenchShellModel({
   });
   cancelVideoIssueNavigationRef.current = videoIssueNavigation.cancel;
   const issuePins = useIssuePins({
-    projectId,
-    taskId,
+    projectId: secondaryProjectId,
+    taskId: secondaryReady ? taskId : undefined,
     stageGeom,
     setVp,
     isVideoTask,
@@ -997,7 +1061,7 @@ export function useWorkbenchShellModel({
     progress: preannotationProgress,
     connection: preannotationConn,
     retries: preannotationRetries,
-  } = usePreannotationProgress(projectId);
+  } = usePreannotationProgress(secondaryProjectId);
   const sceneMayEdit =
     mode === "annotate" && !!task && task.status !== "review" && task.status !== "completed";
   const taskLockPhaseAllowed = canAcquireWorkbenchTaskLock(mode, task?.status, projectWriteBlocked);
@@ -1625,7 +1689,7 @@ export function useWorkbenchShellModel({
     selectionAndContinuous;
 
   const aiExecution = useWorkbenchAiExecution({
-    projectId,
+    projectId: secondaryProjectId,
     taskId,
     taskDisplayId: task?.display_id,
     isVideoTask,
@@ -2121,7 +2185,7 @@ export function useWorkbenchShellModel({
 
   const canOpenDirectTask =
     directTask && task === directTask && (!currentTaskId || currentTaskId === directTask.id);
-  const waitingForTaskList = isTaskListLoading && !canOpenDirectTask;
+  const waitingForTaskList = isTaskListLoading && !canOpenDirectTask && !hasRetainedTask;
   const discussionAndPet = useWorkbenchDiscussionAndPet({
     mode,
     stageKind,
@@ -2180,7 +2244,10 @@ export function useWorkbenchShellModel({
   if (
     isProjectLoading ||
     waitingForTaskList ||
-    (shouldLoadDirectTask && directTaskQuery.isLoading && !pendingDiscussionTaskSwitch)
+    (shouldLoadDirectTask &&
+      directTaskQuery.isLoading &&
+      !pendingDiscussionTaskSwitch &&
+      !hasRetainedTask)
   ) {
     return { kind: "loading" };
   }

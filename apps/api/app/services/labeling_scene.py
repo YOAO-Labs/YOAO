@@ -6,13 +6,12 @@ import uuid
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.assets_catalog.spatial_contract import (
     GetSceneRequest,
     ReadItemsRequest,
-    ReadLayoutRequest,
     SpatialItem,
     SpatialScene,
 )
@@ -27,6 +26,7 @@ from app.modules.labeling.scene_read_data import SceneReadDataClient
 from app.db.models.task import Task
 from app.schemas.scene import NeighborInfo, NeighborsResponse
 from app.services.assets_spatial import AssetsSpatialGateway
+from app.services.assets_spatial_views import spatial_item_references
 
 
 _SCENE_READ_STEP = text(
@@ -209,27 +209,25 @@ async def get_scene_timeline_window(
         GetSceneRequest(actor_id=None, scene_id=primary_item.scene_id)
     )
     scene = scene_result.scene
-    layout = await AssetsSpatialGateway(db).read_layout(
-        ReadLayoutRequest(actor_id=None, dataset_id=scene.dataset_id)
-    )
-    frame_indexes = sorted(
-        {
-            item.frame_index
-            for item in layout.items
-            if item.scene_id == scene.id and item.frame_index is not None
-        }
-    )
+    scene_rows = (
+        await db.execute(
+            select(
+                spatial_item_references.c.item_id,
+                spatial_item_references.c.frame_index,
+            ).where(
+                spatial_item_references.c.scene_id == scene.id,
+                spatial_item_references.c.frame_index.is_not(None),
+            )
+        )
+    ).all()
+    frame_indexes = sorted({row.frame_index for row in scene_rows})
     if not frame_indexes:
         return None
     scene_items = [
-        item
-        for item in layout.items
-        if item.scene_id == scene.id
-        and item.frame_index is not None
-        and start_frame <= item.frame_index <= end_frame
+        row for row in scene_rows if start_frame <= row.frame_index <= end_frame
     ]
-    item_ids = list(dict.fromkeys(item.id for item in scene_items))
-    frame_by_item = {item.id: item.frame_index for item in scene_items}
+    item_ids = list(dict.fromkeys(row.item_id for row in scene_items))
+    frame_by_item = {row.item_id: row.frame_index for row in scene_items}
     frame_tasks: dict[int, SceneTimelineTask] = {}
     for offset in range(0, len(item_ids), _RESOLVE_CHUNK_SIZE):
         tasks_result = await read_scene_data(

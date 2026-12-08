@@ -15,7 +15,7 @@ DOWNLOAD_MAX_BYTES = 512 * 1024**2
 COPY_SECONDS = 120
 RESPONSE_SECONDS = 120
 CHUNK_BYTES = 256 * 1024
-_slots = threading.BoundedSemaphore(2)
+_slots = threading.BoundedSemaphore(16)
 
 
 async def capture_download(spec, **read_options):

@@ -634,9 +634,9 @@ async def chunk_samples(db, ctx, chunk_id, *, expected_output_id=None):
 @_http_errors
 async def legacy_manifest(db, ctx):
     ctx = await _physical_context(db, ctx)
-    await _verified_metadata(db, ctx)
     poster = None
     if ctx.metadata.poster_frame_path:
+        await db.commit()
         try:
             poster = await derivatives.verified(
                 db, ctx.generation, ctx.authority, relative="poster.webp"
@@ -646,6 +646,8 @@ async def legacy_manifest(db, ctx):
                 raise
             await derivatives.check(db, ctx.generation, ctx.authority)
             await _metadata_preparing(db, ctx, force=True)
+    else:
+        await _verified_metadata(db, ctx)
     return TaskVideoManifestResponse(
         task_id=ctx.task_id,
         dataset_item_id=ctx.item.id,

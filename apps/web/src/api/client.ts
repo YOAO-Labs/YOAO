@@ -105,7 +105,7 @@ async function request<T>(
   });
   if (metrics && metrics === getTabMetrics()) metrics.recordApiRequest(startedAt);
 
-  if (!res.ok) {
+  if (!res.ok && !(opts?.responseType === "response" && res.status === 304)) {
     const body = await res.json().catch(() => ({}));
     const rawDetail: unknown = (body as { detail?: unknown })?.detail;
     const detail = apiErrorDetailMessage(rawDetail);

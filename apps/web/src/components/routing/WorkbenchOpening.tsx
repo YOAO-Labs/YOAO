@@ -1,7 +1,12 @@
 import { useContext, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useParams } from "react-router-dom";
-import { captureOriginalOwner } from "@/api/originals";
+import { captureOriginalOwner, isOriginalDownloadPath, readOriginalBytes } from "@/api/originals";
+import { pointCloudManifestQueryKey } from "@/api/pointCloudOriginals";
+import { tasksApi } from "@/api/tasks";
+import { videoTrackerApi } from "@/api/videoTracker";
+import { videoDerivativeOwnerKey } from "@/api/videoDerivatives";
+import { prefetchOriginalVideoLease } from "@/hooks/useOriginalVideoPlayback";
 import { WorkbenchImageReadContext } from "@/hooks/workbenchImageRead";
 import {
   projectOptions,
@@ -9,7 +14,10 @@ import {
   taskOptions,
   workbenchQueueParams,
 } from "@/hooks/workbenchOpeningQueries";
-import { stageModules } from "@/pages/Workbench/stages/stageModules";
+import {
+  preloadStageKind,
+  writeCachedProjectStageKind,
+} from "@/pages/Workbench/stages/stageModules";
 import { parseWorkbenchDiscussionRequest } from "@/utils/workbenchNavigation";
 
 export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
@@ -29,33 +37,97 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
     const target = !task
       ? client
           .fetchInfiniteQuery(taskListOptions(id, workbenchQueueParams(mode, batch)))
-          .then((queue) => (batch ? undefined : queue.pages[0]?.items[0]))
+          .then((queue) => queue.pages[0]?.items[0])
       : discussion.status === "invalid"
         ? Promise.resolve(undefined)
         : client.fetchQuery(taskOptions(task));
     const owner = captureOriginalOwner();
+
+    void project
+      .then((projectData) => {
+        if (!active) return;
+        const kind =
+          projectData.type_key === "lidar"
+            ? "3d"
+            : projectData.type_key === "video-track"
+              ? "video"
+              : "image";
+        writeCachedProjectStageKind(id, kind);
+        preloadStageKind(kind);
+      })
+      .catch(() => undefined);
+
     void Promise.all([project, target])
       .then(([projectData, item]) => {
-        if (
-          active &&
-          owner &&
-          mode !== "review" &&
-          projectData.type_key !== "lidar" &&
-          discussion.status === "none" &&
-          item &&
-          (!task || item.id === task)
-        ) {
-          imageRead?.start(item, id, owner);
+        if (!active || !item || (task && item.id !== task)) return;
+        const kind =
+          projectData.type_key === "lidar"
+            ? "3d"
+            : projectData.type_key === "video-track"
+              ? "video"
+              : "image";
+
+        if (kind === "image") {
+          if (owner && mode !== "review" && discussion.status === "none") {
+            imageRead?.start(item, id, owner);
+          }
+          return;
+        }
+
+        if (kind === "video") {
+          const videoOwnerKey = videoDerivativeOwnerKey();
+          if (videoOwnerKey) {
+            void client
+              .prefetchQuery({
+                queryKey: ["task-video-manifest", videoOwnerKey, item.id],
+                queryFn: ({ signal }) => tasksApi.getVideoManifest(item.id, { signal }),
+                staleTime: 60_000,
+              })
+              .catch(() => undefined);
+          }
+          if (owner && item.original_identity_path) {
+            prefetchOriginalVideoLease({ kind: "task", taskId: item.id }, owner);
+          }
+          void client
+            .prefetchQuery({
+              queryKey: ["video-segments", item.id],
+              queryFn: ({ signal }) => videoTrackerApi.segments(item.id, { signal }),
+              staleTime: 30_000,
+            })
+            .catch(() => undefined);
+          return;
+        }
+
+        if (kind === "3d") {
+          void client
+            .fetchQuery({
+              queryKey: pointCloudManifestQueryKey(item.id),
+              queryFn: ({ signal }) => tasksApi.getPointCloudManifest(item.id, { signal }),
+              staleTime: 60_000,
+            })
+            .then((manifest) => {
+              if (!active || !manifest.point_cloud_url) return;
+              if (owner && isOriginalDownloadPath(manifest.point_cloud_url)) {
+                void readOriginalBytes(manifest.point_cloud_url, {
+                  owner,
+                  priority: "active",
+                }).catch(() => undefined);
+              }
+              void import("@/pages/Workbench/stages/three-d/pointCloudAssetCache")
+                .then(({ loadDecodedPointCloudFrame }) =>
+                  loadDecodedPointCloudFrame(
+                    manifest.point_cloud_url!,
+                    manifest.axis_convention ?? "iso_8855",
+                    500_000,
+                  ),
+                )
+                .catch(() => undefined);
+            })
+            .catch(() => undefined);
         }
       })
       .catch(() => {});
-    void project
-      .then(async ({ type_key }) => {
-        if (!active) return;
-        const kind = type_key === "lidar" ? "3d" : type_key === "video-track" ? "video" : "image";
-        await stageModules[kind]();
-      })
-      .catch(() => undefined);
+
     return () => {
       active = false;
     };

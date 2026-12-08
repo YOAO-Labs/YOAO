@@ -88,8 +88,8 @@ export function useVideoManifest(taskId: string | undefined, enabled = true) {
     enabled: !!taskId && !!ownerKey && enabled,
     retry: retryPreparingVideoMetadata,
     retryDelay: videoMetadataRetryDelay,
-    refetchInterval: (query) => (query.state.error ? false : 30_000),
-    gcTime: 0,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
   });
 }
 
@@ -138,8 +138,8 @@ export function useVideoFrameTimetable(
       }
     },
     enabled: !!taskId && !!ownerKey && isVideoGeneration(metadataGenerationId) && enabled,
-    staleTime: 30_000,
-    gcTime: 0,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
     retry: false,
   });
 }

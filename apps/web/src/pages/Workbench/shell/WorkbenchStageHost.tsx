@@ -66,11 +66,16 @@ import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCo
 import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
 
-import { VideoWorkbench } from "../stages/video/VideoWorkbench";
-import { getLoadedImageWorkbench, stageModules } from "../stages/stageModules";
+import {
+  getLoadedImageWorkbench,
+  getLoadedThreeDWorkbench,
+  getLoadedVideoWorkbench,
+  stageModules,
+} from "../stages/stageModules";
 
 const LazyImageWorkbench = lazy(stageModules.image);
-const ThreeDWorkbench = lazy(stageModules["3d"]);
+const LazyVideoWorkbench = lazy(stageModules.videoWorkbench);
+const LazyThreeDWorkbench = lazy(stageModules["3d"]);
 const stageLoadingText: Record<StageKind, string> = {
   image: "加载图片画布…",
   video: "加载视频画布…",
@@ -406,6 +411,8 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       projectRenderingConfig: stageProjectRenderingConfig,
     } = common;
     const [ImageWorkbench] = useState(() => getLoadedImageWorkbench() ?? LazyImageWorkbench);
+    const [VideoWorkbench] = useState(() => getLoadedVideoWorkbench() ?? LazyVideoWorkbench);
+    const [ThreeDWorkbench] = useState(() => getLoadedThreeDWorkbench() ?? LazyThreeDWorkbench);
     const videoProps =
       stageKind === "video" ? requireStageGroup(video, "video", stageKind) : undefined;
     const imageProps =

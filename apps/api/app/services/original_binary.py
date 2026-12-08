@@ -173,6 +173,35 @@ async def public_identity(db, resource, actor, request, api_key_id=None):
     }
 
 
+async def public_identities(db, resources, actor, request, api_key_id=None):
+    """Resolve multiple saved original identities in one credential check and commit."""
+    if not resources:
+        return {}
+    proof = await _credentials(db, actor, request, api_key_id)
+    resolved = {}
+    last_key = None
+    for resource in resources:
+        try:
+            source, key = await _current(db, resource, proof)
+        except Exception:
+            resolved[resource] = None
+            continue
+        last_key = key
+        resolved[resource] = {
+            "owner_kind": source.owner_kind,
+            "content_id": source.content_id,
+            "sha256": source.sha256,
+            "size_bytes": source.size_bytes,
+            "media_type": source.media_type,
+            "verification_state": "verified",
+            "original_availability": "unchecked",
+        }
+    await db.commit()
+    if last_key is not None:
+        access.check_clock(proof, last_key)
+    return resolved
+
+
 async def snapshot(
     db,
     resource,

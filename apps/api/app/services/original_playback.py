@@ -12,7 +12,7 @@ from app.services.content_snapshot import ContentError
 from app.services.original_playback_registry import MAX_STAGE_BYTES
 
 COPY_SECONDS = 900
-_copy_slots = threading.BoundedSemaphore(2)
+_copy_slots = threading.BoundedSemaphore(8)
 
 
 @dataclass(frozen=True)

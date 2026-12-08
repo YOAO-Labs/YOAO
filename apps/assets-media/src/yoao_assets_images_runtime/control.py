@@ -295,6 +295,23 @@ class ImageControl:
                     raise c.ImageFailure("source_missing") from None
                 raise
 
+    async def _head_and_sign_admitted(
+        self, operation, request, source, finish_operation, expires_in: int
+    ) -> tuple[c.ObjectIdentity, str | None]:
+        async with admitted_original(
+            self.database, self.storage, operation, request, finish_operation
+        ) as admitted:
+            try:
+                identity = await admitted.head_source(source)
+                original_url = await admitted.sign_source(source, expires_in)
+                return identity, original_url
+            except c.ImageFailure as exc:
+                if getattr(exc, "storage_operation_unsettled", False):
+                    raise
+                if exc.code == "object_missing":
+                    raise c.ImageFailure("source_missing") from None
+                raise
+
     @staticmethod
     def _selector(request: c.ImageSourceSelector) -> c.ReadImageSourceRequest:
         return c.ReadImageSourceRequest(
@@ -695,19 +712,76 @@ class ImageControl:
         """Read an already-published thumbnail without admitting repair work."""
         return await self._source_reference(request, prepare=False)
 
+    async def _observe_actor_with_url(
+        self,
+        request: c.ImageSourceSelector,
+        *,
+        expected_source_snapshot: str | None = None,
+    ) -> tuple[c.ImageSource, str | None]:
+        selector = self._selector(request)
+        source = await self._native_call("read_image_source", selector)
+        if expected_source_snapshot is not None and (
+            source.source_snapshot != expected_source_snapshot
+        ):
+            raise c.ImageFailure("source_changed")
+        if not source.upload_ready:
+            raise c.ImageFailure("source_not_ready")
+        identity, original_url = await self._head_and_sign_admitted(
+            "begin_image_original_actor",
+            c.ActorOriginalReadRequest(
+                actor_id=selector.actor_id,
+                task_id=selector.task_id,
+                dataset_item_id=selector.dataset_item_id,
+                source_snapshot=source.source_snapshot,
+                object_key=source.file_path,
+            ),
+            source,
+            "finish_image_original_read",
+            self.source_url_expiry,
+        )
+        if not isinstance(identity, c.ObjectIdentity):
+            raise c.ImageFailure("invalid_response")
+        if source.object_identity == identity:
+            observed = await self._native_call("read_image_source", selector)
+        else:
+            observed = await self._native_call(
+                "observe_image_source",
+                c.ObserveImageSourceRequest(
+                    actor_id=selector.actor_id,
+                    task_id=selector.task_id,
+                    dataset_item_id=selector.dataset_item_id,
+                    source_snapshot=source.source_snapshot,
+                    object_identity=identity,
+                ),
+            )
+        if observed.source_drifted or not self._same_observed_source(
+            source, observed, identity
+        ):
+            raise c.ImageFailure("source_changed")
+        if observed.object_identity != identity:
+            raise c.ImageFailure("source_changed")
+        if not observed.upload_ready:
+            raise c.ImageFailure("source_not_ready")
+        return observed, original_url
+
     async def _source_reference(
         self, request: c.ReadImageSourceRequest, *, prepare: bool
     ) -> ImageSourceReference:
-        source = await self._observe_actor(request)
+        source, initial_original_url = await self._observe_actor_with_url(request)
         thumbnail_url, thumbnail_expires_in = await self._thumbnail_url(
             source, request, prepare=prepare
         )
-        current = await self._final_actor(source, request)
-        if thumbnail_url is not None and (
-            current.thumbnail_path != source.thumbnail_path
-            or not current.thumbnail_current
-        ):
-            raise c.ImageFailure("source_changed")
+        if thumbnail_url is None and source.thumbnail_path is None:
+            current = source
+            original_url = initial_original_url
+        else:
+            current = await self._final_actor(source, request)
+            if thumbnail_url is not None and (
+                current.thumbnail_path != source.thumbnail_path
+                or not current.thumbnail_current
+            ):
+                raise c.ImageFailure("source_changed")
+            original_url = await self._ordinary_source_url(current, request)
         expires_in = self.source_url_expiry
         if thumbnail_url is not None and thumbnail_expires_in is not None:
             expires_in = min(expires_in, thumbnail_expires_in)
@@ -715,7 +789,7 @@ class ImageControl:
             result = ImageSourceReference(
                 actor_id=request.actor_id,
                 source=current,
-                original_url=await self._ordinary_source_url(current, request),
+                original_url=original_url,
                 thumbnail_url=thumbnail_url,
                 expires_in=expires_in,
             )
@@ -727,13 +801,12 @@ class ImageControl:
     async def raw_source_reference(
         self, request: c.ReadImageSourceRequest
     ) -> ImageSourceReference:
-        source = await self._observe_actor(request)
-        current = await self._final_actor(source, request)
+        source, original_url = await self._observe_actor_with_url(request)
         try:
             result = ImageSourceReference(
                 actor_id=request.actor_id,
-                source=current,
-                original_url=await self._ordinary_source_url(current, request),
+                source=source,
+                original_url=original_url,
                 thumbnail_url=None,
                 expires_in=self.source_url_expiry,
             )
@@ -747,7 +820,7 @@ class ImageControl:
     ) -> ImageSourceReferences:
         references: list[ImageSourceReference] = []
         encoded_size = 0
-        for start in range(0, len(request.requests), 4):
+        for start in range(0, len(request.requests), 16):
             batch = await asyncio.gather(
                 *(
                     (
@@ -755,7 +828,7 @@ class ImageControl:
                         if request.raw_only
                         else self.source_reference
                     )(item)
-                    for item in request.requests[start : start + 4]
+                    for item in request.requests[start : start + 16]
                 ),
                 return_exceptions=True,
             )

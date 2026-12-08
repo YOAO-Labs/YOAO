@@ -34,7 +34,7 @@ RESPONSE_SECONDS = 120
 READ_SECONDS = 30
 ADMISSION_SECONDS = READ_SECONDS
 THUMBNAIL_MAX_BYTES = 2 * 1024**2
-_slots = asyncio.BoundedSemaphore(4)
+_slots = asyncio.BoundedSemaphore(24)
 _waiting = threading.BoundedSemaphore(64)
 _FAMILIES = {
     "thumbnail": (thumbnail_outputs, "thumbnails"),

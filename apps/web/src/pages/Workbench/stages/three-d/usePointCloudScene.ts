@@ -28,7 +28,10 @@ import type {
   PointCloudRendererStatus,
 } from "./rendering/pointCloudRenderer";
 import type { PointCloudVisibleRegions } from "./PointCloudTriViewPass";
-import { cancelActivePointCloudFrameLoad } from "./pointCloudAssetCache";
+import {
+  cancelActivePointCloudFrameLoad,
+  loadDecodedPointCloudFrame,
+} from "./pointCloudAssetCache";
 import { markPointCloudPaint } from "./pointCloudTiming";
 import { publishPointCloudResourceTrace } from "@/utils/pointCloudNavigationDiagnostics";
 
@@ -337,6 +340,9 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
           status: "pending",
           pending: true,
         });
+        void loadDecodedPointCloudFrame(pointCloudUrl, axisConvention, pcdDecimate).catch(
+          () => undefined,
+        );
       }
       return;
     }

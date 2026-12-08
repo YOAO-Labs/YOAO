@@ -8,6 +8,8 @@ import {
   detectWebCodecsSupport,
   resolveVideoChunkDecoderEnabled,
 } from "./useVideoChunkDecoder";
+import { captureOriginalOwner } from "@/api/originals";
+import { readVerifiedCachedBlob, writeVerifiedCachedBlob } from "@/utils/verifiedAssetCache";
 import {
   assertVideoDerivativeOwner,
   assertVideoSamplesIdentity,
@@ -260,8 +262,7 @@ export function useVideoPreciseFrame({
     },
     enabled: pipelineEnabled,
     staleTime: MANIFEST_STALE_MS,
-    refetchInterval: (query) => (query.state.error ? false : MANIFEST_STALE_MS),
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     retry: retryPreparingVideoMetadata,
     retryDelay: videoMetadataRetryDelay,
   });
@@ -334,10 +335,10 @@ export function useVideoPreciseFrame({
       if (data && data.status === "pending") {
         return retryAfterSecondsToMs(data.retry_after);
       }
-      return MANIFEST_STALE_MS;
+      return false;
     },
     staleTime: MANIFEST_STALE_MS,
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     retry: retryTransientVideoDerivative,
     retryDelay: transientVideoDerivativeRetryDelay,
   });
@@ -410,7 +411,7 @@ export function useVideoPreciseFrame({
     },
     enabled: pipelineEnabled && chunkReady && !!datasetItemId,
     staleTime: MANIFEST_STALE_MS,
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     retry: retryTransientVideoDerivative,
     retryDelay: transientVideoDerivativeRetryDelay,
   });
@@ -455,15 +456,38 @@ export function useVideoPreciseFrame({
         setChunkCacheVersion((v) => v + 1);
       }
       const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
-      const res = await fetch(bytesSource?.url as string, { signal });
-      if (!res.ok) {
-        const e = new Error(`chunk bytes HTTP ${res.status}`);
-        (e as { status?: number }).status = res.status;
-        throw e;
+      const owner = captureOriginalOwner();
+      let buffer: ArrayBuffer | null = null;
+      if (owner && source.identity.output_id && source.identity.sha256) {
+        const persisted = await readVerifiedCachedBlob(
+          owner,
+          source.identity.output_id,
+          source.identity.sha256,
+        );
+        if (persisted) {
+          assertVideoDerivativeOwner(ownerKey, signal);
+          buffer = await persisted.arrayBuffer();
+        }
       }
-      const buffer = await res.arrayBuffer();
-      await verifyVideoChunkBytes(buffer, source.identity);
-      assertVideoDerivativeOwner(ownerKey, signal);
+      if (!buffer) {
+        const res = await fetch(bytesSource?.url as string, { signal });
+        if (!res.ok) {
+          const e = new Error(`chunk bytes HTTP ${res.status}`);
+          (e as { status?: number }).status = res.status;
+          throw e;
+        }
+        buffer = await res.arrayBuffer();
+        await verifyVideoChunkBytes(buffer, source.identity);
+        assertVideoDerivativeOwner(ownerKey, signal);
+        if (owner && source.identity.output_id && source.identity.sha256) {
+          writeVerifiedCachedBlob(
+            owner,
+            source.identity.output_id,
+            source.identity.sha256,
+            new Blob([buffer], { type: "video/mp4" }),
+          );
+        }
+      }
       const fetchMs =
         typeof performance !== "undefined" ? Math.round(performance.now() - startedAt) : 0;
       setBytesFetched((n) => n + buffer.byteLength);
@@ -479,14 +503,13 @@ export function useVideoPreciseFrame({
     enabled:
       pipelineEnabled &&
       chunkReady &&
-      !!samples &&
       !!datasetItemId &&
       !!targetKey &&
       bytesSource?.targetKey === targetKey &&
       bytesSource.identityKey === chunkIdentity &&
       !!bytesSource.url,
     staleTime: Infinity,
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     retry: false,
   });
   const bytes =

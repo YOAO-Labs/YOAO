@@ -1,4 +1,11 @@
 import { readOriginalImageBody } from "@/utils/originalImageDisplay";
+import {
+  parseContentAddressedQuery,
+  readVerifiedCachedBlob,
+  readVerifiedResourceHint,
+  writeVerifiedCachedBlob,
+  writeVerifiedResourceHint,
+} from "@/utils/verifiedAssetCache";
 import { apiClient, ApiError } from "./client";
 import type { OriginalIdentity } from "./generated";
 import { useAuthStore } from "@/stores/authStore";
@@ -103,6 +110,13 @@ async function requestForOwner<T>(
   }
 }
 
+export function validateOriginalIdentity(
+  resource: OriginalResource,
+  identity: OriginalIdentity,
+): OriginalIdentity {
+  return validateIdentity(resource, identity);
+}
+
 function validateIdentity(
   resource: OriginalResource,
   identity: OriginalIdentity,
@@ -198,7 +212,7 @@ const downloads = new Set<DownloadJob>();
 let active = 0;
 
 function pump(): void {
-  while (active < 2) {
+  while (active < 6) {
     const waiting = [...downloads].filter((job) => !job.running);
     const next = waiting.find((job) => job.priority === "active") ?? waiting[0];
     if (!next) return;
@@ -284,16 +298,9 @@ function scheduleDownload<T>(
       draining: false,
       cancel() {
         if (job.canceled) {
-          if (job.draining && !isOriginalOwnerCurrent(owner)) controller.abort();
           return;
         }
         job.canceled = true;
-        if (job.running && job.priority === "prefetch" && isOriginalOwnerCurrent(owner)) {
-          job.draining = true;
-          options.signal?.removeEventListener("abort", job.cancel);
-          reject(aborted());
-          return;
-        }
         controller.abort();
         if (!job.running) {
           cleanup();
@@ -321,14 +328,95 @@ function scheduleDownload<T>(
   });
 }
 
+interface InflightOriginalBytes {
+  owner: OriginalOwner;
+  controller: AbortController;
+  consumers: number;
+  settled: boolean;
+  promise: Promise<Blob>;
+}
+
+const inflightOriginalBytes = new Map<string, InflightOriginalBytes>();
+
 export async function readOriginalBytes(
   downloadPath: string,
   options: ReadOptions = {},
 ): Promise<Blob> {
   const { path } = parseDownloadPath(downloadPath);
-  return scheduleDownload(options, (signal) =>
-    apiClient.silentGetBlob(path, { signal, cache: "no-store" }),
-  );
+  const owner = requireOwner(options);
+  const addressed = parseContentAddressedQuery(downloadPath);
+  if (addressed) {
+    const cached = await readVerifiedCachedBlob(owner, addressed.contentId, addressed.sha256);
+    if (cached) {
+      if (!isOriginalOwnerCurrent(owner)) throw aborted();
+      options.signal?.throwIfAborted();
+      return cached;
+    }
+  }
+  const dedupeKey = JSON.stringify([owner.userId, owner.sessionId, downloadPath]);
+  let entry = inflightOriginalBytes.get(dedupeKey);
+  if (!entry || entry.controller.signal.aborted || !isOriginalOwnerCurrent(entry.owner)) {
+    const controller = new AbortController();
+    const created: InflightOriginalBytes = {
+      owner,
+      controller,
+      consumers: 0,
+      settled: false,
+      promise: null!,
+    };
+    created.promise = scheduleDownload({ ...options, owner, signal: controller.signal }, (signal) =>
+      apiClient.silentGetBlob(path, { signal, cache: "no-store" }),
+    )
+      .then((blob) => {
+        if (addressed) {
+          writeVerifiedCachedBlob(owner, addressed.contentId, addressed.sha256, blob);
+        }
+        return blob;
+      })
+      .finally(() => {
+        created.settled = true;
+        if (inflightOriginalBytes.get(dedupeKey) === created) {
+          inflightOriginalBytes.delete(dedupeKey);
+        }
+      });
+    inflightOriginalBytes.set(dedupeKey, created);
+    entry = created;
+  } else if (options.priority !== "prefetch") {
+    promoteOriginalRead(entry.controller.signal);
+  }
+
+  const shared = entry;
+  shared.consumers += 1;
+  return new Promise<Blob>((resolve, reject) => {
+    let done = false;
+    const finish = (err: unknown, value?: Blob) => {
+      if (done) return;
+      done = true;
+      options.signal?.removeEventListener("abort", onAbort);
+      shared.consumers = Math.max(0, shared.consumers - 1);
+      if (!shared.settled && shared.consumers === 0) {
+        shared.controller.abort();
+        if (inflightOriginalBytes.get(dedupeKey) === shared) {
+          inflightOriginalBytes.delete(dedupeKey);
+        }
+      }
+      if (err) reject(err);
+      else resolve(value!);
+    };
+    const onAbort = () => finish(aborted());
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    void shared.promise.then(
+      (blob) => {
+        if (!isOriginalOwnerCurrent(owner)) finish(aborted());
+        else finish(null, blob);
+      },
+      (error) => finish(error),
+    );
+  });
 }
 
 function requireDownloadSize(size: number): void {
@@ -349,16 +437,52 @@ export async function readTaskOriginalImage(
 ): Promise<{ identity: OriginalIdentity; blob: Blob }> {
   const path = originalResourcePath(resource);
   const imagePath = `${path}-image`;
-  return scheduleDownload(options, async (signal) => {
+  const owner = requireOwner(options);
+  const hint = readVerifiedResourceHint(owner, imagePath);
+  const cachedBlob = hint
+    ? await readVerifiedCachedBlob(owner, hint.contentId, hint.sha256, hint.sizeBytes)
+    : null;
+  const conditionalHeaders: Record<string, string> =
+    hint && cachedBlob
+      ? {
+          "If-None-Match": `"sha256:${hint.sha256}"`,
+          "X-If-Original-Content-Id": hint.contentId,
+        }
+      : {};
+
+  return scheduleDownload({ ...options, owner }, async (signal) => {
     const response = await apiClient.silentGetResponse(imagePath, {
       signal,
       cache: "no-store",
       redirect: "error",
+      headers: conditionalHeaders,
     });
     try {
       const ownerKind = response.headers.get("X-Original-Owner-Kind");
       const contentId = response.headers.get("X-Original-Content-Id") ?? "";
       const sha256 = response.headers.get("X-Content-SHA256") ?? "";
+      if (response.status === 304 && hint && cachedBlob) {
+        const sizeHeader = response.headers.get("X-Original-Size-Bytes") ?? String(hint.sizeBytes);
+        if (
+          (ownerKind !== "dataset_asset" && ownerKind !== "task_original") ||
+          contentId !== hint.contentId ||
+          sha256 !== hint.sha256 ||
+          !/^\d+$/.test(sizeHeader)
+        )
+          invalidPath();
+        const identity = validateIdentity(resource, {
+          content_id: contentId,
+          owner_kind: ownerKind,
+          sha256,
+          size_bytes: Number(sizeHeader),
+          media_type: "image",
+          verification_state: "verified",
+          original_availability: "unchecked",
+          download_path: `/api/v1${path}?content_id=${contentId}&sha256=${sha256}`,
+        });
+        checkLength(cachedBlob, identity);
+        return { identity, blob: cachedBlob };
+      }
       const length = response.headers.get("Content-Length");
       if (
         response.status !== 200 ||
@@ -380,6 +504,13 @@ export async function readTaskOriginalImage(
       requireDownloadSize(identity.size_bytes);
       const blob = await readOriginalImageBody(response, identity.size_bytes);
       checkLength(blob, identity);
+      writeVerifiedCachedBlob(owner, identity.content_id, identity.sha256, blob);
+      writeVerifiedResourceHint(owner, imagePath, {
+        contentId: identity.content_id,
+        sha256: identity.sha256,
+        ownerKind: identity.owner_kind as "dataset_asset" | "task_original",
+        sizeBytes: identity.size_bytes,
+      });
       return { identity, blob };
     } catch (error) {
       if (error instanceof ApiError) {

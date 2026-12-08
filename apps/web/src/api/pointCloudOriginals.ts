@@ -1,9 +1,14 @@
-import type { PointCloudCameraOut, TaskPointCloudManifestResponse } from "./generated";
+import type {
+  OriginalIdentity,
+  PointCloudCameraOut,
+  TaskPointCloudManifestResponse,
+} from "./generated";
 import {
   captureOriginalOwner,
   describeOriginal,
   isOriginalOwnerCurrent,
   originalOwnerKey,
+  validateOriginalIdentity,
   type OriginalOwner,
   type OriginalResource,
 } from "./originals";
@@ -30,8 +35,22 @@ export async function hydratePointCloudOriginals(
 ): Promise<HydratedPointCloudManifest> {
   check(owner, signal);
   if (manifest.task_id !== taskId) throw new Error("point_cloud_manifest_identity_mismatch");
-  const resource = async (path: unknown, expected: string, typed: OriginalResource) => {
+  const resource = async (
+    path: unknown,
+    expected: string,
+    typed: OriginalResource,
+    embedded?: OriginalIdentity | null,
+  ) => {
     if (path !== expected) return null;
+    if (embedded && typeof validateOriginalIdentity === "function") {
+      try {
+        const verified = validateOriginalIdentity(typed, embedded);
+        check(owner, signal);
+        return verified.download_path;
+      } catch {
+        void 0;
+      }
+    }
     try {
       const identity = await describeOriginal(typed, { owner: owner!, signal });
       check(owner, signal);
@@ -44,23 +63,31 @@ export async function hydratePointCloudOriginals(
   };
   const wire = manifest as TaskPointCloudManifestResponse & {
     original_identity_path?: string | null;
+    original_identity?: OriginalIdentity | null;
   };
   const [pointCloudUrl, cameras] = await Promise.all([
-    resource(wire.original_identity_path, `/api/v1/files/tasks/${taskId}/original-identity`, {
-      kind: "task",
-      taskId,
-    }),
+    resource(
+      wire.original_identity_path,
+      `/api/v1/files/tasks/${taskId}/original-identity`,
+      {
+        kind: "task",
+        taskId,
+      },
+      wire.original_identity,
+    ),
     Promise.all(
       manifest.cameras.map(async (camera) => {
         const typed = camera as typeof camera & {
           link_id?: string | null;
           original_identity_path?: string | null;
+          original_identity?: OriginalIdentity | null;
         };
         const imageUrl = typed.link_id
           ? await resource(
               typed.original_identity_path,
               `/api/v1/files/tasks/${taskId}/links/${typed.link_id}/original-identity`,
               { kind: "camera", taskId, linkId: typed.link_id },
+              typed.original_identity,
             )
           : null;
         return {

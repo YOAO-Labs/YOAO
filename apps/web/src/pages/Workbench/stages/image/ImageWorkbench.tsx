@@ -328,7 +328,6 @@ export function ImageWorkbench({
     <ImageStage
       continuousCreation={continuousCreation}
       bboxCreationMode={bboxCreationMode}
-      key={mediaKey ?? fileUrl ?? "image-stage"}
       resourceCoordinator={resourceCoordinator}
       maskCompareStore={maskCompareStore}
       rasterMaskRecords={displayedRasterMaskRecords}

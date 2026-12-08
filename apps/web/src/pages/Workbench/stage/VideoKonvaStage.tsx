@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
+import { markWorkbenchPrimaryAssetReady } from "../state/workbenchReadySignal";
 import { isMaskHotkeyBlocked } from "../state/hotkeys";
 import type {
   CSSProperties,
@@ -2337,6 +2338,15 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const videoMinimapVisible = viewportSize.w > 0 && viewportSize.h > 0;
 
+    useEffect(() => {
+      if (
+        manifest?.task_id &&
+        (frameSource === "webcodecs" || frameSource === "video-bitmap" || sourceStatus === "ready")
+      ) {
+        markWorkbenchPrimaryAssetReady(manifest.task_id);
+      }
+    }, [manifest?.task_id, frameSource, sourceStatus]);
+
     if (isLoading || (sourceStatus === "preparing" && !manifest?.video_url)) {
       return (
         <div className={styles.loadingState}>
@@ -2436,6 +2446,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           src={manifest.video_url || undefined}
           poster={manifest.poster_url ?? undefined}
           crossOrigin="anonymous"
+          preload="auto"
           playsInline
           className={styles.hiddenVideo}
         />

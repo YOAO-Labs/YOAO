@@ -12,11 +12,11 @@ import logging
 from pathlib import Path
 import re
 import sys
+import threading
 from typing import AsyncIterator, Protocol
 from urllib.parse import parse_qsl
 
 import httpx
-
 from yoao_assets_images.contract import (
     Artifact,
     ImageFailure,
@@ -30,6 +30,34 @@ from yoao_assets_images.contract import (
 
 from . import native_media
 from .config import ImageStorageConfig
+
+_IMAGE_S3_CLIENT_CACHE: dict[tuple, object] = {}
+_IMAGE_S3_CLIENT_LOCK = threading.Lock()
+
+
+def _cached_s3_client(endpoint_url: str, config, credentials: dict):
+    import boto3
+
+    key = (
+        endpoint_url,
+        config.access_key,
+        config.secret_key,
+        config.region,
+        config.connect_timeout,
+        config.read_timeout,
+        config.max_attempts,
+    )
+    cached = _IMAGE_S3_CLIENT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _IMAGE_S3_CLIENT_LOCK:
+        cached = _IMAGE_S3_CLIENT_CACHE.get(key)
+        if cached is not None:
+            return cached
+        client = boto3.client("s3", endpoint_url=endpoint_url, **credentials)
+        _IMAGE_S3_CLIENT_CACHE[key] = client
+        return client
+
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _ATTEMPT = rf"a{_UUID}"
@@ -211,7 +239,6 @@ class S3ImageStorage:
         self._http_client = http_client
         self._owns_http_client = http_client is None
         if client is None or signer is None:
-            import boto3
             from botocore.config import Config
 
             client_config = Config(
@@ -220,6 +247,7 @@ class S3ImageStorage:
                 read_timeout=config.read_timeout,
                 retries={"mode": "standard", "total_max_attempts": config.max_attempts},
                 s3={"addressing_style": "path"},
+                max_pool_connections=32,
             )
             credentials = {
                 "aws_access_key_id": config.access_key,
@@ -228,11 +256,9 @@ class S3ImageStorage:
                 "config": client_config,
             }
             if client is None:
-                client = boto3.client("s3", endpoint_url=config.endpoint, **credentials)
+                client = _cached_s3_client(config.endpoint, config, credentials)
             if signer is None:
-                signer = boto3.client(
-                    "s3", endpoint_url=config.public_endpoint, **credentials
-                )
+                signer = _cached_s3_client(config.public_endpoint, config, credentials)
         self._client = client
         self._signer = signer
         from yoao_assets_media_runtime.additional_original import (

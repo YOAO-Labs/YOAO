@@ -25,9 +25,9 @@ import {
   type PointCloudRendererStatus,
   type PointCloudRendererSurface,
 } from "./rendering/pointCloudRenderer";
-import {
-  createWebGpuPointCloudLayer,
-  type WebGpuPointCloudLayer,
+import type {
+  createWebGpuPointCloudLayer as CreateWebGpuPointCloudLayerFn,
+  WebGpuPointCloudLayer,
 } from "./rendering/webgpuPointCloudLayer";
 import type { GpuCameraTextureSample } from "./rendering/cameraTextureColorNode";
 import type { ColorAdjust } from "./geometry/colorize";
@@ -219,14 +219,22 @@ export class PointCloudScene {
       antialias: true,
       onDeviceLost: options.onDeviceLost,
     });
-    return new PointCloudScene(container, options, surface);
+    const createWebGpuLayer =
+      surface.status.actualBackend === "webgpu"
+        ? (await import("./rendering/webgpuPointCloudLayer")).createWebGpuPointCloudLayer
+        : undefined;
+    return new PointCloudScene(container, options, surface, createWebGpuLayer);
   }
+
+  private readonly createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn;
 
   private constructor(
     container: HTMLElement,
     options: PointCloudSceneOptions,
     surface: PointCloudRendererSurface,
+    createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn,
   ) {
+    this.createWebGpuLayer = createWebGpuLayer;
     this.container = container;
     this.renderSurface = options.renderSurface ?? container;
     this.getVisibleRegions = options.getVisibleRegions;
@@ -256,7 +264,11 @@ export class PointCloudScene {
     this.renderer.domElement.style.position = "absolute";
     this.renderer.domElement.style.inset = "0";
     this.renderer.domElement.style.pointerEvents = "none";
-    this.triViewPass = new PointCloudTriViewPass(this.rendererStatus.actualBackend, pixelRatio);
+    this.triViewPass = new PointCloudTriViewPass(
+      this.rendererStatus.actualBackend,
+      pixelRatio,
+      this.createWebGpuLayer,
+    );
     if (POINT_CLOUD_TEST_PROBES_ENABLED) {
       this.container.dataset.pointcloudRendererCount = "1";
       this.container.dataset.pointcloudSubmitCount = "0";
@@ -641,7 +653,7 @@ export class PointCloudScene {
       geom.setAttribute("position", positionAttribute);
       geom.setAttribute("color", colorAttribute);
       geom.setDrawRange(0, rendered);
-      webGpuLayer = createWebGpuPointCloudLayer(geom, {
+      webGpuLayer = this.createWebGpuLayer!(geom, {
         pointSize: this.pointSize,
         sizeAttenuation: true,
         selection: true,
@@ -1354,7 +1366,7 @@ export class PointCloudScene {
         });
         object = new THREE.Points(geom, material);
       } else {
-        webGpuLayer = createWebGpuPointCloudLayer(geom, {
+        webGpuLayer = this.createWebGpuLayer!(geom, {
           pointSize: this.pointSize * 0.8,
           sizeAttenuation: true,
           color,

@@ -22,6 +22,7 @@ const config: Parameters<typeof defineConfig>[0] = {
   build: {
     rollupOptions: {
       output: {
+        experimentalMinChunkSize: 25_000,
         manualChunks(id) {
           if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return "vendor-react";
           if (
@@ -34,6 +35,8 @@ const config: Parameters<typeof defineConfig>[0] = {
             return "vendor-dockview";
           if (/\/node_modules\/(?:konva|react-konva)\//.test(id)) return "vendor-konva";
           if (id.includes("/node_modules/react-markdown/")) return "vendor-markdown";
+          if (/\/node_modules\/three\/(?:build\/three\.(?:webgpu|tsl)|webgpu|tsl)/.test(id))
+            return "vendor-three-webgpu";
           if (id.includes("/node_modules/three/")) return "vendor-three";
         },
       },

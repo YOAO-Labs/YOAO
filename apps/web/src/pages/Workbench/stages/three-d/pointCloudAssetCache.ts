@@ -10,6 +10,11 @@ import {
 } from "@/api/originals";
 import { useAuthStore } from "@/stores/authStore";
 import { createOriginalImageAddress, typedOriginalImageBlob } from "@/utils/originalImageDisplay";
+import {
+  parseContentAddressedQuery,
+  readVerifiedParsedPointCloud,
+  writeVerifiedParsedPointCloud,
+} from "@/utils/verifiedAssetCache";
 import type { SensorCalibration } from "@/types";
 import type { LidarAxisConvention } from "./geometry/axisConvention";
 import type { GpuDepthRaster } from "./geometry/depthmap";
@@ -255,7 +260,7 @@ function bufferRequest(
     state,
     state.buffers,
     url,
-    3,
+    12,
     async (privateSignal) => {
       const blob = await bytes(state, url, privateSignal, state.buffers.get(url)?.lane ?? lane);
       const buffer = await blob.arrayBuffer();
@@ -283,8 +288,21 @@ function frameRequest(
     state,
     state.frames,
     key,
-    3,
+    16,
     async (privateSignal) => {
+      const contentRef =
+        state.owner && isOriginalDownloadPath(url) ? parseContentAddressedQuery(url) : null;
+      if (state.owner && contentRef) {
+        const cached = await readVerifiedParsedPointCloud(
+          state.owner,
+          contentRef.contentId,
+          contentRef.sha256,
+          convention,
+          threshold,
+        );
+        check(state, privateSignal);
+        if (cached) return cached;
+      }
       const buffer = await bufferRequest(
         state,
         url,
@@ -297,6 +315,16 @@ function frameRequest(
         signal: privateSignal,
       });
       check(state, privateSignal);
+      if (state.owner && contentRef) {
+        writeVerifiedParsedPointCloud(
+          state.owner,
+          contentRef.contentId,
+          contentRef.sha256,
+          convention,
+          threshold,
+          frame,
+        );
+      }
       return frame;
     },
     signal,
@@ -346,7 +374,7 @@ function blobRequest(state: OwnerCache, url: string, signal?: AbortSignal, lane:
     state,
     state.blobs,
     url,
-    18,
+    64,
     (privateSignal) => bytes(state, url, privateSignal, state.blobs.get(url)?.lane ?? lane),
     signal,
     lane,
@@ -523,6 +551,7 @@ export function loadPointCloudDepthRasters(
 export interface PointCloudFramePrefetchOptions {
   decimateThreshold?: number;
   depthRasters?: boolean;
+  visibleCameraRoles?: ReadonlySet<string>;
 }
 export async function prefetchPointCloudFrameAssets(
   manifest: TaskPointCloudManifestResponse,
@@ -535,8 +564,8 @@ export async function prefetchPointCloudFrameAssets(
   const signal = controller.signal;
   const handles: AcquiredCameraBitmap[] = [];
   try {
-    const framePromise = manifest.point_cloud_url
-      ? frameRequest(
+    const frame = manifest.point_cloud_url
+      ? await frameRequest(
           state,
           manifest.point_cloud_url,
           manifest.axis_convention ?? "iso_8855",
@@ -544,9 +573,16 @@ export async function prefetchPointCloudFrameAssets(
           signal,
           "prefetch",
         ).promise.catch(() => null)
-      : Promise.resolve(null);
-    const cameraPromise = Promise.all(
-      manifest.cameras.map(async (camera) => {
+      : null;
+    check(state, signal);
+    const camerasToPrefetch = options.depthRasters
+      ? manifest.cameras
+      : options.visibleCameraRoles && options.visibleCameraRoles.size > 0
+        ? manifest.cameras.filter((camera) => options.visibleCameraRoles!.has(camera.role))
+        : [];
+    if (camerasToPrefetch.length === 0) return;
+    const cameras = await Promise.all(
+      camerasToPrefetch.map(async (camera) => {
         if (!camera.image_url) return null;
         try {
           if (typeof createImageBitmap === "undefined") {
@@ -567,7 +603,6 @@ export async function prefetchPointCloudFrameAssets(
         }
       }),
     );
-    const [frame, cameras] = await Promise.all([framePromise, cameraPromise]);
     check(state, signal);
     const usable = cameras.filter((camera): camera is CameraDepthRasterInput => camera !== null);
     if (

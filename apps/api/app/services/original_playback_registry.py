@@ -18,9 +18,9 @@ from app.services.managed_original_reader import BinaryStage
 from app.services.storage_access import mark_unsettled
 
 MAX_STAGE_BYTES = 5 * 1024**3
-MAX_STAGES = 2
+MAX_STAGES = 16
 MAX_LEASES_PER_STAGE = 32
-MAX_RESPONSE_PINS = 8
+MAX_RESPONSE_PINS = 32
 LEASE_SECONDS = 300
 STAGE_SECONDS = 3600
 REAPER_SECONDS = 30
@@ -273,16 +273,33 @@ class PlaybackRegistry:
         entry = self._by_key.get(key)
         if entry is not None:
             if entry.capture is not None and not entry.capture.done():
-                _error("video_playback_preparing", 429)
+                await asyncio.shield(entry.capture)
+                if entry.retired or self._closed:
+                    _error()
             if (
                 entry.context != context
                 or entry.size_bytes != size_bytes
                 or entry.media_type != media_type
             ):
-                _error("video_playback_context_changed", 409)
-            return self._lease(entry, expires_at)
+                self._retire(entry)
+                await self._wait_close(entry)
+                entry = None
+            else:
+                return self._lease(entry, expires_at)
         if len(self._entries) >= self._max_stages:
-            _error("video_playback_capacity_exceeded", 429)
+            idle = [
+                candidate
+                for candidate in self._entries.values()
+                if not candidate.leases
+                and candidate.pins == 0
+                and (candidate.capture is None or candidate.capture.done())
+            ]
+            if idle:
+                idle.sort(key=lambda item: item.deadline)
+                self._retire(idle[0])
+                await self._wait_close(idle[0])
+            if len(self._entries) >= self._max_stages:
+                _error("video_playback_capacity_exceeded", 429)
         now, tick = self._clock(), self._timer()
         entry = _Entry(
             uuid.uuid4(),
@@ -414,9 +431,6 @@ class PlaybackRegistry:
             return
         entry = record.entry
         entry.leases.discard(lease_id)
-        if not entry.leases:
-            self._retire(entry)
-        await self._wait_close(entry)
 
     async def revoke_contexts(self, predicate: Callable[[object], bool]):
         """Revoke a snapshot of matching ownership, preserving active response pins.

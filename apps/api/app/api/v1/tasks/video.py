@@ -182,11 +182,14 @@ async def get_video_manifest(
 )
 async def get_point_cloud_manifest(
     task_id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
+    from sqlalchemy import text as sa_text
     from app.modules.assets_catalog.spatial_contract import SpatialFailure
-    from app.services import media_item_reads
+    from app.schemas.original import OriginalIdentity
+    from app.services import media_item_reads, original_binary
     from app.services.assets_spatial import AssetsSpatialGateway
     from app.services.project_access import get_workspace_project
 
@@ -206,13 +209,49 @@ async def get_point_cloud_manifest(
     primary_link = next((link for link in links if link.role == "primary_lidar"), None)
     gateway = AssetsSpatialGateway(db)
 
+    camera_links = [
+        link
+        for link in links
+        if link.role.startswith("camera_")
+        and items_by_id.get(link.dataset_item_id) is not None
+    ]
+
+    primary_resource = original_binary.Resource(kind="task", task_id=task.id)
+    camera_resources = {
+        link.id: original_binary.Resource(
+            kind="camera", task_id=task.id, link_id=link.id
+        )
+        for link in camera_links
+    }
+    embedded_identities: dict = {}
+    try:
+        embedded_identities = await original_binary.public_identities(
+            db,
+            [primary_resource, *camera_resources.values()],
+            current_user,
+            request,
+            api_key_id=getattr(request.state, "api_key_id", None),
+        )
+    except Exception:
+        embedded_identities = {}
+
+    def _build_identity(resource_obj, raw_identity) -> OriginalIdentity | None:
+        if not raw_identity:
+            return None
+        if resource_obj.kind == "task":
+            base = f"/api/v1/files/tasks/{resource_obj.task_id}/original"
+        else:
+            base = f"/api/v1/files/tasks/{resource_obj.task_id}/links/{resource_obj.link_id}/original"
+        return OriginalIdentity(
+            **raw_identity,
+            download_path=(
+                f"{base}?content_id={raw_identity['content_id']}&sha256={raw_identity['sha256']}"
+            ),
+        )
+
     cameras: list[PointCloudCameraOut] = []
-    for link in links:
-        if not link.role.startswith("camera_"):
-            continue
-        item = items_by_id.get(link.dataset_item_id)
-        if item is None:
-            continue
+    for link in camera_links:
+        item = items_by_id[link.dataset_item_id]
         calibration = None
         calibration_revision = None
         calibration_digest = None
@@ -227,6 +266,7 @@ async def get_point_cloud_manifest(
                 task_id,
                 link.role,
             )
+        cam_res = camera_resources[link.id]
         cameras.append(
             PointCloudCameraOut(
                 name=link.role[len("camera_") :],
@@ -235,6 +275,9 @@ async def get_point_cloud_manifest(
                 link_id=link.id,
                 original_identity_path=(
                     f"/api/v1/files/tasks/{task.id}/links/{link.id}/original-identity"
+                ),
+                original_identity=_build_identity(
+                    cam_res, embedded_identities.get(cam_res)
                 ),
                 width=item.width,
                 height=item.height,
@@ -268,14 +311,21 @@ async def get_point_cloud_manifest(
             scene_id_out = scene.scene_id
             scene_name_out = scene.scene.name
             frame_index_out = primary_item.frame_index
-            scene_total_frames_out = len(
-                {
-                    row.frame_index
-                    for row in await media_item_reads.read_dataset_items(
-                        db, primary_item.dataset_id
+            scene_total_frames_out = int(
+                (
+                    await db.scalar(
+                        sa_text(
+                            "SELECT COUNT(DISTINCT frame_index) FROM dataset_items "
+                            "WHERE dataset_id = :dataset_id AND scene_id = :scene_id "
+                            "AND frame_index IS NOT NULL"
+                        ),
+                        {
+                            "dataset_id": primary_item.dataset_id,
+                            "scene_id": scene.scene_id,
+                        },
                     )
-                    if row.scene_id == scene.scene_id and row.frame_index is not None
-                }
+                )
+                or 0
             )
             if primary_item.frame_index is not None:
                 ego_pose_out = await gateway.read_frame_pose(
@@ -285,6 +335,9 @@ async def get_point_cloud_manifest(
     return TaskPointCloudManifestResponse(
         task_id=task.id,
         original_identity_path=f"/api/v1/files/tasks/{task.id}/original-identity",
+        original_identity=_build_identity(
+            primary_resource, embedded_identities.get(primary_resource)
+        ),
         cameras=cameras,
         expires_in=0,
         axis_convention=axis_convention,

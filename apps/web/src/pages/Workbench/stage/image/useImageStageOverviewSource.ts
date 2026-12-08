@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "../../state/useViewportTransform";
 import { fitAwareScaleRange } from "../shared/viewport/zoom";
 import type { WorkbenchImageSource } from "../imagePyramid";
@@ -87,7 +87,7 @@ export function useImageStageOverviewSource({
   const [overviewAdmitted, setOverviewAdmitted] = useState(() => !resourceCoordinator);
   const [overviewLifecycleEpoch, setOverviewLifecycleEpoch] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     overviewResourceRef.current?.release();
     overviewResourceRef.current = null;
     if (!resourceCoordinator) {

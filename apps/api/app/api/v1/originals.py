@@ -293,6 +293,8 @@ async def download_current_task_image(
 ):
     resource = svc.Resource(kind="task", task_id=task_id)
     headers = {}
+    conditional_etag = request.headers.get("if-none-match")
+    conditional_content_id = request.headers.get("x-if-original-content-id")
 
     async def capture():
         context = await svc.authorize_original(
@@ -307,8 +309,48 @@ async def download_current_task_image(
             raise HTTPException(415, detail={"code": "original_image_requires_image"})
         headers["X-Original-Content-Id"] = str(source.content_id)
         headers["X-Original-Owner-Kind"] = source.owner_kind
+        expected_etag = f'"sha256:{source.sha256}"'
+        if conditional_etag == expected_etag and conditional_content_id == str(
+            source.content_id
+        ):
+            return ("not_modified", source)
         return await svc.capture_authorized(
             db, context, original_binary_response.capture_download
+        )
+
+    if conditional_etag and conditional_content_id:
+        try:
+            outcome = await capture()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            captured = exc
+
+            async def rethrow():
+                raise captured
+
+            return await _binary_response(
+                resource, request, rethrow, image_headers=headers
+            )
+        if isinstance(outcome, tuple) and outcome[0] == "not_modified":
+            source = outcome[1]
+            return Response(
+                status_code=304,
+                headers={
+                    "Cache-Control": "no-store",
+                    "ETag": f'"sha256:{source.sha256}"',
+                    "X-Content-SHA256": source.sha256,
+                    "X-Original-Content-Id": str(source.content_id),
+                    "X-Original-Owner-Kind": source.owner_kind,
+                    "X-Original-Size-Bytes": str(source.size_bytes),
+                },
+            )
+
+        async def already_captured():
+            return outcome
+
+        return await _binary_response(
+            resource, request, already_captured, image_headers=headers
         )
 
     return await _binary_response(resource, request, capture, image_headers=headers)

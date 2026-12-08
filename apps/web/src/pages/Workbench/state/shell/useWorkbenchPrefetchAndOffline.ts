@@ -2,19 +2,23 @@ import { useCallback, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToastStore } from "@/components/ui/Toast";
 import { captureOriginalOwner, isOriginalOwnerCurrent, originalOwnerKey } from "@/api/originals";
+import { pointCloudManifestQueryKey } from "@/api/pointCloudOriginals";
 import { predictionsApi } from "@/api/predictions";
 import { projectsApi } from "@/api/projects";
 import { tasksApi } from "@/api/tasks";
+import { videoDerivativeOwnerKey } from "@/api/videoDerivatives";
+import { videoTrackerApi } from "@/api/videoTracker";
+import { prefetchOriginalVideoLease } from "@/hooks/useOriginalVideoPlayback";
 import { projectAccessQueryKey } from "@/hooks/useProjectAccess";
 import { useAuthStore } from "@/stores/authStore";
 import type { TaskResponse } from "@/types";
-import { readOriginalImage } from "@/utils/originalImageCache";
+import { prefetchDecodedOriginalImage } from "@/utils/originalImageLoad";
+import { useWorkbenchPrimaryReady } from "../workbenchReadySignal";
 import type { StageKind } from "../../stages/types";
 import { imageTileDeviceBudget, singleImageFitsDecodedBudget } from "../../stage/imagePyramid";
 import { loadAbortableImage } from "../../stage/useAbortableImage";
 import { LARGE_IMAGE_TILES_ENABLED } from "../../stage/useWorkbenchImageSource";
 import type { OfflineOp } from "../offlineQueue";
-import { TASK_NAVIGATION_SETTLE_MS } from "../taskNavigation";
 import type { useAnnotationHistory } from "../useAnnotationHistory";
 import {
   useWorkbenchOfflineQueue,
@@ -50,9 +54,11 @@ export function useWorkbenchPrefetchAndOffline({
   const pushToast = useToastStore((state) => state.push);
   const queryClient = useQueryClient();
 
+  const primaryAssetReady = useWorkbenchPrimaryReady(taskId);
+
   useEffect(() => {
     const idx = tasks.findIndex((t) => t.id === taskId);
-    if (idx < 0 || (stageKind === "image" && imageReadPending)) return;
+    if (idx < 0 || !primaryAssetReady || (stageKind === "image" && imageReadPending)) return;
     const controller = new AbortController();
     const imageOwner = captureOriginalOwner();
     const imageCurrent = () => !controller.signal.aborted && isOriginalOwnerCurrent(imageOwner);
@@ -76,9 +82,21 @@ export function useWorkbenchPrefetchAndOffline({
       });
       if (stageKind === "image" && t.image_pyramid && LARGE_IMAGE_TILES_ENABLED) {
         if (!imageCurrent()) return;
+        const summary = t.image_pyramid;
         void queryClient
           .fetchQuery({
-            queryKey: ["image-pyramid", originalOwnerKey(), t.id, t.image_pyramid.generation],
+            queryKey: [
+              "image-pyramid",
+              originalOwnerKey(),
+              t.id,
+              summary.source_snapshot,
+              summary.profile_version,
+              summary.generation,
+              summary.width,
+              summary.height,
+              summary.status,
+              summary.required,
+            ] as const,
             queryFn: ({ signal }) => tasksApi.getImagePyramid(t.id, { signal }),
             staleTime: 30_000,
           })
@@ -94,21 +112,17 @@ export function useWorkbenchPrefetchAndOffline({
         !t.image_pyramid &&
         t.storage_mode !== "reference" &&
         t.original_identity_path &&
-        (next || !t.thumbnail_url) &&
         imageOwner &&
         imageCurrent() &&
         (!t.image_width ||
           !t.image_height ||
           singleImageFitsDecodedBudget(t.image_width, t.image_height, budget))
       ) {
-        void readOriginalImage(
+        void prefetchDecodedOriginalImage(
           { kind: "task", taskId: t.id },
-          {
-            owner: imageOwner,
-            signal: controller.signal,
-            priority: "prefetch",
-          },
-        ).catch(() => {});
+          imageOwner,
+          controller.signal,
+        );
       } else if (
         stageKind === "image" &&
         t.thumbnail_url &&
@@ -116,17 +130,45 @@ export function useWorkbenchPrefetchAndOffline({
         imageCurrent()
       ) {
         void loadAbortableImage(t.thumbnail_url, controller.signal).catch(() => {});
+      } else if (stageKind === "video" && next) {
+        const videoOwnerKey = videoDerivativeOwnerKey();
+        if (videoOwnerKey) {
+          void queryClient
+            .prefetchQuery({
+              queryKey: ["task-video-manifest", videoOwnerKey, t.id],
+              queryFn: ({ signal }) => tasksApi.getVideoManifest(t.id, { signal }),
+              staleTime: 60_000,
+            })
+            .catch(() => {});
+        }
+        if (imageOwner && t.original_identity_path) {
+          prefetchOriginalVideoLease({ kind: "task", taskId: t.id }, imageOwner);
+        }
+        void queryClient
+          .prefetchQuery({
+            queryKey: ["video-segments", t.id],
+            queryFn: ({ signal }) => videoTrackerApi.segments(t.id, { signal }),
+            staleTime: 30_000,
+          })
+          .catch(() => {});
+      } else if (stageKind === "3d" && next) {
+        void queryClient
+          .prefetchQuery({
+            queryKey: pointCloudManifestQueryKey(t.id),
+            queryFn: ({ signal }) => tasksApi.getPointCloudManifest(t.id, { signal }),
+            staleTime: 60_000,
+          })
+          .catch(() => {});
       }
     };
-    const timer = window.setTimeout(() => {
-      prefetch(tasks[idx + 1], true);
-      prefetch(tasks[idx - 1], false);
-    }, TASK_NAVIGATION_SETTLE_MS);
+    prefetch(tasks[idx + 1], true);
+    prefetch(tasks[idx + 2], true);
+    prefetch(tasks[idx - 1], false);
     return () => {
-      window.clearTimeout(timer);
       controller.abort();
     };
   }, [
+    primaryAssetReady,
     taskId,
     tasks,
     queryClient,

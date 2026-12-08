@@ -34871,7 +34871,8 @@
               3,
               4,
               5,
-              6
+              6,
+              7
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -39043,6 +39044,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "original_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OriginalIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "original_identity_path": {
             "anyOf": [
@@ -59314,6 +59325,16 @@
             ],
             "title": "Frame Index"
           },
+          "original_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OriginalIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "original_identity_path": {
             "anyOf": [
               {
@@ -73493,7 +73514,7 @@
                 }
               ]
             },
-            "maxItems": 11,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Data",
             "type": "array"
@@ -73544,7 +73565,8 @@
               3,
               4,
               5,
-              6
+              6,
+              7
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -73574,12 +73596,13 @@
                 "history",
                 "ai-task",
                 "video-tracker",
+                "video-chapters",
                 "tri-view",
                 "camera-view"
               ],
               "type": "string"
             },
-            "maxItems": 9,
+            "maxItems": 10,
             "minItems": 1,
             "title": "Anchors",
             "type": "array"
@@ -73610,6 +73633,7 @@
               "history",
               "ai-task",
               "video-tracker",
+              "video-chapters",
               "tri-view",
               "camera-view"
             ],
@@ -73724,6 +73748,7 @@
                   "history",
                   "ai-task",
                   "video-tracker",
+                  "video-chapters",
                   "tri-view",
                   "camera-view"
                 ],
@@ -73777,12 +73802,13 @@
                 "history",
                 "ai-task",
                 "video-tracker",
+                "video-chapters",
                 "tri-view",
                 "camera-view"
               ],
               "type": "string"
             },
-            "maxItems": 10,
+            "maxItems": 11,
             "title": "Views",
             "type": "array"
           }
@@ -73813,7 +73839,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceFloatingGroup"
             },
-            "maxItems": 10,
+            "maxItems": 11,
             "title": "Floatinggroups",
             "type": "array"
           },
@@ -73824,7 +73850,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspacePanel"
             },
-            "maxProperties": 10,
+            "maxProperties": 11,
             "minProperties": 5,
             "propertyNames": {
               "enum": [
@@ -73836,6 +73862,7 @@
                 "history",
                 "ai-task",
                 "video-tracker",
+                "video-chapters",
                 "tri-view",
                 "camera-view"
               ]
@@ -73931,6 +73958,7 @@
               "history",
               "ai-task",
               "video-tracker",
+              "video-chapters",
               "tri-view",
               "camera-view"
             ],
@@ -74016,7 +74044,7 @@
             "type": "string"
           },
           "index": {
-            "maximum": 9.0,
+            "maximum": 10.0,
             "minimum": 0.0,
             "title": "Index",
             "type": "integer"
@@ -74064,7 +74092,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspaceReturn"
             },
-            "maxProperties": 9,
+            "maxProperties": 10,
             "propertyNames": {
               "enum": [
                 "canvas",
@@ -74075,6 +74103,7 @@
                 "history",
                 "ai-task",
                 "video-tracker",
+                "video-chapters",
                 "tri-view",
                 "camera-view"
               ]

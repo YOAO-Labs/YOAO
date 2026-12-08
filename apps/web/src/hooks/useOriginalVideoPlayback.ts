@@ -33,6 +33,172 @@ const idle: Snapshot = {
   error: null,
 };
 const liveSessions = new Set<VideoSession>();
+
+interface WarmVideoEntry {
+  owner: OriginalOwner;
+  identity: OriginalIdentity;
+  lease: OriginalVideoLease;
+  token: string | null;
+}
+
+const MAX_WARM_VIDEO_LEASES = 4;
+const warmVideoLeases = new Map<string, WarmVideoEntry>();
+const inflightVideoPrefetch = new Map<
+  string,
+  {
+    owner: OriginalOwner;
+    controller: AbortController;
+    promise: Promise<WarmVideoEntry | null>;
+  }
+>();
+
+function warmVideoKey(owner: OriginalOwner, resource: VideoOriginalResource): string {
+  return JSON.stringify([owner.userId, owner.sessionId, originalResourcePath(resource)]);
+}
+
+function clearWarmVideoLeases(onUnload = false): void {
+  for (const job of inflightVideoPrefetch.values()) {
+    job.controller.abort();
+  }
+  inflightVideoPrefetch.clear();
+  for (const entry of warmVideoLeases.values()) {
+    if (onUnload) entry.lease.retireOnUnload();
+    else void entry.lease.release();
+  }
+  warmVideoLeases.clear();
+}
+
+function stashWarmVideoLease(
+  owner: OriginalOwner,
+  resource: VideoOriginalResource,
+  identity: OriginalIdentity,
+  lease: OriginalVideoLease,
+  token: string | null,
+): boolean {
+  if (!isOriginalOwnerCurrent(owner) || lease.expiresAt <= Date.now() + 15_000) {
+    return false;
+  }
+  const key = warmVideoKey(owner, resource);
+  const existing = warmVideoLeases.get(key);
+  if (existing && existing.lease !== lease) {
+    void existing.lease.release();
+    warmVideoLeases.delete(key);
+  }
+  warmVideoLeases.set(key, { owner, identity, lease, token });
+  while (warmVideoLeases.size > MAX_WARM_VIDEO_LEASES) {
+    const oldest = warmVideoLeases.entries().next().value as [string, WarmVideoEntry] | undefined;
+    if (!oldest) break;
+    warmVideoLeases.delete(oldest[0]);
+    void oldest[1].lease.release();
+  }
+  return true;
+}
+
+function takeWarmVideoLeaseSync(
+  owner: OriginalOwner,
+  resource: VideoOriginalResource,
+): WarmVideoEntry | null {
+  if (!isOriginalOwnerCurrent(owner)) return null;
+  const key = warmVideoKey(owner, resource);
+  const entry = warmVideoLeases.get(key);
+  if (!entry) return null;
+  warmVideoLeases.delete(key);
+  if (
+    !isOriginalOwnerCurrent(entry.owner) ||
+    entry.lease.expiresAt <= Date.now() + 5_000 ||
+    entry.token !== useAuthStore.getState().token
+  ) {
+    void entry.lease.release();
+    return null;
+  }
+  return entry;
+}
+
+async function takeInflightVideoPrefetch(
+  owner: OriginalOwner,
+  resource: VideoOriginalResource,
+  signal: AbortSignal,
+): Promise<WarmVideoEntry | null> {
+  const key = warmVideoKey(owner, resource);
+  const job = inflightVideoPrefetch.get(key);
+  if (!job || !isOriginalOwnerCurrent(job.owner)) return null;
+  const entry = await new Promise<WarmVideoEntry | null>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    void job.promise.then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(null);
+      },
+    );
+  });
+  if (!entry) return null;
+  const taken = takeWarmVideoLeaseSync(owner, resource);
+  return taken ?? null;
+}
+
+export function prefetchOriginalVideoLease(
+  resource: VideoOriginalResource,
+  owner: OriginalOwner,
+): void {
+  if (!isOriginalOwnerCurrent(owner)) return;
+  const key = warmVideoKey(owner, resource);
+  if (warmVideoLeases.has(key) || inflightVideoPrefetch.has(key)) return;
+  const controller = new AbortController();
+  const token = useAuthStore.getState().token;
+  const promise = (async (): Promise<WarmVideoEntry | null> => {
+    try {
+      const identity = Object.freeze({
+        ...(await describeOriginal(resource, { owner, signal: controller.signal })),
+      });
+      if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) return null;
+      const lease = await prepareOriginalVideo(resource, {
+        owner,
+        signal: controller.signal,
+        identity,
+      });
+      if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) {
+        void lease.release();
+        return null;
+      }
+      if (!stashWarmVideoLease(owner, resource, identity, lease, token)) {
+        void lease.release();
+        return null;
+      }
+      return { owner, identity, lease, token };
+    } catch {
+      return null;
+    } finally {
+      if (inflightVideoPrefetch.get(key)?.controller === controller) {
+        inflightVideoPrefetch.delete(key);
+      }
+    }
+  })();
+  inflightVideoPrefetch.set(key, { owner, controller, promise });
+}
+
+useAuthStore.subscribe(() => {
+  for (const [key, entry] of warmVideoLeases) {
+    if (!isOriginalOwnerCurrent(entry.owner)) {
+      warmVideoLeases.delete(key);
+      void entry.lease.release();
+    }
+  }
+  for (const [key, job] of inflightVideoPrefetch) {
+    if (!isOriginalOwnerCurrent(job.owner)) {
+      job.controller.abort();
+      inflightVideoPrefetch.delete(key);
+    }
+  }
+});
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => clearWarmVideoLeases(true));
+}
 const BACKGROUND_IDLE_MS = 3_000;
 
 function sourceMatches(video: HTMLVideoElement, path: string): boolean {
@@ -92,6 +258,28 @@ class VideoSession {
     window.addEventListener("focus", this.foreground);
     window.addEventListener("pagehide", this.onPageHide);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
+
+    if (this.identityPath === `/api/v1${originalResourcePath(this.resource)}-identity`) {
+      const warm = takeWarmVideoLeaseSync(this.owner, this.resource);
+      if (warm) {
+        this.lease = warm.lease;
+        this.preparedToken = warm.token;
+        this.snapshot = {
+          identity: warm.identity,
+          contentKey: JSON.stringify([
+            this.owner.userId,
+            this.owner.sessionId,
+            this.resource,
+            warm.identity.content_id,
+            warm.identity.sha256,
+          ]),
+          mediaPath: warm.lease.mediaPath,
+          status: "ready",
+          error: null,
+        };
+        this.schedule(warm.lease, undefined);
+      }
+    }
   }
   private alive(): boolean {
     return !this.disposed && !this.closing && isOriginalOwnerCurrent(this.owner);
@@ -219,6 +407,32 @@ class VideoSession {
         this.assertCurrent(controller.signal);
         if (this.identityPath !== `/api/v1${originalResourcePath(this.resource)}-identity`)
           throw new ApiError(409, "原视频身份查询路径无效，请刷新任务后重试");
+        if (!refreshIdentity && !this.lease) {
+          const warm =
+            takeWarmVideoLeaseSync(this.owner, this.resource) ??
+            (await takeInflightVideoPrefetch(this.owner, this.resource, controller.signal));
+          this.assertCurrent(controller.signal);
+          if (warm) {
+            this.lease = warm.lease;
+            this.preparedToken = warm.token;
+            this.update({
+              identity: warm.identity,
+              contentKey: JSON.stringify([
+                this.owner.userId,
+                this.owner.sessionId,
+                this.resource,
+                warm.identity.content_id,
+                warm.identity.sha256,
+              ]),
+              mediaPath: warm.lease.mediaPath,
+              status: "ready",
+              error: null,
+            });
+            this.schedule(warm.lease, undefined);
+            this.checkBackground();
+            return;
+          }
+        }
         let identity = this.snapshot.identity;
         if (!identity || refreshIdentity) {
           identity = await describeOriginal(this.resource, {
@@ -403,7 +617,27 @@ class VideoSession {
     clearTimeout(this.backgroundTimer);
     this.video?.removeEventListener("leavepictureinpicture", this.checkBackground);
     this.clearTimers();
-    this.releaseCurrent(false);
+    const stashed =
+      !this.closing &&
+      this.lease &&
+      this.snapshot.identity &&
+      isOriginalOwnerCurrent(this.owner) &&
+      stashWarmVideoLease(
+        this.owner,
+        this.resource,
+        this.snapshot.identity,
+        this.lease,
+        this.preparedToken,
+      );
+    if (stashed) {
+      if (this.video) {
+        this.video.removeAttribute("src");
+        this.video.load();
+      }
+      this.lease = null;
+    } else {
+      this.releaseCurrent(false);
+    }
     this.unsubscribe();
     window.removeEventListener("storage", this.onStorage);
     window.removeEventListener("focus", this.foreground);
@@ -465,7 +699,11 @@ export function useOriginalVideoPlayback({
     );
     session.current = owned;
     owned.bind(video);
-    owned.prepare();
+    if (owned.snapshot.status === "ready") {
+      setRendered({ key, value: owned.snapshot });
+    } else {
+      owned.prepare();
+    }
     return () => {
       if (session.current === owned) session.current = null;
       owned.dispose();

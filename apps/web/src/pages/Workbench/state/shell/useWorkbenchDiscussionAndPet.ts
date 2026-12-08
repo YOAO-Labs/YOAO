@@ -21,6 +21,7 @@ import type { StageKind } from "../../stages/types";
 import type { useDiscussionDraftStore } from "../DiscussionDraftProvider";
 import { useCanvasDraftPersistence } from "../useCanvasDraftPersistence";
 import { useDiscussionNavigation } from "../useDiscussionNavigation";
+import { useWorkbenchSecondaryReady } from "../workbenchReadySignal";
 import type { useWorkbenchState } from "../useWorkbenchState";
 import type { AiBox } from "../transforms";
 
@@ -148,10 +149,11 @@ export function useWorkbenchDiscussionAndPet({
     () => (annotationsReady ? (annotationsData ?? []).map((ann) => ann.id) : undefined),
     [annotationsData, annotationsReady],
   );
+  const secondaryReady = useWorkbenchSecondaryReady(taskId);
   const annotationCommentCountsQuery = useAnnotationCommentCounts(
     taskId,
     projectId,
-    (stageKind === "image" || stageKind === "video") && showAnnotationComments,
+    secondaryReady && (stageKind === "image" || stageKind === "video") && showAnnotationComments,
   );
   const annotationCommentCounts = annotationCommentCountsQuery.data?.counts;
   useCanvasDraftPersistence({

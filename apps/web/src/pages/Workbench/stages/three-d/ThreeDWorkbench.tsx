@@ -56,6 +56,11 @@ import { useCameraAnnotationMembers } from "@/hooks/useCameraAnnotationMembers";
 
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import { WORKBENCH_PET_SIZE, type WorkbenchPetDock } from "../../shell/pet/WorkbenchPet";
+import { useParams } from "react-router-dom";
+import {
+  markWorkbenchPrimaryAssetReady,
+  useWorkbenchSecondaryReady,
+} from "../../state/workbenchReadySignal";
 import { usePointCloudManifest } from "./usePointCloudManifest";
 import {
   type BoxPsr,
@@ -435,9 +440,10 @@ export function ThreeDWorkbench({
   const commitHistoryRef = useRef(history.commit);
   commitHistoryRef.current = history.commit;
 
-  const { data: task } = useTask(taskId ?? "");
-  const { data: project } = useProject(task?.project_id ?? "");
-  const projectAccess = useProjectAccess(task?.project_id ?? undefined);
+  const { id: routeProjectId } = useParams<{ id: string }>();
+  const resolvedProjectId = routeProjectId ?? "";
+  const { data: project } = useProject(resolvedProjectId);
+  const projectAccess = useProjectAccess(resolvedProjectId || undefined);
   const qualityAllowed = projectAccess.isManager || projectAccess.hasCapability("review.write");
   const qualityCanScanScene = userRole === "super_admin" || project?.owner_id === userId;
   const canManageCalibration = userRole === "super_admin" || project?.owner_id === userId;
@@ -453,8 +459,9 @@ export function ThreeDWorkbench({
       ),
     };
   }, [qualityPanelOpen, triFloatBounds]);
+  const secondaryReady = useWorkbenchSecondaryReady(taskId);
   const qualityIssuesQuery = usePointCloudQualityIssues({
-    projectId: qualityAllowed ? (task?.project_id ?? "") : "",
+    projectId: secondaryReady && qualityAllowed ? resolvedProjectId : "",
     sceneId: manifest?.scene_id ?? undefined,
     status: "open",
   });
@@ -890,6 +897,13 @@ export function ThreeDWorkbench({
     onTransformPreview: handleTransformPreview,
     onTransformCommit: handleTransformCommit,
   });
+
+  const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
+  useEffect(() => {
+    if (taskId && stats && !pointCloudLoading && loadedPointCloudUrl === activePointCloudUrl) {
+      markWorkbenchPrimaryAssetReady(taskId);
+    }
+  }, [taskId, stats, pointCloudLoading, loadedPointCloudUrl, activePointCloudUrl]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -2015,6 +2029,31 @@ export function ThreeDWorkbench({
     }
   }, [cameraMembers, enlargedCam?.name, enlargedCameraMember, pushToast]);
   const triViewElevated = enlargedCam !== null;
+  const visibleCameraRoles = useMemo(() => {
+    const roles = new Set<string>();
+    if (enlargedRole) roles.add(enlargedRole);
+    const dockedVisible =
+      cameraPresentation === "docked" && Boolean(dockLayout?.panelVisible["camera-view"]);
+    const floatingVisible =
+      cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true);
+    for (const camera of cameras) {
+      if (dockedVisible) {
+        roles.add(camera.role);
+      } else if (floatingVisible) {
+        const collapsed = cameraPanels[camera.role]?.collapsed ?? autoCollapseCameras;
+        if (!collapsed) roles.add(camera.role);
+      }
+    }
+    return roles;
+  }, [
+    autoCollapseCameras,
+    cameraPanels,
+    cameraPresentation,
+    cameras,
+    dockLayout?.cameraVisible,
+    dockLayout?.panelVisible,
+    enlargedRole,
+  ]);
   useLayoutEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -2678,7 +2717,12 @@ export function ThreeDWorkbench({
             {rendererError ? "Renderer 不可用" : rendererBackendLabel(rendererStatus)}
           </Badge>
           {stats && (
-            <span data-testid="pointcloud-stats">
+            <span
+              data-testid="pointcloud-stats"
+              data-loaded-task-id={
+                loadedPointCloudUrl === activePointCloudUrl ? (taskId ?? "") : ""
+              }
+            >
               {stats.renderedPoints.toLocaleString()} 点
               {stats.decimated && `(已抽稀自 ${stats.totalPoints.toLocaleString()})`}
             </span>
@@ -2911,7 +2955,7 @@ export function ThreeDWorkbench({
                 open
                 onOpenChange={setCalibrationSheetOpen}
                 taskId={taskId}
-                projectId={task?.project_id ?? null}
+                projectId={resolvedProjectId || null}
                 cameraName={enlargedCalibrationSource.name}
                 cameraRole={enlargedCalibrationSource.role}
                 calibration={enlargedCalibrationSource.calibration}
@@ -2938,6 +2982,7 @@ export function ThreeDWorkbench({
         visible={canvasVisible}
         prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu"}
         prefetchDecimateThreshold={performanceConfig.pcdDecimate}
+        visibleCameraRoles={visibleCameraRoles}
         selectedAnnotationIds={boxes
           .filter((box) => selectedIdSet.has(box.id))
           .map((box) => box.id)}

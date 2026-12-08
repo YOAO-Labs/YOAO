@@ -7,6 +7,7 @@ import builtins
 from hashlib import sha256
 from pathlib import Path
 import re
+import threading
 from typing import Protocol
 
 from yoao_assets_media.contract import (
@@ -18,6 +19,43 @@ from yoao_assets_media.contract import (
 )
 
 from .original_read import blocks_physical_source
+
+_MEDIA_S3_CLIENT_CACHE: dict[tuple, object] = {}
+_MEDIA_S3_CLIENT_LOCK = threading.Lock()
+
+
+def _cached_media_s3_client(
+    endpoint_url: str,
+    access_key: str,
+    secret_key: str,
+    region: str,
+    connect_timeout: float,
+    read_timeout: float,
+    max_attempts: int,
+    credentials: dict,
+):
+    import boto3
+
+    key = (
+        endpoint_url,
+        access_key,
+        secret_key,
+        region,
+        connect_timeout,
+        read_timeout,
+        max_attempts,
+    )
+    cached = _MEDIA_S3_CLIENT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _MEDIA_S3_CLIENT_LOCK:
+        cached = _MEDIA_S3_CLIENT_CACHE.get(key)
+        if cached is not None:
+            return cached
+        client = boto3.client("s3", endpoint_url=endpoint_url, **credentials)
+        _MEDIA_S3_CLIENT_CACHE[key] = client
+        return client
+
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _CACHE_KEY = re.compile(
@@ -180,7 +218,6 @@ class S3MediaStorage:
         self.cache_bucket = cache_bucket
         self._fixture_cache_resolver = fixture_cache_resolver
         if client is None or signer is None:
-            import boto3
             from botocore.config import Config
 
             config = Config(
@@ -189,6 +226,7 @@ class S3MediaStorage:
                 read_timeout=read_timeout,
                 retries={"mode": "standard", "total_max_attempts": max_attempts},
                 s3={"addressing_style": "path"},
+                max_pool_connections=32,
             )
             credentials = {
                 "aws_access_key_id": access_key,
@@ -197,9 +235,27 @@ class S3MediaStorage:
                 "config": config,
             }
             if client is None:
-                client = boto3.client("s3", endpoint_url=endpoint, **credentials)
+                client = _cached_media_s3_client(
+                    endpoint,
+                    access_key,
+                    secret_key,
+                    region,
+                    connect_timeout,
+                    read_timeout,
+                    max_attempts,
+                    credentials,
+                )
             if signer is None:
-                signer = boto3.client("s3", endpoint_url=public_endpoint, **credentials)
+                signer = _cached_media_s3_client(
+                    public_endpoint,
+                    access_key,
+                    secret_key,
+                    region,
+                    connect_timeout,
+                    read_timeout,
+                    max_attempts,
+                    credentials,
+                )
         self._client = client
         self._signer = signer
         from .additional_original import AdditionalOriginalTarget
