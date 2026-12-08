@@ -60,6 +60,16 @@
 - Avoid stacking borders, shadows, backgrounds, rounded corners, and padding across container levels. Preserve existing design tokens and component conventions.
 - **Design gate.** Before completing any frontend task, inspect the rendered UI. Remove nested card styling and any other container styling whose border, background, shadow, and corner radius can be removed without reducing usability. Do not mark the task complete while either remains.
 
+## State Management
+
+- Model non-trivial lifecycles explicitly.
+- Make illegal states unrepresentable.
+- Centralize state transition rules.
+- Maintain a single authoritative source of truth.
+- Derive redundant state instead of storing it.
+- Test invalid transitions and asynchronous races.
+- Avoid unnecessary state machine abstractions.
+
 ## Documentation and releases
 
 Before committing, update documentation affected by the change (in this repository or in `YOAO-Labs/YOAO-Docs` as applicable):
