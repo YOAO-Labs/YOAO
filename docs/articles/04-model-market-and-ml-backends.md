@@ -2,7 +2,7 @@
 
 > 发布平台：知乎、微信公众号、掘金等<br>
 > 推荐话题：数据标注、计算机视觉、MLOps、模型部署、人工智能、开源项目<br>
-> 项目地址：[GitHub](https://github.com/YOAO-Labs/ai-annotation-platform)<br>
+> 项目地址：[GitHub](https://github.com/YOAO-Labs/YOAO)<br>
 > 在线文档：[AI Annotation Platform Docs](https://yoao-labs.github.io/YOAO-Docs/)
 
 <!-- 发布时可删除上面的编辑信息。文中的仓库相对路径图片需要逐张上传到目标平台。 -->
@@ -117,7 +117,7 @@ Backend 的能力声明必须和实际实现一致。平台会把不受支持的
 
 AI Annotation Platform 采用 MIT License 开源。模型市场、ML Backend 协议、服务池路由和项目启用的实现、文档与测试都在同一个仓库里。
 
-- GitHub：<https://github.com/YOAO-Labs/ai-annotation-platform>
+- GitHub：<https://github.com/YOAO-Labs/YOAO>
 - 在线文档：<https://yoao-labs.github.io/YOAO-Docs/>
 - 模型市场：<https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/model-market>
 - ML Backend 注册：<https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/ml-backend-registry>

@@ -1,6 +1,6 @@
 # Echo ML Backend（最小协议参考实现）
 
-> 这是 [ML Backend 协议](https://yoao-labs.github.io/ai-annotation-platform/dev/reference/ml-backend-protocol) v2.1 的最小可跑参考实现。文档构建比较 [Echo 教程片段](https://yoao-labs.github.io/ai-annotation-platform/dev/ml-backend/starter#step-1-跑通-echo-示例)与 `main.py`；CI 用 `tests/` 运行实际端点合同。
+> 这是 [ML Backend 协议](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/inference-v2) v2.1 的最小可跑参考实现。文档构建比较 [Echo 教程片段](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/http-from-scratch#step-1-跑通-echo-示例)与 `main.py`；CI 用 `tests/` 运行实际端点合同。
 
 ## 快速开始
 
@@ -32,7 +32,7 @@ HOST=http://host.docker.internal:8000 ./test.sh
 
 ## 接入平台
 
-按[接入教程](https://yoao-labs.github.io/ai-annotation-platform/dev/ml-backend/starter)的直连步骤注册并启用样例，然后触发预测。使用平台进程可达的 base URL；平台在容器中时，按本地网络使用可访问的宿主地址。固定结果只证明协议链路，不证明真实模型。
+按[接入教程](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/http-from-scratch)的直连步骤注册并启用样例，然后触发预测。使用平台进程可达的 base URL；平台在容器中时，按本地网络使用可访问的宿主地址。固定结果只证明协议链路，不证明真实模型。
 
 ## 跑 contract tests
 
@@ -43,6 +43,6 @@ uv run --extra test pytest -q
 
 ## 把 echo 改成真 backend
 
-在 `main.py:predict()` 中把固定 demo bbox 替换为真实推理。完整改造路径见 [ML Backend 接入教程](https://yoao-labs.github.io/ai-annotation-platform/dev/ml-backend/starter)。
+在 `main.py:predict()` 中把固定 demo bbox 替换为真实推理。完整改造路径见 [ML Backend 接入教程](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/http-from-scratch)。
 
-多模型目录、variants 与交互式 prompt 见 [ML Backend 协议](https://yoao-labs.github.io/ai-annotation-platform/dev/reference/ml-backend-protocol)和同级的 `mock-v2-backend/` 示例。
+多模型目录、variants 与交互式 prompt 见 [ML Backend 协议](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/inference-v2)和同级的 `mock-v2-backend/` 示例。

@@ -28,8 +28,7 @@ PUBLIC_DOCS_STATUSES = {
     "blocked",
 }
 DOWNLOAD_USER_AGENT = (
-    "ai-annotation-platform-seed/1.0 "
-    "(https://github.com/YOAO-Labs/ai-annotation-platform)"
+    "ai-annotation-platform-seed/1.0 (https://github.com/YOAO-Labs/YOAO)"
 )
 
 

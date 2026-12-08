@@ -26,8 +26,7 @@ NUSCENES_REQUIRED_SCENES = ("scene-0061",)
 DOWNLOAD_PARTS = 8
 MAX_EXTRACTED_BYTES = 6 * 1024**3
 DOWNLOAD_USER_AGENT = (
-    "ai-annotation-platform-seed/1.0 "
-    "(https://github.com/YOAO-Labs/ai-annotation-platform)"
+    "ai-annotation-platform-seed/1.0 (https://github.com/YOAO-Labs/YOAO)"
 )
 
 

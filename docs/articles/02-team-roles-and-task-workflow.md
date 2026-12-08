@@ -3,7 +3,7 @@
 > 系列：AI Annotation Platform 产品拆解 · 第 2 篇<br>
 > 发布平台：知乎、微信公众号、掘金等<br>
 > 推荐话题：数据标注、计算机视觉、团队协作、权限管理、开源项目<br>
-> 项目地址：[GitHub](https://github.com/YOAO-Labs/ai-annotation-platform)<br>
+> 项目地址：[GitHub](https://github.com/YOAO-Labs/YOAO)<br>
 > 在线文档：[AI Annotation Platform Docs](https://yoao-labs.github.io/YOAO-Docs/)
 
 <!-- 发布时可删除上面的编辑信息。文中的仓库相对路径图片需要逐张上传到目标平台。 -->
@@ -115,7 +115,7 @@ _结构化原因用于统计常见质量问题，自由备注则帮助标注员�
 
 AI Annotation Platform 采用 MIT License 开源，支持图像、视频和点云标注，也包含 AI 预标注、模型工作流、审核、数据管理和多格式导出。
 
-- GitHub：<https://github.com/YOAO-Labs/ai-annotation-platform>
+- GitHub：<https://github.com/YOAO-Labs/YOAO>
 - 在线文档：<https://yoao-labs.github.io/YOAO-Docs/>
 - 用户与权限文档：<https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/user-management>
 - 批次与分配文档：<https://yoao-labs.github.io/YOAO-Docs/user-guide/projects/batch>
