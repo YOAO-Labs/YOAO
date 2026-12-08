@@ -202,8 +202,10 @@ function PanelTab({ api }: IDockviewPanelHeaderProps) {
       className="flex h-full min-w-0 items-center gap-1 pl-2 text-sm"
       data-workbench-layout-control
     >
-      <span className="truncate" title={title}>
-        {title}
+      <span className={cn("relative flex h-full min-w-0 items-center", styles.panelTabLabel)}>
+        <span className="truncate" title={title}>
+          {title}
+        </span>
       </span>
       {WORKBENCH_PANEL_REGISTRY[id].capabilities.hide && (
         <Tooltip name={`隐藏${title}`} side="bottom">

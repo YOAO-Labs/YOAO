@@ -79,8 +79,6 @@ function cn(...xs: Array<string | false | null | undefined>): string {
 }
 
 const TOPBAR_BTN_CLASS = "h-7 px-2.5 text-sm has-[>svg]:px-2.5";
-const TOPBAR_GHOST_BTN_CLASS =
-  "h-7 px-2 text-sm text-muted-foreground hover:text-foreground has-[>svg]:px-2 @max-[1100px]:w-7 @max-[1100px]:p-0 @max-[1100px]:has-[>svg]:px-0";
 const TOPBAR_ICON_BTN_CLASS =
   "h-7 w-7 justify-center p-0 has-[>svg]:px-0 border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
 const TOPBAR_NAV_BTN_CLASS = "h-7 w-7 justify-center p-0 has-[>svg]:px-0";
@@ -243,10 +241,9 @@ export function Topbar({
                 onClick={onBack}
                 title="返回"
                 aria-label="返回"
-                className={TOPBAR_GHOST_BTN_CLASS}
+                className={TOPBAR_ICON_BTN_CLASS}
               >
-                <Icon name="chevLeft" size={13} />
-                <span className="@max-[1100px]:hidden">返回</span>
+                <Icon name="arrowLeft" size={14} className="rtl:rotate-180" />
               </Button>
             )}
             {onToggleSide && (

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -162,6 +162,27 @@ export function VideoTrackPanel({
   const [joinOpen, setJoinOpen] = useState(false);
   const [colorPickerTrackId, setColorPickerTrackId] = useState<string | null>(null);
   const [actionsPinnedId, setActionsPinnedId] = useState<string | null>(null);
+  const pinnedActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!actionsPinnedId) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (pinnedActionsRef.current && !pinnedActionsRef.current.contains(event.target as Node)) {
+        setActionsPinnedId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActionsPinnedId(null);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [actionsPinnedId]);
   const canEditColor = !readOnly && Boolean(onSetTrackColor);
   const filteredVideoTracks = useMemo(
     () =>
@@ -462,13 +483,25 @@ export function VideoTrackPanel({
                     <KeyframeSourceStrip keyframes={track.keyframes} />
                   </div>
                   <div className="flex gap-1.5 items-center">
-                    <div className="relative flex items-center justify-end group/act">
+                    <div
+                      ref={actionsPinnedId === ann.id ? pinnedActionsRef : undefined}
+                      className="relative flex items-center justify-end group/act"
+                      onMouseLeave={(event) => {
+                        if (actionsPinnedId === ann.id) setActionsPinnedId(null);
+                        if (
+                          event.currentTarget.contains(document.activeElement) &&
+                          document.activeElement instanceof HTMLElement
+                        ) {
+                          document.activeElement.blur();
+                        }
+                      }}
+                    >
                       <div
                         className={cn(
                           "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
                           "pointer-events-none translate-x-1.5 opacity-0 transition-[opacity,translate] duration-[var(--sc-duration-color)] ease-[var(--sc-ease-out)] motion-reduce:translate-x-0 motion-reduce:transition-opacity",
                           "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
-                          "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
+                          "group-has-[:focus-visible]/act:pointer-events-auto group-has-[:focus-visible]/act:translate-x-0 group-has-[:focus-visible]/act:opacity-100",
                           actionsPinnedId === ann.id &&
                             "!pointer-events-auto !translate-x-0 !opacity-100",
                         )}

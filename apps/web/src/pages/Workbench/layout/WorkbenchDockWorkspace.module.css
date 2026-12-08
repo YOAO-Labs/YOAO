@@ -62,8 +62,17 @@
   clip-path: var(--workbench-clip) !important;
 }
 
-.workspace :global(.dv-tab.dv-active-tab) {
-  box-shadow: inset 0 -2px var(--sc-foreground);
+.workspace :global(.dv-tabs-container .dv-tab.dv-active-tab) .panelTabLabel::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -0.25rem;
+  width: 50%;
+  height: 2.5px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: var(--sc-foreground);
+  pointer-events: none;
 }
 
 .workspace :global(.dv-split-view-container) {

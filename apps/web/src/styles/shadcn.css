@@ -710,6 +710,28 @@ select:has(> option[disabled][hidden]) > option:disabled {
       @apply cursor-not-allowed opacity-50;
     }
   }
+
+  .tab-list:not([aria-orientation="vertical"]) .tab-trigger {
+    position: relative;
+
+    &[aria-selected="true"],
+    &[aria-current="page"] {
+      border-color: transparent;
+
+      &::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: -2px;
+        width: 50%;
+        height: 2.5px;
+        transform: translateX(-50%);
+        border-radius: 9999px;
+        background: var(--sc-foreground);
+        pointer-events: none;
+      }
+    }
+  }
 }
 
 @layer utilities {

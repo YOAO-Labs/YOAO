@@ -1,5 +1,5 @@
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -204,6 +204,27 @@ export function BoxListItem({
   const actionIdentity = `${isAi ? "prediction" : "annotation"}:${b.id}`;
   const [actionsPinnedId, setActionsPinnedId] = useState<string | null>(null);
   const actionsPinned = actionsPinnedId === actionIdentity;
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!actionsPinned) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
+        setActionsPinnedId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActionsPinnedId(null);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [actionsPinned]);
   const color = classColor(b.cls);
   const baseToolMeta = annotationToolMeta(b, imageWidth, imageHeight);
   const toolMeta =
@@ -323,13 +344,25 @@ export function BoxListItem({
             重试
           </button>
         )}
-        <div className="group/act relative flex items-center justify-end">
+        <div
+          ref={actionsRef}
+          className="group/act relative flex items-center justify-end"
+          onMouseLeave={(event) => {
+            if (actionsPinned) setActionsPinnedId(null);
+            if (
+              event.currentTarget.contains(document.activeElement) &&
+              document.activeElement instanceof HTMLElement
+            ) {
+              document.activeElement.blur();
+            }
+          }}
+        >
           <div
             className={cn(
               "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
               "pointer-events-none translate-x-1.5 opacity-0 transition-[opacity,translate] duration-[var(--sc-duration-color)] ease-[var(--sc-ease-out)] motion-reduce:translate-x-0 motion-reduce:transition-opacity",
               "group-hover/act:pointer-events-auto group-hover/act:translate-x-0 group-hover/act:opacity-100",
-              "group-focus-within/act:pointer-events-auto group-focus-within/act:translate-x-0 group-focus-within/act:opacity-100",
+              "group-has-[:focus-visible]/act:pointer-events-auto group-has-[:focus-visible]/act:translate-x-0 group-has-[:focus-visible]/act:opacity-100",
               actionsPinned && "!pointer-events-auto !translate-x-0 !opacity-100",
             )}
           >
