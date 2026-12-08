@@ -94,7 +94,12 @@ async def execute_directory_query(
                 return
             seen.add(user_id)
             result.append(
-                {"user_id": user_id, "name": name, "email": email, "kind": kind}
+                {
+                    "user_id": user_id,
+                    "user_name": name,
+                    "user_email": email,
+                    "kind": kind,
+                }
             )
 
         if project.owner_id is not None:
