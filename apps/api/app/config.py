@@ -276,8 +276,6 @@ class Settings(BaseSettings):
     identity_timeout_seconds: float = Field(default=20, gt=0, le=120)
     identity_auth_database_url: str = Field(default="", repr=False)
     identity_auth_database_url_file: str = ""
-    identity_session_database_url: str = Field(default="", repr=False)
-    identity_session_database_url_file: str = ""
     identity_account_database_url: str = Field(default="", repr=False)
     identity_account_database_url_file: str = ""
     identity_invitation_mail_timeout_seconds: float = Field(default=60, gt=0, le=120)

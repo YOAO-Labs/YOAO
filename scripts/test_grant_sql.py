@@ -204,7 +204,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "e2e_fixture",
             "recovery",
             "role_audit",
-            "sessions",
         ),
         "inference-grants.sql": (
             "backend_probe",

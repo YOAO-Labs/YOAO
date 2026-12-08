@@ -1846,6 +1846,6 @@ GRANT SELECT ON TABLE public.identity_user_preferences TO :"application_role";
 GRANT SELECT, UPDATE ON TABLE public.tasks TO :"application_role";
 GRANT SELECT, DELETE ON TABLE public.task_locks TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.identity_account_presence, public.user_invitations, public.identity_credential_mail_outbox, public.identity_deactivation_requests TO :"application_role";
-GRANT SELECT, INSERT, UPDATE ON TABLE public.password_reset_tokens, public.email_verification_tokens TO :"application_role";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.password_reset_tokens, public.email_verification_tokens, public.identity_revoked_jtis TO :"application_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.async_jobs TO :"application_role";
 GRANT SELECT ON TABLE public.prediction_execution_snapshots, public.failed_predictions, public.datasets, public.dataset_sources, public.dataset_scan_runs, public.dataset_registration_runs, public.dataset_quality_runs, public.dataset_quality_review_batches, public.dataset_quality_results, public.storage_locations, public.storage_connections TO :"application_role";
