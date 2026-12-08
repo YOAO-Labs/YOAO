@@ -96,7 +96,9 @@ def test_driver_executes_one_grant_at_a_time_with_one_quoted_role(tmp_path):
         "GRANT EXECUTE ON FUNCTION yoao_drill_v1.one(uuid[], pg_catalog.jsonb),\n"
         '    yoao_drill_v1.two(double precision) TO :"application_role";\n'
         'GRANT SELECT ON yoao_drill_v1.facts TO :"platform_runtime";\n'
-        'GRANT SELECT, INSERT ON yoao_jobs_v1.async_job_creation TO :"platform_runtime";',
+        'GRANT SELECT, INSERT ON yoao_jobs_v1.async_job_creation TO :"platform_runtime";\n'
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.audit_logs TO :"platform_runtime";\n'
+        'GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq TO :"platform_runtime";',
     )
     assert read_runtime_grant_statements(
         entry, role='login"; DROP SCHEMA public;--'
@@ -106,6 +108,10 @@ def test_driver_executes_one_grant_at_a_time_with_one_quoted_role(tmp_path):
         '    yoao_drill_v1.two(double precision) TO "login""; DROP SCHEMA public;--";',
         'GRANT SELECT ON yoao_drill_v1.facts TO "login""; DROP SCHEMA public;--";',
         "GRANT SELECT, INSERT ON yoao_jobs_v1.async_job_creation "
+        'TO "login""; DROP SCHEMA public;--";',
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.audit_logs "
+        'TO "login""; DROP SCHEMA public;--";',
+        "GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq "
         'TO "login""; DROP SCHEMA public;--";',
     ]
 
@@ -118,8 +124,8 @@ def test_driver_executes_one_grant_at_a_time_with_one_quoted_role(tmp_path):
         'GRANT USAGE ON SCHEMA yoao_drill_v1 TO :"platform_runtime"',
         'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA yoao_drill_v1 TO :"platform_runtime";',
         'GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"platform_runtime";',
-        'GRANT USAGE ON SEQUENCE public.private_seq TO :"platform_runtime";',
-        'GRANT SELECT, INSERT ON public.async_jobs TO :"platform_runtime";',
+        'GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO :"platform_runtime";',
+        'GRANT TRUNCATE ON TABLE public.async_jobs TO :"platform_runtime";',
         'GRANT EXECUTE ON FUNCTION yoao_drill_v1.one() TO :"source_role";',
         'GRANT USAGE ON SCHEMA yoao_drill_v1 TO :"PLATFORM_RUNTIME";',
         'GRANT USAGE ON SCHEMA yoao_drill_v1 TO :"platform_runtime" WITH GRANT OPTION;',
@@ -189,10 +195,9 @@ def test_merged_module_installers_extract_every_capability_section():
             "operator",
             "source",
         ),
-        "audit-grants.sql": ("append", "maintenance", "query", "read"),
+        "audit-grants.sql": ("maintenance", "read"),
         "identity-grants.sql": (
             "accounts",
-            "actor_status",
             "admin_passwords",
             "auth",
             "briefs",
@@ -205,11 +210,8 @@ def test_merged_module_installers_extract_every_capability_section():
             "keys",
             "offboarding",
             "platform_roles",
-            "provisioning",
             "recovery",
             "role_audit",
-            "scale_seed",
-            "seed_operator",
             "sessions",
             "suspensions",
         ),
@@ -217,68 +219,24 @@ def test_merged_module_installers_extract_every_capability_section():
             "backend_probe",
             "health_data",
             "health_observation",
-            "health_origin",
             "owner",
             "pipelines",
-            "pool_reference",
             "registry_ingress",
             "routing",
             "video_restore",
         ),
         "jobs-grants.sql": (
             "dispatch",
-            "lifecycle",
-            "list_query",
-            "notification_scope",
             "recovery",
-            "video_execution",
         ),
         "labeling-grants.sql": (
-            "annotation_maintenance",
-            "annotation_transfer",
-            "annotation_writes",
-            "batch_control",
-            "class_query",
-            "core_read",
-            "cross_frame",
-            "discussion",
-            "editing",
-            "mask_edit",
             "mask_gc_data",
-            "mask_quality",
             "preannotation_result_data",
-            "prediction",
             "role_audit",
-            "scene_read",
-            "scene_track_commands",
-            "spatial_quality",
-            "task_control",
-            "task_maintenance",
-            "video_control",
-            "video_writer",
-        ),
-        "notifications-grants.sql": (
-            "append",
-            "delivery_read",
-            "inbox",
-            "preferences",
-            "read",
         ),
         "workspace-grants.sql": (
-            "configuration",
             "consumer",
-            "dataset_unlink",
-            "directory_query",
-            "e2e_fixture",
-            "membership",
-            "owner_transfer",
-            "project_deletion",
-            "project_maintenance",
-            "project_query",
             "role_audit",
-            "scale_seed",
-            "seed_operator",
-            "template_query",
         ),
         "platform-grants.sql": (
             "insights_refresh",

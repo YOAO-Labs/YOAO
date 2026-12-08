@@ -1,14 +1,5 @@
-"""Portable Audit append, query, relation, and daily-projection contracts."""
+"""Portable Audit query, relation, and daily-projection contracts."""
 
-from .append_contract import (
-    APPEND_PROTOCOL,
-    AppendEvent,
-    AppendReceipt,
-    AppendReply,
-    AppendRequest,
-    decode_append_reply,
-    append_json_schema,
-)
 from .query_contract import (
     EXPORT_MAX_ROWS,
     QUERY_PROTOCOL,
@@ -41,13 +32,6 @@ from .daily_projection_contract import (
 )
 
 __all__ = [
-    "APPEND_PROTOCOL",
-    "AppendEvent",
-    "AppendReceipt",
-    "AppendReply",
-    "AppendRequest",
-    "decode_append_reply",
-    "append_json_schema",
     "QUERY_PROTOCOL",
     "EXPORT_MAX_ROWS",
     "AuditQueryAfter",

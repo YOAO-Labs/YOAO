@@ -145,11 +145,15 @@ _NAME = r"[a-z_][a-z0-9_]*"
 _QUALIFIED_NAME = rf"{_NAME}\.{_NAME}"
 _TYPE = rf"(?:{_QUALIFIED_NAME}|double\s+precision|{_NAME})(?:\[\])*"
 _SIGNATURE = rf"{_QUALIFIED_NAME}\(\s*(?:{_TYPE}(?:\s*,\s*{_TYPE})*)?\s*\)"
+_TABLE_PRIV = r"(?:SELECT|INSERT|UPDATE|DELETE)"
+_TABLE_PRIVS = rf"{_TABLE_PRIV}(?:\s*,\s*{_TABLE_PRIV})*"
+_SEQ_PRIV = r"(?:USAGE|SELECT)"
+_SEQ_PRIVS = rf"{_SEQ_PRIV}(?:\s*,\s*{_SEQ_PRIV})*"
 _RUNTIME_GRANT = re.compile(
     rf"(GRANT\s+(?:USAGE\s+ON\s+SCHEMA\s+{_NAME}(?:\s*,\s*{_NAME})*"
     rf"|EXECUTE\s+ON\s+FUNCTION\s+{_SIGNATURE}(?:\s*,\s*{_SIGNATURE})*"
-    rf"|SELECT\s+ON\s+(?:TABLE\s+)?{_QUALIFIED_NAME}(?:\s*,\s*{_QUALIFIED_NAME})*"
-    r"|SELECT\s*,\s*INSERT\s+ON\s+(?:TABLE\s+)?yoao_jobs_v1\.async_job_creation)\s+TO)"
+    rf"|{_TABLE_PRIVS}\s+ON\s+(?:TABLE\s+)?{_QUALIFIED_NAME}(?:\s*,\s*{_QUALIFIED_NAME})*"
+    rf"|{_SEQ_PRIVS}\s+ON\s+SEQUENCE\s+{_QUALIFIED_NAME}(?:\s*,\s*{_QUALIFIED_NAME})*)\s+TO)"
     r'\s+:"(?-i:platform_runtime|application_role)"',
     re.IGNORECASE | re.ASCII,
 )

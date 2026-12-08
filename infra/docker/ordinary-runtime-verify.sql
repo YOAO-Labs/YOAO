@@ -3,6 +3,8 @@ DECLARE
     runtime_role text := pg_catalog.current_setting('yoao.application_role');
     runtime_oid oid := (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = runtime_role);
     creation_view oid := 'yoao_jobs_v1.async_job_creation'::pg_catalog.regclass;
+    migrated_tables oid[] := ARRAY['public.audit_logs'::pg_catalog.regclass];
+    migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;
     signature text;
 BEGIN
@@ -22,9 +24,17 @@ BEGIN
         IF target.relowner = runtime_oid OR EXISTS (
             SELECT FROM pg_catalog.aclexplode(target.relacl) AS a
             WHERE a.grantee IN (0,runtime_oid) AND (
-                a.grantee = 0 OR target.relkind <> 'v' OR a.is_grantable
-                OR NOT (a.privilege_type = 'SELECT'
-                        OR target.oid = creation_view AND a.privilege_type = 'INSERT')
+                a.grantee = 0 OR a.is_grantable
+                OR NOT (
+                    (target.relkind = 'v' AND (
+                        a.privilege_type = 'SELECT'
+                        OR (target.oid = creation_view AND a.privilege_type = 'INSERT')
+                    ))
+                    OR (target.relkind IN ('r','p') AND target.oid = ANY(migrated_tables)
+                        AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE'))
+                    OR (target.relkind = 'S' AND target.oid = ANY(migrated_sequences)
+                        AND a.privilege_type IN ('USAGE','SELECT'))
+                )
             )
         ) OR EXISTS (
             SELECT FROM pg_catalog.pg_attribute AS attribute CROSS JOIN LATERAL

@@ -8,11 +8,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.state import InstanceState
-
-from app.modules.audit.append_contract import AppendEvent, AppendRequest
-from app.modules.audit.postgres import AuditAppendPostgresData
 
 from app.db.models.audit_log import AuditLog
 from app.db.models.user import User
@@ -206,7 +202,7 @@ def export_metadata_header(
     JSON 走 `_export_meta` 顶层字段；CSV 走 `# ...` 注释行（标准 CSV 解析器会忽略，
     Excel / pandas read_csv(comment='#') 也支持）。
     """
-    from datetime import datetime, timezone
+    from datetime import timezone
 
     actor_email = getattr(actor, "email", None) or "anonymous"
     rid = request_id_var.get() or ""
@@ -230,8 +226,8 @@ async def append_http_metadata(db: AsyncSession, payload: dict[str, Any]) -> Non
         except (ValueError, TypeError):
             actor_id = None
 
-    def _event(aid: UUID | None) -> AppendEvent:
-        return AppendEvent(
+    def _row(aid: UUID | None) -> AuditLog:
+        return AuditLog(
             actor_id=aid,
             actor_email=None,
             actor_role=payload.get("actor_role"),
@@ -247,9 +243,8 @@ async def append_http_metadata(db: AsyncSession, payload: dict[str, Any]) -> Non
         )
 
     try:
-        await AuditAppendPostgresData(db).append(
-            AppendRequest.create([_event(actor_id)])
-        )
+        db.add(_row(actor_id))
+        await db.flush()
     except IntegrityError:
         await db.rollback()
         if actor_id is None:
@@ -257,7 +252,8 @@ async def append_http_metadata(db: AsyncSession, payload: dict[str, Any]) -> Non
         logger.warning(
             "audit actor_id=%s not in users; persisted as anonymous", actor_id
         )
-        await AuditAppendPostgresData(db).append(AppendRequest.create([_event(None)]))
+        db.add(_row(None))
+        await db.flush()
 
 
 async def _resolve_actor_fields(
@@ -283,37 +279,6 @@ async def _resolve_actor_fields(
 
 class AuditService:
     """业务层显式打点。同事务 flush，由调用方 commit。"""
-
-    @staticmethod
-    async def _append_events(
-        db: AsyncSession, events: list[AppendEvent]
-    ) -> list[AuditLog]:
-        reply = await AuditAppendPostgresData(db).append(AppendRequest.create(events))
-        rows: list[AuditLog] = []
-        with db.no_autoflush:
-            for event, receipt in zip(events, reply.data.events, strict=True):
-                row = AuditLog(
-                    id=int(receipt.id),
-                    created_at=datetime.fromisoformat(
-                        receipt.created_at.replace("Z", "+00:00")
-                    ),
-                    actor_id=event.actor_id,
-                    actor_email=event.actor_email,
-                    actor_role=event.actor_role,
-                    action=event.action,
-                    target_type=event.target_type,
-                    target_id=event.target_id,
-                    method=event.method,
-                    path=event.path,
-                    status_code=event.status_code,
-                    ip=event.ip,
-                    detail_json=event.detail_json,
-                    request_id=event.request_id,
-                )
-                make_transient_to_detached(row)
-                rows.append(await db.merge(row, load=False))
-        await db.flush()
-        return rows
 
     @staticmethod
     async def log(
@@ -342,7 +307,7 @@ class AuditService:
         )
         ip = origin.ip if origin is not None else extract_client_ip(request)
         actor_id, actor_email, actor_role = await _resolve_actor_fields(db, actor)
-        event = AppendEvent(
+        row = AuditLog(
             actor_id=actor_id,
             actor_email=actor_email,
             actor_role=actor_role,
@@ -356,7 +321,9 @@ class AuditService:
             detail_json=detail,
             request_id=rid or None,
         )
-        return (await AuditService._append_events(db, [event]))[0]
+        db.add(row)
+        await db.flush()
+        return row
 
     @staticmethod
     async def log_many(
@@ -388,24 +355,25 @@ class AuditService:
         )
         ip = origin.ip if origin is not None else extract_client_ip(request)
         actor_id, actor_email, actor_role = await _resolve_actor_fields(db, actor)
-        events: list[AppendEvent] = []
-        for it in items:
-            events.append(
-                AppendEvent(
-                    actor_id=actor_id,
-                    actor_email=actor_email,
-                    actor_role=actor_role,
-                    action=action_str,
-                    target_type=target_type,
-                    target_id=str(it["target_id"])
-                    if it.get("target_id") is not None
-                    else None,
-                    method=method,
-                    path=path,
-                    status_code=status_code,
-                    ip=ip,
-                    detail_json=it.get("detail"),
-                    request_id=rid or None,
-                )
+        rows = [
+            AuditLog(
+                actor_id=actor_id,
+                actor_email=actor_email,
+                actor_role=actor_role,
+                action=action_str,
+                target_type=target_type,
+                target_id=str(it["target_id"])
+                if it.get("target_id") is not None
+                else None,
+                method=method,
+                path=path,
+                status_code=status_code,
+                ip=ip,
+                detail_json=it.get("detail"),
+                request_id=rid or None,
             )
-        return await AuditService._append_events(db, events)
+            for it in items
+        ]
+        db.add_all(rows)
+        await db.flush()
+        return rows
