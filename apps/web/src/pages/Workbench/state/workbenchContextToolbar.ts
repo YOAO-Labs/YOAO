@@ -8,7 +8,11 @@ interface ContextToolbarEligibility {
   capabilityRecovery: boolean;
 }
 
-export function resolveContextToolbar(eligibility: ContextToolbarEligibility) {
+export type ContextToolbarKind = "mask" | "interactive" | "tracker" | "secondary" | "recovery";
+
+export function resolveContextToolbar(
+  eligibility: ContextToolbarEligibility,
+): ContextToolbarKind | null {
   if (eligibility.maskActive) return "mask";
   if (eligibility.seedCollecting) return null;
   if (eligibility.interactiveActive) return "interactive";

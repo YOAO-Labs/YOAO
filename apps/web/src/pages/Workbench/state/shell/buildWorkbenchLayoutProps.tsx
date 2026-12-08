@@ -1,0 +1,1396 @@
+import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "react";
+import type { AnnotationResponse, TaskResponse } from "@/types";
+import type { ProjectResponse } from "@/api/projects";
+import type { AnnotationCommentAnchor } from "@/api/comments";
+import type { VideoSegment } from "@/api/videoTracker";
+import type { MaskQcIssue } from "@/api/maskQc";
+import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
+import { annotationGuideVersion } from "@/utils/annotationGuide";
+import type { WorkbenchWorkspaceCommands } from "../../layout/workbenchPanelRegistry";
+import type { WorkbenchLayout } from "../../shell/WorkbenchLayout";
+import type { SelectedAnnotationCardProps } from "../../shell/SelectedAnnotationCard";
+import { WorkbenchStageOverlays } from "../../shell/WorkbenchStageOverlays";
+import { VideoTrackQualitySidebar } from "../../sidebar/VideoTrackQualitySidebar";
+import { VideoChapterSidebar } from "../../stage/VideoChapterSidebar";
+import type { VideoStageControls } from "../../stage/videoStageControls";
+import type { TrackFilter } from "../../stage/VideoTrackPanel";
+import type { VideoTimelineChapterControls } from "../../stage/VideoPlaybackOverlay";
+import { TOOL_REGISTRY } from "../../stage/tools";
+import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
+import type { ToolUnitId } from "@/constants/toolUnits";
+import type { StageKind } from "../../stages/types";
+import type { useImageAnnotationActions } from "../../stages/image/useImageAnnotationActions";
+import type { useVideoAnnotationActions } from "../../stages/video/useVideoAnnotationActions";
+import { useActiveIssueStore } from "../useActiveIssueStore";
+import { attributeSchemaForUnit } from "../useToolBindings";
+import { buildPredictParams } from "../useWorkbenchShellModel.helpers";
+import type { useWorkbenchState } from "../useWorkbenchState";
+import type { useDiscussionDraftStore } from "../DiscussionDraftProvider";
+import type { useWorkbenchAiRequest } from "../useWorkbenchAiRequest";
+import type {
+  useMaskQcReview,
+  MaskQcLocalAiCandidate,
+  MaskQcTrackerCandidate,
+} from "../useMaskQcReview";
+import type { useWorkbenchOfflineQueue } from "../useWorkbenchOfflineQueue";
+import type { useAnnotationHistory } from "../useAnnotationHistory";
+import type { useMaskEditorSession } from "../useMaskEditorSession";
+import type { useMaskMutationWorkflows } from "../useMaskMutationWorkflows";
+import type { useIssuePins } from "../useIssuePins";
+import type { buildWorkbenchDialogProps } from "./buildWorkbenchDialogProps";
+import type { useWorkbenchAiExecution, useWorkbenchAiRouting } from "./useWorkbenchAiRouting";
+import type { useWorkbenchDiscussionAndPet } from "./useWorkbenchDiscussionAndPet";
+import type { useWorkbenchInteractiveAi } from "./useWorkbenchInteractiveAi";
+import type { useWorkbenchMaskAndVideoSam } from "./useWorkbenchMaskAndVideoSam";
+import type { useWorkbenchSelectionAndContinuous } from "./useWorkbenchSelectionAndContinuous";
+import type { useWorkbenchVideoDomain } from "./useWorkbenchVideoDomain";
+import type { useWorkbenchWorkspaceUi } from "./useWorkbenchWorkspaceUi";
+
+type WorkbenchLayoutReady = Omit<ComponentProps<typeof WorkbenchLayout>, "videoTracker">;
+type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
+
+export interface BuildWorkbenchLayoutPropsParams {
+  mode: "annotate" | "review";
+  stageKind: StageKind;
+  isVideoTask: boolean;
+  projectId: string | undefined;
+  projectName: string;
+  projectDisplayId: string;
+  currentProject: ProjectResponse | undefined;
+  task: TaskResponse;
+  taskId: string | undefined;
+  taskIdx: number;
+  tasks: TaskResponse[];
+  tasksTotal: number;
+  isTaskListLoading: boolean;
+  hasNextPage: boolean | undefined;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => void;
+  selectTask: (taskId: string) => void;
+  activeBatches: ComponentProps<typeof WorkbenchLayout>["taskQueue"]["batches"];
+  selectedBatchId: string | null;
+  handleSelectBatch: (batchId: string | null) => void;
+  isOwner: boolean;
+  navigate: (to: string) => void;
+  meUserId: string | undefined;
+  s: WorkbenchStoreState;
+  workspaceCommands: RefObject<WorkbenchWorkspaceCommands | null>;
+  videoDomain: ReturnType<typeof useWorkbenchVideoDomain>;
+  aiRouting: ReturnType<typeof useWorkbenchAiRouting>;
+  interactiveAi: ReturnType<typeof useWorkbenchInteractiveAi>;
+  aiExecution: ReturnType<typeof useWorkbenchAiExecution>;
+  maskDomain: ReturnType<typeof useWorkbenchMaskAndVideoSam>;
+  discussionAndPet: ReturnType<typeof useWorkbenchDiscussionAndPet>;
+  workspaceUi: ReturnType<typeof useWorkbenchWorkspaceUi>;
+  selectionAndContinuous: ReturnType<typeof useWorkbenchSelectionAndContinuous>;
+  dialogProps: ReturnType<typeof buildWorkbenchDialogProps>;
+  imageActions: ReturnType<typeof useImageAnnotationActions>;
+  videoActions: ReturnType<typeof useVideoAnnotationActions>;
+  maskMutations: ReturnType<typeof useMaskMutationWorkflows>;
+  issuePins: ReturnType<typeof useIssuePins>;
+  offlineQ: ReturnType<typeof useWorkbenchOfflineQueue>;
+  classes: string[];
+  classesConfig: ComponentProps<typeof WorkbenchLayout>["taskQueue"]["classesConfig"];
+  editingClassClasses: string[];
+  recentClasses: string[];
+  toolView: {
+    toolUnitId: ToolUnitId;
+    attributeSchema: ComponentProps<typeof WorkbenchLayout>["inspector"]["attributeSchema"];
+    keypointSchema: NonNullable<
+      ComponentProps<typeof WorkbenchLayout>["stageHost"]["video"]
+    >["keypointSchema"];
+  };
+  enabledToolUnits: Set<string> | null;
+  isVideoToolEnabled: (tool: WorkbenchStoreState["videoTool"]) => boolean;
+  imageMaskSizeDisabledReason: string | undefined;
+  requestImageTool: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetTool"];
+  requestVideoTool: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetVideoTool"];
+  requestVideoToolScope: ComponentProps<typeof WorkbenchLayout>["toolDock"]["onSetVideoToolScope"];
+  videoToolConfirmationOpen: boolean;
+  settleVideoToolConfirmation: (confirmed: boolean) => void;
+  requestVideoSelection: ComponentProps<typeof WorkbenchLayout>["inspector"]["onSelectVideoObject"];
+  contentBlockedReason: ComponentProps<typeof WorkbenchLayout>["banners"]["contentBlockedReason"];
+  contentBlockedDetail: ComponentProps<typeof WorkbenchLayout>["banners"]["contentBlockedDetail"];
+  retryWorkbenchImagePyramid: (() => Promise<void>) | undefined;
+  lockError: string | null;
+  lockConflict: ComponentProps<typeof WorkbenchLayout>["banners"]["lockConflict"];
+  remainingMs: number | null;
+  modeState: {
+    diffMode?: ComponentProps<typeof WorkbenchLayout>["statusBar"]["diffMode"];
+    onSetDiffMode?: ComponentProps<typeof WorkbenchLayout>["statusBar"]["onSetDiffMode"];
+    banners?: ComponentProps<typeof WorkbenchLayout>["banners"]["modeBanner"];
+    topbarActions: {
+      canWithdraw?: boolean;
+      canReopen?: boolean;
+      isWithdrawing?: boolean;
+      isReopening?: boolean;
+      onWithdraw?: () => void;
+      onReopen?: () => void;
+      isSkipping?: boolean;
+      onSkip?: ComponentProps<typeof WorkbenchLayout>["topbar"]["onSkip"];
+      onApprove?: () => void;
+      onReject?: () => void;
+      isApproving?: boolean;
+      isRejecting?: boolean;
+      reviewInfoSlot?: ReactNode;
+      onSubmit?: () => void;
+      onSmartNextOpen?: () => void;
+      onSmartNextUncertain?: () => void;
+    };
+    bannerActions: {
+      canWithdraw: boolean;
+      isWithdrawing: boolean;
+      isReopening: boolean;
+      isAcceptingRejection: boolean;
+      onWithdraw: () => void;
+      onReopen: () => void;
+      onAcceptRejection: () => void;
+    };
+  };
+  isLocked: boolean;
+  isLockedForActions: boolean;
+  scenePlaybackActive: boolean;
+  setScenePlayback: (active: boolean) => void;
+  scenePropagationPending: boolean;
+  pendingWorkbenchWrites: number;
+  pendingAnnotationWrites: number;
+  sceneWriteBlocked: boolean;
+  submitBlockedReason: string | null;
+  isSubmittingTask: boolean;
+  currentBatchStatus: string | undefined;
+  onBack: () => void;
+  setShowHotkeys: (open: boolean) => void;
+  showHotkeys: boolean;
+  setWorkbenchSettingsOpen: (open: boolean) => void;
+  workbenchSettingsOpen: boolean;
+  navigateTask: (dir: "prev" | "next") => void;
+  handleSubmitTask: () => void;
+  currentVideoSegment: VideoSegment | null;
+  navigateFromNotification: ComponentProps<
+    typeof WorkbenchLayout
+  >["topbar"]["onNotificationNavigate"];
+  maskEditor: ReturnType<typeof useMaskEditorSession>;
+  hasPendingMaskDraft: boolean;
+  maskQcReview: ReturnType<typeof useMaskQcReview>;
+  maskQcAiCandidateRef: MutableRefObject<MaskQcLocalAiCandidate | null>;
+  getMaskQcTrackerCandidates: (issue: MaskQcIssue, targetFrame: number) => MaskQcTrackerCandidate[];
+  maskCompareInteractionBlocked: boolean;
+  annotationsData: AnnotationResponse[] | undefined;
+  visibleAnnotationsData: AnnotationResponse[];
+  annotationsRef: MutableRefObject<AnnotationResponse[]>;
+  fitTick: number;
+  setFitTick: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["setFitTick"];
+  setCursor: (cursor: { x: number; y: number } | null) => void;
+  cursor: { x: number; y: number } | null;
+  crossFramePropagate: ComponentProps<
+    typeof WorkbenchLayout
+  >["stageHost"]["common"]["onCrossFramePropagate"];
+  crossFramePropagateBatch: ComponentProps<
+    typeof WorkbenchLayout
+  >["stageHost"]["common"]["onCrossFramePropagateBatch"];
+  crossFramePropagateToTask: ComponentProps<
+    typeof WorkbenchLayout
+  >["stageHost"]["common"]["onCrossFramePropagateToTask"];
+  crossFrameInterpolate: ComponentProps<
+    typeof WorkbenchLayout
+  >["stageHost"]["common"]["onCrossFrameInterpolate"];
+  navigateScenePreview: ComponentProps<
+    typeof WorkbenchLayout
+  >["stageHost"]["common"]["onNavigateSceneFrame"];
+  videoControlsRef: RefObject<VideoStageControls | null>;
+  videoTimelineChapterControls: VideoTimelineChapterControls | undefined;
+  spacePan: boolean;
+  markSpacePanDrag: () => void;
+  rasterResources: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["resourceCoordinator"];
+  imageAnnotationMaskRecords: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["rasterMaskRecords"];
+  imagePredictionMaskRecords: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["predictionRasterMaskRecords"];
+  imageRasterMasksStatusById: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["rasterMaskStatusById"];
+  imageRasterMasksRetry: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["onRetryRasterMask"];
+  fileUrl: string | null;
+  workbenchImageSource: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["imageSource"];
+  workbenchImagePreview: string | null;
+  imageMediaKey: string | null;
+  blurhash: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  thumbnailUrl: string | null;
+  nudgeMap: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["nudgeMap"];
+  pendingGeomMap: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["pendingGeomMap"];
+  userBoxes: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["userBoxes"];
+  vp: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["vp"];
+  setVp: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["setVp"];
+  secondaryBarHidden: boolean;
+  setSecondaryBarHidden: (hidden: boolean) => void;
+  canUseSecondaryInference: boolean;
+  canConfigureSecondaryInference: boolean;
+  handleSetExemplarOutputMode: (mode: WorkbenchStoreState["exemplarOutputMode"]) => void;
+  handleFillAttribute: ComponentProps<typeof WorkbenchLayout>["inspector"]["onFillAttribute"];
+  handleEnsureAttributeFields: (
+    fields: Parameters<
+      NonNullable<ComponentProps<typeof WorkbenchStageOverlays>["handleEnsureAttributeFields"]>
+    >[0],
+  ) => Promise<void>;
+  projectAttributeKeys: Set<string>;
+  handleCommitPolygonSlice: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["onCommitPolygonSlice"];
+  setStageGeom: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["onStageGeometry"];
+  stageGeom: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["editors"]
+  >["stageGeom"];
+  hoveredCommentShapes:
+    | NonNullable<
+        ComponentProps<typeof WorkbenchLayout>["stageHost"]["editors"]
+      >["historicalShapes"]
+    | null;
+  history: ReturnType<typeof useAnnotationHistory>;
+  issueNavigation: ReturnType<typeof useIssuePins>["issueNavigation"];
+  onSeekIssueFrame: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["editors"]
+  >["onSeekIssueFrame"];
+  preannotationProgress: ComponentProps<
+    typeof WorkbenchLayout
+  >["statusBar"]["preannotationProgress"];
+  preannotationConn: ComponentProps<typeof WorkbenchLayout>["statusBar"]["preannotationConn"];
+  preannotationRetries: number;
+  avgMs: number | null;
+  remainingTaskCount: number;
+  saveState: ComponentProps<typeof WorkbenchLayout>["statusBar"]["saveState"];
+  orphanAnnotationIds: Set<string>;
+  imageMaskPersistenceMode: "native" | "legacy" | "blocked";
+  selectedAnnotationForPanel: AnnotationResponse | null;
+  handleUpdateAttributes: ComponentProps<typeof WorkbenchLayout>["inspector"]["onUpdateAttributes"];
+  onBulkUpdateAttributes: (ids: string[], patch: Record<string, unknown>) => void;
+  hasMorePredictions: boolean;
+  isFetchingMorePredictions: boolean;
+  onFetchMorePredictions: () => void;
+  renderVideoTrackSidebar: (frameFilter: TrackFilter, view?: "roster" | "card") => ReactNode;
+  selectionCard: SelectedAnnotationCardProps | null;
+  aiRequest: ReturnType<typeof useWorkbenchAiRequest>;
+  aiRunning: boolean;
+  taskAiMeta: { totalCost: number; avgMs: number | null; count: number };
+  hideOrphanAnnotations: boolean;
+  setHideOrphanAnnotations: (updater: (value: boolean) => boolean) => void;
+  conflictOpen: boolean;
+  handleConflictReload: () => void;
+  handleConflictOverwrite: () => void;
+  setConflictOpen: (open: boolean) => void;
+  discussionDraftStore: ReturnType<typeof useDiscussionDraftStore>;
+  videoCommentAnchor: AnnotationCommentAnchor | null;
+}
+
+const SIDEBAR_MIN_PX = 180;
+const SIDEBAR_MAX_PX = 600;
+const SIDEBAR_RESET_PX = 240;
+const noopResize = () => undefined;
+
+export function buildWorkbenchLayoutProps(
+  params: BuildWorkbenchLayoutPropsParams,
+): WorkbenchLayoutReady {
+  const {
+    mode,
+    stageKind,
+    isVideoTask,
+    projectId,
+    projectName,
+    projectDisplayId,
+    currentProject,
+    task,
+    taskId,
+    taskIdx,
+    tasks,
+    tasksTotal,
+    isTaskListLoading,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    selectTask,
+    activeBatches,
+    selectedBatchId,
+    handleSelectBatch,
+    isOwner,
+    navigate,
+    meUserId,
+    s,
+    workspaceCommands,
+    videoDomain,
+    aiRouting,
+    interactiveAi,
+    aiExecution,
+    maskDomain,
+    discussionAndPet,
+    workspaceUi,
+    selectionAndContinuous,
+    dialogProps,
+    imageActions,
+    videoActions,
+    maskMutations,
+    issuePins,
+    offlineQ,
+    classes,
+    classesConfig,
+    editingClassClasses,
+    recentClasses,
+    toolView,
+    enabledToolUnits,
+    isVideoToolEnabled,
+    imageMaskSizeDisabledReason,
+    requestImageTool,
+    requestVideoTool,
+    requestVideoToolScope,
+    videoToolConfirmationOpen,
+    settleVideoToolConfirmation,
+    requestVideoSelection,
+    contentBlockedReason,
+    contentBlockedDetail,
+    retryWorkbenchImagePyramid,
+    lockError,
+    lockConflict,
+    remainingMs,
+    modeState,
+    isLocked,
+    isLockedForActions,
+    scenePlaybackActive,
+    setScenePlayback,
+    scenePropagationPending,
+    pendingWorkbenchWrites,
+    pendingAnnotationWrites,
+    sceneWriteBlocked,
+    submitBlockedReason,
+    isSubmittingTask,
+    currentBatchStatus,
+    onBack,
+    setShowHotkeys,
+    showHotkeys,
+    setWorkbenchSettingsOpen,
+    workbenchSettingsOpen,
+    navigateTask,
+    handleSubmitTask,
+    currentVideoSegment,
+    navigateFromNotification,
+    maskEditor,
+    hasPendingMaskDraft,
+    maskQcReview,
+    maskQcAiCandidateRef,
+    getMaskQcTrackerCandidates,
+    maskCompareInteractionBlocked,
+    annotationsData,
+    visibleAnnotationsData,
+    annotationsRef,
+    fitTick,
+    setFitTick,
+    setCursor,
+    cursor,
+    crossFramePropagate,
+    crossFramePropagateBatch,
+    crossFramePropagateToTask,
+    crossFrameInterpolate,
+    navigateScenePreview,
+    videoControlsRef,
+    videoTimelineChapterControls,
+    spacePan,
+    markSpacePanDrag,
+    rasterResources,
+    imageAnnotationMaskRecords,
+    imagePredictionMaskRecords,
+    imageRasterMasksStatusById,
+    imageRasterMasksRetry,
+    fileUrl,
+    workbenchImageSource,
+    workbenchImagePreview,
+    imageMediaKey,
+    blurhash,
+    imageWidth,
+    imageHeight,
+    thumbnailUrl,
+    nudgeMap,
+    pendingGeomMap,
+    userBoxes,
+    vp,
+    setVp,
+    secondaryBarHidden,
+    setSecondaryBarHidden,
+    canUseSecondaryInference,
+    canConfigureSecondaryInference,
+    handleSetExemplarOutputMode,
+    handleFillAttribute,
+    handleEnsureAttributeFields,
+    projectAttributeKeys,
+    handleCommitPolygonSlice,
+    setStageGeom,
+    stageGeom,
+    hoveredCommentShapes,
+    history,
+    issueNavigation,
+    onSeekIssueFrame,
+    preannotationProgress,
+    preannotationConn,
+    preannotationRetries,
+    avgMs,
+    remainingTaskCount,
+    saveState,
+    orphanAnnotationIds,
+    imageMaskPersistenceMode,
+    selectedAnnotationForPanel,
+    handleUpdateAttributes,
+    onBulkUpdateAttributes,
+    hasMorePredictions,
+    isFetchingMorePredictions,
+    onFetchMorePredictions,
+    renderVideoTrackSidebar,
+    selectionCard,
+    aiRequest,
+    aiRunning,
+    taskAiMeta,
+    hideOrphanAnnotations,
+    setHideOrphanAnnotations,
+    conflictOpen,
+    handleConflictReload,
+    handleConflictOverwrite,
+    setConflictOpen,
+    discussionDraftStore,
+    videoCommentAnchor,
+  } = params;
+
+  const { topbarActions, bannerActions } = modeState;
+  const { continuousCreation } = selectionAndContinuous;
+  const { seedCollection } = videoDomain;
+
+  return {
+    workspace: {
+      context: `${mode}:${stageKind}`,
+      legacy: {
+        layout: { ...s.workbenchLayout, leftOpen: s.leftOpen, rightOpen: s.rightOpen },
+        common: s.workbenchConfig.common,
+      },
+      commandsRef: workspaceCommands,
+      onStateChange: workspaceUi.setWorkspaceState,
+    },
+    taskQueue: {
+      open: workspaceUi.leftOpen,
+      classes,
+      classesConfig: stageKind === "3d" ? classesConfig : currentProject?.classes_config,
+      toolLabel:
+        stageKind === "3d"
+          ? s.threeDTool === "point-mask"
+            ? "点云分割"
+            : s.threeDTool === "measure"
+              ? "测量"
+              : "3D 框"
+          : TOOL_REGISTRY[s.tool].label,
+      toolIcon:
+        stageKind === "3d"
+          ? s.threeDTool === "point-mask"
+            ? "scissors"
+            : s.threeDTool === "measure"
+              ? "ruler"
+              : "cube"
+          : TOOL_REGISTRY[s.tool].icon,
+      activeClass: s.activeClass,
+      recentClasses,
+      tasks,
+      isTaskListLoading,
+      taskId,
+      taskIdx,
+      hasNextPage,
+      isFetchingNextPage,
+      onFetchNextPage: fetchNextPage,
+      onSelectTask: selectTask,
+      batches: activeBatches,
+      selectedBatchId,
+      onSelectBatch: handleSelectBatch,
+      totalCount: tasksTotal,
+      isOwner,
+      onGoToBatchSettings: () => {
+        if (projectId) navigate(`/projects/${projectId}/settings?section=batches`);
+      },
+      width: workspaceUi.leftPx,
+      onResize: noopResize,
+      widthMin: SIDEBAR_MIN_PX,
+      widthMax: SIDEBAR_MAX_PX,
+      widthResetTo: SIDEBAR_RESET_PX,
+      classPickable: stageKind === "3d" && !isLocked,
+      onPickClass: s.setActiveClass,
+      bboxCreation:
+        stageKind === "image" && s.tool === "box"
+          ? {
+              mode: s.bboxCreationMode,
+              onChange: s.setBboxCreationMode,
+              disabled: isLockedForActions,
+            }
+          : undefined,
+      continuousCreation:
+        stageKind === "image"
+          ? {
+              enabled: !!continuousCreation,
+              toolUnitId: continuousCreation?.toolUnitId ?? toolView.toolUnitId,
+              units: selectionAndContinuous.continuousUnits,
+              activeClass: continuousCreation?.className ?? "",
+              onEnabledChange: selectionAndContinuous.setContinuousEnabled,
+              onSelectUnit: selectionAndContinuous.selectContinuousUnit,
+              onPickClass: selectionAndContinuous.pickContinuousClass,
+              readOnly: !selectionAndContinuous.continuousCreationAllowed,
+            }
+          : undefined,
+    },
+    toolDock: {
+      tool: s.tool,
+      onSetTool: requestImageTool,
+      videoTool: s.videoTool,
+      onSetVideoTool: requestVideoTool,
+      videoToolScope: s.videoToolScope,
+      onSetVideoToolScope: requestVideoToolScope,
+      isPromptSupported: aiRouting.routing.isPromptSupported,
+      toolHotkeys: workspaceUi.toolHotkeyHints,
+      toolDisabledReasons: {
+        mask: imageMaskSizeDisabledReason,
+        "smart-point":
+          interactiveAi.selectedMaskPromptSource != null
+            ? interactiveAi.maskRefinementToolDisabledReason("point")
+            : undefined,
+        "smart-box":
+          interactiveAi.selectedMaskPromptSource != null
+            ? interactiveAi.maskRefinementToolDisabledReason("interactive_box")
+            : undefined,
+        "smart-scribble":
+          interactiveAi.selectedMaskPromptSource == null
+            ? "请先选中一个已保存、未锁定的原生 Mask"
+            : interactiveAi.maskRefinementToolDisabledReason("scribble"),
+      },
+      capabilitiesLoading: aiRouting.routing.isLoading,
+      reviewMode: mode === "review",
+      videoMode: isVideoTask,
+      enabledToolUnits,
+      aiInteractiveEnabled: currentProject?.ai_interactive_enabled,
+      isVideoToolEnabled,
+      videoKeypointNodeCount:
+        currentProject?.tool_bindings?.keypoint?.keypoint_schema?.nodes?.length ?? 0,
+      threeDMode: stageKind === "3d",
+      threeDTool: s.threeDTool,
+      onSetThreeDTool: s.setThreeDTool,
+    },
+    banners: {
+      mode,
+      task,
+      contentBlockedReason,
+      contentBlockedDetail,
+      onRetryContent: retryWorkbenchImagePyramid,
+      lockError,
+      lockConflict,
+      modeBanner: modeState.banners,
+      canWithdraw: !scenePlaybackActive && bannerActions.canWithdraw,
+      isWithdrawing: bannerActions.isWithdrawing,
+      isReopening: bannerActions.isReopening,
+      isAcceptingRejection: bannerActions.isAcceptingRejection,
+      onWithdraw: bannerActions.onWithdraw,
+      onReopen: bannerActions.onReopen,
+      onAcceptRejection: bannerActions.onAcceptRejection,
+    },
+    topbar: {
+      projectName,
+      projectDisplayId,
+      task,
+      taskIdx,
+      taskTotal: tasks.length,
+      aiRunning,
+      batchStatus: currentBatchStatus,
+      isSubmitting: isSubmittingTask,
+      submitDisabled: sceneWriteBlocked || !!submitBlockedReason,
+      confThreshold: s.confThreshold,
+      onShowHotkeys: () => setShowHotkeys(true),
+      onBack,
+      onToggleSide: workspaceUi.toggleWorkspaceSide,
+      onRunAi: stageKind === "3d" ? undefined : dialogProps.toggleAiPopover,
+      aiOpen: workspaceUi.workspaceState.aiTaskVisible,
+      aiDisabled: dialogProps.aiEntryDisabled,
+      aiDisabledReason: aiRouting.aiUnavailableReason,
+      isVideoTask,
+      onToggleTracker: isVideoTask ? seedCollection.toggleDialog : undefined,
+      trackerOpen: workspaceUi.workspaceState.videoTrackerVisible,
+      trackerRunning: Boolean(seedCollection.trackingJobId),
+      trackerDisabled: dialogProps.trackerEntryDisabled,
+      trackerDisabledReason: aiRouting.trackerUnavailableReason,
+      onPrev: () => navigateTask("prev"),
+      onNext: () => navigateTask("next"),
+      onSubmit: sceneWriteBlocked
+        ? handleSubmitTask
+        : videoDomain.videoCollaborationEnabled
+          ? videoDomain.submitActiveVideoSegment
+          : (topbarActions.onSubmit ?? handleSubmitTask),
+      onSmartNextOpen: topbarActions.onSmartNextOpen,
+      onSmartNextUncertain: topbarActions.onSmartNextUncertain,
+      onOpenWorkbenchSettings: () => {
+        videoControlsRef.current?.pausePlayback({ snapToGrid: false });
+        setWorkbenchSettingsOpen(true);
+      },
+      canWithdraw: !scenePlaybackActive && topbarActions.canWithdraw,
+      canReopen: !scenePlaybackActive && topbarActions.canReopen,
+      isWithdrawing: topbarActions.isWithdrawing,
+      isReopening: topbarActions.isReopening,
+      onWithdraw: topbarActions.onWithdraw,
+      onReopen: topbarActions.onReopen,
+      isSkipping: topbarActions.isSkipping,
+      onSkip: scenePlaybackActive ? undefined : topbarActions.onSkip,
+      mode,
+      onApprove: scenePlaybackActive ? undefined : topbarActions.onApprove,
+      onReject: scenePlaybackActive ? undefined : topbarActions.onReject,
+      isApproving: topbarActions.isApproving,
+      isRejecting: topbarActions.isRejecting,
+      reviewInfoSlot: topbarActions.reviewInfoSlot,
+      videoSegments:
+        videoDomain.videoCollaborationEnabled && mode === "annotate"
+          ? videoDomain.videoSegmentsQuery.data?.segments
+          : undefined,
+      activeVideoSegmentId: videoDomain.activeVideoSegmentId,
+      onSelectVideoSegment:
+        videoDomain.videoCollaborationEnabled && mode === "annotate"
+          ? (segmentId) => void videoDomain.switchVideoSegment(segmentId)
+          : undefined,
+      submitLabel: videoDomain.videoCollaborationEnabled ? "提交分段" : undefined,
+      onNotificationNavigate: navigateFromNotification,
+    },
+    stageHost: {
+      common: {
+        stageKind,
+        maskCompareStore: maskQcReview.store,
+        taskId: taskId ?? null,
+        readOnly: isLockedForActions || (!!continuousCreation && !continuousCreation.className),
+        activeClass: s.activeClass,
+        selectedId: s.selectedId,
+        selectedIds: s.selectedIds,
+        annotations: visibleAnnotationsData,
+        pendingDrawing: s.pendingDrawing,
+        fitTick,
+        onSelectBox: selectionAndContinuous.handleSelectBox,
+        onCursorMove: setCursor,
+        onDeleteUserBox: selectionAndContinuous.handleDeleteBox,
+        onChangeUserBoxClass: imageActions.handleStartChangeClass,
+        threeDTool: s.threeDTool,
+        onSetThreeDTool: s.setThreeDTool,
+        onCrossFramePropagate: crossFramePropagate,
+        onCrossFramePropagateBatch: crossFramePropagateBatch,
+        onCrossFramePropagateToTask: crossFramePropagateToTask,
+        onCrossFrameInterpolate: crossFrameInterpolate,
+        onNavigateSceneFrame: navigateScenePreview,
+        scenePlaybackActive,
+        onScenePlaybackActiveChange: setScenePlayback,
+        scenePlaybackBlockedReason: scenePropagationPending
+          ? "跨帧操作正在保存，请稍候"
+          : !scenePlaybackActive && pendingWorkbenchWrites > 0
+            ? "工作台正在保存，请稍候"
+            : null,
+        rightSidebarOpen: workspaceUi.rightOpen,
+        rightSidebarWidth: workspaceUi.rightOpen ? workspaceUi.rightPx : 0,
+        workbenchLayout: s.workbenchLayout,
+        onWorkbenchLayoutChange: s.setWorkbenchLayout,
+        workbenchCommon: s.workbenchConfig.common,
+        workbenchPointcloud: s.workbenchConfig.pointcloud,
+        workbenchConfigLoaded: s.workbenchConfigLoaded,
+        onWorkbenchConfigChange: s.setWorkbenchFields,
+        onWorkbenchConfigUpdate: s.updateWorkbenchConfig,
+        projectRenderingConfig: currentProject?.rendering_config ?? null,
+        overlays: (
+          <WorkbenchStageOverlays
+            projectId={projectId}
+            taskId={taskId}
+            stageKind={stageKind}
+            isVideoTask={isVideoTask}
+            isLocked={isLocked}
+            isLockedForActions={isLockedForActions}
+            currentProject={currentProject}
+            annotationsData={annotationsData}
+            videoFrameIndex={s.videoFrameIndex}
+            continuousCreation={continuousCreation}
+            setContinuousEnabled={selectionAndContinuous.setContinuousEnabled}
+            maskToolActive={interactiveAi.maskToolActive}
+            maskEditor={maskEditor}
+            hasPendingMaskDraft={hasPendingMaskDraft}
+            maskToolbarBlockReason={maskDomain.maskToolbarBlockReason}
+            maskToolbarBaseBlockReason={maskDomain.maskToolbarBaseBlockReason}
+            maskCompareInteractionBlocked={maskCompareInteractionBlocked}
+            maskPrimary={maskDomain.maskPrimary}
+            runMaskInstanceOperation={maskMutations.runMaskInstanceOperation}
+            prepareMaskJoin={maskMutations.prepareMaskJoin}
+            prepareMaskOverlap={maskMutations.prepareMaskOverlap}
+            canPrepareMaskJoin={dialogProps.canPrepareMaskJoin}
+            selectedImageRasterMask={maskDomain.selectedImageRasterMask}
+            selectedVideoMask={maskDomain.selectedVideoMask}
+            maskInstanceCommitting={maskMutations.committing}
+            maskInstanceRefreshing={maskMutations.refreshing}
+            maskInstanceCommitError={maskMutations.commitError}
+            maskInstanceRecovery={maskMutations.recovery}
+            maskInstancePreviewDetail={maskMutations.previewDetail}
+            maskInstancePreviewRows={maskMutations.previewRows}
+            maskInstanceCommitBlocked={maskMutations.commitBlocked}
+            openVideoMaskCorrection={maskDomain.videoMaskCorrection.openDialog}
+            openAnnotationConversion={maskDomain.openAnnotationConversion}
+            videoToolConfirmationOpen={videoToolConfirmationOpen}
+            settleVideoToolConfirmation={settleVideoToolConfirmation}
+            maskInstanceDeleteConfirmOpen={maskMutations.deleteConfirmOpen}
+            setMaskInstanceDeleteConfirmOpen={maskMutations.setDeleteConfirmOpen}
+            maskInstanceDeleteCount={maskMutations.deleteCount}
+            confirmDestructiveMaskInstanceOperation={
+              maskMutations.confirmDestructiveMaskInstanceOperation
+            }
+            activeAiTool={interactiveAi.activeAiTool}
+            activeInteractivePrompt={interactiveAi.activeInteractivePrompt}
+            contextToolbar={dialogProps.contextToolbar}
+            canRefineSelectedMask={interactiveAi.canRefineSelectedMask}
+            selectedMaskPromptSource={interactiveAi.selectedMaskPromptSource}
+            mlCapabilities={interactiveAi.mlCapabilities}
+            samPolarity={s.samPolarity}
+            onSetSamPolarity={s.setSamPolarity}
+            routing={aiRouting.routing}
+            capabilityError={interactiveAi.capabilityError}
+            retryInteractiveCapabilities={interactiveAi.retryInteractiveCapabilities}
+            sam={interactiveAi.sam}
+            videoSamPendingAccept={maskDomain.videoSamPendingAccept}
+            imageActions={imageActions}
+            requestVideoSamAccept={maskDomain.requestVideoSamAccept}
+            exemplarOutputMode={s.exemplarOutputMode}
+            effectiveSingleFrameOutputGeometry={interactiveAi.effectiveSingleFrameOutputGeometry}
+            setSingleFrameOutputGeometry={interactiveAi.setSingleFrameOutputGeometry}
+            nativeMaskOutputDisabledReason={interactiveAi.nativeMaskOutputDisabledReason}
+            handleSetExemplarOutputMode={handleSetExemplarOutputMode}
+            modelPref={interactiveAi.modelPref}
+            capabilityWarnings={interactiveAi.capabilityWarnings}
+            handleFillAttribute={handleFillAttribute}
+            backends={aiRouting.backends}
+            interactiveBackendId={interactiveAi.interactiveBackendId}
+            interactiveVariantGroups={interactiveAi.interactiveVariantGroups}
+            interactiveVariantCombos={interactiveAi.interactiveVariantCombos}
+            interactiveVariantSlice={interactiveAi.interactiveVariantSlice}
+            interactiveProjectVariantSlice={interactiveAi.interactiveProjectVariantSlice}
+            handleInteractiveVariantChange={interactiveAi.handleInteractiveVariantChange}
+            selectedAnnotationForPanel={selectedAnnotationForPanel}
+            canUseSecondaryInference={canUseSecondaryInference}
+            projectAttributeKeys={projectAttributeKeys}
+            handleEnsureAttributeFields={handleEnsureAttributeFields}
+            pendingDrawing={s.pendingDrawing}
+            editingClass={s.editingClass}
+            videoSamPendingGeom={maskDomain.videoSamPendingGeom}
+            samPendingGeom={imageActions.samPendingGeom}
+            videoSamDefaultClass={maskDomain.videoSamDefaultClass}
+            samDefaultClass={imageActions.samDefaultClass}
+            batchChanging={imageActions.batchChanging}
+            batchChangeTarget={imageActions.batchChangeTarget}
+            batchChangeToolUnitId={imageActions.batchChangeToolUnitId}
+            stageGeom={stageGeom}
+            vp={vp}
+            classes={classes}
+            editingClassClasses={editingClassClasses}
+            recentClasses={recentClasses}
+            activeClass={s.activeClass}
+            handlePickPendingClassAny={maskDomain.handlePickPendingClassAny}
+            handlePickPendingClass={imageActions.handlePickPendingClass}
+            handleCancelPending={maskDomain.handleCancelPending}
+            handleCommitChangeClass={imageActions.handleCommitChangeClass}
+            handleChangeClassKeepOpen={imageActions.handleChangeClassKeepOpen}
+            changeClassAttrEditing={workspaceUi.changeClassAttrEditing}
+            handleCancelChangeClass={imageActions.handleCancelChangeClass}
+            handleVideoSamCommitClass={maskDomain.handleVideoSamCommitClass}
+            handleSamCommitClass={imageActions.handleSamCommitClass}
+            handleVideoSamCancelClass={maskDomain.handleVideoSamCancelClass}
+            handleSamCancelClass={imageActions.handleSamCancelClass}
+            handleCommitBatchChangeClass={imageActions.handleCommitBatchChangeClass}
+            handleCancelBatchChange={imageActions.handleCancelBatchChange}
+          />
+        ),
+      },
+      video: {
+        originalIdentityPath: task.file_type === "video" ? task.original_identity_path : null,
+        videoManifest: videoDomain.videoManifest.data,
+        videoManifestLoading: videoDomain.videoManifest.isLoading,
+        videoFrameTimetable: videoDomain.videoFrameTimetable.data,
+        annotationWritesPending: pendingAnnotationWrites > 0,
+        videoChapters: isVideoTask ? videoDomain.videoTimelineChapters : undefined,
+        videoTimelineChapterControls,
+        videoPropagateRange: videoDomain.propagateHighlight,
+        trackerReview: dialogProps.trackerReviewCandidate,
+        reviewReference: dialogProps.reviewReference,
+        onSeekReviewFrame: dialogProps.seekTrackerReviewFrame,
+        videoSegmentRange:
+          videoDomain.videoCollaborationEnabled && videoDomain.activeVideoSegment
+            ? {
+                coreStartFrame: videoDomain.activeVideoSegment.start_frame,
+                coreEndFrame: videoDomain.activeVideoSegment.end_frame,
+                workStartFrame: videoDomain.activeVideoSegment.work_start_frame,
+                workEndFrame: videoDomain.activeVideoSegment.work_end_frame,
+              }
+            : null,
+        videoSampling: videoDomain.videoSampling,
+        videoManifestError: videoDomain.videoManifest.error,
+        videoTool: s.videoTool,
+        keypointSchema: toolView.keypointSchema,
+        isVideoToolEnabled,
+        onVideoSamPrompt: interactiveAi.onVideoSamPrompt,
+        samPolarity: s.samPolarity,
+        samCandidates: isVideoTask ? interactiveAi.samDisplayCandidates : undefined,
+        samMaskRecords: isVideoTask ? interactiveAi.samMaskCandidates.records : undefined,
+        onSelectSamMaskCandidate: isVideoTask ? interactiveAi.selectSamMaskCandidate : undefined,
+        samActiveIdx: isVideoTask ? interactiveAi.sam.activeIdx : undefined,
+        samSessionPoints: isVideoTask
+          ? seedCollection.dialog
+            ? seedCollection.seeds
+                .filter((sd) => sd.frame === s.videoFrameIndex)
+                .map(({ pt, polarity, obj }) => ({
+                  pt,
+                  polarity,
+                  obj: dialogProps.seedMultiObj ? obj : undefined,
+                }))
+            : interactiveAi.sam.sessionPoints
+          : undefined,
+        samSessionBoxes: !isVideoTask
+          ? undefined
+          : seedCollection.dialog
+            ? seedCollection.boxes
+                .filter((sb) => sb.frame === s.videoFrameIndex)
+                .map(({ bbox, obj }) => ({
+                  bbox,
+                  obj: dialogProps.seedMultiObj ? obj : undefined,
+                }))
+            : dialogProps.candidateBoxesThisFrame.length
+              ? dialogProps.candidateBoxesThisFrame
+              : undefined,
+        videoMaskCandidates: isVideoTask ? dialogProps.candidateMasksThisFrame : undefined,
+        videoMaskEditor: isVideoTask ? maskDomain.stageMaskEditor : undefined,
+        videoMaskKeyframeActions: isVideoTask ? maskMutations.videoMaskKeyframeActions : undefined,
+        onVideoMaskCommit: isVideoTask ? () => void maskDomain.maskPrimary.runPrimary() : undefined,
+        onVideoMaskCancel: isVideoTask
+          ? () => void maskDomain.maskPrimary.runSecondary()
+          : undefined,
+        spacePan,
+        onSpacePanDragStart: markSpacePanDrag,
+        videoFrameIndex: s.videoFrameIndex,
+        videoReviewDisplayMode: mode === "review" ? modeState.diffMode : undefined,
+        hiddenVideoTrackIds: s.hiddenVideoTrackIds,
+        lockedVideoTrackIds: s.lockedVideoTrackIds,
+        trackColorOverrides: s.trackColorOverrides,
+        onVideoFrameIndexChange: (frameIndex) =>
+          s.setVideoFrameIndex(
+            currentVideoSegment
+              ? Math.max(
+                  currentVideoSegment.work_start_frame,
+                  Math.min(currentVideoSegment.work_end_frame, frameIndex),
+                )
+              : frameIndex,
+          ),
+        onVideoCreate: videoActions.handleVideoCreate,
+        onVideoCreatePointsTrack: videoActions.handleVideoPointsTrackCreate,
+        onVideoCreatePoints: videoActions.handleVideoPointsCreate,
+        onVideoCreateKeypoints: videoActions.handleVideoKeypointCreate,
+        onVideoPendingDraw: videoActions.handleVideoPendingDraw,
+        onVideoUpdate: videoActions.handleVideoUpdate,
+        onVideoRename: videoActions.handleVideoRename,
+        onVideoConvertToBboxes: videoActions.handleVideoConvertToBboxes,
+        onVideoComposeTracks: videoActions.handleVideoComposeTracks,
+        onToggleHiddenVideoTrack: s.toggleHiddenVideoTrack,
+        onToggleLockedVideoTrack: s.toggleLockedVideoTrack,
+        onPropagateVideoTrack: seedCollection.openDialog,
+        aiBoxes: modeState.diffMode === "final" ? [] : imageActions.aiBoxes,
+        onAcceptPrediction: imageActions.handleAcceptPrediction,
+        onRejectPrediction: imageActions.handleRejectPrediction,
+      },
+      image: {
+        bboxCreationMode: s.bboxCreationMode,
+        continuousCreation: !!continuousCreation,
+        resourceCoordinator: rasterResources,
+        rasterMaskRecords: imageAnnotationMaskRecords,
+        predictionRasterMaskRecords: imagePredictionMaskRecords,
+        rasterMaskStatusById: imageRasterMasksStatusById,
+        onRetryRasterMask: imageRasterMasksRetry,
+        editingRasterMaskId: maskDomain.editingImageRasterMaskId,
+        maskReadOnly: maskDomain.imageMaskInteractionBlocked,
+        fileUrl,
+        imageSource: workbenchImageSource,
+        onRetryImagePyramid: retryWorkbenchImagePyramid,
+        mediaKey: imageMediaKey,
+        blurhash,
+        imageWidth,
+        imageHeight,
+        thumbnailUrl,
+        tool: s.tool,
+        fadedAiIds: imageActions.dimmedAiIds,
+        nudgeMap,
+        pendingGeomMap,
+        userBoxes: modeState.diffMode === "raw" ? [] : userBoxes,
+        aiBoxes: modeState.diffMode === "final" ? [] : imageActions.aiBoxes,
+        spacePan,
+        vp,
+        setVp,
+        setFitTick,
+        onAcceptPrediction: imageActions.handleAcceptPrediction,
+        onRejectPrediction: imageActions.handleRejectPrediction,
+        onPatchShapeFlag: imageActions.handlePatchShapeFlag,
+        secondaryBarHidden,
+        onToggleSecondaryBar: canUseSecondaryInference
+          ? () => setSecondaryBarHidden(!secondaryBarHidden)
+          : undefined,
+        imageClipboardActions: selectionAndContinuous.imageContextMenuClipboard,
+        onCommitDrawing: imageActions.handleCommitDrawing,
+        onCommitRotatedBbox: imageActions.createRotatedBbox,
+        onCommitRotateBbox: imageActions.handleCommitRotateBbox,
+        onSamPrompt: (prompt) => {
+          const extra = buildPredictParams(
+            interactiveAi.interactiveBackendId === aiRouting.batchBackendId
+              ? aiExecution.preCfg.paramsValue
+              : undefined,
+            interactiveAi.interactiveVariantSlice,
+          );
+          if (prompt.kind === "point")
+            return interactiveAi.sam.runPoint(prompt.pt, prompt.alt ? 0 : 1, extra);
+          if (prompt.kind === "scribble")
+            return interactiveAi.sam.runScribble(
+              prompt.points,
+              prompt.alt ? 0 : 1,
+              prompt.width,
+              extra,
+            );
+          if (prompt.kind === "exemplar")
+            return interactiveAi.sam.runExemplar(
+              prompt.bbox,
+              prompt.alt ? 0 : 1,
+              s.exemplarOutputMode,
+              extra,
+            );
+          return interactiveAi.sam.runBbox(prompt.bbox, extra);
+        },
+        onCommitMove: imageActions.handleCommitMove,
+        onCommitResize: imageActions.handleCommitResize,
+        onCommitPolygonGeometry: imageActions.handleCommitPolygonGeometry,
+        onCommitKeypointGeometry: imageActions.handleCommitKeypointGeometry,
+        onJoinSelected: imageActions.handleJoinSelectedPolygons,
+        onCropSelected: imageActions.handleCropSelectedPolygons,
+        onCommitPolygonSlice: handleCommitPolygonSlice,
+        onStageGeometry: setStageGeom,
+      },
+      ai: {
+        samCandidates: interactiveAi.samDisplayCandidates,
+        samMaskRecords: interactiveAi.samMaskCandidates.records,
+        onSelectSamMaskCandidate: interactiveAi.selectSamMaskCandidate,
+        samActiveIdx: interactiveAi.sam.activeIdx,
+        samSessionPoints: interactiveAi.sam.sessionPoints,
+        samSessionScribbles: interactiveAi.sam.sessionScribbles,
+        samSessionExemplars: interactiveAi.sam.sessionExemplars,
+        samSubTool: s.samSubTool,
+        samPolarity: s.samPolarity,
+        onRefineSamCandidate: imageActions.handleRefineSamCandidate,
+      },
+      editors: {
+        annotationCommentCounts: discussionAndPet.annotationCommentCounts,
+        onOpenAnnotationComments:
+          stageKind === "image" || stageKind === "video"
+            ? (annotationId: string) => void discussionAndPet.openAnnotationComments(annotationId)
+            : undefined,
+        polygonDraft:
+          s.tool === "polygon"
+            ? imageActions.polygonHandle
+            : s.tool === "polyline"
+              ? imageActions.polylineHandle
+              : undefined,
+        keypointDraft: s.tool === "keypoint" ? imageActions.keypointHandle : undefined,
+        keypointSchema: toolView.keypointSchema,
+        canvasShapes: discussionAndPet.discussionCanvasEditable ? s.canvasDraft.shapes : [],
+        canvasEditable: discussionAndPet.discussionCanvasEditable,
+        canvasStroke: s.canvasDraft.stroke,
+        onCanvasStrokeCommit: (points, stroke) => {
+          if (discussionAndPet.canEditDiscussionCanvas())
+            s.appendCanvasShape({ type: "line", points, stroke });
+        },
+        historicalShapes: hoveredCommentShapes ?? undefined,
+        canUndo: history.canUndo,
+        canRedo: history.canRedo,
+        onUndo: history.undo,
+        onRedo: history.redo,
+        onSetCanvasStroke: (stroke) => {
+          if (discussionAndPet.canEditDiscussionCanvas()) s.setCanvasStroke(stroke);
+        },
+        canvasShapeCount: discussionAndPet.discussionCanvasEditable
+          ? s.canvasDraft.shapes.length
+          : 0,
+        onUndoCanvasShape: () => {
+          if (discussionAndPet.canEditDiscussionCanvas()) s.undoCanvasShape();
+        },
+        onClearCanvasShapes: () => {
+          if (discussionAndPet.canEditDiscussionCanvas()) s.clearCanvasShapes();
+        },
+        onCancelCanvasDraft: () => {
+          if (discussionAndPet.canEditDiscussionCanvas()) s.cancelCanvasDraft();
+        },
+        onDoneCanvasDraft: () => {
+          if (discussionAndPet.canEditDiscussionCanvas()) s.endCanvasDraft();
+        },
+        stageGeom,
+        maskEditor: maskDomain.stageMaskEditor,
+        projectRenderingConfig: currentProject?.rendering_config ?? null,
+        issuePixelFeedbacks: issuePins.issuePixelFeedbacks,
+        highlightIssueId: issuePins.activeIssueHighlightId,
+        onIssuePinClick: (id) => {
+          const issue = issuePins.issuesQuery.data?.items.find((item) => item.id === id);
+          if (!issue || issue.project_id !== projectId || issue.task_id !== taskId) return;
+          issuePins.highlightIssueFromPin(issue);
+          if (isVideoTask && issue) useActiveIssueStore.getState().focusIssue(issue);
+        },
+        issuePinDropArmed: issuePins.issuePinDropArmed,
+        issueNavigationPending: issueNavigation.status === "preparing",
+        onIssuePinDrop: issuePins.onIssuePinDrop,
+        onSeekIssueFrame,
+      },
+    },
+    videoControlsRef,
+    statusBar: {
+      userBoxesCount: userBoxes.length,
+      aiBoxesCount: imageActions.aiBoxes.length,
+      activeClass: s.activeClass,
+      imageWidth,
+      imageHeight,
+      cursor,
+      preannotationProgress,
+      preannotationConn,
+      preannotationRetries,
+      avgLeadMs: avgMs,
+      remainingTaskCount,
+      offlineQueueCount: offlineQ.queueCount,
+      online: offlineQ.online,
+      saveState,
+      saveError: offlineQ.syncError,
+      onShowQueueDrawer: offlineQ.openDrawer,
+      lockRemainingMs: remainingMs ?? undefined,
+      lockError,
+      lockConflict,
+      activeVideoSegment: videoDomain.videoCollaborationEnabled
+        ? videoDomain.activeVideoSegment
+        : null,
+      segmentLeaseError: videoDomain.segmentLeaseError,
+      diffMode: modeState.diffMode,
+      onSetDiffMode: modeState.onSetDiffMode,
+    },
+    inspector: {
+      open: workspaceUi.rightOpen,
+      width: workspaceUi.rightPx,
+      onResize: noopResize,
+      readOnly: isLocked,
+      attrCollapsed: s.attrPanelCollapsed,
+      onToggleAttrCollapsed: () => s.setAttrPanelCollapsed(!s.attrPanelCollapsed),
+      aiSectionCollapsed: s.aiSectionCollapsed,
+      onToggleAiSection: () => s.setAiSectionCollapsed(!s.aiSectionCollapsed),
+      manualSectionCollapsed: s.manualSectionCollapsed,
+      onToggleManualSection: () => s.setManualSectionCollapsed(!s.manualSectionCollapsed),
+      widthMin: SIDEBAR_MIN_PX,
+      widthMax: SIDEBAR_MAX_PX,
+      widthResetTo: SIDEBAR_RESET_PX,
+      taskId: taskId ?? null,
+      capabilityWarnings: interactiveAi.capabilityWarnings,
+      onFillAttribute: handleFillAttribute,
+      aiBoxes: modeState.diffMode !== "final" ? imageActions.aiBoxes : [],
+      predictionSourceFilter: imageActions.predictionSourceFilter,
+      userBoxes,
+      orphanUserBoxIds: orphanAnnotationIds,
+      rasterMaskStatusById: imageRasterMasksStatusById,
+      onRetryRasterMask: imageRasterMasksRetry,
+      selectedId: s.selectedId,
+      selectedIds: s.selectedIds,
+      dimmedAiIds: imageActions.dimmedAiIds,
+      imageWidth,
+      imageHeight,
+      onSelect: selectionAndContinuous.handleSelectBox,
+      onSelectVideoObject: isVideoTask ? requestVideoSelection : undefined,
+      onAcceptPrediction: imageActions.handleAcceptPrediction,
+      onRejectPrediction: imageActions.handleRejectPrediction,
+      onRefinePrediction: imageActions.handleRefinePrediction,
+      onRefineUserPolygon: imageActions.handleRefineUserPolygon,
+      onEditRasterMask:
+        imageMaskPersistenceMode === "native"
+          ? selectionAndContinuous.enterImageRasterMaskEdit
+          : undefined,
+      onClearSelection: () => s.setSelectedId(null),
+      onDeleteUserBox: selectionAndContinuous.handleDeleteBox,
+      onChangeUserBoxClass: imageActions.handleStartChangeClass,
+      onToggleUserBoxFlag: (id: string, flag: "is_locked" | "is_hidden") => {
+        const ann = userBoxes.find((b) => b.id === id);
+        if (!ann) return;
+        const cur = !!ann[flag];
+        imageActions.handlePatchShapeFlag(id, flag, !cur);
+      },
+      attributeSchema: workspaceUi.selectedAiBox
+        ? attributeSchemaForUnit(
+            currentProject?.tool_bindings,
+            (workspaceUi.selectedAiBox.tool_unit_id as ToolUnitId | null | undefined) ??
+              toolUnitForGeometryType(
+                workspaceUi.selectedAiBox.geometry?.type ??
+                  workspaceUi.selectedAiBox.annotation_type ??
+                  "bbox",
+              ),
+          )
+        : toolView.attributeSchema,
+      selectedAnnotation: selectedAnnotationForPanel,
+      onUpdateAttributes: handleUpdateAttributes,
+      onBulkUpdateAttributes,
+      hasMorePredictions,
+      isFetchingMorePredictions,
+      onFetchMorePredictions,
+      currentFrameIndex: isVideoTask ? s.videoFrameIndex : undefined,
+      onSeekFrame: isVideoTask ? s.setVideoFrameIndex : undefined,
+      videoTrackPanel: isVideoTask
+        ? (frameFilter) => (
+            <div className="grid gap-3">
+              {renderVideoTrackSidebar(frameFilter)}
+              <VideoChapterSidebar
+                datasetItemId={videoDomain.videoDatasetItemId}
+                frameIndex={s.videoFrameIndex}
+                maxFrame={Math.max(0, videoDomain.videoFrameCount - 1)}
+                timebase={videoDomain.videoChapterTimebase}
+                canEdit={!isLocked && isOwner}
+                onSeekFrame={s.setVideoFrameIndex}
+                timelineDraftArmed={videoDomain.chapterDraftArmed}
+                onToggleTimelineDraft={() => videoDomain.setChapterDraftArmed((v) => !v)}
+                draftRange={videoDomain.chapterDraft}
+                onConsumeDraftRange={() => videoDomain.setChapterDraft(null)}
+                hoveredChapterId={videoDomain.hoveredChapterId}
+                onHoverChapter={videoDomain.setHoveredChapterId}
+              />
+              {mode === "review" && videoDomain.videoCollaborationEnabled && taskId && (
+                <VideoTrackQualitySidebar
+                  taskId={taskId}
+                  onSeekFrame={s.setVideoFrameIndex}
+                  onPreviewIssue={videoDomain.handlePreviewVideoQualityIssue}
+                />
+              )}
+            </div>
+          )
+        : undefined,
+    },
+    floatingSelection: selectionCard,
+    pet: {
+      enabled: s.workbenchConfig.common.petEnabled,
+      context: discussionAndPet.petContext,
+      onExpand: workspaceUi.expandSelectionCard,
+    },
+    aiPopover: {
+      aiModel: aiRouting.aiModel,
+      aiRunning,
+      aiBoxCount: dialogProps.aiPopoverBoxCount,
+      runUnavailableReason: aiExecution.aiRunUnavailableReason,
+      request: aiRequest.presentation,
+      onRetryRequest: aiRequest.retry,
+      onCancelRequest: aiRequest.cancel,
+      onReviewCandidates: () => workspaceCommands.current?.show("inspector"),
+      isVideoTask,
+      confThreshold: s.confThreshold,
+      aiTakeoverRate: imageActions.aiTakeoverRate,
+      onClose: () => {
+        workspaceCommands.current?.hide("ai-task");
+      },
+      onRunAi: isVideoTask ? aiExecution.handleRunVideoFrameAi : aiExecution.handleRunAi,
+      hasProjectPipeline: aiRouting.hasProjectPipeline,
+      projectPipelineStageCount: aiRouting.projectPipelineStageCount,
+      projectPipelineRunnable: aiRouting.projectPipelineRunnable,
+      pipelineMissingBackendCount: aiRouting.pipelineMissingBackends.length,
+      onRunPipeline: aiExecution.handleRunAiPipeline,
+      onAcceptAll: imageActions.handleAcceptAll,
+      batchEligibleCount: dialogProps.aiPopoverBatchEligibleCount,
+      onSetConfThreshold: s.setConfThreshold,
+      taskAiCost: taskAiMeta.totalCost,
+      taskAiAvgMs: taskAiMeta.avgMs,
+      taskAiPredictionCount: taskAiMeta.count,
+      cfg: aiExecution.preCfg,
+      backends: aiRouting.backends,
+      selectedBackendId: aiRouting.batchBackendId,
+      onSelectBackend: aiRouting.selectBatchBackend,
+      projectMlBackendId: currentProject?.ml_backend_id ?? null,
+    },
+    hotkeys: {
+      open: showHotkeys,
+      onClose: () => setShowHotkeys(false),
+      attributeSchema: toolView.attributeSchema,
+      stageKind,
+      shortcuts: workspaceUi.shortcutPrefs,
+    },
+    offlineQueue: {
+      open: offlineQ.drawerOpen,
+      onClose: offlineQ.closeDrawer,
+      currentTaskId: taskId,
+      queueScope: offlineQ.queueScope,
+      syncError: offlineQ.syncError,
+      onRetrySyncError: offlineQ.retrySyncError,
+      onClearSyncError: offlineQ.clearSyncError,
+      onFlushOne: offlineQ.flushOne,
+      onFlushAll: offlineQ.flushAll,
+      classifyError: offlineQ.classifyError,
+    },
+    workbenchSettings: {
+      open: workbenchSettingsOpen,
+      onClose: () => setWorkbenchSettingsOpen(false),
+      projectRenderingConfig: currentProject?.rendering_config ?? null,
+      hideOrphanAnnotations,
+      onToggleHideOrphans: () => setHideOrphanAnnotations((value) => !value),
+      secondaryBarHidden,
+      onToggleSecondaryBar: canConfigureSecondaryInference
+        ? () => setSecondaryBarHidden(!secondaryBarHidden)
+        : undefined,
+    },
+    conflict: {
+      open: conflictOpen,
+      onReload: handleConflictReload,
+      onOverwrite: handleConflictOverwrite,
+      onClose: () => setConflictOpen(false),
+    },
+    deleteConfirm: selectionAndContinuous.deleteConfirm
+      ? {
+          open: true,
+          count: selectionAndContinuous.deleteConfirm.count,
+          onCancel: selectionAndContinuous.closeDeleteConfirm,
+          onConfirm: selectionAndContinuous.confirmDelete,
+        }
+      : undefined,
+    guidePanel:
+      ANNOTATION_GUIDE_UI_ENABLED && projectId
+        ? {
+            projectId,
+            userId: meUserId ?? null,
+            guideVersion: annotationGuideVersion(
+              (currentProject as unknown as { annotation_guide?: string | null } | undefined)
+                ?.annotation_guide,
+            ),
+            content:
+              (currentProject as unknown as { annotation_guide?: string | null } | undefined)
+                ?.annotation_guide ?? null,
+          }
+        : undefined,
+    discussionPanel: {
+      navigation: discussionAndPet.discussionNavigation,
+      onCreateTaskIssue: issuePins.openTaskIssue,
+      onCreatePixelIssue:
+        stageKind === "image" || stageKind === "video"
+          ? () => {
+              if (!issuePins.issuePinDropArmed) issuePins.onToggleIssuePinDrop();
+            }
+          : undefined,
+      openIssueCount: issuePins.openIssueCount,
+      openIssueCountLoading: issuePins.openIssueCountLoading,
+      openIssueCountError: issuePins.openIssueCountError,
+      allowProjectIssueScope: isVideoTask,
+      maskQc:
+        mode === "review" && projectId && taskId
+          ? {
+              projectId,
+              taskId,
+              activeIssue: maskQcReview.issue,
+              phase: maskQcReview.phase,
+              error: maskQcReview.error,
+              compare: maskQcReview.compare,
+              baseline: maskQcReview.baseline,
+              aiCandidateAvailable: maskQcAiCandidateRef.current !== null,
+              trackerCandidates: maskQcReview.issue
+                ? getMaskQcTrackerCandidates(
+                    maskQcReview.issue,
+                    maskQcReview.issue.frame_start ?? 0,
+                  )
+                : [],
+              trackerCandidateKey: maskQcReview.trackerCandidate?.key ?? null,
+              mode: maskQcReview.mode,
+              onNavigateIssue: (issue) => {
+                void maskQcReview.navigate(issue);
+              },
+              onReplayFeedback: maskQcReview.replayFeedback,
+              onRetryNavigation: maskQcReview.retry,
+              onClearIssue: maskQcReview.clear,
+              onSetMode: maskQcReview.setMode,
+              onSetBaseline: maskQcReview.setBaseline,
+              onSetTrackerCandidate: maskQcReview.setTrackerCandidate,
+              onDecideTrackerRegion: async (issue, candidate, decision) => {
+                const outcome = await videoDomain.trackerJobs.decide(candidate.jobId, {
+                  qc_issue_id: issue.id,
+                  candidate_digest: candidate.digest,
+                  decision,
+                });
+                if (outcome.ok) maskQcReview.clear();
+                return outcome;
+              },
+              onUpdateIssue: maskQcReview.updateIssue,
+            }
+          : undefined,
+      annotationId: selectedAnnotationForPanel?.id ?? null,
+      taskId: taskId ?? null,
+      projectId: projectId ?? null,
+      currentUserId: meUserId ?? null,
+      annotationDiscussionRequest:
+        discussionAndPet.annotationDiscussionRequestOwnerRef.current === (meUserId ?? null)
+          ? discussionAndPet.annotationDiscussionRequest
+          : null,
+      onAnnotationDiscussionRequestConsumed: (requestId) => {
+        discussionAndPet.setAnnotationDiscussionRequest((current) =>
+          current?.requestId === requestId ? null : current,
+        );
+      },
+      annotationClassById: discussionAndPet.discussionAnnotationClassById,
+      onSelectAnnotation: (annotationId) => {
+        if (annotationsRef.current.some((ann) => ann.id === annotationId))
+          selectionAndContinuous.handleSelectBox(annotationId);
+      },
+      backgroundUrl: workbenchImagePreview,
+      imageWidth,
+      imageHeight,
+      enableCanvasDrawing: stageKind !== "3d",
+      enableTaskCanvasDrawing: stageKind === "image",
+      liveCanvas:
+        stageKind === "image"
+          ? {
+              active: discussionAndPet.discussionCanvasEditable,
+              result: s.canvasDraft.pendingResult,
+              resultId: s.canvasDraft.resultId,
+              origin: s.canvasDraft.origin,
+              onStart: (initial, origin) => {
+                const current = discussionAndPet.discussionCanvasContextRef.current;
+                const target = origin?.target;
+                if (
+                  !origin ||
+                  !target ||
+                  !discussionDraftStore?.isOwned(origin) ||
+                  target.projectId !== current.projectId ||
+                  target.taskId !== current.taskId ||
+                  (target.kind === "annotation" &&
+                    !annotationsRef.current.some((ann) => ann.id === target.annotationId)) ||
+                  target.kind === "issue"
+                )
+                  return;
+                s.beginCanvasDraft(
+                  target.kind === "annotation" ? target.annotationId : null,
+                  initial,
+                  origin,
+                );
+              },
+              onConsume: (resultId) => s.consumeCanvasResult(resultId ?? undefined),
+            }
+          : undefined,
+      commentAnchor: videoCommentAnchor,
+      onSeekFrame: isVideoTask ? s.setVideoFrameIndex : undefined,
+      collapsed: s.discussionCollapsed,
+      onToggleCollapsed: () => s.setDiscussionCollapsed(!s.discussionCollapsed),
+    },
+    historyPanel: {
+      annotationId: selectedAnnotationForPanel?.id ?? null,
+      taskId: taskId ?? null,
+      projectId: projectId ?? null,
+      annotationClassById: discussionAndPet.discussionAnnotationClassById,
+    },
+  };
+}
