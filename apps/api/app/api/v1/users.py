@@ -38,13 +38,11 @@ from app.schemas.management import (
     UserPage,
 )
 from app.services.csv_export import csv_literal
-from app.api.v1.platform_role_commands import (
-    execute_platform_role,
-    get_platform_role_commands,
+from app.services.user_lifecycle_service import (
+    change_platform_role_direct,
+    preview_platform_role_change_direct,
+    soft_delete_user_direct,
 )
-from app.services.identity_platform_role_commands import PlatformRoleCommandsPort
-from app.api.v1.deletion_commands import execute_deletion, get_deletion_commands
-from app.services.identity_deletion_commands import DeletionCommandsPort
 from app.api.v1.offboarding_commands import (
     execute_offboarding,
     get_offboarding_commands,
@@ -371,14 +369,13 @@ class RoleChangePayload(BaseModel):
 @router.get("/{user_id}/role/preview", response_model=RoleImpactPreview)
 async def preview_user_role_change(
     user_id: UUID,
-    request: Request,
     role: str = Query(..., min_length=1),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: PlatformRoleCommandsPort = Depends(get_platform_role_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
     """Preview a platform-role change with current project and work blockers."""
-    return await execute_platform_role(
-        request, credentials, commands, "preview_role_change", user_id, role
+    return await preview_platform_role_change_direct(
+        db, actor=actor, target_user_id=user_id, requested_role=role
     )
 
 
@@ -387,19 +384,21 @@ async def change_user_role(
     user_id: str,
     payload: RoleChangePayload,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: PlatformRoleCommandsPort = Depends(get_platform_role_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
-    """Change a platform role while preserving existing project responsibilities.
-
-    A platform-role edit never cascades into any project's membership; project
-    responsibility is changed through the project member role endpoints.
-    """
-
-    data = await execute_platform_role(
-        request, credentials, commands, "change_platform_role", user_id, payload.role
+    """Change a platform role while preserving existing project responsibilities."""
+    try:
+        target_uuid = UUID(str(user_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="用户不存在") from None
+    return await change_platform_role_direct(
+        db,
+        actor=actor,
+        request=request,
+        target_user_id=target_uuid,
+        requested_role=payload.role,
     )
-    return data["user"]
 
 
 class AdminResetPasswordResponse(BaseModel):
@@ -529,16 +528,22 @@ async def delete_user(
     user_id: str,
     request: Request,
     payload: DeleteUserPayload | None = Body(None),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DeletionCommandsPort = Depends(get_deletion_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """Soft-delete with current manager authority and the existing task handoff rules."""
-    return await execute_deletion(
-        request,
-        credentials,
-        commands,
-        user_id,
-        payload.transfer_to_user_id if payload else None,
+    try:
+        target_uuid = UUID(str(user_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="用户不存在") from None
+    return await soft_delete_user_direct(
+        db,
+        actor=actor,
+        request=request,
+        target_user_id=target_uuid,
+        transfer_to_user_id=payload.transfer_to_user_id if payload else None,
     )
 
 

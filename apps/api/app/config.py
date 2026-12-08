@@ -282,10 +282,6 @@ class Settings(BaseSettings):
     identity_account_database_url_file: str = ""
     identity_directory_database_url: str = Field(default="", repr=False)
     identity_directory_database_url_file: str = ""
-    identity_platform_role_database_url: str = Field(default="", repr=False)
-    identity_platform_role_database_url_file: str = ""
-    identity_deletion_database_url: str = Field(default="", repr=False)
-    identity_deletion_database_url_file: str = ""
     identity_offboarding_database_url: str = Field(default="", repr=False)
     identity_offboarding_database_url_file: str = ""
     identity_briefs_database_url: str = Field(default="", repr=False)
