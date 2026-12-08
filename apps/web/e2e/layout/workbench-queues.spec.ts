@@ -22,9 +22,11 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
   await expect(page.getByText("任务队列", { exact: true })).toHaveCount(0);
   await expect(page.getByText("批次", { exact: true })).toHaveCount(0);
   await expect(page.getByText("来源", { exact: true })).toHaveCount(0);
+  await page.getByTestId("inspector-filter-toggle").click();
   await expect(
-    page.getByTestId("section-header-ai").getByRole("group", { name: "预测来源筛选" }),
+    page.getByTestId("inspector-filter-panel").getByRole("group", { name: "预测来源筛选" }),
   ).toBeVisible();
+  await page.getByTestId("inspector-filter-toggle").click();
   for (const width of [1440, 640, 400, 1440]) {
     await page.setViewportSize({ width, height: width === 400 ? 240 : 540 });
     for (const row of [task, candidate, manual]) await expectSingleRow(row);
@@ -55,13 +57,13 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
       await expect(task.getByTitle("TASK-2026-东区采集-042")).toBeVisible();
       await expect(task.getByTitle("待审核 · 已锁定")).toBeInViewport();
       await expect(candidate.getByTitle(/站台北侧[\s\S]*终点 · 小雨$/)).toBeInViewport();
-      await expect(candidate.getByText("导入 · 91%", { exact: true })).toBeInViewport();
+      await expect(candidate.getByText("91%", { exact: true })).toBeInViewport();
       await candidate.getByRole("button", { name: "更多操作" }).click();
       await expect(candidate.getByRole("button", { name: "采纳预测" })).toBeInViewport();
     }
   }
   await candidate.getByRole("button", { name: "采纳预测" }).click();
-  await expect(candidate.getByText("AI 采纳", { exact: true })).toBeVisible();
+  await expect(candidate.getByText("采纳", { exact: true })).toBeVisible();
   await expectSingleRow(candidate);
 });
 

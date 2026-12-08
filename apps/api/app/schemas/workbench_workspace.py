@@ -1,6 +1,7 @@
 """Backward-compatible imports for the portable workbench preference models."""
 
 from app.modules.identity.workbench_workspace import (
+    CHAPTER_PANELS,
     CORE_PANELS,
     HISTORY_PANELS,
     MAX_NAMED_PRESETS,
@@ -31,6 +32,7 @@ from app.modules.identity.workbench_workspace import (
 )
 
 __all__ = [
+    "CHAPTER_PANELS",
     "CORE_PANELS",
     "GroupId",
     "HISTORY_PANELS",

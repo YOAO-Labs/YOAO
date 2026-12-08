@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { useInspectorDockHost } from "../shell/inspectorDockHost";
+import { useInspectorDockHost, useInspectorListQuery } from "../shell/inspectorDockHost";
+import { INSPECTOR_CHEVRON_CLASS, InspectorCollapsible } from "../shell/AIInspectorPanel";
 import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import { displayClassName, getTrackColor } from "./colors";
@@ -159,6 +160,7 @@ export function VideoTrackPanel({
     !readOnly && selectedBboxCount > 1 && Boolean(onAggregateSelectedBboxes);
   const showBatchDock = selectedBboxCount > 1 || batchCount > 1;
   const inspectorDockHost = useInspectorDockHost();
+  const listQuery = useInspectorListQuery();
   const [joinOpen, setJoinOpen] = useState(false);
   const [colorPickerTrackId, setColorPickerTrackId] = useState<string | null>(null);
   const [actionsPinnedId, setActionsPinnedId] = useState<string | null>(null);
@@ -184,17 +186,66 @@ export function VideoTrackPanel({
     };
   }, [actionsPinnedId]);
   const canEditColor = !readOnly && Boolean(onSetTrackColor);
-  const filteredVideoTracks = useMemo(
-    () =>
-      videoTracks.filter((ann) => {
-        const currentSource = resolveTrackAtFrame(ann.geometry, frameIndex)?.source ?? null;
-        if (trackFilter === "all") return true;
-        if (!currentSource) return false;
-        return visibleInReviewMode(currentSource, reviewDisplayMode);
-      }),
-    [frameIndex, reviewDisplayMode, trackFilter, videoTracks],
-  );
   const trackNumbers = useMemo(() => deriveTrackNumber(videoTracks), [videoTracks]);
+
+  const trackClassSignature = useMemo(() => {
+    const set = new Set<string>();
+    for (const ann of videoTracks) set.add(ann.class_name);
+    return Array.from(set).sort().join("\u0000");
+  }, [videoTracks]);
+
+  useEffect(() => {
+    const register = listQuery.registerExtraClasses;
+    if (!register) return;
+    register(trackClassSignature ? trackClassSignature.split("\u0000") : []);
+    return () => register([]);
+  }, [listQuery.registerExtraClasses, trackClassSignature]);
+
+  const filteredVideoTracks = useMemo(() => {
+    const q = listQuery.searchQuery.trim().toLowerCase();
+    const classSet = listQuery.classFilters.length > 0 ? new Set(listQuery.classFilters) : null;
+    const matched = videoTracks.filter((ann) => {
+      if (trackFilter !== "all") {
+        const currentSource = resolveTrackAtFrame(ann.geometry, frameIndex)?.source ?? null;
+        if (!currentSource || !visibleInReviewMode(currentSource, reviewDisplayMode)) return false;
+      }
+      if (classSet && !classSet.has(ann.class_name)) return false;
+      if (q) {
+        const clsLabel = displayClassName(ann.class_name).toLowerCase();
+        const trackNum = trackNumbers.get(ann.geometry.track_id);
+        const hit =
+          clsLabel.includes(q) ||
+          ann.class_name.toLowerCase().includes(q) ||
+          ann.geometry.track_id.toLowerCase().includes(q) ||
+          (trackNum != null && `#${trackNum}`.includes(q));
+        if (!hit) return false;
+      }
+      return true;
+    });
+    if (listQuery.sortMode === "class-asc") {
+      return [...matched].sort((a, b) =>
+        displayClassName(a.class_name).localeCompare(displayClassName(b.class_name), "zh-CN"),
+      );
+    }
+    if (listQuery.sortMode === "conf-desc") {
+      return [...matched].sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1));
+    }
+    if (listQuery.sortMode === "conf-asc") {
+      return [...matched].sort((a, b) => (a.confidence ?? 2) - (b.confidence ?? 2));
+    }
+    return matched;
+  }, [
+    frameIndex,
+    listQuery.classFilters,
+    listQuery.searchQuery,
+    listQuery.sortMode,
+    reviewDisplayMode,
+    trackFilter,
+    trackNumbers,
+    videoTracks,
+  ]);
+  const hasQueryFilter =
+    listQuery.searchQuery.trim().length > 0 || listQuery.classFilters.length > 0;
 
   const batchDockNode = showBatchDock ? (
     <div
@@ -323,11 +374,11 @@ export function VideoTrackPanel({
   ) : null;
 
   return (
-    <div className="grid gap-0.5 py-0.5 pb-2">
+    <div className="contents">
       <div
         className={cn(
-          "flex h-8 flex-wrap items-center justify-between gap-2 border-t border-border/60 px-3 text-foreground",
-          onToggleCollapsed && "transition-colors duration-150 hover:bg-muted/60",
+          "sticky bottom-0 top-[calc(var(--ai-header-h,32px)+var(--manual-header-h,32px))] z-local-2 flex h-8 flex-wrap items-center justify-between gap-2 border-y border-border/60 bg-card px-3 text-foreground",
+          onToggleCollapsed && "transition-colors duration-150 hover:bg-muted",
         )}
       >
         <button
@@ -341,16 +392,16 @@ export function VideoTrackPanel({
         >
           {onToggleCollapsed && (
             <Icon
-              name={collapsed ? "chevRight" : "chevDown"}
+              name="chevRight"
               size={12}
-              className="shrink-0 text-muted-foreground"
+              className={cn(INSPECTOR_CHEVRON_CLASS, !collapsed && "rotate-90")}
             />
           )}
           <span className="text-sm font-semibold">轨迹</span>
         </button>
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-medium tabular-nums text-muted-foreground">
-            {trackFilter === "current"
+            {trackFilter === "current" || hasQueryFilter
               ? `${filteredVideoTracks.length}/${videoTracks.length}`
               : videoTracks.length}
           </span>
@@ -368,8 +419,8 @@ export function VideoTrackPanel({
           </Button>
         </div>
       </div>
-      {!collapsed && (
-        <div className={cn("grid gap-2", selectedTrack && "order-2")}>
+      <InspectorCollapsible open={!collapsed} className="pb-2">
+        <div className={cn("grid gap-2 py-0.5", selectedTrack && "order-2")}>
           <div className="grid min-w-0">
             {filteredVideoTracks.map((ann) => {
               const track = ann.geometry;
@@ -602,13 +653,15 @@ export function VideoTrackPanel({
               </div>
             )}
             {videoTracks.length > 0 && filteredVideoTracks.length === 0 && (
-              <div className="px-5 py-1.5 text-sm text-muted-foreground">当前帧暂无轨迹。</div>
+              <div className="px-5 py-1.5 text-xs text-muted-foreground">
+                {hasQueryFilter ? "无匹配轨迹。" : "当前帧暂无轨迹。"}
+              </div>
             )}
           </div>
           {batchDockNode &&
             (inspectorDockHost ? createPortal(batchDockNode, inspectorDockHost) : batchDockNode)}
         </div>
-      )}
+      </InspectorCollapsible>
       <VideoTrackComposeDialog
         open={joinOpen}
         onCancel={() => setJoinOpen(false)}

@@ -34,7 +34,7 @@ function rectText(
   return `${pct(w)} × ${pct(h)}`;
 }
 
-function annotationToolMeta(
+export function annotationToolMeta(
   b: Annotation,
   imageWidth: number | null,
   imageHeight: number | null,
@@ -271,6 +271,11 @@ export function BoxListItem({
   if (dimmed) details.push("已被覆盖");
   if (orphan && !isAi) details.push("已删除");
   const sourceLabel = isAi
+    ? `${(b.conf * 100).toFixed(0)}%`
+    : b.source === "prediction_based"
+      ? "采纳"
+      : null;
+  const sourceTitle = isAi
     ? `${predictionSourceLabel(predictionSource)} · ${(b.conf * 100).toFixed(0)}%`
     : b.source === "prediction_based"
       ? "AI 采纳"
@@ -286,31 +291,43 @@ export function BoxListItem({
       <svg className="size-2 shrink-0" viewBox="0 0 10 10" aria-hidden="true">
         <circle cx="5" cy="5" r="5" fill={color} />
       </svg>
-      <div className="flex min-w-0 flex-1 items-baseline gap-1 @min-[240px]:gap-1.5">
+      <div className="flex min-w-0 flex-1 items-baseline gap-1.5" title={details.join(" · ")}>
         <QueueText
           text={displayClassName(b.cls)}
           className={cn(
-            "max-w-[55%] shrink-0 text-sm text-foreground",
+            "min-w-0 flex-1 text-sm text-foreground",
             selected ? "font-semibold" : "font-medium",
           )}
         />
-        <QueueText
-          text={details.join(" · ")}
-          className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground"
-        />
+        <span className="hidden shrink-0 text-xs text-muted-foreground @min-[220px]:inline">
+          {toolMeta.label}
+        </span>
       </div>
-      <span
-        className={cn(
-          "shrink-0 text-xs tabular-nums",
-          !isAi
-            ? "text-muted-foreground"
-            : predictionSource === "external_import"
-              ? "font-medium text-status-caution"
-              : "font-medium text-status-info",
-        )}
-      >
-        {sourceLabel}
-      </span>
+      {sourceLabel && (
+        <span
+          title={sourceTitle}
+          className={cn(
+            "shrink-0 text-xs tabular-nums",
+            !isAi
+              ? "text-muted-foreground"
+              : predictionSource === "external_import"
+                ? "font-medium text-status-caution"
+                : "font-medium text-status-info",
+          )}
+        >
+          {sourceLabel}
+        </span>
+      )}
+      {!isAi && b.is_hidden && (
+        <span className="shrink-0 text-xs text-muted-foreground" title="已隐藏">
+          <Icon name="eyeOff" size={11} />
+        </span>
+      )}
+      {!isAi && b.is_locked && (
+        <span className="shrink-0 text-xs text-muted-foreground" title="已锁定">
+          <Icon name="lock" size={11} />
+        </span>
+      )}
       {dimmed && (
         <span
           className="shrink-0 text-xs text-muted-foreground"

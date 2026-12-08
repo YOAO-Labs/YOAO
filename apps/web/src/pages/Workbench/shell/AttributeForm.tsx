@@ -9,6 +9,8 @@ const LazyAttributeDescriptionPopover = lazy(() => import("./AttributeDescriptio
 
 const INPUT_CLASS =
   "appearance-none rounded-[3px] border border-border bg-card px-1.5 py-1 text-sm text-foreground";
+const COMPACT_INPUT_CLASS =
+  "h-(--sc-ctrl-h-xs) min-w-0 w-full appearance-none rounded-sm border border-border bg-card px-1.5 py-0 text-xs leading-none text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
 export interface AttributeFormProps {
   schema: AttributeSchema | undefined;
@@ -22,6 +24,7 @@ export interface AttributeFormProps {
   dirtyTracker?: DirtyTracker;
   annotationId?: string;
   hideHeading?: boolean;
+  compact?: boolean;
   attributesMeta?: AttributesMeta | null;
   shortcutRegion?: boolean;
 }
@@ -84,6 +87,7 @@ export function AttributeForm({
   annotationId,
   batchCount,
   hideHeading,
+  compact = false,
   attributesMeta,
   shortcutRegion = false,
 }: AttributeFormProps) {
@@ -187,20 +191,42 @@ export function AttributeForm({
     const isMissing = f.required && missing.includes(f.key);
     const switchId = f.type === "boolean" ? `${id}-${f.key}` : undefined;
     const setValue = (newV: unknown) => scheduleCommit({ ...draft, [f.key]: newV });
+    const inputClass = compact
+      ? cn(COMPACT_INPUT_CLASS, isMissing && "border-status-danger")
+      : INPUT_CLASS;
     return (
       <label
         key={f.key}
         htmlFor={switchId}
         className={cn(
-          "flex flex-col gap-1 rounded border border-transparent px-1.5 py-1",
-          f.type === "boolean" && "flex-row items-center justify-between gap-2",
-          isMissing && "border-rose-400/60 bg-status-danger-soft",
+          compact
+            ? cn(
+                "min-w-0",
+                f.type === "boolean"
+                  ? "flex h-(--sc-ctrl-h-xs) items-center justify-between gap-2"
+                  : f.type === "multiselect"
+                    ? "flex flex-col gap-0.5"
+                    : "grid grid-cols-[minmax(0,68px)_minmax(0,1fr)] items-center gap-1.5",
+              )
+            : cn(
+                "flex flex-col gap-1 rounded border border-transparent px-1.5 py-1",
+                f.type === "boolean" && "flex-row items-center justify-between gap-2",
+                isMissing && "border-rose-400/60 bg-status-danger-soft",
+              ),
         )}
       >
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-foreground">
-          <span className="[overflow-wrap:anywhere]">{f.label}</span>
-          {f.required && <span className="ml-1 text-status-danger">*</span>}
-          {attributesMeta?.[f.key]?.origin === "ai" && (
+        <span
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1",
+            compact
+              ? cn("truncate text-xs", isMissing ? "text-status-danger" : "text-muted-foreground")
+              : "flex-wrap gap-1.5 text-sm text-foreground",
+          )}
+          title={f.label}
+        >
+          <span className={compact ? "truncate" : "[overflow-wrap:anywhere]"}>{f.label}</span>
+          {f.required && <span className={cn("text-status-danger", !compact && "ml-1")}>*</span>}
+          {!compact && attributesMeta?.[f.key]?.origin === "ai" && (
             <Badge
               variant="ai"
               title={aiChipTitle(attributesMeta[f.key])}
@@ -208,6 +234,15 @@ export function AttributeForm({
             >
               ✦ AI
             </Badge>
+          )}
+          {compact && attributesMeta?.[f.key]?.origin === "ai" && (
+            <span
+              className="shrink-0 text-xs text-status-info"
+              title={aiChipTitle(attributesMeta[f.key])}
+              data-testid={`attr-ai-origin-${f.key}`}
+            >
+              ✦
+            </span>
           )}
           {context === "video" && f.mutable === true && (
             <Badge
@@ -235,7 +270,7 @@ export function AttributeForm({
             disabled={readOnly}
             onChange={(e) => setValue(e.target.value)}
             data-attribute-key={f.key}
-            className={INPUT_CLASS}
+            className={inputClass}
           />
         )}
         {f.type === "number" && (
@@ -250,7 +285,7 @@ export function AttributeForm({
               setValue(n);
             }}
             data-attribute-key={f.key}
-            className={INPUT_CLASS}
+            className={inputClass}
           />
         )}
         {f.type === "boolean" && (
@@ -269,7 +304,7 @@ export function AttributeForm({
             disabled={readOnly}
             onChange={(e) => setValue(e.target.value || undefined)}
             data-attribute-key={f.key}
-            className={`${INPUT_CLASS} cursor-pointer`}
+            className={`${inputClass} cursor-pointer`}
           >
             <option value="">—</option>
             {f.options?.map((o) => (
@@ -289,7 +324,7 @@ export function AttributeForm({
               setValue(arr);
             }}
             data-attribute-key={f.key}
-            className={`${INPUT_CLASS} h-20`}
+            className={cn(inputClass, "h-16 py-1")}
           >
             {f.options?.map((o) => (
               <option key={o.value} value={o.value}>
@@ -299,7 +334,7 @@ export function AttributeForm({
           </select>
         )}
         {f.type === "range" && (
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <input
               type="range"
               min={f.min ?? 0}
@@ -310,7 +345,7 @@ export function AttributeForm({
               data-attribute-key={f.key}
               className="min-w-0 flex-1 accent-primary"
             />
-            <span className="mono min-w-[2.5ch] text-right text-sm text-muted-foreground">
+            <span className="mono min-w-[2.5ch] text-right text-xs text-muted-foreground">
               {typeof v === "number" ? v : (f.min ?? 0)}
             </span>
           </div>
@@ -321,16 +356,30 @@ export function AttributeForm({
 
   return (
     <div
-      className="flex flex-col gap-1.5 border-t border-border px-3 pb-2.5 pt-2"
+      className={
+        compact
+          ? "flex flex-col gap-1"
+          : "flex flex-col gap-1.5 border-t border-border px-3 pb-2.5 pt-2"
+      }
       onBlur={handleFormBlur}
     >
       {batchCount && batchCount > 1 && (
         <div
-          className="rounded border border-amber-500 bg-status-caution-soft px-2.5 py-1.5 text-sm text-status-caution"
+          className={
+            compact
+              ? "text-xs text-status-caution"
+              : "rounded border border-amber-500 bg-status-caution-soft px-2.5 py-1.5 text-sm text-status-caution"
+          }
           data-testid="attribute-form-batch-banner"
           role="status"
         >
-          <b>{batchCount}</b> 个标注被选中, 修改将应用到全部
+          {compact ? (
+            <>修改将应用到已选 {batchCount} 个标注</>
+          ) : (
+            <>
+              <b>{batchCount}</b> 个标注被选中, 修改将应用到全部
+            </>
+          )}
         </div>
       )}
       {!hideHeading && (

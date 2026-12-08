@@ -47,7 +47,7 @@ export function getActiveWorkspacePreset(
       ({ id }) =>
         id !== "focus" &&
         presetSupportsContext(id, context) &&
-        signature(createWorkspacePreset(id)) === current,
+        signature(createWorkspacePreset(id, DEFAULT_WORKSPACE_BOUNDS, context)) === current,
     )?.id ?? "custom"
   );
 }
@@ -66,6 +66,7 @@ export const PANEL_DEFAULT_POSITION = {
   history: "below",
   "ai-task": "right",
   "video-tracker": "right",
+  "video-chapters": "right",
   "tri-view": "right",
   "camera-view": "right",
 } as const;
@@ -91,10 +92,12 @@ function branch(data: WorkspaceNode[], size: number): WorkspaceNode {
 export function createWorkspacePreset(
   preset: WorkspacePresetId,
   bounds: WorkspaceBounds = DEFAULT_WORKSPACE_BOUNDS,
-  _context?: WorkspaceContext,
+  context?: WorkspaceContext,
 ): WorkspaceSnapshot {
   const { width, height } = bounds;
   const sidebarWidth = defaultDockWidth(width);
+  const showChapters =
+    preset === "video-tracking" || (preset !== "ai-review" && Boolean(context?.endsWith(":video")));
   const parked: PanelId[] =
     preset === "review"
       ? ["task-queue", "class-palette", "ai-task", "video-tracker"]
@@ -103,7 +106,9 @@ export function createWorkspacePreset(
         : preset === "video-tracking"
           ? ["discussion", "history", "ai-task"]
           : ["ai-task", "video-tracker"];
+  if (!showChapters) parked.push("video-chapters");
   parked.push("tri-view", "camera-view");
+  const inspectorViews: PanelId[] = showChapters ? ["inspector", "video-chapters"] : ["inspector"];
   const parking = leaf("parking", parked, 0, true);
   const root =
     preset === "ai-review"
@@ -129,7 +134,7 @@ export function createWorkspacePreset(
               leaf("canvas", ["canvas"], width - sidebarWidth * 2),
               leaf(
                 "video-tracker",
-                ["video-tracker", "inspector"],
+                ["video-tracker", "inspector", "video-chapters"],
                 sidebarWidth,
                 false,
                 "video-tracker",
@@ -144,7 +149,7 @@ export function createWorkspacePreset(
                 branch(
                   [
                     leaf("canvas", ["canvas"], width - sidebarWidth),
-                    leaf("inspector", ["inspector"], sidebarWidth),
+                    leaf("inspector", inspectorViews, sidebarWidth, false, "inspector"),
                   ],
                   height * 0.7,
                 ),
@@ -165,7 +170,7 @@ export function createWorkspacePreset(
                 leaf("canvas", ["canvas"], width - sidebarWidth * 2),
                 branch(
                   [
-                    leaf("inspector", ["inspector"], height * 0.5),
+                    leaf("inspector", inspectorViews, height * 0.5, false, "inspector"),
                     leaf("discussion", ["discussion", "history"], height * 0.5),
                   ],
                   sidebarWidth,
@@ -178,7 +183,11 @@ export function createWorkspacePreset(
     parked
       .filter(
         (id) =>
-          id !== "ai-task" && id !== "video-tracker" && id !== "tri-view" && id !== "camera-view",
+          id !== "ai-task" &&
+          id !== "video-tracker" &&
+          id !== "video-chapters" &&
+          id !== "tri-view" &&
+          id !== "camera-view",
       )
       .map((id) => [id, { group: id, index: 0 }]),
   );

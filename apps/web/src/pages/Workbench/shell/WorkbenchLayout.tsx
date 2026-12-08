@@ -10,7 +10,9 @@ import {
   type Ref,
 } from "react";
 import { ConflictModal } from "@/components/workbench/ConflictModal";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { VideoStageControls } from "../stage/videoStageControls";
+import { VideoChapterSidebar } from "../stage/VideoChapterSidebar";
 import { VideoTrackerPropagateDialog } from "../stage/VideoTrackerPropagateDialog";
 import { AIInspectorPanel, AIPredictionPopover } from "./AIInspectorPanel";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
@@ -65,6 +67,7 @@ interface WorkbenchLayoutProps {
   inspector: ComponentProps<typeof AIInspectorPanel>;
   aiPopover: ComponentProps<typeof AIPredictionPopover>;
   videoTracker: ComponentProps<typeof VideoTrackerPropagateDialog>;
+  videoChapters?: ComponentProps<typeof VideoChapterSidebar> | null;
   hotkeys: ComponentProps<typeof HotkeyCheatSheet>;
   offlineQueue: ComponentProps<typeof OfflineQueueDrawer>;
   workbenchSettings: ComponentProps<typeof WorkbenchSettingsDialog>;
@@ -113,6 +116,7 @@ export function WorkbenchLayout({
   inspector,
   aiPopover,
   videoTracker,
+  videoChapters,
   hotkeys,
   offlineQueue,
   workbenchSettings,
@@ -255,6 +259,11 @@ export function WorkbenchLayout({
           history: <HistoryPanel {...historyPanel} />,
           "ai-task": <AIPredictionPopover {...aiPopover} />,
           "video-tracker": <VideoTrackerPropagateDialog {...videoTracker} />,
+          "video-chapters": videoChapters ? (
+            <ScrollArea className="h-full overflow-y-auto bg-card">
+              <VideoChapterSidebar {...videoChapters} />
+            </ScrollArea>
+          ) : null,
           "tri-view": null,
           "camera-view": null,
         }}

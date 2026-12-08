@@ -22,6 +22,7 @@ PanelId = Literal[
     "history",
     "ai-task",
     "video-tracker",
+    "video-chapters",
     "tri-view",
     "camera-view",
 ]
@@ -31,6 +32,7 @@ CORE_PANELS = {"canvas", "task-queue", "class-palette", "inspector", "discussion
 TOOL_PANELS = {"ai-task", "video-tracker"}
 THREE_D_PANELS = {"tri-view", "camera-view"}
 HISTORY_PANELS = {"history"}
+CHAPTER_PANELS = {"video-chapters"}
 MAX_SNAPSHOT_BYTES = 64 * 1024
 MAX_NAMED_PRESETS = 5
 MAX_PRESET_NAME_LENGTH = 40
@@ -49,7 +51,7 @@ class WorkspacePosition(WorkspaceModel):
 
 class WorkspaceDockReturn(WorkspaceModel):
     reference: PanelId
-    anchors: list[PanelId] = Field(min_length=1, max_length=9)
+    anchors: list[PanelId] = Field(min_length=1, max_length=10)
     direction: Literal["left", "right", "above", "below"]
     width: float = Field(gt=0, le=1_000_000)
     height: float = Field(gt=0, le=1_000_000)
@@ -57,7 +59,7 @@ class WorkspaceDockReturn(WorkspaceModel):
 
 class WorkspaceReturn(WorkspaceModel):
     group: GroupId
-    index: int = Field(ge=0, le=9)
+    index: int = Field(ge=0, le=10)
     position: WorkspacePosition | None = None
     dock: WorkspaceDockReturn | None = None
 
@@ -70,7 +72,7 @@ class WorkspaceReturn(WorkspaceModel):
 
 class WorkspaceGroup(WorkspaceModel):
     id: GroupId
-    views: list[PanelId] = Field(max_length=10)
+    views: list[PanelId] = Field(max_length=11)
     activeView: PanelId | None = None
     locked: bool | Literal["no-drop-target"] | None = None
     hideHeader: bool | None = None
@@ -95,7 +97,7 @@ class WorkspaceLeaf(WorkspaceModel):
 
 class WorkspaceBranch(WorkspaceModel):
     type: Literal["branch"]
-    data: list["WorkspaceNode"] = Field(min_length=1, max_length=11)
+    data: list["WorkspaceNode"] = Field(min_length=1, max_length=12)
     size: float | None = Field(default=None, ge=0)
     visible: bool | None = None
 
@@ -129,16 +131,16 @@ class WorkspaceFloatingGroup(WorkspaceModel):
 
 class WorkspaceLayout(WorkspaceModel):
     grid: WorkspaceGrid
-    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=10)
+    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=11)
     activeGroup: GroupId | None = None
     floatingGroups: list[WorkspaceFloatingGroup] = Field(
-        default_factory=list, max_length=10
+        default_factory=list, max_length=11
     )
 
 
 class WorkspaceSnapshot(WorkspaceModel):
     layout: WorkspaceLayout
-    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=9)
+    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=10)
     visibilityIntent: (
         dict[
             Literal["ai-task", "video-tracker", "tri-view", "camera-view"],
@@ -163,7 +165,7 @@ class WorkspaceSnapshot(WorkspaceModel):
 
 
 class WorkspaceContextEnvelope(WorkspaceModel):
-    schemaVersion: Literal[1, 2, 3, 4, 5, 6]
+    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7]
     snapshot: WorkspaceSnapshot
 
     @field_validator("schemaVersion", mode="before")
@@ -182,6 +184,8 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             expected |= THREE_D_PANELS
         if self.schemaVersion >= 6:
             expected |= HISTORY_PANELS
+        if self.schemaVersion >= 7:
+            expected |= CHAPTER_PANELS
         if set(layout.panels) != expected:
             raise ValueError("panel set does not match schemaVersion")
         if any(key != panel.id for key, panel in layout.panels.items()):
@@ -225,7 +229,13 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             node, depth, parent_visible = pending.pop()
             nodes += 1
             if depth > 12 or nodes > (
-                44 if self.schemaVersion >= 6 else 40 if self.schemaVersion >= 5 else 32
+                48
+                if self.schemaVersion >= 7
+                else 44
+                if self.schemaVersion >= 6
+                else 40
+                if self.schemaVersion >= 5
+                else 32
             ):
                 raise ValueError("workspace grid exceeds node/depth limits")
             visible = parent_visible and node.visible is not False
@@ -240,9 +250,25 @@ class WorkspaceContextEnvelope(WorkspaceModel):
         if (
             len(ids) != len(set(ids))
             or len(ids)
-            > (11 if self.schemaVersion >= 6 else 10 if self.schemaVersion >= 5 else 8)
+            > (
+                12
+                if self.schemaVersion >= 7
+                else 11
+                if self.schemaVersion >= 6
+                else 10
+                if self.schemaVersion >= 5
+                else 8
+            )
             or sum(id != "parking" for id in ids)
-            > (10 if self.schemaVersion >= 6 else 9 if self.schemaVersion >= 5 else 7)
+            > (
+                11
+                if self.schemaVersion >= 7
+                else 10
+                if self.schemaVersion >= 6
+                else 9
+                if self.schemaVersion >= 5
+                else 7
+            )
         ):
             raise ValueError("workspace group IDs must be unique and within limits")
         if layout.activeGroup is not None and (

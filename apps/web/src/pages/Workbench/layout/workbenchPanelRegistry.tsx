@@ -138,6 +138,20 @@ export const WORKBENCH_PANEL_REGISTRY = {
     height: 520,
     closable: false,
   },
+  "video-chapters": {
+    modes: ["annotate", "review"],
+    stages: ["video"],
+    capabilities: SIDE_CAPABILITIES,
+    id: "video-chapters",
+    title: "章节",
+    renderer: "onlyWhenVisible",
+    defaultPosition: "right",
+    minWidth: 220,
+    minHeight: 160,
+    width: 260,
+    height: 360,
+    closable: false,
+  },
   "tri-view": {
     modes: ["annotate", "review"],
     stages: ["3d"],
@@ -192,6 +206,7 @@ export const PERIPHERAL_PANELS = [
   "history",
   "ai-task",
   "video-tracker",
+  "video-chapters",
   "tri-view",
   "camera-view",
 ] as const;

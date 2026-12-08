@@ -17,7 +17,7 @@ describe("workspace presets", () => {
     for (const context of WORKSPACE_CONTEXTS) {
       for (const { id } of WORKSPACE_PRESETS) {
         if (!presetSupportsContext(id, context)) continue;
-        const snapshot = createWorkspacePreset(id);
+        const snapshot = createWorkspacePreset(id, undefined, context);
         expect(getActiveWorkspacePreset(snapshot, context)).toBe(id);
         snapshot.layout.grid.root.size = 999;
         expect(getActiveWorkspacePreset(snapshot, context)).toBe(id);
@@ -100,6 +100,7 @@ describe("workspace presets", () => {
     expect(groups(snapshot.layout.grid.root).find((g) => g.id === "parking")?.views).toEqual([
       "ai-task",
       "video-tracker",
+      "video-chapters",
       "tri-view",
       "camera-view",
       "task-queue",
@@ -126,6 +127,7 @@ describe("workspace presets", () => {
     expect(groups(collapsed.layout.grid.root).find((g) => g.id === "parking")?.views).toEqual([
       "ai-task",
       "video-tracker",
+      "video-chapters",
       "tri-view",
       "camera-view",
       "discussion",

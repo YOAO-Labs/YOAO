@@ -2,17 +2,29 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { normalizeTask } from "@/api/generated/capabilityVocab.gen";
 import { FilterGroup } from "@/components/filters/FilterControls";
+import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowUpDown } from "lucide-react";
+import {
+  blur as motionBlur,
+  ReducedMotionConfig,
+  transition as motionTransition,
+  useShouldReduceMotion,
+  useTempoTransition,
+} from "@animate-ui/react/utils/motion";
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Badge } from "@/components/ui/Badge";
@@ -20,7 +32,11 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SelectionBar } from "@/components/ui/SelectionBar";
-import { InspectorDockHostContext } from "./inspectorDockHost";
+import {
+  InspectorDockHostContext,
+  InspectorListQueryContext,
+  type InspectorSortMode,
+} from "./inspectorDockHost";
 import type { Annotation, AnnotationResponse } from "@/types";
 import { filterBoxesByFrame, firstTrackFrame, type FrameFilter } from "./annotationFrameScope";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
@@ -36,7 +52,7 @@ import {
   type PredictionSourceFilter,
   type PredictionSourceVisibility,
 } from "../state/transforms";
-import { BoxListItem } from "../stage/BoxListItem";
+import { annotationToolMeta, BoxListItem } from "../stage/BoxListItem";
 import { QUEUE_ROW_HEIGHT } from "../components/QueueRow";
 import { aiBoxOnFrame } from "../stage/aiBoxFrames";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
@@ -58,7 +74,72 @@ import {
 } from "./workbenchAiPanelChrome";
 
 const SECTION_HEADER_CLASS =
-  "flex min-h-8 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1 text-foreground";
+  "flex min-h-8 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-card px-3 py-1 text-foreground";
+
+export const INSPECTOR_CHEVRON_CLASS =
+  "shrink-0 text-muted-foreground transition-transform duration-(--sc-duration-disclosure) ease-(--sc-ease-soft) motion-reduce:transition-none";
+
+const COLLAPSIBLE_CONTENT_VAR = "--animate-ui-panel-content";
+const COLLAPSIBLE_EDGE_MASK = `linear-gradient(to bottom, black max(100% - 16px, 200% - var(${COLLAPSIBLE_CONTENT_VAR}, 100%)), transparent)`;
+const COLLAPSIBLE_STYLE: CSSProperties = {
+  overflow: "hidden",
+  maskImage: COLLAPSIBLE_EDGE_MASK,
+  WebkitMaskImage: COLLAPSIBLE_EDGE_MASK,
+};
+const COLLAPSED_STATE = {
+  height: 0,
+  opacity: 0,
+  filter: motionBlur.disclosure,
+};
+const EXPANDED_STATE = {
+  height: "auto",
+  opacity: 1,
+  filter: "blur(0px)",
+  transitionEnd: { filter: "none" },
+};
+const INSTANT_HEIGHT = { duration: 0 };
+
+export function InspectorCollapsible({
+  open,
+  className,
+  children,
+}: {
+  open: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const reduced = useShouldReduceMotion();
+  const baseTransition = useTempoTransition(motionTransition.disclosure);
+  const panelTransition = reduced ? { ...baseTransition, height: INSTANT_HEIGHT } : baseTransition;
+
+  return (
+    <ReducedMotionConfig>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            ref={ref}
+            initial={COLLAPSED_STATE}
+            animate={{ ...EXPANDED_STATE, transition: panelTransition }}
+            exit={{ ...COLLAPSED_STATE, transition: panelTransition }}
+            onAnimationStart={() => {
+              const el = ref.current;
+              if (el) el.style.setProperty(COLLAPSIBLE_CONTENT_VAR, `${el.scrollHeight}px`);
+            }}
+            onAnimationComplete={() => {
+              if (open) ref.current?.style.removeProperty(COLLAPSIBLE_CONTENT_VAR);
+            }}
+            // eslint-disable-next-line no-restricted-syntax -- Animate UI disclosure panel clipping and edge-fade mask
+            style={COLLAPSIBLE_STYLE}
+            className={className}
+          >
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </ReducedMotionConfig>
+  );
+}
 
 interface AIInspectorPanelProps {
   open: boolean;
@@ -310,6 +391,7 @@ export function AIInspectorPanel({
         rasterMaskStatusById={rasterMaskStatusById}
         onRetryRasterMask={onRetryRasterMask}
         selSet={selSet}
+        multiCount={multiCount}
         selectionBar={
           <SelectionBar
             placement="dock"
@@ -354,132 +436,68 @@ export function AIInspectorPanel({
         onToggleAiSection={onToggleAiSection}
         manualSectionCollapsed={manualSectionCollapsed}
         onToggleManualSection={onToggleManualSection}
+        attributeSchema={attributeSchema}
+        selectedAnnotation={selectedAnnotation}
+        onUpdateAttributes={onUpdateAttributes}
+        selectedAiBox={selectedAiBox}
+        aiBoxAttrs={aiBoxAttrs}
+        editedAiBoxAttrs={editedAiBoxAttrs}
+        onChangeAiBoxAttrs={setEditedAiBoxAttrs}
+        attrMissing={attrMissing}
+        aiAttrMissing={aiAttrMissing}
+        isVideoTask={isVideoTask}
       />
-      {!videoTrackPanel && selectedAnnotation && attributeSchema && onUpdateAttributes && (
-        <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
-          <button
-            type="button"
-            className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-(--sc-pad-box-x) py-1 text-left text-sm font-semibold text-foreground hover:bg-muted"
-            onClick={toggleAttrCollapsed}
-            aria-expanded={!attrCollapsed}
-            title={attrCollapsed ? "展开属性" : "折叠属性"}
-          >
-            <Icon name={attrCollapsed ? "chevRight" : "chevDown"} size={13} />
-            <span>属性</span>
-            {attrMissing.length > 0 && (
-              <span className="text-xs font-normal text-status-caution">
-                · {attrMissing.length} 项必填未填
-              </span>
-            )}
-            <span className="ml-auto min-w-0 break-all text-xs font-normal text-muted-foreground">
-              {displayClassName(selectedAnnotation.class_name)}
-            </span>
-          </button>
-          {!attrCollapsed && (
-            <ScrollArea className="overflow-y-auto pb-1">
-              <AttributeForm
-                schema={attributeSchema}
-                className={selectedAnnotation.class_name}
-                attributes={selectedAnnotation.attributes ?? {}}
-                attributesMeta={selectedAnnotation.attributes_meta}
-                onChange={(next) => {
-                  if (multiCount > 1 && onBulkUpdateAttributes) {
-                    onBulkUpdateAttributes(Array.from(selSet), { attributes: next });
-                  } else {
-                    onUpdateAttributes(selectedAnnotation.id, next);
-                  }
-                }}
-                batchCount={multiCount > 1 ? multiCount : undefined}
-                readOnly={readOnly}
-                hideHeading
-                shortcutRegion={!isVideoTask}
-              />
-            </ScrollArea>
-          )}
-        </div>
-      )}
 
-      {aiBoxAttrs && selectedAiBox && attributeSchema && (
-        <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
-          <button
-            type="button"
-            className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-(--sc-pad-box-x) py-1 text-left text-sm font-semibold text-foreground hover:bg-muted"
-            onClick={toggleAttrCollapsed}
-            aria-expanded={!attrCollapsed}
-            title={attrCollapsed ? "展开属性审阅" : "折叠属性审阅"}
-          >
-            <Icon name={attrCollapsed ? "chevRight" : "chevDown"} size={13} />
-            <span>属性审阅</span>
-            <span className="text-xs font-normal text-status-info">· 候选</span>
-            {editedAiBoxAttrs && Object.keys(editedAiBoxAttrs).length > 0 && (
-              <span className="text-xs font-normal text-status-caution">· 已改动</span>
-            )}
-            {aiAttrMissing.length > 0 && (
-              <span className="text-xs font-normal text-status-caution">
-                · {aiAttrMissing.length} 项必填未填
-              </span>
-            )}
-            <span className="ml-auto min-w-0 break-all text-xs font-normal text-muted-foreground">
-              {displayClassName(selectedAiBox.cls)}
-            </span>
-          </button>
-          {!attrCollapsed && (
-            <ScrollArea className="overflow-y-auto pb-1">
-              <AttributeForm
-                key={selectedAiBox.id}
-                schema={attributeSchema}
-                className={selectedAiBox.cls}
-                attributes={aiBoxAttrs}
-                onChange={(next) => setEditedAiBoxAttrs(next)}
-                readOnly={readOnly}
-                immediate
-                hideHeading
+      {multiCount > 1 &&
+        !videoTrackPanel &&
+        selectedAnnotation &&
+        attributeSchema &&
+        onUpdateAttributes && (
+          <div className="flex max-h-[45%] flex-[0_0_auto] flex-col border-t border-border bg-card">
+            <button
+              type="button"
+              className="flex min-h-(--sc-ctrl-h-sm) w-full cursor-pointer appearance-none items-center gap-1.5 border-0 bg-transparent px-(--sc-pad-box-x) py-1 text-left text-sm font-semibold text-foreground hover:bg-muted"
+              onClick={toggleAttrCollapsed}
+              aria-expanded={!attrCollapsed}
+              title={attrCollapsed ? "展开批量属性" : "折叠批量属性"}
+            >
+              <Icon
+                name="chevRight"
+                size={13}
+                className={cn(INSPECTOR_CHEVRON_CLASS, !attrCollapsed && "rotate-90")}
               />
-              {!readOnly && (
-                <div className="px-3.5 pb-2 pt-1 text-xs leading-normal text-muted-foreground">
-                  改动将随采纳一并落库。
-                </div>
-              )}
-            </ScrollArea>
-          )}
-        </div>
-      )}
-      {selectedAiBox && (
-        <div
-          data-testid="ai-candidate-review-actions"
-          className="shrink-0 border-t border-border bg-card px-3.5 py-2.5"
-        >
-          <div className="mb-2 text-xs text-muted-foreground">
-            当前候选 ·{" "}
-            <span className="text-foreground">{displayClassName(selectedAiBox.cls)}</span>
+              <span>批量属性</span>
+              <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                · {multiCount} 项
+              </span>
+              <span className="ml-auto min-w-0 break-all text-xs font-normal text-muted-foreground">
+                {displayClassName(selectedAnnotation.class_name)}
+              </span>
+            </button>
+            <InspectorCollapsible open={!attrCollapsed} className="flex min-h-0 flex-1 flex-col">
+              <ScrollArea className="overflow-y-auto px-3 pb-2 pt-1">
+                <AttributeForm
+                  schema={attributeSchema}
+                  className={selectedAnnotation.class_name}
+                  attributes={selectedAnnotation.attributes ?? {}}
+                  attributesMeta={selectedAnnotation.attributes_meta}
+                  onChange={(next) => {
+                    if (onBulkUpdateAttributes) {
+                      onBulkUpdateAttributes(Array.from(selSet), { attributes: next });
+                    } else {
+                      onUpdateAttributes(selectedAnnotation.id, next);
+                    }
+                  }}
+                  batchCount={multiCount}
+                  readOnly={readOnly}
+                  hideHeading
+                  compact
+                  shortcutRegion={!isVideoTask}
+                />
+              </ScrollArea>
+            </InspectorCollapsible>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              data-testid="ai-candidate-accept"
-              disabled={readOnly || aiAttrMissing.length > 0}
-              title={aiAttrMissing.length > 0 ? "请先补齐候选必填属性" : "接受当前候选及属性改动"}
-              onClick={() => acceptWithReviewEdits(selectedAiBox)}
-            >
-              <Icon name="check" size={12} />
-              接受候选
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="ai-candidate-reject"
-              disabled={readOnly || !onRejectPrediction}
-              onClick={() => onRejectPrediction?.(selectedAiBox)}
-            >
-              <Icon name="x" size={12} />
-              拒绝候选
-            </Button>
-          </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }
@@ -1039,28 +1057,6 @@ export function AIPredictionPopover({
   );
 }
 
-type Row =
-  | { kind: "ai"; box: AiBox; key: string }
-  | {
-      kind: "frameFilter";
-      filter: FrameFilter;
-      key: string;
-      onFilterChange: (filter: FrameFilter) => void;
-    }
-  | {
-      kind: "header";
-      count: number;
-      totalCount: number;
-      key: string;
-      label: string;
-      sectionKey?: "ai" | "manual";
-      collapsed?: boolean;
-      onToggle?: () => void;
-      sourceFilter?: PredictionSourceFilterState;
-    }
-  | { kind: "videoTracks"; key: string }
-  | { kind: "user"; box: Annotation; key: string; depth?: number };
-
 function FrameFilterTabs({
   value,
   onChange,
@@ -1079,15 +1075,39 @@ function FrameFilterTabs({
       onValueChange={(next) => {
         if (next !== null) onChange(next);
       }}
-      className="grid w-full grid-cols-2"
+      className="inline-flex shrink-0"
     >
       {options.map((option) => (
-        <SegmentedControlItem key={option.value} value={option.value} className="h-6">
+        <SegmentedControlItem key={option.value} value={option.value} className="h-6 px-2 text-xs">
           {option.label}
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
   );
+}
+
+type ActiveUtilityPanel = "search" | "filter" | "sort" | null;
+
+const SORT_OPTIONS: ReadonlyArray<{ value: InspectorSortMode; label: string }> = [
+  { value: "default", label: "默认顺序" },
+  { value: "conf-desc", label: "置信度：高 → 低" },
+  { value: "conf-asc", label: "置信度：低 → 高" },
+  { value: "class-asc", label: "类别名称：A → Z" },
+];
+
+function matchesInspectorQuery(box: Annotation | AiBox, query: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  if (displayClassName(box.cls).toLowerCase().includes(q) || box.cls.toLowerCase().includes(q)) {
+    return true;
+  }
+  if (box.attributes) {
+    for (const value of Object.values(box.attributes)) {
+      if (typeof value === "string" && value.toLowerCase().includes(q)) return true;
+      if (typeof value === "number" && String(value).includes(q)) return true;
+    }
+  }
+  return false;
 }
 
 function PredictionSourceFilterInline({ filter }: { filter: PredictionSourceFilterState }) {
@@ -1123,9 +1143,7 @@ function PredictionSourceFilterInline({ filter }: { filter: PredictionSourceFilt
               onChange={(e) => filter.onToggle(source, e.currentTarget.checked)}
               className="size-3 accent-primary"
             />
-            <Icon name={source === "ml_backend" ? "sparkle" : "upload"} size={11} />
             <span>{label}</span>
-            <span className="tabular-nums text-inherit">{count}</span>
           </label>
         );
       })}
@@ -1141,6 +1159,7 @@ interface BoxesListProps {
   rasterMaskStatusById?: ReadonlyMap<string, RasterMaskRecordStatus>;
   onRetryRasterMask?: (id: string) => void;
   selSet: Set<string>;
+  multiCount: number;
   selectionBar?: React.ReactNode;
   hasSelectionBar?: boolean;
   dimmedAiIds?: Set<string>;
@@ -1168,6 +1187,16 @@ interface BoxesListProps {
   onToggleAiSection?: () => void;
   manualSectionCollapsed?: boolean;
   onToggleManualSection?: () => void;
+  attributeSchema?: AttributeSchema;
+  selectedAnnotation?: AnnotationResponse | null;
+  onUpdateAttributes?: (annotationId: string, next: Record<string, unknown>) => void;
+  selectedAiBox: AiBox | null;
+  aiBoxAttrs: Record<string, unknown> | null;
+  editedAiBoxAttrs: Record<string, unknown> | null;
+  onChangeAiBoxAttrs: (next: Record<string, unknown>) => void;
+  attrMissing: string[];
+  aiAttrMissing: string[];
+  isVideoTask?: boolean;
 }
 
 function BoxesList({
@@ -1178,6 +1207,7 @@ function BoxesList({
   rasterMaskStatusById,
   onRetryRasterMask,
   selSet,
+  multiCount,
   selectionBar,
   hasSelectionBar = false,
   dimmedAiIds,
@@ -1205,111 +1235,191 @@ function BoxesList({
   onToggleAiSection,
   manualSectionCollapsed = false,
   onToggleManualSection,
+  attributeSchema,
+  selectedAnnotation,
+  onUpdateAttributes,
+  selectedAiBox,
+  aiBoxAttrs,
+  editedAiBoxAttrs,
+  onChangeAiBoxAttrs,
+  attrMissing,
+  aiAttrMissing,
+  isVideoTask,
 }: BoxesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const aiHeaderRef = useRef<HTMLDivElement>(null);
+  const manualHeaderRef = useRef<HTMLDivElement>(null);
+  const aiListWrapRef = useRef<HTMLDivElement>(null);
+  const manualListWrapRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [aiHeaderHeight, setAiHeaderHeight] = useState(32);
+  const [manualHeaderHeight, setManualHeaderHeight] = useState(32);
+  const [aiScrollMargin, setAiScrollMargin] = useState(32);
+  const [manualScrollMargin, setManualScrollMargin] = useState(64);
   const [frameFilter, setFrameFilter] = useState<FrameFilter>("current");
+  const [activePanel, setActivePanel] = useState<ActiveUtilityPanel>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [classFilters, setClassFilters] = useState<string[]>([]);
+  const [extraClasses, setExtraClasses] = useState<readonly string[]>([]);
+  const [sortMode, setSortMode] = useState<InspectorSortMode>("default");
+
+  const registerExtraClasses = useCallback((next: readonly string[]) => {
+    setExtraClasses((prev) => {
+      if (prev.length === next.length && prev.every((v, i) => v === next[i])) return prev;
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     setFrameFilter("current");
+    setSearchQuery("");
+    setClassFilters([]);
+    setSortMode("default");
+    setActivePanel(null);
   }, [taskId]);
+
+  useEffect(() => {
+    if (activePanel === "search") {
+      searchInputRef.current?.focus();
+    }
+  }, [activePanel]);
+
   const showFrameFilter = typeof currentFrameIndex === "number";
   const resolvedVideoTrackPanel = useMemo(
     () => (typeof videoTrackPanel === "function" ? videoTrackPanel(frameFilter) : videoTrackPanel),
     [frameFilter, videoTrackPanel],
   );
 
-  const filteredAiBoxes = useMemo(
-    () => filterBoxesByFrame(aiBoxes, currentFrameIndex, frameFilter),
-    [aiBoxes, currentFrameIndex, frameFilter],
-  );
-  const filteredUserBoxes = useMemo(
-    () => filterBoxesByFrame(userBoxes, currentFrameIndex, frameFilter),
-    [userBoxes, currentFrameIndex, frameFilter],
+  const availableClasses = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of aiBoxes) set.add(b.cls);
+    for (const b of userBoxes) set.add(b.cls);
+    for (const cls of extraClasses) set.add(cls);
+    return Array.from(set).sort((a, b) =>
+      displayClassName(a).localeCompare(displayClassName(b), "zh-CN"),
+    );
+  }, [aiBoxes, extraClasses, userBoxes]);
+
+  const classOptions = useMemo<FilterComboboxOption[]>(
+    () =>
+      availableClasses.map((cls) => ({
+        value: cls,
+        label: displayClassName(cls),
+        keywords: cls !== displayClassName(cls) ? [cls] : undefined,
+      })),
+    [availableClasses],
   );
 
-  const rows = useMemo<Row[]>(() => {
-    const out: Row[] = [];
-    const aiReviewableCount = predictionSourceFilter?.totalCount ?? aiBoxes.length;
-    const aiVisibleCount = predictionSourceFilter?.visibleCount ?? aiBoxes.length;
-    if (
-      showFrameFilter &&
-      (aiReviewableCount > 0 || userBoxes.length > 0 || resolvedVideoTrackPanel)
-    ) {
-      out.push({
-        kind: "frameFilter",
-        key: "frame-filter",
-        filter: frameFilter,
-        onFilterChange: setFrameFilter,
-      });
-    }
-    const hasKnownPredictionSources = predictionSourceFilter
-      ? PREDICTION_SOURCE_FILTERS.some((source) => predictionSourceFilter.counts[source] > 0)
-      : false;
-    const showSourceFilter =
-      !aiSectionCollapsed &&
-      aiReviewableCount > 0 &&
-      Boolean(predictionSourceFilter) &&
-      hasKnownPredictionSources;
-    out.push({
-      kind: "header",
-      label: "AI 待审",
-      count: filteredAiBoxes.length,
-      totalCount: aiVisibleCount,
-      key: "ai-header",
-      sectionKey: "ai",
-      collapsed: aiSectionCollapsed,
-      onToggle: onToggleAiSection,
-      sourceFilter: showSourceFilter ? predictionSourceFilter : undefined,
-    });
-    if (!aiSectionCollapsed && aiReviewableCount > 0) {
-      filteredAiBoxes.forEach((b) => out.push({ kind: "ai", box: b, key: `ai-${b.id}` }));
-    }
-    out.push({
-      kind: "header",
-      label: "人工",
-      count: filteredUserBoxes.length,
-      totalCount: userBoxes.length,
-      key: "user-header",
-      sectionKey: "manual",
-      collapsed: manualSectionCollapsed,
-      onToggle: onToggleManualSection,
-    });
-    if (!manualSectionCollapsed) {
-      const userIdSet = new Set(filteredUserBoxes.map((b) => b.id));
-      const childrenByParent = new Map<string, Annotation[]>();
-      for (const b of filteredUserBoxes) {
-        const pid = b.parent_annotation_id;
-        if (pid && userIdSet.has(pid)) {
-          if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
-          childrenByParent.get(pid)!.push(b);
-        }
-      }
-      const topLevelBoxes = filteredUserBoxes.filter(
-        (b) => !(b.parent_annotation_id && userIdSet.has(b.parent_annotation_id)),
+  const trimmedQuery = searchQuery.trim();
+  const classFilterSet = useMemo(
+    () => (classFilters.length > 0 ? new Set(classFilters) : null),
+    [classFilters],
+  );
+
+  const filteredAiBoxes = useMemo(() => {
+    let list = filterBoxesByFrame(aiBoxes, currentFrameIndex, frameFilter);
+    if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
+    if (trimmedQuery) list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery));
+    if (sortMode === "conf-desc") return [...list].sort((a, b) => b.conf - a.conf);
+    if (sortMode === "conf-asc") return [...list].sort((a, b) => a.conf - b.conf);
+    if (sortMode === "class-asc") {
+      return [...list].sort((a, b) =>
+        displayClassName(a.cls).localeCompare(displayClassName(b.cls), "zh-CN"),
       );
-      const emitBoxWithChildren = (b: Annotation) => {
-        out.push({ kind: "user", box: b, key: `user-${b.id}` });
-        const kids = childrenByParent.get(b.id);
-        if (kids)
-          kids.forEach((c) => out.push({ kind: "user", box: c, key: `user-${c.id}`, depth: 1 }));
-      };
-
-      topLevelBoxes.forEach(emitBoxWithChildren);
     }
-    if (resolvedVideoTrackPanel) out.push({ kind: "videoTracks", key: "video-track-panel" });
+    return list;
+  }, [aiBoxes, classFilterSet, currentFrameIndex, frameFilter, sortMode, trimmedQuery]);
+
+  const filteredUserBoxes = useMemo(() => {
+    let list = filterBoxesByFrame(userBoxes, currentFrameIndex, frameFilter);
+    if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
+    if (trimmedQuery) list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery));
+    if (sortMode === "class-asc") {
+      return [...list].sort((a, b) =>
+        displayClassName(a.cls).localeCompare(displayClassName(b.cls), "zh-CN"),
+      );
+    }
+    return list;
+  }, [classFilterSet, currentFrameIndex, frameFilter, sortMode, trimmedQuery, userBoxes]);
+
+  const orderedUserBoxes = useMemo(() => {
+    const userIdSet = new Set(filteredUserBoxes.map((b) => b.id));
+    const childrenByParent = new Map<string, Annotation[]>();
+    for (const b of filteredUserBoxes) {
+      const pid = b.parent_annotation_id;
+      if (pid && userIdSet.has(pid)) {
+        if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+        childrenByParent.get(pid)!.push(b);
+      }
+    }
+    const topLevelBoxes = filteredUserBoxes.filter(
+      (b) => !(b.parent_annotation_id && userIdSet.has(b.parent_annotation_id)),
+    );
+    const out: Array<{ box: Annotation; depth: number }> = [];
+    for (const b of topLevelBoxes) {
+      out.push({ box: b, depth: 0 });
+      const kids = childrenByParent.get(b.id);
+      if (kids) {
+        for (const c of kids) out.push({ box: c, depth: 1 });
+      }
+    }
     return out;
+  }, [filteredUserBoxes]);
+
+  const aiReviewableCount = predictionSourceFilter?.totalCount ?? aiBoxes.length;
+  const aiVisibleCount = predictionSourceFilter?.visibleCount ?? aiBoxes.length;
+  const hasKnownPredictionSources = predictionSourceFilter
+    ? PREDICTION_SOURCE_FILTERS.some((source) => predictionSourceFilter.counts[source] > 0)
+    : false;
+  const hasSourceHidden = predictionSourceFilter
+    ? PREDICTION_SOURCE_FILTERS.some(
+        (source) =>
+          predictionSourceFilter.counts[source] > 0 && !predictionSourceFilter.visibility[source],
+      )
+    : false;
+  const activeFilterCount = (hasSourceHidden ? 1 : 0) + classFilters.length;
+  const listQueryValue = useMemo(
+    () => ({
+      searchQuery: trimmedQuery,
+      classFilters,
+      sortMode,
+      registerExtraClasses,
+    }),
+    [classFilters, registerExtraClasses, sortMode, trimmedQuery],
+  );
+
+  const showTopFrameBar =
+    showFrameFilter &&
+    (aiReviewableCount > 0 || userBoxes.length > 0 || Boolean(resolvedVideoTrackPanel));
+
+  const aiOpen = !aiSectionCollapsed && aiReviewableCount > 0 && filteredAiBoxes.length > 0;
+  const manualOpen = !manualSectionCollapsed && orderedUserBoxes.length > 0;
+
+  useLayoutEffect(() => {
+    const syncOffsets = () => {
+      const nextHeaderH = aiHeaderRef.current?.offsetHeight ?? 32;
+      const nextManualHeaderH = manualHeaderRef.current?.offsetHeight ?? 32;
+      setAiHeaderHeight(nextHeaderH);
+      setManualHeaderHeight(nextManualHeaderH);
+      setAiScrollMargin(aiListWrapRef.current?.offsetTop ?? nextHeaderH);
+      setManualScrollMargin(
+        manualListWrapRef.current?.offsetTop ?? nextHeaderH + nextManualHeaderH,
+      );
+    };
+    syncOffsets();
+    const observer = new ResizeObserver(syncOffsets);
+    if (aiHeaderRef.current) observer.observe(aiHeaderRef.current);
+    if (manualHeaderRef.current) observer.observe(manualHeaderRef.current);
+    if (aiListWrapRef.current) observer.observe(aiListWrapRef.current);
+    if (manualListWrapRef.current) observer.observe(manualListWrapRef.current);
+    return () => observer.disconnect();
   }, [
-    aiBoxes.length,
-    filteredAiBoxes,
-    filteredUserBoxes,
-    frameFilter,
-    predictionSourceFilter,
-    showFrameFilter,
-    userBoxes.length,
-    resolvedVideoTrackPanel,
-    aiSectionCollapsed,
-    manualSectionCollapsed,
-    onToggleAiSection,
-    onToggleManualSection,
+    aiOpen,
+    manualOpen,
+    filteredAiBoxes.length,
+    orderedUserBoxes.length,
+    selectedAiBox?.id,
+    selectedAnnotation?.id,
   ]);
 
   const selectBox = (box: Annotation | AiBox, shift: boolean | undefined) => {
@@ -1324,195 +1434,594 @@ function BoxesList({
     onSelect(box.id, { shift: !!shift });
   };
 
-  const rowKey = useCallback((index: number) => rows[index].key, [rows]);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getItemKey: rowKey,
+  const aiVirtualizer = useVirtualizer({
+    count: filteredAiBoxes.length,
+    getItemKey: useCallback(
+      (index: number) => `ai-${filteredAiBoxes[index].id}`,
+      [filteredAiBoxes],
+    ),
     getScrollElement: () => parentRef.current,
-    estimateSize: (i) => {
-      const row = rows[i];
-      if (row?.kind === "frameFilter") return 38;
-      if (row?.kind === "header") return i === 0 ? 32 : 36;
-      if (row?.kind === "videoTracks") return 420;
-      return QUEUE_ROW_HEIGHT;
-    },
+    estimateSize: () => QUEUE_ROW_HEIGHT,
+    scrollMargin: aiScrollMargin,
     overscan: 8,
   });
 
-  const items = virtualizer.getVirtualItems();
+  const manualVirtualizer = useVirtualizer({
+    count: orderedUserBoxes.length,
+    getItemKey: useCallback(
+      (index: number) => `user-${orderedUserBoxes[index].box.id}`,
+      [orderedUserBoxes],
+    ),
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => QUEUE_ROW_HEIGHT,
+    scrollMargin: manualScrollMargin,
+    overscan: 8,
+  });
+
+  const aiItems = aiVirtualizer.getVirtualItems();
+  const manualItems = manualVirtualizer.getVirtualItems();
+
   const onFetchMoreRef = useRef(onFetchMore);
   useEffect(() => {
     onFetchMoreRef.current = onFetchMore;
   }, [onFetchMore]);
   const canFetchMore = Boolean(hasMore && !isFetchingMore && onFetchMore);
   useEffect(() => {
-    if (!items.length || !canFetchMore) return;
-    const aiEndIndex = aiBoxes.length;
+    if (!aiOpen || !aiItems.length || !canFetchMore) return;
     const visibleAiNearEnd =
-      aiBoxes.length > 0 &&
-      items.some(
-        (item) => item.index <= aiEndIndex && item.index >= Math.max(1, aiBoxes.length - 4),
-      );
+      filteredAiBoxes.length > 0 &&
+      aiItems.some((item) => item.index >= Math.max(0, filteredAiBoxes.length - 4));
     if (visibleAiNearEnd) onFetchMoreRef.current?.();
-  }, [items, canFetchMore, aiBoxes.length]);
+  }, [aiItems, aiOpen, canFetchMore, filteredAiBoxes.length]);
+
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
+
+  const togglePanel = (panel: Exclude<ActiveUtilityPanel, null>) => {
+    setActivePanel((prev) => (prev === panel ? null : panel));
+  };
 
   return (
     <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
-      <InspectorDockHostContext.Provider value={dockSlot}>
-        <ScrollArea
-          ref={parentRef}
-          className={cn("flex-1 overflow-y-auto py-1", hasSelectionBar && "pb-16")}
-        >
-          <div
-            className="relative h-[var(--ai-inspector-list-height)]"
-            // eslint-disable-next-line no-restricted-syntax -- The virtualizer measures the total scroll height.
-            style={
-              { "--ai-inspector-list-height": `${virtualizer.getTotalSize()}px` } as CSSProperties
-            }
+      <div
+        data-testid="inspector-utility-bar"
+        className="flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 py-1.5"
+      >
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="inspector-search-toggle"
+            aria-label="搜索标注"
+            aria-expanded={activePanel === "search"}
+            title="搜索标注"
+            onClick={() => togglePanel("search")}
+            className={cn(
+              "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              (activePanel === "search" || trimmedQuery.length > 0) &&
+                "border-border bg-selected text-foreground",
+            )}
           >
-            {items.map((vItem) => {
-              const r = rows[vItem.index];
-              if (!r) return null;
-              return (
-                <div
-                  key={r.key}
-                  data-index={vItem.index}
-                  data-workbench-video-tool-command={
-                    onSelectVideoObject && (r.kind === "ai" || r.kind === "user") ? "" : undefined
-                  }
-                  ref={virtualizer.measureElement}
-                  // eslint-disable-next-line no-restricted-syntax -- Each measured row supplies its current scroll offset.
-                  style={{ "--ai-inspector-row-y": `${vItem.start}px` } as CSSProperties}
-                  className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
-                >
-                  {r.kind === "ai" && (
-                    <BoxListItem
-                      b={r.box}
-                      isAi
-                      rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
-                      onRetryRasterMask={
-                        onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
-                      }
-                      selected={selSet.has(r.box.id)}
-                      dimmed={dimmedAiIds?.has(r.box.id) ?? false}
-                      imageWidth={imageWidth}
-                      imageHeight={imageHeight}
-                      onSelect={(e) => selectBox(r.box, e?.shiftKey)}
-                      onAccept={() => onAcceptPrediction(r.box)}
-                      onReject={() => onRejectPrediction?.(r.box)}
-                      onRefine={
-                        onRefinePrediction && r.box.geometry?.type === "polygon"
-                          ? () => onRefinePrediction(r.box)
-                          : undefined
-                      }
-                    />
-                  )}
-                  {r.kind === "header" && (
-                    <div
-                      data-testid={r.sectionKey ? `section-header-${r.sectionKey}` : undefined}
-                      className={cn(
-                        SECTION_HEADER_CLASS,
-                        vItem.index > 0 && "mt-1 border-t border-border/60",
-                        r.onToggle && "transition-colors duration-150 hover:bg-muted/60",
-                      )}
-                    >
-                      {r.onToggle ? (
-                        <button
-                          type="button"
-                          onClick={r.onToggle}
-                          aria-expanded={!r.collapsed}
-                          title={r.collapsed ? `展开${r.label}` : `折叠${r.label}`}
-                          className="flex min-w-0 flex-1 cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-left text-foreground"
-                        >
-                          <Icon
-                            name={r.collapsed ? "chevRight" : "chevDown"}
-                            size={12}
-                            className="shrink-0 text-muted-foreground"
-                          />
-                          <span className="whitespace-nowrap text-sm font-semibold">{r.label}</span>
-                        </button>
-                      ) : (
-                        <span className="whitespace-nowrap text-sm font-semibold">{r.label}</span>
-                      )}
-                      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                        {r.sourceFilter && <PredictionSourceFilterInline filter={r.sourceFilter} />}
-                        <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-                          {showFrameFilter && frameFilter === "current"
-                            ? `${r.count}/${r.totalCount}`
-                            : r.count}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                  {r.kind === "frameFilter" && (
-                    <FilterGroup label="显示范围" compact hideLabel className="grid px-3 py-1">
-                      <FrameFilterTabs value={r.filter} onChange={r.onFilterChange} />
-                    </FilterGroup>
-                  )}
-                  {r.kind === "videoTracks" && (
-                    <div data-testid="video-track-panel-row">{resolvedVideoTrackPanel}</div>
-                  )}
-                  {r.kind === "user" && (
-                    <div className={r.depth ? "ml-4 border-l-2 border-border/60" : undefined}>
-                      <BoxListItem
-                        b={r.box}
-                        rasterMaskStatus={rasterMaskStatusById?.get(r.box.id)}
-                        onRetryRasterMask={
-                          onRetryRasterMask ? () => onRetryRasterMask(r.box.id) : undefined
-                        }
-                        orphan={orphanUserBoxIds?.has(r.box.id) ?? false}
-                        selected={selSet.has(r.box.id)}
-                        imageWidth={imageWidth}
-                        imageHeight={imageHeight}
-                        onSelect={(e) => selectBox(r.box, e?.shiftKey)}
-                        onDelete={
-                          !readOnly && !r.box.is_locked
-                            ? () => onDeleteUserBox(r.box.id)
-                            : undefined
-                        }
-                        onChangeClass={
-                          !readOnly && !r.box.is_locked && onChangeUserBoxClass
-                            ? () => onChangeUserBoxClass(r.box.id)
-                            : undefined
-                        }
-                        onToggleFlag={
-                          onToggleUserBoxFlag
-                            ? (flag) => onToggleUserBoxFlag(r.box.id, flag)
-                            : undefined
-                        }
-                        onRefine={
-                          r.box.geometry?.type === "raster_mask"
-                            ? !readOnly && !r.box.is_locked && onEditRasterMask
-                              ? () => onEditRasterMask(r.box.id)
-                              : undefined
-                            : onRefineUserPolygon && r.box.geometry?.type === "polygon"
-                              ? () => onRefineUserPolygon(r.box.id)
-                              : undefined
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {(hasMore || isFetchingMore) && (
-            <div className="px-2 py-1.5 text-center text-xs text-muted-foreground">
-              {isFetchingMore ? (
-                "加载更多预测..."
-              ) : (
-                <button
-                  onClick={onFetchMore}
-                  className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-sm text-muted-foreground"
-                >
-                  加载更多
-                </button>
-              )}
+            <Icon name="search" size={14} />
+          </button>
+          <button
+            type="button"
+            data-testid="inspector-filter-toggle"
+            aria-label="筛选标注"
+            aria-expanded={activePanel === "filter"}
+            title="筛选来源与类别"
+            onClick={() => togglePanel("filter")}
+            className={cn(
+              "relative inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              (activePanel === "filter" || activeFilterCount > 0) &&
+                "border-border bg-selected text-foreground",
+            )}
+          >
+            <Icon name="slidersHorizontal" size={14} />
+            {activeFilterCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1 top-1 size-1.5 rounded-full bg-status-info"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="inspector-sort-toggle"
+            aria-label="排序标注"
+            aria-expanded={activePanel === "sort"}
+            title="排序方式"
+            onClick={() => togglePanel("sort")}
+            className={cn(
+              "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              (activePanel === "sort" || sortMode !== "default") &&
+                "border-border bg-selected text-foreground",
+            )}
+          >
+            <ArrowUpDown className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {showTopFrameBar && (
+          <FilterGroup label="显示范围" compact hideLabel className="shrink-0">
+            <FrameFilterTabs value={frameFilter} onChange={setFrameFilter} />
+          </FilterGroup>
+        )}
+      </div>
+
+      <InspectorCollapsible
+        open={activePanel === "search"}
+        className="shrink-0 border-b border-border bg-muted/40"
+      >
+        <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (searchQuery) setSearchQuery("");
+                else setActivePanel(null);
+              }
+            }}
+            placeholder="搜索类别、文本或属性…"
+            aria-label="搜索标注内容"
+            data-testid="inspector-search-input"
+            className="h-(--sc-ctrl-h-xs) min-w-0 flex-1 rounded-sm border border-border bg-card px-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => setSearchQuery("")}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Icon name="x" size={12} />
+            </button>
+          )}
+        </div>
+      </InspectorCollapsible>
+
+      <InspectorCollapsible
+        open={activePanel === "filter"}
+        className="shrink-0 border-b border-border bg-muted/40"
+      >
+        <div data-testid="inspector-filter-panel" className="flex flex-col gap-2 px-2.5 py-2">
+          {predictionSourceFilter && hasKnownPredictionSources && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                AI 待审来源
+              </span>
+              <PredictionSourceFilterInline filter={predictionSourceFilter} />
             </div>
           )}
-        </ScrollArea>
-      </InspectorDockHostContext.Provider>
+          {availableClasses.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">类别</span>
+              <FilterCombobox
+                mode="multiple"
+                label="类别"
+                size="sm"
+                placeholder="筛选类别…"
+                options={classOptions}
+                value={classFilters}
+                onValueChange={setClassFilters}
+                testId="inspector-class-combobox"
+                className="w-full"
+              />
+            </div>
+          )}
+          {!hasKnownPredictionSources && availableClasses.length === 0 && (
+            <span className="text-xs text-muted-foreground">暂无可筛选项</span>
+          )}
+        </div>
+      </InspectorCollapsible>
+
+      <InspectorCollapsible
+        open={activePanel === "sort"}
+        className="shrink-0 border-b border-border bg-muted/40"
+      >
+        <div
+          data-testid="inspector-sort-panel"
+          role="radiogroup"
+          aria-label="排序方式"
+          className="flex flex-col gap-0.5 px-1.5 py-1.5"
+        >
+          {SORT_OPTIONS.map((opt) => {
+            const active = sortMode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  setSortMode(opt.value);
+                  setActivePanel(null);
+                }}
+                className={cn(
+                  "flex h-6 w-full cursor-pointer items-center justify-between rounded-sm px-2 text-left text-xs transition-colors hover:bg-accent",
+                  active ? "bg-selected font-medium text-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span>{opt.label}</span>
+                {active && <Icon name="check" size={12} className="shrink-0 text-foreground" />}
+              </button>
+            );
+          })}
+        </div>
+      </InspectorCollapsible>
+
+      <InspectorListQueryContext.Provider value={listQueryValue}>
+        <InspectorDockHostContext.Provider value={dockSlot}>
+          <ScrollArea
+            ref={parentRef}
+            className={cn("flex-1 overflow-y-auto", hasSelectionBar && "pb-16")}
+          >
+            <div
+              className="relative flex min-h-full flex-col"
+              // eslint-disable-next-line no-restricted-syntax -- Dynamic sticky offsets from measured section header heights
+              style={
+                {
+                  "--ai-header-h": `${aiHeaderHeight}px`,
+                  "--manual-header-h": `${manualHeaderHeight}px`,
+                  "--track-header-h": resolvedVideoTrackPanel ? "32px" : "0px",
+                } as CSSProperties
+              }
+            >
+              <div
+                ref={aiHeaderRef}
+                data-testid="section-header-ai"
+                className={cn(
+                  SECTION_HEADER_CLASS,
+                  "sticky top-0 z-local-3 border-b border-border/60",
+                  onToggleAiSection && "transition-colors duration-150 hover:bg-muted",
+                )}
+              >
+                {onToggleAiSection ? (
+                  <button
+                    type="button"
+                    onClick={onToggleAiSection}
+                    aria-expanded={!aiSectionCollapsed}
+                    title={aiSectionCollapsed ? "展开AI 待审" : "折叠AI 待审"}
+                    className="flex min-w-0 flex-1 cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-left text-foreground"
+                  >
+                    <Icon
+                      name="chevRight"
+                      size={12}
+                      className={cn(INSPECTOR_CHEVRON_CLASS, !aiSectionCollapsed && "rotate-90")}
+                    />
+                    <span className="whitespace-nowrap text-sm font-semibold">AI 待审</span>
+                  </button>
+                ) : (
+                  <span className="whitespace-nowrap text-sm font-semibold">AI 待审</span>
+                )}
+                <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+                  {showFrameFilter && frameFilter === "current"
+                    ? `${filteredAiBoxes.length}/${aiVisibleCount}`
+                    : filteredAiBoxes.length}
+                </span>
+              </div>
+
+              <div ref={aiListWrapRef}>
+                <InspectorCollapsible open={aiOpen}>
+                  <div
+                    className="relative py-0.5 h-[var(--ai-inspector-ai-height)]"
+                    // eslint-disable-next-line no-restricted-syntax -- Virtualizer total height for AI section
+                    style={
+                      {
+                        "--ai-inspector-ai-height": `${aiVirtualizer.getTotalSize()}px`,
+                      } as CSSProperties
+                    }
+                  >
+                    {aiItems.map((vItem) => {
+                      const box = filteredAiBoxes[vItem.index];
+                      if (!box) return null;
+                      const isExpandedAi = selectedAiBox?.id === box.id;
+                      const meta = isExpandedAi
+                        ? annotationToolMeta(box, imageWidth, imageHeight)
+                        : null;
+                      const ocrText =
+                        isExpandedAi && typeof box.attributes?.text === "string"
+                          ? box.attributes.text.trim()
+                          : "";
+                      return (
+                        <div
+                          key={`ai-${box.id}`}
+                          data-index={vItem.index}
+                          data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
+                          ref={aiVirtualizer.measureElement}
+                          // eslint-disable-next-line no-restricted-syntax -- Virtualizer row offset
+                          style={
+                            {
+                              "--ai-inspector-row-y": `${vItem.start - aiScrollMargin}px`,
+                            } as CSSProperties
+                          }
+                          className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
+                        >
+                          <BoxListItem
+                            b={box}
+                            isAi
+                            rasterMaskStatus={rasterMaskStatusById?.get(box.id)}
+                            onRetryRasterMask={
+                              onRetryRasterMask ? () => onRetryRasterMask(box.id) : undefined
+                            }
+                            selected={selSet.has(box.id)}
+                            dimmed={dimmedAiIds?.has(box.id) ?? false}
+                            imageWidth={imageWidth}
+                            imageHeight={imageHeight}
+                            onSelect={(e) => selectBox(box, e?.shiftKey)}
+                            onAccept={() => onAcceptPrediction(box)}
+                            onReject={() => onRejectPrediction?.(box)}
+                            onRefine={
+                              onRefinePrediction && box.geometry?.type === "polygon"
+                                ? () => onRefinePrediction(box)
+                                : undefined
+                            }
+                          />
+                          <InspectorCollapsible open={isExpandedAi}>
+                            <div
+                              data-testid="inline-ai-review-drawer"
+                              className="flex flex-col gap-1.5 border-b border-border/50 pb-2 pl-6 pr-2.5 pt-0.5"
+                            >
+                              {meta && (
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+                                  <span>
+                                    {predictionSourceLabel(box.predictionSource)}{" "}
+                                    {(box.conf * 100).toFixed(0)}%
+                                    {meta.detail ? ` · ${meta.detail}` : ""}
+                                  </span>
+                                  {editedAiBoxAttrs && Object.keys(editedAiBoxAttrs).length > 0 && (
+                                    <span className="text-status-caution">· 已改动</span>
+                                  )}
+                                  {aiAttrMissing.length > 0 && (
+                                    <span className="text-status-caution">
+                                      · 缺 {aiAttrMissing.length} 必填
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {ocrText && (
+                                <div className="truncate text-xs text-foreground" title={ocrText}>
+                                  {ocrText}
+                                </div>
+                              )}
+
+                              {aiBoxAttrs && attributeSchema && (
+                                <AttributeForm
+                                  key={box.id}
+                                  schema={attributeSchema}
+                                  className={box.cls}
+                                  attributes={aiBoxAttrs}
+                                  onChange={onChangeAiBoxAttrs}
+                                  readOnly={readOnly}
+                                  immediate
+                                  hideHeading
+                                  compact
+                                />
+                              )}
+
+                              <div
+                                data-testid="ai-candidate-review-actions"
+                                className="flex items-center gap-1.5 pt-0.5"
+                              >
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="xs"
+                                  data-testid="ai-candidate-accept"
+                                  disabled={readOnly || aiAttrMissing.length > 0}
+                                  title={
+                                    aiAttrMissing.length > 0
+                                      ? "请先补齐候选必填属性"
+                                      : "接受当前候选及属性改动"
+                                  }
+                                  onClick={() => onAcceptPrediction(box)}
+                                >
+                                  <Icon name="check" size={12} />
+                                  接受
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  data-testid="ai-candidate-reject"
+                                  disabled={readOnly || !onRejectPrediction}
+                                  onClick={() => onRejectPrediction?.(box)}
+                                >
+                                  <Icon name="x" size={12} />
+                                  拒绝
+                                </Button>
+                              </div>
+                            </div>
+                          </InspectorCollapsible>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {(hasMore || isFetchingMore) && (
+                    <div className="px-2 py-1.5 text-center text-xs text-muted-foreground">
+                      {isFetchingMore ? (
+                        "加载更多预测..."
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onFetchMore}
+                          className="cursor-pointer appearance-none rounded border border-border bg-transparent px-3 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          加载更多
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </InspectorCollapsible>
+              </div>
+
+              <div
+                ref={manualHeaderRef}
+                data-testid="section-header-manual"
+                className={cn(
+                  SECTION_HEADER_CLASS,
+                  "sticky bottom-[var(--track-header-h,0px)] top-[var(--ai-header-h,32px)] z-local-2 border-y border-border/60",
+                  onToggleManualSection && "transition-colors duration-150 hover:bg-muted",
+                )}
+              >
+                {onToggleManualSection ? (
+                  <button
+                    type="button"
+                    onClick={onToggleManualSection}
+                    aria-expanded={!manualSectionCollapsed}
+                    title={manualSectionCollapsed ? "展开人工" : "折叠人工"}
+                    className="flex min-w-0 flex-1 cursor-pointer appearance-none items-center gap-1 border-0 bg-transparent p-0 text-left text-foreground"
+                  >
+                    <Icon
+                      name="chevRight"
+                      size={12}
+                      className={cn(
+                        INSPECTOR_CHEVRON_CLASS,
+                        !manualSectionCollapsed && "rotate-90",
+                      )}
+                    />
+                    <span className="whitespace-nowrap text-sm font-semibold">人工</span>
+                  </button>
+                ) : (
+                  <span className="whitespace-nowrap text-sm font-semibold">人工</span>
+                )}
+                <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+                  {showFrameFilter && frameFilter === "current"
+                    ? `${filteredUserBoxes.length}/${userBoxes.length}`
+                    : filteredUserBoxes.length}
+                </span>
+              </div>
+
+              <div ref={manualListWrapRef}>
+                <InspectorCollapsible open={manualOpen}>
+                  <div
+                    className="relative py-0.5 h-[var(--ai-inspector-manual-height)]"
+                    // eslint-disable-next-line no-restricted-syntax -- Virtualizer total height for manual section
+                    style={
+                      {
+                        "--ai-inspector-manual-height": `${manualVirtualizer.getTotalSize()}px`,
+                      } as CSSProperties
+                    }
+                  >
+                    {manualItems.map((vItem) => {
+                      const entry = orderedUserBoxes[vItem.index];
+                      if (!entry) return null;
+                      const { box, depth } = entry;
+                      const isExpandedManual =
+                        multiCount <= 1 && selSet.has(box.id) && selSet.size === 1;
+                      const meta = isExpandedManual
+                        ? annotationToolMeta(box, imageWidth, imageHeight)
+                        : null;
+                      const canShowManualAttrs =
+                        isExpandedManual &&
+                        !videoTrackPanel &&
+                        Boolean(selectedAnnotation && selectedAnnotation.id === box.id) &&
+                        Boolean(attributeSchema && onUpdateAttributes);
+
+                      return (
+                        <div
+                          key={`user-${box.id}`}
+                          data-index={vItem.index}
+                          data-workbench-video-tool-command={onSelectVideoObject ? "" : undefined}
+                          ref={manualVirtualizer.measureElement}
+                          // eslint-disable-next-line no-restricted-syntax -- Virtualizer row offset
+                          style={
+                            {
+                              "--ai-inspector-row-y": `${vItem.start - manualScrollMargin}px`,
+                            } as CSSProperties
+                          }
+                          className="absolute left-0 top-0 w-full translate-y-[var(--ai-inspector-row-y)]"
+                        >
+                          <div className={depth ? "ml-4 border-l-2 border-border/60" : undefined}>
+                            <BoxListItem
+                              b={box}
+                              rasterMaskStatus={rasterMaskStatusById?.get(box.id)}
+                              onRetryRasterMask={
+                                onRetryRasterMask ? () => onRetryRasterMask(box.id) : undefined
+                              }
+                              orphan={orphanUserBoxIds?.has(box.id) ?? false}
+                              selected={selSet.has(box.id)}
+                              imageWidth={imageWidth}
+                              imageHeight={imageHeight}
+                              onSelect={(e) => selectBox(box, e?.shiftKey)}
+                              onDelete={
+                                !readOnly && !box.is_locked
+                                  ? () => onDeleteUserBox(box.id)
+                                  : undefined
+                              }
+                              onChangeClass={
+                                !readOnly && !box.is_locked && onChangeUserBoxClass
+                                  ? () => onChangeUserBoxClass(box.id)
+                                  : undefined
+                              }
+                              onToggleFlag={
+                                onToggleUserBoxFlag
+                                  ? (flag) => onToggleUserBoxFlag(box.id, flag)
+                                  : undefined
+                              }
+                              onRefine={
+                                box.geometry?.type === "raster_mask"
+                                  ? !readOnly && !box.is_locked && onEditRasterMask
+                                    ? () => onEditRasterMask(box.id)
+                                    : undefined
+                                  : onRefineUserPolygon && box.geometry?.type === "polygon"
+                                    ? () => onRefineUserPolygon(box.id)
+                                    : undefined
+                              }
+                            />
+                            <InspectorCollapsible open={isExpandedManual}>
+                              <div
+                                data-testid="inline-manual-attr-drawer"
+                                className="flex flex-col gap-1.5 border-b border-border/50 pb-2 pl-6 pr-2.5 pt-0.5"
+                              >
+                                {meta && (
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+                                    <span>{meta.detail || meta.label}</span>
+                                    {attrMissing.length > 0 && canShowManualAttrs && (
+                                      <span className="text-status-caution">
+                                        · 缺 {attrMissing.length} 必填
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {canShowManualAttrs &&
+                                  selectedAnnotation &&
+                                  attributeSchema &&
+                                  onUpdateAttributes && (
+                                    <AttributeForm
+                                      schema={attributeSchema}
+                                      className={selectedAnnotation.class_name}
+                                      attributes={selectedAnnotation.attributes ?? {}}
+                                      attributesMeta={selectedAnnotation.attributes_meta}
+                                      onChange={(next) =>
+                                        onUpdateAttributes(selectedAnnotation.id, next)
+                                      }
+                                      readOnly={readOnly}
+                                      hideHeading
+                                      compact
+                                      shortcutRegion={!isVideoTask}
+                                    />
+                                  )}
+                              </div>
+                            </InspectorCollapsible>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </InspectorCollapsible>
+              </div>
+
+              {resolvedVideoTrackPanel && (
+                <div data-testid="video-track-panel-row" className="contents">
+                  {resolvedVideoTrackPanel}
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </InspectorDockHostContext.Provider>
+      </InspectorListQueryContext.Provider>
       <div
         ref={setDockSlot}
         className={cn(

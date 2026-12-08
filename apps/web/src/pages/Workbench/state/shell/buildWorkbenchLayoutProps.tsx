@@ -11,7 +11,6 @@ import type { WorkbenchLayout } from "../../shell/WorkbenchLayout";
 import type { SelectedAnnotationCardProps } from "../../shell/SelectedAnnotationCard";
 import { WorkbenchStageOverlays } from "../../shell/WorkbenchStageOverlays";
 import { VideoTrackQualitySidebar } from "../../sidebar/VideoTrackQualitySidebar";
-import { VideoChapterSidebar } from "../../stage/VideoChapterSidebar";
 import type { VideoStageControls } from "../../stage/videoStageControls";
 import type { TrackFilter } from "../../stage/VideoTrackPanel";
 import type { VideoTimelineChapterControls } from "../../stage/VideoPlaybackOverlay";
@@ -1151,22 +1150,8 @@ export function buildWorkbenchLayoutProps(
       onSeekFrame: isVideoTask ? s.setVideoFrameIndex : undefined,
       videoTrackPanel: isVideoTask
         ? (frameFilter) => (
-            <div className="grid gap-3">
+            <div className="contents">
               {renderVideoTrackSidebar(frameFilter)}
-              <VideoChapterSidebar
-                datasetItemId={videoDomain.videoDatasetItemId}
-                frameIndex={s.videoFrameIndex}
-                maxFrame={Math.max(0, videoDomain.videoFrameCount - 1)}
-                timebase={videoDomain.videoChapterTimebase}
-                canEdit={!isLocked && isOwner}
-                onSeekFrame={s.setVideoFrameIndex}
-                timelineDraftArmed={videoDomain.chapterDraftArmed}
-                onToggleTimelineDraft={() => videoDomain.setChapterDraftArmed((v) => !v)}
-                draftRange={videoDomain.chapterDraft}
-                onConsumeDraftRange={() => videoDomain.setChapterDraft(null)}
-                hoveredChapterId={videoDomain.hoveredChapterId}
-                onHoverChapter={videoDomain.setHoveredChapterId}
-              />
               {mode === "review" && videoDomain.videoCollaborationEnabled && taskId && (
                 <VideoTrackQualitySidebar
                   taskId={taskId}
@@ -1178,6 +1163,22 @@ export function buildWorkbenchLayoutProps(
           )
         : undefined,
     },
+    videoChapters: isVideoTask
+      ? {
+          datasetItemId: videoDomain.videoDatasetItemId,
+          frameIndex: s.videoFrameIndex,
+          maxFrame: Math.max(0, videoDomain.videoFrameCount - 1),
+          timebase: videoDomain.videoChapterTimebase,
+          canEdit: !isLocked && isOwner,
+          onSeekFrame: s.setVideoFrameIndex,
+          timelineDraftArmed: videoDomain.chapterDraftArmed,
+          onToggleTimelineDraft: () => videoDomain.setChapterDraftArmed((v) => !v),
+          draftRange: videoDomain.chapterDraft,
+          onConsumeDraftRange: () => videoDomain.setChapterDraft(null),
+          hoveredChapterId: videoDomain.hoveredChapterId,
+          onHoverChapter: videoDomain.setHoveredChapterId,
+        }
+      : null,
     floatingSelection: selectionCard,
     pet: {
       enabled: s.workbenchConfig.common.petEnabled,
