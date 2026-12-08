@@ -12,7 +12,7 @@ DECLARE
         'public.projects'::pg_catalog.regclass,
         'public.project_members'::pg_catalog.regclass,
         'public.groups'::pg_catalog.regclass,
-        'public.identity_user_preferences'::pg_catalog.regclass,
+        'public.identity_account_preferences'::pg_catalog.regclass,
         'public.password_reset_tokens'::pg_catalog.regclass,
         'public.identity_deactivation_requests'::pg_catalog.regclass,
         'public.identity_account_presence'::pg_catalog.regclass,
@@ -93,7 +93,7 @@ DECLARE
         'public.point_cloud_quality_evaluations'::pg_catalog.regclass,
         'public.point_cloud_quality_runs'::pg_catalog.regclass
     ];
-    migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
+    migrated_sequences oid[] := ARRAY[pg_catalog.pg_get_serial_sequence('public.audit_logs', 'id')::pg_catalog.regclass];
     target record;
     signature text;
 BEGIN

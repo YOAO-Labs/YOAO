@@ -115,7 +115,7 @@ async def serialize_users_batch(
         await db.execute(
             text(
                 "SELECT user_id, preferences "
-                "FROM public.identity_user_preferences "
+                "FROM public.identity_account_preferences "
                 "WHERE user_id = ANY(:ids)"
             ),
             {"ids": user_ids},
