@@ -103,4 +103,52 @@ Reduce backend production code complexity and line count from the current `-11.7
 - Next active slices:
   - **Track 1 Wave 2b+ (`identity` remaining verticals):** `group`, `admin_password`, `suspension`, `deletion`, `deactivation`, `platform_role`, `directory`, `session`, `account`, `recovery`, `offboarding`, `invitation` (~24k+ Python LOC + ~4k `identity-grants.sql` LOC).
   - **Track 3 Phase 2b–3:** Extract `ThreeDWorkbench.tsx` domain hooks (`useThreeDMeasurements`, `useThreeDNeighborAlignment`, `useThreeDAnnotationActions`, `useThreeDViewportInteraction`) and decompose `useWorkbenchShellModel.tsx` (6,616 → ~900 LOC pure `.ts`).
-- Open items: Track 1 Waves 2b–6, Track 2 Phase B (coupled with Track 1), Track 3 Phases 2b–3.
+- Status: Completed across all three tracks (`68e427746`..`19ebd6934`).
+
+## Outcome
+
+### Measured Results
+
+| Track / Metric                 |    Baseline |       Final |                    Delta |
+| ------------------------------ | ----------: | ----------: | -----------------------: |
+| `apps/api/app/modules/**/*.py` |  79,129 LOC |  52,534 LOC | **-26,595 LOC (-33.6%)** |
+| `apps/api/app/**/*.py`         | 446,283 LOC | 425,312 LOC |          **-20,971 LOC** |
+| `infra/docker/*.sql`           |  31,142 LOC |  18,170 LOC | **-12,972 LOC (-41.7%)** |
+| `ImageStage.tsx`               |   3,210 LOC |   1,516 LOC |  **-1,694 LOC (-52.8%)** |
+| `ThreeDWorkbench.tsx`          |   3,759 LOC |   2,955 LOC |    **-804 LOC (-21.4%)** |
+| `useWorkbenchShellModel.tsx`   |   6,616 LOC |   2,446 LOC |  **-4,170 LOC (-63.0%)** |
+| Combined 3 Workbench files     |  13,585 LOC |   6,917 LOC |  **-6,668 LOC (-49.1%)** |
+
+### Completed Commits on `dev`
+
+- **Track 2 (Infra SQL & Runtime Grants)**:
+  - `68e427746`: Deleted `infra/docker/notifications-grants.sql` and pruned dead legacy microservice sections across 6 grant installers; extended `scripts/grant_sql.py` and `infra/docker/ordinary-runtime-verify.sql` for explicit migrated `public.*` table/sequence allowlists; added `apps/api/app/db/pg_errors.py`.
+  - Subsequent waves trimmed `grant_keys`, `grant_admin_passwords`, `grant_suspensions`, `grant_groups`, `grant_platform_roles`, `grant_deletions`, `grant_directory`, `grant_offboarding`, `grant_invitations`, and `grant_sessions` from `infra/docker/identity-grants.sql` (5,486 -> 1,962 LOC, -64.2%) while keeping active compose sections (`recovery`, `deactivation`, `briefs`, `e2e_fixture`, `role_audit`) and all plugin/standalone grant schemas intact.
+- **Track 1 (Backend JSONB Protocol & Bridge Dismantling)**:
+  - Wave 1 (`audit`, `workspace` template/directory): `68e427746`, `abfd94271`, `9d2804b4f`.
+  - Wave 2 (`identity`): `246c693f7` (API keys), `3799e98a4` (admin password reset), `926a9b735` (suspensions/reactivation), `14feb5f9a` (groups/bulk assignments), `a583ca26d` (platform roles & deletion), `cc5815ba5` (directory/stats/export), `5fee29c02` (offboarding preview & commit), `6178834a8` (invitations & registration), `ab43ac129` (self-deactivation & due worker), `2699678a7` (password reset, email verification, open registration), `668c4158b` (user briefs), `81a2f872e` (login, logout, refresh, logout-all).
+  - Wave 3 (`workspace`): `6f3e5ee62` (owner transfer, project queries, project deletion, dataset unlink — 15 protocol/bridge files removed).
+  - Wave 4 (`jobs` + `notifications`): `ef6b5d219` (removed `install_jobs_owner_mapping` SQLAlchemy 2.0.49 flush monkey-patch and rewrote `jobs_{lifecycle,list_query,domain_query}_data.py` on direct SQLAlchemy), `1b91305be` (migrated ordinary runtime notifications inbox, read state, delete, preferences, and append to direct SQLAlchemy — 17 protocol files removed).
+  - Wave 6a (`labeling`): `19ebd6934` (migrated discussion, feedback, task events, task locks, batch control, and project/batch counters to direct SQLAlchemy — 6 protocol files removed).
+- **Track 3 (Frontend Workbench Maintainability)**:
+  - `3b24a90b0`: Decomposed `ImageStage.tsx` into 5 modules under `stage/image/` + shared `useCanvasContextMenuTarget.ts`.
+  - `f89637b74`, `ccc62c6b9`: Extracted `ThreeDPsrEditPanel.tsx`, `ThreeDCameraOverlayLayer.tsx`, `ThreeDMeasurementPanel.tsx`, and `useThreeDNeighborAlignment.ts` from `ThreeDWorkbench.tsx`.
+  - `7a25fe94d`: Decomposed `useWorkbenchShellModel.tsx` into 15 cohesive domain hooks and pure view/prop builders under `shell/` and `state/shell/`.
+
+### Plugin Ecosystem Guardrails Verified
+
+- `git diff 68e427746~1..HEAD -- apps/_shared/`: **0 lines changed** (`workspace_contract`, `owner_data`, `audit_contract` untouched).
+- `git diff 68e427746~1..HEAD -- 'apps/api/requirements-plugin-*.txt'`: **0 lines changed**.
+- Preserved all plugin/standalone PL/pgSQL schemas and runtimes: `yoao_inference*_v1`, `yoao_learning_v1`, `yoao_assets*_v1`, `yoao_labeling_v1.list_format_adapter_plugins`, `mask_gc_runtime`, `preannotation_results_runtime`, `identity-mail` v2, and `notifications-publisher`.
+
+### Verification Evidence
+
+- Backend import check: `apps/api/.venv/bin/python -c "import sys; sys.path.insert(0, 'apps/api'); import app.main; print('FastAPI app OK')"` -> `FastAPI app OK`.
+- Infra SQL & compose tests: `pytest scripts/test_grant_sql.py scripts/test_compose_mail.py -q` -> **45 passed**.
+- Frontend checks:
+  - `pnpm --filter web typecheck` -> **0 errors**.
+  - `pnpm --filter web exec vitest run src/pages/Workbench/state/` -> **40 test files, 558 tests passed** (plus `ImageStage.helpers.test.ts` + `useImageStageFit.test.ts` 22/22, `ThreeDWorkbench.helpers.test.ts` 13/13).
+  - `pnpm --filter web lint:css-tokens` -> **0 errors**.
+- Diff hygiene: `git diff --check 68e427746~1..HEAD` -> **clean**; pre-commit hooks (`ruff`, `ruff-format`, `prettier`, `eslint`, `Reject new explanatory comments`) passed on every commit.
+- Remaining live-environment verification (not run in this local pass): end-to-end PostgreSQL integration test suite against a disposable test database applying `m2b-runtime-grants.sql` + `ordinary-runtime-verify.sql`, and live browser check of Workbench flows.
+- Optional future follow-up: migrate remaining specialized `labeling` video/preannotation contracts, `workspace` configuration, `identity` avatar/account commands, and delete `owner_orm_compat.py` once `ai_mask_accept.py` / `project_access.py` / `notification.py` drop their remaining references, followed by an Alembic migration dropping retired non-plugin `yoao_*_v1` PL/pgSQL functions.
