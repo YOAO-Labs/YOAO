@@ -1,35 +1,70 @@
-"""Enrich already-authorized result IDs through Identity's batched profile owner."""
+"""Batched direct-SQLAlchemy UserBrief resolution for authorized user IDs."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Iterable
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.briefs_contract import decode_briefs_request
+from app.db.models.project import Project
+from app.db.models.project_member import ProjectMember
+from app.db.models.user import User
 from app.schemas.user import UserBrief
-from app.services.identity_briefs_commands import IdentityBriefsCommands
-from app.services.identity_gateway import get_identity_gateway
 
 
-async def _resolve(db, user_ids, project_id=None):
-    ids = [uuid.UUID(str(value)) for value in user_ids if value is not None]
+def _avatar_initial(name: str, email: str) -> str:
+    source = (name or email or "?").strip()
+    return source[:1].upper() if source else "?"
+
+
+async def _resolve(
+    db: AsyncSession,
+    user_ids: Iterable[uuid.UUID | str],
+    project_id: uuid.UUID | None = None,
+) -> dict[str, UserBrief]:
+    ids = list({uuid.UUID(str(value)) for value in user_ids if value is not None})
     if not ids:
         return {}
-    payload = {"user_ids": [str(value) for value in ids]}
-    operation = "get_user_briefs"
+    users = (await db.execute(select(User).where(User.id.in_(ids)))).scalars().all()
+    member_roles: dict[uuid.UUID, str] = {}
+    project_owner_id: uuid.UUID | None = None
     if project_id is not None:
-        operation = "get_project_user_briefs"
-        payload["project_id"] = str(project_id)
-    command = decode_briefs_request(
-        {"schema": "aap-identity-briefs/v1", "operation": operation, "payload": payload}
-    )
-    reply = await IdentityBriefsCommands(db, get_identity_gateway()).execute(command)
-    return {
-        str(user.id): UserBrief(**user.model_dump(mode="python"))
-        for user in reply.data.users
-    }
+        rows = (
+            await db.execute(
+                select(ProjectMember.user_id, ProjectMember.role).where(
+                    ProjectMember.project_id == project_id,
+                    ProjectMember.user_id.in_(ids),
+                )
+            )
+        ).all()
+        member_roles = {uid: getattr(role, "value", role) for uid, role in rows}
+        project_owner_id = (
+            await db.execute(select(Project.owner_id).where(Project.id == project_id))
+        ).scalar_one_or_none()
+
+    out: dict[str, UserBrief] = {}
+    for user in users:
+        platform_role = getattr(user.role, "value", user.role)
+        if project_id is not None:
+            if user.id in member_roles:
+                role = member_roles[user.id]
+            elif project_owner_id == user.id:
+                role = platform_role
+            else:
+                role = platform_role
+        else:
+            role = platform_role
+        out[str(user.id)] = UserBrief(
+            id=user.id,
+            name=user.name,
+            email=user.email,
+            role=role,
+            avatar_initial=_avatar_initial(user.name, user.email),
+            avatar_ref=user.avatar_ref,
+        )
+    return out
 
 
 async def resolve_briefs(
