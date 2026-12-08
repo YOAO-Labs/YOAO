@@ -1,5 +1,7 @@
+import asyncio
 import time
 import uuid
+from collections.abc import AsyncGenerator
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
@@ -805,6 +807,20 @@ async def get_video_chunk(
     return body
 
 
+_VIDEO_FRAME_CONCURRENCY = asyncio.Semaphore(6)
+
+
+async def _limit_video_frame_concurrency(
+    request: Request,
+) -> AsyncGenerator[None, None]:
+    if await request.is_disconnected():
+        raise HTTPException(status_code=499, detail="Client disconnected")
+    async with _VIDEO_FRAME_CONCURRENCY:
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="Client disconnected")
+        yield
+
+
 @router.get(
     "/{task_id}/video/frames/{frame_index}",
     response_model=VideoFrameOut,
@@ -823,6 +839,7 @@ async def get_video_frame(
     response: Response,
     format: Literal["webp", "jpeg"] = Query(default="webp"),
     w: int = Query(default=512, ge=1, le=4096),
+    _: None = Depends(_limit_video_frame_concurrency),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -847,6 +864,7 @@ async def prefetch_video_frame_assets(
     task_id: uuid.UUID,
     request: Request,
     payload: VideoFramePrefetchRequest,
+    _: None = Depends(_limit_video_frame_concurrency),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):

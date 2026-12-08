@@ -74,7 +74,9 @@ const MAX_PENDING_RETRIES = 10;
 const RETRY_DELAY_MS = 800;
 const RETRY_INITIAL_DELAY_MS = 200;
 const DEFAULT_SCRUB_PREFETCH_HALF_WINDOW = 3;
-const SCRUB_PREFETCH_MIN_STEP = 2;
+const SCRUB_PREFETCH_MIN_STEP = 4;
+const HOVER_FETCH_DEBOUNCE_MS = 80;
+const SCRUB_PREFETCH_COOLDOWN_MS = 250;
 const DEFAULT_ANCHOR_PREFETCH_COUNT = 8;
 const EMPTY_DIAGNOSTICS: VideoFramePreviewDiagnostics = {
   cacheSize: 0,
@@ -203,9 +205,10 @@ export function useVideoFramePreview({
   const activeRequestKeyRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rafHandleRef = useRef<number | null>(null);
+  const fetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scheduledFrameRef = useRef<number | null>(null);
   const lastPrefetchAnchorRef = useRef<number | null>(null);
+  const lastPrefetchAtRef = useRef<number>(0);
   const anchorPrefetchedTaskRef = useRef<string | null>(null);
   const foregroundControllerRef = useRef<AbortController | null>(null);
   const prefetchControllerRef = useRef<AbortController | null>(null);
@@ -410,9 +413,9 @@ export function useVideoFramePreview({
   );
 
   const cancelScheduledFetch = useCallback(() => {
-    if (rafHandleRef.current !== null) {
-      cancelAnimationFrame(rafHandleRef.current);
-      rafHandleRef.current = null;
+    if (fetchTimerRef.current !== null) {
+      clearTimeout(fetchTimerRef.current);
+      fetchTimerRef.current = null;
     }
     scheduledFrameRef.current = null;
   }, []);
@@ -497,9 +500,13 @@ export function useVideoFramePreview({
   const scrubPrefetch = useCallback(
     (anchor: number) => {
       if (!taskId || !enabled || unsupportedTaskRef.current === taskId) return;
+      if (prefetchControllerRef.current !== null) return;
+      const now = Date.now();
+      if (now - lastPrefetchAtRef.current < SCRUB_PREFETCH_COOLDOWN_MS) return;
       const last = lastPrefetchAnchorRef.current;
       if (last !== null && Math.abs(anchor - last) < SCRUB_PREFETCH_MIN_STEP) return;
       lastPrefetchAnchorRef.current = anchor;
+      lastPrefetchAtRef.current = now;
       const frames: number[] = [];
       for (let offset = -scrubPrefetchHalfWindow; offset <= scrubPrefetchHalfWindow; offset++) {
         if (offset === 0) continue;
@@ -539,7 +546,7 @@ export function useVideoFramePreview({
   }, [anchorPrefetchCount, maxFrame, prefetch, taskId]);
 
   const flushScheduledFetch = useCallback(() => {
-    rafHandleRef.current = null;
+    fetchTimerRef.current = null;
     const target = scheduledFrameRef.current;
     scheduledFrameRef.current = null;
     if (target === null || !taskId || !enabled || unsupportedTaskRef.current === taskId) return;
@@ -618,9 +625,10 @@ export function useVideoFramePreview({
         lastStatus: "pending",
       }));
       scheduledFrameRef.current = frameIndex;
-      if (rafHandleRef.current === null) {
-        rafHandleRef.current = requestAnimationFrame(flushScheduledFetch);
+      if (fetchTimerRef.current !== null) {
+        clearTimeout(fetchTimerRef.current);
       }
+      fetchTimerRef.current = setTimeout(flushScheduledFetch, HOVER_FETCH_DEBOUNCE_MS);
     },
     [
       cancelScheduledFetch,
@@ -649,6 +657,7 @@ export function useVideoFramePreview({
     requestSeqRef.current += 1;
     activeRequestKeyRef.current = null;
     lastPrefetchAnchorRef.current = null;
+    lastPrefetchAtRef.current = 0;
     anchorPrefetchedTaskRef.current = null;
     cacheRef.current.clear();
     cacheIndexRef.current.clear();
