@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
 import { useLocation } from "react-router-dom";
@@ -26,22 +25,9 @@ const AvatarPickerDialog = lazy(() =>
   })),
 );
 import { ROLE_LABELS } from "@/constants/roles";
-import { bugReportsApi, type BugReportResponse } from "@/api/bug-reports";
-import { BUG_SEVERITY_LABELS } from "@/constants/bugReports";
 import { NotificationPreferencesPanel } from "@/components/notifications/NotificationPreferencesPanel";
-import { useWorkbenchConfig } from "@/pages/Workbench/state/useWorkbenchConfig";
-import { SettingsFieldControl } from "@/pages/Workbench/components/SettingsFieldControl";
 import { ApiKeysPanel } from "@/components/users/ApiKeysPanel";
 import { ConnectorAllowlistSettings } from "@/components/connections/ConnectorAllowlistSettings";
-import {
-  getVisibleWorkbenchSettingFields,
-  groupWorkbenchSettings,
-  buildFieldPatch,
-  getFieldValue,
-  isLocalSettingField,
-  type WorkbenchSettingField,
-  type WorkbenchSettingValue,
-} from "@/pages/Workbench/state/workbenchSettingsFields";
 import type { UserRole } from "@/types";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
@@ -54,7 +40,6 @@ import { useUnsavedSettingsGuard } from "./useUnsavedSettingsGuard";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
-const GROUP_LABEL_CLASS = "mb-2 text-xs font-medium text-muted-foreground";
 const INPUT_CLASS =
   "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none";
 const INPUT_BUTTON_CLASS =
@@ -92,9 +77,7 @@ export function SettingsPage() {
 
       <div key={section} className={section === "apikeys" ? listStyles.pane : "min-w-0"}>
         {section === "profile" && <ProfileSection />}
-        {section === "workbench" && <WorkbenchPreferencesSection />}
         {section === "apikeys" && <ApiKeysSection />}
-        {section === "feedback" && <MyFeedbackSection />}
         {section === "notifications" && <NotificationPreferencesSection />}
         {section === "system" && isAdmin && (
           <div className="flex flex-col gap-4">
@@ -426,189 +409,11 @@ function DangerZoneCard() {
   );
 }
 
-function WorkbenchPreferencesSection() {
-  const { config, loaded, loadError, retryLoad, saving, update } = useWorkbenchConfig();
-
-  if (!loaded || loadError) {
-    return (
-      <Card>
-        <div className="p-5 text-sm text-muted-foreground">
-          {loadError ? (
-            <>
-              <p role="alert">无法加载标注偏好</p>
-              <button type="button" className={INPUT_BUTTON_CLASS} onClick={retryLoad}>
-                重试
-              </button>
-            </>
-          ) : (
-            "加载中…"
-          )}
-        </div>
-      </Card>
-    );
-  }
-
-  const commit = (field: WorkbenchSettingField, value: WorkbenchSettingValue) => {
-    void update(buildFieldPatch(field, value)).catch(() => undefined);
-  };
-
-  const groups = groupWorkbenchSettings(
-    getVisibleWorkbenchSettingFields().filter((field) => !isLocalSettingField(field)),
-  );
-
-  return (
-    <Card>
-      <div className={FORM_CLASS}>
-        {groups.map(({ key, label, sections }) => (
-          <div key={key} className="mt-2.5">
-            <div className="mb-3 text-sm font-semibold">{label}</div>
-            {sections.map(({ key: section, label: sectionLabel, fields }) => (
-              <section key={section} aria-label={sectionLabel} className="mb-3">
-                <div className={GROUP_LABEL_CLASS}>{sectionLabel}</div>
-                <div className="flex flex-col gap-0.5">
-                  {fields
-                    .filter((field) => !field.parentKey)
-                    .map((field) => {
-                      const fieldValue = getFieldValue(config, field);
-                      const childFields = fields.filter((child) => child.parentKey === field.key);
-                      return (
-                        <div key={field.key} className="flex flex-col gap-px">
-                          <SettingsFieldControl
-                            field={field}
-                            value={fieldValue}
-                            disabled={saving}
-                            onCommit={(value) => commit(field, value)}
-                          />
-                          {childFields.map((child) => (
-                            <SettingsFieldControl
-                              key={child.key}
-                              field={child}
-                              value={getFieldValue(config, child)}
-                              nested
-                              disabled={saving || !fieldValue}
-                              onCommit={(value) => commit(child, value)}
-                            />
-                          ))}
-                        </div>
-                      );
-                    })}
-                </div>
-              </section>
-            ))}
-          </div>
-        ))}
-        {saving && <div className="text-xs text-muted-foreground">保存中…</div>}
-      </div>
-    </Card>
-  );
-}
-
 function ApiKeysSection() {
   return (
     <section className={listStyles.pane}>
       <ApiKeysPanel active />
     </section>
-  );
-}
-
-function MyFeedbackSection() {
-  const [reports, setReports] = useState<BugReportResponse[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const data = await bugReportsApi.listMine({ limit: 20 });
-        setReports(data.items);
-      } catch {
-        setUnavailable(true);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
-
-  const statusLabel: Record<string, string> = {
-    new: "新提交",
-    triaged: "已确认",
-    in_progress: "处理中",
-    fixed: "已修复",
-    wont_fix: "不修复",
-    duplicate: "重复",
-  };
-  if (loading) {
-    return (
-      <Card>
-        <div className="p-5 text-sm text-muted-foreground">加载中...</div>
-      </Card>
-    );
-  }
-
-  if (unavailable) {
-    return (
-      <Card>
-        <div role="alert" className="p-5 text-sm text-status-danger">
-          无法加载反馈记录，请稍后再试。
-        </div>
-      </Card>
-    );
-  }
-
-  if (reports.length === 0) {
-    return (
-      <Card>
-        <div className="p-5 text-center text-sm text-muted-foreground">
-          暂无反馈记录。遇到问题？点击右下角的反馈按钮提交。
-        </div>
-      </Card>
-    );
-  }
-
-  const thClass = "px-3 py-2.5 text-left font-medium text-muted-foreground whitespace-nowrap";
-
-  return (
-    <Card>
-      <ScrollArea className="max-w-full overflow-x-auto">
-        <table className="w-full min-w-[680px] border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-border">
-              <th className={thClass}>ID</th>
-              <th className={thClass}>标题</th>
-              <th className={thClass}>严重度</th>
-              <th className={thClass}>状态</th>
-              <th className={thClass}>时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reports.map((r) => (
-              <tr key={r.id} className="border-b border-border">
-                <td className="mono px-3 py-2 text-xs">{r.display_id}</td>
-                <td
-                  className="max-w-[320px] overflow-hidden text-ellipsis whitespace-nowrap px-3 py-2 text-foreground"
-                  title={r.title}
-                >
-                  {r.title}
-                </td>
-                <td className="whitespace-nowrap px-3 py-2">
-                  <span className={clsx("font-medium", severityClassName(r.severity))}>
-                    {BUG_SEVERITY_LABELS[r.severity] ?? r.severity}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap px-3 py-2">
-                  <span className="rounded-[3px] bg-muted px-1.5 py-px text-xs">
-                    {statusLabel[r.status] ?? r.status}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">
-                  {new Date(r.created_at).toLocaleDateString("zh-CN")}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </ScrollArea>
-    </Card>
   );
 }
 
@@ -799,21 +604,6 @@ function ErrorBanner({ msg }: { msg: string }) {
 
 const PRIMARY_BUTTON_CLASS =
   "inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
-
-function severityClassName(severity: string) {
-  switch (severity) {
-    case "low":
-      return "text-status-info-alt";
-    case "medium":
-      return "text-status-caution";
-    case "high":
-      return "text-orange-600 dark:text-orange-400";
-    case "critical":
-      return "text-status-danger";
-    default:
-      return "text-muted-foreground";
-  }
-}
 
 function NotificationPreferencesSection() {
   return (

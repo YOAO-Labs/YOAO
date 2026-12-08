@@ -7,11 +7,19 @@ export interface PendingAttachment {
   mimeType: string;
 }
 
+export type BugStatusFilter = "all" | "open" | "fixed" | "closed";
+
 export type DrawerViewState =
   | {
       view: "list";
       reports: BugReportResponse[];
       loading: boolean;
+      loadingMore: boolean;
+      nextCursor: string | null;
+      hasMore: boolean;
+      loadError: string | null;
+      query: string;
+      statusFilter: BugStatusFilter;
     }
   | {
       view: "create";
@@ -47,6 +55,12 @@ export const INITIAL_DRAWER_STATE: DrawerViewState = {
   view: "list",
   reports: [],
   loading: false,
+  loadingMore: false,
+  nextCursor: null,
+  hasMore: false,
+  loadError: null,
+  query: "",
+  statusFilter: "all",
 };
 
 export type DrawerAction =
@@ -54,8 +68,24 @@ export type DrawerAction =
   | { type: "RESET_TRANSIENT_FLAGS" }
   | { type: "OPEN_LIST" }
   | { type: "LIST_LOAD_START" }
-  | { type: "LIST_LOAD_SUCCESS"; reports: BugReportResponse[] }
+  | {
+      type: "LIST_LOAD_SUCCESS";
+      reports: BugReportResponse[];
+      nextCursor?: string | null;
+      hasMore?: boolean;
+    }
+  | { type: "LIST_LOAD_ERROR"; error: string }
   | { type: "LIST_LOAD_END" }
+  | { type: "LIST_LOAD_MORE_START" }
+  | {
+      type: "LIST_LOAD_MORE_SUCCESS";
+      reports: BugReportResponse[];
+      nextCursor: string | null;
+      hasMore: boolean;
+    }
+  | { type: "LIST_LOAD_MORE_END" }
+  | { type: "LIST_SET_QUERY"; query: string }
+  | { type: "LIST_SET_STATUS_FILTER"; statusFilter: BugStatusFilter }
   | { type: "OPEN_CREATE" }
   | { type: "SET_TITLE"; title: string }
   | { type: "SET_DESC"; desc: string }
@@ -109,16 +139,68 @@ export function bugReportDrawerReducer(
         view: "list",
         reports: state.view === "list" ? state.reports : [],
         loading: false,
+        loadingMore: false,
+        nextCursor: state.view === "list" ? state.nextCursor : null,
+        hasMore: state.view === "list" ? state.hasMore : false,
+        loadError: null,
+        query: state.view === "list" ? state.query : "",
+        statusFilter: state.view === "list" ? state.statusFilter : "all",
       };
 
     case "LIST_LOAD_START":
-      return state.view === "list" ? { ...state, loading: true } : state;
+      return state.view === "list" ? { ...state, loading: true, loadError: null } : state;
 
     case "LIST_LOAD_SUCCESS":
-      return state.view === "list" ? { ...state, reports: action.reports, loading: false } : state;
+      return state.view === "list"
+        ? {
+            ...state,
+            reports: action.reports,
+            nextCursor: action.nextCursor ?? null,
+            hasMore: action.hasMore ?? false,
+            loading: false,
+            loadingMore: false,
+            loadError: null,
+          }
+        : state;
+
+    case "LIST_LOAD_ERROR":
+      return state.view === "list"
+        ? { ...state, loading: false, loadingMore: false, loadError: action.error }
+        : state;
 
     case "LIST_LOAD_END":
-      return state.view === "list" ? { ...state, loading: false } : state;
+      return state.view === "list" ? { ...state, loading: false, loadingMore: false } : state;
+
+    case "LIST_LOAD_MORE_START":
+      return state.view === "list" && !state.loadingMore ? { ...state, loadingMore: true } : state;
+
+    case "LIST_LOAD_MORE_SUCCESS": {
+      if (state.view !== "list") return state;
+      const seen = new Set(state.reports.map((item) => item.id));
+      const merged = [...state.reports];
+      for (const item of action.reports) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+      return {
+        ...state,
+        reports: merged,
+        nextCursor: action.nextCursor,
+        hasMore: action.hasMore,
+        loadingMore: false,
+      };
+    }
+
+    case "LIST_LOAD_MORE_END":
+      return state.view === "list" ? { ...state, loadingMore: false } : state;
+
+    case "LIST_SET_QUERY":
+      return state.view === "list" ? { ...state, query: action.query } : state;
+
+    case "LIST_SET_STATUS_FILTER":
+      return state.view === "list" ? { ...state, statusFilter: action.statusFilter } : state;
 
     case "OPEN_CREATE":
       return {

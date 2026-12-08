@@ -50,7 +50,7 @@ describe("AccountMenu", () => {
     expect(within(menu).getByText("超级管理员")).toBeVisible();
     expect(within(menu).getByRole("menuitem", { name: "个人资料" })).toHaveFocus();
     await input.keyboard("{ArrowDown}");
-    expect(within(menu).getByRole("menuitem", { name: "标注偏好" })).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "API 密钥" })).toHaveFocus();
     await input.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -69,7 +69,7 @@ describe("AccountMenu", () => {
         within(menu)
           .getAllByRole("menuitem")
           .map((item) => item.textContent),
-      ).toEqual(["个人资料", "标注偏好", "API 密钥", "我的反馈", "退出登录"]);
+      ).toEqual(["个人资料", "API 密钥", "退出登录"]);
       const item = within(menu).getByRole("menuitem", { name: "个人资料" });
       await input.click(item);
       expect(createPath(router.state.location)).toBe("/settings");

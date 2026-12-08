@@ -10,19 +10,26 @@
 }
 
 .preview {
-  width: var(--bug-screenshot-preview-width, 100%);
-  max-width: 100%;
-  height: var(--bug-screenshot-preview-height, 200px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 160px;
+  padding: 8px;
   overflow: hidden;
   background: var(--sc-muted);
   border: 1px solid var(--sc-border);
+  border-radius: var(--radius-md);
 }
 
 .canvas {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(46vh, 420px);
   cursor: crosshair;
+  border-radius: var(--radius-sm);
 }
 
 .actions {
@@ -32,11 +39,22 @@
 }
 
 .button {
-  padding: 6px 10px;
-  font-size: var(--sc-workbench-body, var(--sc-text-xs));
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  height: var(--sc-ctrl-h-sm);
+  padding: 0 var(--sc-ctrl-px-sm);
+  font-size: var(--sc-text-xs);
+  line-height: 1;
   cursor: pointer;
   border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 2px;
 }
 
 .primaryButton {

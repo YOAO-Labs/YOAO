@@ -17,20 +17,15 @@ interface Props {
 
 export function ScreenshotEditor({ imageBlob, onConfirm, onCancel }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [rects, setRects] = useState<Rect[]>([]);
   const [drag, setDrag] = useState<{ x0: number; y0: number; cur: Rect } | null>(null);
-  const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
     const url = URL.createObjectURL(imageBlob);
     const img = new Image();
     img.onload = () => {
       setBgImage(img);
-      const maxW = 720;
-      const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
-      setPreviewSize({ w: img.naturalWidth * scale, h: img.naturalHeight * scale });
     };
     img.src = url;
     return () => URL.revokeObjectURL(url);
@@ -50,19 +45,6 @@ export function ScreenshotEditor({ imageBlob, onConfirm, onCancel }: Props) {
       ctx.fillRect(drag.cur.x, drag.cur.y, drag.cur.w, drag.cur.h);
     }
   }, [bgImage, rects, drag]);
-
-  useEffect(() => {
-    const preview = previewRef.current;
-    if (!preview) return;
-    preview.style.setProperty(
-      "--bug-screenshot-preview-width",
-      previewSize.w ? `${previewSize.w}px` : "100%",
-    );
-    preview.style.setProperty(
-      "--bug-screenshot-preview-height",
-      previewSize.h ? `${previewSize.h}px` : "200px",
-    );
-  }, [previewSize]);
 
   const toCanvasCoords = (e: React.MouseEvent) => {
     const cv = canvasRef.current!;
@@ -107,7 +89,7 @@ export function ScreenshotEditor({ imageBlob, onConfirm, onCancel }: Props) {
       <div className={styles.hint}>
         在截图上拖拽鼠标 → 黑色矩形遮挡敏感区。完成后点「确认」上传。
       </div>
-      <div ref={previewRef} className={styles.preview}>
+      <div className={styles.preview}>
         <canvas
           ref={canvasRef}
           onMouseDown={handleDown}

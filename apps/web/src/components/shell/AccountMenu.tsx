@@ -19,9 +19,7 @@ const roleLabels: Readonly<Partial<Record<string, string>>> = ROLE_LABELS;
 
 const ACCOUNT_SHORTCUTS: ReadonlyArray<{ path: string; label: string; icon: IconName }> = [
   { path: "/settings", label: "个人资料", icon: "user" },
-  { path: "/settings?section=workbench", label: "标注偏好", icon: "image" },
   { path: "/settings?section=apikeys", label: "API 密钥", icon: "key" },
-  { path: "/settings?section=feedback", label: "我的反馈", icon: "flag" },
 ];
 
 const DRAWER_ITEM =

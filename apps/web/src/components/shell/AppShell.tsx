@@ -6,7 +6,6 @@ import { AppMotionProvider } from "@/components/motion/AppMotionProvider";
 import { NAV, systemHealthPath } from "@/components/shell/navigation";
 import { Toaster } from "@/components/shadcn/ui/sonner";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
-import { BugReportFAB } from "@/components/bugreport/BugReportFAB";
 import { PageLoader } from "@/components/PageLoader";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -46,7 +45,6 @@ export function AppShell() {
   const canOpenHealth = usePermissions().canAccessPage("admin-health") && authenticated;
   const bugDrawerOpen = useBugDrawerStore((s) => s.open);
   const bugDrawerFocusId = useBugDrawerStore((s) => s.focusBugId);
-  const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
   const closeBugDrawer = useBugDrawerStore((s) => s.close);
 
   useEffect(() => {
@@ -98,7 +96,6 @@ export function AppShell() {
         </ScrollArea>
         <Toaster />
         <DecisionDialogHost />
-        <BugReportFAB onClick={() => openBugDrawer()} />
         {bugDrawerOpen && (
           <Suspense fallback={null}>
             <BugReportDrawer

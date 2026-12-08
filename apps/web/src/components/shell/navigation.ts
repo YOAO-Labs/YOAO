@@ -141,13 +141,7 @@ export function getSystemHealthNavigation(role: PlatformRole, search = "") {
   return { label: NAV.adminHealth.label, canSeeServices, activeTab, selected, items };
 }
 
-export type SettingsSectionKey =
-  | "profile"
-  | "workbench"
-  | "apikeys"
-  | "feedback"
-  | "notifications"
-  | "system";
+export type SettingsSectionKey = "profile" | "apikeys" | "notifications" | "system";
 
 export interface SettingsSectionMeta {
   key: SettingsSectionKey;
@@ -164,22 +158,10 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     description: "管理基本资料、登录密码、活跃会话与账号安全",
   },
   {
-    key: "workbench",
-    label: "标注偏好",
-    icon: "image",
-    description: "配置画布显示、编辑辅助与工作台默认行为",
-  },
-  {
     key: "apikeys",
     label: "API 密钥",
     icon: "key",
     description: "管理用于脚本与外部工具调用的个人访问密钥",
-  },
-  {
-    key: "feedback",
-    label: "我的反馈",
-    icon: "flag",
-    description: "查看你提交的问题反馈与处理进展",
   },
   {
     key: "notifications",

@@ -25,6 +25,7 @@ import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useProjectPage } from "@/hooks/useProjects";
 import { cn } from "@/lib/utils";
+import { useBugDrawerStore } from "@/stores/bugDrawerStore";
 import {
   buildSectionTreeItems,
   buildSystemTreeItems,
@@ -407,6 +408,8 @@ export function Sidebar({
   const appMotion = useAppMotion();
   const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
   const { allowedPages, hasAnyPermission, role } = usePermissions();
+  const bugDrawerOpen = useBugDrawerStore((s) => s.open);
+  const openBugDrawer = useBugDrawerStore((s) => s.openDrawer);
   const sections = useMemo(() => getVisibleNavSections(role, allowedPages), [allowedPages, role]);
   const systemRail = useMemo(() => getSystemRailMeta(role, allowedPages), [allowedPages, role]);
   const routePanel = useMemo<SidebarPanel>(
@@ -564,7 +567,25 @@ export function Sidebar({
       )
     ) : null;
 
-  const hasBottomUtilities = Boolean(notificationsSlot || accountSlot || utilities || systemRail);
+  const bugReportButton = (
+    <button
+      type="button"
+      aria-label="问题反馈"
+      aria-haspopup="dialog"
+      aria-expanded={bugDrawerOpen}
+      onClick={() => {
+        onDismiss?.();
+        openBugDrawer();
+      }}
+      className={cn(
+        drawer ? RAIL_ITEM_DRAWER : RAIL_ITEM_DESKTOP,
+        bugDrawerOpen && "bg-selected text-foreground",
+      )}
+    >
+      <Icon name="bug" size={18} />
+      {drawer && <span className="text-xs leading-none">反馈</span>}
+    </button>
+  );
 
   return (
     <aside
@@ -651,53 +672,58 @@ export function Sidebar({
           </div>
         </ScrollArea>
 
-        {hasBottomUtilities && (
-          <div
-            role="group"
-            aria-label="通知、设置与账户"
-            className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
-          >
-            <div aria-hidden="true" className="mb-1 h-px w-5 bg-border/60" />
-            {notificationsSlot}
-            {systemRail &&
-              (drawer ? (
-                <RailDrawerButton
-                  label={systemRail.title}
-                  shortLabel={systemRail.shortLabel}
-                  active={activeRailId === "settings"}
-                  controlsId={panelId}
-                  fallbackIcon="settings"
-                  AnimatedIcon={appMotion?.SettingsIcon}
-                  onClick={() => setBrowsedState({ entry: location.key, id: "settings" })}
-                />
-              ) : (
-                <RailLinkItem
-                  to={activeRailId === "settings" && collapsed ? location : systemRail.defaultPath}
-                  label={systemRail.title}
-                  shortLabel={systemRail.shortLabel}
-                  drawer={false}
-                  active={activeRailId === "settings"}
-                  fallbackIcon="settings"
-                  AnimatedIcon={appMotion?.SettingsIcon}
-                  rtl={rtl}
-                  onClick={(event) => {
-                    if (
-                      !savedCollapsed ||
-                      event.ctrlKey ||
-                      event.metaKey ||
-                      event.altKey ||
-                      event.shiftKey
-                    )
-                      return;
-                    if (activeRailId === "settings") event.preventDefault();
-                    setLayout((previous) => ({ ...previous, collapsed: false }));
-                  }}
-                />
-              ))}
-            {accountSlot}
-            {utilities}
-          </div>
-        )}
+        <div
+          role="group"
+          aria-label="通知、反馈、设置与账户"
+          className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
+        >
+          <div aria-hidden="true" className="mb-1 h-px w-5 bg-border/60" />
+          {notificationsSlot}
+          {drawer ? (
+            bugReportButton
+          ) : (
+            <Tooltip name="问题反馈" desc="提交问题或查看我的反馈" side={rtl ? "left" : "right"}>
+              {bugReportButton}
+            </Tooltip>
+          )}
+          {systemRail &&
+            (drawer ? (
+              <RailDrawerButton
+                label={systemRail.title}
+                shortLabel={systemRail.shortLabel}
+                active={activeRailId === "settings"}
+                controlsId={panelId}
+                fallbackIcon="settings"
+                AnimatedIcon={appMotion?.SettingsIcon}
+                onClick={() => setBrowsedState({ entry: location.key, id: "settings" })}
+              />
+            ) : (
+              <RailLinkItem
+                to={activeRailId === "settings" && collapsed ? location : systemRail.defaultPath}
+                label={systemRail.title}
+                shortLabel={systemRail.shortLabel}
+                drawer={false}
+                active={activeRailId === "settings"}
+                fallbackIcon="settings"
+                AnimatedIcon={appMotion?.SettingsIcon}
+                rtl={rtl}
+                onClick={(event) => {
+                  if (
+                    !savedCollapsed ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.shiftKey
+                  )
+                    return;
+                  if (activeRailId === "settings") event.preventDefault();
+                  setLayout((previous) => ({ ...previous, collapsed: false }));
+                }}
+              />
+            ))}
+          {accountSlot}
+          {utilities}
+        </div>
       </div>
 
       {appMotion && !drawer ? (

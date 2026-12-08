@@ -13,16 +13,18 @@ export const BUG_SEVERITIES = ["low", "medium", "high", "critical"] as const;
 export interface BugsUrlState {
   status: string;
   severity: string;
+  q: string;
 }
 
-export const BUGS_URL_DEFAULTS: BugsUrlState = { status: "", severity: "" };
-export const BUGS_URL_KEYS = ["status", "severity"] as const;
+export const BUGS_URL_DEFAULTS: BugsUrlState = { status: "", severity: "", q: "" };
+export const BUGS_URL_KEYS = ["status", "severity", "q"] as const;
 
 export function parseBugsUrl(search: string | URLSearchParams) {
   const params = new URLSearchParams(search);
   const issues: UrlStateIssue[] = [];
   const rawStatus = params.get("status")?.trim() ?? "";
   const rawSeverity = params.get("severity")?.trim() ?? "";
+  const q = params.get("q")?.trim() ?? "";
   const status =
     !rawStatus || BUG_STATUSES.includes(rawStatus as (typeof BUG_STATUSES)[number])
       ? rawStatus
@@ -33,7 +35,7 @@ export function parseBugsUrl(search: string | URLSearchParams) {
       : "";
   if (rawStatus && !status) issues.push({ key: "status", message: "未知的 BUG 状态" });
   if (rawSeverity && !severity) issues.push({ key: "severity", message: "未知的 BUG 严重度" });
-  return { state: { status, severity }, issues };
+  return { state: { status, severity, q }, issues };
 }
 
 export const bugsUrlCodec: UrlStateCodec<BugsUrlState> = {
@@ -44,6 +46,9 @@ export const bugsUrlCodec: UrlStateCodec<BugsUrlState> = {
     else params.delete("status");
     if (state.severity) params.set("severity", state.severity);
     else params.delete("severity");
+    const trimmedQ = state.q.trim();
+    if (trimmedQ) params.set("q", trimmedQ);
+    else params.delete("q");
     return params;
   },
 };

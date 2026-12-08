@@ -77,4 +77,38 @@ describe("bugReportDrawerState", () => {
     state = bugReportDrawerReducer(state, { type: "EDIT_SUBMIT_START" });
     expect(bugReportDrawerReducer(state, { type: "EDIT_SUBMIT_START" })).toBe(state);
   });
+
+  it("supports list search, status filtering, and deduplicated load-more pagination", () => {
+    const first = { ...sampleDetail, id: "bug-1", display_id: "B-1" };
+    const second = { ...sampleDetail, id: "bug-2", display_id: "B-2", status: "fixed" };
+
+    let state = bugReportDrawerReducer(INITIAL_DRAWER_STATE, {
+      type: "LIST_LOAD_SUCCESS",
+      reports: [first],
+      nextCursor: "cursor-1",
+      hasMore: true,
+    });
+    state = bugReportDrawerReducer(state, { type: "LIST_SET_QUERY", query: "B-2" });
+    state = bugReportDrawerReducer(state, {
+      type: "LIST_SET_STATUS_FILTER",
+      statusFilter: "fixed",
+    });
+    state = bugReportDrawerReducer(state, { type: "LIST_LOAD_MORE_START" });
+    state = bugReportDrawerReducer(state, {
+      type: "LIST_LOAD_MORE_SUCCESS",
+      reports: [first, second],
+      nextCursor: null,
+      hasMore: false,
+    });
+
+    expect(state).toMatchObject({
+      view: "list",
+      query: "B-2",
+      statusFilter: "fixed",
+      hasMore: false,
+      nextCursor: null,
+      loadingMore: false,
+    });
+    expect(state.view === "list" && state.reports.map((r) => r.id)).toEqual(["bug-1", "bug-2"]);
+  });
 });

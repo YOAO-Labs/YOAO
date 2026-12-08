@@ -10,6 +10,7 @@ import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { Button } from "@/components/ui/Button";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { bugReportsApi, type BugReportDetail, type BugReportResponse } from "@/api/bug-reports";
@@ -124,16 +125,27 @@ export function BugsPage() {
     return merged;
   }, [listQuery.data?.pages]);
   const total = listQuery.data?.pages[0]?.total ?? items.length;
+  const trimmedQuery = filters.q.trim().toLowerCase();
+  const visibleItems = useMemo(() => {
+    if (!trimmedQuery) return items;
+    return items.filter(
+      (item) =>
+        item.display_id.toLowerCase().includes(trimmedQuery) ||
+        item.title.toLowerCase().includes(trimmedQuery) ||
+        item.route.toLowerCase().includes(trimmedQuery) ||
+        item.description.toLowerCase().includes(trimmedQuery),
+    );
+  }, [items, trimmedQuery]);
   const loading = listQuery.isLoading;
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const infinite = useVirtualInfiniteList({
-    itemCount: items.length,
+    itemCount: visibleItems.length,
     estimateSize: 44,
     hasNextPage: Boolean(listQuery.hasNextPage),
     isFetchingNextPage: listQuery.isFetchingNextPage,
     isFetchNextPageError: listQuery.isFetchNextPageError,
     fetchNextPage: () => listQuery.fetchNextPage(),
-    resetKey: `${filters.status}\0${filters.severity}`,
+    resetKey: `${filters.status}\0${filters.severity}\0${trimmedQuery}`,
     scrollElementRef: listScrollRef,
   });
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -266,65 +278,84 @@ export function BugsPage() {
       <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className={styles.totalText}>共 {total} 条</span>
-        <FilterPanel
-          open={filterOpen}
-          onOpenChange={setFilterOpen}
-          trigger={
-            <FilterTrigger
-              count={Number(Boolean(filters.status)) + Number(Boolean(filters.severity))}
-            />
-          }
-          title="筛选问题反馈"
-          className="w-80"
-          footer={
-            filters.status || filters.severity ? (
-              <div className="flex justify-end">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => patch({ status: "", severity: "" }, { replace: false })}
-                >
-                  清除筛选
-                </Button>
-              </div>
-            ) : undefined
-          }
-        >
-          <div className="space-y-3">
-            <FilterCombobox
-              label="问题状态"
-              placeholder="全部状态"
-              options={STATUS_OPTIONS.map(
-                (s): FilterComboboxOption => ({
-                  value: s,
-                  label: statusLabel[s],
-                }),
-              )}
-              value={filters.status || null}
-              emptyValue=""
-              onValueChange={(next) => patch({ status: next ?? "" }, { replace: false })}
-              className="w-full"
-            />
-            <FilterCombobox
-              label="严重度"
-              placeholder="全部严重度"
-              options={SEVERITY_OPTIONS.map(
-                (s): FilterComboboxOption => ({
-                  value: s,
-                  label: BUG_SEVERITY_LABELS[s],
-                }),
-              )}
-              value={filters.severity || null}
-              emptyValue=""
-              onValueChange={(next) => patch({ severity: next ?? "" }, { replace: false })}
-              className="w-full"
-            />
-          </div>
-        </FilterPanel>
+        <span className={styles.totalText}>
+          {trimmedQuery ? `已匹配 ${visibleItems.length} 条（共 ${total} 条）` : `共 ${total} 条`}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchInput
+            type="search"
+            placeholder="搜索编号、标题或页面路径…"
+            ariaLabel="搜索问题反馈"
+            value={filters.q}
+            onChange={(value) => patch({ q: value }, { replace: true })}
+            width={260}
+          />
+          <FilterPanel
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            trigger={
+              <FilterTrigger
+                count={Number(Boolean(filters.status)) + Number(Boolean(filters.severity))}
+              />
+            }
+            title="筛选问题反馈"
+            className="w-80"
+            footer={
+              filters.status || filters.severity ? (
+                <div className="flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => patch({ status: "", severity: "" }, { replace: false })}
+                  >
+                    清除筛选
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
+            <div className="space-y-3">
+              <FilterCombobox
+                label="问题状态"
+                placeholder="全部状态"
+                options={STATUS_OPTIONS.map(
+                  (s): FilterComboboxOption => ({
+                    value: s,
+                    label: statusLabel[s],
+                  }),
+                )}
+                value={filters.status || null}
+                emptyValue=""
+                onValueChange={(next) => patch({ status: next ?? "" }, { replace: false })}
+                className="w-full"
+              />
+              <FilterCombobox
+                label="严重度"
+                placeholder="全部严重度"
+                options={SEVERITY_OPTIONS.map(
+                  (s): FilterComboboxOption => ({
+                    value: s,
+                    label: BUG_SEVERITY_LABELS[s],
+                  }),
+                )}
+                value={filters.severity || null}
+                emptyValue=""
+                onValueChange={(next) => patch({ severity: next ?? "" }, { replace: false })}
+                className="w-full"
+              />
+            </div>
+          </FilterPanel>
+        </div>
       </div>
-      {(filters.status || filters.severity) && (
+      {(filters.status || filters.severity || trimmedQuery) && (
         <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="已应用的问题筛选">
+          {trimmedQuery && (
+            <ActiveFilterChip
+              label="搜索"
+              value={filters.q.trim()}
+              onRemove={() => patch({ q: "" }, { replace: false })}
+            />
+          )}
           {filters.status && (
             <ActiveFilterChip
               label="状态"
@@ -355,7 +386,7 @@ export function BugsPage() {
             <div className={styles.emptyState}>加载中...</div>
           ) : (
             <VirtualTableViewport
-              items={items}
+              items={visibleItems}
               getItemKey={(item) => item.id}
               columnCount={5}
               estimateSize={44}
@@ -378,7 +409,7 @@ export function BugsPage() {
               empty={
                 <tr>
                   <td colSpan={5} className={styles.emptyState}>
-                    暂无反馈
+                    {trimmedQuery ? "没有匹配的反馈" : "暂无反馈"}
                   </td>
                 </tr>
               }

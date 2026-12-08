@@ -4,17 +4,12 @@ import {
   Suspense,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   type ClipboardEvent,
 } from "react";
-import {
-  Drawer,
-  DrawerBackdrop,
-  DrawerClose,
-  DrawerContent,
-  DrawerTitle,
-} from "@ui-sdk/react/drawer";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/shadcn/ui/dialog";
 import { Icon } from "@/components/ui/Icon";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useToastStore } from "@/components/ui/Toast";
@@ -70,6 +65,7 @@ import { BUG_SEVERITY_HELP, BUG_SEVERITY_LABELS } from "@/constants/bugReports";
 import {
   bugReportDrawerReducer,
   INITIAL_DRAWER_STATE,
+  type BugStatusFilter,
   type PendingAttachment,
 } from "./bugReportDrawerState";
 import styles from "./BugReportDrawer.module.css";
@@ -85,6 +81,28 @@ const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_DESCRIPTION_LENGTH = 20_000;
 const MAX_COMMENT_LENGTH = 10_000;
+const LIST_PAGE_SIZE = 50;
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ key: BugStatusFilter; label: string }> = [
+  { key: "all", label: "全部" },
+  { key: "open", label: "处理中" },
+  { key: "fixed", label: "已修复" },
+  { key: "closed", label: "已关闭" },
+];
+
+function matchesStatusFilter(status: string, filter: BugStatusFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "open")
+    return status === "new" || status === "triaged" || status === "in_progress";
+  if (filter === "fixed") return status === "fixed";
+  return status === "wont_fix" || status === "duplicate";
+}
+
+function PendingAttachmentThumb({ blob, alt }: { blob: Blob; alt: string }) {
+  const url = useMemo(() => URL.createObjectURL(blob), [blob]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return <img src={url} alt={alt} className={styles.attachmentThumb} />;
+}
 
 type CompactMarkdownEditorProps = Pick<
   MarkdownEditorProps,
@@ -182,11 +200,41 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
     if (!current()) return;
     dispatch({ type: "LIST_LOAD_START" });
     try {
-      const data = await bugReportsApi.listMine({ limit: 20 });
+      const data = await bugReportsApi.listMine({ limit: LIST_PAGE_SIZE });
       if (!current()) return;
-      dispatch({ type: "LIST_LOAD_SUCCESS", reports: data.items });
+      dispatch({
+        type: "LIST_LOAD_SUCCESS",
+        reports: data.items,
+        nextCursor: data.next_cursor,
+        hasMore: data.has_more,
+      });
     } catch {
-      if (current()) dispatch({ type: "LIST_LOAD_END" });
+      if (current()) dispatch({ type: "LIST_LOAD_ERROR", error: "无法加载反馈记录，请重试" });
+    }
+  };
+
+  const loadMoreMine = async () => {
+    if (state.view !== "list" || !state.hasMore || !state.nextCursor || state.loadingMore) return;
+    const owner = captureBugReportOwner();
+    const generation = drawerGeneration.current;
+    const current = () => generation === drawerGeneration.current && isCurrentBugReportOwner(owner);
+    if (!current()) return;
+    const cursor = state.nextCursor;
+    dispatch({ type: "LIST_LOAD_MORE_START" });
+    try {
+      const data = await bugReportsApi.listMine({ limit: LIST_PAGE_SIZE, cursor });
+      if (!current()) return;
+      dispatch({
+        type: "LIST_LOAD_MORE_SUCCESS",
+        reports: data.items,
+        nextCursor: data.next_cursor,
+        hasMore: data.has_more,
+      });
+    } catch {
+      if (current()) {
+        pushToast({ msg: "加载更多失败，请重试", kind: "error" });
+        dispatch({ type: "LIST_LOAD_MORE_END" });
+      }
     }
   };
 
@@ -598,11 +646,30 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
           ? "编辑反馈"
           : (state.detail?.display_id ?? "详情");
 
+  const filteredReports = useMemo(() => {
+    if (state.view !== "list") return [];
+    const normalizedQuery = state.query.trim().toLowerCase();
+    return state.reports.filter((r) => {
+      if (!matchesStatusFilter(r.status, state.statusFilter)) return false;
+      if (!normalizedQuery) return true;
+      return (
+        r.display_id.toLowerCase().includes(normalizedQuery) ||
+        r.title.toLowerCase().includes(normalizedQuery) ||
+        r.route.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [state]);
+
+  const statusToneClassName = (status: string) => {
+    if (status === "fixed") return styles.statusFixed;
+    if (status === "in_progress" || status === "triaged") return styles.statusActive;
+    if (status === "wont_fix" || status === "duplicate") return styles.statusClosed;
+    return "";
+  };
+
   return (
-    <Drawer
+    <Dialog
       open={open}
-      side="right"
-      modal="trap-focus"
       onOpenChange={(next, details) => {
         if (next) return;
         if (
@@ -615,11 +682,17 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
         handleClose();
       }}
     >
-      <DrawerBackdrop data-bug-drawer className={styles.overlay} />
-      <DrawerContent data-bug-drawer className={styles.drawer}>
+      <DialogContent
+        data-bug-drawer
+        showCloseButton={false}
+        overlayProps={{
+          "data-bug-drawer": "",
+          className: "bg-black/40 backdrop-blur-overlay",
+        }}
+        className={styles.dialog}
+      >
         <div className={styles.header}>
-          <DrawerTitle className={styles.title}>{drawerTitle}</DrawerTitle>
-          <div className={styles.headerActions}>
+          <div className={styles.headerLeading}>
             {state.view !== "list" && (
               <button
                 type="button"
@@ -629,104 +702,231 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 }}
                 className={cx(styles.button, styles.secondaryButton)}
               >
-                返回
+                <Icon name="chevLeft" size={14} />
+                返回列表
               </button>
             )}
-            <DrawerClose aria-label="关闭反馈" className={styles.closeButton}>
+            <DialogTitle className={styles.title}>{drawerTitle}</DialogTitle>
+          </div>
+          <div className={styles.headerActions}>
+            {state.view === "list" && (
+              <button
+                type="button"
+                onClick={() => dispatch({ type: "OPEN_CREATE" })}
+                className={styles.headerPrimaryButton}
+              >
+                <Icon name="plus" size={14} />
+                提交新反馈
+              </button>
+            )}
+            <DialogClose aria-label="关闭反馈" className={styles.closeButton}>
               <Icon name="x" size={16} />
-            </DrawerClose>
+            </DialogClose>
           </div>
         </div>
 
         <ScrollArea className={styles.content}>
           {state.view === "list" && (
-            <div>
-              <button
-                type="button"
-                onClick={() => dispatch({ type: "OPEN_CREATE" })}
-                className={styles.primaryButton}
-              >
-                <Icon name="plus" size={13} className={styles.plusIcon} />
-                提交新反馈
-              </button>
+            <div className={styles.listPane}>
+              <div className={styles.listToolbar}>
+                <div className={styles.searchWrap}>
+                  <Icon name="search" size={14} className={styles.searchIcon} />
+                  <input
+                    type="search"
+                    value={state.query}
+                    onChange={(e) => dispatch({ type: "LIST_SET_QUERY", query: e.target.value })}
+                    placeholder="搜索编号、标题或页面路径…"
+                    aria-label="搜索反馈"
+                    className={styles.searchInput}
+                  />
+                  {state.query && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => dispatch({ type: "LIST_SET_QUERY", query: "" })}
+                      className={styles.searchClear}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  )}
+                </div>
+                <div role="group" aria-label="按状态筛选" className={styles.filterGroup}>
+                  {STATUS_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={state.statusFilter === opt.key}
+                      onClick={() =>
+                        dispatch({ type: "LIST_SET_STATUS_FILTER", statusFilter: opt.key })
+                      }
+                      className={cx(
+                        styles.filterPill,
+                        state.statusFilter === opt.key && styles.filterPillActive,
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {state.loading && <div className={styles.loadingState}>加载中...</div>}
-              {!state.loading && state.reports.length === 0 && (
-                <div className={styles.emptyState}>暂无反馈</div>
+
+              {!state.loading && state.loadError && (
+                <div role="alert" className={styles.uploadError}>
+                  <div className={styles.uploadErrorText}>{state.loadError}</div>
+                  <div className={styles.inlineActions}>
+                    <button
+                      type="button"
+                      onClick={() => void loadMine()}
+                      className={styles.smallPrimaryButton}
+                    >
+                      重试
+                    </button>
+                  </div>
+                </div>
               )}
-              {state.reports.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => void loadDetail(r.id)}
-                  className={cx(styles.reportRow, "w-full text-left")}
-                >
-                  <div className={styles.reportTitle}>
-                    {r.display_id}: {r.title}
+
+              {!state.loading && !state.loadError && state.reports.length === 0 && (
+                <div className={styles.emptyState}>
+                  <p>暂无反馈记录</p>
+                  <button
+                    type="button"
+                    onClick={() => dispatch({ type: "OPEN_CREATE" })}
+                    className={styles.smallPrimaryButton}
+                  >
+                    提交第一条反馈
+                  </button>
+                </div>
+              )}
+
+              {!state.loading &&
+                !state.loadError &&
+                state.reports.length > 0 &&
+                filteredReports.length === 0 && (
+                  <div className={styles.emptyState}>
+                    <p>没有匹配的反馈</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dispatch({ type: "LIST_SET_QUERY", query: "" });
+                        dispatch({ type: "LIST_SET_STATUS_FILTER", statusFilter: "all" });
+                      }}
+                      className={styles.smallGhostButton}
+                    >
+                      重置筛选
+                    </button>
                   </div>
-                  <div className={styles.reportMeta}>
-                    <span className={cx(styles.severity, severityClassName[r.severity])}>
-                      {BUG_SEVERITY_LABELS[r.severity] ?? r.severity}
-                    </span>
-                    {" · "}
-                    <span>{statusLabel[r.status] ?? r.status}</span>
-                    {" · "}
-                    <span>{new Date(r.created_at).toLocaleDateString("zh-CN")}</span>
-                  </div>
-                </button>
-              ))}
+                )}
+
+              {!state.loading && filteredReports.length > 0 && (
+                <div className={styles.reportList}>
+                  {filteredReports.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => void loadDetail(r.id)}
+                      className={cx(styles.reportRow, "w-full text-left")}
+                    >
+                      <div className={styles.reportRowMain}>
+                        <span className={styles.reportId}>{r.display_id}</span>
+                        <span className={styles.reportTitle}>{r.title}</span>
+                      </div>
+                      <div className={styles.reportMeta}>
+                        <span className={cx(styles.severity, severityClassName[r.severity])}>
+                          {BUG_SEVERITY_LABELS[r.severity] ?? r.severity}
+                        </span>
+                        <span className={cx(styles.badge, statusToneClassName(r.status))}>
+                          {statusLabel[r.status] ?? r.status}
+                        </span>
+                        <span className={styles.reportRoute} title={r.route}>
+                          {r.route}
+                        </span>
+                        <span className={styles.reportDate}>
+                          {new Date(r.created_at).toLocaleDateString("zh-CN")}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!state.loading && state.hasMore && (
+                <div className={styles.loadMoreRow}>
+                  <button
+                    type="button"
+                    disabled={state.loadingMore}
+                    onClick={() => void loadMoreMine()}
+                    className={styles.smallGhostButton}
+                  >
+                    {state.loadingMore ? "加载中…" : "加载更多反馈"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {state.view === "create" && (
             <form
+              className={styles.form}
               onPasteCapture={handlePasteImage}
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleSubmit();
               }}
             >
-              <label className={styles.label}>标题 *</label>
-              <input
-                required
-                value={state.title}
-                onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
-                maxLength={500}
-                placeholder="发生了什么问题？"
-                className={styles.field}
-              />
-
-              <label className={styles.label}>描述 *</label>
-              <CompactMarkdownEditor
-                value={state.desc}
-                onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
-                placeholder="详细描述问题..."
-                documentId="bug-create"
-                label="反馈描述"
-                variant="compact"
-                disabled={state.submitting}
-              />
-
-              <label className={styles.label} htmlFor="bug-create-severity">
-                严重程度
-              </label>
-              <select
-                id="bug-create-severity"
-                aria-describedby="bug-create-severity-help"
-                value={state.severity}
-                onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
-                className={styles.field}
-              >
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-                <option value="critical">严重</option>
-              </select>
+              <div className={styles.formRowSplit}>
+                <div className={styles.formFieldGrow}>
+                  <label className={styles.label} htmlFor="bug-create-title">
+                    标题 *
+                  </label>
+                  <input
+                    id="bug-create-title"
+                    required
+                    value={state.title}
+                    onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
+                    maxLength={500}
+                    placeholder="简明概括发生了什么问题"
+                    className={styles.field}
+                  />
+                </div>
+                <div className={styles.formFieldSeverity}>
+                  <label className={styles.label} htmlFor="bug-create-severity">
+                    严重程度
+                  </label>
+                  <select
+                    id="bug-create-severity"
+                    aria-describedby="bug-create-severity-help"
+                    value={state.severity}
+                    onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
+                    className={styles.field}
+                  >
+                    <option value="low">低</option>
+                    <option value="medium">中</option>
+                    <option value="high">高</option>
+                    <option value="critical">严重</option>
+                  </select>
+                </div>
+              </div>
               <p
                 id="bug-create-severity-help"
-                className="mt-1 text-xs leading-relaxed text-muted-foreground"
+                className="mb-3 text-xs leading-relaxed text-muted-foreground"
               >
                 {BUG_SEVERITY_HELP}
               </p>
+
+              <div className={styles.editorBlock}>
+                <label className={styles.label}>描述 *</label>
+                <CompactMarkdownEditor
+                  value={state.desc}
+                  onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
+                  placeholder="详细描述复现步骤、预期行为与实际结果…"
+                  documentId="bug-create"
+                  label="反馈描述"
+                  variant="document"
+                  disabled={state.submitting}
+                />
+              </div>
 
               <div className={styles.screenshotSection}>
                 <label className={styles.strongLabel}>截图（可选）</label>
@@ -758,10 +958,10 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                         disabled={state.pendingAttachments.length >= MAX_ATTACHMENTS}
                         className={styles.captureButton}
                       >
-                        <Icon name="image" size={12} /> 截取当前画面
+                        <Icon name="image" size={14} /> 截取当前画面
                       </button>
                       <span className={styles.hint}>
-                        可直接粘贴剪贴板截图，最多 {MAX_ATTACHMENTS} 张
+                        支持直接粘贴剪贴板图片，最多 {MAX_ATTACHMENTS} 张
                       </span>
                     </div>
                     {state.pendingAttachments.length > 0 && (
@@ -771,7 +971,10 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                             key={att.id}
                             className={cx(styles.attachmentItem, styles.pendingAttachmentItem)}
                           >
-                            <Icon name="image" size={12} />
+                            <PendingAttachmentThumb
+                              blob={att.blob}
+                              alt={`待上传截图 ${index + 1}`}
+                            />
                             <span className={styles.truncate}>
                               图 {index + 1} · {att.fileName} · {Math.round(att.blob.size / 1024)}{" "}
                               KB
@@ -823,68 +1026,86 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
-                className={cx(styles.primaryButton, styles.submitButton)}
-              >
-                {state.submitting ? "提交中..." : "提交反馈"}
-              </button>
+              <div className={styles.formFooter}>
+                <button
+                  type="submit"
+                  disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
+                  className={cx(styles.primaryButton, styles.submitButton)}
+                >
+                  {state.submitting ? "提交中..." : "提交反馈"}
+                </button>
+              </div>
             </form>
           )}
 
           {state.view === "edit" && (
             <form
+              className={styles.form}
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleUpdate();
               }}
             >
-              <label className={styles.label}>标题 *</label>
-              <input
-                required
-                value={state.title}
-                onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
-                maxLength={500}
-                className={styles.field}
-              />
-              <label className={styles.label}>描述 *</label>
-              <CompactMarkdownEditor
-                value={state.desc}
-                onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
-                documentId={`bug-edit-${state.editId}`}
-                label="反馈描述"
-                variant="compact"
-                disabled={state.submitting}
-              />
-              <label className={styles.label} htmlFor="bug-edit-severity">
-                严重程度
-              </label>
-              <select
-                id="bug-edit-severity"
-                aria-describedby="bug-edit-severity-help"
-                value={state.severity}
-                onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
-                className={styles.field}
-              >
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-                <option value="critical">严重</option>
-              </select>
+              <div className={styles.formRowSplit}>
+                <div className={styles.formFieldGrow}>
+                  <label className={styles.label} htmlFor="bug-edit-title">
+                    标题 *
+                  </label>
+                  <input
+                    id="bug-edit-title"
+                    required
+                    value={state.title}
+                    onChange={(e) => dispatch({ type: "SET_TITLE", title: e.target.value })}
+                    maxLength={500}
+                    className={styles.field}
+                  />
+                </div>
+                <div className={styles.formFieldSeverity}>
+                  <label className={styles.label} htmlFor="bug-edit-severity">
+                    严重程度
+                  </label>
+                  <select
+                    id="bug-edit-severity"
+                    aria-describedby="bug-edit-severity-help"
+                    value={state.severity}
+                    onChange={(e) => dispatch({ type: "SET_SEVERITY", severity: e.target.value })}
+                    className={styles.field}
+                  >
+                    <option value="low">低</option>
+                    <option value="medium">中</option>
+                    <option value="high">高</option>
+                    <option value="critical">严重</option>
+                  </select>
+                </div>
+              </div>
               <p
                 id="bug-edit-severity-help"
-                className="mt-1 text-xs leading-relaxed text-muted-foreground"
+                className="mb-3 text-xs leading-relaxed text-muted-foreground"
               >
                 {BUG_SEVERITY_HELP}
               </p>
-              <button
-                type="submit"
-                disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
-                className={cx(styles.primaryButton, styles.submitButton)}
-              >
-                {state.submitting ? "保存中..." : "保存修改"}
-              </button>
+
+              <div className={styles.editorBlock}>
+                <label className={styles.label}>描述 *</label>
+                <CompactMarkdownEditor
+                  value={state.desc}
+                  onChange={(next) => dispatch({ type: "SET_DESC", desc: next })}
+                  documentId={`bug-edit-${state.editId}`}
+                  label="反馈描述"
+                  variant="document"
+                  disabled={state.submitting}
+                />
+              </div>
+
+              <div className={styles.formFooter}>
+                <button
+                  type="submit"
+                  disabled={state.submitting || !state.title.trim() || !state.desc.trim()}
+                  className={cx(styles.primaryButton, styles.submitButton)}
+                >
+                  {state.submitting ? "保存中..." : "保存修改"}
+                </button>
+              </div>
             </form>
           )}
 
@@ -1047,7 +1268,7 @@ export function BugReportDrawer({ open, onClose, focusBugId = null }: Props) {
             </div>
           )}
         </ScrollArea>
-      </DrawerContent>
-    </Drawer>
+      </DialogContent>
+    </Dialog>
   );
 }
