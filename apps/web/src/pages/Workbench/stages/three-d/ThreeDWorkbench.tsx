@@ -66,7 +66,6 @@ import type { PointCloudQualityConfig, PointCloudQualityIssue } from "@/api/poin
 import { usePointCloudQualityIssues } from "@/hooks/usePointCloudQuality";
 import { useCameraAnnotationMembers } from "@/hooks/useCameraAnnotationMembers";
 
-import { AttributeForm } from "../../shell/AttributeForm";
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import { WORKBENCH_PET_SIZE, type WorkbenchPetDock } from "../../shell/pet/WorkbenchPet";
 import { usePointCloudManifest } from "./usePointCloudManifest";
@@ -88,9 +87,9 @@ import {
   buildThreeDEmptyContextMenuItems,
 } from "./threeDContextMenu";
 import { FramePicker, type FramePickerMode } from "./FramePicker";
-import CameraProjectionView from "./CameraProjectionView";
-import FloatingCameraPanel from "./FloatingCameraPanel";
 import TriViewPanel from "./TriViewPanel";
+import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
+import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
 import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
@@ -171,8 +170,6 @@ const BTN_ACTIVE =
 const SIZE_CTL = "flex items-center gap-1.5 text-sm text-muted-foreground";
 const SELECT_CTL =
   "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-sm";
-const FIT_GROUP =
-  "grid grid-cols-2 items-center gap-1.5 py-1.5 border-y border-border [&_button]:w-full [&_button]:px-1.5 [&_button]:py-1";
 const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const MEASUREMENT_PANEL =
@@ -190,57 +187,15 @@ const EDIT_PANEL_FLOATING =
 const EDIT_PANEL_PET_LINKED =
   "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-strong shadow-md";
 const EDIT_PANEL_DRAGGING = "select-none";
-const EDIT_HEADER = "flex flex-col gap-1 cursor-grab";
-const DRAG_HINT = "shrink-0 text-muted-foreground";
 const ICON_BTN =
   "shrink-0 inline-flex items-center justify-center px-1 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground";
-const EDIT_SUMMARY = "text-xs text-muted-foreground";
-const EDIT_BODY = "flex flex-col gap-1.5";
-const EDIT_TITLE = "flex items-center justify-between gap-1.5 text-sm font-semibold";
-const CLASS_SELECT =
-  "appearance-none flex-1 min-w-0 px-1.5 py-0.5 rounded-sm border border-border bg-background text-foreground text-sm";
-const LOCK_BTN =
-  "appearance-none shrink-0 px-2 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
-const LOCK_BTN_ON =
-  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
-const EDIT_GROUP_LABEL = "mt-1 text-muted-foreground";
-const EDIT_GROUP_LABEL_ROW = "flex items-center justify-between gap-1.5";
 const RESET_BTN =
   "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
-const EDIT_ROW =
-  "flex gap-1.5 [&_input]:flex-1 [&_input]:min-w-0 [&_input]:px-1.5 [&_input]:py-1 [&_input]:rounded-sm [&_input]:border [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground [&_input]:text-sm";
-const DELETE_BTN =
-  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-rose-600 dark:border-rose-400 bg-transparent text-status-danger cursor-pointer text-sm hover:bg-rose-600 dark:hover:bg-rose-400 hover:text-white dark:hover:text-white";
 const QUALITY_PANEL_WIDTH = 360;
-const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
-const CAM_GROUP =
-  "absolute flex gap-2.5 max-h-[calc(100%-var(--top-toolbar-height)-48px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";
-const CAM_MODAL =
-  "fixed left-[var(--camera-edit-left)] top-[var(--camera-edit-top)] w-[var(--camera-edit-width)] h-[var(--camera-edit-height)] z-workbench-modal flex items-center justify-center bg-black/70";
-const CAM_MODAL_BODY =
-  "relative w-fit max-w-[calc(100%-24px)] p-3 rounded-md border border-border bg-card shadow-sm";
-const CAM_MODAL_CLOSE =
-  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
-const CAM_MODAL_TOOL_GROUP = "absolute top-4 left-4 z-local-1 flex items-center gap-2";
-const CAM_MODAL_SEED =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
-const CAM_MODAL_SEED_ACTIVE =
-  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
-const CAM_MODAL_MEMBER_BAR =
-  "absolute bottom-9 left-4 right-4 z-local-1 flex flex-wrap items-center justify-center gap-2 pointer-events-none";
-const CAM_MODAL_MEMBER_CARD =
-  "flex flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-sm text-foreground shadow-sm pointer-events-auto";
-const CAM_MODAL_SWITCH =
-  "absolute top-1/2 z-local-1 w-9 h-12 -translate-y-1/2 rounded-md border border-border bg-background text-foreground cursor-pointer hover:border-strong hover:text-foreground";
-const CAM_MODAL_PREV = "left-4";
-const CAM_MODAL_NEXT = "right-4";
 import {
-  ANCHOR_CLASS,
-  CAMERA_STACK_VISIBLE,
   IDENTITY_MATRIX,
   LIDAR_TOOL_UNIT,
   POINT_MASK_TOOL_UNIT,
-  PSR_GROUPS,
   SEED_FALLBACK_RANGE_M,
   boxGeometryFromPsr,
   frontCameraForward,
@@ -3134,251 +3089,46 @@ export function ThreeDWorkbench({
           </ScrollArea>
         )}
 
-        {selectedBox &&
-          form &&
-          renderPsrPanel(
-            <div
-              ref={editPanelRef}
-              className={editPanelClass}
-              data-testid="three-d-selection-panel"
-              data-pet-linked={petLinked || undefined}
-            >
-              <div
-                className={psrDragging ? `${EDIT_HEADER} !cursor-grabbing` : EDIT_HEADER}
-                onPointerDown={onPsrHeaderPointerDown}
-                data-testid="three-d-selection-panel-handle"
-              >
-                <div className={EDIT_TITLE}>
-                  <Icon name="move" size={12} className={DRAG_HINT} />
-                  {boxClasses.length > 0 ? (
-                    <select
-                      className={CLASS_SELECT}
-                      value={selectedClass ?? ""}
-                      aria-label="框类别"
-                      disabled={!selectedEditable}
-                      onChange={(e) => handleChangeClass(e.target.value)}
-                    >
-                      {selectedClass && !boxClasses.includes(selectedClass) && (
-                        <option value={selectedClass}>{selectedClass}</option>
-                      )}
-                      {boxClasses.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span>3D 框 · {selectedClass ?? ""}</span>
-                  )}
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      className={selectedLocked ? `${LOCK_BTN} ${LOCK_BTN_ON}` : LOCK_BTN}
-                      aria-pressed={selectedLocked}
-                      onClick={handleToggleLock}
-                    >
-                      {selectedLocked ? "已锁定" : "锁定"}
-                    </button>
-                  )}
-                  {!readOnly && selectedBoxIds.length > 0 && (
-                    <button
-                      type="button"
-                      className={ICON_BTN}
-                      onClick={handleDeleteSelected}
-                      aria-label={
-                        multiBoxSelected ? `删除选中 ${selectedBoxIds.length} 个框` : "删除框"
-                      }
-                      title={multiBoxSelected ? `删除选中 ${selectedBoxIds.length} 个框` : "删除框"}
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={ICON_BTN}
-                    onClick={togglePsrExpanded}
-                    aria-expanded={psrPanel.expanded}
-                    aria-label={psrPanel.expanded ? "收起详情" : "展开详情"}
-                    title={psrPanel.expanded ? "收起" : "展开"}
-                  >
-                    <Icon name={psrPanel.expanded ? "chevUp" : "chevDown"} size={14} />
-                  </button>
-                </div>
-                <div className={EDIT_SUMMARY}>
-                  {multiBoxSelected
-                    ? `${selectedBoxIds.length} 个框已选中`
-                    : `尺寸 ${selectedBox.size.map((n) => n.toFixed(2)).join(" × ")} m`}
-                </div>
-              </div>
-              {psrPanel.expanded && (
-                <div className={EDIT_BODY}>
-                  <div className={EDIT_GROUP_LABEL}>
-                    {readOnly
-                      ? "只读 · 锁定 / 审阅态"
-                      : multiBoxSelected
-                        ? `${selectedBoxIds.length} 个框已选中 · 可批量改类 / 删除`
-                        : selectedLocked
-                          ? "已锁定 · 点「已锁定」解锁后可编辑"
-                          : "拖 gizmo 或改数值 · W 平移 / E 转 / R 缩放"}
-                  </div>
-                  {selectedPsrEditable && (
-                    <div className={FIT_GROUP} role="group" aria-label="自动贴合">
-                      <Tooltip name="贴合" side="top" hotkey="Q" desc="收尺寸 + 贴地">
-                        <button
-                          type="button"
-                          className={BTN}
-                          onClick={handleFitDefault}
-                          aria-keyshortcuts="Q"
-                        >
-                          贴合
-                        </button>
-                      </Tooltip>
-                      <Tooltip name="只收尺寸" side="top" hotkey="Shift+Q">
-                        <button
-                          type="button"
-                          className={BTN}
-                          onClick={handleFitSize}
-                          aria-keyshortcuts="Shift+Q"
-                        >
-                          收尺寸
-                        </button>
-                      </Tooltip>
-                      <Tooltip name="只贴地" side="top" hotkey="Alt+Q">
-                        <button
-                          type="button"
-                          className={BTN}
-                          onClick={handleFitBottom}
-                          aria-keyshortcuts="Alt+Q"
-                        >
-                          贴地
-                        </button>
-                      </Tooltip>
-                      <button
-                        type="button"
-                        className={BTN}
-                        onClick={handleFitYaw}
-                        title="贴朝向(实验):点云稀疏时主轴可能反转 180°"
-                      >
-                        朝向⚗
-                      </button>
-                    </div>
-                  )}
-                  {PSR_GROUPS.map((g) => (
-                    <div key={g.label}>
-                      <div className={EDIT_GROUP_LABEL_ROW}>
-                        <span className={EDIT_GROUP_LABEL}>{g.label}</span>
-                        {g.reset && selectedPsrEditable && (
-                          <button
-                            type="button"
-                            className={RESET_BTN}
-                            onClick={handleResetRotation}
-                            title="把偏航/俯仰/翻滚全部归零"
-                          >
-                            归零
-                          </button>
-                        )}
-                      </div>
-                      <div className={EDIT_ROW}>
-                        {g.keys.map((k) => (
-                          <input
-                            key={k}
-                            type="number"
-                            step={g.step}
-                            min={g.min}
-                            value={form[k]}
-                            aria-label={k}
-                            disabled={!selectedPsrEditable}
-                            onChange={(e) => handleField(k, e.target.value)}
-                            onBlur={() => handleFieldBlur(k)}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                  {!multiBoxSelected && (
-                    <AttributeForm
-                      schema={boxAttributeSchema}
-                      className={selectedClass ?? ""}
-                      attributes={selectedAnn?.attributes ?? {}}
-                      readOnly={!selectedEditable}
-                      onChange={handleChangeAttributes}
-                    />
-                  )}
-                </div>
-              )}
-            </div>,
-          )}
-
-        {selectedPointMask &&
-          selectedAnn &&
-          renderPsrPanel(
-            <div
-              ref={editPanelRef}
-              className={editPanelClass}
-              data-testid="three-d-selection-panel"
-              data-pet-linked={petLinked || undefined}
-            >
-              <div
-                className={
-                  petLinked
-                    ? psrDragging
-                      ? `${EDIT_TITLE} cursor-grabbing`
-                      : `${EDIT_TITLE} cursor-grab`
-                    : EDIT_TITLE
-                }
-                onPointerDown={petLinked ? onPsrHeaderPointerDown : undefined}
-                data-testid={petLinked ? "three-d-selection-panel-handle" : undefined}
-              >
-                {petLinked && <Icon name="move" size={12} className={DRAG_HINT} />}
-                {pointMaskClasses.length > 0 ? (
-                  <select
-                    className={CLASS_SELECT}
-                    value={selectedClass ?? ""}
-                    aria-label="分割类别"
-                    disabled={!selectedPointMaskEditable}
-                    onChange={(e) => handleChangeClass(e.target.value)}
-                  >
-                    {selectedClass && !pointMaskClasses.includes(selectedClass) && (
-                      <option value={selectedClass}>{selectedClass}</option>
-                    )}
-                    {pointMaskClasses.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span>点云分割 · {selectedClass ?? ""}</span>
-                )}
-                {!readOnly && (
-                  <button
-                    type="button"
-                    className={selectedLocked ? `${LOCK_BTN} ${LOCK_BTN_ON}` : LOCK_BTN}
-                    aria-pressed={selectedLocked}
-                    onClick={handleToggleLock}
-                  >
-                    {selectedLocked ? "已锁定" : "锁定"}
-                  </button>
-                )}
-              </div>
-              <div className={EDIT_GROUP_LABEL}>
-                {selectedPointMask.point_indices.length.toLocaleString()} 点 · P 后圈选加点,Alt
-                圈选减点
-              </div>
-              {!readOnly && selectedPointMaskEditable && (
-                <button
-                  type="button"
-                  className={DELETE_BTN}
-                  onClick={() => {
-                    void history.commit([{ kind: "delete", annotation: selectedAnn }]);
-                    onSelectBox(null);
-                  }}
-                >
-                  删除分割
-                </button>
-              )}
-            </div>,
-          )}
+        <ThreeDPsrEditPanel
+          editPanelRef={editPanelRef}
+          editPanelClass={editPanelClass}
+          petLinked={petLinked}
+          psrDragging={psrDragging}
+          psrExpanded={psrPanel.expanded}
+          onPsrHeaderPointerDown={onPsrHeaderPointerDown}
+          onTogglePsrExpanded={togglePsrExpanded}
+          renderPsrPanel={renderPsrPanel}
+          readOnly={readOnly}
+          selectedBox={selectedBox}
+          selectedPointMask={selectedPointMask}
+          selectedAnn={selectedAnn}
+          form={form}
+          boxClasses={boxClasses}
+          pointMaskClasses={pointMaskClasses}
+          selectedClass={selectedClass}
+          selectedEditable={selectedEditable}
+          selectedPsrEditable={selectedPsrEditable}
+          selectedPointMaskEditable={selectedPointMaskEditable}
+          selectedLocked={selectedLocked}
+          selectedBoxIds={selectedBoxIds}
+          multiBoxSelected={multiBoxSelected}
+          boxAttributeSchema={boxAttributeSchema}
+          onChangeClass={handleChangeClass}
+          onToggleLock={handleToggleLock}
+          onDeleteSelected={handleDeleteSelected}
+          onDeletePointMask={(ann) => {
+            void history.commit([{ kind: "delete", annotation: ann }]);
+            onSelectBox(null);
+          }}
+          onFitDefault={handleFitDefault}
+          onFitSize={handleFitSize}
+          onFitBottom={handleFitBottom}
+          onFitYaw={handleFitYaw}
+          onResetRotation={handleResetRotation}
+          onFieldChange={handleField}
+          onFieldBlur={handleFieldBlur}
+          onChangeAttributes={handleChangeAttributes}
+        />
 
         {dockLayout?.targets["tri-view"] &&
           createPortal(
@@ -3416,281 +3166,57 @@ export function ThreeDWorkbench({
             dockLayout.targets["camera-view"],
           )}
 
-        {cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true) && (
-          <div className={CAMERA_LAYER} data-testid="camera-panel-layer">
-            {cameraGroups.map(([anchor, cams]) => (
-              <div key={anchor} className={`${CAM_GROUP} ${ANCHOR_CLASS[anchor]}`}>
-                {cams.map((cam, index) => (
-                  <FloatingCameraPanel
-                    key={cam.role}
-                    role={cam.role}
-                    name={cam.name}
-                    imageUrl={cam.image_url}
-                    calibration={cam.calibration}
-                    boxes={boxes}
-                    highlightedIds={highlightedIds}
-                    onSelectBox={onSelectBox}
-                    bestForSelected={cam.role === bestCameraRole}
-                    pointPositions={pointPositions}
-                    showDepth={depthOn}
-                    onEnlarge={() => setEnlargedRole(cam.role)}
-                    autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
-                    dragBounds={qualitySafeFloatBounds}
-                    position={
-                      cameraPanels[cam.role]?.x != null && cameraPanels[cam.role]?.y != null
-                        ? {
-                            x: cameraPanels[cam.role]!.x!,
-                            y: cameraPanels[cam.role]!.y!,
-                          }
-                        : null
-                    }
-                    collapsed={cameraPanels[cam.role]?.collapsed}
-                    onPositionChange={handleCameraPanelPosition}
-                    onCollapsedChange={handleCameraPanelCollapsed}
-                    onDockAll={
-                      dockLayout
-                        ? () => dockLayout.commands.setCameraPresentation("docked")
-                        : undefined
-                    }
-                    layoutDisabled={dockLayout?.disabled}
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {enlargedCam &&
-          !calibrationSheetOpen &&
-          createPortal(
-            <div
-              ref={cameraModalRef}
-              className={CAM_MODAL}
-              data-testid="camera-modal"
-              onClick={() => setEnlargedRole(null)}
-              role="presentation"
-            >
-              <div
-                className={CAM_MODAL_BODY}
-                data-testid="camera-modal-body"
-                onClick={(e) => e.stopPropagation()}
-                role="presentation"
-              >
-                <button
-                  type="button"
-                  className={CAM_MODAL_CLOSE}
-                  onClick={() => setEnlargedRole(null)}
-                >
-                  关闭 ✕
-                </button>
-                <div className={CAM_MODAL_TOOL_GROUP}>
-                  {!readOnly && enlargedCam.calibration && boxPlaceClass && (
-                    <button
-                      type="button"
-                      className={
-                        seedMode ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}` : CAM_MODAL_SEED
-                      }
-                      onClick={() => {
-                        setBoxCreationIssue(null);
-                        setManualBboxMode(false);
-                        setSeedMode((v) => !v);
-                      }}
-                      aria-pressed={seedMode}
-                      title="在相机图上拖一个 2D 框,自动在 3D 里生成框(视锥选点拟合)"
-                    >
-                      {seedMode
-                        ? boxCreationSaving
-                          ? `正在保存 ${boxPlaceClass}`
-                          : boxCreationIssue
-                            ? `保存失败 · 重试 ${boxPlaceClass}`
-                            : `连续种框 · ${boxPlaceClass} · 拖矩形`
-                        : "种框 ⊹"}
-                    </button>
-                  )}
-                  {enlargedCalibrationSource?.calibration &&
-                    enlargedCalibrationSource.calibration_revision &&
-                    enlargedCalibrationSource.calibration_digest && (
-                      <button
-                        type="button"
-                        className={CAM_MODAL_SEED}
-                        onClick={() => {
-                          setSeedMode(false);
-                          setManualBboxMode(false);
-                          setCalibrationSheetOpen(true);
-                        }}
-                      >
-                        标定 · R{enlargedCalibrationSource.calibration_revision}
-                      </button>
-                    )}
-                </div>
-                {cameras.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_PREV}`}
-                      onClick={() => cycleEnlargedCamera(-1)}
-                      title="上一视角"
-                      aria-label="上一视角"
-                    >
-                      <span aria-hidden="true" className="text-control-xl leading-none">
-                        ‹
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_NEXT}`}
-                      onClick={() => cycleEnlargedCamera(1)}
-                      title="下一视角"
-                      aria-label="下一视角"
-                    >
-                      <span aria-hidden="true" className="text-control-xl leading-none">
-                        ›
-                      </span>
-                    </button>
-                  </>
-                )}
-                {selectedAnn?.scene_track_id && enlargedCam.calibration && (
-                  <div className={CAM_MODAL_MEMBER_BAR}>
-                    <div className={CAM_MODAL_MEMBER_CARD}>
-                      <span className="font-medium">多相机 2D 成员</span>
-                      {cameraMembers.query.isLoading ? (
-                        <span className="text-muted-foreground">读取中…</span>
-                      ) : cameraMembers.query.isError ? (
-                        <span
-                          role="alert"
-                          className="text-status-caution"
-                          title={
-                            cameraMembers.query.error instanceof Error
-                              ? cameraMembers.query.error.message
-                              : "请检查相机标定与图像尺寸"
-                          }
-                        >
-                          2D 成员不可用：
-                          <CopyableError
-                            message={
-                              cameraMembers.query.error instanceof Error
-                                ? cameraMembers.query.error.message
-                                : "上下文读取失败"
-                            }
-                          />
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className={manualBboxMode ? `${BTN} ${BTN_ACTIVE}` : BTN}
-                            disabled={
-                              readOnly || cameraMembers.busy || !cameraMembers.data?.track_revision
-                            }
-                            onClick={() => {
-                              setSeedMode(false);
-                              setManualBboxMode((value) => !value);
-                            }}
-                          >
-                            {manualBboxMode
-                              ? "退出 2D 编辑"
-                              : enlargedCameraMember
-                                ? "编辑 2D 框"
-                                : "创建 2D 框"}
-                          </button>
-                          {!enlargedCameraMember && cameraMembers.data?.projected_bbox && (
-                            <button
-                              type="button"
-                              className={BTN}
-                              disabled={readOnly || cameraMembers.busy}
-                              onClick={() =>
-                                void handleManualBboxCommit(cameraMembers.data!.projected_bbox!)
-                              }
-                            >
-                              采用当前投影
-                            </button>
-                          )}
-                          {enlargedCameraMember && (
-                            <>
-                              <select
-                                className={SELECT_CTL}
-                                value={enlargedCameraMember.visibility}
-                                disabled={readOnly || cameraMembers.busy}
-                                aria-label="2D 成员可见性"
-                                onChange={(event) =>
-                                  void handleManualVisibilityChange(
-                                    event.target.value as
-                                      | "visible"
-                                      | "occluded"
-                                      | "truncated"
-                                      | "unknown",
-                                  )
-                                }
-                              >
-                                <option value="visible">可见</option>
-                                <option value="occluded">遮挡</option>
-                                <option value="truncated">截断</option>
-                                <option value="unknown">未知</option>
-                              </select>
-                              {enlargedCameraMember.residual && (
-                                <span className="text-xs text-muted-foreground">
-                                  IoU {enlargedCameraMember.residual.iou.toFixed(2)} · 边差{" "}
-                                  {enlargedCameraMember.residual.max_edge_residual_px.toFixed(1)}px
-                                </span>
-                              )}
-                              {enlargedCameraMember.relation_status === "stale" && (
-                                <button
-                                  type="button"
-                                  className={BTN}
-                                  disabled={readOnly || cameraMembers.busy}
-                                  onClick={() =>
-                                    void handleManualBboxCommit(enlargedCameraMember.bbox)
-                                  }
-                                >
-                                  标定已变更 · 重新确认
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className={DELETE_BTN}
-                                disabled={readOnly || cameraMembers.busy}
-                                onClick={() => void handleDeleteManualBbox()}
-                              >
-                                删除 2D 框
-                              </button>
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <CameraProjectionView
-                  name={enlargedCam.name}
-                  imageUrl={enlargedCam.image_url}
-                  calibration={enlargedCam.calibration}
-                  boxes={boxes}
-                  highlightedIds={highlightedIds}
-                  onSelectBox={onSelectBox}
-                  bestForSelected={enlargedCam.role === bestCameraRole}
-                  pointPositions={pointPositions}
-                  showDepth={depthOn}
-                  seedMode={seedMode && !manualBboxMode}
-                  interactionDisabled={readOnly || boxCreationSaving || cameraMembers.busy}
-                  onSeedBox={handleSeedBox}
-                  editableBox={
-                    threeDTool === "select" && selectedPsrEditable && !seedMode && !manualBboxMode
-                      ? selectedBox
-                      : null
-                  }
-                  onEditPsr={handleEditPsr}
-                  onCancelEditPsr={handleCancelCameraEdit}
-                  onEditError={handleCameraEditError}
-                  manualBbox={enlargedCameraMember?.bbox ?? null}
-                  manualBboxMode={manualBboxMode}
-                  manualBboxStale={enlargedCameraMember?.relation_status === "stale"}
-                  onManualBboxCommit={(bbox) => void handleManualBboxCommit(bbox)}
-                  expanded
-                />
-              </div>
-            </div>,
-            document.body,
-          )}
+        <ThreeDCameraOverlayLayer
+          showFloatingPanels={
+            cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true)
+          }
+          cameraGroups={cameraGroups}
+          cameras={cameras}
+          boxes={boxes}
+          highlightedIds={highlightedIds}
+          onSelectBox={onSelectBox}
+          bestCameraRole={bestCameraRole}
+          pointPositions={pointPositions}
+          depthOn={depthOn}
+          autoCollapseCameras={autoCollapseCameras}
+          qualitySafeFloatBounds={qualitySafeFloatBounds}
+          cameraPanels={cameraPanels}
+          onCameraPanelPosition={handleCameraPanelPosition}
+          onCameraPanelCollapsed={handleCameraPanelCollapsed}
+          onDockAllCameras={
+            dockLayout ? () => dockLayout.commands.setCameraPresentation("docked") : undefined
+          }
+          layoutDisabled={dockLayout?.disabled}
+          enlargedCam={enlargedCam}
+          calibrationSheetOpen={calibrationSheetOpen}
+          cameraModalRef={cameraModalRef}
+          setEnlargedRole={setEnlargedRole}
+          readOnly={readOnly}
+          boxPlaceClass={boxPlaceClass}
+          seedMode={seedMode}
+          setSeedMode={setSeedMode}
+          manualBboxMode={manualBboxMode}
+          setManualBboxMode={setManualBboxMode}
+          setBoxCreationIssue={setBoxCreationIssue}
+          boxCreationSaving={boxCreationSaving}
+          boxCreationIssue={boxCreationIssue}
+          enlargedCalibrationSource={enlargedCalibrationSource}
+          setCalibrationSheetOpen={setCalibrationSheetOpen}
+          cycleEnlargedCamera={cycleEnlargedCamera}
+          selectedAnn={selectedAnn}
+          cameraMembers={cameraMembers}
+          enlargedCameraMember={enlargedCameraMember}
+          onManualBboxCommit={handleManualBboxCommit}
+          onManualVisibilityChange={handleManualVisibilityChange}
+          onDeleteManualBbox={handleDeleteManualBbox}
+          onSeedBox={handleSeedBox}
+          threeDTool={threeDTool}
+          selectedPsrEditable={selectedPsrEditable}
+          selectedBox={selectedBox}
+          onEditPsr={handleEditPsr}
+          onCancelCameraEdit={handleCancelCameraEdit}
+          onCameraEditError={handleCameraEditError}
+        />
         {qualityPanelOpen && project && manifest?.scene_id && (
           <PointCloudQualityPanel
             projectId={project.id}
