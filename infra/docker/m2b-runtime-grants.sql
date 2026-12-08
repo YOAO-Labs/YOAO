@@ -1845,5 +1845,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_members, public.gro
 GRANT SELECT ON TABLE public.identity_user_preferences TO :"application_role";
 GRANT SELECT, UPDATE ON TABLE public.tasks TO :"application_role";
 GRANT SELECT, DELETE ON TABLE public.task_locks TO :"application_role";
-GRANT SELECT, INSERT, UPDATE ON TABLE public.identity_account_presence, public.user_invitations, public.identity_credential_mail_outbox TO :"application_role";
-GRANT SELECT, UPDATE ON TABLE public.password_reset_tokens, public.identity_deactivation_requests TO :"application_role";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.identity_account_presence, public.user_invitations, public.identity_credential_mail_outbox, public.identity_deactivation_requests TO :"application_role";
+GRANT SELECT, UPDATE ON TABLE public.password_reset_tokens TO :"application_role";

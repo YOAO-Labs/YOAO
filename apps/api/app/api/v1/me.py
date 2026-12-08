@@ -14,12 +14,11 @@ from app.deps import bearer_scheme, get_current_principal, get_current_user, get
 from app.schemas.me import AvatarRefUpdate, PasswordChange, ProfileUpdate
 from app.schemas.user import UserOut, UserPreferencesRead
 from app.api.v1.account_commands import execute_account, get_account_commands
-from app.api.v1.deactivation_commands import (
-    execute_deactivation,
-    get_deactivation_commands,
-)
 from app.services.identity_account_commands import AccountCommandsPort
-from app.services.identity_deactivation_commands import DeactivationCommandsPort
+from app.services.deactivation_service import (
+    cancel_self_deactivation_direct,
+    request_self_deactivation_direct,
+)
 from app.services import avatar as avatar_service
 from app.services import avatar_uploads
 from app.services.avatar_image import (
@@ -162,18 +161,11 @@ async def change_password(
 async def request_self_deactivation(
     payload: DeactivationRequest,
     request: Request,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DeactivationCommandsPort = Depends(get_deactivation_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(get_current_user),
 ):
     """自助注销申请。七天冷静期，期间可撤销。"""
-    return await execute_deactivation(
-        request,
-        credentials,
-        commands,
-        "request_self_deactivation",
-        {"reason": payload.reason},
-    )
+    return await request_self_deactivation_direct(db, actor, payload.reason, request)
 
 
 @router.get("/preferences", response_model=UserPreferencesRead)
@@ -210,14 +202,11 @@ async def update_preferences(
 @router.delete("/deactivation-request", response_model=UserOut)
 async def cancel_self_deactivation(
     request: Request,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DeactivationCommandsPort = Depends(get_deactivation_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(get_current_user),
 ):
     """冷静期内撤销自助注销申请。"""
-    return await execute_deactivation(
-        request, credentials, commands, "cancel_self_deactivation", {}
-    )
+    return await cancel_self_deactivation_direct(db, actor, request)
 
 
 from app.schemas.task_event import (  # noqa: E402
