@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.deps import get_current_user, get_db
 from app.db.enums import PlatformRole, ProjectRole
 from app.services.workspace_project_query import execute_project_query
-from app.services.workspace_project_query_data import (
+from app.services.workspace_read_relations import (
     project_search_member_ids,
     project_search_scope,
 )

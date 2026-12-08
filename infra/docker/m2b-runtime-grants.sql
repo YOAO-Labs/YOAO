@@ -1837,17 +1837,24 @@ GRANT EXECUTE ON FUNCTION
 
 GRANT SELECT, INSERT ON TABLE public.audit_logs TO :"application_role";
 GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq TO :"application_role";
-GRANT SELECT ON TABLE public.project_templates, public.organization_members TO :"application_role";
+GRANT SELECT, UPDATE ON TABLE public.project_templates TO :"application_role";
+GRANT SELECT ON TABLE public.organization_members TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.api_keys TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO :"application_role";
-GRANT SELECT, UPDATE ON TABLE public.projects, public.task_batches TO :"application_role";
+GRANT SELECT, UPDATE, DELETE ON TABLE public.projects, public.task_batches, public.tasks TO :"application_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_members, public.groups TO :"application_role";
 GRANT SELECT ON TABLE public.identity_user_preferences TO :"application_role";
-GRANT SELECT, UPDATE ON TABLE public.tasks TO :"application_role";
 GRANT SELECT, DELETE ON TABLE public.task_locks TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.identity_account_presence, public.user_invitations, public.identity_credential_mail_outbox, public.identity_deactivation_requests TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.password_reset_tokens, public.email_verification_tokens, public.identity_revoked_jtis TO :"application_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.async_jobs, public.notifications TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.notification_preferences TO :"application_role";
 GRANT INSERT ON TABLE public.notification_delivery_outbox TO :"application_role";
-GRANT SELECT ON TABLE public.prediction_execution_snapshots, public.failed_predictions, public.datasets, public.dataset_sources, public.dataset_scan_runs, public.dataset_registration_runs, public.dataset_quality_runs, public.dataset_quality_review_batches, public.dataset_quality_results, public.storage_locations, public.storage_connections TO :"application_role";
+GRANT SELECT, DELETE ON TABLE public.failed_predictions, public.storage_connections TO :"application_role";
+GRANT SELECT ON TABLE public.prediction_execution_snapshots, public.datasets, public.dataset_sources, public.dataset_scan_runs, public.dataset_registration_runs, public.dataset_quality_runs, public.dataset_quality_review_batches, public.dataset_quality_results, public.storage_locations, public.task_dataset_item_links, public.dataset_items, public.ml_backend_service_pools, public.active_learning_rounds, public.active_learning_pool_members, public.active_learning_candidates, public.training_studies, public.trained_model_versions, public.project_model_selections, public.project_model_releases, public.model_decisions, public.sample_evaluation_runs, public.learning_policies, public.learning_triggers, public.training_dataset_versions, public.training_runs, public.training_previews TO :"application_role";
+GRANT SELECT, UPDATE, DELETE ON TABLE public.annotations, public.annotation_feedbacks, public.project_datasets, public.image_pyramid_assets TO :"application_role";
+GRANT SELECT, DELETE ON TABLE public.annotation_comments, public.predictions, public.project_guide_assets TO :"application_role";
+GRANT DELETE ON TABLE public.annotation_drafts, public.task_events, public.prediction_metas, public.scene_tracks, public.project_ml_backend_pool, public.project_pipelines, public.project_task_views, public.project_task_datasets, public.export_artifacts, public.training_recipes, public.training_recipe_revisions, public.mask_review_scopes, public.mask_qc_issues, public.mask_qc_runs, public.mask_annotation_revisions, public.mask_repair_batches, public.mask_format_imports, public.point_cloud_quality_issues, public.point_cloud_quality_evaluations, public.point_cloud_quality_runs TO :"application_role";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.project_deletion_operations, public.dataset_unlink_operations, public.asset_image_garbage TO :"application_role";
+GRANT SELECT, UPDATE ON TABLE public.guide_asset_uploads, public.comment_attachment_uploads, public.bug_reports, public.image_pyramid_generations, public.asset_image_jobs, public.video_tracker_jobs TO :"application_role";
+GRANT INSERT ON TABLE public.asset_storage_deletions TO :"application_role";

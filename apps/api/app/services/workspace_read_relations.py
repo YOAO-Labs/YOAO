@@ -9,13 +9,19 @@ from sqlalchemy import (
     REAL,
     String,
     Text,
+    and_,
     column,
+    exists,
     func,
+    or_,
     select,
     table,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import aliased
 
+from app.db.models.project import Project
+from app.db.models.project_member import ProjectMember
 from yoao_workspace_contract.project_query_contract import PROJECT_ROW_COLUMNS
 from yoao_workspace_contract.read_relations import PROJECT_COUNTER_COLUMNS
 
@@ -120,26 +126,62 @@ def actor_project_memberships(actor_id):
 
 
 def project_search_scope(actor):
-    return (
-        func.yoao_workspace_project_query_v1.project_search_scope(
-            actor.id, getattr(actor.role, "value", actor.role)
-        )
-        .table_valued(
-            column("project_id", UUID(as_uuid=True)),
-            column("project_name", Text),
-            column("owner_id", UUID(as_uuid=True)),
-            column("video_collaboration", JSONB),
-            column("member_role", Text),
-        )
-        .alias("workspace_project_scope")
+    actor_role = getattr(actor.role, "value", actor.role)
+    membership = aliased(ProjectMember)
+    stmt = select(
+        Project.id.label("project_id"),
+        Project.name.label("project_name"),
+        Project.owner_id.label("owner_id"),
+        Project.video_collaboration.label("video_collaboration"),
+        membership.role.label("member_role"),
+    ).outerjoin(
+        membership,
+        and_(
+            membership.project_id == Project.id,
+            membership.user_id == actor.id,
+        ),
     )
+    if actor_role != "super_admin":
+        if actor_role == "project_admin":
+            stmt = stmt.where(
+                or_(Project.owner_id == actor.id, membership.user_id.is_not(None))
+            )
+        else:
+            stmt = stmt.where(membership.user_id.is_not(None))
+    return stmt.subquery("workspace_project_scope")
 
 
 def project_search_member_ids(actor):
-    return (
-        func.yoao_workspace_project_query_v1.project_search_member_ids(
-            actor.id, getattr(actor.role, "value", actor.role)
+    actor_role = getattr(actor.role, "value", actor.role)
+    membership = aliased(ProjectMember)
+    requester_membership = aliased(ProjectMember)
+    if actor_role == "super_admin":
+        visibility = select(1).where(Project.id == membership.project_id)
+    elif actor_role == "project_admin":
+        visibility = select(1).where(
+            Project.id == membership.project_id,
+            or_(
+                Project.owner_id == actor.id,
+                exists(
+                    select(1).where(
+                        requester_membership.project_id == Project.id,
+                        requester_membership.user_id == actor.id,
+                    )
+                ),
+            ),
         )
-        .table_valued(column("user_id", UUID(as_uuid=True)))
-        .alias("workspace_project_members")
+    else:
+        visibility = select(1).where(
+            Project.id == membership.project_id,
+            exists(
+                select(1).where(
+                    requester_membership.project_id == Project.id,
+                    requester_membership.user_id == actor.id,
+                )
+            ),
+        )
+    return (
+        select(membership.user_id.label("user_id"))
+        .where(exists(visibility))
+        .subquery("workspace_project_members")
     )

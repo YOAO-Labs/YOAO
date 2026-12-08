@@ -9,7 +9,7 @@ import uuid
 from typing import NoReturn
 
 from fastapi import HTTPException, status
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -25,14 +25,9 @@ from yoao_workspace_contract.access import (
     platform_role_is_manager as _platform_role_is_manager,
 )
 from yoao_workspace_contract.member_values import (
-    ProjectMemberRowsUnavailable,
     decode_project_member_rows,
 )
-from yoao_workspace_contract.project_query_contract import (
-    ProjectQueryUnavailable,
-    decode_project_query_step,
-    project_query_request,
-)
+from yoao_workspace_contract.project_query_contract import ProjectQueryUnavailable
 from yoao_workspace_contract.project_query_values import materialize_project_base_row
 from yoao_workspace_contract.wire import _reject_constant, _unique_object
 from app.db.enums import (
@@ -50,7 +45,6 @@ from app.services.identity_account_lock_data import IdentityAccountLockData
 from app.services.project_workspace import (
     merge_project_snapshot as _merge_project_snapshot,
 )
-from app.services.workspace_project_query_data import WorkspaceProjectQueryData
 
 _WORKSPACE_PROJECT_ACCESS_STEP = text(
     "SELECT yoao_workspace_v1.project_access_step("
@@ -316,41 +310,36 @@ async def get_workspace_project(
 async def _read_project_query_row(
     db: AsyncSession,
     *,
-    request,
-    transaction,
     project_id: uuid.UUID,
 ) -> Project:
-    raw = await transaction.step(request, "get_row")
-    facts = decode_project_query_step(request, "get_row", None, raw).facts
-    values = materialize_project_base_row(facts.row_json, target_id=project_id)
-    if values is None:
+    fresh = (
+        await db.execute(
+            select(Project)
+            .where(Project.id == project_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if fresh is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="项目不存在")
-    return await _merge_project_snapshot(db, Project, values)
+    return fresh
 
 
 async def _read_project_query_member(
     db: AsyncSession,
     *,
-    request,
-    transaction,
     actor_id: uuid.UUID,
     project_id: uuid.UUID,
 ) -> ProjectMember | None:
-    raw = await transaction.step(request, "access_member_rows")
-    facts = decode_project_query_step(request, "access_member_rows", None, raw).facts
-    try:
-        members = decode_project_member_rows(
-            facts.rows_json,
-            target_id=project_id,
-            user_id=actor_id,
-            max_rows=1,
+    return (
+        await db.execute(
+            select(ProjectMember)
+            .where(
+                ProjectMember.project_id == project_id,
+                ProjectMember.user_id == actor_id,
+            )
+            .execution_options(populate_existing=True)
         )
-    except ProjectMemberRowsUnavailable:
-        raise ProjectQueryUnavailable() from None
-    member = members[0] if members else None
-    if member is None:
-        return None
-    return await _merge_project_snapshot(db, ProjectMember, asdict(member))
+    ).scalar_one_or_none()
 
 
 async def lock_creation_project_manager(
@@ -422,43 +411,22 @@ async def resolve_project_access(
     actor = await IdentityAccountLockData(db).read_actor_status(actor_id)
     if actor is None or not actor.is_active:
         raise _invalid_account()
-    request = project_query_request(
-        "get_project_access",
-        actor.id,
-        getattr(actor.role, "value", actor.role),
-        target_id=project.id,
+    fresh_project = await _read_project_query_row(db, project_id=project.id)
+
+    async def read_member():
+        return await _read_project_query_member(
+            db,
+            actor_id=actor.id,
+            project_id=project.id,
+        )
+
+    return await _resolve_current_project_access(
+        db,
+        user=actor,
+        project=fresh_project,
+        lock_membership=False,
+        member_reader=read_member,
     )
-    try:
-        data = WorkspaceProjectQueryData(db)
-        async with data.transaction() as transaction:
-            fresh_project = await _read_project_query_row(
-                db,
-                request=request,
-                transaction=transaction,
-                project_id=project.id,
-            )
-
-            async def read_member():
-                return await _read_project_query_member(
-                    db,
-                    request=request,
-                    transaction=transaction,
-                    actor_id=actor.id,
-                    project_id=project.id,
-                )
-
-            return await _resolve_current_project_access(
-                db,
-                user=actor,
-                project=fresh_project,
-                lock_membership=False,
-                member_reader=read_member,
-            )
-    except ProjectQueryUnavailable:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="项目查询服务暂不可用",
-        ) from None
 
 
 async def _resolve_current_project_access(
