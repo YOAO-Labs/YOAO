@@ -1,5 +1,6 @@
 import React, { forwardRef } from "react";
 import {
+  createLucideIcon,
   Activity,
   AlertTriangle,
   Archive,
@@ -125,6 +126,34 @@ import {
 } from "./annotationIcons";
 import { useElementStyle } from "./useElementStyle";
 
+const PanelLeftFilled = createLucideIcon("panel-left-filled", [
+  [
+    "path",
+    {
+      d: "M5 3h4v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+      fill: "currentColor",
+      stroke: "none",
+      key: "fill",
+    },
+  ],
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "frame" }],
+  ["path", { d: "M9 3v18", key: "divider" }],
+]);
+
+const PanelRightFilled = createLucideIcon("panel-right-filled", [
+  [
+    "path",
+    {
+      d: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4V3Z",
+      fill: "currentColor",
+      stroke: "none",
+      key: "fill",
+    },
+  ],
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", key: "frame" }],
+  ["path", { d: "M15 3v18", key: "divider" }],
+]);
+
 const ICON_MAP = {
   activity: Activity,
   "alert-triangle": AlertTriangle,
@@ -209,7 +238,9 @@ const ICON_MAP = {
   more: MoreVertical,
   move: Move,
   panelLeft: PanelLeft,
+  panelLeftFilled: PanelLeftFilled,
   panelRight: PanelRight,
+  panelRightFilled: PanelRightFilled,
   pictureInPicture: PictureInPicture,
   pictureInPicture2: PictureInPicture2,
   pause: Pause,

@@ -143,7 +143,10 @@ export function TopBar({
                   onClick={sidebarToggle.onToggle}
                   className={ICON_BTN_CLASS}
                 >
-                  <Icon name="panelLeft" size={16} />
+                  <Icon
+                    name={sidebarToggle.collapsed ? "panelLeft" : "panelLeftFilled"}
+                    size={16}
+                  />
                 </button>
               </Tooltip>
             )}

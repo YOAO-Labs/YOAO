@@ -264,7 +264,7 @@ export function Topbar({
                   "aria-expanded:bg-muted aria-expanded:text-foreground",
                 )}
               >
-                <Icon name="panelLeft" size={14} />
+                <Icon name={sides.left === "open" ? "panelLeftFilled" : "panelLeft"} size={14} />
               </Button>
             )}
           </div>
@@ -617,7 +617,7 @@ export function Topbar({
                 "aria-expanded:bg-muted aria-expanded:text-foreground",
               )}
             >
-              <Icon name="panelRight" size={14} />
+              <Icon name={sides.right === "open" ? "panelRightFilled" : "panelRight"} size={14} />
             </Button>
           )}
         </div>

@@ -934,7 +934,7 @@ export function EntityDataManagerLens({
                   className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                   onClick={() => setViewsRailOpen((open) => !open)}
                 >
-                  <Icon name="panelLeft" size={14} />
+                  <Icon name={viewsRailOpen ? "panelLeftFilled" : "panelLeft"} size={14} />
                 </button>
                 {viewsRailOpen && (
                   <span className="text-xs font-semibold text-muted-foreground">
