@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { cancelPointCloudFramePrefetch } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
@@ -38,17 +37,6 @@ import {
 } from "@/hooks/useTasks";
 import { useProject } from "@/hooks/useProjects";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
-import { useFrameNeighbors } from "@/hooks/useFrameNeighbors";
-import { useNeighborAnnotations } from "@/hooks/useNeighborAnnotations";
-import { useNeighborPointClouds } from "@/hooks/useNeighborPointClouds";
-import { useSceneTrajectory } from "@/hooks/useSceneTrajectory";
-import { alignPsrToFrame, frameRelMatrix } from "./geometry/egoAlign";
-import { cullPointsInBoxes } from "./geometry/cullDynamicPoints";
-import {
-  alignNeighborPointsPerObject,
-  type AlignNeighborBox,
-  type AlignPsr,
-} from "./geometry/perObjectAlign";
 import { useToastStore } from "@/components/ui/Toast";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -75,7 +63,6 @@ import {
   type PointMaskSelection,
   type SceneBox,
   type SceneMeasurementPath,
-  type ReferenceBox,
 } from "./PointCloudScene";
 import { usePointCloudScene } from "./usePointCloudScene";
 import { ContextMenu } from "@/components/ui/ContextMenu";
@@ -90,6 +77,8 @@ import { FramePicker, type FramePickerMode } from "./FramePicker";
 import TriViewPanel from "./TriViewPanel";
 import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
+import { ThreeDMeasurementPanel } from "./ThreeDMeasurementPanel";
+import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
 import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
@@ -110,7 +99,6 @@ import {
 import { projectPoints } from "./geometry/projection";
 import type { ScreenPoint } from "./geometry/pointInPolygon";
 import {
-  formatMeasurementMeters,
   MAX_MEASUREMENT_ANCHORS,
   MAX_MEASUREMENT_PATHS,
   summarizeMeasurement,
@@ -172,11 +160,6 @@ const SELECT_CTL =
   "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-sm";
 const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
-const MEASUREMENT_PANEL =
-  "absolute top-3 right-3 z-local-4 flex w-[288px] max-h-[calc(100%-72px)] flex-col gap-2 overflow-auto rounded-md border border-border bg-card p-2.5 text-xs text-foreground shadow-sm";
-const MEASUREMENT_ROW = "flex items-start justify-between gap-2 py-2";
-const MEASUREMENT_VALUE_GRID = "grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground";
-const MEASUREMENT_ACTIONS = "flex shrink-0 items-center gap-1";
 const ERR = "text-sm text-status-danger";
 const MISMATCH_BANNER =
   "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-amber-600 dark:border-amber-400 rounded-md shadow-sm";
@@ -187,13 +170,8 @@ const EDIT_PANEL_FLOATING =
 const EDIT_PANEL_PET_LINKED =
   "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-strong shadow-md";
 const EDIT_PANEL_DRAGGING = "select-none";
-const ICON_BTN =
-  "shrink-0 inline-flex items-center justify-center px-1 py-0.5 rounded-sm border border-border bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground";
-const RESET_BTN =
-  "appearance-none shrink-0 px-2 py-px rounded-sm border border-border bg-background text-muted-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
 const QUALITY_PANEL_WIDTH = 360;
 import {
-  IDENTITY_MATRIX,
   LIDAR_TOOL_UNIT,
   POINT_MASK_TOOL_UNIT,
   SEED_FALLBACK_RANGE_M,
@@ -2245,228 +2223,21 @@ export function ThreeDWorkbench({
     return s;
   }, [selectedIds, selectedTrackId, annotations]);
 
-  const neighborsActive = overlayK > 0 || pointOverlayK > 0;
-  const neighborsFetchK = Math.max(1, overlayK, pointOverlayK);
-  const { data: neighborsData } = useFrameNeighbors(
-    neighborsActive ? taskId : null,
-    neighborsFetchK,
-  );
-  const neighborTaskIds = useMemo(() => {
-    if (overlayK <= 0 || !neighborsData) return [];
-    return [
-      ...(neighborsData.prev ?? []).slice(0, overlayK),
-      ...(neighborsData.next ?? []).slice(0, overlayK),
-    ].map((n) => n.task_id);
-  }, [overlayK, neighborsData]);
-  const boxAnnotationOverlayEnabled =
-    overlayK > 0 && (overlayScope === "all" || selectedTrackId != null);
-  const overlayTrackId = overlayScope === "all" ? null : selectedTrackId;
-  const { byTask: neighborAnnsByTask } = useNeighborAnnotations(
-    overlayK > 0 ? taskId : null,
-    overlayK,
-    overlayTrackId,
-    boxAnnotationOverlayEnabled,
-  );
-  const { poseByFrame } = useSceneTrajectory(
-    neighborsActive ? (neighborsData?.scene_id ?? null) : null,
-  );
-  const neighborFrameByTask = useMemo<Map<string, number>>(() => {
-    if (!neighborsData) return new Map();
-    return new Map(
-      [...(neighborsData.prev ?? []), ...(neighborsData.next ?? [])].map((n) => [
-        n.task_id,
-        n.frame_index,
-      ]),
-    );
-  }, [neighborsData]);
-  const referenceBoxes = useMemo<ReferenceBox[]>(() => {
-    if (overlayK <= 0) return [];
-    if (overlayScope === "selected" && selectedTrackId == null) return [];
-    const curFrame = neighborsData?.frame_index ?? null;
-    const out: ReferenceBox[] = [];
-    for (const tid of neighborTaskIds) {
-      for (const a of neighborAnnsByTask[tid] ?? []) {
-        if (a.is_hidden) continue;
-        const g = a.geometry as {
-          type?: string;
-          center?: number[];
-          size?: number[];
-          rotation?: number[];
-        };
-        if (g?.type !== "box_3d" || !g.center || !g.size || !g.rotation) continue;
-        let center = g.center as [number, number, number];
-        let rotation = g.rotation as [number, number, number];
-        if (poseByFrame && curFrame != null) {
-          const nbrFrame = neighborFrameByTask.get(tid);
-          const aligned = alignPsrToFrame(
-            { center, rotation },
-            nbrFrame != null ? poseByFrame.get(nbrFrame) : undefined,
-            poseByFrame.get(curFrame),
-          );
-          if (aligned) {
-            center = aligned.center;
-            rotation = aligned.rotation;
-          }
-        }
-        const dim =
-          overlayScope === "all" && selectedTrackId != null && a.track_id !== selectedTrackId;
-        out.push({
-          id: `${tid}:${a.id}`,
-          center,
-          size: g.size.map((v) => Math.abs(v)) as [number, number, number],
-          rotation,
-          color: classColorForCanvas(a.class_name),
-          dim,
-        });
-      }
-    }
-    return out;
-  }, [
+  useThreeDNeighborAlignment({
+    sceneRef,
+    taskId,
+    annotations,
+    boxes,
     overlayK,
     overlayScope,
     selectedTrackId,
-    neighborTaskIds,
-    neighborAnnsByTask,
-    neighborsData,
-    poseByFrame,
-    neighborFrameByTask,
-  ]);
-  useEffect(() => {
-    sceneRef.current?.setReferenceBoxes(referenceBoxes);
-  }, [referenceBoxes]);
-
-  const pointOverlayActive = pointOverlayK > 0 && !!neighborsData?.scene_id && !!poseByFrame;
-  const pointNeighbors = useMemo(() => {
-    if (!pointOverlayActive || !neighborsData) return [];
-    return [
-      ...(neighborsData.prev ?? []).slice(0, pointOverlayK),
-      ...(neighborsData.next ?? []).slice(0, pointOverlayK),
-    ].map((n) => ({ taskId: n.task_id, frameIndex: n.frame_index }));
-  }, [pointOverlayActive, neighborsData, pointOverlayK]);
-  const alignActive = pointOverlayActive && neighborPointCull === "align";
-  const { byTask: alignAnnsByTask } = useNeighborAnnotations(
-    alignActive ? taskId : null,
     pointOverlayK,
-    null,
-    alignActive,
-  );
-  const currentBoxesByTrack = useMemo<Map<string, AlignPsr>>(() => {
-    const m = new Map<string, AlignPsr>();
-    if (!alignActive) return m;
-    for (const a of annotations ?? []) {
-      if (a.is_hidden) continue;
-      if (a.track_id == null) continue;
-      const g = a.geometry as {
-        type?: string;
-        center?: number[];
-        size?: number[];
-        rotation?: number[];
-      };
-      if (g?.type !== "box_3d" || !g.center || !g.size || !g.rotation) continue;
-      m.set(a.track_id, {
-        center: g.center as [number, number, number],
-        size: g.size.map((v) => Math.abs(v)) as [number, number, number],
-        rotation: g.rotation as [number, number, number],
-      });
-    }
-    return m;
-  }, [alignActive, annotations]);
-  const neighborBoxesByTask = useMemo<Map<string, AlignNeighborBox[]>>(() => {
-    const m = new Map<string, AlignNeighborBox[]>();
-    if (!alignActive) return m;
-    for (const [tid, anns] of Object.entries(alignAnnsByTask)) {
-      const list: AlignNeighborBox[] = [];
-      for (const a of anns) {
-        if (a.is_hidden) continue;
-        if (a.track_id == null) continue;
-        const g = a.geometry as {
-          type?: string;
-          center?: number[];
-          size?: number[];
-          rotation?: number[];
-        };
-        if (g?.type !== "box_3d" || !g.center || !g.size || !g.rotation) continue;
-        list.push({
-          trackId: a.track_id,
-          center: g.center as [number, number, number],
-          size: g.size.map((v) => Math.abs(v)) as [number, number, number],
-          rotation: g.rotation as [number, number, number],
-        });
-      }
-      m.set(tid, list);
-    }
-    return m;
-  }, [alignActive, alignAnnsByTask]);
-  const neighborPointTarget = Math.min(80_000, Math.round(performanceConfig.pcdDecimate / 8));
-  const { items: neighborPcds } = useNeighborPointClouds(
-    pointNeighbors,
-    axisConvention,
-    neighborPointTarget,
-    pointOverlayActive,
-  );
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    const curFrame = neighborsData?.frame_index ?? null;
-    if (!pointOverlayActive || !poseByFrame || curFrame == null) {
-      scene.setNeighborPoints([]);
-      setNeighborCulledCount(0);
-      setNeighborMovedCount(0);
-      return;
-    }
-    const toPose = poseByFrame.get(curFrame);
-    type NeighborFrame = {
-      positions: Float32Array;
-      matrix: NonNullable<ReturnType<typeof frameRelMatrix>>;
-      dir: "past" | "future";
-      distance: number;
-    };
-    const cullOn = neighborPointCull === "cull" && boxes.length > 0;
-    const alignOn = neighborPointCull === "align" && currentBoxesByTrack.size > 0;
-    let culledTotal = 0;
-    let movedTotal = 0;
-    const frames = neighborPcds
-      .map((pcd): NeighborFrame | null => {
-        const matrix = frameRelMatrix(poseByFrame.get(pcd.frameIndex), toPose);
-        if (!matrix) return null;
-        let positions = pcd.positions;
-        let renderMatrix = matrix;
-        if (alignOn) {
-          const res = alignNeighborPointsPerObject(
-            positions,
-            matrix,
-            neighborBoxesByTask.get(pcd.taskId) ?? [],
-            currentBoxesByTrack,
-          );
-          positions = res.aligned;
-          movedTotal += res.movedCount;
-          renderMatrix = IDENTITY_MATRIX;
-        } else if (cullOn) {
-          const res = cullPointsInBoxes(positions, matrix, boxes);
-          positions = res.kept;
-          culledTotal += res.culledCount;
-        }
-        return {
-          positions,
-          matrix: renderMatrix,
-          dir: pcd.frameIndex >= curFrame ? "future" : "past",
-          distance: Math.abs(pcd.frameIndex - curFrame),
-        };
-      })
-      .filter((f): f is NeighborFrame => f != null);
-    scene.setNeighborPoints(frames);
-    setNeighborCulledCount(cullOn ? culledTotal : 0);
-    setNeighborMovedCount(alignOn ? movedTotal : 0);
-  }, [
-    pointOverlayActive,
-    neighborPcds,
-    poseByFrame,
-    neighborsData,
     neighborPointCull,
-    boxes,
-    currentBoxesByTrack,
-    neighborBoxesByTask,
-  ]);
+    axisConvention,
+    pcdDecimate: performanceConfig.pcdDecimate,
+    setNeighborCulledCount,
+    setNeighborMovedCount,
+  });
 
   const selectedCameraVis = useMemo(() => {
     if (!selectedBox) return [] as { role: string; name: string; count: number }[];
@@ -2976,117 +2747,16 @@ export function ThreeDWorkbench({
         </div>
 
         {measuring && (
-          <ScrollArea
-            as="aside"
-            className={MEASUREMENT_PANEL}
-            aria-label="点云测量"
-            data-testid="measurement-panel"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-semibold">点云测量</div>
-                <div className="text-muted-foreground">结果仅保留在当前任务会话</div>
-              </div>
-              {completedMeasurements.length > 0 && (
-                <button
-                  type="button"
-                  className={RESET_BTN}
-                  onClick={() => setCompletedMeasurements([])}
-                >
-                  全部清除
-                </button>
-              )}
-            </div>
-
-            <div className={MEASUREMENT_ROW} data-testid="measurement-draft">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">
-                  当前测量 · {measurementDraft.length} 个锚点
-                </div>
-                {measurementDraft.length === 0 ? (
-                  <div className="mt-1 text-muted-foreground">在主点云中依次单击真实点。</div>
-                ) : measurementDraft.length === 1 ? (
-                  <div className="mt-1 text-muted-foreground">继续选择第二个点以形成距离。</div>
-                ) : (
-                  <div className={`${MEASUREMENT_VALUE_GRID} mt-1`}>
-                    <span>三维总长</span>
-                    <span>{formatMeasurementMeters(measurementDraftSummary.distance3d)}</span>
-                    <span>水平总长</span>
-                    <span>
-                      {formatMeasurementMeters(measurementDraftSummary.horizontalDistance)}
-                    </span>
-                    <span>首尾高差</span>
-                    <span>
-                      {formatMeasurementMeters(measurementDraftSummary.elevationChange, true)}
-                    </span>
-                  </div>
-                )}
-                <div className="mt-2 flex gap-1.5">
-                  <button
-                    type="button"
-                    className={BTN}
-                    disabled={measurementDraft.length < 2}
-                    onClick={completeMeasurement}
-                  >
-                    完成当前
-                  </button>
-                  <button
-                    type="button"
-                    className={BTN}
-                    disabled={measurementDraft.length === 0}
-                    onClick={() => setMeasurementDraft([])}
-                  >
-                    取消草稿
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {completedMeasurements.map((measurement, index) => {
-              const summary = summarizeMeasurement(measurement.anchors);
-              return (
-                <div
-                  key={measurement.id}
-                  className={MEASUREMENT_ROW}
-                  data-testid={`measurement-item-${measurement.id}`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium">
-                      测量 {index + 1} · {summary.segmentCount} 段
-                    </div>
-                    <div className={`${MEASUREMENT_VALUE_GRID} mt-1`}>
-                      <span>三维总长</span>
-                      <span>{formatMeasurementMeters(summary.distance3d)}</span>
-                      <span>水平总长</span>
-                      <span>{formatMeasurementMeters(summary.horizontalDistance)}</span>
-                      <span>首尾高差</span>
-                      <span>{formatMeasurementMeters(summary.elevationChange, true)}</span>
-                    </div>
-                  </div>
-                  <div className={MEASUREMENT_ACTIONS}>
-                    <button
-                      type="button"
-                      className={ICON_BTN}
-                      aria-label={
-                        measurement.visible ? `隐藏测量 ${index + 1}` : `显示测量 ${index + 1}`
-                      }
-                      onClick={() => toggleMeasurementVisible(measurement.id)}
-                    >
-                      <Icon name={measurement.visible ? "eye" : "eyeOff"} size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className={ICON_BTN}
-                      aria-label={`删除测量 ${index + 1}`}
-                      onClick={() => deleteMeasurement(measurement.id)}
-                    >
-                      <Icon name="trash" size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </ScrollArea>
+          <ThreeDMeasurementPanel
+            measurementDraft={measurementDraft}
+            measurementDraftSummary={measurementDraftSummary}
+            completedMeasurements={completedMeasurements}
+            onCompleteMeasurement={completeMeasurement}
+            onClearDraft={() => setMeasurementDraft([])}
+            onClearAll={() => setCompletedMeasurements([])}
+            onToggleVisible={toggleMeasurementVisible}
+            onDeleteMeasurement={deleteMeasurement}
+          />
         )}
 
         <ThreeDPsrEditPanel
