@@ -27,7 +27,6 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.db.jobs_lifecycle import install_jobs_owner_mapping
 
 
 class AsyncJobKind(str, enum.Enum):
@@ -80,13 +79,6 @@ ASYNC_JOB_TERMINAL_STATUSES = frozenset(
     {AsyncJobStatus.COMPLETED, AsyncJobStatus.FAILED, AsyncJobStatus.CANCELLED}
 )
 
-_EXECUTION_SNAPSHOT_TYPE = UUID(as_uuid=True)
-_EXECUTION_SNAPSHOT_TYPE.should_evaluate_none = True
-_ABSENT_ON_CREATE_TIMESTAMP = DateTime(timezone=True)
-_ABSENT_ON_CREATE_TIMESTAMP.should_evaluate_none = True
-_ABSENT_ON_CREATE_JSONB = JSONB()
-_ABSENT_ON_CREATE_JSONB.should_evaluate_none = True
-
 
 class AsyncJob(Base):
     __tablename__ = "async_jobs"
@@ -96,8 +88,9 @@ class AsyncJob(Base):
     )
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     execution_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
-        _EXECUTION_SNAPSHOT_TYPE,
+        UUID(as_uuid=True),
         ForeignKey("prediction_execution_snapshots.id", ondelete="RESTRICT"),
+        nullable=True,
         index=True,
     )
     project_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -120,11 +113,9 @@ class AsyncJob(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     last_progress_at: Mapped[datetime | None] = mapped_column(
-        _ABSENT_ON_CREATE_TIMESTAMP, nullable=True
+        DateTime(timezone=True), nullable=True
     )
-    progress_observation: Mapped[dict | None] = mapped_column(
-        _ABSENT_ON_CREATE_JSONB, nullable=True
-    )
+    progress_observation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     result: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -136,7 +127,7 @@ class AsyncJob(Base):
         DateTime(timezone=True), nullable=True
     )
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
-        _ABSENT_ON_CREATE_TIMESTAMP, nullable=True
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -174,6 +165,3 @@ class AsyncJob(Base):
             desc("id"),
         ),
     )
-
-
-install_jobs_owner_mapping(AsyncJob)

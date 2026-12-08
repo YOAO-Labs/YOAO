@@ -11,88 +11,63 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Mapping
 from datetime import datetime, timezone
 
-from sqlalchemy import inspect, select, text, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import attributes
-from app.modules.jobs.lifecycle import JobsLifecycleManager
-from app.modules.jobs.row_lock_contract import (
-    JOBS_EXECUTION_SNAPSHOT_FUNCTION,
-    JOBS_ROW_LOCK_FUNCTIONS,
-)
 
-from app.db.jobs_lifecycle import (
-    _CANCEL_REQUESTED_AT_SQL,
-    encode_jobs_json,
-    observe_job_changes,
-)
 from app.db.models.async_job import AsyncJob, AsyncJobStatus
-from app.db.owner_orm_compat import (
-    mark_missing_identity,
-    synchronize_owner_deleted_ids,
-    synchronize_owner_fetch,
-)
+from app.db.models.prediction_execution import PredictionExecutionSnapshot
+from app.modules.jobs.lifecycle import JobsLifecycleManager
+
+_LOCK_CONTENTION_SQLSTATES = frozenset({"55P03", "40001", "40P01"})
+_SNAPSHOT_ELIGIBLE_KINDS = frozenset({"batch_predict", "prediction_retry"})
+_VIDEO_SUMMARY_KINDS = frozenset({"video_tracker", "video_correction"})
 
 
 def job_lock_statement(job_id, *, mode, populate_existing=False):
-    """Keep the caller's ORM result, refresh flag and autoflush around a fixed lock."""
-    function = JOBS_ROW_LOCK_FUNCTIONS[mode]
-    return (
-        select(AsyncJob)
-        .from_statement(
-            text(
-                "SELECT job.*, "
-                "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
-                "AS execution_snapshot_id, progress.last_progress_at, "
-                f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
-                "AS cancel_requested_at FROM "
-                f"{function}("
-                "CAST(:job_id AS pg_catalog.uuid)) AS job "
-                "CROSS JOIN LATERAL yoao_jobs_v1.read_job_progress(job.id) "
-                "AS progress"
-            )
-        )
-        .params(job_id=job_id)
-        .execution_options(populate_existing=populate_existing)
-    )
+    """Keep the caller's ORM result, refresh flag and autoflush around a row lock."""
+    statement = select(AsyncJob).where(AsyncJob.id == job_id)
+    if mode == "update":
+        statement = statement.with_for_update()
+    elif mode == "share_nowait":
+        statement = statement.with_for_update(read=True, nowait=True)
+    elif mode == "update_nowait":
+        statement = statement.with_for_update(nowait=True)
+    else:
+        raise KeyError(mode)
+    return statement.execution_options(populate_existing=populate_existing)
+
+
+@contextlib.contextmanager
+def _observe_job_changes(row, operation: str, arguments: Mapping):
+    before_payload = getattr(row, "payload", None)
+    yield row
+    if (
+        operation == "request_cancel"
+        and row.payload is not before_payload
+        and isinstance(row.payload, dict)
+    ):
+        raw_ts = row.payload.get("cancel_requested_at")
+        if isinstance(raw_ts, str):
+            row.cancel_requested_at = datetime.fromisoformat(raw_ts)
 
 
 class JobsLifecyclePostgresData:
     def __init__(self, db):
         self.db = db
 
-    changes = staticmethod(observe_job_changes)
-
-    @staticmethod
-    def _reset_snapshot_binding(row):
-        """Keep the owner-bound snapshot out of generic lifecycle payload flushes.
-
-        ``execution_snapshot_id`` is written only by
-        ``yoao_jobs_v1.bind_prediction_execution_snapshot``. A public read must
-        therefore return the database value as committed instead of re-submitting
-        an unsupported direct change through the lifecycle command channel.
-        """
-        state = inspect(row)
-        if (
-            not state.persistent
-            or "execution_snapshot_id" not in state.mapper.column_attrs
-        ):
-            return
-        key = "execution_snapshot_id"
-        committed = state.committed_state.get(key, attributes.NO_VALUE)
-        if committed is attributes.NO_VALUE:
-            if key not in state.dict:
-                return
-            committed = state.dict[key]
-        attributes.set_committed_value(row, key, committed)
+    changes = staticmethod(_observe_job_changes)
 
     async def create_job(self, **values):
         if "execution_snapshot_id" in values:
             raise ValueError(
                 "execution_snapshot_id must be bound after creation through "
-                "yoao_jobs_v1.bind_prediction_execution_snapshot"
+                "bind_execution_snapshot"
             )
         row = AsyncJob(**values)
         self.db.add(row)
@@ -104,161 +79,131 @@ class JobsLifecyclePostgresData:
 
     async def read_execution_snapshot_id(self, job_id):
         """Read the immutable snapshot binding after the caller read/locked the Job."""
-        await self._autoflush()
         return await self.db.scalar(
-            text(
-                f"SELECT {JOBS_EXECUTION_SNAPSHOT_FUNCTION}("
-                "CAST(:job_id AS pg_catalog.uuid))"
-            ),
-            {"job_id": job_id},
+            select(AsyncJob.execution_snapshot_id).where(AsyncJob.id == job_id)
         )
 
     async def get_job(self, job_id, *, populate_existing=False):
-        session = self.db.sync_session
-        identity = inspect(AsyncJob).identity_key_from_primary_key((job_id,))
-        cached = session.identity_map.get(identity)
-        state = inspect(cached) if cached is not None else None
-        if not populate_existing and state is not None and not state.expired:
-            self._reset_snapshot_binding(cached)
-            return cached
-        result = await self.db.execute(
-            select(AsyncJob)
-            .from_statement(
-                text(
-                    "SELECT job.*, "
-                    "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
-                    "AS execution_snapshot_id, progress.last_progress_at, "
-                    f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
-                    "AS cancel_requested_at FROM yoao_jobs_v1.read_job("
-                    "CAST(:job_id AS pg_catalog.uuid)) AS job "
-                    "CROSS JOIN LATERAL "
-                    "yoao_jobs_v1.read_job_progress(job.id) AS progress"
-                )
-            )
-            .execution_options(populate_existing=True),
-            {"job_id": job_id},
-        )
-        row = result.scalar_one_or_none()
-        if row is None and state is not None and state.expired:
-            mark_missing_identity(session, state)
-        if row is not None:
-            self._reset_snapshot_binding(row)
-        return row
+        return await self.db.get(AsyncJob, job_id, populate_existing=populate_existing)
 
     async def find_by_execution_id(self, execution_id):
         if not execution_id:
             return None
         result = await self.db.execute(
-            select(AsyncJob).from_statement(
-                text(
-                    "SELECT job.*, "
-                    "yoao_jobs_v1.read_job_execution_snapshot(job.id) "
-                    "AS execution_snapshot_id, progress.last_progress_at, "
-                    f"progress.progress_observation, {_CANCEL_REQUESTED_AT_SQL} "
-                    "AS cancel_requested_at FROM "
-                    "yoao_jobs_v1.jobs_by_execution_id("
-                    "CAST(:execution_id AS pg_catalog.text)) AS job "
-                    "CROSS JOIN LATERAL "
-                    "yoao_jobs_v1.read_job_progress(job.id) AS progress"
-                )
-            ),
-            {"execution_id": execution_id},
+            select(AsyncJob).where(AsyncJob.celery_task_id == execution_id)
         )
-        row = result.scalar_one_or_none()
-        if row is not None:
-            self._reset_snapshot_binding(row)
-        return row
+        return result.scalar_one_or_none()
 
     async def find_archive_deliveries(self, execution_id: str):
         result = await self.db.execute(
-            text(
-                "SELECT id, status, result FROM yoao_jobs_v1.jobs_by_execution_id("
-                "CAST(:execution_id AS pg_catalog.text)) "
-                "WHERE kind = 'audit_archive' ORDER BY created_at, id LIMIT 2"
-            ),
-            {"execution_id": execution_id},
+            select(AsyncJob.id, AsyncJob.status, AsyncJob.result)
+            .where(
+                AsyncJob.celery_task_id == execution_id,
+                AsyncJob.kind == "audit_archive",
+            )
+            .order_by(AsyncJob.created_at, AsyncJob.id)
+            .limit(2)
         )
         return result.all()
 
     async def insert_video_summary(self, **values):
-        await self._autoflush()
-        await self.db.scalar(
-            text(
-                "SELECT yoao_jobs_v1.insert_video_summary("
-                "CAST(:id AS pg_catalog.uuid), CAST(:kind AS pg_catalog.text), "
-                "CAST(:user_id AS pg_catalog.uuid), "
-                "CAST(:project_id AS pg_catalog.uuid), "
-                "CAST(:payload AS pg_catalog.jsonb), "
-                "CAST(:celery_task_id AS pg_catalog.text))"
-            ),
-            {**values, "payload": encode_jobs_json(values["payload"])},
+        tracker_job_id = values.get("id")
+        kind = values.get("kind")
+        payload = values.get("payload")
+        if (
+            tracker_job_id is None
+            or kind not in _VIDEO_SUMMARY_KINDS
+            or not isinstance(payload, dict)
+            or payload.get("video_tracker_job_id") != str(tracker_job_id)
+        ):
+            raise ValueError("invalid_video_tracker_summary")
+        merged_payload = {
+            **payload,
+            "video_execution_protocol": "aap-video-execution-data/v1",
+        }
+        stmt = (
+            pg_insert(AsyncJob)
+            .values(
+                id=tracker_job_id,
+                kind=kind,
+                user_id=values.get("user_id"),
+                project_id=values.get("project_id"),
+                payload=merged_payload,
+                celery_task_id=values.get("celery_task_id"),
+                status=AsyncJobStatus.PENDING.value,
+            )
+            .on_conflict_do_nothing(index_elements=[AsyncJob.id])
         )
-
-    async def _autoflush(self):
-        if self.db.autoflush:
-            await self.db.flush()
-
-    def _synchronize(self, statement, affected_ids):
-        synchronize_owner_fetch(self.db.sync_session, AsyncJob, statement, affected_ids)
+        await self.db.execute(stmt)
 
     async def mark_dispatch_failed(self, job_id, *, failed_at, error):
-        await self._autoflush()
-        changed = await self.db.scalar(
-            text(
-                "SELECT yoao_jobs_v1.mark_dispatch_failed("
-                "CAST(:job_id AS pg_catalog.uuid), "
-                "CAST(:failed_at AS pg_catalog.timestamptz), "
-                "CAST(:error AS pg_catalog.text))"
-            ),
-            {"job_id": job_id, "failed_at": failed_at, "error": error},
-        )
-        if changed:
-            self._synchronize(
-                update(AsyncJob).values(
-                    status="failed", completed_at=failed_at, error_message=error
-                ),
-                (job_id,),
+        truncated_error = (error or "")[:4000]
+        result = await self.db.execute(
+            update(AsyncJob)
+            .where(
+                AsyncJob.id == job_id,
+                AsyncJob.status == AsyncJobStatus.PENDING.value,
             )
-        return bool(changed)
+            .values(
+                status=AsyncJobStatus.FAILED.value,
+                completed_at=failed_at,
+                updated_at=func.now(),
+                error_message=truncated_error,
+            )
+            .returning(AsyncJob.id)
+            .execution_options(synchronize_session="fetch")
+        )
+        return result.scalar_one_or_none() is not None
 
     async def delete_batch_predict_jobs(self, batch_id, *, completed_at):
-        await self._autoflush()
-        cancelled = await self.db.scalar(
-            text(
-                "SELECT yoao_jobs_v1.cancel_batch_predict_jobs("
-                "CAST(:batch_id AS pg_catalog.uuid), "
-                "CAST(:completed_at AS pg_catalog.timestamptz))"
-            ),
-            {"batch_id": batch_id, "completed_at": completed_at},
-        )
-        if cancelled:
-            self._synchronize(
-                update(AsyncJob).values(status="cancelled", completed_at=completed_at),
-                cancelled,
+        batch_id_text = str(batch_id)
+        await self.db.execute(
+            update(AsyncJob)
+            .where(
+                AsyncJob.kind == "batch_predict",
+                AsyncJob.payload["batch_id"].astext == batch_id_text,
+                AsyncJob.status.in_(
+                    (AsyncJobStatus.PENDING.value, AsyncJobStatus.RUNNING.value)
+                ),
             )
-        await self._autoflush()
-        deleted = await self.db.scalar(
-            text(
-                "SELECT yoao_jobs_v1.delete_batch_predict_jobs("
-                "CAST(:batch_id AS pg_catalog.uuid))"
-            ),
-            {"batch_id": batch_id},
+            .values(
+                status=AsyncJobStatus.CANCELLED.value,
+                completed_at=completed_at,
+                updated_at=func.now(),
+            )
+            .execution_options(synchronize_session="fetch")
         )
-        synchronize_owner_deleted_ids(self.db.sync_session, AsyncJob, deleted)
-        return len(deleted)
+        deleted = await self.db.execute(
+            delete(AsyncJob)
+            .where(
+                AsyncJob.kind == "batch_predict",
+                AsyncJob.payload["batch_id"].astext == batch_id_text,
+            )
+            .returning(AsyncJob.id)
+            .execution_options(synchronize_session="fetch")
+        )
+        return len(deleted.scalars().all())
 
     async def delete_terminal_jobs_before(self, cutoff, *, statuses):
-        await self._autoflush()
-        deleted = await self.db.scalar(
-            text(
-                "SELECT yoao_jobs_v1.delete_terminal_jobs_before("
-                "CAST(:cutoff AS pg_catalog.timestamptz), "
-                "CAST(:statuses AS pg_catalog.text[]))"
-            ),
-            {"cutoff": cutoff, "statuses": list(statuses)},
+        status_list = list(statuses)
+        if not status_list:
+            return []
+        deleted = await self.db.execute(
+            delete(AsyncJob)
+            .where(
+                AsyncJob.status.in_(status_list),
+                AsyncJob.created_at < cutoff,
+                or_(
+                    AsyncJob.kind != "dataset_import",
+                    AsyncJob.payload["import_protocol"].astext.is_distinct_from(
+                        "aap-dataset-import/v1"
+                    ),
+                ),
+            )
+            .returning(AsyncJob.id)
+            .execution_options(synchronize_session="fetch")
         )
-        synchronize_owner_deleted_ids(self.db.sync_session, AsyncJob, deleted)
-        return list(deleted)
+        return list(deleted.scalars().all())
 
 
 def _manager(db):
@@ -293,8 +238,7 @@ async def create_job(
 ) -> AsyncJob:
     """创建 async_jobs 行。调用方负责 commit。
 
-    The execution snapshot is not a creation field: the closed creation view
-    omits it. Call ``bind_execution_snapshot`` after the pending row exists.
+    Call ``bind_execution_snapshot`` after the pending row exists.
     """
     return await _manager(db).create_job(
         kind=kind,
@@ -346,26 +290,75 @@ async def bind_execution_snapshot(
     actor_id: uuid.UUID,
     snapshot_id: uuid.UUID,
 ) -> None:
-    """Bind the immutable execution snapshot through the Jobs owner capability.
-
-    ``execution_snapshot_id`` is deliberately absent from the generic lifecycle
-    command surface, so this narrow CAS is the only writer. It validates the
-    current owner, project and pending state, binds once and stays idempotent
-    for a redelivery of the same admitted Job.
-    """
+    """Bind the immutable execution snapshot with owner, project, and pending checks."""
     if job is None:
         raise ValueError("execution snapshot binding requires a Job row")
-    bound = await db.scalar(
-        text(
-            "SELECT yoao_jobs_v1.bind_prediction_execution_snapshot("
-            "CAST(:job_id AS pg_catalog.uuid), "
-            "CAST(:actor_id AS pg_catalog.uuid), "
-            "CAST(:snapshot_id AS pg_catalog.uuid))"
-        ),
-        {"job_id": job.id, "actor_id": actor_id, "snapshot_id": snapshot_id},
-    )
-    if bound is not True:
+    if job.id is None or actor_id is None or snapshot_id is None:
         raise ValueError("execution snapshot binding rejected")
+    try:
+        async with db.begin_nested():
+            locked = (
+                await db.execute(
+                    select(
+                        AsyncJob.kind,
+                        AsyncJob.user_id,
+                        AsyncJob.status,
+                        AsyncJob.project_id,
+                        AsyncJob.retained_project_id,
+                        AsyncJob.execution_snapshot_id,
+                    )
+                    .where(AsyncJob.id == job.id)
+                    .with_for_update(nowait=True)
+                )
+            ).one_or_none()
+    except DBAPIError as exc:
+        sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if sqlstate in _LOCK_CONTENTION_SQLSTATES:
+            raise ValueError("execution snapshot binding rejected") from exc
+        raise
+    if (
+        locked is None
+        or locked.kind not in _SNAPSHOT_ELIGIBLE_KINDS
+        or locked.user_id != actor_id
+        or locked.status != AsyncJobStatus.PENDING.value
+    ):
+        raise ValueError("execution snapshot binding rejected")
+    snapshot_project_id = await db.scalar(
+        select(PredictionExecutionSnapshot.project_id).where(
+            PredictionExecutionSnapshot.id == snapshot_id
+        )
+    )
+    job_project_id = (
+        locked.project_id
+        if locked.project_id is not None
+        else locked.retained_project_id
+    )
+    if snapshot_project_id is None or job_project_id != snapshot_project_id:
+        raise ValueError("execution snapshot binding rejected")
+    if locked.execution_snapshot_id is not None:
+        if locked.execution_snapshot_id != snapshot_id:
+            raise ValueError("execution snapshot binding rejected")
+        attributes.set_committed_value(job, "execution_snapshot_id", snapshot_id)
+        return
+    bound_id = await db.scalar(
+        update(AsyncJob)
+        .where(
+            AsyncJob.id == job.id,
+            AsyncJob.execution_snapshot_id.is_(None),
+        )
+        .values(
+            execution_snapshot_id=snapshot_id,
+            updated_at=func.clock_timestamp(),
+        )
+        .returning(AsyncJob.id)
+        .execution_options(synchronize_session=False)
+    )
+    if bound_id is None:
+        existing_snapshot = await db.scalar(
+            select(AsyncJob.execution_snapshot_id).where(AsyncJob.id == job.id)
+        )
+        if existing_snapshot != snapshot_id:
+            raise ValueError("execution snapshot binding rejected")
     attributes.set_committed_value(job, "execution_snapshot_id", snapshot_id)
 
 

@@ -20,7 +20,19 @@ DECLARE
         'public.tasks'::pg_catalog.regclass,
         'public.task_locks'::pg_catalog.regclass,
         'public.user_invitations'::pg_catalog.regclass,
-        'public.identity_credential_mail_outbox'::pg_catalog.regclass
+        'public.identity_credential_mail_outbox'::pg_catalog.regclass,
+        'public.async_jobs'::pg_catalog.regclass,
+        'public.prediction_execution_snapshots'::pg_catalog.regclass,
+        'public.failed_predictions'::pg_catalog.regclass,
+        'public.datasets'::pg_catalog.regclass,
+        'public.dataset_sources'::pg_catalog.regclass,
+        'public.dataset_scan_runs'::pg_catalog.regclass,
+        'public.dataset_registration_runs'::pg_catalog.regclass,
+        'public.dataset_quality_runs'::pg_catalog.regclass,
+        'public.dataset_quality_review_batches'::pg_catalog.regclass,
+        'public.dataset_quality_results'::pg_catalog.regclass,
+        'public.storage_locations'::pg_catalog.regclass,
+        'public.storage_connections'::pg_catalog.regclass
     ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;
