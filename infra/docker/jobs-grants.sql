@@ -360,6 +360,7 @@ BEGIN
         RAISE EXCEPTION 'Ordinary runtime LOGIN has Jobs claim, publication or private table authority';
     END IF;
     IF NOT has_function_privilege(v_app_oid,'yoao_jobs_v1.prepare_dispatch(jsonb)','EXECUTE')
+       OR NOT has_function_privilege(v_app_oid,'yoao_jobs_v1.prepare_media_delivery(jsonb)','EXECUTE')
        OR NOT has_function_privilege(v_app_oid,'yoao_jobs_v1.finish_dispatch(jsonb)','EXECUTE')
        OR NOT has_function_privilege(v_app_oid,'yoao_jobs_v1.dispatch_status(uuid)','EXECUTE') THEN
         RAISE EXCEPTION 'Install the ordinary runtime grants before Jobs recovery';

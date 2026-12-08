@@ -559,6 +559,7 @@ GRANT EXECUTE ON FUNCTION
     yoao_jobs_v1.mark_dispatch_failed(uuid,timestamptz,text),
     yoao_jobs_v1.prediction_mask_object_retained(uuid),
     yoao_jobs_v1.prepare_dispatch(jsonb),
+    yoao_jobs_v1.prepare_media_delivery(jsonb),
     yoao_jobs_v1.read_batch_result_execution(jsonb),
     yoao_jobs_v1.read_job(uuid),
     yoao_jobs_v1.read_job_execution_snapshot(uuid),

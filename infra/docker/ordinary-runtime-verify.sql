@@ -235,6 +235,7 @@ BEGIN
     END LOOP;
     FOREACH signature IN ARRAY ARRAY[
         'yoao_jobs_v1.prepare_dispatch(jsonb)',
+        'yoao_jobs_v1.prepare_media_delivery(jsonb)',
         'yoao_jobs_v1.finish_dispatch(jsonb)',
         'yoao_jobs_v1.async_job_list_page(uuid,text,text[],text[],uuid,text,integer,integer)',
         'yoao_jobs_v1.async_job_list_page_scoped(uuid,text,text[],text[],uuid,text,integer,integer,boolean)',
