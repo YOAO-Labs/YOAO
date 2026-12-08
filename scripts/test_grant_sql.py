@@ -207,7 +207,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "e2e_fixture",
             "groups",
             "invitations",
-            "keys",
             "offboarding",
             "platform_roles",
             "recovery",

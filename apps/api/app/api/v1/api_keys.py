@@ -1,165 +1,147 @@
-"""Public API-key commands consumed through the independent Identity owner."""
+"""Public API-key management endpoints backed directly by SQLAlchemy."""
 
 from __future__ import annotations
 
+import asyncio
+import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.key_contract import KeyFailure, decode_key_request
+from app.db.models.api_key import ApiKey
+from app.db.pg_errors import raise_for_pg_contention
+from app.deps import get_current_principal, get_db
 from app.modules.identity.contract import Principal
-from app.deps import bearer_scheme, get_current_principal, get_db
+from app.modules.identity.security import hash_api_key
 from app.schemas.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyOut, ApiKeyUpdate
-from app.services.api_key_contracts import ApiKeyManagementPort
-from app.services.api_key_service import IdentityKeyManagement
-from app.services.identity_contracts import IdentityGatewayUnavailable
-from app.services.identity_gateway import IdentityGateway, get_identity_gateway
 
 router = APIRouter()
-_UNAUTHENTICATED = {
-    "credential_invalid",
-    "credential_revoked",
-    "generation_outdated",
-    "token_expired",
-    "user_inactive",
-    "invalid_account_role",
-}
 
 
-def get_api_key_management(
-    db: AsyncSession = Depends(get_db),
-    identity: IdentityGateway = Depends(get_identity_gateway),
-) -> ApiKeyManagementPort:
-    return IdentityKeyManagement(db, identity)
+def _generate_plaintext_key() -> str:
+    return f"ak_{secrets.token_urlsafe(24)}"
 
 
-def _unauthenticated():
-    raise HTTPException(
-        status_code=401, detail="无效的认证凭据", headers={"WWW-Authenticate": "Bearer"}
-    )
-
-
-async def _execute(request, credentials, api_keys, operation, payload):
-    token = credentials.credentials
-    if not isinstance(token, str) or not 1 <= len(token) <= 16384:
-        _unauthenticated()
+async def _lock_active_key(
+    db: AsyncSession, *, key_id: uuid.UUID, user_id: uuid.UUID
+) -> ApiKey:
     try:
-        command = decode_key_request(
-            {
-                "schema": "aap-identity-keys/v1",
-                "operation": operation,
-                "operation_id": str(uuid.uuid4()),
-                "token": token,
-                "payload": payload,
-            }
-        )
-        reply = await api_keys.execute(command)
-    except KeyFailure as error:
-        if error.code in _UNAUTHENTICATED:
-            _unauthenticated()
-        if error.code == "key_not_found":
-            raise HTTPException(
-                status_code=404, detail="API key 不存在或已吊销"
-            ) from None
-        if error.code == "operation_conflict":
-            raise HTTPException(
-                status_code=409, detail={"reason": "operation_conflict"}
-            ) from None
-        raise HTTPException(status_code=503, detail="身份凭据服务暂不可用") from None
-    except IdentityGatewayUnavailable:
-        raise HTTPException(status_code=503, detail="身份凭据服务暂不可用") from None
-    principal = reply.principal
-    admitted = getattr(request.state, "identity_principal", None)
-    if (
-        admitted is None
-        or any(
-            getattr(principal, field) != getattr(admitted, field)
-            for field in ("actor_id", "credential_type", "credential_id", "generation")
-        )
-        or (
-            principal.credential_type == "jwt"
-            and principal.expires_at != admitted.expires_at
-        )
-    ):
-        raise HTTPException(status_code=503, detail="身份凭据服务返回了不匹配的主体")
-    request.state.identity_principal = principal
-    is_key = principal.credential_type == "api_key"
-    request.state.api_key_scopes = list(principal.scopes or []) if is_key else None
-    request.state.api_key_id = str(principal.credential_id) if is_key else None
-    return reply.model_dump(mode="python", by_alias=True)["data"]
+        key = (
+            await db.execute(
+                select(ApiKey)
+                .where(
+                    ApiKey.id == key_id,
+                    ApiKey.user_id == user_id,
+                    ApiKey.revoked_at.is_(None),
+                )
+                .with_for_update(nowait=True)
+            )
+        ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="API key 正在被其他操作修改，请稍后重试")
+        raise
+    if key is None:
+        raise HTTPException(status_code=404, detail="API key 不存在或已吊销")
+    return key
 
 
 @router.get("", response_model=list[ApiKeyOut])
 async def list_my_keys(
-    request: Request,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    api_keys: ApiKeyManagementPort = Depends(get_api_key_management),
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    data = await _execute(request, credentials, api_keys, "list_api_keys", {})
-    return data["items"]
+    rows = (
+        await db.execute(
+            select(ApiKey)
+            .where(ApiKey.user_id == principal.actor_id)
+            .order_by(ApiKey.created_at.desc(), ApiKey.id.desc())
+        )
+    ).scalars()
+    return list(rows)
 
 
 @router.post("", response_model=ApiKeyCreated, status_code=201)
 async def create_my_key(
-    request: Request,
     data: ApiKeyCreate,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    api_keys: ApiKeyManagementPort = Depends(get_api_key_management),
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await _execute(
-        request, credentials, api_keys, "create_api_key", data.model_dump(mode="json")
+    plaintext = _generate_plaintext_key()
+    key_hash = await asyncio.to_thread(hash_api_key, plaintext)
+    now = datetime.now(timezone.utc)
+    expires_at = (
+        now + timedelta(days=data.expires_in_days)
+        if data.expires_in_days is not None
+        else None
     )
-    return {**result["key"], "plaintext": result["plaintext"]}
+    key = ApiKey(
+        user_id=principal.actor_id,
+        name=data.name,
+        key_prefix=plaintext[:12],
+        key_hash=key_hash,
+        scopes=list(data.scopes),
+        expires_at=expires_at,
+    )
+    db.add(key)
+    await db.commit()
+    await db.refresh(key)
+    return ApiKeyCreated(
+        **ApiKeyOut.model_validate(key).model_dump(), plaintext=plaintext
+    )
 
 
 @router.patch("/{key_id}", response_model=ApiKeyOut)
 async def update_my_key(
     key_id: uuid.UUID,
-    request: Request,
     data: ApiKeyUpdate,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    api_keys: ApiKeyManagementPort = Depends(get_api_key_management),
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await _execute(
-        request,
-        credentials,
-        api_keys,
-        "update_api_key",
-        {
-            "key_id": str(key_id),
-            "patch": data.model_dump(mode="json", exclude_unset=True),
-        },
-    )
-    return result["key"]
+    key = await _lock_active_key(db, key_id=key_id, user_id=principal.actor_id)
+    fields = data.model_fields_set
+    if "name" in fields and data.name is not None:
+        key.name = data.name
+    if "scopes" in fields and data.scopes is not None:
+        key.scopes = list(data.scopes)
+    if "expires_in_days" in fields:
+        key.expires_at = (
+            datetime.now(timezone.utc) + timedelta(days=data.expires_in_days)
+            if data.expires_in_days is not None
+            else None
+        )
+    await db.commit()
+    await db.refresh(key)
+    return key
 
 
 @router.post("/{key_id}/rotate", response_model=ApiKeyCreated)
 async def rotate_my_key(
     key_id: uuid.UUID,
-    request: Request,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    api_keys: ApiKeyManagementPort = Depends(get_api_key_management),
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await _execute(
-        request, credentials, api_keys, "rotate_api_key", {"key_id": str(key_id)}
+    key = await _lock_active_key(db, key_id=key_id, user_id=principal.actor_id)
+    plaintext = _generate_plaintext_key()
+    key.key_prefix = plaintext[:12]
+    key.key_hash = await asyncio.to_thread(hash_api_key, plaintext)
+    key.last_used_at = None
+    await db.commit()
+    await db.refresh(key)
+    return ApiKeyCreated(
+        **ApiKeyOut.model_validate(key).model_dump(), plaintext=plaintext
     )
-    return {**result["key"], "plaintext": result["plaintext"]}
 
 
 @router.delete("/{key_id}", status_code=204)
 async def revoke_my_key(
     key_id: uuid.UUID,
-    request: Request,
-    _principal: Principal = Depends(get_current_principal),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    api_keys: ApiKeyManagementPort = Depends(get_api_key_management),
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    await _execute(
-        request, credentials, api_keys, "revoke_api_key", {"key_id": str(key_id)}
-    )
+    key = await _lock_active_key(db, key_id=key_id, user_id=principal.actor_id)
+    key.revoked_at = datetime.now(timezone.utc)
+    await db.commit()
