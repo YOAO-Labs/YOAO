@@ -9,33 +9,17 @@ import {
   useState,
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
-  type SetStateAction,
 } from "react";
-import {
-  Stage,
-  Layer,
-  Image as KonvaImage,
-  Rect,
-  Line,
-  Circle,
-  Group,
-  Label,
-  Tag,
-  Text,
-  Shape,
-} from "react-konva";
+import { Stage, Layer, Image as KonvaImage, Line } from "react-konva";
 import type Konva from "konva";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import { ContextMenu } from "@/components/ui/ContextMenu";
 import type { PendingDrawing, Tool } from "../state/useWorkbenchState";
-import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
 import type { AiBox } from "../state/transforms";
 import { useElementSize, type Viewport } from "../state/useViewportTransform";
-import { applyResize, applyRotatedResize, type ResizeDirection } from "./ResizeHandles";
-import { classColorForCanvas, displayClassName, hexToRgb, hexToRgba } from "./colors";
+import { classColorForCanvas, hexToRgb } from "./colors";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { TOOL_REGISTRY, type PolygonDraftHandle, type KeypointDraftHandle } from "./tools";
-import { CLOSE_DISTANCE } from "./tools/PolygonTool";
 import { usePolygonAutoPoints } from "./usePolygonAutoPoints";
 import { POLYGON_AUTO_POINT_LIMIT } from "./polygonAutoPoints";
 import { usePolygonBoundaryTrace } from "./usePolygonBoundaryTrace";
@@ -55,27 +39,11 @@ import {
 import type { UseMaskEditorReturn } from "../state/useMaskEditor";
 import { MaskBuffer } from "./shared/geometry/maskBuffer";
 import { MASK_BRUSH_MIN_PX, MASK_BRUSH_MAX_PX } from "../state/useMaskEditor";
-import { canEditMask } from "../state/canEditMask";
 import type { CommentCanvasDrawing } from "@/api/comments";
 import { Icon } from "@/components/ui/Icon";
-import {
-  isSelfIntersecting,
-  isSelfIntersectingIncremental,
-  moveVertex,
-  type Pt,
-} from "./polygonGeom";
+import type { Pt } from "./polygonGeom";
 import { buildSnapIndex, type SnapMatch } from "./shared/geometry/snap";
 import { BlurhashLayer } from "./BlurhashLayer";
-import { useAbortableImage } from "./useAbortableImage";
-import {
-  KonvaBox,
-  KonvaPolygon,
-  KonvaRotatedBox,
-  KonvaPolyline,
-  KonvaKeypoint,
-  keypointColorByIndex,
-  SIBLING_HIGHLIGHT_COLOR,
-} from "./ImageStageShapes";
 import {
   imageBoxFromDrag,
   type BboxCreationMode,
@@ -85,18 +53,7 @@ import {
   shouldRenderImageAnnotationShape,
   siblingHighlightChildren,
 } from "./ImageStage.helpers";
-import {
-  canTranslateAnnotationGeometry,
-  clamp01,
-  translateGeometry,
-} from "../state/geometryTranslate";
-import { BOX_LABEL_FONT_FAMILY } from "./boxVisual";
-import {
-  buildLabelText,
-  fillAlpha,
-  resolveAnnotationVisual,
-  shouldShowLabel,
-} from "./annotationVisual";
+import { resolveAnnotationVisual } from "./annotationVisual";
 import {
   buildImageContextMenuItems,
   findContextMenuAnnotationId,
@@ -104,134 +61,24 @@ import {
   type ImageContextMenuClipboardActions,
 } from "./imageStageContextMenu";
 import { wheelZoomFactor } from "./imageStageSettings";
-import { fitAwareScaleRange, zoomAtPoint } from "./shared/viewport/zoom";
-import { supportsSingleRingPolygonEdit } from "./shared/geometry/geometryEditPolicy";
+import { zoomAtPoint } from "./shared/viewport/zoom";
 import { IssueLayer } from "./image/IssueLayer";
 import { ImageStageCommentBadges } from "./ImageStageCommentBadges";
 import { useWorkbenchConfig } from "../state/useWorkbenchConfig";
 import { useWorkbenchPerf } from "./shared/useWorkbenchPerf";
-import { useRafThrottle } from "./shared/useRafThrottle";
-import { openCanvasMenuFromKey, useCanvasContextMenu } from "./useCanvasContextMenu";
+import { useCanvasContextMenuTarget } from "./useCanvasContextMenuTarget";
 import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/rasterMaskRender";
 import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
-import { RasterMaskVisual } from "./RasterMaskVisual";
 import { KonvaImageTileLayer } from "./KonvaImageTileLayer";
 import type { WorkbenchImageSource } from "./imagePyramid";
-import { useImageTileScheduler } from "./useImageTileScheduler";
 import { useImageStageFit } from "./useImageStageFit";
-import type {
-  RasterResourceCoordinator,
-  RasterResourceReservation,
-} from "./shared/rasterResourceCoordinator";
+import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
+import { ImageStageAnnotationsLayer } from "./image/ImageStageAnnotationsLayer";
+import { ImageStageOverlayLayer, SamRefineButton } from "./image/ImageStageOverlayLayer";
+import { useImageStageOverviewSource } from "./image/useImageStageOverviewSource";
+import { useImageStagePointerDrag } from "./image/useImageStagePointerDrag";
+import type { Geom, SamCandidateShape } from "./image/imageStageTypes";
 import styles from "./ImageStage.module.css";
-
-type Geom = { x: number; y: number; w: number; h: number };
-type Drag =
-  | { kind: "draw"; sx: number; sy: number; cx: number; cy: number; fromCenter?: boolean }
-  | {
-      kind: "samProbe";
-      mode: "point" | "bbox" | "exemplar";
-      sx: number;
-      sy: number;
-      cx: number;
-      cy: number;
-      alt: boolean;
-    }
-  | { kind: "samScribble"; points: [number, number][]; alt: boolean }
-  | { kind: "move"; id: string; start: Geom; sx: number; sy: number; cur: Geom; alt: boolean }
-  | {
-      kind: "moveRotatedBox";
-      id: string;
-      start: RotatedBboxGeometry;
-      sx: number;
-      sy: number;
-      cur: RotatedBboxGeometry;
-    }
-  | {
-      kind: "resize";
-      id: string;
-      start: Geom;
-      sx: number;
-      sy: number;
-      dir: ResizeDirection;
-      cur: Geom;
-    }
-  | {
-      kind: "resizeRotatedBox";
-      id: string;
-      start: RotatedBboxGeometry;
-      sx: number;
-      sy: number;
-      dir: ResizeDirection;
-      cur: RotatedBboxGeometry;
-    }
-  | { kind: "polyVertex"; id: string; vidx: number; start: Pt[]; cur: Pt[] }
-  | { kind: "polyMove"; id: string; start: Pt[]; sx: number; sy: number; cur: Pt[] }
-  | { kind: "kpNode"; id: string; nidx: number; start: Keypoint[]; cur: Keypoint[] }
-  | { kind: "pan"; sx: number; sy: number }
-  | { kind: "canvasStroke"; points: number[] }
-  | { kind: "maskBrush"; lastX: number; lastY: number }
-  | { kind: "maskSlice"; start: [number, number]; end: [number, number] }
-  | { kind: "maskLasso"; points: [number, number][] }
-  | { kind: "rotateBox"; id: string; cx: number; cy: number; startAngle: number; cur: number };
-
-function translatePolygon(points: Pt[], dx: number, dy: number): Pt[] {
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity;
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const cdx = Math.max(-minX, Math.min(1 - maxX, dx));
-  const cdy = Math.max(-minY, Math.min(1 - maxY, dy));
-  return points.map(([x, y]) => [x + cdx, y + cdy] as Pt);
-}
-
-function rotatedBboxChanged(before: RotatedBboxGeometry, after: RotatedBboxGeometry): boolean {
-  return (
-    before.cx !== after.cx ||
-    before.cy !== after.cy ||
-    before.w !== after.w ||
-    before.h !== after.h ||
-    before.angle !== after.angle
-  );
-}
-
-function SamRefineButton({
-  left,
-  top,
-  onClick,
-}: {
-  left: number;
-  top: number;
-  onClick: React.MouseEventHandler<HTMLButtonElement>;
-}) {
-  const ref = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.setProperty("--sam-refine-left", `${left}px`);
-    el.style.setProperty("--sam-refine-top", `${top - 32}px`);
-  }, [left, top]);
-
-  return (
-    <button
-      ref={ref}
-      type="button"
-      onClick={onClick}
-      data-testid="sam-candidate-refine"
-      className={styles.samRefineButton}
-      title="精修 SAM 候选 (R)"
-    >
-      ✎ 精修 <kbd className={styles.samRefineKey}>R</kbd>
-    </button>
-  );
-}
 
 interface ImageStageProps {
   resourceCoordinator?: RasterResourceCoordinator;
@@ -301,12 +148,7 @@ interface ImageStageProps {
         }
       | { kind: "exemplar"; bbox: [number, number, number, number]; alt: boolean },
   ) => void;
-  samCandidates?: {
-    id: string;
-    type: "polygonlabels" | "rectanglelabels";
-    points?: [number, number][];
-    bbox?: { x: number; y: number; width: number; height: number };
-  }[];
+  samCandidates?: SamCandidateShape[];
   samMaskRecords?: readonly RasterMaskRenderRecord<"interactive">[];
   onSelectSamMaskCandidate?: (candidateId: string) => void;
   samActiveIdx?: number;
@@ -351,115 +193,8 @@ interface ImageStageProps {
   onOpenAnnotationComments?: (annotationId: string) => void;
 }
 
-type SamCandidateShape = {
-  id: string;
-  type: "polygonlabels" | "rectanglelabels";
-  points?: [number, number][];
-  bbox?: { x: number; y: number; width: number; height: number };
-};
-
-const SAM_CANDIDATE_STROKE = "#a855f7";
-const SAM_DASH: [number, number] = [6, 4];
-const SAM_DASH_PERIOD = SAM_DASH[0] + SAM_DASH[1];
-const SAM_FLOW_SPEED = 22;
 const MASK_OPERATION_PREVIEW_COLOR = [245, 158, 11] as const;
 const MASK_INSTANCE_PREVIEW_COLOR = [14, 165, 233] as const;
-
-function SamCandidateOverlay({
-  candidates,
-  activeIdx,
-  imgW,
-  imgH,
-  scale,
-  tool,
-}: {
-  candidates: SamCandidateShape[];
-  activeIdx: number;
-  imgW: number;
-  imgH: number;
-  scale: number;
-  tool: string;
-}) {
-  const hasCandidates = candidates.length > 0;
-  const [dashOffset, setDashOffset] = useState(0);
-  useEffect(() => {
-    if (!hasCandidates) return;
-    let raf = 0;
-    let start: number | null = null;
-    const loop = (t: number) => {
-      if (start === null) start = t;
-      setDashOffset(-(((t - start) / 1000) * SAM_FLOW_SPEED) % SAM_DASH_PERIOD);
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [hasCandidates]);
-
-  if (!hasCandidates) return null;
-
-  const dash = [SAM_DASH[0] / scale, SAM_DASH[1] / scale];
-  const offset = dashOffset / scale;
-
-  return (
-    <>
-      {candidates.map((c, idx) => {
-        const isActive = idx === activeIdx;
-        const strokeWidth = (isActive ? 3.5 : 2.5) / scale;
-        const fillRgba = hexToRgba(SAM_CANDIDATE_STROKE, isActive ? 0.18 : 0.08);
-        const opacity = isActive ? 1 : 0.7;
-        const common = {
-          stroke: SAM_CANDIDATE_STROKE,
-          strokeWidth,
-          dash,
-          dashOffset: offset,
-          fill: fillRgba,
-          opacity,
-          listening: false as const,
-        };
-
-        if (tool === "magic-box" && c.points && c.points.length >= 3) {
-          let minX = Infinity,
-            minY = Infinity,
-            maxX = -Infinity,
-            maxY = -Infinity;
-          for (const [x, y] of c.points) {
-            if (x < minX) minX = x;
-            if (y < minY) minY = y;
-            if (x > maxX) maxX = x;
-            if (y > maxY) maxY = y;
-          }
-          if (!isFinite(minX)) return null;
-          return (
-            <Rect
-              key={c.id}
-              x={minX * imgW}
-              y={minY * imgH}
-              width={(maxX - minX) * imgW}
-              height={(maxY - minY) * imgH}
-              {...common}
-            />
-          );
-        }
-        if (c.type === "rectanglelabels" && c.bbox) {
-          return (
-            <Rect
-              key={c.id}
-              x={c.bbox.x * imgW}
-              y={c.bbox.y * imgH}
-              width={c.bbox.width * imgW}
-              height={c.bbox.height * imgH}
-              {...common}
-            />
-          );
-        }
-        if (!c.points || c.points.length < 3) return null;
-        const flat: number[] = [];
-        for (const [x, y] of c.points) flat.push(x * imgW, y * imgH);
-        return <Line key={c.id} points={flat} closed {...common} />;
-      })}
-    </>
-  );
-}
 
 function ImageCanvasStage({
   hasSource,
@@ -471,10 +206,6 @@ function ImageCanvasStage({
     if (ready) setStarted(true);
   }, [ready]);
   return started || ready ? <Stage {...props} /> : null;
-}
-
-function ContentLayer({ empty, ...props }: ComponentProps<typeof Layer> & { empty: boolean }) {
-  return empty ? null : <Layer {...props} />;
 }
 
 export function ImageStage({
@@ -605,133 +336,31 @@ export function ImageStage({
   userBoxesRef.current = userBoxes;
   const { ref: setContainerNode, size: vpSize } = useElementSize(containerRef);
 
-  const resolvedImageSource = useMemo<WorkbenchImageSource | null>(() => {
-    if (imageSource !== undefined) return imageSource;
-    if (!fileUrl) return null;
-    return {
-      kind: "single",
-      identity: mediaKey ?? fileUrl,
-      url: fileUrl,
-      width: imageWidth ?? undefined,
-      height: imageHeight ?? undefined,
-      blurhash: blurhash ?? undefined,
-    };
-  }, [blurhash, fileUrl, imageHeight, imageSource, imageWidth, mediaKey]);
-  const imageIdentity = resolvedImageSource?.identity ?? "";
-  const [pyramidRetryState, setPyramidRetryState] = useState<"idle" | "pending" | "failed">("idle");
-  useEffect(() => setPyramidRetryState("idle"), [imageIdentity]);
-  const retryImagePyramid = useCallback(async () => {
-    if (!onRetryImagePyramid || pyramidRetryState === "pending") return;
-    setPyramidRetryState("pending");
-    try {
-      await onRetryImagePyramid();
-      setPyramidRetryState("idle");
-    } catch {
-      setPyramidRetryState("failed");
-    }
-  }, [onRetryImagePyramid, pyramidRetryState]);
-  const previewUrl =
-    resolvedImageSource?.kind === "single"
-      ? resolvedImageSource.url
-      : (resolvedImageSource?.overviewUrl ?? resolvedImageSource?.thumbnailUrl ?? null);
-  const imageSourceRef = useRef<{ identity: string; url: string | null }>({
-    identity: imageIdentity,
-    url: previewUrl,
-  });
-  if (imageSourceRef.current.identity !== imageIdentity) {
-    imageSourceRef.current = { identity: imageIdentity, url: previewUrl };
-  } else if (!imageSourceRef.current.url && previewUrl) {
-    imageSourceRef.current.url = previewUrl;
-  }
-  const previewSourceUrl = imageSourceRef.current.url;
-  const decoded = resolvedImageSource?.kind === "single" ? resolvedImageSource.image : undefined;
-  const [loaded, loadStatus] = useAbortableImage(decoded ? "" : (previewSourceUrl ?? ""));
-  const image = decoded ?? loaded;
-  const imageStatus = decoded ? "loaded" : loadStatus;
-  const overviewResourceRef = useRef<RasterResourceReservation | null>(null);
-  const [overviewAdmitted, setOverviewAdmitted] = useState(() => !resourceCoordinator);
-  const [overviewLifecycleEpoch, setOverviewLifecycleEpoch] = useState(0);
-  useEffect(() => {
-    overviewResourceRef.current?.release();
-    overviewResourceRef.current = null;
-    if (!resourceCoordinator) {
-      setOverviewAdmitted(true);
-      return;
-    }
-    if (!image?.naturalWidth || !image.naturalHeight) {
-      setOverviewAdmitted(false);
-      return;
-    }
-    const reservation = resourceCoordinator.tryReserve({
-      owner: "background",
-      category: "background-coverage",
-      priority: 1,
-      bytes: image.naturalWidth * image.naturalHeight * 4,
-      reconstructible: true,
-      pinned: true,
-    });
-    if (!reservation || !reservation.commit()) {
-      reservation?.release();
-      setOverviewAdmitted(false);
-      return;
-    }
-    overviewResourceRef.current = reservation;
-    setOverviewAdmitted(true);
-    return () => {
-      reservation.release();
-      if (overviewResourceRef.current === reservation) overviewResourceRef.current = null;
-    };
-  }, [image, imageIdentity, overviewLifecycleEpoch, resourceCoordinator]);
-  useEffect(() => {
-    if (!resourceCoordinator || typeof window === "undefined") return;
-    const onPageHide = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      overviewResourceRef.current?.release();
-      overviewResourceRef.current = null;
-      setOverviewAdmitted(false);
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setOverviewLifecycleEpoch((value) => value + 1);
-    };
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("pageshow", onPageShow);
-    };
-  }, [resourceCoordinator]);
-  const displayImage = overviewAdmitted ? image : undefined;
-  const sourceWidth =
-    resolvedImageSource?.kind === "pyramid"
-      ? resolvedImageSource.manifest.width
-      : resolvedImageSource?.kind === "pyramid-pending" ||
-          resolvedImageSource?.kind === "pyramid-failed"
-        ? resolvedImageSource.width
-        : resolvedImageSource?.width;
-  const sourceHeight =
-    resolvedImageSource?.kind === "pyramid"
-      ? resolvedImageSource.manifest.height
-      : resolvedImageSource?.kind === "pyramid-pending" ||
-          resolvedImageSource?.kind === "pyramid-failed"
-        ? resolvedImageSource.height
-        : resolvedImageSource?.height;
-  const imgW = sourceWidth || imageWidth || image?.naturalWidth || 900;
-  const imgH = sourceHeight || imageHeight || image?.naturalHeight || 600;
-  const imageScaleRange = useMemo(
-    () => fitAwareScaleRange(vpSize.w, vpSize.h, imgW, imgH),
-    [imgH, imgW, vpSize.h, vpSize.w],
-  );
-  const imageLoaded = !!displayImage?.naturalWidth;
-  const dimsReady = !!(
-    (sourceWidth && sourceHeight) ||
-    (imageWidth && imageHeight) ||
-    imageLoaded ||
-    imageStatus === "failed"
-  );
-  const imageTiles = useImageTileScheduler({
-    source: resolvedImageSource,
-    viewport: vp,
-    viewportSize: vpSize,
+  const {
+    resolvedImageSource,
+    imageIdentity,
+    previewSourceUrl,
+    overviewAdmitted,
+    pyramidRetryState,
+    retryImagePyramid,
+    imageStatus,
+    displayImage,
+    imgW,
+    imgH,
+    imageScaleRange,
+    imageLoaded,
+    dimsReady,
+    imageTiles,
+  } = useImageStageOverviewSource({
+    fileUrl,
+    imageSource,
+    onRetryImagePyramid,
+    mediaKey,
+    blurhash,
+    imageWidth,
+    imageHeight,
+    vp,
+    vpSize,
     resourceCoordinator,
   });
   const maskCursorNodeRef = useRef<Konva.Circle>(null);
@@ -844,50 +473,11 @@ export function ImageStage({
     onStageGeometry?.({ imgW, imgH, vpSize });
   }, [imgW, imgH, vpSize, onStageGeometry]);
 
-  const [drag, setDragState] = useState<Drag | null>(null);
-  const contextMenu = useCanvasContextMenu();
-  const [contextMenuTargetId, setContextMenuTargetId] = useState<string | null>(null);
+  const contextMenu = useCanvasContextMenuTarget<string | null>(null);
   const rightDownRef = useRef<{ x: number; y: number } | null>(null);
-  const dragRef = useRef<Drag | null>(null);
-  const setDrag = useCallback((update: SetStateAction<Drag | null>) => {
-    const next = typeof update === "function" ? update(dragRef.current) : update;
-    dragRef.current = next;
-    setDragState(next);
-  }, []);
-  const { schedule, flush, cancel } = useRafThrottle();
-
-  useEffect(() => {
-    const cancelDrawing = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isWorkbenchInteractionBlocked(event)) return;
-      if (dragRef.current?.kind !== "draw" && dragRef.current?.kind !== "maskSlice") return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      dragRef.current = null;
-      setDrag(null);
-    };
-    window.addEventListener("keydown", cancelDrawing, true);
-    return () => window.removeEventListener("keydown", cancelDrawing, true);
-  }, [setDrag]);
-
-  useLayoutEffect(() => {
-    if (dragRef.current?.kind !== "maskSlice") return;
-    dragRef.current = null;
-    setDrag(null);
-  }, [
-    imageIdentity,
-    primarySelectedBox?.id,
-    primarySelectedBox?.version,
-    setDrag,
-    maskEditor?.buffer,
-    maskEditor?.tool,
-    tool,
-    readOnly,
-  ]);
-
-  const closeContextMenu = useCallback(() => {
-    contextMenu.close();
-    setContextMenuTargetId(null);
-  }, [contextMenu]);
+  const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number } | null>(null);
+  const [snapIndicator, setSnapIndicator] = useState<{ x: number; y: number } | null>(null);
+  const closeContextMenu = contextMenu.close;
 
   const toImg = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1031,417 +621,33 @@ export function ImageStage({
     workbenchConfig.image.zoomStepFactor,
   ]);
 
-  const dragging = !!drag;
-  useEffect(() => {
-    if (!dragging) cancel();
-  }, [cancel, dragging]);
-  const dragOwnerRef = useRef({ imageIdentity, readOnly, tool });
-  useLayoutEffect(() => {
-    const previous = dragOwnerRef.current;
-    if (
-      previous.imageIdentity === imageIdentity &&
-      previous.readOnly === readOnly &&
-      previous.tool === tool
-    ) {
-      return;
-    }
-    dragOwnerRef.current = { imageIdentity, readOnly, tool };
-    cancel();
-    if (dragRef.current?.kind === "maskBrush") maskEditor?.endStroke();
-    setDrag(null);
-    setSnapIndicator(null);
-  }, [cancel, imageIdentity, maskEditor, readOnly, setDrag, tool]);
-  useEffect(() => {
-    if (!dragging) return;
-
-    const onMove = (e: PointerEvent | MouseEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      if (d.kind === "pan") {
-        const dx = e.movementX;
-        const dy = e.movementY;
-        schedule(() => setVp((cur) => ({ ...cur, tx: cur.tx + dx, ty: cur.ty + dy })));
-        return;
-      }
-      const pt =
-        d.kind === "maskSlice"
-          ? toImg(Math.floor(e.clientX), Math.floor(e.clientY))
-          : toImg(e.clientX, e.clientY);
-      if (!pt) return;
-      if (d.kind === "maskBrush" || d.kind === "maskLasso") {
-        const inImage = isNormalizedImagePoint(pt);
-        if (d.kind === "maskBrush") updateMaskCursor(inImage ? pt : null);
-        if (!inImage) {
-          if (d.kind === "maskBrush") {
-            d.lastX = Number.NaN;
-            d.lastY = Number.NaN;
-          }
-          return;
-        }
-      }
-      if (d.kind === "draw") {
-        schedule(() =>
-          setDrag((cur) => (cur && cur.kind === "draw" ? { ...cur, cx: pt.x, cy: pt.y } : cur)),
-        );
-      } else if (d.kind === "samProbe") {
-        schedule(() =>
-          setDrag((cur) => (cur && cur.kind === "samProbe" ? { ...cur, cx: pt.x, cy: pt.y } : cur)),
-        );
-      } else if (d.kind === "samScribble") {
-        const last = d.points[d.points.length - 1];
-        const nextPoint: [number, number] = [
-          Math.max(0, Math.min(1, pt.x)),
-          Math.max(0, Math.min(1, pt.y)),
-        ];
-        if (last && Math.hypot(nextPoint[0] - last[0], nextPoint[1] - last[1]) >= 0.002) {
-          if (d.points.length >= 8192) return;
-          const nextDrag: Drag = { ...d, points: [...d.points, nextPoint] };
-          dragRef.current = nextDrag;
-          schedule(() => {
-            const latest = dragRef.current;
-            setDrag(latest?.kind === "samScribble" ? latest : null);
-          });
-        }
-      } else if (d.kind === "move") {
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "move") return cur;
-            const dx = pt.x - cur.sx;
-            const dy = pt.y - cur.sy;
-            return {
-              ...cur,
-              cur: {
-                ...cur.start,
-                x: Math.max(0, Math.min(1 - cur.start.w, cur.start.x + dx)),
-                y: Math.max(0, Math.min(1 - cur.start.h, cur.start.y + dy)),
-              },
-            };
-          }),
-        );
-      } else if (d.kind === "resize") {
-        const shiftKey = e.shiftKey;
-        const altKey = e.altKey;
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "resize") return cur;
-            const next = applyResize(
-              { ...cur.start, id: "", cls: "", conf: 1, source: "manual" } as Annotation,
-              { x: cur.sx, y: cur.sy },
-              pt,
-              cur.dir,
-              { shiftKey, altKey },
-            );
-            return { ...cur, cur: next };
-          }),
-        );
-      } else if (d.kind === "moveRotatedBox") {
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "moveRotatedBox") return cur;
-            return {
-              ...cur,
-              cur: {
-                ...cur.start,
-                cx: clamp01(cur.start.cx + pt.x - cur.sx),
-                cy: clamp01(cur.start.cy + pt.y - cur.sy),
-              },
-            };
-          }),
-        );
-      } else if (d.kind === "resizeRotatedBox") {
-        const shiftKey = e.shiftKey;
-        const altKey = e.altKey;
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "resizeRotatedBox") return cur;
-            const next = applyRotatedResize(
-              cur.start,
-              { x: cur.sx, y: cur.sy },
-              pt,
-              cur.dir,
-              { w: imgW, h: imgH },
-              { shiftKey, altKey },
-            );
-            return { ...cur, cur: next };
-          }),
-        );
-      } else if (d.kind === "polyVertex") {
-        const snapped = snapImagePoint(pt, e, d.id);
-        setSnapIndicator(snapped.match ? snapped.point : null);
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "polyVertex") return cur;
-            return {
-              ...cur,
-              cur: moveVertex(cur.cur, cur.vidx, [snapped.point.x, snapped.point.y]),
-            };
-          }),
-        );
-      } else if (d.kind === "polyMove") {
-        setSnapIndicator(null);
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "polyMove") return cur;
-            return { ...cur, cur: translatePolygon(cur.start, pt.x - cur.sx, pt.y - cur.sy) };
-          }),
-        );
-      } else if (d.kind === "kpNode") {
-        const cx = Math.max(0, Math.min(1, pt.x));
-        const cy = Math.max(0, Math.min(1, pt.y));
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "kpNode") return cur;
-            const next = cur.cur.map((kp, i) => (i === cur.nidx ? { ...kp, x: cx, y: cy } : kp));
-            return { ...cur, cur: next };
-          }),
-        );
-      } else if (d.kind === "canvasStroke") {
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "canvasStroke") return cur;
-            return { ...cur, points: [...cur.points, pt.x, pt.y] };
-          }),
-        );
-      } else if (d.kind === "maskBrush") {
-        if (!maskEditor || maskCompareActive) return;
-        const phase =
-          maskEditor.phase ?? (maskEditor.dirty ? "dirty" : maskEditor.active ? "ready" : "idle");
-        if (
-          !canEditMask({
-            taskReadOnly: readOnly,
-            annotationLocked: !!primarySelectedBox?.is_locked,
-            trackLocked: false,
-            segmentLocked: false,
-            editorPhase: phase,
-          })
-        )
-          return;
-        const px = pt.x * imgW;
-        const py = pt.y * imgH;
-        if (!Number.isFinite(d.lastX) || !Number.isFinite(d.lastY)) {
-          maskEditor.paintAt(px, py);
-          d.lastX = px;
-          d.lastY = py;
-          return;
-        }
-        const dx = px - d.lastX;
-        const dy = py - d.lastY;
-        const dist = Math.hypot(dx, dy);
-        const step = Math.max(1, maskEditor.radius / 2);
-        const n = Math.max(1, Math.floor(dist / step));
-        for (let i = 1; i <= n; i++) {
-          const t = i / n;
-          maskEditor.paintAt(d.lastX + dx * t, d.lastY + dy * t);
-        }
-        d.lastX = px;
-        d.lastY = py;
-      } else if (d.kind === "maskSlice") {
-        if (maskCompareActive) return;
-        d.end = [Math.max(0, Math.min(1, pt.x)), Math.max(0, Math.min(1, pt.y))];
-        setDrag({ ...d });
-      } else if (d.kind === "maskLasso") {
-        if (maskCompareActive) return;
-        const px = pt.x * imgW;
-        const py = pt.y * imgH;
-        const previous = d.points[d.points.length - 1];
-        if (!previous || Math.hypot(px - previous[0], py - previous[1]) >= 1) {
-          d.points.push([px, py]);
-          setDrag({ ...d, points: [...d.points] });
-        }
-      } else if (d.kind === "rotateBox") {
-        schedule(() =>
-          setDrag((cur) => {
-            if (!cur || cur.kind !== "rotateBox") return cur;
-            const dx = (pt.x - cur.cx) * imgW;
-            const dy = (pt.y - cur.cy) * imgH;
-            let deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
-            deg = ((deg % 360) + 360) % 360;
-            return { ...cur, cur: deg };
-          }),
-        );
-      }
-    };
-    const onUp = (event: PointerEvent | MouseEvent) => {
-      flush();
-      const d = dragRef.current;
-      if (d) {
-        if (d.kind === "draw") {
-          const end = toImg(event.clientX, event.clientY);
-          const { x, y, w, h } = imageBoxFromDrag(end ? { ...d, cx: end.x, cy: end.y } : d);
-          if (Math.max(w * imgW, h * imgH) >= 3) {
-            if (tool === "rotated-box") onCommitRotatedBbox?.({ x, y, w, h });
-            else onCommitDrawing?.({ x, y, w, h });
-          }
-        } else if (d.kind === "rotateBox") {
-          const target = userBoxes.find((bx) => bx.id === d.id);
-          const g = target?.geometry;
-          if (g && g.type === "rotated_bbox" && d.cur !== d.startAngle) {
-            onCommitRotateBbox?.(d.id, g, { ...g, angle: d.cur });
-          }
-        } else if (d.kind === "samProbe") {
-          if (d.mode === "point") {
-            onSamPrompt?.({ kind: "point", pt: [d.sx, d.sy], alt: d.alt });
-          } else {
-            const x1 = Math.min(d.sx, d.cx);
-            const y1 = Math.min(d.sy, d.cy);
-            const x2 = Math.max(d.sx, d.cx);
-            const y2 = Math.max(d.sy, d.cy);
-            if (x2 - x1 > 0.005 && y2 - y1 > 0.005) {
-              if (d.mode === "exemplar") {
-                onSamPrompt?.({ kind: "exemplar", bbox: [x1, y1, x2, y2], alt: d.alt });
-              } else {
-                onSamPrompt?.({ kind: "bbox", bbox: [x1, y1, x2, y2] });
-              }
-            }
-          }
-        } else if (d.kind === "samScribble") {
-          if (d.points.length >= 2) {
-            onSamPrompt?.({
-              kind: "scribble",
-              points: d.points,
-              alt: d.alt,
-              width: 0.008,
-            });
-          }
-        } else if (d.kind === "move") {
-          if (d.cur.x !== d.start.x || d.cur.y !== d.start.y) {
-            let childMoves: { id: string; before: Geometry; after: Geometry }[] | undefined;
-            if (d.alt) {
-              const dx = d.cur.x - d.start.x;
-              const dy = d.cur.y - d.start.y;
-              childMoves = userBoxesRef.current
-                .filter((c) => c.parent_annotation_id === d.id && c.geometry)
-                .filter(canTranslateAnnotationGeometry)
-                .map((c) => ({
-                  id: c.id,
-                  before: c.geometry as Geometry,
-                  after: translateGeometry(c, dx, dy).geometry,
-                }));
-              if (childMoves.length === 0) childMoves = undefined;
-            }
-            onCommitMove?.(d.id, d.start, d.cur, childMoves);
-          }
-        } else if (d.kind === "resize") {
-          if (
-            d.cur.w > 0.005 &&
-            d.cur.h > 0.005 &&
-            (d.cur.x !== d.start.x ||
-              d.cur.y !== d.start.y ||
-              d.cur.w !== d.start.w ||
-              d.cur.h !== d.start.h)
-          ) {
-            onCommitResize?.(d.id, d.start, d.cur);
-          }
-        } else if (d.kind === "moveRotatedBox") {
-          if (rotatedBboxChanged(d.start, d.cur)) {
-            onCommitRotateBbox?.(d.id, d.start, d.cur);
-          }
-        } else if (d.kind === "resizeRotatedBox") {
-          if (d.cur.w > 0.005 && d.cur.h > 0.005 && rotatedBboxChanged(d.start, d.cur)) {
-            onCommitRotateBbox?.(d.id, d.start, d.cur);
-          }
-        } else if (d.kind === "polyVertex" || d.kind === "polyMove") {
-          const before = d.start;
-          const after = d.cur;
-          const changed =
-            before.length !== after.length ||
-            before.some((p, i) => p[0] !== after[i][0] || p[1] !== after[i][1]);
-          if (changed) onCommitPolygonGeometry?.(d.id, before, after);
-        } else if (d.kind === "kpNode") {
-          const before = d.start;
-          const after = d.cur;
-          const moved = before.some((p, i) => p.x !== after[i].x || p.y !== after[i].y);
-          if (moved) onCommitKeypointGeometry?.(d.id, before, after);
-        } else if (d.kind === "canvasStroke") {
-          if (d.points.length >= 4) onCanvasStrokeCommit?.(d.points, canvasStroke);
-        } else if (
-          d.kind === "maskSlice" &&
-          maskEditor &&
-          !maskCompareActive &&
-          !readOnly &&
-          !primarySelectedBox?.is_locked
-        ) {
-          const end = toImg(Math.floor(event.clientX), Math.floor(event.clientY));
-          const finalPoint: [number, number] = end
-            ? [Math.max(0, Math.min(1, end.x)), Math.max(0, Math.min(1, end.y))]
-            : d.end;
-          void maskEditor.runInstanceOperation("slice_mask", {
-            type: "slice_mask",
-            cutPath: [d.start, finalPoint],
-          });
-        } else if (
-          d.kind === "maskLasso" &&
-          d.points.length >= 3 &&
-          maskEditor &&
-          !maskCompareActive
-        ) {
-          void maskEditor.runOperation(maskEditor.tool, {
-            type: "polygon",
-            points: d.points,
-            value: maskEditor.tool === "lasso_subtract" ? 0 : 255,
-          });
-        }
-        if (d.kind === "maskBrush") {
-          maskEditor?.endStroke();
-        }
-      }
-      dragRef.current = null;
-      setDrag(null);
-      setSnapIndicator(null);
-    };
-    window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("mousemove", onMove, true);
-    window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("mouseup", onUp, true);
-    return () => {
-      window.removeEventListener("pointermove", onMove, true);
-      window.removeEventListener("mousemove", onMove, true);
-      window.removeEventListener("pointerup", onUp, true);
-      window.removeEventListener("mouseup", onUp, true);
-    };
-  }, [
-    dragging,
-    flush,
-    schedule,
-    setDrag,
+  const { drag, setDrag } = useImageStagePointerDrag({
+    imageIdentity,
+    readOnly,
+    tool,
+    imgW,
+    imgH,
     setVp,
+    userBoxes,
+    userBoxesRef,
+    primarySelectedBox,
+    maskEditor,
+    maskCompareActive,
+    canvasStroke,
     toImg,
+    snapImagePoint,
+    setSnapIndicator,
+    updateMaskCursor,
     onCommitDrawing,
     onCommitRotatedBbox,
     onCommitRotateBbox,
-    tool,
-    userBoxes,
+    onSamPrompt,
     onCommitMove,
     onCommitResize,
     onCommitPolygonGeometry,
     onCommitKeypointGeometry,
     onCanvasStrokeCommit,
-    canvasStroke,
-    onSamPrompt,
-    maskEditor,
-    maskCompareActive,
-    imgW,
-    imgH,
-    snapImagePoint,
-    readOnly,
-    primarySelectedBox?.is_locked,
-    updateMaskCursor,
-  ]);
-
-  useEffect(() => {
-    if (!maskCompareActive) return;
-    const currentDrag = dragRef.current;
-    if (currentDrag?.kind === "maskBrush") maskEditor?.endStroke();
-    if (
-      currentDrag?.kind === "maskBrush" ||
-      currentDrag?.kind === "maskLasso" ||
-      currentDrag?.kind === "maskSlice"
-    ) {
-      dragRef.current = null;
-      setDrag(null);
-    }
-    updateMaskCursor(null);
-  }, [maskCompareActive, maskEditor, setDrag, updateMaskCursor]);
+  });
 
   const customMaskCursorActive =
     tool === "mask" &&
@@ -1620,8 +826,6 @@ export function ImageStage({
     }
   }, [containerCursor, workbenchConfig.image.cssImageFilter]);
 
-  const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number } | null>(null);
-  const [snapIndicator, setSnapIndicator] = useState<{ x: number; y: number } | null>(null);
   const maskOperationPreviewBuffer = useMemo(() => {
     const preview = maskEditor?.operationPreview;
     if (!preview || preview.alpha.length !== imgW * imgH) return null;
@@ -1725,8 +929,8 @@ export function ImageStage({
     );
   }, [selectedId, userBoxes, aiBoxes]);
   const contextMenuTarget = useMemo(
-    () => userBoxes.find((annotation) => annotation.id === contextMenuTargetId) ?? null,
-    [contextMenuTargetId, userBoxes],
+    () => userBoxes.find((annotation) => annotation.id === contextMenu.target) ?? null,
+    [contextMenu.target, userBoxes],
   );
   const contextMenuSelectedAnnotations = useMemo(() => {
     if (!contextMenuTarget) return [];
@@ -1830,13 +1034,12 @@ export function ImageStage({
         closeContextMenu();
         return;
       }
-      setContextMenuTargetId(target.id);
       if (!selSet.has(target.id)) onSelectBox(target.id);
-      contextMenu.openAt(evt.clientX, evt.clientY);
+      contextMenu.openFor(evt.clientX, evt.clientY, target.id);
     },
     [
       closeContextMenu,
-      contextMenu,
+      contextMenu.openFor,
       displayedRasterMaskRecords,
       keypointDraftPending,
       onSelectBox,
@@ -1862,10 +1065,7 @@ export function ImageStage({
       aria-haspopup={keyboardMenuTarget ? "menu" : undefined}
       onKeyDown={(event) => {
         if (!keyboardMenuTarget) return;
-        openCanvasMenuFromKey(event, (x, y) => {
-          setContextMenuTargetId(keyboardMenuTarget.id);
-          contextMenu.openAt(x, y);
-        });
+        contextMenu.handleKeyDown(event, keyboardMenuTarget.id);
       }}
       onKeyDownCapture={(event) => polygonSlice.keyDown(event.nativeEvent)}
       data-image-identity={imageIdentity}
@@ -2028,486 +1228,42 @@ export function ImageStage({
             </Layer>
           )}
 
-          <ContentLayer
-            empty={!displayedPredictionMaskRecords.length && !displayedRasterMaskRecords.length}
-            name="image-mask"
-            listening={false}
-            imageSmoothingEnabled={false}
-          >
-            {displayedPredictionMaskRecords.map((record) => {
-              const candidate = aiBoxes.find((box) => box.id === record.id);
-              if (!candidate) return null;
-              const color = classColorForCanvas(candidate.cls);
-              return (
-                <RasterMaskVisual
-                  key={record.cacheKey}
-                  id={record.id}
-                  source="prediction"
-                  image={record.image}
-                  bounds={record.bounds}
-                  sourceWidth={imgW}
-                  sourceHeight={imgH}
-                  scale={vp.scale}
-                  color={color}
-                  selected={record.selected}
-                  opacityScale={fadedAiIds?.has(record.id) ? workbenchConfig.image.fadedOpacity : 1}
-                  visual={annotationVisual}
-                  labelText={buildLabelText(
-                    {
-                      className: displayClassName(candidate.cls),
-                      confidence: candidate.conf,
-                      attributes: candidate.attributes,
-                    },
-                    annotationVisual.labelContent.single,
-                  )}
-                  showLabel={shouldShowLabel(record.selected, annotationVisual.labelVisibility)}
-                />
-              );
-            })}
-            {displayedRasterMaskRecords.map((record) => {
-              const annotation = visibleUserBoxById.get(record.id);
-              const color = classColorForCanvas(annotation?.cls ?? "mask");
-              return (
-                <RasterMaskVisual
-                  key={record.cacheKey}
-                  id={record.id}
-                  image={record.image}
-                  bounds={record.bounds}
-                  sourceWidth={imgW}
-                  sourceHeight={imgH}
-                  scale={vp.scale}
-                  color={color}
-                  selected={record.selected}
-                  visual={annotationVisual}
-                  labelText={
-                    annotation
-                      ? buildLabelText(
-                          {
-                            className: displayClassName(annotation.cls),
-                            confidence: annotation.conf,
-                            attributes: annotation.attributes,
-                          },
-                          annotationVisual.labelContent.single,
-                        )
-                      : null
-                  }
-                  showLabel={shouldShowLabel(record.selected, annotationVisual.labelVisibility)}
-                />
-              );
-            })}
-          </ContentLayer>
-
-          <MaskCompareTileLayer
-            store={maskCompareStore}
-            viewport={
-              viewportBBox
-                ? {
-                    x: viewportBBox.minX * imgW,
-                    y: viewportBBox.minY * imgH,
-                    width: (viewportBBox.maxX - viewportBBox.minX) * imgW,
-                    height: (viewportBBox.maxY - viewportBBox.minY) * imgH,
-                  }
-                : null
-            }
+          <ImageStageAnnotationsLayer
+            imgW={imgW}
+            imgH={imgH}
+            scale={vp.scale}
+            readOnly={readOnly}
+            selectActive={selectActive}
+            userLayerListening={userLayerListening}
+            canEditSavedGeometry={canEditSavedGeometry}
+            hasBoundaryTrace={Boolean(boundaryTrace.trace)}
+            hasPolygonSliceSession={Boolean(polygonSlice.session)}
+            fadedOpacity={workbenchConfig.image.fadedOpacity}
+            annotationVisual={annotationVisual}
+            aiBoxes={aiBoxes}
+            fadedAiIds={fadedAiIds}
+            visibleSortedUserBoxes={visibleSortedUserBoxes}
+            visibleUserBoxById={visibleUserBoxById}
+            siblingHighlightChildBoxes={siblingHighlightChildBoxes}
+            displayedPredictionMaskRecords={displayedPredictionMaskRecords}
+            displayedRasterMaskRecords={displayedRasterMaskRecords}
+            maskCompareStore={maskCompareStore}
+            viewportBBox={viewportBBox}
+            selectedId={selectedId}
+            selSet={selSet}
+            drag={drag}
+            setDrag={setDrag}
+            keypointSchema={keypointSchema}
+            overrideGeom={overrideGeom}
+            rotatedOverride={rotatedOverride}
+            polyOverridePoints={polyOverridePoints}
+            kpOverridePoints={kpOverridePoints}
+            toImg={toImg}
+            onSelectBox={onSelectBox}
+            onUserShapeClick={handleUserShapeClick}
+            onCommitPolygonGeometry={onCommitPolygonGeometry}
+            onCommitKeypointGeometry={onCommitKeypointGeometry}
           />
-
-          <ContentLayer
-            empty={!aiBoxes.length}
-            name="ai"
-            listening={selectActive && !polygonSlice.session}
-          >
-            {aiBoxes
-              .filter((box) => box.geometry?.type !== "raster_mask")
-              .map((b) =>
-                b.polyline && b.polyline.length >= 2 ? (
-                  <KonvaPolyline
-                    key={b.id}
-                    b={b}
-                    isAi
-                    selected={selSet.has(b.id)}
-                    faded={fadedAiIds?.has(b.id) ?? false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    points={b.polyline as Pt[]}
-                    onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-                  />
-                ) : b.polygon && b.polygon.length >= 3 ? (
-                  <KonvaPolygon
-                    key={b.id}
-                    b={b}
-                    isAi
-                    selected={selSet.has(b.id)}
-                    faded={fadedAiIds?.has(b.id) ?? false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-                  />
-                ) : (
-                  <KonvaBox
-                    key={b.id}
-                    b={b}
-                    isAi
-                    selected={selSet.has(b.id)}
-                    faded={fadedAiIds?.has(b.id) ?? false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    editable={!readOnly}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-                    onMoveStart={null}
-                    onResizeStart={null}
-                  />
-                ),
-              )}
-          </ContentLayer>
-
-          <ContentLayer
-            empty={!visibleSortedUserBoxes.length && !siblingHighlightChildBoxes.length}
-            name="user"
-            listening={userLayerListening && !boundaryTrace.trace && !polygonSlice.session}
-          >
-            {visibleSortedUserBoxes.map((b) => {
-              if (!shouldRenderImageAnnotationShape(b)) return null;
-              const ov = overrideGeom(b.id);
-              const display: Annotation = ov ? { ...b, ...ov } : b;
-              const renderKey = b.render_key ?? b.id;
-              if (b.geometry?.type === "rotated_bbox") {
-                const g = b.geometry;
-                const rotPending = rotatedOverride(b.id);
-                const liveGeometry =
-                  (drag?.kind === "resizeRotatedBox" || drag?.kind === "moveRotatedBox") &&
-                  drag.id === b.id
-                    ? drag.cur
-                    : (rotPending ?? g);
-                const liveAngle =
-                  drag?.kind === "rotateBox" && drag.id === b.id ? drag.cur : liveGeometry.angle;
-                const isPrimarySingleSelect =
-                  selectedId === b.id && selSet.size === 1 && canEditSavedGeometry && !b.is_locked;
-                return (
-                  <KonvaRotatedBox
-                    key={renderKey}
-                    b={b}
-                    annotationId={b.id}
-                    geometry={liveGeometry}
-                    angle={liveAngle}
-                    isAi={false}
-                    selected={selSet.has(b.id)}
-                    editable={isPrimarySingleSelect}
-                    faded={false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    occluded={!!b.occluded}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    onClick={(evt) => handleUserShapeClick(b.id, evt)}
-                    onMoveStart={
-                      isPrimarySingleSelect
-                        ? (e) => {
-                            const pt = toImg(e.evt.clientX, e.evt.clientY);
-                            if (!pt) return;
-                            setDrag({
-                              kind: "moveRotatedBox",
-                              id: b.id,
-                              start: liveGeometry,
-                              sx: pt.x,
-                              sy: pt.y,
-                              cur: liveGeometry,
-                            });
-                          }
-                        : null
-                    }
-                    onRotateStart={
-                      isPrimarySingleSelect
-                        ? (e) => {
-                            const pt = toImg(e.evt.clientX, e.evt.clientY);
-                            if (!pt) return;
-                            setDrag({
-                              kind: "rotateBox",
-                              id: b.id,
-                              cx: g.cx,
-                              cy: g.cy,
-                              startAngle: g.angle,
-                              cur: g.angle,
-                            });
-                          }
-                        : null
-                    }
-                    onResizeStart={
-                      isPrimarySingleSelect
-                        ? (dir, e) => {
-                            const pt = toImg(e.evt.clientX, e.evt.clientY);
-                            if (!pt) return;
-                            setDrag({
-                              kind: "resizeRotatedBox",
-                              id: b.id,
-                              start: g,
-                              sx: pt.x,
-                              sy: pt.y,
-                              dir,
-                              cur: g,
-                            });
-                          }
-                        : null
-                    }
-                  />
-                );
-              }
-              if (display.polyline && display.polyline.length >= 2) {
-                const polyOv = polyOverridePoints(b.id);
-                const livePoints = polyOv ?? (display.polyline as Pt[]);
-                const isOnlySelected =
-                  selectedId === b.id && selSet.size === 1 && canEditSavedGeometry && !b.is_locked;
-                return (
-                  <KonvaPolyline
-                    key={renderKey}
-                    b={display}
-                    annotationId={b.id}
-                    isAi={false}
-                    selected={selSet.has(b.id)}
-                    faded={false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    points={livePoints}
-                    editable={isOnlySelected}
-                    occluded={!!b.occluded}
-                    onClick={(evt) => handleUserShapeClick(b.id, evt)}
-                    onVertexMouseDown={(vidx, e) => {
-                      const cur = (polyOverridePoints(b.id) ?? (b.polyline as Pt[])).slice();
-                      if (e.evt.shiftKey) {
-                        if (cur.length <= 2) return;
-                        const next = cur.slice();
-                        next.splice(vidx, 1);
-                        onCommitPolygonGeometry?.(b.id, cur, next);
-                        return;
-                      }
-                      setDrag({ kind: "polyVertex", id: b.id, vidx, start: cur, cur });
-                    }}
-                    onEdgeMouseDown={(edgeIdx, e) => {
-                      if (!e.evt.altKey) return;
-                      const pt = toImg(e.evt.clientX, e.evt.clientY);
-                      if (!pt) return;
-                      const cur = (polyOverridePoints(b.id) ?? (b.polyline as Pt[])).slice();
-                      const next = cur.slice();
-                      next.splice(edgeIdx + 1, 0, [pt.x, pt.y]);
-                      onCommitPolygonGeometry?.(b.id, cur, next);
-                    }}
-                    onBodyMouseDown={
-                      isOnlySelected
-                        ? (e) => {
-                            const pt = toImg(e.evt.clientX, e.evt.clientY);
-                            if (!pt) return;
-                            const cur = (polyOverridePoints(b.id) ?? (b.polyline as Pt[])).slice();
-                            setDrag({
-                              kind: "polyMove",
-                              id: b.id,
-                              start: cur,
-                              sx: pt.x,
-                              sy: pt.y,
-                              cur,
-                            });
-                          }
-                        : null
-                    }
-                  />
-                );
-              }
-              if (b.geometry?.type === "keypoint") {
-                const kpOv = kpOverridePoints(b.id);
-                const liveKps = kpOv ?? b.keypoints ?? [];
-                const isKpEditable =
-                  selectedId === b.id && selSet.size === 1 && canEditSavedGeometry && !b.is_locked;
-                return (
-                  <KonvaKeypoint
-                    key={renderKey}
-                    b={kpOv ? { ...display, keypoints: liveKps } : display}
-                    annotationId={b.id}
-                    isAi={false}
-                    selected={selSet.has(b.id)}
-                    faded={false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    schema={keypointSchema}
-                    editable={isKpEditable}
-                    onClick={(evt) => handleUserShapeClick(b.id, evt)}
-                    onNodeMouseDown={(nidx) => {
-                      const cur = (kpOverridePoints(b.id) ?? b.keypoints ?? []).slice();
-                      setDrag({ kind: "kpNode", id: b.id, nidx, start: cur, cur });
-                    }}
-                    onToggleVisibility={(nidx) => {
-                      const cur = (b.keypoints ?? []).slice();
-                      const p = cur[nidx];
-                      if (!p) return;
-                      const nextV = (p.v === 2 ? 1 : p.v === 1 ? 0 : 2) as Keypoint["v"];
-                      const next = cur.map((kp, i) => (i === nidx ? { ...kp, v: nextV } : kp));
-                      onCommitKeypointGeometry?.(b.id, cur, next);
-                    }}
-                  />
-                );
-              }
-              if (display.polygon && display.polygon.length >= 3) {
-                const polyOv = polyOverridePoints(b.id);
-                const livePoints = polyOv ?? (display.polygon as Pt[]);
-                const geometrySupportsDirectEdit = b.geometry
-                  ? supportsSingleRingPolygonEdit(b.geometry)
-                  : !(display.holes?.length || display.multiPolygon?.length);
-                const isOnlySelected =
-                  geometrySupportsDirectEdit &&
-                  selectedId === b.id &&
-                  selSet.size === 1 &&
-                  canEditSavedGeometry &&
-                  !b.is_locked;
-                const draggingThisVertex =
-                  drag?.kind === "polyVertex" && drag.id === b.id ? drag.vidx : -1;
-                const intersects =
-                  isOnlySelected &&
-                  (draggingThisVertex >= 0
-                    ? !isSelfIntersectingIncremental(livePoints, draggingThisVertex).ok
-                    : !isSelfIntersecting(livePoints).ok);
-                return (
-                  <KonvaPolygon
-                    key={renderKey}
-                    b={display}
-                    annotationId={b.id}
-                    isAi={false}
-                    selected={selSet.has(b.id)}
-                    faded={false}
-                    fadedOpacity={workbenchConfig.image.fadedOpacity}
-                    visual={annotationVisual}
-                    imgW={imgW}
-                    imgH={imgH}
-                    scale={vp.scale}
-                    points={livePoints}
-                    selfIntersect={intersects}
-                    viewportBBox={viewportBBox}
-                    editable={isOnlySelected}
-                    occluded={!!b.occluded}
-                    onClick={(evt) => handleUserShapeClick(b.id, evt)}
-                    onVertexMouseDown={(vidx, e) => {
-                      const cur = (polyOverridePoints(b.id) ?? (b.polygon as Pt[])).slice();
-                      if (e.evt.shiftKey) {
-                        if (cur.length <= 3) return;
-                        const next = cur.slice();
-                        next.splice(vidx, 1);
-                        onCommitPolygonGeometry?.(b.id, cur, next);
-                        return;
-                      }
-                      setDrag({ kind: "polyVertex", id: b.id, vidx, start: cur, cur });
-                    }}
-                    onEdgeMouseDown={(edgeIdx, e) => {
-                      if (!e.evt.altKey) return;
-                      const pt = toImg(e.evt.clientX, e.evt.clientY);
-                      if (!pt) return;
-                      const cur = (polyOverridePoints(b.id) ?? (b.polygon as Pt[])).slice();
-                      const next = cur.slice();
-                      next.splice(edgeIdx + 1, 0, [pt.x, pt.y]);
-                      onCommitPolygonGeometry?.(b.id, cur, next);
-                    }}
-                    onBodyMouseDown={
-                      isOnlySelected
-                        ? (e) => {
-                            const pt = toImg(e.evt.clientX, e.evt.clientY);
-                            if (!pt) return;
-                            const cur = (polyOverridePoints(b.id) ?? (b.polygon as Pt[])).slice();
-                            setDrag({
-                              kind: "polyMove",
-                              id: b.id,
-                              start: cur,
-                              sx: pt.x,
-                              sy: pt.y,
-                              cur,
-                            });
-                          }
-                        : null
-                    }
-                  />
-                );
-              }
-              const isPrimarySingleSelect =
-                selectedId === b.id && selSet.size === 1 && canEditSavedGeometry && !b.is_locked;
-              return (
-                <KonvaBox
-                  key={renderKey}
-                  b={display}
-                  annotationId={b.id}
-                  isAi={false}
-                  selected={selSet.has(b.id)}
-                  faded={false}
-                  fadedOpacity={workbenchConfig.image.fadedOpacity}
-                  visual={annotationVisual}
-                  editable={canEditSavedGeometry && !b.is_locked}
-                  occluded={!!b.occluded}
-                  imgW={imgW}
-                  imgH={imgH}
-                  scale={vp.scale}
-                  onClick={(evt) => handleUserShapeClick(b.id, evt)}
-                  onMoveStart={
-                    isPrimarySingleSelect
-                      ? (e) => {
-                          const pt = toImg(e.evt.clientX, e.evt.clientY);
-                          if (!pt) return;
-                          setDrag({
-                            kind: "move",
-                            id: b.id,
-                            start: { x: b.x, y: b.y, w: b.w, h: b.h },
-                            sx: pt.x,
-                            sy: pt.y,
-                            cur: { x: b.x, y: b.y, w: b.w, h: b.h },
-                            alt: e.evt.altKey,
-                          });
-                        }
-                      : null
-                  }
-                  onResizeStart={
-                    isPrimarySingleSelect
-                      ? (dir, e) => {
-                          const pt = toImg(e.evt.clientX, e.evt.clientY);
-                          if (!pt) return;
-                          setDrag({
-                            kind: "resize",
-                            id: b.id,
-                            start: { x: b.x, y: b.y, w: b.w, h: b.h },
-                            sx: pt.x,
-                            sy: pt.y,
-                            dir,
-                            cur: { x: b.x, y: b.y, w: b.w, h: b.h },
-                          });
-                        }
-                      : null
-                  }
-                />
-              );
-            })}
-            {siblingHighlightChildBoxes.map((b) => (
-              <Rect
-                key={`sibling-${b.id}`}
-                x={b.x * imgW - 6 / vp.scale}
-                y={b.y * imgH - 6 / vp.scale}
-                width={b.w * imgW + 12 / vp.scale}
-                height={b.h * imgH + 12 / vp.scale}
-                stroke={SIBLING_HIGHLIGHT_COLOR}
-                strokeWidth={2 / vp.scale}
-                dash={[2 / vp.scale, 2 / vp.scale]}
-                cornerRadius={2 / vp.scale}
-                fill="transparent"
-                listening={false}
-              />
-            ))}
-          </ContentLayer>
 
           {!maskCompareActive &&
             tool === "mask" &&
@@ -2602,488 +1358,38 @@ export function ImageStage({
             editable={canvasEditable && tool === "canvas"}
           />
 
-          <Layer name="overlay" listening={false}>
-            {boundaryTrace.trace?.start && (
-              <>
-                {boundaryTrace.trace.paths && (
-                  <Line
-                    points={boundaryTrace.trace.paths[boundaryTrace.trace.direction].points.flatMap(
-                      ([x, y]) => [x * imgW, y * imgH],
-                    )}
-                    stroke={pendingColor}
-                    strokeWidth={3 / vp.scale}
-                    dash={[8 / vp.scale, 4 / vp.scale]}
-                    lineJoin="round"
-                  />
-                )}
-                <Circle
-                  x={boundaryTrace.trace.start.point[0] * imgW}
-                  y={boundaryTrace.trace.start.point[1] * imgH}
-                  radius={5 / vp.scale}
-                  stroke={pendingColor}
-                  strokeWidth={2 / vp.scale}
-                  fill="white"
-                />
-              </>
-            )}
-            {polygonSlice.session && (
-              <Group listening={false}>
-                {polygonSlice.session.preview?.map((part, index) => (
-                  <Line
-                    key={`slice-${index}`}
-                    closed
-                    points={part.points.flatMap(([x, y]) => [x * imgW, y * imgH])}
-                    stroke={classColorForCanvas(index === 0 ? "slice-kept" : "slice-new")}
-                    fill={hexToRgba(
-                      classColorForCanvas(index === 0 ? "slice-kept" : "slice-new"),
-                      0.28,
-                    )}
-                    strokeWidth={2 / vp.scale}
-                  />
-                ))}
-                <Line
-                  points={polygonSlice.session.points.flatMap(([x, y]) => [x * imgW, y * imgH])}
-                  stroke={pendingColor}
-                  strokeWidth={3 / vp.scale}
-                  dash={[8 / vp.scale, 4 / vp.scale]}
-                />
-                {polygonSlice.session.points.map(([x, y], i) => (
-                  <Circle
-                    key={`slice-point-${i}`}
-                    x={x * imgW}
-                    y={y * imgH}
-                    radius={4 / vp.scale}
-                    stroke={pendingColor}
-                    strokeWidth={2 / vp.scale}
-                    fill="white"
-                  />
-                ))}
-              </Group>
-            )}
-            {polygonDraft &&
-              polygonDraft.points.length > 0 &&
-              (() => {
-                const isPolyline = polygonDraft.closed === false;
-                const ps = polygonDraft.points;
-                const flat: number[] = [];
-                for (const [px, py] of ps) flat.push(px * imgW, py * imgH);
-                if (polygonCursor) flat.push(polygonCursor.x * imgW, polygonCursor.y * imgH);
-                const draftColor = classColorForCanvas(
-                  activeClass || (isPolyline ? "polyline" : "polygon"),
-                );
-                const canClose =
-                  !isPolyline &&
-                  ps.length >= 3 &&
-                  polygonCursor &&
-                  Math.hypot(polygonCursor.x - ps[0][0], polygonCursor.y - ps[0][1]) <=
-                    CLOSE_DISTANCE;
-                return (
-                  <>
-                    <Line
-                      points={flat}
-                      closed={!isPolyline}
-                      stroke={draftColor}
-                      strokeWidth={1.5 / vp.scale}
-                      dash={[4 / vp.scale, 3 / vp.scale]}
-                      lineCap="round"
-                      lineJoin="round"
-                      fill={
-                        isPolyline ? undefined : hexToRgba(draftColor, annotationVisual.fillOpacity)
-                      }
-                    />
-                    {ps.length > 500 ? (
-                      <Shape
-                        sceneFunc={(ctx) => {
-                          ctx.setAttr("fillStyle", "white");
-                          ctx.setAttr("strokeStyle", draftColor);
-                          ctx.setAttr("lineWidth", 1.5 / vp.scale);
-                          ctx.beginPath();
-                          for (const [px, py] of ps.slice(1)) {
-                            const x = px * imgW;
-                            const y = py * imgH;
-                            ctx.moveTo(x + 3 / vp.scale, y);
-                            ctx.arc(x, y, 3 / vp.scale, 0, Math.PI * 2);
-                          }
-                          ctx.fill();
-                          ctx.stroke();
-                          ctx.beginPath();
-                          ctx.arc(ps[0][0] * imgW, ps[0][1] * imgH, 4.5 / vp.scale, 0, Math.PI * 2);
-                          ctx.setAttr("fillStyle", canClose ? draftColor : "white");
-                          ctx.fill();
-                          ctx.stroke();
-                        }}
-                      />
-                    ) : (
-                      ps.map(([px, py], i) => (
-                        <Circle
-                          key={i}
-                          x={px * imgW}
-                          y={py * imgH}
-                          radius={(i === 0 ? 4.5 : 3) / vp.scale}
-                          fill={i === 0 && canClose ? draftColor : "white"}
-                          stroke={draftColor}
-                          strokeWidth={1.5 / vp.scale}
-                        />
-                      ))
-                    )}
-                  </>
-                );
-              })()}
-            {snapIndicator && (
-              <Circle
-                x={snapIndicator.x * imgW}
-                y={snapIndicator.y * imgH}
-                radius={5 / vp.scale}
-                fill={hexToRgba(pendingColor, 0.16)}
-                stroke={pendingColor}
-                strokeWidth={1.5 / vp.scale}
-                listening={false}
-              />
-            )}
-            {tool === "keypoint" &&
-              keypointDraft &&
-              keypointDraft.nodeCount > 0 &&
-              (() => {
-                const placed = keypointDraft.points;
-                const nextIdx = placed.length;
-                const done = nextIdx >= keypointDraft.nodeCount;
-                const nextNode = keypointSchema?.nodes[nextIdx];
-                const nextName = nextNode
-                  ? nextNode.sublabel
-                    ? `${nextNode.name}·${nextNode.sublabel}`
-                    : nextNode.name
-                  : `#${nextIdx + 1}`;
-                return (
-                  <>
-                    {placed.map((p, i) => {
-                      if (p.v === 0) {
-                        return (
-                          <Circle
-                            key={`d-${i}`}
-                            x={p.x * imgW}
-                            y={p.y * imgH}
-                            radius={2.5 / vp.scale}
-                            fill={hexToRgba(keypointColorByIndex(i, keypointSchema), 0.3)}
-                          />
-                        );
-                      }
-                      const c = keypointColorByIndex(i, keypointSchema);
-                      return (
-                        <Circle
-                          key={`d-${i}`}
-                          x={p.x * imgW}
-                          y={p.y * imgH}
-                          radius={4 / vp.scale}
-                          fill={p.v === 2 ? c : "white"}
-                          stroke={c}
-                          strokeWidth={1.5 / vp.scale}
-                        />
-                      );
-                    })}
-                    {!done && polygonCursor && (
-                      <>
-                        <Circle
-                          x={polygonCursor.x * imgW}
-                          y={polygonCursor.y * imgH}
-                          radius={5 / vp.scale}
-                          fill={hexToRgba(keypointColorByIndex(nextIdx, keypointSchema), 0.25)}
-                          stroke={keypointColorByIndex(nextIdx, keypointSchema)}
-                          strokeWidth={1.5 / vp.scale}
-                          dash={[3 / vp.scale, 2 / vp.scale]}
-                        />
-                        <Label
-                          x={polygonCursor.x * imgW + 8 / vp.scale}
-                          y={polygonCursor.y * imgH - 8 / vp.scale}
-                        >
-                          <Tag
-                            fill={keypointColorByIndex(nextIdx, keypointSchema)}
-                            cornerRadius={3 / vp.scale}
-                          />
-                          <Text
-                            text={`${nextName} (${nextIdx + 1}/${keypointDraft.nodeCount})`}
-                            fill="white"
-                            fontSize={10.5 / vp.scale}
-                            padding={4 / vp.scale}
-                            fontFamily={BOX_LABEL_FONT_FAMILY}
-                          />
-                        </Label>
-                      </>
-                    )}
-                  </>
-                );
-              })()}
-            {drawingPreview && drawingPreview.w > 0 && (
-              <Rect
-                x={drawingPreview.x * imgW}
-                y={drawingPreview.y * imgH}
-                width={drawingPreview.w * imgW}
-                height={drawingPreview.h * imgH}
-                stroke={pendingColor}
-                strokeWidth={1.5 / vp.scale}
-                dash={[4 / vp.scale, 3 / vp.scale]}
-                fill={hexToRgba(pendingColor, 0.12)}
-                listening={false}
-              />
-            )}
-            {samPreview && samPreview.w > 0 && (
-              <Rect
-                x={samPreview.x * imgW}
-                y={samPreview.y * imgH}
-                width={samPreview.w * imgW}
-                height={samPreview.h * imgH}
-                stroke="#a855f7"
-                strokeWidth={1.5 / vp.scale}
-                dash={[6 / vp.scale, 4 / vp.scale]}
-                fill={hexToRgba("#a855f7", 0.08)}
-                listening={false}
-              />
-            )}
-            {drag?.kind === "samScribble" && drag.points.length > 1 && (
-              <Line
-                points={drag.points.flatMap(([x, y]) => [x * imgW, y * imgH])}
-                stroke={drag.alt ? "#ef4444" : "#22c55e"}
-                strokeWidth={Math.max(2 / vp.scale, 0.008 * Math.min(imgW, imgH))}
-                lineCap="round"
-                lineJoin="round"
-                opacity={0.85}
-                listening={false}
-              />
-            )}
-            {!maskCompareActive && drag?.kind === "maskLasso" && drag.points.length > 1 && (
-              <Line
-                points={drag.points.flatMap(([x, y]) => [x, y])}
-                stroke={maskEditor?.tool === "lasso_subtract" ? "#f97316" : "#22c55e"}
-                strokeWidth={2 / vp.scale}
-                dash={[5 / vp.scale, 3 / vp.scale]}
-                lineCap="round"
-                lineJoin="round"
-                listening={false}
-              />
-            )}
-            {!maskCompareActive &&
-              tool === "mask" &&
-              (drag?.kind === "maskSlice" ||
-                maskEditor?.instanceOperationPreview?.plan.cutPath) && (
-                <Line
-                  points={(drag?.kind === "maskSlice"
-                    ? [drag.start, drag.end]
-                    : (maskEditor?.instanceOperationPreview?.plan.cutPath ?? [])
-                  ).flatMap(([x, y]) => [x * imgW, y * imgH])}
-                  stroke={classColorForCanvas("mask-slice-cut")}
-                  strokeWidth={2 / vp.scale}
-                  dash={[6 / vp.scale, 4 / vp.scale]}
-                  listening={false}
-                />
-              )}
-            {samCandidates && samCandidates.length > 0 && (
-              <SamCandidateOverlay
-                candidates={samCandidates}
-                activeIdx={samActiveIdx}
-                imgW={imgW}
-                imgH={imgH}
-                scale={vp.scale}
-                tool={tool}
-              />
-            )}
-            {displayedSamMaskRecords.map((record) => {
-              const { bounds } = record;
-              return (
-                <Group
-                  key={record.cacheKey}
-                  id={record.id}
-                  name="sam-native-mask-candidate"
-                  listening={false}
-                >
-                  <KonvaImage
-                    image={record.image}
-                    x={bounds.x * imgW}
-                    y={bounds.y * imgH}
-                    width={bounds.w * imgW}
-                    height={bounds.h * imgH}
-                    opacity={fillAlpha(record.selected, annotationVisual)}
-                    imageSmoothingEnabled={false}
-                    listening={false}
-                  />
-                  {record.selected && (
-                    <Rect
-                      x={bounds.x * imgW}
-                      y={bounds.y * imgH}
-                      width={bounds.w * imgW}
-                      height={bounds.h * imgH}
-                      stroke="#a855f7"
-                      strokeWidth={2 / vp.scale}
-                      dash={[6 / vp.scale, 4 / vp.scale]}
-                      listening={false}
-                    />
-                  )}
-                </Group>
-              );
-            })}
-
-            {samSubTool === "point" &&
-              samSessionPoints &&
-              samSessionPoints.length > 0 &&
-              samSessionPoints.map((sp, idx) => {
-                const cx = sp.pt[0] * imgW;
-                const cy = sp.pt[1] * imgH;
-                const r = 5 / vp.scale;
-                if (sp.polarity === 1) {
-                  return (
-                    <Circle
-                      key={`sam-pt-${idx}`}
-                      x={cx}
-                      y={cy}
-                      radius={r}
-                      fill="#22c55e"
-                      stroke="#ffffff"
-                      strokeWidth={1.5 / vp.scale}
-                      listening={false}
-                    />
-                  );
-                }
-                const arm = r;
-                return (
-                  <Group key={`sam-pt-${idx}`} listening={false}>
-                    <Line
-                      points={[cx - arm, cy - arm, cx + arm, cy + arm]}
-                      stroke="#ef4444"
-                      strokeWidth={2 / vp.scale}
-                      lineCap="round"
-                      listening={false}
-                    />
-                    <Line
-                      points={[cx - arm, cy + arm, cx + arm, cy - arm]}
-                      stroke="#ef4444"
-                      strokeWidth={2 / vp.scale}
-                      lineCap="round"
-                      listening={false}
-                    />
-                  </Group>
-                );
-              })}
-
-            {samSubTool === "scribble" &&
-              samSessionScribbles &&
-              samSessionScribbles.length > 0 &&
-              samSessionScribbles.map((stroke, idx) => (
-                <Line
-                  key={`sam-scribble-${idx}`}
-                  points={stroke.points.flatMap(([x, y]) => [x * imgW, y * imgH])}
-                  stroke={stroke.polarity === 1 ? "#22c55e" : "#ef4444"}
-                  strokeWidth={Math.max(2 / vp.scale, stroke.width * Math.min(imgW, imgH))}
-                  lineCap="round"
-                  lineJoin="round"
-                  opacity={0.85}
-                  listening={false}
-                />
-              ))}
-
-            {samSubTool === "exemplar" &&
-              samSessionExemplars &&
-              samSessionExemplars.length > 0 &&
-              samSessionExemplars.map((se, idx) => {
-                const [x1, y1, x2, y2] = se.bbox;
-                const positive = se.polarity === 1;
-                return (
-                  <Rect
-                    key={`sam-ex-${idx}`}
-                    x={x1 * imgW}
-                    y={y1 * imgH}
-                    width={(x2 - x1) * imgW}
-                    height={(y2 - y1) * imgH}
-                    stroke={positive ? "#22c55e" : "#ef4444"}
-                    strokeWidth={2 / vp.scale}
-                    dash={positive ? undefined : [6 / vp.scale, 4 / vp.scale]}
-                    listening={false}
-                  />
-                );
-              })}
-
-            {pendingDrawing && (
-              <>
-                {(pendingDrawing.kind === "polygon" || pendingDrawing.kind === "polyline") && (
-                  <Line
-                    points={pendingDrawing.points.flatMap(([x, y]) => [x * imgW, y * imgH])}
-                    closed={pendingDrawing.kind === "polygon"}
-                    stroke="oklch(0.65 0.18 75)"
-                    strokeWidth={2 / vp.scale}
-                    dash={[5 / vp.scale, 3 / vp.scale]}
-                    fill={
-                      pendingDrawing.kind === "polygon"
-                        ? hexToRgba("#f59e0b", annotationVisual.fillOpacity)
-                        : undefined
-                    }
-                    lineCap="round"
-                    lineJoin="round"
-                    listening={false}
-                  />
-                )}
-                {pendingDrawing.kind === "keypoint" &&
-                  pendingDrawing.points
-                    .filter((point) => point.v > 0)
-                    .map((point, index) => (
-                      <Circle
-                        key={`pending-keypoint-${index}`}
-                        x={point.x * imgW}
-                        y={point.y * imgH}
-                        radius={4 / vp.scale}
-                        fill={hexToRgba("#f59e0b", 0.25)}
-                        stroke="oklch(0.65 0.18 75)"
-                        strokeWidth={2 / vp.scale}
-                        listening={false}
-                      />
-                    ))}
-                {pendingDrawing.kind !== "polygon" &&
-                  pendingDrawing.kind !== "polyline" &&
-                  pendingDrawing.kind !== "keypoint" &&
-                  pendingDrawing.kind !== "raster_mask" && (
-                    <Rect
-                      x={pendingDrawing.geom.x * imgW}
-                      y={pendingDrawing.geom.y * imgH}
-                      width={pendingDrawing.geom.w * imgW}
-                      height={pendingDrawing.geom.h * imgH}
-                      stroke="oklch(0.65 0.18 75)"
-                      strokeWidth={2 / vp.scale}
-                      dash={[5 / vp.scale, 3 / vp.scale]}
-                      fill={hexToRgba("#f59e0b", 0.1)}
-                      shadowColor="oklch(0.65 0.18 75)"
-                      shadowBlur={6 / vp.scale}
-                      shadowOpacity={0.5}
-                      listening={false}
-                    />
-                  )}
-                <Label
-                  x={pendingDrawing.geom.x * imgW}
-                  y={pendingDrawing.geom.y * imgH - 22 / vp.scale}
-                  listening={false}
-                >
-                  <Tag fill="oklch(0.65 0.18 75)" cornerRadius={3 / vp.scale} />
-                  <Text
-                    text="? 待选类别"
-                    fill="white"
-                    fontSize={10.5 / vp.scale}
-                    padding={4 / vp.scale}
-                    fontFamily={BOX_LABEL_FONT_FAMILY}
-                  />
-                </Label>
-              </>
-            )}
-            {customMaskCursorActive && maskEditor && (
-              <Group clipX={0} clipY={0} clipWidth={imgW} clipHeight={imgH} listening={false}>
-                <Circle
-                  ref={maskCursorNodeRef}
-                  x={0}
-                  y={0}
-                  visible={maskCursorVisible}
-                  radius={maskEditor.radius}
-                  stroke={maskEditor.mode === "erase" ? "#64748b" : "#dc2626"}
-                  strokeWidth={1.5 / vp.scale}
-                  dash={[4 / vp.scale, 3 / vp.scale]}
-                  listening={false}
-                />
-              </Group>
-            )}
-          </Layer>
+          <ImageStageOverlayLayer
+            imgW={imgW}
+            imgH={imgH}
+            scale={vp.scale}
+            tool={tool}
+            activeClass={activeClass}
+            pendingColor={pendingColor}
+            annotationVisual={annotationVisual}
+            boundaryTrace={boundaryTrace}
+            polygonSlice={polygonSlice}
+            polygonDraft={polygonDraft}
+            polygonCursor={polygonCursor}
+            snapIndicator={snapIndicator}
+            keypointDraft={keypointDraft}
+            keypointSchema={keypointSchema}
+            drawingPreview={drawingPreview}
+            samPreview={samPreview}
+            drag={drag}
+            maskCompareActive={maskCompareActive}
+            maskEditor={maskEditor}
+            samCandidates={samCandidates}
+            samActiveIdx={samActiveIdx}
+            displayedSamMaskRecords={displayedSamMaskRecords}
+            samSubTool={samSubTool}
+            samSessionPoints={samSessionPoints}
+            samSessionScribbles={samSessionScribbles}
+            samSessionExemplars={samSessionExemplars}
+            pendingDrawing={pendingDrawing}
+            customMaskCursorActive={customMaskCursorActive}
+            maskCursorNodeRef={maskCursorNodeRef}
+            maskCursorVisible={maskCursorVisible}
+          />
           {(issuePixelFeedbacks && issuePixelFeedbacks.length > 0) || issuePinDropArmed ? (
             <IssueLayer
               pixelIssues={(issuePixelFeedbacks ?? []).filter(
