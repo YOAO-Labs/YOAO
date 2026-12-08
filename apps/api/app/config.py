@@ -284,8 +284,6 @@ class Settings(BaseSettings):
     identity_group_database_url_file: str = ""
     identity_directory_database_url: str = Field(default="", repr=False)
     identity_directory_database_url_file: str = ""
-    identity_admin_password_database_url: str = Field(default="", repr=False)
-    identity_admin_password_database_url_file: str = ""
     identity_platform_role_database_url: str = Field(default="", repr=False)
     identity_platform_role_database_url_file: str = ""
     identity_suspension_database_url: str = Field(default="", repr=False)

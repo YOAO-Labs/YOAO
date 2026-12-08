@@ -198,7 +198,6 @@ def test_merged_module_installers_extract_every_capability_section():
         "audit-grants.sql": ("maintenance", "read"),
         "identity-grants.sql": (
             "accounts",
-            "admin_passwords",
             "auth",
             "briefs",
             "deactivation",

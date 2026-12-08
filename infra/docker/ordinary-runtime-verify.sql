@@ -7,7 +7,10 @@ DECLARE
         'public.audit_logs'::pg_catalog.regclass,
         'public.project_templates'::pg_catalog.regclass,
         'public.organization_members'::pg_catalog.regclass,
-        'public.api_keys'::pg_catalog.regclass
+        'public.api_keys'::pg_catalog.regclass,
+        'public.users'::pg_catalog.regclass,
+        'public.projects'::pg_catalog.regclass,
+        'public.project_members'::pg_catalog.regclass
     ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;

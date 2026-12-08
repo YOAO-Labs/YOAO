@@ -1839,3 +1839,5 @@ GRANT SELECT, INSERT ON TABLE public.audit_logs TO :"application_role";
 GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq TO :"application_role";
 GRANT SELECT ON TABLE public.project_templates, public.organization_members TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.api_keys TO :"application_role";
+GRANT SELECT, UPDATE ON TABLE public.users TO :"application_role";
+GRANT SELECT ON TABLE public.projects, public.project_members TO :"application_role";

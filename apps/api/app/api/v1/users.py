@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, sta
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cursor import (
     decode_created_uuid_cursor,
@@ -15,7 +17,9 @@ from app.core.cursor import (
     should_include_total,
 )
 from app.core.ratelimit import limiter
-from app.deps import bearer_scheme
+from app.db.enums import UserRole
+from app.deps import bearer_scheme, get_db, require_roles
+from app.services.identity_contracts import IdentityActorFacts
 from app.schemas.user import (
     OffboardingCommitRequest,
     OffboardingPreview,
@@ -48,13 +52,8 @@ from app.api.v1.offboarding_commands import (
     get_offboarding_commands,
 )
 from app.services.identity_offboarding_commands import OffboardingCommandsPort
-from app.api.v1.admin_password_commands import (
-    execute_admin_password_reset,
-    get_admin_password_commands,
-)
-from app.services.identity_admin_password_commands import AdminPasswordCommandsPort
-from app.api.v1.directory_commands import execute_directory, get_directory_commands
 from app.services.identity_directory_commands import DirectoryCommandsPort
+from app.api.v1.directory_commands import execute_directory, get_directory_commands
 from app.api.v1.group_commands import execute_group, get_group_commands
 from app.api.v1.invitation_commands import (
     execute_invitation,
@@ -409,6 +408,36 @@ class AdminResetPasswordResponse(BaseModel):
     target_email: str
 
 
+_ADMIN_PW_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_ADMIN_PW_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_ADMIN_PW_DIGITS = "23456789"
+_ADMIN_PW_SYMBOLS = "!@#$%^&*-_=+"
+_ADMIN_PW_ALL = _ADMIN_PW_UPPER + _ADMIN_PW_LOWER + _ADMIN_PW_DIGITS + _ADMIN_PW_SYMBOLS
+_ROLE_RANKS = {
+    "super_admin": 0,
+    "project_admin": 1,
+    "reviewer": 2,
+    "employee": 3,
+    "annotator": 3,
+    "viewer": 4,
+}
+
+
+def _generate_temp_password(length: int = 16) -> str:
+    import secrets
+
+    rng = secrets.SystemRandom()
+    chars = [
+        rng.choice(_ADMIN_PW_UPPER),
+        rng.choice(_ADMIN_PW_LOWER),
+        rng.choice(_ADMIN_PW_DIGITS),
+        rng.choice(_ADMIN_PW_SYMBOLS),
+        *(rng.choice(_ADMIN_PW_ALL) for _ in range(length - 4)),
+    ]
+    rng.shuffle(chars)
+    return "".join(chars)
+
+
 @router.post(
     "/{user_id}/admin-reset-password",
     response_model=AdminResetPasswordResponse,
@@ -418,15 +447,74 @@ class AdminResetPasswordResponse(BaseModel):
 async def admin_reset_password(
     user_id: UUID,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: AdminPasswordCommandsPort = Depends(get_admin_password_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    result = await execute_admin_password_reset(request, credentials, commands, user_id)
+    import asyncio
+    from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
+    from app.db.models.project import Project
+    from app.db.models.project_member import ProjectMember
+    from app.db.models.user import User
+    from app.db.pg_errors import raise_for_pg_contention
+    from app.modules.identity.security import hash_password
+    from app.services.audit import AuditAction, AuditService
+
+    try:
+        target = (
+            await db.execute(
+                select(User).where(User.id == user_id).with_for_update(nowait=True)
+            )
+        ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="账号正在更新，请刷新后重试")
+        raise
+    if target is None or not target.is_active:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if target.id == actor.id:
+        raise HTTPException(
+            status_code=400, detail="不能给自己重置密码（请用「修改密码」）"
+        )
+    actor_role = getattr(actor.role, "value", actor.role)
+    target_role = getattr(target.role, "value", target.role)
+    if _ROLE_RANKS.get(target_role, 99) <= _ROLE_RANKS.get(actor_role, 99):
+        raise HTTPException(status_code=403, detail="只能重置等级低于你的用户的密码")
+    if actor_role == "project_admin" and target_role != "employee":
+        in_scope = (
+            await db.execute(
+                select(ProjectMember.id)
+                .join(Project, Project.id == ProjectMember.project_id)
+                .where(
+                    Project.owner_id == actor.id,
+                    ProjectMember.user_id == target.id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if in_scope is None:
+            raise HTTPException(status_code=403, detail="该用户不在你管理的项目内")
+
+    temp_password = _generate_temp_password()
+    target.password_hash = await asyncio.to_thread(hash_password, temp_password)
+    target.password_admin_reset_at = datetime.now(timezone.utc)
+    await AuditService.log(
+        db,
+        actor=actor,
+        action=AuditAction.USER_PASSWORD_ADMIN_RESET,
+        target_type="user",
+        target_id=target.id,
+        request=request,
+        status_code=200,
+        detail={"target_email": target.email, "target_role": target_role},
+    )
+    await db.commit()
 
     return AdminResetPasswordResponse(
-        temp_password=result.temp_password,
+        temp_password=temp_password,
         message="请通过安全渠道告知用户首次登录后立即修改密码",
-        target_email=result.target_email,
+        target_email=target.email,
     )
 
 
