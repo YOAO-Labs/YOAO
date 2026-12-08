@@ -32,7 +32,8 @@ DECLARE
         'public.dataset_quality_review_batches'::pg_catalog.regclass,
         'public.dataset_quality_results'::pg_catalog.regclass,
         'public.storage_locations'::pg_catalog.regclass,
-        'public.storage_connections'::pg_catalog.regclass
+        'public.storage_connections'::pg_catalog.regclass,
+        'public.email_verification_tokens'::pg_catalog.regclass
     ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;

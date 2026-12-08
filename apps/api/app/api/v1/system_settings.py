@@ -7,7 +7,7 @@ from app.config import settings
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
-from app.api.v1.recovery_commands import get_registration_default
+from app.services.recovery_service import get_registration_default
 from app.schemas.me import (
     SmtpStatus,
     SystemSettingsOut,

@@ -53,7 +53,7 @@ from app.deps import (
     require_scopes,
 )
 from app.db.enums import UserRole
-from app.api.v1.recovery_commands import get_registration_default
+from app.services.recovery_service import get_registration_default
 from app.db.models.project import Project
 from app.db.models.user import User
 from app.services.project_access import resolve_project_access_by_id

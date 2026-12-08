@@ -13,7 +13,14 @@ from app.services.audit import audit_origin_from_request
 from app.middleware.request_id import request_id_var
 from app.services.captcha_service import verify_turnstile_token
 from app.services import login_failed_counter
-from app.services.identity_recovery_commands import RecoveryCommandsPort
+from app.services.recovery_service import (
+    consume_email_verification_direct,
+    consume_password_reset_direct,
+    is_open_registration_enabled,
+    register_open_direct,
+    request_password_reset_direct,
+    resend_email_verification_direct,
+)
 
 from app.config import settings
 from app.modules.identity.contract import IdentityUnavailable, Principal
@@ -25,11 +32,6 @@ from app.services.identity_session_commands import (
     SessionCommandsPort,
 )
 from app.api.v1.account_commands import execute_account, get_account_commands
-from app.api.v1.recovery_commands import (
-    execute_recovery,
-    get_recovery_commands,
-    read_registration_status,
-)
 
 router = APIRouter()
 
@@ -236,19 +238,14 @@ async def get_me(
 async def forgot_password(
     data: ForgotPasswordRequest,
     request: Request,
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
     if not await verify_turnstile_token(
         data.captcha_token, request.client.host if request.client else None
     ):
         raise HTTPException(status_code=400, detail="captcha_failed")
 
-    await execute_recovery(
-        request,
-        commands,
-        "request_password_reset",
-        {"email": data.email, "captcha_verified": True},
-    )
+    await request_password_reset_direct(db, data.email, request)
     return {
         "message": (
             "如果该邮箱已注册，您将收到一封包含重置链接的邮件。"
@@ -261,15 +258,12 @@ async def forgot_password(
 async def reset_password(
     data: ResetPasswordRequest,
     request: Request,
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await execute_recovery(
-        request,
-        commands,
-        "consume_password_reset",
-        {"token": data.token, "new_password": data.new_password},
+    completed = await consume_password_reset_direct(
+        db, data.token, data.new_password, request
     )
-    if not result["completed"]:
+    if not completed:
         raise HTTPException(status_code=400, detail="重置链接无效或已过期")
     return {"message": "密码已重置，请使用新密码登录"}
 
@@ -278,13 +272,10 @@ async def reset_password(
 async def verify_email(
     data: VerifyEmailRequest,
     request: Request,
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
-    """在身份所有者事务中单次消费验证链接并记录审计。"""
-    result = await execute_recovery(
-        request, commands, "consume_email_verification", {"token": data.token}
-    )
-    if not result["completed"]:
+    completed = await consume_email_verification_direct(db, data.token, request)
+    if not completed:
         raise HTTPException(status_code=400, detail="验证链接无效或已过期")
     return {"message": "邮箱已验证，请登录"}
 
@@ -294,23 +285,17 @@ async def verify_email(
 async def send_verification_email_endpoint(
     data: ResendVerificationRequest,
     request: Request,
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
-    """持久受理验证邮件投递，响应不等待 SMTP。"""
-    await execute_recovery(
-        request,
-        commands,
-        "resend_email_verification",
-        {"email": data.email},
-    )
+    await resend_email_verification_direct(db, data.email, request)
     return {"message": "如果该邮箱待验证，您将收到一封包含验证链接的邮件"}
 
 
 @router.get("/registration-status")
 async def registration_status(
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
-    enabled = await read_registration_status(commands)
+    enabled = await is_open_registration_enabled(db)
     return {"open_registration_enabled": enabled}
 
 
@@ -319,28 +304,12 @@ async def registration_status(
 async def register_open(
     payload: OpenRegisterRequest,
     request: Request,
-    commands: RecoveryCommandsPort = Depends(get_recovery_commands),
+    db: AsyncSession = Depends(get_db),
 ):
     captcha_verified = await verify_turnstile_token(
         payload.captcha_token, request.client.host if request.client else None
     )
-
-    result = await execute_recovery(
-        request,
-        commands,
-        "register_open",
-        {
-            "email": payload.email,
-            "name": payload.name,
-            "password": payload.password,
-            "captcha_verified": captcha_verified,
-        },
-    )
-    return RegisterResponse(
-        access_token=result["access_token"],
-        user=UserOut.model_validate(result["account"]),
-        email_verification_required=result["email_verification_required"],
-    )
+    return await register_open_direct(db, payload, captcha_verified, request)
 
 
 @router.post("/logout", status_code=204)
