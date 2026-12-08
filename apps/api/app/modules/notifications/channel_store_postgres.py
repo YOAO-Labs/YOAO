@@ -40,7 +40,7 @@ class NotificationChannelStorePostgresData:
         raw = await self.session.scalar(
             text(
                 "SELECT yoao_notifications_v1.list_notification_channels("
-                "CAST(:include_retired AS pg_catalog.boolean))"
+                "CAST(:include_retired AS boolean))"
             ),
             {"include_retired": include_retired},
         )
