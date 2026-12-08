@@ -3,9 +3,8 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.group_commands import execute_group, get_group_commands
 from app.core.cursor import (
     CursorSortField,
     InvalidCursorError,
@@ -15,38 +14,46 @@ from app.core.cursor import (
     parse_cursor_uuid,
     should_include_total,
 )
-from app.deps import bearer_scheme
+from app.db.enums import UserRole
+from app.deps import get_db, require_roles
 from app.schemas.group import GroupCreate, GroupOut, GroupUpdate
 from app.schemas.management import GroupPage
-from app.services.identity_group_commands import GroupCommandsPort
+from app.services.group_service import (
+    create_group_direct,
+    delete_group_direct,
+    list_all_groups,
+    query_groups_page,
+    update_group_direct,
+)
+from app.services.identity_contracts import IdentityActorFacts
 
 router = APIRouter()
-
-
-@router.get("", response_model=list[GroupOut])
-async def list_groups(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
-):
-    data = await execute_group(request, credentials, commands, "list_groups", {})
-    return data["items"]
-
 
 _GROUP_CURSOR_ORDER = (CursorSortField("name", "asc"),)
 
 
+@router.get("", response_model=list[GroupOut])
+async def list_groups(
+    db: AsyncSession = Depends(get_db),
+    _actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
+):
+    return await list_all_groups(db)
+
+
 @router.get("/query", response_model=GroupPage)
 async def query_groups(
-    request: Request,
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = Query(default=None),
     include_total: bool | None = Query(default=None),
     search: str | None = None,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    _actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    after = None
+    after: tuple[str, uuid.UUID] | None = None
     if cursor is not None:
         try:
             decoded = decode_cursor_raw(cursor, expected_order=_GROUP_CURSOR_ORDER)
@@ -58,21 +65,14 @@ async def query_groups(
             raise HTTPException(
                 status_code=422, detail="Invalid pagination cursor"
             ) from exc
-        after = {"name": cur_name, "id": str(cur_id)}
-    result = await execute_group(
-        request,
-        credentials,
-        commands,
-        "query_groups",
-        {
-            "limit": limit,
-            "after": after,
-            "include_total": should_include_total(cursor, include_total),
-            "search": search,
-        },
+        after = (cur_name, cur_id)
+    items, has_more, total = await query_groups_page(
+        db,
+        limit=limit,
+        after=after,
+        include_total=should_include_total(cursor, include_total),
+        search=search,
     )
-    items = result["items"]
-    has_more = bool(result["has_more"])
     next_cursor = (
         encode_cursor(
             order=_GROUP_CURSOR_ORDER,
@@ -86,7 +86,7 @@ async def query_groups(
         "items": items,
         "next_cursor": next_cursor,
         "has_more": has_more,
-        "total": result["total"],
+        "total": total,
     }
 
 
@@ -94,13 +94,18 @@ async def query_groups(
 async def create_group(
     payload: GroupCreate,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    data = await execute_group(
-        request, credentials, commands, "create_group", payload.model_dump()
+    return await create_group_direct(
+        db,
+        actor=actor,
+        request=request,
+        name=payload.name,
+        description=payload.description,
     )
-    return data["group"]
 
 
 @router.patch("/{group_id}", response_model=GroupOut)
@@ -108,26 +113,31 @@ async def update_group(
     group_id: uuid.UUID,
     payload: GroupUpdate,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    data = await execute_group(
-        request,
-        credentials,
-        commands,
-        "update_group",
-        {"group_id": str(group_id), **payload.model_dump()},
+    fields = payload.model_fields_set
+    return await update_group_direct(
+        db,
+        actor=actor,
+        request=request,
+        group_id=group_id,
+        name=payload.name,
+        name_present="name" in fields,
+        description=payload.description,
+        description_present="description" in fields,
     )
-    return data["group"]
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_group(
     group_id: uuid.UUID,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    await execute_group(
-        request, credentials, commands, "delete_group", {"group_id": str(group_id)}
-    )
+    await delete_group_direct(db, actor=actor, request=request, group_id=group_id)

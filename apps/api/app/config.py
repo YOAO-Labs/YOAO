@@ -280,8 +280,6 @@ class Settings(BaseSettings):
     identity_session_database_url_file: str = ""
     identity_account_database_url: str = Field(default="", repr=False)
     identity_account_database_url_file: str = ""
-    identity_group_database_url: str = Field(default="", repr=False)
-    identity_group_database_url_file: str = ""
     identity_directory_database_url: str = Field(default="", repr=False)
     identity_directory_database_url_file: str = ""
     identity_platform_role_database_url: str = Field(default="", repr=False)

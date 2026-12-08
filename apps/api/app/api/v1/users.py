@@ -52,13 +52,16 @@ from app.api.v1.offboarding_commands import (
 from app.services.identity_offboarding_commands import OffboardingCommandsPort
 from app.services.identity_directory_commands import DirectoryCommandsPort
 from app.api.v1.directory_commands import execute_directory, get_directory_commands
-from app.api.v1.group_commands import execute_group, get_group_commands
 from app.api.v1.invitation_commands import (
     execute_invitation,
     get_invitation_manager_commands,
 )
 from app.services.identity_invitation_commands import InvitationCommandsPort
-from app.services.identity_group_commands import GroupCommandsPort
+from app.services.group_service import (
+    apply_bulk_group_assignment_direct,
+    assign_user_group_direct,
+    preview_bulk_group_assignment_direct,
+)
 
 router = APIRouter()
 
@@ -333,16 +336,13 @@ async def apply_bulk_invites(
 @router.post("/groups/bulk/preview", response_model=BulkGroupAssignmentPreview)
 async def preview_bulk_group_assignment(
     payload: BulkGroupAssignmentRequest,
-    request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_group(
-        request,
-        credentials,
-        commands,
-        "preview_group_assignments",
-        payload.model_dump(mode="json"),
+    return await preview_bulk_group_assignment_direct(
+        db, actor=actor, user_ids=payload.user_ids, group_id=payload.group_id
     )
 
 
@@ -350,15 +350,17 @@ async def preview_bulk_group_assignment(
 async def apply_bulk_group_assignment(
     payload: BulkGroupAssignmentRequest,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_group(
-        request,
-        credentials,
-        commands,
-        "apply_group_assignments",
-        payload.model_dump(mode="json"),
+    return await apply_bulk_group_assignment_direct(
+        db,
+        actor=actor,
+        request=request,
+        user_ids=payload.user_ids,
+        group_id=payload.group_id,
     )
 
 
@@ -779,24 +781,25 @@ async def assign_user_group(
     user_id: str,
     payload: GroupAssignPayload,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: GroupCommandsPort = Depends(get_group_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     try:
-        target_id = str(UUID(user_id))
+        target_id = UUID(user_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="用户不存在") from None
     group_id = None
     if payload.group_id:
         try:
-            group_id = str(UUID(payload.group_id))
+            group_id = UUID(payload.group_id)
         except ValueError:
             raise HTTPException(status_code=404, detail="数据组不存在") from None
-    data = await execute_group(
-        request,
-        credentials,
-        commands,
-        "assign_user_group",
-        {"user_id": target_id, "group_id": group_id},
+    return await assign_user_group_direct(
+        db,
+        actor=actor,
+        request=request,
+        target_user_id=target_id,
+        group_id=group_id,
     )
-    return data["account"]

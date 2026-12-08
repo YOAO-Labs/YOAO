@@ -204,7 +204,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "deletions",
             "directory",
             "e2e_fixture",
-            "groups",
             "invitations",
             "offboarding",
             "platform_roles",
