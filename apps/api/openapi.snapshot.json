@@ -80521,7 +80521,6 @@
     },
     "/api/v1/auth/send-verification-email": {
       "post": {
-        "description": "持久受理验证邮件投递，响应不等待 SMTP。",
         "operationId": "send_verification_email_endpoint_api_v1_auth_send_verification_email_post",
         "requestBody": {
           "content": {
@@ -80561,7 +80560,6 @@
     },
     "/api/v1/auth/verify-email": {
       "post": {
-        "description": "在身份所有者事务中单次消费验证链接并记录审计。",
         "operationId": "verify_email_api_v1_auth_verify_email_post",
         "requestBody": {
           "content": {
@@ -91763,7 +91761,6 @@
     },
     "/api/v1/invitations/{invitation_id}/send-email": {
       "post": {
-        "description": "Await the durable sender without holding a business transaction open.",
         "operationId": "send_invitation_email_endpoint_api_v1_invitations__invitation_id__send_email_post",
         "parameters": [
           {
@@ -123850,7 +123847,7 @@
     },
     "/api/v1/users": {
       "get": {
-        "description": "用户列表。\n- super_admin：默认全量；可选 `project_id` 过滤到该项目成员。\n- project_admin：\n  * `role=employee`：放开限制返回全量候选（用于指派 modal 选人）。\n  * 其他场景：限定到 `Project.owner_id == actor.id` 的项目成员（actor 自身始终可见）。",
+        "description": "用户列表。",
         "operationId": "list_users_api_v1_users_get",
         "parameters": [
           {
@@ -124982,7 +124979,7 @@
     },
     "/api/v1/users/{user_id}/role": {
       "patch": {
-        "description": "Change a platform role while preserving existing project responsibilities.\n\nA platform-role edit never cascades into any project's membership; project\nresponsibility is changed through the project member role endpoints.",
+        "description": "Change a platform role while preserving existing project responsibilities.",
         "operationId": "change_user_role_api_v1_users__user_id__role_patch",
         "parameters": [
           {
