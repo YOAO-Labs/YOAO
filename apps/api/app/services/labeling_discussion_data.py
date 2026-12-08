@@ -1,151 +1,68 @@
-"""Execute Labeling discussion and event commands in the caller transaction."""
+"""Execute Labeling discussion commands directly against SQLAlchemy models."""
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import make_transient_to_detached
 
-from app.modules.labeling.discussion_contract import (
-    DISCUSSION_PROTOCOL,
-    AnnotationCommentRow,
-    ClearAnnotationCommentAttachments,
-    CreateAnnotationComment,
-    DeleteCommentsForTasks,
-    DiscussionCommand,
-    DiscussionData,
-    LabelingDiscussionUnavailable,
-    LabelingTaskEventsUnavailable,
-    LockAnnotationComment,
-    SoftDeleteAnnotationComment,
-    TaskEventCommand,
-    UpdateAnnotationComment,
-)
-from app.modules.labeling.discussion_data import (
-    LabelingDiscussionDataClient,
-    LabelingTaskEventDataClient,
-)
+from app.db.models.annotation import Annotation
 from app.db.models.annotation_comment import AnnotationComment
 from app.services.labeling_annotation_data import _native_error_fields
-from app.services.labeling_core_read_relations import annotation_row
-from app.services.labeling_discussion_relations import annotation_comment_facts
 
 _LOCK_FAILURES = {"55P03", "40P01", "40001"}
 
 
-async def discussion_command(
-    db: AsyncSession,
-    request: DiscussionCommand,
-    *,
-    flush_before: bool = True,
-) -> DiscussionData:
-    if flush_before:
-        await db.flush()
-
-    async def execute(payload: str):
-        async with db.begin_nested():
-            with db.no_autoflush:
-                return await db.scalar(
-                    text(
-                        "SELECT yoao_labeling_v1.discussion_command(CAST(:request AS jsonb))"
-                    ),
-                    {"request": payload},
-                )
-
-    try:
-        return await LabelingDiscussionDataClient(execute).command(request)
-    except LabelingDiscussionUnavailable as exc:
+def _validate_comment_content(
+    body: str,
+    attachments: list[dict[str, Any]] | None,
+    canvas_drawing: dict[str, Any] | None,
+) -> None:
+    shapes = canvas_drawing.get("shapes") if isinstance(canvas_drawing, dict) else None
+    has_shapes = isinstance(shapes, list) and len(shapes) > 0
+    if len(body) > 4000 or (
+        body.strip() == "" and not (attachments or []) and not has_shapes
+    ):
         raise HTTPException(
-            503, detail={"reason": "labeling_discussion_unavailable"}
-        ) from exc
-    except DBAPIError as exc:
-        message, detail, sqlstate = _native_error_fields(exc)
-        if message == "aap_labeling_discussion_error":
-            try:
-                value = json.loads(detail or "{}")
-                status_code = int(value["status_code"])
-                response_detail = value["detail"]
-            except (KeyError, TypeError, ValueError):
-                status_code, response_detail = (
-                    409,
-                    {"reason": "labeling_discussion_conflict"},
-                )
-            raise HTTPException(status_code, detail=response_detail) from exc
-        if sqlstate in _LOCK_FAILURES:
-            reason = (
-                "comment_busy"
-                if request.operation.endswith("comment")
-                else "feedback_busy"
-            )
-            raise HTTPException(409, detail={"reason": reason}) from exc
-        raise
-
-
-async def task_event_command(
-    db: AsyncSession,
-    request: TaskEventCommand,
-    *,
-    flush_before: bool = True,
-):
-    if flush_before and db.autoflush:
-        await db.flush()
-
-    async def execute(payload: str):
-        async with db.begin_nested():
-            with db.no_autoflush:
-                return await db.scalar(
-                    text(
-                        "SELECT yoao_labeling_v1.task_event_command(CAST(:request AS jsonb))"
-                    ),
-                    {"request": payload},
-                )
-
-    try:
-        return await LabelingTaskEventDataClient(execute).command(request)
-    except LabelingTaskEventsUnavailable as exc:
-        raise HTTPException(
-            503, detail={"reason": "labeling_task_events_unavailable"}
-        ) from exc
-    except DBAPIError as exc:
-        message, detail, sqlstate = _native_error_fields(exc)
-        if message == "aap_labeling_task_events_error":
-            try:
-                value = json.loads(detail or "{}")
-                status_code = int(value["status_code"])
-                response_detail = value["detail"]
-            except (KeyError, TypeError, ValueError):
-                status_code, response_detail = (
-                    409,
-                    {"reason": "task_event_conflict"},
-                )
-            raise HTTPException(status_code, detail=response_detail) from exc
-        if sqlstate in _LOCK_FAILURES:
-            raise HTTPException(409, detail={"reason": "task_event_busy"}) from exc
-        raise
+            status_code=422,
+            detail="评论需至少包含正文、附件或画布批注之一",
+        )
 
 
 class AnnotationCommentData:
-    """Read comment projections and apply Labeling commands in the caller transaction."""
+    """Read and mutate annotation comments in the caller transaction."""
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def _attach(self, row: AnnotationCommentRow) -> AnnotationComment:
-        comment = AnnotationComment(**row.model_dump(mode="python"))
-        make_transient_to_detached(comment)
-        return await self.db.merge(comment, load=False)
+    async def _lock_row(self, comment_id: uuid.UUID) -> AnnotationComment:
+        try:
+            async with self.db.begin_nested():
+                with self.db.no_autoflush:
+                    comment = await self.db.scalar(
+                        select(AnnotationComment)
+                        .where(AnnotationComment.id == comment_id)
+                        .with_for_update(nowait=True)
+                        .execution_options(populate_existing=True)
+                    )
+        except DBAPIError as exc:
+            _, _, sqlstate = _native_error_fields(exc)
+            if sqlstate in _LOCK_FAILURES:
+                raise HTTPException(409, detail={"reason": "comment_busy"}) from exc
+            raise
+        if comment is None:
+            raise HTTPException(status_code=404, detail="Comment not found")
+        return comment
 
     async def refresh(self, comment: AnnotationComment) -> AnnotationComment:
         refreshed = await self.db.scalar(
-            select(annotation_comment_facts)
-            .where(annotation_comment_facts.id == comment.id)
+            select(AnnotationComment)
+            .where(AnnotationComment.id == comment.id)
             .execution_options(populate_existing=True)
         )
         if refreshed is None:
@@ -158,10 +75,10 @@ class AnnotationCommentData:
         """Select inactive comments older than seven days, including empty attachments."""
         cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=7)
         result = await self.db.execute(
-            select(annotation_comment_facts)
+            select(AnnotationComment)
             .where(
-                annotation_comment_facts.is_active.is_(False),
-                annotation_comment_facts.updated_at < cutoff,
+                AnnotationComment.is_active.is_(False),
+                AnnotationComment.updated_at < cutoff,
             )
             .limit(500)
         )
@@ -169,17 +86,22 @@ class AnnotationCommentData:
 
     async def clear_attachments(self, comment_id: uuid.UUID) -> None:
         """Clear one comment's attachment row without committing the caller's transaction."""
-        result = await discussion_command(
-            self.db,
-            ClearAnnotationCommentAttachments(
-                schema=DISCUSSION_PROTOCOL,
-                operation="clear_comment_attachments",
-                comment_id=comment_id,
-            ),
-            flush_before=self.db.autoflush,
-        )
-        if result.comment is not None:
-            await self._attach(result.comment)
+        if self.db.autoflush:
+            await self.db.flush()
+        try:
+            async with self.db.begin_nested():
+                await self.db.scalar(
+                    update(AnnotationComment)
+                    .where(AnnotationComment.id == comment_id)
+                    .values(attachments=[], updated_at=func.now())
+                    .returning(AnnotationComment),
+                    execution_options={"populate_existing": True},
+                )
+        except DBAPIError as exc:
+            _, _, sqlstate = _native_error_fields(exc)
+            if sqlstate in _LOCK_FAILURES:
+                raise HTTPException(409, detail={"reason": "comment_busy"}) from exc
+            raise
 
     async def create(
         self,
@@ -193,54 +115,39 @@ class AnnotationCommentData:
         canvas_drawing: dict[str, Any] | None,
         anchor: dict[str, Any] | None,
     ) -> AnnotationComment:
-        result = await discussion_command(
-            self.db,
-            CreateAnnotationComment(
-                schema=DISCUSSION_PROTOCOL,
-                operation="create_comment",
-                comment_id=uuid.uuid4(),
-                annotation_id=annotation_id,
-                project_id=project_id,
-                author_id=author_id,
-                body=body,
-                mentions=mentions,
-                attachments=attachments,
-                canvas_drawing=canvas_drawing,
-                anchor=anchor,
-            ),
+        _validate_comment_content(body, attachments, canvas_drawing)
+        await self.db.flush()
+        comment = AnnotationComment(
+            id=uuid.uuid4(),
+            annotation_id=annotation_id,
+            project_id=project_id,
+            author_id=author_id,
+            body=body,
+            mentions=mentions,
+            attachments=attachments,
+            canvas_drawing=canvas_drawing,
+            anchor=anchor,
         )
-        assert result.comment is not None
-        return await self._attach(result.comment)
+        self.db.add(comment)
+        await self.db.flush()
+        return comment
 
     async def get(self, comment_id: uuid.UUID) -> AnnotationComment | None:
-        row = await self.db.scalar(
-            select(annotation_comment_facts).where(
-                annotation_comment_facts.id == comment_id
-            )
+        return await self.db.scalar(
+            select(AnnotationComment).where(AnnotationComment.id == comment_id)
         )
-        return row
 
     async def lock(self, comment_id: uuid.UUID) -> AnnotationComment:
-        result = await discussion_command(
-            self.db,
-            LockAnnotationComment(
-                schema=DISCUSSION_PROTOCOL,
-                operation="lock_comment",
-                comment_id=comment_id,
-            ),
-            flush_before=False,
-        )
-        assert result.comment is not None
-        return await self._attach(result.comment)
+        return await self._lock_row(comment_id)
 
     async def list_for_annotation(
         self, annotation_id: uuid.UUID, *, active_only: bool = True
     ) -> list[AnnotationComment]:
-        query = select(annotation_comment_facts).where(
-            annotation_comment_facts.annotation_id == annotation_id
+        query = select(AnnotationComment).where(
+            AnnotationComment.annotation_id == annotation_id
         )
         if active_only:
-            query = query.where(annotation_comment_facts.is_active.is_(True))
+            query = query.where(AnnotationComment.is_active.is_(True))
         return list((await self.db.scalars(query)).all())
 
     async def list_for_task(
@@ -253,29 +160,26 @@ class AnnotationCommentData:
         limit: int | None = None,
     ) -> list[AnnotationComment]:
         query = (
-            select(annotation_comment_facts)
-            .join(
-                annotation_row,
-                annotation_row.id == annotation_comment_facts.annotation_id,
-            )
-            .where(annotation_row.task_id == task_id)
+            select(AnnotationComment)
+            .join(Annotation, Annotation.id == AnnotationComment.annotation_id)
+            .where(Annotation.task_id == task_id)
         )
         if annotation_id is not None:
-            query = query.where(annotation_comment_facts.annotation_id == annotation_id)
+            query = query.where(AnnotationComment.annotation_id == annotation_id)
         if active_only:
-            query = query.where(annotation_comment_facts.is_active.is_(True))
+            query = query.where(AnnotationComment.is_active.is_(True))
         if cursor is not None:
             timestamp, comment_id = cursor
             query = query.where(
-                (annotation_comment_facts.created_at < timestamp)
+                (AnnotationComment.created_at < timestamp)
                 | (
-                    (annotation_comment_facts.created_at == timestamp)
-                    & (annotation_comment_facts.id < comment_id)
+                    (AnnotationComment.created_at == timestamp)
+                    & (AnnotationComment.id < comment_id)
                 )
             )
         query = query.order_by(
-            annotation_comment_facts.created_at.desc(),
-            annotation_comment_facts.id.desc(),
+            AnnotationComment.created_at.desc(),
+            AnnotationComment.id.desc(),
         )
         if limit is not None:
             query = query.limit(limit)
@@ -288,48 +192,57 @@ class AnnotationCommentData:
             (
                 await self.db.execute(
                     select(
-                        annotation_comment_facts.annotation_id,
-                        func.count(annotation_comment_facts.id),
+                        AnnotationComment.annotation_id,
+                        func.count(AnnotationComment.id),
                     )
-                    .join(
-                        annotation_row,
-                        annotation_row.id == annotation_comment_facts.annotation_id,
-                    )
+                    .join(Annotation, Annotation.id == AnnotationComment.annotation_id)
                     .where(
-                        annotation_row.task_id == task_id,
-                        annotation_row.project_id == project_id,
-                        annotation_row.is_active.is_(True),
-                        annotation_row.was_cancelled.is_(False),
-                        annotation_comment_facts.is_active.is_(True),
+                        Annotation.task_id == task_id,
+                        Annotation.project_id == project_id,
+                        Annotation.is_active.is_(True),
+                        Annotation.was_cancelled.is_(False),
+                        AnnotationComment.is_active.is_(True),
                     )
-                    .group_by(annotation_comment_facts.annotation_id)
+                    .group_by(AnnotationComment.annotation_id)
                 )
             ).all()
         )
 
     async def ids_for_task_deletion(self, task_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+        if not task_ids:
+            return []
         doomed_comments = (
-            select(annotation_comment_facts.id)
-            .join(
-                annotation_row,
-                annotation_row.id == annotation_comment_facts.annotation_id,
-            )
-            .where(annotation_row.task_id.in_(task_ids))
+            select(AnnotationComment.id)
+            .join(Annotation, Annotation.id == AnnotationComment.annotation_id)
+            .where(Annotation.task_id.in_(task_ids))
         )
         with self.db.no_autoflush:
             return list(await self.db.scalars(doomed_comments))
 
     async def delete_for_tasks(self, task_ids: list[uuid.UUID]) -> int:
-        result = await discussion_command(
-            self.db,
-            DeleteCommentsForTasks(
-                schema=DISCUSSION_PROTOCOL,
-                operation="delete_comments_for_tasks",
-                task_ids=task_ids,
-            ),
-            flush_before=self.db.autoflush,
-        )
-        return int(result.deleted_comments or 0)
+        if self.db.autoflush:
+            await self.db.flush()
+        if not task_ids:
+            return 0
+        try:
+            async with self.db.begin_nested():
+                result = await self.db.execute(
+                    delete(AnnotationComment)
+                    .where(
+                        AnnotationComment.annotation_id.in_(
+                            select(Annotation.id).where(
+                                Annotation.task_id.in_(task_ids)
+                            )
+                        )
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+        except DBAPIError as exc:
+            _, _, sqlstate = _native_error_fields(exc)
+            if sqlstate in _LOCK_FAILURES:
+                raise HTTPException(409, detail={"reason": "comment_busy"}) from exc
+            raise
+        return int(result.rowcount or 0)
 
     async def update(
         self,
@@ -338,33 +251,28 @@ class AnnotationCommentData:
         body: str | None,
         is_resolved: bool | None,
     ) -> AnnotationComment:
-        fields: dict[str, object] = {"comment_id": comment.id}
+        locked = await self._lock_row(comment.id)
+        if not locked.is_active:
+            raise HTTPException(status_code=404, detail="Comment not found")
         if body is not None:
-            fields["body"] = body
-        if is_resolved is not None:
-            fields["is_resolved"] = is_resolved
-        result = await discussion_command(
-            self.db,
-            UpdateAnnotationComment(
-                schema=DISCUSSION_PROTOCOL,
-                operation="update_comment",
-                **fields,
-            ),
-            flush_before=False,
-        )
-        assert result.comment is not None
-        return await self._attach(result.comment)
+            _validate_comment_content(body, locked.attachments, locked.canvas_drawing)
+        changed = False
+        if body is not None and body != locked.body:
+            locked.body = body
+            changed = True
+        if is_resolved is not None and is_resolved != locked.is_resolved:
+            locked.is_resolved = is_resolved
+            changed = True
+        if changed:
+            locked.updated_at = func.now()
+            await self.db.flush()
+        return locked
 
     async def soft_delete(self, comment: AnnotationComment) -> AnnotationComment:
         """Deactivate a row admitted and refreshed by the application workflow."""
-        result = await discussion_command(
-            self.db,
-            SoftDeleteAnnotationComment(
-                schema=DISCUSSION_PROTOCOL,
-                operation="soft_delete_comment",
-                comment_id=comment.id,
-            ),
-            flush_before=False,
-        )
-        assert result.comment is not None
-        return await self._attach(result.comment)
+        locked = await self._lock_row(comment.id)
+        locked.is_active = False
+        locked.is_resolved = False
+        locked.updated_at = func.now()
+        await self.db.flush()
+        return locked

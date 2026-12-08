@@ -11,7 +11,7 @@ from sqlalchemy import select, func, or_, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.labeling.batch_control_contract import (
+from app.services.labeling_batch_control_data import (
     BATCH_TRANSITIONS,
     ApplyBatchAssignments,
     AssignTasks,
@@ -40,8 +40,8 @@ from app.modules.labeling.batch_control_contract import (
     SetSequenceOrders,
     TransitionBatch,
     UpdateBatch,
+    execute_batch_control,
 )
-from app.services.labeling_batch_control_data import execute_batch_control
 
 from app.db.enums import BatchStatus, WORKBENCH_AI_EDITABLE_TASK_STATUSES
 from app.services.project_access import get_workspace_project

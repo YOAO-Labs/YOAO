@@ -10,9 +10,10 @@ from fastapi import HTTPException
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.labeling.batch_control_contract import (
+from app.services.labeling_batch_control_data import (
     ApplyTaskAssignments,
     TaskAssignment,
+    execute_batch_control,
 )
 from app.db.models.task import Task
 from app.db.models.task_batch import TaskBatch
@@ -25,7 +26,6 @@ from app.schemas.labeling_assignment import (
 )
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.batch import BatchService
-from app.services.labeling_batch_control_data import execute_batch_control
 from app.services.scheduler import (
     effective_task_assignee_id,
     effective_task_reviewer_id,

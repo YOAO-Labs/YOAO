@@ -1,31 +1,22 @@
 from __future__ import annotations
 
-import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import attributes, make_transient_to_detached
 from sqlalchemy.orm.util import identity_key
 
-from app.modules.labeling.task_locks_contract import (
-    TASK_LOCK_SCOPE_PREFIX,
-    TASK_LOCKS_FUNCTION,
-    TaskLockRecord,
-    TaskLocksUnavailable,
-    task_locks_command,
-)
-from app.modules.labeling.task_locks_data import TaskLocksData
+from app.db.models.task import Task
 from app.db.models.task_lock import TaskLock
 from app.services.identity_account_lock_data import IdentityAccountLockData
-from app.services.labeling_core_read_relations import task_lock_row
 
+TASK_LOCK_SCOPE_PREFIX = "task-edit-lock:"
 _RETRYABLE_SQLSTATES = {"40P01", "40001"}
 _MAX_DEADLOCK_RETRY = 3
-_STEP = text(f"SELECT {TASK_LOCKS_FUNCTION.partition('(')[0]}(CAST(:request AS jsonb))")
 
 
 class TaskLockConflictError(RuntimeError):
@@ -58,38 +49,6 @@ class TaskLockService:
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
-        self._data = TaskLocksData(self._call)
-
-    async def _call(self, request):
-        return await self.db.scalar(
-            _STEP,
-            {
-                "request": json.dumps(
-                    request, ensure_ascii=True, allow_nan=False, separators=(",", ":")
-                )
-            },
-        )
-
-    async def _execute(self, action: str, **values):
-        command = task_locks_command(action, **values)
-        try:
-            return await self._data.execute(command)
-        except DBAPIError as exc:
-            orig = getattr(exc, "orig", None)
-            sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-            if sqlstate == "55000":
-                raise HTTPException(
-                    status_code=503, detail="身份认证服务暂不可用"
-                ) from None
-            if sqlstate == "55006":
-                raise HTTPException(
-                    status_code=503, detail="任务编辑锁域切换未完成，请稍后重试"
-                ) from None
-            raise
-        except TaskLocksUnavailable:
-            raise HTTPException(
-                status_code=503, detail="任务编辑锁服务暂不可用"
-            ) from None
 
     async def _flush_for_orm_query(self) -> None:
         if self.db.autoflush:
@@ -102,27 +61,32 @@ class TaskLockService:
             if instance is not None:
                 self.db.expunge(instance)
 
-    async def _attach(self, record: TaskLockRecord) -> TaskLock:
-        key = identity_key(TaskLock, ident=record.id)
-        instance = self.db.sync_session.identity_map.get(key)
-        values = record.model_dump(mode="python")
-        if instance is not None:
-            state = attributes.instance_state(instance)
-            for name, value in values.items():
-                if name in state.expired_attributes:
-                    attributes.set_committed_value(instance, name, value)
-            return instance
-
-        detached = TaskLock(**values)
-        make_transient_to_detached(detached)
-        return await self.db.merge(detached, load=False)
+    async def _delete_expired(self, task_id: uuid.UUID) -> list[uuid.UUID]:
+        deleted_ids = list(
+            (
+                await self.db.scalars(
+                    delete(TaskLock)
+                    .where(
+                        TaskLock.task_id == task_id,
+                        TaskLock.expire_at < func.clock_timestamp(),
+                    )
+                    .returning(TaskLock.id)
+                    .execution_options(synchronize_session=False)
+                )
+            ).all()
+        )
+        self._expire_cached_ids(deleted_ids)
+        return deleted_ids
 
     async def assert_final_write_available(
         self, task_id: uuid.UUID, actor_id: uuid.UUID, *, allow_own: bool
     ) -> None:
         """Fence editor acquisition through the final write transaction."""
-        result = await self._execute("try_final_scope", task_id=task_id)
-        if not result["available"]:
+        acquired = await self.db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"{TASK_LOCK_SCOPE_PREFIX}{task_id}"},
+        )
+        if not acquired:
             raise HTTPException(status_code=409, detail={"reason": "task_busy"})
         locks = await self.active_locks(task_id)
         if any(not allow_own or lock.user_id != actor_id for lock in locks):
@@ -141,13 +105,14 @@ class TaskLockService:
         """Fence the finite batch task/editor set without per-task queries."""
         await self._flush_for_orm_query()
         try:
-            result = await self._execute(
-                "batch_final_write_available",
-                batch_id=batch_id,
-                actor_id=actor_id,
-                allow_own=allow_own,
-                allowed_statuses=tuple(sorted(allowed_statuses)),
-            )
+            task_rows = (
+                await self.db.execute(
+                    select(Task.id, Task.status)
+                    .where(Task.batch_id == batch_id)
+                    .order_by(Task.id)
+                    .with_for_update(nowait=True)
+                )
+            ).all()
         except DBAPIError as exc:
             orig = getattr(exc, "orig", None)
             sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
@@ -156,7 +121,30 @@ class TaskLockService:
                     status_code=409, detail={"reason": "task_busy"}
                 ) from exc
             raise
-        return result["available"]
+
+        available = True
+        for task_id_item, status in task_rows:
+            lock_acquired = await self.db.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"{TASK_LOCK_SCOPE_PREFIX}{task_id_item}"},
+            )
+            if not lock_acquired or status not in allowed_statuses:
+                available = False
+
+        if available:
+            conflict_query = (
+                select(TaskLock.id)
+                .join(Task, Task.id == TaskLock.task_id)
+                .where(
+                    Task.batch_id == batch_id,
+                    TaskLock.expire_at > func.clock_timestamp(),
+                )
+            )
+            if allow_own:
+                conflict_query = conflict_query.where(TaskLock.user_id != actor_id)
+            available = (await self.db.scalar(conflict_query.limit(1))) is None
+
+        return available
 
     async def _lock_task_scope(
         self,
@@ -165,33 +153,36 @@ class TaskLockService:
         nowait: bool = False,
         shared: bool = False,
     ) -> None:
-        """Serialize TaskLock operations with annotation writes in this transaction.
+        """Serialize TaskLock operations with annotation writes in this transaction."""
 
-        Exclusive forms go through the owner command so its cutover guard also
-        covers this caller.  The shared read form takes the current key
-        directly; it never acquires the legacy domain and cannot write.
-        """
-
+        key = f"{TASK_LOCK_SCOPE_PREFIX}{task_id}"
         if not shared:
-            result = await self._execute(
-                "try_final_scope" if nowait else "lock_scope", task_id=task_id
+            if nowait:
+                acquired = await self.db.scalar(
+                    text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                    {"key": key},
+                )
+                if not acquired:
+                    raise TaskLockConflictError("task edit scope is busy")
+                return
+            await self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": key},
             )
-            if nowait and not result["available"]:
-                raise TaskLockConflictError("task edit scope is busy")
             return
         if nowait:
-            result = await self.db.execute(
+            acquired = await self.db.scalar(
                 text(
                     "SELECT pg_try_advisory_xact_lock_shared(hashtextextended(:key, 0))"
                 ),
-                {"key": f"{TASK_LOCK_SCOPE_PREFIX}{task_id}"},
+                {"key": key},
             )
-            if not result.scalar():
+            if not acquired:
                 raise TaskLockConflictError("task edit scope is busy")
             return
         await self.db.execute(
             text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))"),
-            {"key": f"{TASK_LOCK_SCOPE_PREFIX}{task_id}"},
+            {"key": key},
         )
 
     async def acquire(
@@ -221,28 +212,85 @@ class TaskLockService:
         force_takeover: bool = False,
     ) -> TaskLock | None:
         await self._flush_for_orm_query()
-        result = await self._execute(
-            "acquire",
-            task_id=task_id,
-            user_id=user_id,
-            ttl=ttl,
-            force_takeover=force_takeover,
-        )
-        self._expire_cached_ids(result["deleted_ids"])
-        self._expire_cached_ids(result["considered_ids"])
-        record = result["lock"]
-        if record is None:
+        if not await assert_task_user_active(self.db, user_id, lock=True):
             return None
+
+        await self._lock_task_scope(task_id)
+        await self._delete_expired(task_id)
+
+        existing_locks = list(
+            (
+                await self.db.scalars(
+                    select(TaskLock)
+                    .where(TaskLock.task_id == task_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).all()
+        )
+        now_ts = await self.db.scalar(select(func.clock_timestamp()))
+        assert now_ts is not None
+        stale_threshold = now_ts + timedelta(seconds=self.DEFAULT_TTL / 2)
+        has_mine = any(lock.user_id == user_id for lock in existing_locks)
+        other_locks = [lock for lock in existing_locks if lock.user_id != user_id]
+        has_others = bool(other_locks)
+        others_stale = bool(other_locks) and all(
+            lock.expire_at < stale_threshold for lock in other_locks
+        )
+
+        if has_others and not has_mine and not force_takeover and not others_stale:
+            return None
+
+        if has_others:
+            evicted_ids = list(
+                (
+                    await self.db.scalars(
+                        delete(TaskLock)
+                        .where(
+                            TaskLock.task_id == task_id,
+                            TaskLock.user_id != user_id,
+                        )
+                        .returning(TaskLock.id)
+                        .execution_options(synchronize_session=False)
+                    )
+                ).all()
+            )
+            self._expire_cached_ids(evicted_ids)
+
+        effective_ttl = ttl if ttl else self.DEFAULT_TTL
+        new_expire = (await self.db.scalar(select(func.clock_timestamp()))) + timedelta(
+            seconds=effective_ttl
+        )
+        lock = await self.db.scalar(
+            pg_insert(TaskLock)
+            .values(
+                id=uuid.uuid4(),
+                task_id=task_id,
+                user_id=user_id,
+                expire_at=new_expire,
+                unique_id=uuid.uuid4(),
+            )
+            .on_conflict_do_update(
+                index_elements=[TaskLock.task_id, TaskLock.user_id],
+                set_={"expire_at": new_expire},
+            )
+            .returning(TaskLock),
+            execution_options={"populate_existing": True},
+        )
         await self.db.flush()
-        return await self._attach(record)
+        return lock
 
     async def release(self, task_id: uuid.UUID, user_id: uuid.UUID) -> bool:
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
-        result = await self._execute("release", task_id=task_id, user_id=user_id)
-        if not result["released"]:
+        deleted_id = await self.db.scalar(
+            delete(TaskLock)
+            .where(TaskLock.task_id == task_id, TaskLock.user_id == user_id)
+            .returning(TaskLock.id)
+            .execution_options(synchronize_session=False)
+        )
+        if deleted_id is None:
             return False
-        self._expire_cached_ids([result["lock"].id])
+        self._expire_cached_ids([deleted_id])
         await self.db.flush()
         return True
 
@@ -251,14 +299,19 @@ class TaskLockService:
     ) -> bool:
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
-        result = await self._execute(
-            "heartbeat", task_id=task_id, user_id=user_id, ttl=ttl
+        effective_ttl = ttl if ttl else self.DEFAULT_TTL
+        new_expire = (await self.db.scalar(select(func.clock_timestamp()))) + timedelta(
+            seconds=effective_ttl
         )
-        if not result["renewed"]:
+        row = await self.db.scalar(
+            update(TaskLock)
+            .where(TaskLock.task_id == task_id, TaskLock.user_id == user_id)
+            .values(expire_at=new_expire)
+            .returning(TaskLock),
+            execution_options={"populate_existing": True},
+        )
+        if row is None:
             return False
-        row = result["lock"]
-        cached = await self._attach(row)
-        attributes.set_committed_value(cached, "expire_at", row.expire_at)
         await self.db.flush()
         return True
 
@@ -269,25 +322,42 @@ class TaskLockService:
 
         await self._lock_task_scope(task_id)
         await self._flush_for_orm_query()
-        result = await self._execute(
-            "assert_write_allowed", task_id=task_id, user_id=user_id
+        await self._delete_expired(task_id)
+        locks = list(
+            (
+                await self.db.scalars(
+                    select(TaskLock)
+                    .where(TaskLock.task_id == task_id)
+                    .order_by(TaskLock.expire_at.desc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).all()
         )
-        self._expire_cached_ids(result["deleted_ids"])
-        for row in result["locks"]:
-            await self._attach(row)
-        if result["owner_id"] is not None:
+        if any(lock.user_id != user_id for lock in locks):
             raise TaskLockConflictError("task is locked by another user")
 
     async def is_locked(self, task_id: uuid.UUID) -> tuple[bool, uuid.UUID | None]:
-        result = await self._read("is_locked", task_id)
-        if result["lock"] is not None:
-            await self._attach(result["lock"])
-        return result["locked"], result["user_id"]
+        await self._flush_for_orm_query()
+        await self._delete_expired(task_id)
+        lock = await self.db.scalar(
+            select(TaskLock)
+            .where(TaskLock.task_id == task_id)
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return (lock is not None, lock.user_id if lock is not None else None)
 
     async def active_lock(self, task_id: uuid.UUID) -> TaskLock | None:
-        result = await self._read("active_lock", task_id)
-        record = result["lock"]
-        return None if record is None else await self._attach(record)
+        await self._flush_for_orm_query()
+        await self._delete_expired(task_id)
+        return await self.db.scalar(
+            select(TaskLock)
+            .where(TaskLock.task_id == task_id)
+            .order_by(TaskLock.expire_at.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
 
     async def active_locks(
         self, task_id: uuid.UUID, *, cleanup: bool = True
@@ -299,18 +369,18 @@ class TaskLockService:
         """
 
         if cleanup:
-            result = await self._read("active_locks", task_id)
-            return [await self._attach(row) for row in result["locks"]]
+            await self._flush_for_orm_query()
+            await self._delete_expired(task_id)
+            rows = await self.db.scalars(
+                select(TaskLock)
+                .where(TaskLock.task_id == task_id)
+                .execution_options(populate_existing=True)
+            )
+            return list(rows.all())
         rows = await self.db.execute(
-            select(task_lock_row).where(
-                task_lock_row.task_id == task_id,
-                task_lock_row.expire_at >= datetime.now(timezone.utc),
+            select(TaskLock).where(
+                TaskLock.task_id == task_id,
+                TaskLock.expire_at >= datetime.now(timezone.utc),
             )
         )
         return list(rows.scalars().all())
-
-    async def _read(self, action: str, task_id: uuid.UUID):
-        await self._flush_for_orm_query()
-        result = await self._execute(action, task_id=task_id)
-        self._expire_cached_ids(result["deleted_ids"])
-        return result

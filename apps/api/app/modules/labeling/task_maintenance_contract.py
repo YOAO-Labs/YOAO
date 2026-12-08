@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from .annotation_write_contract import _json_bytes
-from .batch_control_contract import BatchControlState
+from app.services.labeling_batch_control_data import BatchControlState
 
 TASK_MAINTENANCE_PROTOCOL = "aap-labeling-task-maintenance/v1"
 TASK_MAINTENANCE_FUNCTION = "yoao_labeling_v1.task_maintenance_command(jsonb)"

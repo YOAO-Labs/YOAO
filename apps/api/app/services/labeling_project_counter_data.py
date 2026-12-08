@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-import json
 import uuid
 
-from fastapi import HTTPException
-from sqlalchemy import event, text
+from sqlalchemy import event, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, attributes, object_session
 from sqlalchemy.orm.exc import StaleDataError
@@ -24,10 +22,6 @@ _COUNTER_FIELDS = (
     "batch_summary",
 )
 _COUNTER_FIELD_SET = frozenset(_COUNTER_FIELDS)
-_WRITE_COUNTER_PROJECTION = text(
-    "SELECT yoao_labeling_v1.write_project_counter_projection("
-    "CAST(:project_id AS uuid), CAST(:patch AS jsonb))"
-)
 
 
 def _project_identity(target: Project) -> uuid.UUID | None:
@@ -59,11 +53,9 @@ def clear_project_counter_projection(db: AsyncSession, project_id: uuid.UUID) ->
     _discard_project_id(db.sync_session, _PENDING_PROJECT_IDS, project_id)
 
 
-def _native_json_value(value):
-    if isinstance(value, datetime):
-        if value.utcoffset() is None:
-            raise ValueError("Project updated_at must be timezone-aware")
-        return value.isoformat()
+def _validate_updated_at(value: datetime | None) -> datetime | None:
+    if isinstance(value, datetime) and value.utcoffset() is None:
+        raise ValueError("Project updated_at must be timezone-aware")
     return value
 
 
@@ -87,28 +79,27 @@ def _write_project_counters_before_update(mapper, connection, target: Project) -
         return
 
     explicit_updated_at = state.attrs.updated_at.history.has_changes()
-    patch = dict(changed_counters)
+    values: dict[str, object] = dict(changed_counters)
     if explicit_updated_at:
-        patch["updated_at"] = _native_json_value(target.updated_at)
+        values["updated_at"] = _validate_updated_at(target.updated_at)
+    else:
+        values["updated_at"] = func.now()
 
     other_dirty_fields = any(
         name not in _COUNTER_FIELD_SET and name != "updated_at"
         for name in state.committed_state
     )
     raw_project_id = connection.execute(
-        _WRITE_COUNTER_PROJECTION,
-        {
-            "project_id": project_id,
-            "patch": json.dumps(patch, ensure_ascii=True, allow_nan=False),
-        },
-    ).scalar_one()
+        update(Project)
+        .where(Project.id == project_id)
+        .values(**values)
+        .returning(Project.id)
+    ).scalar_one_or_none()
     if raw_project_id is None:
         raise StaleDataError(
             "UPDATE statement on table 'projects' expected to update 1 row(s); "
             "0 were matched."
         )
-    if not isinstance(raw_project_id, uuid.UUID) or raw_project_id != project_id:
-        raise HTTPException(status_code=503, detail="标注项目计数服务暂不可用")
 
     for name, value in changed_counters.items():
         attributes.set_committed_value(target, name, value)

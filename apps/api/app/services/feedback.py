@@ -16,25 +16,13 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import and_, any_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PGUUID, array
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.db.models.annotation_feedback import AnnotationFeedback
 from app.schemas.annotation_feedback import FeedbackAnchorPosition
-from app.modules.labeling.discussion_contract import (
-    DISCUSSION_PROTOCOL,
-    AnnotationFeedbackRow,
-    CreateAnnotationFeedback,
-    LockAnnotationFeedbackLineage,
-    MirrorAnnotationCommentFeedback,
-    MirrorBugReportFeedback,
-    MirrorTaskRejectFeedback,
-    PatchAnnotationFeedback,
-    SoftDeleteAnnotationFeedback,
-)
-from app.services.labeling_discussion_data import discussion_command
+from app.services.labeling_annotation_data import _native_error_fields
 from app.services.labeling_discussion_relations import (
     annotation_feedback_facts,
     feedback_facts_alias,
@@ -50,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 _BUG_REPORT_MIRROR_NAMESPACE = uuid.UUID("8f5c41a2-5b88-4f4c-9f2d-1a9c5a2c7c01")
 _ANNOTATION_COMMENT_MIRROR_NAMESPACE = uuid.UUID("9e6d52b3-6c99-4a5d-8e3e-2b0d6b3d8d02")
+_LOCK_FAILURES = {"55P03", "40P01", "40001"}
 
 
 def bug_report_mirror_feedback_id(bug_report_id: uuid.UUID) -> uuid.UUID:
@@ -72,10 +61,24 @@ class FeedbackService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def _attach(self, row: AnnotationFeedbackRow) -> AnnotationFeedback:
-        entry = AnnotationFeedback(**row.model_dump(mode="python"))
-        make_transient_to_detached(entry)
-        return await self.db.merge(entry, load=False)
+    async def _lock_row(self, feedback_id: uuid.UUID) -> AnnotationFeedback:
+        try:
+            async with self.db.begin_nested():
+                with self.db.no_autoflush:
+                    entry = await self.db.scalar(
+                        select(AnnotationFeedback)
+                        .where(AnnotationFeedback.id == feedback_id)
+                        .with_for_update(nowait=True)
+                        .execution_options(populate_existing=True)
+                    )
+        except DBAPIError as exc:
+            _, _, sqlstate = _native_error_fields(exc)
+            if sqlstate in _LOCK_FAILURES:
+                raise HTTPException(409, detail={"reason": "feedback_busy"}) from exc
+            raise
+        if entry is None or not entry.is_active:
+            raise HTTPException(status_code=404, detail="feedback not found")
+        return entry
 
     async def refresh(self, entry: AnnotationFeedback) -> AnnotationFeedback:
         refreshed = await self.get(entry.id, populate_existing=True)
@@ -125,30 +128,29 @@ class FeedbackService:
                     annotation_id=annotation_id,
                     anchor_position=anchor_position,
                 )
-        result = await discussion_command(
-            self.db,
-            CreateAnnotationFeedback(
-                schema=DISCUSSION_PROTOCOL,
-                operation="create_feedback",
-                feedback_id=uuid.uuid4(),
-                author_id=author_id,
-                kind=kind,
-                anchor_type=anchor_type,
-                project_id=project_id,
-                task_id=task_id,
-                annotation_id=annotation_id,
-                anchor_position=anchor_position,
-                severity=severity,
-                title=title,
-                body=body,
-                attachments=attachments,
-                thread_parent_id=thread_parent_id,
-                canvas_drawing=canvas_drawing,
-                mentions=mentions or [],
-            ),
+        await self.db.flush()
+        entry = AnnotationFeedback(
+            id=uuid.uuid4(),
+            kind=kind,
+            anchor_type=anchor_type,
+            project_id=project_id,
+            task_id=task_id,
+            annotation_id=annotation_id,
+            anchor_position=anchor_position,
+            status="open",
+            severity=severity,
+            title=title,
+            body=body,
+            author_id=author_id,
+            attachments=attachments,
+            mentions=mentions or [],
+            canvas_drawing=canvas_drawing,
+            thread_parent_id=thread_parent_id,
+            is_active=True,
         )
-        assert result.feedback is not None
-        return await self._attach(result.feedback)
+        self.db.add(entry)
+        await self.db.flush()
+        return entry
 
     async def get(
         self, feedback_id: uuid.UUID, *, populate_existing: bool = False
@@ -179,16 +181,25 @@ class FeedbackService:
         ).one_or_none()
 
     async def lock_lineage(self, ids: list[uuid.UUID]) -> list[AnnotationFeedback]:
-        result = await discussion_command(
-            self.db,
-            LockAnnotationFeedbackLineage(
-                schema=DISCUSSION_PROTOCOL,
-                operation="lock_feedback_lineage",
-                feedback_ids=sorted(set(ids)),
-            ),
-            flush_before=False,
-        )
-        return [await self._attach(row) for row in result.feedbacks or []]
+        unique_ids = sorted(set(ids))
+        if not unique_ids:
+            return []
+        try:
+            async with self.db.begin_nested():
+                with self.db.no_autoflush:
+                    rows = await self.db.scalars(
+                        select(AnnotationFeedback)
+                        .where(AnnotationFeedback.id.in_(unique_ids))
+                        .order_by(AnnotationFeedback.id)
+                        .with_for_update(nowait=True)
+                        .execution_options(populate_existing=True)
+                    )
+                    return list(rows.all())
+        except DBAPIError as exc:
+            _, _, sqlstate = _native_error_fields(exc)
+            if sqlstate in _LOCK_FAILURES:
+                raise HTTPException(409, detail={"reason": "feedback_busy"}) from exc
+            raise
 
     async def _validate_video_context(
         self,
@@ -291,36 +302,39 @@ class FeedbackService:
         body: str | None = None,
         mentions: list[dict] | None = None,
     ) -> AnnotationFeedback:
-        entry = await self.get(feedback_id)
-        if entry is None or not entry.is_active:
-            raise HTTPException(status_code=404, detail="feedback not found")
+        entry = await self._lock_row(feedback_id)
         changed_status = status is not None and status != entry.status
-        fields: dict[str, object] = {
-            "schema": DISCUSSION_PROTOCOL,
-            "operation": "patch_feedback",
-            "feedback_id": feedback_id,
-            "actor_id": actor_id,
-        }
-        if status is not None:
-            fields["status"] = status
-            if changed_status and status in ("resolved", "wont_fix"):
-                fields["resolved_at"] = datetime.now(timezone.utc)
-        for name, value in (
-            ("severity", severity),
-            ("title", title),
-            ("body", body),
-            ("mentions", mentions),
-        ):
-            if value is not None:
-                fields[name] = value
-        result = await discussion_command(
-            self.db,
-            PatchAnnotationFeedback(**fields),
-            flush_before=False,
+        changed_body = body is not None and body != entry.body
+        changed = (
+            changed_status
+            or (severity is not None and severity != entry.severity)
+            or (title is not None and title != entry.title)
+            or changed_body
+            or (mentions is not None and mentions != entry.mentions)
         )
-        await self.db.flush()
-        assert result.feedback is not None
-        return await self._attach(result.feedback)
+        if changed:
+            if status is not None:
+                entry.status = status
+            if changed_status:
+                if status in ("resolved", "wont_fix"):
+                    entry.resolved_at = datetime.now(timezone.utc)
+                    entry.resolved_by_id = actor_id
+                else:
+                    entry.resolved_at = None
+                    entry.resolved_by_id = None
+            if severity is not None:
+                entry.severity = severity
+            if title is not None:
+                entry.title = title
+            if body is not None:
+                entry.body = body
+            if mentions is not None:
+                entry.mentions = mentions
+            elif changed_body:
+                entry.mentions = []
+            entry.updated_at = func.now()
+            await self.db.flush()
+        return entry
 
     async def mirror_bug_report(self, bug_report) -> AnnotationFeedback:
         """legacy bug_reports.INSERT 后镜像写入 annotation_feedbacks (kind=bug)."""
@@ -330,22 +344,27 @@ class FeedbackService:
                 bug_report.id,
             )
             return None  # type: ignore[return-value]
-        result = await discussion_command(
-            self.db,
-            MirrorBugReportFeedback(
-                schema=DISCUSSION_PROTOCOL,
-                operation="mirror_bug_report",
-                feedback_id=bug_report_mirror_feedback_id(bug_report.id),
-                project_id=bug_report.project_id,
-                task_id=bug_report.task_id,
-                author_id=bug_report.reporter_id,
-                severity=bug_report.severity,
-                title=bug_report.title,
-                body=bug_report.description,
-            ),
+        await self.db.flush()
+        feedback = AnnotationFeedback(
+            id=bug_report_mirror_feedback_id(bug_report.id),
+            kind="bug",
+            anchor_type="project" if bug_report.task_id is None else "task",
+            project_id=bug_report.project_id,
+            task_id=bug_report.task_id,
+            annotation_id=None,
+            anchor_position=None,
+            status="open",
+            severity=bug_report.severity,
+            title=bug_report.title,
+            body=bug_report.description,
+            author_id=bug_report.reporter_id,
+            attachments=[],
+            mentions=[],
+            thread_parent_id=None,
+            is_active=True,
         )
-        assert result.feedback is not None
-        feedback = await self._attach(result.feedback)
+        self.db.add(feedback)
+        await self.db.flush()
         logger.info(
             "[ADR-0027 double-write] bug_reports %s → feedback %s",
             bug_report.id,
@@ -398,24 +417,27 @@ class FeedbackService:
         task_id 由调用方从 Annotation 实例取出 (annotation_feedbacks.anchor_type='annotation'
         CHECK 要求 task_id NOT NULL).
         """
-        result = await discussion_command(
-            self.db,
-            MirrorAnnotationCommentFeedback(
-                schema=DISCUSSION_PROTOCOL,
-                operation="mirror_annotation_comment",
-                feedback_id=annotation_comment_mirror_feedback_id(comment.id),
-                comment_id=comment.id,
-                annotation_id=comment.annotation_id,
-                task_id=task_id,
-                project_id=comment.project_id,
-                author_id=comment.author_id,
-                body=comment.body,
-                attachments=comment.attachments or [],
-                mentions=comment.mentions or [],
-            ),
+        await self.db.flush()
+        feedback = AnnotationFeedback(
+            id=annotation_comment_mirror_feedback_id(comment.id),
+            kind="comment",
+            anchor_type="annotation",
+            project_id=comment.project_id,
+            task_id=task_id,
+            annotation_id=comment.annotation_id,
+            anchor_position=None,
+            status="open",
+            severity=None,
+            title=None,
+            body=comment.body,
+            author_id=comment.author_id,
+            attachments=comment.attachments or [],
+            mentions=comment.mentions or [],
+            thread_parent_id=None,
+            is_active=True,
         )
-        assert result.feedback is not None
-        feedback = await self._attach(result.feedback)
+        self.db.add(feedback)
+        await self.db.flush()
         logger.info(
             "[ADR-0027 double-write] annotation_comments %s → feedback %s",
             comment.id,
@@ -457,21 +479,27 @@ class FeedbackService:
 
         reject_reason_type → severity (info/warn/blocker 不强制, 沿用枚举原值).
         """
-        result = await discussion_command(
-            self.db,
-            MirrorTaskRejectFeedback(
-                schema=DISCUSSION_PROTOCOL,
-                operation="mirror_task_reject",
-                feedback_id=uuid.uuid4(),
-                task_id=task.id,
-                project_id=task.project_id,
-                reviewer_id=reviewer_id,
-                severity=task.reject_reason_type,
-                body=task.reject_reason or "",
-            ),
+        await self.db.flush()
+        feedback = AnnotationFeedback(
+            id=uuid.uuid4(),
+            kind="reject",
+            anchor_type="task",
+            project_id=task.project_id,
+            task_id=task.id,
+            annotation_id=None,
+            anchor_position=None,
+            status="open",
+            severity=task.reject_reason_type,
+            title=None,
+            body=task.reject_reason or "",
+            author_id=reviewer_id,
+            attachments=[],
+            mentions=[],
+            thread_parent_id=None,
+            is_active=True,
         )
-        assert result.feedback is not None
-        feedback = await self._attach(result.feedback)
+        self.db.add(feedback)
+        await self.db.flush()
         logger.info(
             "[ADR-0027 double-write] tasks.reject %s → feedback %s",
             task.id,
@@ -480,21 +508,11 @@ class FeedbackService:
         return feedback
 
     async def soft_delete(self, feedback_id: uuid.UUID) -> AnnotationFeedback:
-        entry = await self.get(feedback_id)
-        if entry is None or not entry.is_active:
-            raise HTTPException(status_code=404, detail="feedback not found")
-        result = await discussion_command(
-            self.db,
-            SoftDeleteAnnotationFeedback(
-                schema=DISCUSSION_PROTOCOL,
-                operation="soft_delete_feedback",
-                feedback_id=feedback_id,
-            ),
-            flush_before=False,
-        )
+        entry = await self._lock_row(feedback_id)
+        entry.is_active = False
+        entry.updated_at = func.now()
         await self.db.flush()
-        assert result.feedback is not None
-        return await self._attach(result.feedback)
+        return entry
 
     async def resolve_root(
         self,

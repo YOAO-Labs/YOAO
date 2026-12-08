@@ -2,23 +2,15 @@
 
 from __future__ import annotations
 
-import json
+from datetime import datetime
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import event, text
+from sqlalchemy import event, func, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, attributes
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.modules.labeling.task_maintenance_contract import (
-    TASK_MAINTENANCE_PROTOCOL,
-    BatchCounterPatch,
-    TaskMaintenanceUnavailable,
-    WriteSourceLessBatchCounters,
-    decode_task_maintenance_reply,
-    task_maintenance_command_json,
-)
 from app.db.models.task_batch import TaskBatch
 from app.services.labeling_annotation_data import _native_error_fields
 
@@ -26,9 +18,7 @@ _PENDING_BATCHES = "labeling_source_less_batch_counter_pending"
 _LISTENERS_INSTALLED = "labeling_source_less_batch_counter_listeners"
 _COUNTER_FIELDS = ("total_tasks", "completed_tasks", "review_tasks")
 _COUNTER_FIELD_SET = frozenset(_COUNTER_FIELDS)
-_WRITE_BATCH_COUNTERS = text(
-    "SELECT yoao_labeling_v1.task_maintenance_command(CAST(:request AS jsonb))"
-)
+_LOCK_SQLSTATES = {"55P03", "40P01", "40001"}
 
 
 def register_source_less_batch_counter_projection(
@@ -62,9 +52,9 @@ def _discard_batch(
         session.info.pop(_PENDING_BATCHES, None)
 
 
-def _changed_batch_patch(
-    project_id: uuid.UUID, batch: TaskBatch
-) -> tuple[BatchCounterPatch | None, dict[str, int], bool, bool]:
+def _changed_batch_values(
+    batch: TaskBatch,
+) -> tuple[dict[str, int], bool, datetime | None, bool]:
     state = attributes.instance_state(batch)
     changed = {
         name: getattr(batch, name)
@@ -72,7 +62,7 @@ def _changed_batch_patch(
         if state.attrs[name].history.has_changes()
     }
     if not changed:
-        return None, {}, False, False
+        return {}, False, None, False
     batch_id = state.identity[0] if state.identity else None
     if not isinstance(batch_id, uuid.UUID) or batch.id != batch_id:
         raise StaleDataError(
@@ -80,47 +70,11 @@ def _changed_batch_patch(
         )
     explicit_updated_at = state.attrs.updated_at.history.has_changes()
     updated_at = batch.updated_at if explicit_updated_at else None
-    patch = BatchCounterPatch(
-        batch_id=batch_id,
-        total_tasks_set="total_tasks" in changed,
-        total_tasks=batch.total_tasks if "total_tasks" in changed else None,
-        completed_tasks_set="completed_tasks" in changed,
-        completed_tasks=(
-            batch.completed_tasks if "completed_tasks" in changed else None
-        ),
-        review_tasks_set="review_tasks" in changed,
-        review_tasks=batch.review_tasks if "review_tasks" in changed else None,
-        updated_at_set=explicit_updated_at,
-        updated_at=updated_at,
-    )
     other_dirty_fields = any(
         name not in _COUNTER_FIELD_SET and name != "updated_at"
         for name in state.committed_state
     )
-    return patch, changed, explicit_updated_at, other_dirty_fields
-
-
-def _owner_error(exc: DBAPIError) -> None:
-    owner_message, detail, sqlstate = _native_error_fields(exc)
-    if owner_message != "aap_labeling_task_maintenance_error":
-        if sqlstate in {"55P03", "40P01", "40001"}:
-            raise HTTPException(409, detail={"reason": "batch_busy"}) from exc
-        raise exc
-    try:
-        reason = json.loads(detail or "{}").get("reason")
-    except (ValueError, TypeError):
-        reason = None
-    if reason == "batch_target_changed":
-        raise StaleDataError(
-            "UPDATE statement on table 'task_batches' expected to update 1 row(s); 0 were matched."
-        ) from exc
-    if reason in {"task_busy", "batch_busy"} or sqlstate in {
-        "55P03",
-        "40P01",
-        "40001",
-    }:
-        raise HTTPException(409, detail={"reason": "batch_busy"}) from exc
-    raise HTTPException(503, detail={"reason": "task_maintenance_unavailable"}) from exc
+    return changed, explicit_updated_at, updated_at, other_dirty_fields
 
 
 def _write_pending_batch_counters(session: Session, flush_context, instances) -> None:
@@ -130,60 +84,42 @@ def _write_pending_batch_counters(session: Session, flush_context, instances) ->
     connection = session.connection()
     for project_id, project_batches in list(pending.items()):
         targets = dict(project_batches)
-        patches: list[BatchCounterPatch] = []
-        changed_by_id: dict[
-            uuid.UUID, tuple[TaskBatch, dict[str, int], bool, bool]
-        ] = {}
-        for batch_id, batch in targets.items():
-            patch, changed, explicit_updated_at, other_dirty_fields = (
-                _changed_batch_patch(project_id, batch)
+        for batch_id in sorted(targets):
+            batch = targets[batch_id]
+            changed, explicit_updated_at, updated_at, other_dirty_fields = (
+                _changed_batch_values(batch)
             )
-            if patch is None:
+            if not changed:
                 _discard_batch(session, project_id, batch_id)
                 continue
-            patches.append(patch)
-            changed_by_id[batch_id] = (
-                batch,
-                changed,
-                explicit_updated_at,
-                other_dirty_fields,
-            )
-        if not patches:
-            continue
 
-        request = WriteSourceLessBatchCounters(
-            schema=TASK_MAINTENANCE_PROTOCOL,
-            operation="write_source_less_batch_counters",
-            project_id=project_id,
-            batches=patches,
-        )
-        try:
-            raw = connection.execute(
-                _WRITE_BATCH_COUNTERS,
-                {"request": task_maintenance_command_json(request)},
-            ).scalar_one()
-            data = decode_task_maintenance_reply(request, raw)
-        except DBAPIError as exc:
-            _owner_error(exc)
-        except TaskMaintenanceUnavailable as exc:
-            raise HTTPException(
-                503, detail={"reason": "task_maintenance_unavailable"}
-            ) from exc
+            values: dict[str, object] = dict(changed)
+            values["updated_at"] = updated_at if explicit_updated_at else func.now()
+            try:
+                saved_updated_at = connection.execute(
+                    update(TaskBatch)
+                    .where(
+                        TaskBatch.id == batch_id,
+                        TaskBatch.project_id == project_id,
+                    )
+                    .values(**values)
+                    .returning(TaskBatch.updated_at)
+                ).scalar_one_or_none()
+            except DBAPIError as exc:
+                _, _, sqlstate = _native_error_fields(exc)
+                if sqlstate in _LOCK_SQLSTATES:
+                    raise HTTPException(409, detail={"reason": "batch_busy"}) from exc
+                raise
 
-        snapshots = {snapshot.batch_id: snapshot for snapshot in data.batches}
-        if snapshots.keys() != changed_by_id.keys():
-            raise HTTPException(503, detail={"reason": "task_maintenance_unavailable"})
-        for batch_id, (
-            batch,
-            changed,
-            explicit_updated_at,
-            other_dirty_fields,
-        ) in changed_by_id.items():
-            snapshot = snapshots[batch_id]
+            if saved_updated_at is None:
+                raise StaleDataError(
+                    "UPDATE statement on table 'task_batches' expected to update 1 row(s); 0 were matched."
+                )
+
             for name, value in changed.items():
                 attributes.set_committed_value(batch, name, value)
             if explicit_updated_at and not other_dirty_fields:
-                attributes.set_committed_value(batch, "updated_at", snapshot.updated_at)
+                attributes.set_committed_value(batch, "updated_at", saved_updated_at)
             elif not explicit_updated_at and not other_dirty_fields:
                 session.expire(batch, ["updated_at"])
             _discard_batch(session, project_id, batch_id)

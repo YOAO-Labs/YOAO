@@ -13,24 +13,21 @@ from typing import Any, Iterable, Mapping
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import task_access
 from app.services.project_access import get_workspace_project
 from app.db.models.task import Task
+from app.db.models.task_event import TaskEvent
 from app.services.identity_account_lock_data import IdentityAccountLockData
 from app.schemas.task_event import TaskEventIn
 from yoao_workspace_contract.access import ProjectCapability
 from app.services.project_access import resolve_project_access
 from app.services.identity_contracts import IdentityActorFacts, IdentityActorStatus
-from app.modules.labeling.discussion_contract import (
-    TASK_EVENT_PROTOCOL,
-    InsertTaskEvents,
-    ReadTaskEvents,
-    TaskEventInsertRow,
-)
-from app.services.labeling_discussion_data import task_event_command
+from app.services.labeling_annotation_data import _native_error_fields
 from app.services.labeling_core_read_relations import get_core_row, task_row
 
 MAX_EVENT_DURATION_MS = 4 * 60 * 60 * 1000
@@ -40,6 +37,25 @@ FINAL_CLOSE_GRACE_MS = 5 * 60 * 1000
 SESSION_COLLECTOR_VERSION = "session-v2"
 
 _RETRYABLE_EVENT_STATUS_CODES = {401, 408, 425, 429}
+_LOCK_FAILURES = {"55P03", "40P01", "40001"}
+
+
+def _event_row_dict(row: TaskEvent) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "task_id": row.task_id,
+        "user_id": row.user_id,
+        "project_id": row.project_id,
+        "kind": row.kind,
+        "started_at": row.started_at,
+        "ended_at": row.ended_at,
+        "duration_ms": row.duration_ms,
+        "annotation_count": row.annotation_count,
+        "was_rejected": row.was_rejected,
+        "collector_version": row.collector_version,
+        "collection_source": row.collection_source,
+        "collection_coverage": row.collection_coverage,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,18 +367,16 @@ async def validate_api_events(
         event.client_id for event in event_list if event.client_id is not None
     }
     if client_ids:
-        existing = await task_event_command(
-            db,
-            ReadTaskEvents(
-                schema=TASK_EVENT_PROTOCOL,
-                operation="read_ids",
-                event_ids=sorted(client_ids),
-            ),
-            flush_before=False,
+        existing_rows = list(
+            (
+                await db.scalars(
+                    select(TaskEvent)
+                    .where(TaskEvent.id.in_(sorted(client_ids)))
+                    .order_by(TaskEvent.id)
+                )
+            ).all()
         )
-        existing_by_id = {
-            row.id: row.model_dump(mode="python") for row in (existing.event_rows or [])
-        }
+        existing_by_id = {row.id: _event_row_dict(row) for row in existing_rows}
         accepted_rows: list[dict[str, Any]] = []
         for row in rows:
             stored = existing_by_id.get(row["id"])
@@ -487,16 +501,75 @@ async def insert_task_events(
 
     if not rows:
         return TaskEventInsertResult(inserted=0)
-    result = await task_event_command(
-        db,
-        InsertTaskEvents(
-            schema=TASK_EVENT_PROTOCOL,
-            operation="insert",
-            rows=[TaskEventInsertRow.model_validate(row) for row in rows],
-        ),
-    )
+    if db.autoflush:
+        await db.flush()
+    ordered_ids = sorted({row["id"] for row in rows})
+    try:
+        for event_id in ordered_ids:
+            await db.execute(
+                text(
+                    "SELECT pg_catalog.pg_advisory_xact_lock("
+                    "pg_catalog.hashtextextended(:lock_key, 0))"
+                ),
+                {"lock_key": f"aap:task-event:{event_id}"},
+            )
+        fingerprints_by_id: dict[UUID, set[tuple[Any, ...]]] = {}
+        latest_by_id: dict[UUID, dict[str, Any]] = {}
+        for row in rows:
+            event_id = row["id"]
+            fingerprints_by_id.setdefault(event_id, set()).add(_fingerprint(row))
+            latest_by_id[event_id] = row
+        conflicts: set[UUID] = {
+            event_id for event_id, fps in fingerprints_by_id.items() if len(fps) > 1
+        }
+        stored_rows = list(
+            (
+                await db.scalars(select(TaskEvent).where(TaskEvent.id.in_(ordered_ids)))
+            ).all()
+        )
+        stored_ids: set[UUID] = set()
+        for stored in stored_rows:
+            stored_ids.add(stored.id)
+            if _fingerprint(latest_by_id[stored.id]) != _fingerprint(
+                _event_row_dict(stored)
+            ):
+                conflicts.add(stored.id)
+        to_insert = [
+            {
+                "id": row["id"],
+                "task_id": row["task_id"],
+                "user_id": row["user_id"],
+                "project_id": row["project_id"],
+                "kind": row["kind"],
+                "started_at": row["started_at"],
+                "ended_at": row["ended_at"],
+                "duration_ms": row["duration_ms"],
+                "annotation_count": row.get("annotation_count", 0),
+                "was_rejected": row.get("was_rejected", False),
+                "collector_version": row.get("collector_version"),
+                "collection_source": row.get("collection_source", "legacy"),
+                "collection_coverage": row.get(
+                    "collection_coverage", "unverified_collection"
+                ),
+            }
+            for event_id, row in latest_by_id.items()
+            if event_id not in conflicts and event_id not in stored_ids
+        ]
+        inserted = 0
+        if to_insert:
+            result = await db.execute(
+                pg_insert(TaskEvent)
+                .values(to_insert)
+                .on_conflict_do_nothing(index_elements=[TaskEvent.id])
+            )
+            inserted = int(result.rowcount or 0)
+    except DBAPIError as exc:
+        _, _, sqlstate = _native_error_fields(exc)
+        if sqlstate in _LOCK_FAILURES:
+            raise HTTPException(409, detail={"reason": "task_event_busy"}) from exc
+        raise
     await db.commit()
     return TaskEventInsertResult(
-        inserted=int(result.inserted or 0),
-        conflicts=frozenset(result.conflicts or []),
+        inserted=inserted,
+        conflicts=frozenset(conflicts),
     )

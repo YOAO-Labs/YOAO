@@ -7,12 +7,12 @@ from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.labeling.batch_control_contract import (
+from app.db.models.annotation import Annotation
+from app.services.labeling_batch_control_data import (
     DeactivatePredictionAnnotations,
     DetachPredictionParents,
+    execute_batch_control,
 )
-from app.db.models.annotation import Annotation
-from app.services.labeling_batch_control_data import execute_batch_control
 
 
 def _tracked_annotation_ids(

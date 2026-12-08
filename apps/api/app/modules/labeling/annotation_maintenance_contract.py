@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from .annotation_write_contract import _json_bytes
-from .batch_control_contract import BatchControlState
+from app.services.labeling_batch_control_data import BatchControlState
 from .cross_frame_write_contract import CrossFrameAnnotationSnapshot
 from .task_workflow_contract import TaskWorkflowState
 
