@@ -1,18 +1,5 @@
-"""Portable Audit query, relation, and daily-projection contracts."""
+"""Portable Audit relation and daily-projection contracts."""
 
-from .query_contract import (
-    EXPORT_MAX_ROWS,
-    QUERY_PROTOCOL,
-    AuditQueryAfter,
-    AuditQueryData,
-    AuditQueryEvent,
-    AuditQueryFilters,
-    AuditQueryReply,
-    AuditQueryRequest,
-    AuditQueryUnavailable,
-    decode_query_reply,
-    query_json_schema,
-)
 from .read_relation_contract import (
     AUDIT_EVENTS_RELATION,
     AUDIT_EVENT_ROW_KEY,
@@ -32,17 +19,6 @@ from .daily_projection_contract import (
 )
 
 __all__ = [
-    "QUERY_PROTOCOL",
-    "EXPORT_MAX_ROWS",
-    "AuditQueryAfter",
-    "AuditQueryData",
-    "AuditQueryEvent",
-    "AuditQueryFilters",
-    "AuditQueryReply",
-    "AuditQueryRequest",
-    "AuditQueryUnavailable",
-    "decode_query_reply",
-    "query_json_schema",
     "READ_RELATION_PROTOCOL",
     "AUDIT_EVENTS_RELATION",
     "AUDIT_EVENT_ROW_KEY",

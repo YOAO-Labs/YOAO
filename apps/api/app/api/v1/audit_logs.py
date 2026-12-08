@@ -12,14 +12,6 @@ from sqlalchemy import String, and_, cast, func, or_, outerjoin, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.modules.audit import (
-    EXPORT_MAX_ROWS,
-    AuditQueryAfter,
-    AuditQueryFilters,
-    AuditQueryRequest,
-)
-from app.modules.audit.query_postgres import AuditQueryPostgresData
-
 from app.core.cursor import (
     CREATED_ID_DESC_ORDER,
     decode_created_int_cursor,
@@ -59,6 +51,7 @@ from app.services.labeling_core_read_relations import (
 router = APIRouter()
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_EXPORT_MAX_ROWS = 10_000
 
 
 def _month_bounds(month: str) -> tuple[date, date]:
@@ -212,55 +205,6 @@ def _row_to_out(row) -> AuditLogOut:
     return result
 
 
-def _query_event_to_out(event) -> AuditLogOut:
-    values = event.model_dump()
-    values["id"] = int(event.id)
-    return AuditLogOut.model_validate(values)
-
-
-def _legacy_query_datetime(value: datetime | None) -> datetime | None:
-    if value is not None and value.utcoffset() is None:
-        return value.astimezone()
-    return value
-
-
-def _legacy_query_actor_id(value: str | None) -> str | None:
-    if value is None or value == "":
-        return value
-    if re.fullmatch(
-        r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})",
-        value,
-        re.IGNORECASE,
-    ):
-        return str(UUID(value))
-    return value
-
-
-def _query_filters(
-    *,
-    action: str | None,
-    target_type: str | None,
-    target_id: str | None,
-    actor_id: str | None,
-    from_: datetime | None,
-    to: datetime | None,
-    business_only: bool,
-    detail_key: str | None,
-    detail_value: str | None,
-) -> AuditQueryFilters:
-    return AuditQueryFilters(
-        action=action,
-        target_type=target_type,
-        target_id=target_id,
-        actor_id=_legacy_query_actor_id(actor_id),
-        from_=_legacy_query_datetime(from_),
-        to=_legacy_query_datetime(to),
-        business_only=business_only,
-        detail_key=detail_key,
-        detail_value=detail_value,
-    )
-
-
 def _managed_audit_scope(actor: IdentityActorFacts, *, project_id: UUID | None = None):
     project = aliased(Project, project_facts(), adapt_on_names=True)
     conditions = (
@@ -404,43 +348,6 @@ async def list_audit_logs(
     ),
 ):
     want_total = should_include_total(cursor, include_total)
-    if actor.role == UserRole.SUPER_ADMIN:
-        after = None
-        if cursor is not None:
-            cur_ts, cur_id = decode_created_int_cursor(cursor)
-            after = AuditQueryAfter(created_at=cur_ts.isoformat(), id=str(cur_id))
-        reply = await AuditQueryPostgresData(db).query(
-            AuditQueryRequest.list_page(
-                _query_filters(
-                    action=action,
-                    target_type=target_type,
-                    target_id=target_id,
-                    actor_id=actor_id,
-                    from_=from_,
-                    to=to,
-                    business_only=business_only,
-                    detail_key=detail_key,
-                    detail_value=detail_value,
-                ),
-                limit=limit,
-                after=after,
-                include_total=want_total,
-            )
-        )
-        items = [_query_event_to_out(event) for event in reply.data.events]
-        has_more = reply.data.has_more
-        next_cursor = (
-            encode_created_cursor(items[-1].created_at, items[-1].id)
-            if has_more and items
-            else None
-        )
-        return AuditLogList(
-            items=items,
-            next_cursor=next_cursor,
-            has_more=has_more,
-            total=int(reply.data.total) if reply.data.total is not None else None,
-        )
-
     base, count_q = _build_base_query(
         action,
         target_type,
@@ -581,28 +488,28 @@ async def export_audit_logs(
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
-    _MAX_ROWS = EXPORT_MAX_ROWS
-    reply = await AuditQueryPostgresData(db).query(
-        AuditQueryRequest.export(
-            _query_filters(
-                action=action,
-                target_type=target_type,
-                target_id=target_id,
-                actor_id=actor_id,
-                from_=from_,
-                to=to,
-                business_only=business_only,
-                detail_key=detail_key,
-                detail_value=detail_value,
-            )
-        )
+    base, count_q = _build_base_query(
+        action,
+        target_type,
+        target_id,
+        actor_id,
+        from_,
+        to,
+        business_only,
+        detail_key,
+        detail_value,
     )
-    total = int(reply.data.total)
-    if total > _MAX_ROWS:
+    total = (await db.execute(count_q)).scalar_one()
+    if total > _EXPORT_MAX_ROWS:
         raise HTTPException(
-            status_code=413, detail=f"导出条数超过 {_MAX_ROWS}，请缩小筛选范围"
+            status_code=413, detail=f"导出条数超过 {_EXPORT_MAX_ROWS}，请缩小筛选范围"
         )
-    items = [_query_event_to_out(event) for event in reply.data.events]
+    rows = (
+        await db.execute(
+            base.order_by(audit_event.created_at.desc(), audit_event.id.desc())
+        )
+    ).all()
+    items = [_row_to_out(r) for r in rows]
 
     from app.services.audit import AuditService, export_detail, export_metadata_header
     from app.middleware.request_id import request_id_var

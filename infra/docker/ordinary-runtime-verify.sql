@@ -3,7 +3,11 @@ DECLARE
     runtime_role text := pg_catalog.current_setting('yoao.application_role');
     runtime_oid oid := (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = runtime_role);
     creation_view oid := 'yoao_jobs_v1.async_job_creation'::pg_catalog.regclass;
-    migrated_tables oid[] := ARRAY['public.audit_logs'::pg_catalog.regclass];
+    migrated_tables oid[] := ARRAY[
+        'public.audit_logs'::pg_catalog.regclass,
+        'public.project_templates'::pg_catalog.regclass,
+        'public.organization_members'::pg_catalog.regclass
+    ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;
     signature text;

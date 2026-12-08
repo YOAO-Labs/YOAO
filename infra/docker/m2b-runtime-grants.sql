@@ -1837,3 +1837,4 @@ GRANT EXECUTE ON FUNCTION
 
 GRANT SELECT, INSERT ON TABLE public.audit_logs TO :"application_role";
 GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq TO :"application_role";
+GRANT SELECT ON TABLE public.project_templates, public.organization_members TO :"application_role";
