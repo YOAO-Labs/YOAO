@@ -201,7 +201,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "auth",
             "briefs",
             "deactivation",
-            "directory",
             "e2e_fixture",
             "invitations",
             "offboarding",

@@ -82,55 +82,85 @@ async def target_project_ownership_scope(
     return True, all(owner_id == actor_id for owner_id in owner_ids)
 
 
+async def serialize_users_batch(
+    db: AsyncSession, users: list[User]
+) -> list[dict[str, Any]]:
+    """Batch-serialize User ORM rows into UserOut dicts without N+1 queries."""
+    if not users:
+        return []
+    user_ids = [u.id for u in users]
+    missing_group_ids = [
+        u.group_id for u in users if u.group_id is not None and u.group_name is None
+    ]
+    group_names: dict[uuid.UUID, str] = {}
+    if missing_group_ids:
+        rows = (
+            await db.execute(
+                select(Group.id, Group.name).where(Group.id.in_(missing_group_ids))
+            )
+        ).all()
+        group_names = {gid: name for gid, name in rows}
+    presence_rows = (
+        await db.execute(
+            text(
+                "SELECT user_id, status, last_seen_at "
+                "FROM public.identity_account_presence "
+                "WHERE user_id = ANY(:ids)"
+            ),
+            {"ids": user_ids},
+        )
+    ).all()
+    presence_map = {row[0]: (row[1], row[2]) for row in presence_rows}
+    pref_rows = (
+        await db.execute(
+            text(
+                "SELECT user_id, preferences "
+                "FROM public.identity_user_preferences "
+                "WHERE user_id = ANY(:ids)"
+            ),
+            {"ids": user_ids},
+        )
+    ).all()
+    pref_map = {
+        row[0]: (dict(row[1]) if isinstance(row[1], dict) else {}) for row in pref_rows
+    }
+    out: list[dict[str, Any]] = []
+    for u in users:
+        pres = presence_map.get(u.id)
+        status_value = pres[0] if pres and pres[0] else "offline"
+        last_seen_at = pres[1] if pres else None
+        out.append(
+            {
+                "id": u.id,
+                "email": u.email,
+                "name": u.name,
+                "role": getattr(u.role, "value", u.role),
+                "group_name": (
+                    u.group_name
+                    if u.group_name is not None
+                    else (group_names.get(u.group_id) if u.group_id else None)
+                ),
+                "group_id": u.group_id,
+                "status": status_value if u.is_active else "offline",
+                "is_active": u.is_active,
+                "disabled_kind": u.disabled_kind,
+                "disabled_at": u.disabled_at,
+                "disabled_by": u.disabled_by,
+                "disabled_reason": u.disabled_reason,
+                "email_verified_at": u.email_verified_at,
+                "last_login_at": u.last_login_at,
+                "last_seen_at": last_seen_at,
+                "password_admin_reset_at": u.password_admin_reset_at,
+                "deactivation_requested_at": u.deactivation_requested_at,
+                "deactivation_scheduled_at": u.deactivation_scheduled_at,
+                "preferences": pref_map.get(u.id, {}),
+                "avatar_ref": u.avatar_ref,
+                "created_at": u.created_at,
+            }
+        )
+    return out
+
+
 async def serialize_user_out(db: AsyncSession, user: User) -> dict[str, Any]:
     """Serialize a User ORM row into the UserOut response shape."""
-    group_name = user.group_name
-    if user.group_id is not None and group_name is None:
-        group_name = (
-            await db.execute(select(Group.name).where(Group.id == user.group_id))
-        ).scalar_one_or_none()
-    presence = (
-        await db.execute(
-            text(
-                "SELECT status, last_seen_at "
-                "FROM public.identity_account_presence "
-                "WHERE user_id = :user_id"
-            ),
-            {"user_id": user.id},
-        )
-    ).first()
-    status_value = presence[0] if presence and presence[0] else "offline"
-    last_seen_at = presence[1] if presence else None
-    pref_row = (
-        await db.execute(
-            text(
-                "SELECT preferences "
-                "FROM public.identity_user_preferences "
-                "WHERE user_id = :user_id"
-            ),
-            {"user_id": user.id},
-        )
-    ).scalar_one_or_none()
-    return {
-        "id": user.id,
-        "email": user.email,
-        "name": user.name,
-        "role": getattr(user.role, "value", user.role),
-        "group_name": group_name,
-        "group_id": user.group_id,
-        "status": status_value if user.is_active else "offline",
-        "is_active": user.is_active,
-        "disabled_kind": user.disabled_kind,
-        "disabled_at": user.disabled_at,
-        "disabled_by": user.disabled_by,
-        "disabled_reason": user.disabled_reason,
-        "email_verified_at": user.email_verified_at,
-        "last_login_at": user.last_login_at,
-        "last_seen_at": last_seen_at,
-        "password_admin_reset_at": user.password_admin_reset_at,
-        "deactivation_requested_at": user.deactivation_requested_at,
-        "deactivation_scheduled_at": user.deactivation_scheduled_at,
-        "preferences": dict(pref_row) if isinstance(pref_row, dict) else {},
-        "avatar_ref": user.avatar_ref,
-        "created_at": user.created_at,
-    }
+    return (await serialize_users_batch(db, [user]))[0]

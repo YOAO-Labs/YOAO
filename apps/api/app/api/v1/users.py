@@ -48,8 +48,12 @@ from app.api.v1.offboarding_commands import (
     get_offboarding_commands,
 )
 from app.services.identity_offboarding_commands import OffboardingCommandsPort
-from app.services.identity_directory_commands import DirectoryCommandsPort
-from app.api.v1.directory_commands import execute_directory, get_directory_commands
+from app.services.user_directory_service import (
+    export_users_direct,
+    list_users_direct,
+    query_users_direct,
+    user_directory_stats_direct,
+)
 from app.api.v1.invitation_commands import (
     execute_invitation,
     get_invitation_manager_commands,
@@ -70,19 +74,8 @@ class UsersStats(BaseModel):
     weekly_active: int
 
 
-def _directory_filters(status_filter, project_id, group_id, role, search):
-    return {
-        "status": status_filter,
-        "project_id": str(project_id) if project_id is not None else None,
-        "group_id": str(group_id) if group_id is not None else None,
-        "role": role,
-        "search": search,
-    }
-
-
 @router.get("/stats", response_model=UsersStats)
 async def users_stats(
-    request: Request,
     status_filter: Literal["active", "inactive", "all"] = Query(
         "active", alias="status"
     ),
@@ -90,22 +83,25 @@ async def users_stats(
     group_id: UUID | None = Query(None),
     role: str | None = Query(None),
     search: str | None = Query(None, max_length=255),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DirectoryCommandsPort = Depends(get_directory_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
     """用户目录筛选统计，按最近七天活动时间聚合。"""
-    return await execute_directory(
-        request,
-        credentials,
-        commands,
-        "user_stats",
-        _directory_filters(status_filter, project_id, group_id, role, search),
+    return await user_directory_stats_direct(
+        db,
+        actor=actor,
+        status_filter=status_filter,
+        project_id=project_id,
+        group_id=group_id,
+        role=role,
+        search=search,
     )
 
 
 @router.get("/query", response_model=UserPage)
 async def query_users(
-    request: Request,
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = Query(default=None),
     include_total: bool | None = Query(default=None),
@@ -116,27 +112,24 @@ async def query_users(
     group_id: UUID | None = Query(None),
     role: str | None = Query(None),
     search: str | None = Query(None, max_length=255),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DirectoryCommandsPort = Depends(get_directory_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    after = None
-    if cursor is not None:
-        cur_ts, cur_id = decode_created_uuid_cursor(cursor)
-        after = {"created_at": cur_ts.isoformat(), "id": str(cur_id)}
-    result = await execute_directory(
-        request,
-        credentials,
-        commands,
-        "query_users",
-        {
-            **_directory_filters(status_filter, project_id, group_id, role, search),
-            "limit": limit,
-            "after": after,
-            "include_total": should_include_total(cursor, include_total),
-        },
+    after = decode_created_uuid_cursor(cursor) if cursor is not None else None
+    items, has_more, total = await query_users_direct(
+        db,
+        actor=actor,
+        limit=limit,
+        after=after,
+        include_total=should_include_total(cursor, include_total),
+        status_filter=status_filter,
+        project_id=project_id,
+        group_id=group_id,
+        role=role,
+        search=search,
     )
-    items = result["items"]
-    has_more = bool(result["has_more"])
     next_cursor = (
         encode_created_cursor(items[-1]["created_at"], items[-1]["id"])
         if has_more and items
@@ -146,13 +139,12 @@ async def query_users(
         "items": items,
         "next_cursor": next_cursor,
         "has_more": has_more,
-        "total": result["total"],
+        "total": total,
     }
 
 
 @router.get("", response_model=list[UserOut])
 async def list_users(
-    request: Request,
     role: str | None = None,
     status_filter: Literal["active", "inactive", "all"] = Query(
         "active", alias="status"
@@ -160,27 +152,19 @@ async def list_users(
     project_id: UUID | None = Query(
         None, description="可选项目过滤；project_admin 入参被忽略，强制限定到其管理项目"
     ),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DirectoryCommandsPort = Depends(get_directory_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    """用户列表。
-    - super_admin：默认全量；可选 `project_id` 过滤到该项目成员。
-    - project_admin：
-      * `role=employee`：放开限制返回全量候选（用于指派 modal 选人）。
-      * 其他场景：限定到 `Project.owner_id == actor.id` 的项目成员（actor 自身始终可见）。
-    """
-    data = await execute_directory(
-        request,
-        credentials,
-        commands,
-        "list_users",
-        {
-            "role": role,
-            "status": status_filter,
-            "project_id": str(project_id) if project_id is not None else None,
-        },
+    """用户列表。"""
+    return await list_users_direct(
+        db,
+        actor=actor,
+        status_filter=status_filter,
+        project_id=project_id,
+        role=role,
     )
-    return data["users"]
 
 
 _ExportFormat = Literal["csv", "json"]
@@ -197,18 +181,21 @@ async def export_users(
     group_id: UUID | None = Query(None),
     role: str | None = Query(None),
     search: str | None = Query(None, max_length=255),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: DirectoryCommandsPort = Depends(get_directory_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    data = await execute_directory(
-        request,
-        credentials,
-        commands,
-        "export_users",
-        {
-            **_directory_filters(status_filter, project_id, group_id, role, search),
-            "format": format,
-        },
+    data = await export_users_direct(
+        db,
+        actor=actor,
+        request=request,
+        fmt=format,
+        status_filter=status_filter,
+        project_id=project_id,
+        group_id=group_id,
+        role=role,
+        search=search,
     )
     rows = [
         {
