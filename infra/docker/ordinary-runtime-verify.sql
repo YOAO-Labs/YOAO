@@ -18,7 +18,9 @@ DECLARE
         'public.identity_account_presence'::pg_catalog.regclass,
         'public.task_batches'::pg_catalog.regclass,
         'public.tasks'::pg_catalog.regclass,
-        'public.task_locks'::pg_catalog.regclass
+        'public.task_locks'::pg_catalog.regclass,
+        'public.user_invitations'::pg_catalog.regclass,
+        'public.identity_credential_mail_outbox'::pg_catalog.regclass
     ];
     migrated_sequences oid[] := ARRAY['public.audit_logs_id_seq'::pg_catalog.regclass];
     target record;

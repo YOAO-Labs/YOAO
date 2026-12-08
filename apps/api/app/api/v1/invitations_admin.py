@@ -1,4 +1,4 @@
-"""Invitation management HTTP presentation for the selected Identity owner."""
+"""Invitation management HTTP endpoints."""
 
 from __future__ import annotations
 
@@ -6,25 +6,15 @@ import csv
 import io
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
-from app.modules.identity.contract import Principal
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.invitation_commands import (
-    execute_invitation,
-    get_invitation_manager_commands,
-    require_invitation_manager,
-)
-from app.core.cursor import (
-    decode_created_uuid_cursor,
-    encode_created_cursor,
-    should_include_total,
-)
-from app.deps import bearer_scheme
+from app.db.enums import UserRole
+from app.deps import get_db, require_roles
 from app.schemas.invitation import InvitationOut, InvitationResendResponse
 from app.schemas.management import (
     InvitationPage,
@@ -33,49 +23,38 @@ from app.schemas.management import (
 )
 from app.services.audit import export_metadata_header
 from app.services.csv_export import csv_literal
-from app.services.identity_invitation_commands import InvitationCommandsPort
+from app.services.identity_contracts import IdentityActorFacts
+from app.services.invitation_service import (
+    export_invitations_direct,
+    invitation_stats_direct,
+    list_invitations_direct,
+    query_invitations_direct,
+    resend_invitation_direct,
+    revoke_invitation_direct,
+    send_invitation_email_direct,
+)
 
 router = APIRouter()
 _StatusFilter = Literal["pending", "accepted", "expired", "revoked", "all"]
 _ScopeFilter = Literal["me", "all"]
 
 
-def _filters(
-    status_filter, scope, project_id, role, email, search, created_from, created_to
-):
-    return {
-        "status": status_filter,
-        "scope": scope,
-        "project_id": str(project_id) if project_id is not None else None,
-        "role": role,
-        "email": email,
-        "search": search,
-        "created_from": created_from.isoformat() if created_from is not None else None,
-        "created_to": created_to.isoformat() if created_to is not None else None,
-    }
-
-
 @router.get("", response_model=list[InvitationOut])
 async def list_invitations(
-    request: Request,
     status_filter: _StatusFilter = Query("all", alias="status"),
     scope: _ScopeFilter = Query("me"),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    data = await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "list_invitations",
-        {"status": status_filter, "scope": scope},
+    return await list_invitations_direct(
+        db, actor, status_filter=status_filter, scope=scope
     )
-    return data["items"]
 
 
 @router.get("/query", response_model=InvitationPage)
 async def query_invitations(
-    request: Request,
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = Query(default=None),
     include_total: bool | None = Query(default=None),
@@ -87,46 +66,30 @@ async def query_invitations(
     search: str | None = Query(None, max_length=255),
     created_from: datetime | None = Query(None),
     created_to: datetime | None = Query(None),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    after = None
-    if cursor is not None:
-        cur_ts, cur_id = decode_created_uuid_cursor(cursor)
-        after = {"created_at": cur_ts.isoformat(), "id": str(cur_id)}
-    payload = _filters(
-        status_filter, scope, project_id, role, email, search, created_from, created_to
+    return await query_invitations_direct(
+        db,
+        actor,
+        limit=limit,
+        cursor=cursor,
+        include_total=include_total,
+        status_filter=status_filter,
+        scope=scope,
+        project_id=project_id,
+        role=role,
+        email=email,
+        search=search,
+        created_from=created_from,
+        created_to=created_to,
     )
-    result = await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "query_invitations",
-        {
-            **payload,
-            "limit": limit,
-            "after": after,
-            "include_total": should_include_total(cursor, include_total),
-        },
-    )
-    items = result["items"]
-    has_more = bool(result["has_more"])
-    next_cursor = (
-        encode_created_cursor(items[-1]["created_at"], items[-1]["id"])
-        if has_more and items
-        else None
-    )
-    return {
-        "items": items,
-        "next_cursor": next_cursor,
-        "has_more": has_more,
-        "total": result["total"],
-    }
 
 
 @router.get("/stats", response_model=InvitationStats)
 async def invitation_stats_endpoint(
-    request: Request,
     status_filter: _StatusFilter = Query("all", alias="status"),
     scope: _ScopeFilter = Query("me"),
     project_id: uuid.UUID | None = Query(None),
@@ -135,24 +98,22 @@ async def invitation_stats_endpoint(
     search: str | None = Query(None, max_length=255),
     created_from: datetime | None = Query(None),
     created_to: datetime | None = Query(None),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "invitation_stats",
-        _filters(
-            status_filter,
-            scope,
-            project_id,
-            role,
-            email,
-            search,
-            created_from,
-            created_to,
-        ),
+    return await invitation_stats_direct(
+        db,
+        actor,
+        status_filter=status_filter,
+        scope=scope,
+        project_id=project_id,
+        role=role,
+        email=email,
+        search=search,
+        created_from=created_from,
+        created_to=created_to,
     )
 
 
@@ -168,27 +129,31 @@ async def export_invitations(
     search: str | None = Query(None, max_length=255),
     created_from: datetime | None = Query(None),
     created_to: datetime | None = Query(None),
-    actor: Principal = Depends(require_invitation_manager),
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    payload = _filters(
-        status_filter, scope, project_id, role, email, search, created_from, created_to
-    )
-    data = await execute_invitation(
+    items = await export_invitations_direct(
+        db,
+        actor,
         request,
-        credentials,
-        commands,
-        "export_invitations",
-        {**payload, "format": format},
+        fmt=format,
+        status_filter=status_filter,
+        scope=scope,
+        project_id=project_id,
+        role=role,
+        email=email,
+        search=search,
+        created_from=created_from,
+        created_to=created_to,
     )
-    items = [InvitationOut.model_validate(item) for item in data["items"]]
     if format == "json":
         body = json.dumps(
             {
                 "_export_meta": {
-                    "exported_by": data["exported_by"],
-                    "exported_at": data["exported_at"].isoformat(),
+                    "exported_by": actor.email,
+                    "exported_at": datetime.now(timezone.utc).isoformat(),
                     "count": len(items),
                 },
                 "invitations": [item.model_dump(mode="json") for item in items],
@@ -204,11 +169,7 @@ async def export_invitations(
 
     buf = io.StringIO()
     buf.write("\ufeff")
-    buf.write(
-        export_metadata_header(
-            actor=request.state.identity_principal or actor, fmt="csv", request=request
-        )
-    )
+    buf.write(export_metadata_header(actor=actor, fmt="csv", request=request))
     writer = csv.writer(buf)
     writer.writerow(
         [
@@ -256,46 +217,33 @@ async def export_invitations(
 async def revoke_invitation(
     invitation_id: uuid.UUID,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "revoke_invitation",
-        {"invitation_id": str(invitation_id)},
-    )
+    await revoke_invitation_direct(db, actor, invitation_id, request)
 
 
 @router.post("/{invitation_id}/resend", response_model=InvitationResendResponse)
 async def resend_invitation(
     invitation_id: uuid.UUID,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "resend_invitation",
-        {"invitation_id": str(invitation_id)},
-    )
+    return await resend_invitation_direct(db, actor, invitation_id, request)
 
 
 @router.post("/{invitation_id}/send-email", response_model=InvitationSendEmailResponse)
 async def send_invitation_email_endpoint(
     invitation_id: uuid.UUID,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    """Await the durable sender without holding a business transaction open."""
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "send_invitation_email",
-        {"invitation_id": str(invitation_id)},
-    )
+    return await send_invitation_email_direct(db, actor, invitation_id, request)

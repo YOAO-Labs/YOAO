@@ -202,7 +202,6 @@ def test_merged_module_installers_extract_every_capability_section():
             "briefs",
             "deactivation",
             "e2e_fixture",
-            "invitations",
             "recovery",
             "role_audit",
             "sessions",

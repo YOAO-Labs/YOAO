@@ -7,7 +7,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +17,7 @@ from app.core.cursor import (
 )
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
-from app.deps import bearer_scheme, get_db, require_roles
+from app.deps import get_db, require_roles
 from app.services.identity_contracts import IdentityActorFacts
 from app.schemas.user import (
     OffboardingCommitRequest,
@@ -53,11 +52,11 @@ from app.services.user_directory_service import (
     query_users_direct,
     user_directory_stats_direct,
 )
-from app.api.v1.invitation_commands import (
-    execute_invitation,
-    get_invitation_manager_commands,
+from app.services.invitation_service import (
+    apply_invitation_batch_direct,
+    create_invitation_direct,
+    preview_invitation_batch_direct,
 )
-from app.services.identity_invitation_commands import InvitationCommandsPort
 from app.services.group_service import (
     apply_bulk_group_assignment_direct,
     assign_user_group_direct,
@@ -273,48 +272,35 @@ async def export_users(
 async def invite_user(
     payload: InvitationCreate,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "create_invitation",
-        payload.model_dump(mode="json"),
-    )
+    return await create_invitation_direct(db, actor, payload, request)
 
 
 @router.post("/bulk-invite/preview", response_model=BulkInviteResponse)
 async def preview_bulk_invites(
     payload: BulkInviteRequest,
-    request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "preview_invitation_batch",
-        payload.model_dump(mode="json"),
-    )
+    return await preview_invitation_batch_direct(db, actor, payload)
 
 
 @router.post("/bulk-invite", response_model=BulkInviteResponse)
 async def apply_bulk_invites(
     payload: BulkInviteRequest,
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    commands: InvitationCommandsPort = Depends(get_invitation_manager_commands),
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
 ):
-    return await execute_invitation(
-        request,
-        credentials,
-        commands,
-        "apply_invitation_batch",
-        payload.model_dump(mode="json"),
-    )
+    return await apply_invitation_batch_direct(db, actor, payload, request)
 
 
 @router.post("/groups/bulk/preview", response_model=BulkGroupAssignmentPreview)
