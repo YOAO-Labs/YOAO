@@ -1,5 +1,6 @@
 """Authenticated full downloads; native media and image decoding stay separate."""
 
+import io
 import logging
 from functools import partial
 from uuid import UUID
@@ -11,6 +12,7 @@ from app.middleware.request_id import request_id_var
 from app.schemas.original import OriginalIdentity
 from app.services import original_binary as svc
 from app.services import original_binary_response
+from app.services.content_snapshot import ContentError
 from app.services.dataset_content import content_http_error
 from app.services.original_binary_response import BinaryResponse, close_stage
 from app.services.original_request import connected_snapshot
@@ -185,6 +187,47 @@ async def _identity(resource, request, db, actor, response):
 
 
 async def _download(resource, request, db, actor, content_id, sha256):
+    if request.headers.get("range") is not None:
+        raise HTTPException(416, detail={"code": "original_range_unsupported"})
+    timings: dict[str, float] = {}
+    cached_stage = await svc.try_cached_grant_snapshot(
+        db,
+        resource,
+        actor,
+        expected_content_id=content_id,
+        expected_sha256=sha256,
+        request=request,
+        api_key_id=getattr(request.state, "api_key_id", None),
+        timings=timings,
+    )
+    if cached_stage is not None:
+        try:
+            data = cached_stage.file.getvalue()
+            if len(data) != cached_stage.size:
+                raise ContentError("content_mismatch")
+            headers = {
+                "Content-Disposition": 'attachment; filename="original.bin"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Length": str(cached_stage.size),
+                "ETag": f'"sha256:{cached_stage.sha256}"',
+                "X-Content-SHA256": cached_stage.sha256,
+                "Accept-Ranges": "none",
+                "Server-Timing": ", ".join(
+                    f"{name};dur={dur:.1f}"
+                    for name, dur in timings.items()
+                    if not name.startswith("_")
+                ),
+            }
+            cached_stage.close()
+            return Response(
+                content=data,
+                media_type="application/octet-stream",
+                headers=headers,
+            )
+        except BaseException:
+            await close_stage(cached_stage)
+            raise
     return await _binary_response(
         resource,
         request,
@@ -197,9 +240,11 @@ async def _download(resource, request, db, actor, content_id, sha256):
             expected_sha256=sha256,
             request=request,
             api_key_id=getattr(request.state, "api_key_id", None),
+            timings=timings,
         ),
         expected_content_id=content_id,
         expected_sha256=sha256,
+        timings=timings,
     )
 
 
@@ -211,6 +256,7 @@ async def _binary_response(
     expected_content_id=None,
     expected_sha256=None,
     image_headers=None,
+    timings=None,
 ):
     if request.headers.get("range") is not None:
         raise HTTPException(416, detail={"code": "original_range_unsupported"})
@@ -232,9 +278,42 @@ async def _binary_response(
     if stage is None:
         return Response(status_code=499)
     try:
+        if isinstance(stage.file, io.BytesIO):
+            data = stage.file.getvalue()
+            if len(data) != stage.size:
+                raise ContentError("content_mismatch")
+            headers = {
+                "Content-Disposition": 'attachment; filename="original.bin"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Length": str(stage.size),
+                "ETag": f'"sha256:{stage.sha256}"',
+                "X-Content-SHA256": stage.sha256,
+                "Accept-Ranges": "none",
+            }
+            if image_headers is not None:
+                headers.update(image_headers)
+            if timings:
+                headers["Server-Timing"] = ", ".join(
+                    f"{name};dur={dur:.1f}"
+                    for name, dur in timings.items()
+                    if not name.startswith("_")
+                )
+            stage.close()
+            return Response(
+                content=data,
+                media_type="application/octet-stream",
+                headers=headers,
+            )
         response = BinaryResponse(stage)
         if image_headers is not None:
             response.headers.update(image_headers)
+        if timings:
+            response.headers["Server-Timing"] = ", ".join(
+                f"{name};dur={dur:.1f}"
+                for name, dur in timings.items()
+                if not name.startswith("_")
+            )
         return response
     except BaseException:
         await close_stage(stage)

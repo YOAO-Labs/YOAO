@@ -4,8 +4,11 @@ Routes own HTTP serialization. Physical capture and response ownership stay in
 original_binary_response; this module owns current authority and source checks.
 """
 
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+import threading
+import time
 from typing import Literal
 import uuid
 
@@ -93,6 +96,82 @@ async def _current(db, resource, proof):
         db, proof.actor_id, proof.key_id, resource.scope, proof
     )
     return await _source(db, resource, actor), key
+
+
+@dataclass(frozen=True)
+class _PlaybackReadGrant:
+    source: original_sources.OriginalSource
+    location_id: uuid.UUID
+    maintenance_revision: int
+    expires_at: float
+
+
+_GRANT_TTL_SECONDS = 30.0
+_GRANT_MAX_ENTRIES = 2048
+_GRANT_MAX_BYTES = 4 * 1024 * 1024
+_grants_lock = threading.Lock()
+_grants: OrderedDict[tuple, _PlaybackReadGrant] = OrderedDict()
+
+
+def _grant_key(actor_id, resource: Resource, content_id, sha256) -> tuple:
+    return (
+        actor_id,
+        resource.kind,
+        resource.task_id,
+        resource.dataset_id,
+        resource.item_id,
+        resource.link_id,
+        content_id,
+        sha256,
+    )
+
+
+def _record_read_grant(
+    actor_id, resource: Resource, source: original_sources.OriginalSource
+) -> None:
+    if (
+        source.bucket is None
+        or source.location_id is None
+        or source.maintenance_revision is None
+        or not (0 < source.size_bytes <= _GRANT_MAX_BYTES)
+    ):
+        return
+    key = _grant_key(actor_id, resource, source.content_id, source.sha256)
+    grant = _PlaybackReadGrant(
+        source=source,
+        location_id=source.location_id,
+        maintenance_revision=source.maintenance_revision,
+        expires_at=time.monotonic() + _GRANT_TTL_SECONDS,
+    )
+    with _grants_lock:
+        _grants[key] = grant
+        _grants.move_to_end(key)
+        while len(_grants) > _GRANT_MAX_ENTRIES:
+            _grants.popitem(last=False)
+
+
+def _lookup_read_grant(
+    actor_id, resource: Resource, content_id, sha256
+) -> _PlaybackReadGrant | None:
+    if content_id is None or sha256 is None:
+        return None
+    key = _grant_key(actor_id, resource, content_id, sha256)
+    now = time.monotonic()
+    with _grants_lock:
+        grant = _grants.get(key)
+        if grant is None:
+            return None
+        if grant.expires_at <= now:
+            _grants.pop(key, None)
+            return None
+        _grants.move_to_end(key)
+        return grant
+
+
+def _evict_read_grant(actor_id, resource: Resource, content_id, sha256) -> None:
+    key = _grant_key(actor_id, resource, content_id, sha256)
+    with _grants_lock:
+        _grants.pop(key, None)
 
 
 @dataclass(frozen=True)
@@ -222,6 +301,7 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
             resolved[resource] = None
             continue
         last_key = key
+        _record_read_grant(proof.actor_id, resource, source)
         resolved[resource] = {
             "owner_kind": source.owner_kind,
             "content_id": source.content_id,
@@ -237,6 +317,106 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
     return resolved
 
 
+async def try_cached_grant_snapshot(
+    db,
+    resource: Resource,
+    actor,
+    *,
+    expected_content_id,
+    expected_sha256,
+    request,
+    api_key_id=None,
+    timings=None,
+):
+    """Serve an already-cached, verified immutable original under a live grant without disconnect watcher overhead."""
+    if request is None or api_key_id is not None or actor is None:
+        return None
+    actor_id = getattr(actor, "id", None)
+    if actor_id is None:
+        return None
+    grant = _lookup_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+    if grant is None:
+        return None
+    from app.services import verified_original_cache
+
+    plan = original_sources.read_plan(grant.source)
+    cached_stage = verified_original_cache.try_acquire_memory_stage(plan.spec)
+    if cached_stage is None:
+        return None
+    t_gate = time.perf_counter()
+    try:
+        if await fixture_original_read.is_fixture(db, grant.source):
+            cached_stage.close()
+            _evict_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+            return None
+        await storage_access.check(
+            db,
+            grant.location_id,
+            expected_revision=grant.maintenance_revision,
+            lock=False,
+        )
+        await db.commit()
+    except Exception:
+        cached_stage.close()
+        _evict_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+        return None
+    if timings is not None:
+        timings["grant_gate"] = (time.perf_counter() - t_gate) * 1000
+        timings["capture"] = 0.0
+    return cached_stage
+
+
+async def _try_grant_fast_path(
+    db,
+    resource: Resource,
+    actor,
+    *,
+    expected_content_id,
+    expected_sha256,
+    request,
+    api_key_id=None,
+    timings=None,
+):
+    if request is None or api_key_id is not None or actor is None:
+        return None
+    actor_id = getattr(actor, "id", None)
+    if actor_id is None:
+        return None
+    grant = _lookup_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+    if grant is None:
+        return None
+    if await fixture_original_read.is_fixture(db, grant.source):
+        _evict_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+        return None
+    t_gate = time.perf_counter()
+    try:
+        await storage_access.check(
+            db,
+            grant.location_id,
+            expected_revision=grant.maintenance_revision,
+            lock=False,
+        )
+        await db.commit()
+    except Exception:
+        _evict_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+        return None
+    if timings is not None:
+        timings["grant_gate"] = (time.perf_counter() - t_gate) * 1000
+
+    from app.services.original_binary_response import capture_download
+
+    plan = original_sources.read_plan(grant.source)
+    t_cap = time.perf_counter()
+    try:
+        stage = await capture_download(plan.spec, skip_head_revalidate=True)
+    except Exception:
+        _evict_read_grant(actor_id, resource, expected_content_id, expected_sha256)
+        return None
+    if timings is not None:
+        timings["capture"] = (time.perf_counter() - t_cap) * 1000
+    return stage
+
+
 async def snapshot(
     db,
     resource,
@@ -246,8 +426,23 @@ async def snapshot(
     expected_sha256,
     request,
     api_key_id=None,
+    timings=None,
 ):
     """Return one complete verified stage; its caller must transfer or close it."""
+    fast_stage = await _try_grant_fast_path(
+        db,
+        resource,
+        actor,
+        expected_content_id=expected_content_id,
+        expected_sha256=expected_sha256,
+        request=request,
+        api_key_id=api_key_id,
+        timings=timings,
+    )
+    if fast_stage is not None:
+        return fast_stage
+
+    t0 = time.perf_counter()
     context = await authorize_original(
         db,
         resource,
@@ -257,46 +452,65 @@ async def snapshot(
         expected_content_id=expected_content_id,
         expected_sha256=expected_sha256,
     )
+    if timings is not None:
+        timings["auth"] = (time.perf_counter() - t0) * 1000
     from app.services.original_binary_response import capture_download
 
-    return await capture_authorized(db, context, capture_download)
+    return await capture_authorized(db, context, capture_download, timings=timings)
 
 
 @asynccontextmanager
-async def _ordinary_admission(db, context, plan):
+async def _ordinary_admission(db, context, plan, timings=None):
     source = context.source
     purpose = (
         "task_original_read_"
         if source.owner_kind == "task_original"
         else "dataset_original_read_"
     ) + source.content_id.hex
+    t_admit = time.perf_counter()
     async with await storage_access.acquire(
         db,
         plan.location_id,
         plan.purpose(purpose),
         expected_revision=plan.maintenance_revision,
     ) as permit:
+        if timings is not None:
+            timings["admit"] = (time.perf_counter() - t_admit) * 1000
+        t_rc1 = time.perf_counter()
         await recheck_original(db, context)
-        yield plan.spec, await original_sources.read_options(db, source, permit=permit)
+        opts = await original_sources.read_options(db, source, permit=permit)
+        if timings is not None:
+            timings["recheck1"] = (time.perf_counter() - t_rc1) * 1000
+        yield plan.spec, opts
+        if timings is not None:
+            timings["_settle_start"] = time.perf_counter()
 
 
 @asynccontextmanager
-async def _read_admission(db, context, plan):
+async def _read_admission(db, context, plan, timings=None):
     source = context.source
     if not await fixture_original_read.is_fixture(db, source):
-        async with _ordinary_admission(db, context, plan) as admitted:
+        async with _ordinary_admission(db, context, plan, timings=timings) as admitted:
             yield admitted
         return
 
     await db.commit()
+    t_admit = time.perf_counter()
     async with fixture_original_read.admitted(
         db, source, context.proof.actor_id, plan.spec
     ) as admitted:
+        if timings is not None:
+            timings["admit"] = (time.perf_counter() - t_admit) * 1000
+        t_rc1 = time.perf_counter()
         await recheck_original(db, context)
+        if timings is not None:
+            timings["recheck1"] = (time.perf_counter() - t_rc1) * 1000
         yield admitted
+        if timings is not None:
+            timings["_settle_start"] = time.perf_counter()
 
 
-async def capture_authorized(db, context, capture):
+async def capture_authorized(db, context, capture, timings=None):
     """Capture one frozen original with its caller's explicit physical budget."""
     from app.services.original_binary_response import close_stage
 
@@ -305,9 +519,22 @@ async def capture_authorized(db, context, capture):
 
     stage = None
     try:
-        async with _read_admission(db, context, plan) as (spec, options):
+        async with _read_admission(db, context, plan, timings=timings) as (
+            spec,
+            options,
+        ):
+            t_cap = time.perf_counter()
             stage = await capture(spec, **options)
+            if timings is not None:
+                timings["capture"] = (time.perf_counter() - t_cap) * 1000
+        if timings is not None and "_settle_start" in timings:
+            timings["settle"] = (
+                time.perf_counter() - timings.pop("_settle_start")
+            ) * 1000
+        t_rc2 = time.perf_counter()
         await recheck_original(db, context)
+        if timings is not None:
+            timings["recheck2"] = (time.perf_counter() - t_rc2) * 1000
         return stage
     except BaseException as exc:
         if isinstance(exc, ContentError):

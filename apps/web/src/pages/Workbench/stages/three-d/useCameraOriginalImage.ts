@@ -17,7 +17,9 @@ interface CameraOriginalImageState {
 
 export function useCameraOriginalImage(
   source: string | null | undefined,
+  options: { lane?: "active" | "prefetch" } = {},
 ): CameraOriginalImageState {
+  const lane = options.lane ?? "active";
   const ownerKey = useOriginalAssetOwner();
   const key = JSON.stringify([ownerKey, source]);
   const syncReady = source ? getReadyCameraImageAddressSync(source) : null;
@@ -26,7 +28,7 @@ export function useCameraOriginalImage(
     if (!source) return;
     const controller = new AbortController();
     let release: (() => void) | undefined;
-    void acquireReadyCameraImageAddress(source, controller.signal).then(
+    void acquireReadyCameraImageAddress(source, controller.signal, lane).then(
       (address) => {
         if (controller.signal.aborted || ownerKey !== originalOwnerKey()) {
           address.release();
@@ -50,7 +52,7 @@ export function useCameraOriginalImage(
       controller.abort();
       release?.();
     };
-  }, [key, ownerKey, source]);
+  }, [key, lane, ownerKey, source]);
   if (result?.key === key) return result;
   if (syncReady) {
     return {

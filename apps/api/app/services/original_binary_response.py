@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import io
 import threading
 
 from starlette.responses import StreamingResponse
@@ -74,6 +75,13 @@ class BinaryResponse(StreamingResponse):
         )
 
     async def _chunks(self):
+        if isinstance(self.stage.file, io.BytesIO):
+            data = self.stage.file.getvalue()
+            if len(data) != self.stage.size:
+                raise ContentError("content_mismatch")
+            if data:
+                yield data
+            return
         remaining = self.stage.size
         while remaining:
             requested = min(CHUNK_BYTES, remaining)

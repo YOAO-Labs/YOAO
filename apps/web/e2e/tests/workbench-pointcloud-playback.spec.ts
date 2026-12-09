@@ -226,3 +226,65 @@ test("点云错误立即暂停，重试成功仍保持暂停", async ({ page, se
   await page.waitForTimeout(1000);
   await expect(player(page)).toHaveAttribute("data-scene-playback", "paused");
 });
+
+test("播放中暂停、跳转、打开设置和隐藏标签页均对齐当前帧且可继续编辑", async ({
+  page,
+  seed,
+  owned,
+}) => {
+  const data = await prepare(page, seed, owned);
+  await open(page, data.lidar_project_id, data.lidar_task_ids[0]);
+
+  const assertActiveMatchesDisplayedAndEditable = async () => {
+    await expect(player(page)).toHaveAttribute("data-scene-playback", "paused", {
+      timeout: 15_000,
+    });
+    await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready", {
+      timeout: 15_000,
+    });
+    const urlTask = new URL(page.url()).searchParams.get("task");
+    expect(urlTask).toBeTruthy();
+    const boxItem = page.locator('[data-testid^="box-list-item-"]').first();
+    if ((await boxItem.count()) > 0) {
+      await boxItem.click({ position: { x: 12, y: 16 } });
+      await expect(page.getByLabel("展开详情")).toBeEnabled();
+    }
+  };
+
+  await page.getByLabel("Scene 浏览速率", { exact: true }).selectOption("1");
+  await play(page).click();
+  await expect(player(page)).toHaveAttribute("data-scene-playback", "playing");
+  await page.locator("#scene-frame-input").fill("1");
+  await page.locator("#scene-frame-input").press("Enter");
+  await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[1]}`));
+  await assertActiveMatchesDisplayedAndEditable();
+
+  await page.locator("#scene-frame-input").fill("0");
+  await page.locator("#scene-frame-input").press("Enter");
+  await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[0]}`));
+  await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready");
+  await play(page).click();
+  await expect(player(page)).toHaveAttribute("data-scene-playback", "playing");
+  await page.getByRole("button", { name: "工作台设置" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await assertActiveMatchesDisplayedAndEditable();
+
+  await page.locator("#scene-frame-input").fill("0");
+  await page.locator("#scene-frame-input").press("Enter");
+  await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[0]}`));
+  await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready");
+  await play(page).click();
+  await expect(player(page)).toHaveAttribute("data-scene-playback", "playing");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(player(page)).toHaveAttribute("data-scene-playback", "paused");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await assertActiveMatchesDisplayedAndEditable();
+});

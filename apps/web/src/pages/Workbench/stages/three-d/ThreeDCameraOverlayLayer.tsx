@@ -11,6 +11,8 @@ import type { ThreeDTool } from "@/pages/Workbench/state/useWorkbenchState";
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import CameraProjectionView from "./CameraProjectionView";
 import FloatingCameraPanel from "./FloatingCameraPanel";
+import type { DisplayedCameraTelemetry } from "./pointCloudTiming";
+import { extractOriginalContentId } from "./pointCloudTiming";
 import type { SceneBox } from "./PointCloudScene";
 import type { Anchor } from "./geometry/cameraAnchor";
 import type { SeedRect } from "./geometry/frustum";
@@ -52,6 +54,7 @@ export interface ThreeDCameraViewItem {
   role: string;
   name: string;
   image_url?: string | null;
+  original_identity?: { content_id?: string | null } | null;
   calibration?: SensorCalibration | null;
 }
 
@@ -62,6 +65,9 @@ type CameraMemberBbox = NonNullable<CameraMemberData["projected_bbox"]>;
 
 export interface ThreeDCameraOverlayLayerProps {
   showFloatingPanels: boolean;
+  frameIndex?: number | null;
+  playbackActive?: boolean;
+  onDisplayedImageChange?: (detail: DisplayedCameraTelemetry) => void;
   cameraGroups: readonly (readonly [Anchor, ThreeDCameraViewItem[]])[];
   cameras: ThreeDCameraViewItem[];
   boxes: SceneBox[];
@@ -116,6 +122,9 @@ export interface ThreeDCameraOverlayLayerProps {
 
 export function ThreeDCameraOverlayLayer({
   showFloatingPanels,
+  frameIndex = null,
+  playbackActive = false,
+  onDisplayedImageChange,
   cameraGroups,
   cameras,
   boxes,
@@ -173,6 +182,10 @@ export function ThreeDCameraOverlayLayer({
                   role={cam.role}
                   name={cam.name}
                   imageUrl={cam.image_url}
+                  imageContentId={extractOriginalContentId(cam.image_url, cam.original_identity)}
+                  imageFrameIndex={frameIndex}
+                  playbackActive={playbackActive}
+                  onDisplayedImageChange={onDisplayedImageChange}
                   calibration={cam.calibration}
                   boxes={boxes}
                   highlightedIds={highlightedIds}

@@ -8,6 +8,8 @@ import type { SensorCalibration } from "@/types";
 
 import CameraProjectionView from "./CameraProjectionView";
 import { cameraAnchor, type Anchor } from "./geometry/cameraAnchor";
+import type { DisplayedCameraTelemetry } from "./pointCloudTiming";
+import { extractOriginalContentId } from "./pointCloudTiming";
 import type { SceneBox } from "./PointCloudScene";
 
 export interface CameraDockPanelProps {
@@ -15,8 +17,12 @@ export interface CameraDockPanelProps {
     role: string;
     name: string;
     image_url?: string | null;
+    original_identity?: { content_id?: string | null } | null;
     calibration?: SensorCalibration | null;
   }[];
+  frameIndex?: number | null;
+  playbackActive?: boolean;
+  onDisplayedImageChange?: (detail: DisplayedCameraTelemetry) => void;
   boxes: SceneBox[];
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
@@ -45,6 +51,9 @@ const CAMERA_ORDER = Object.keys(CAMERA_DIRECTIONS) as Anchor[];
 
 export function CameraDockPanel({
   cameras,
+  frameIndex = null,
+  playbackActive = false,
+  onDisplayedImageChange,
   boxes,
   highlightedIds,
   onSelectBox,
@@ -106,8 +115,16 @@ export function CameraDockPanel({
                   )}
                 </div>
                 <CameraProjectionView
+                  role={camera.role}
                   name={camera.name}
                   imageUrl={camera.image_url}
+                  imageContentId={extractOriginalContentId(
+                    camera.image_url,
+                    camera.original_identity,
+                  )}
+                  imageFrameIndex={frameIndex}
+                  playbackActive={playbackActive}
+                  onDisplayedImageChange={onDisplayedImageChange}
                   calibration={camera.calibration}
                   boxes={boxes}
                   highlightedIds={highlightedIds}

@@ -59,6 +59,7 @@ export interface BuildWorkbenchLayoutPropsParams {
   currentProject: ProjectResponse | undefined;
   task: TaskResponse;
   taskId: string | undefined;
+  sidePanelTaskId?: string | undefined;
   taskIdx: number;
   tasks: TaskResponse[];
   tasksTotal: number;
@@ -316,6 +317,7 @@ export function buildWorkbenchLayoutProps(
     currentProject,
     task,
     taskId,
+    sidePanelTaskId,
     taskIdx,
     tasks,
     tasksTotal,
@@ -1334,7 +1336,7 @@ export function buildWorkbenchLayoutProps(
             }
           : undefined,
       annotationId: selectedAnnotationForPanel?.id ?? null,
-      taskId: taskId ?? null,
+      taskId: sidePanelTaskId ?? taskId ?? null,
       projectId: projectId ?? null,
       currentUserId: meUserId ?? null,
       annotationDiscussionRequest:
@@ -1393,7 +1395,7 @@ export function buildWorkbenchLayoutProps(
     },
     historyPanel: {
       annotationId: selectedAnnotationForPanel?.id ?? null,
-      taskId: taskId ?? null,
+      taskId: sidePanelTaskId ?? taskId ?? null,
       projectId: projectId ?? null,
       annotationClassById: discussionAndPet.discussionAnnotationClassById,
     },

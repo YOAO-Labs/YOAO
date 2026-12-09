@@ -23,6 +23,7 @@ interface ReadOptions {
   signal?: AbortSignal;
   owner?: OriginalOwner;
   priority?: "active" | "prefetch";
+  order?: number;
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -202,6 +203,7 @@ interface DownloadJob {
   parent?: AbortSignal;
   controller: AbortController;
   priority: "active" | "prefetch";
+  order: number;
   running: boolean;
   canceled: boolean;
   draining: boolean;
@@ -211,17 +213,38 @@ interface DownloadJob {
 const downloads = new Set<DownloadJob>();
 let active = 0;
 
+function pickNextWaitingJob(): DownloadJob | undefined {
+  let best: DownloadJob | undefined;
+  for (const job of downloads) {
+    if (job.running || job.canceled) continue;
+    if (!best) {
+      best = job;
+      continue;
+    }
+    const jobTier = job.priority === "active" ? 0 : 1;
+    const bestTier = best.priority === "active" ? 0 : 1;
+    if (jobTier < bestTier || (jobTier === bestTier && job.order < best.order)) {
+      best = job;
+    }
+  }
+  return best;
+}
+
 function pump(): void {
   while (active < 6) {
-    const waiting = [...downloads].filter((job) => !job.running);
-    const next = waiting.find((job) => job.priority === "active") ?? waiting[0];
+    const next = pickNextWaitingJob();
     if (!next) return;
     next.start();
   }
 }
 
-export function promoteOriginalRead(signal: AbortSignal): void {
-  for (const job of downloads) if (job.parent === signal) job.priority = "active";
+export function promoteOriginalRead(signal: AbortSignal, order?: number): void {
+  for (const job of downloads) {
+    if (job.parent === signal) {
+      job.priority = "active";
+      if (order !== undefined && order < job.order) job.order = order;
+    }
+  }
   pump();
 }
 
@@ -293,6 +316,7 @@ function scheduleDownload<T>(
       parent: options.signal,
       controller,
       priority: options.priority ?? "active",
+      order: options.order ?? 0,
       running: false,
       canceled: false,
       draining: false,

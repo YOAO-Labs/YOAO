@@ -8,6 +8,7 @@ routes instead pin the independently verified physical target version and ETag.
 import asyncio
 import contextvars
 import hashlib
+import io
 import math
 import re
 import sys
@@ -30,6 +31,15 @@ from app.services.storage_access import (
 )
 
 CHUNK_BYTES = 256 * 1024
+_MAX_MEMORY_STAGE_BYTES = 4 * 1024 * 1024
+
+
+def _new_stage_buffer(size_bytes: int):
+    if 0 <= size_bytes <= _MAX_MEMORY_STAGE_BYTES:
+        return io.BytesIO()
+    return tempfile.TemporaryFile(mode="w+b", prefix="original-")
+
+
 _slots = threading.BoundedSemaphore(4)
 _SHA = re.compile(r"[0-9a-f]{64}")
 
@@ -333,7 +343,7 @@ def _capture(
 
     try:
         check()
-        temporary = tempfile.TemporaryFile(mode="w+b", prefix="original-")
+        temporary = _new_stage_buffer(spec.size_bytes)
         if source_download is not None:
             before = _capture_registered(
                 source_download, temporary, spec, max_bytes, check

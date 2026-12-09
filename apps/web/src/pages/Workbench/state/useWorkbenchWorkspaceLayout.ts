@@ -280,6 +280,7 @@ export function useWorkbenchWorkspaceLayout(
           },
         );
         if (!isCurrent(candidate)) return;
+        candidate.snapshot = sent;
         if (candidate.dirty === sent) candidate.dirty = null;
         candidate.error = null;
       } catch (error) {
@@ -424,6 +425,9 @@ export function useWorkbenchWorkspaceLayout(
         return false;
       }
       if (reset) session.readOnlyReason = null;
+      if (!reset && !session.dirty && JSON.stringify(clean) === JSON.stringify(session.snapshot)) {
+        return false;
+      }
       session.dirty = clean;
       writeLocal(session, clean);
       schedule(session);

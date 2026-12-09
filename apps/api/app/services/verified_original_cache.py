@@ -4,6 +4,7 @@ import asyncio
 import atexit
 from collections import OrderedDict
 from dataclasses import dataclass
+import io
 import os
 import shutil
 import sys
@@ -14,15 +15,17 @@ import time
 from app.services import managed_original_reader as reader
 from app.services.storage_access import close_registered
 
-_MAX_ENTRIES = 32
+_MAX_ENTRIES = 512
 _MAX_ENTRY_BYTES = 128 * 1024 * 1024
+_MAX_MEMORY_ENTRY_BYTES = 4 * 1024 * 1024
 _MAX_TOTAL_BYTES = 384 * 1024 * 1024
 _TTL_SECONDS = 600.0
 
 
 @dataclass
 class _CachedEntry:
-    path: str
+    path: str | None
+    data: bytes | None
     size_bytes: int
     sha256: str
     observation: dict
@@ -37,7 +40,9 @@ class VerifiedOriginalCache:
         self._entries: OrderedDict[tuple, _CachedEntry] = OrderedDict()
         self._total_bytes = 0
 
-    def _unlink(self, path: str) -> None:
+    def _unlink(self, path: str | None) -> None:
+        if not path:
+            return
         try:
             os.unlink(path)
         except OSError:
@@ -105,14 +110,22 @@ class VerifiedOriginalCache:
         if not observation.get("etag"):
             return
         temp_path: str | None = None
+        inline_data: bytes | None = None
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb", prefix="original-cache-", delete=False
-            ) as dest:
-                temp_path = dest.name
+            if size_bytes <= _MAX_MEMORY_ENTRY_BYTES:
                 source_file.seek(0)
-                shutil.copyfileobj(source_file, dest, length=reader.CHUNK_BYTES)
-            source_file.seek(0)
+                inline_data = source_file.read()
+                source_file.seek(0)
+                if len(inline_data) != size_bytes:
+                    return
+            else:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb", prefix="original-cache-", delete=False
+                ) as dest:
+                    temp_path = dest.name
+                    source_file.seek(0)
+                    shutil.copyfileobj(source_file, dest, length=reader.CHUNK_BYTES)
+                source_file.seek(0)
         except Exception:
             try:
                 source_file.seek(0)
@@ -139,6 +152,7 @@ class VerifiedOriginalCache:
                     to_unlink.append(evicted)
             self._entries[key] = _CachedEntry(
                 path=temp_path,
+                data=inline_data,
                 size_bytes=size_bytes,
                 sha256=sha256,
                 observation=dict(observation),
@@ -228,25 +242,61 @@ def _open_cached_stage(
     *,
     client_context=None,
     timeout_seconds: float = 30,
+    skip_head_revalidate: bool = False,
 ) -> reader.BinaryStage | None:
-    observed = _verify_head(
-        spec, entry, client_context=client_context, timeout_seconds=timeout_seconds
-    )
+    if (
+        skip_head_revalidate
+        and entry.sha256 == spec.sha256
+        and entry.size_bytes == spec.size_bytes
+    ):
+        observed = dict(entry.observation)
+    else:
+        observed = _verify_head(
+            spec, entry, client_context=client_context, timeout_seconds=timeout_seconds
+        )
     if observed is None:
         _cache.invalidate(key, expected=entry)
         _cache.release(entry)
         return None
-    try:
-        fh = open(entry.path, "rb")
-    except OSError:
-        _cache.invalidate(key, expected=entry)
-        _cache.release(entry)
-        return None
+    if entry.data is not None:
+        fh = io.BytesIO(entry.data)
+    else:
+        try:
+            fh = open(entry.path, "rb")
+        except OSError:
+            _cache.invalidate(key, expected=entry)
+            _cache.release(entry)
+            return None
     return reader.BinaryStage(
         fh,
         spec.sha256,
         spec.size_bytes,
         observed,
+        _release=lambda: _cache.release(entry),
+    )
+
+
+def try_acquire_memory_stage(spec) -> reader.BinaryStage | None:
+    if not isinstance(spec, reader.ObjectSpec) or not (
+        0 < spec.size_bytes <= _MAX_MEMORY_ENTRY_BYTES
+    ):
+        return None
+    key = _cache_key(spec)
+    entry = _cache.acquire(key)
+    if entry is None:
+        return None
+    if (
+        entry.data is None
+        or entry.sha256 != spec.sha256
+        or entry.size_bytes != spec.size_bytes
+    ):
+        _cache.release(entry)
+        return None
+    return reader.BinaryStage(
+        io.BytesIO(entry.data),
+        spec.sha256,
+        spec.size_bytes,
+        dict(entry.observation),
         _release=lambda: _cache.release(entry),
     )
 
@@ -258,6 +308,7 @@ async def capture_with_cache(
     timeout_seconds,
     admission,
     transport_timeout_seconds,
+    skip_head_revalidate: bool = False,
     **read_options,
 ):
     cacheable = (
@@ -270,6 +321,19 @@ async def capture_with_cache(
     if key is not None:
         entry = _cache.acquire(key)
         if entry is not None:
+            if (
+                skip_head_revalidate
+                and entry.data is not None
+                and entry.sha256 == spec.sha256
+                and entry.size_bytes == spec.size_bytes
+            ):
+                return reader.BinaryStage(
+                    io.BytesIO(entry.data),
+                    spec.sha256,
+                    spec.size_bytes,
+                    dict(entry.observation),
+                    _release=lambda: _cache.release(entry),
+                )
             cached = await asyncio.to_thread(
                 _open_cached_stage,
                 spec,
@@ -277,6 +341,7 @@ async def capture_with_cache(
                 entry,
                 client_context=read_options.get("client_context"),
                 timeout_seconds=transport_timeout_seconds,
+                skip_head_revalidate=skip_head_revalidate,
             )
             if cached is not None:
                 return cached

@@ -133,7 +133,11 @@ import { useCameraPanels } from "./useCameraPanels";
 import { resolveWorkbenchPerformanceTier } from "../../state/performanceTier";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { SceneTimeline } from "./SceneTimeline";
-import { markPointCloudPaint } from "./pointCloudTiming";
+import {
+  emitPointCloudFrameDisplayed,
+  extractOriginalContentId,
+  markPointCloudPaint,
+} from "./pointCloudTiming";
 import {
   pointCloudRendererModeFromExperiment,
   readPointCloudWebGpuExperiment,
@@ -177,6 +181,7 @@ const EDIT_PANEL_PET_LINKED =
 const EDIT_PANEL_DRAGGING = "select-none";
 const QUALITY_PANEL_WIDTH = 360;
 import {
+  CAMERA_STACK_VISIBLE,
   LIDAR_TOOL_UNIT,
   POINT_MASK_TOOL_UNIT,
   SEED_FALLBACK_RANGE_M,
@@ -265,7 +270,16 @@ export function ThreeDWorkbench({
   box3dDefaultSize,
   petDock,
 }: ThreeDWorkbenchProps) {
-  const readOnly = taskReadOnly || playbackActive;
+  const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const [committingTarget, setCommittingTarget] = useState<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const effectiveTaskId = playbackDisplayTarget?.taskId ?? committingTarget?.taskId ?? taskId;
+  const readOnly = taskReadOnly || playbackActive || committingTarget !== null;
   const writeAllowedRef = useRef(!readOnly);
   writeAllowedRef.current = !readOnly;
   useEffect(() => {
@@ -317,7 +331,7 @@ export function ThreeDWorkbench({
       release();
     };
   }, [originalOwner]);
-  const manifestQuery = usePointCloudManifest(taskId, true);
+  const manifestQuery = usePointCloudManifest(effectiveTaskId, true);
   const { data: manifest, isLoading, error } = manifestQuery;
   const retainedManifestRef = useRef({ owner: originalOwner, manifest });
   if (retainedManifestRef.current.owner !== originalOwner)
@@ -423,7 +437,7 @@ export function ThreeDWorkbench({
   const [completedMeasurements, setCompletedMeasurements] = useState<MeasurementPath[]>([]);
   const measurementIdRef = useRef(0);
 
-  const annotationsQuery = useAnnotations(taskId ?? undefined);
+  const annotationsQuery = useAnnotations(effectiveTaskId ?? undefined);
   const { data: annotations } = annotationsQuery;
   const updateAnnotation = useUpdateAnnotation(taskId ?? undefined);
   const deleteAnnotation = useDeleteAnnotation(taskId ?? undefined);
@@ -460,8 +474,10 @@ export function ThreeDWorkbench({
     };
   }, [qualityPanelOpen, triFloatBounds]);
   const secondaryReady = useWorkbenchSecondaryReady(taskId);
+  const qualityQueryProjectId =
+    qualityAllowed && (secondaryReady || playbackActive) ? resolvedProjectId : "";
   const qualityIssuesQuery = usePointCloudQualityIssues({
-    projectId: secondaryReady && qualityAllowed ? resolvedProjectId : "",
+    projectId: qualityQueryProjectId,
     sceneId: manifest?.scene_id ?? undefined,
     status: "open",
   });
@@ -714,6 +730,8 @@ export function ThreeDWorkbench({
   const pendingQualityLocatorRef = useRef<PointCloudQualityIssue | null>(null);
   const handleTimelineNavigate = useCallback(
     async (targetTaskId: string, annotationId: string | null) => {
+      setPlaybackDisplayTarget(null);
+      setCommittingTarget(null);
       pendingTimelineSelectionRef.current = { taskId: targetTaskId, annotationId };
       const allowed = await onNavigateSceneFrame(targetTaskId);
       if (!allowed) pendingTimelineSelectionRef.current = null;
@@ -721,6 +739,43 @@ export function ThreeDWorkbench({
     },
     [onNavigateSceneFrame],
   );
+  const handleDisplayPlaybackFrame = useCallback(
+    async (target: { taskId: string; annotationId: string | null; frameIndex: number }) => {
+      setPlaybackDisplayTarget({ taskId: target.taskId, annotationId: target.annotationId });
+      return true;
+    },
+    [],
+  );
+  const prevPlaybackActiveRef = useRef(playbackActive);
+  useEffect(() => {
+    const wasPlaying = prevPlaybackActiveRef.current;
+    prevPlaybackActiveRef.current = playbackActive;
+    if (wasPlaying && !playbackActive && playbackDisplayTarget) {
+      const target = playbackDisplayTarget;
+      setPlaybackDisplayTarget(null);
+      if (target.taskId !== taskId) {
+        setCommittingTarget(target);
+        pendingTimelineSelectionRef.current = target;
+        void onNavigateSceneFrame(target.taskId).then(
+          (allowed) => {
+            if (!allowed) {
+              pendingTimelineSelectionRef.current = null;
+              setCommittingTarget(null);
+            }
+          },
+          () => {
+            pendingTimelineSelectionRef.current = null;
+            setCommittingTarget(null);
+          },
+        );
+      }
+    }
+  }, [onNavigateSceneFrame, playbackActive, playbackDisplayTarget, taskId]);
+  useEffect(() => {
+    if (committingTarget && taskId === committingTarget.taskId) {
+      setCommittingTarget(null);
+    }
+  }, [committingTarget, taskId]);
   const applyQualityLocatorView = useCallback(
     (issue: PointCloudQualityIssue) => {
       const groundZ = issue.metric.ground_z;
@@ -862,6 +917,35 @@ export function ThreeDWorkbench({
     ];
   }, [completedMeasurements, measurementDraft]);
 
+  const displayManifestRef = useRef(displayManifest);
+  displayManifestRef.current = displayManifest;
+  const activeTaskIdRef = useRef(taskId);
+  activeTaskIdRef.current = taskId;
+
+  const handleGeometryPainted = useCallback((paintedUrl: string, at: number) => {
+    const currentManifest = displayManifestRef.current;
+    emitPointCloudFrameDisplayed({
+      at,
+      reason: "geometry",
+      taskId: currentManifest?.task_id ?? activeTaskIdRef.current ?? null,
+      frameIndex: currentManifest?.frame_index ?? null,
+      pointCloudContentId: extractOriginalContentId(paintedUrl, currentManifest?.original_identity),
+      pointCloudUrl: paintedUrl,
+    });
+  }, []);
+
+  const handleCameraImageDisplayed = useCallback(() => {
+    const currentManifest = displayManifestRef.current;
+    const pcUrl = currentManifest?.point_cloud_url ?? null;
+    emitPointCloudFrameDisplayed({
+      reason: "camera",
+      taskId: currentManifest?.task_id ?? activeTaskIdRef.current ?? null,
+      frameIndex: currentManifest?.frame_index ?? null,
+      pointCloudContentId: extractOriginalContentId(pcUrl, currentManifest?.original_identity),
+      pointCloudUrl: pcUrl,
+    });
+  }, []);
+
   const {
     stats,
     loadError,
@@ -883,6 +967,7 @@ export function ThreeDWorkbench({
     showAxisGizmo: workbenchPointcloud.showAxisGizmo,
     cameraDamping: workbenchPointcloud.cameraDamping,
     persistCameraView: workbenchPointcloud.persistCameraView,
+    playbackActive,
     pointCloudUrl: displayManifest?.point_cloud_url ?? undefined,
     deferPointCloudDisplay: false,
     continuityKey: displayManifest?.scene_id ?? displayManifest?.task_id ?? taskId,
@@ -896,6 +981,7 @@ export function ThreeDWorkbench({
     onViewModeChange: setPointCloudViewMode,
     onTransformPreview: handleTransformPreview,
     onTransformCommit: handleTransformCommit,
+    onGeometryPainted: handleGeometryPainted,
   });
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
@@ -2036,17 +2122,22 @@ export function ThreeDWorkbench({
       cameraPresentation === "docked" && Boolean(dockLayout?.panelVisible["camera-view"]);
     const floatingVisible =
       cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true);
-    for (const camera of cameras) {
-      if (dockedVisible) {
-        roles.add(camera.role);
-      } else if (floatingVisible) {
-        const collapsed = cameraPanels[camera.role]?.collapsed ?? autoCollapseCameras;
-        if (!collapsed) roles.add(camera.role);
+    if (dockedVisible) {
+      for (const camera of cameras) roles.add(camera.role);
+    } else if (floatingVisible) {
+      for (const [, groupCams] of cameraGroups) {
+        groupCams.forEach((camera, index) => {
+          const collapsed =
+            cameraPanels[camera.role]?.collapsed ??
+            (autoCollapseCameras || index >= CAMERA_STACK_VISIBLE);
+          if (!collapsed) roles.add(camera.role);
+        });
       }
     }
     return roles;
   }, [
     autoCollapseCameras,
+    cameraGroups,
     cameraPanels,
     cameraPresentation,
     cameras,
@@ -2470,11 +2561,11 @@ export function ThreeDWorkbench({
     : null;
   const frameError = error || originalError || annotationsQuery.error || loadError || rendererError;
   const frameState = {
-    taskId,
+    taskId: effectiveTaskId,
     status: frameError
       ? ("error" as const)
-      : taskId &&
-          manifest?.task_id === taskId &&
+      : effectiveTaskId &&
+          manifest?.task_id === effectiveTaskId &&
           annotationsQuery.isSuccess &&
           manifest.point_cloud_url &&
           loadedPointCloudUrl === manifest.point_cloud_url &&
@@ -2865,6 +2956,9 @@ export function ThreeDWorkbench({
           createPortal(
             <CameraDockPanel
               cameras={cameras}
+              frameIndex={displayManifest?.frame_index ?? null}
+              playbackActive={playbackActive}
+              onDisplayedImageChange={handleCameraImageDisplayed}
               boxes={boxes}
               highlightedIds={highlightedIds}
               onSelectBox={onSelectBox}
@@ -2884,6 +2978,9 @@ export function ThreeDWorkbench({
           showFloatingPanels={
             cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true)
           }
+          frameIndex={displayManifest?.frame_index ?? null}
+          playbackActive={playbackActive}
+          onDisplayedImageChange={handleCameraImageDisplayed}
           cameraGroups={cameraGroups}
           cameras={cameras}
           boxes={boxes}
@@ -2967,7 +3064,7 @@ export function ThreeDWorkbench({
           )}
       </div>
       <SceneTimeline
-        taskId={taskId}
+        taskId={effectiveTaskId}
         trackId={playbackActive ? (playbackTrackId ?? selectedTrackId) : selectedTrackId}
         frameState={frameState}
         onRetryFrame={() => {
@@ -2977,10 +3074,11 @@ export function ThreeDWorkbench({
         }}
         playbackActive={playbackActive}
         onPlaybackActiveChange={onPlaybackActiveChange}
+        onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
         playbackBlockedReason={playbackBlockedReason}
         onPlaybackTrackChange={setPlaybackTrackId}
         visible={canvasVisible}
-        prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu"}
+        prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu" && colorizeOn}
         prefetchDecimateThreshold={performanceConfig.pcdDecimate}
         visibleCameraRoles={visibleCameraRoles}
         selectedAnnotationIds={boxes

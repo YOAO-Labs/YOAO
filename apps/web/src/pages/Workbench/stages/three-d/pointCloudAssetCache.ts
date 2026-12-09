@@ -55,6 +55,8 @@ interface OwnerCache {
   depths: Map<string, Entry<GpuDepthRaster[]>>;
   active: AbortController | null;
   prefetch: AbortController | null;
+  windowKeys: Set<string>;
+  windowJobs: Map<string, AbortController>;
 }
 let current: OwnerCache | null = null;
 const abortError = () => new DOMException("Point-cloud asset owner changed", "AbortError");
@@ -71,6 +73,9 @@ function retire(state: OwnerCache) {
   state.retired = true;
   state.active?.abort();
   state.prefetch?.abort();
+  for (const controller of state.windowJobs.values()) controller.abort();
+  state.windowJobs.clear();
+  state.windowKeys.clear();
   for (const cache of [
     state.buffers,
     state.frames,
@@ -120,6 +125,8 @@ function stateForOwner(): OwnerCache {
       depths: new Map(),
       active: null,
       prefetch: null,
+      windowKeys: new Set(),
+      windowJobs: new Map(),
     };
   }
   return current;
@@ -134,10 +141,15 @@ function touch<T>(cache: Map<string, T>, key: string, value: T) {
   cache.delete(key);
   cache.set(key, value);
 }
-function trim<T>(cache: Map<string, Entry<T>>, limit: number, dispose?: (entry: Entry<T>) => void) {
+function trim<T>(
+  cache: Map<string, Entry<T>>,
+  limit: number,
+  dispose?: (entry: Entry<T>) => void,
+  protectedKeys?: ReadonlySet<string>,
+) {
   for (const [key, entry] of cache) {
     if (cache.size <= limit) break;
-    if (!entry.ready || entry.consumers || entry.references) continue;
+    if (!entry.ready || entry.consumers || entry.references || protectedKeys?.has(key)) continue;
     cache.delete(key);
     entry.retired = true;
     dispose?.(entry);
@@ -223,9 +235,14 @@ function request<T>(
         }
         candidate.value = value;
         candidate.ready = true;
-        trim(cache, limit, (e) => {
-          if (e.value) dispose?.(e.value);
-        });
+        trim(
+          cache,
+          limit,
+          (e) => {
+            if (e.value) dispose?.(e.value);
+          },
+          state.windowKeys,
+        );
         return value;
       })
       .catch((error) => {
@@ -235,9 +252,14 @@ function request<T>(
     cache.set(key, candidate);
   } else touch(cache, key, entry!);
   const promise = wait(state, entry!, signal, lane).finally(() => {
-    trim(cache, limit, (e) => {
-      if (e.value) dispose?.(e.value);
-    });
+    trim(
+      cache,
+      limit,
+      (e) => {
+        if (e.value) dispose?.(e.value);
+      },
+      state.windowKeys,
+    );
   });
   return { entry: entry!, promise, cacheHit };
 }
@@ -247,6 +269,7 @@ async function bytes(
   url: string,
   signal: AbortSignal,
   lane: Lane,
+  order = 0,
 ): Promise<Blob> {
   check(state, signal);
   if (isOriginalDownloadPath(url)) {
@@ -255,6 +278,7 @@ async function bytes(
       owner: state.owner,
       signal,
       priority: lane === "prefetch" ? "prefetch" : "active",
+      order,
     });
     check(state, signal);
     return blob;
@@ -277,14 +301,21 @@ function bufferRequest(
   url: string,
   signal?: AbortSignal,
   lane: Lane = "shared",
+  order = 0,
 ) {
   return request(
     state,
     state.buffers,
     url,
-    12,
+    16,
     async (privateSignal) => {
-      const blob = await bytes(state, url, privateSignal, state.buffers.get(url)?.lane ?? lane);
+      const blob = await bytes(
+        state,
+        url,
+        privateSignal,
+        state.buffers.get(url)?.lane ?? lane,
+        order,
+      );
       const buffer = await blob.arrayBuffer();
       check(state, privateSignal);
       return buffer;
@@ -300,6 +331,7 @@ function trimByBytes<T>(
   cache: Map<string, Entry<T>>,
   maxBytes: number,
   dispose?: (entry: Entry<T>) => void,
+  protectedKeys?: ReadonlySet<string>,
 ) {
   let totalBytes = 0;
   for (const entry of cache.values()) {
@@ -308,7 +340,7 @@ function trimByBytes<T>(
   if (totalBytes <= maxBytes) return;
   for (const [key, entry] of cache) {
     if (totalBytes <= maxBytes || cache.size <= 1) break;
-    if (!entry.ready || entry.consumers || entry.references) continue;
+    if (!entry.ready || entry.consumers || entry.references || protectedKeys?.has(key)) continue;
     cache.delete(key);
     entry.retired = true;
     totalBytes = Math.max(0, totalBytes - entry.bytes);
@@ -323,17 +355,18 @@ function frameRequest(
   threshold: number,
   signal?: AbortSignal,
   lane: Lane = "shared",
+  order = 0,
 ) {
   if (lane !== "prefetch") {
     const buffer = state.buffers.get(url);
-    if (buffer) promoteOriginalRead(buffer.controller.signal);
+    if (buffer) promoteOriginalRead(buffer.controller.signal, order);
   }
   const key = `${url}\n${convention}\n${threshold}`;
   return request(
     state,
     state.frames,
     key,
-    16,
+    24,
     async (privateSignal) => {
       const contentRef =
         state.owner && isOriginalDownloadPath(url) ? parseContentAddressedQuery(url) : null;
@@ -353,6 +386,7 @@ function frameRequest(
         url,
         privateSignal,
         state.frames.get(key)?.lane ?? lane,
+        order,
       ).promise;
       check(state, privateSignal);
       const frame = await decodePointCloudFrameAsync(buffer, convention, threshold, {
@@ -368,7 +402,7 @@ function frameRequest(
         state.buffers.delete(url);
         rawBuf.retired = true;
       }
-      trimByBytes(state.frames, MAX_FRAME_CACHE_BYTES);
+      trimByBytes(state.frames, MAX_FRAME_CACHE_BYTES, undefined, state.windowKeys);
       if (state.owner && contentRef && frameBytes <= MAX_IDB_PERSIST_FRAME_BYTES) {
         writeVerifiedParsedPointCloud(
           state.owner,
@@ -403,9 +437,7 @@ export async function loadTimedDecodedPointCloudFrame(
   const controller = new AbortController();
   state.active = controller;
   const startedAt = performance.now();
-  const result = frameRequest(state, url, convention, threshold, controller.signal, "active");
-  state.prefetch?.abort();
-  state.prefetch = null;
+  const result = frameRequest(state, url, convention, threshold, controller.signal, "active", 0);
   try {
     const frame = await result.promise;
     check(state, controller.signal);
@@ -423,13 +455,19 @@ export function cancelActivePointCloudFrameLoad(): void {
   current?.active?.abort();
   if (current) current.active = null;
 }
-function blobRequest(state: OwnerCache, url: string, signal?: AbortSignal, lane: Lane = "shared") {
+function blobRequest(
+  state: OwnerCache,
+  url: string,
+  signal?: AbortSignal,
+  lane: Lane = "shared",
+  order = 10_000,
+) {
   return request(
     state,
     state.blobs,
     url,
-    64,
-    (privateSignal) => bytes(state, url, privateSignal, state.blobs.get(url)?.lane ?? lane),
+    128,
+    (privateSignal) => bytes(state, url, privateSignal, state.blobs.get(url)?.lane ?? lane, order),
     signal,
     lane,
   );
@@ -439,8 +477,9 @@ async function buildReadyCameraImageAddress(
   url: string,
   signal: AbortSignal,
   lane: Lane,
+  order = 10_000,
 ): Promise<ReadyCameraImageAddress> {
-  const blob = await blobRequest(state, url, signal, lane).promise;
+  const blob = await blobRequest(state, url, signal, lane, order).promise;
   check(state, signal);
   const address = await createOriginalImageAddress(blob, signal);
   let image: HTMLImageElement | null = null;
@@ -491,23 +530,25 @@ export async function acquireReadyCameraImageAddress(
   url: string,
   signal?: AbortSignal,
   lane: Lane = "active",
+  order = 10_000,
 ): Promise<{ url: string; width: number; height: number; release(): void }> {
   const state = stateForOwner();
   if (lane !== "prefetch") {
     const blob = state.blobs.get(url);
-    if (blob) promoteOriginalRead(blob.controller.signal);
+    if (blob) promoteOriginalRead(blob.controller.signal, order);
   }
   const result = request(
     state,
     state.addresses,
     url,
-    36,
+    64,
     (privateSignal) =>
       buildReadyCameraImageAddress(
         state,
         url,
         privateSignal,
         state.addresses.get(url)?.lane ?? lane,
+        order,
       ),
     signal,
     lane,
@@ -524,7 +565,7 @@ export async function acquireReadyCameraImageAddress(
       entry.value.release();
       entry.value = undefined;
     }
-    trim(state.addresses, 36, (e) => e.value?.release());
+    trim(state.addresses, 64, (e) => e.value?.release(), state.windowKeys);
   };
   try {
     const value = await result.promise;
@@ -784,6 +825,134 @@ export async function prefetchPointCloudFrameAssets(
     if (state.prefetch === controller) state.prefetch = null;
   }
 }
+export interface SceneBufferWindowFrame {
+  manifest: TaskPointCloudManifestResponse;
+  frameIndex: number;
+}
+
+export interface SceneBufferWindowOptions {
+  decimateThreshold?: number;
+  depthRasters?: boolean;
+  colorizeWithCamera?: boolean;
+  visibleCameraRoles?: ReadonlySet<string>;
+}
+
+const bufferUpdateListeners = new Set<() => void>();
+function notifyBufferUpdate() {
+  for (const listener of bufferUpdateListeners) listener();
+}
+
+export function subscribePointCloudBufferUpdates(listener: () => void): () => void {
+  bufferUpdateListeners.add(listener);
+  return () => {
+    bufferUpdateListeners.delete(listener);
+  };
+}
+
+export function isPointCloudFrameCachedSync(
+  url: string | null | undefined,
+  convention: LidarAxisConvention = "iso_8855",
+  threshold = 500_000,
+): boolean {
+  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return false;
+  if (current.owner && !isOriginalOwnerCurrent(current.owner)) return false;
+  const key = `${url}\n${convention}\n${threshold}`;
+  return Boolean(current.frames.get(key)?.ready);
+}
+
+export function clearSceneBufferWindow(): void {
+  if (!current) return;
+  for (const controller of current.windowJobs.values()) controller.abort();
+  current.windowJobs.clear();
+  current.windowKeys.clear();
+}
+
+export function syncSceneBufferWindow(
+  frames: readonly SceneBufferWindowFrame[],
+  options: SceneBufferWindowOptions = {},
+): void {
+  const state = stateForOwner();
+  const threshold = options.decimateThreshold ?? 500_000;
+  const colorize = Boolean(options.colorizeWithCamera);
+  const visibleRoles = options.visibleCameraRoles;
+  const newWindowKeys = new Set<string>();
+  const desiredJobs = new Map<string, (signal: AbortSignal) => void>();
+
+  frames.forEach((entry, offset) => {
+    const { manifest } = entry;
+    const lane: Lane = offset === 0 ? "active" : "prefetch";
+    const pcUrl = manifest.point_cloud_url;
+    const convention = manifest.axis_convention ?? "iso_8855";
+    const pcOrder = colorize ? offset * 16 : offset;
+
+    if (pcUrl) {
+      const frameKey = `${pcUrl}\n${convention}\n${threshold}`;
+      newWindowKeys.add(pcUrl);
+      newWindowKeys.add(frameKey);
+      const jobKey = `pcd:${frameKey}`;
+      desiredJobs.set(jobKey, (signal) => {
+        const existing = state.frames.get(frameKey);
+        if (existing?.ready) return;
+        void frameRequest(state, pcUrl, convention, threshold, signal, lane, pcOrder)
+          .promise.then(() => {
+            notifyBufferUpdate();
+          })
+          .catch(() => undefined);
+      });
+    }
+
+    const camerasToFetch =
+      colorize || options.depthRasters
+        ? manifest.cameras
+        : visibleRoles && visibleRoles.size > 0
+          ? manifest.cameras.filter((camera) => visibleRoles.has(camera.role))
+          : [];
+
+    camerasToFetch.forEach((camera, camIndex) => {
+      const imgUrl = camera.image_url;
+      if (!imgUrl) return;
+      newWindowKeys.add(imgUrl);
+      const camOrder = colorize ? offset * 16 + 1 + camIndex : 10_000 + offset * 16 + camIndex;
+
+      const blobJobKey = `cam-blob:${imgUrl}`;
+      desiredJobs.set(blobJobKey, (signal) => {
+        const existing = state.blobs.get(imgUrl);
+        if (existing?.ready) return;
+        void blobRequest(state, imgUrl, signal, lane, camOrder).promise.catch(() => undefined);
+      });
+
+      if (offset <= 2) {
+        const addrJobKey = `cam-addr:${imgUrl}`;
+        desiredJobs.set(addrJobKey, (signal) => {
+          const existing = state.addresses.get(imgUrl);
+          if (existing?.ready) return;
+          void acquireReadyCameraImageAddress(imgUrl, signal, lane, camOrder)
+            .then((handle) => {
+              handle.release();
+              notifyBufferUpdate();
+            })
+            .catch(() => undefined);
+        });
+      }
+    });
+  });
+
+  for (const [jobKey, controller] of state.windowJobs) {
+    if (!desiredJobs.has(jobKey)) {
+      controller.abort();
+      state.windowJobs.delete(jobKey);
+    }
+  }
+  state.windowKeys = newWindowKeys;
+
+  for (const [jobKey, start] of desiredJobs) {
+    if (state.windowJobs.has(jobKey)) continue;
+    const controller = new AbortController();
+    state.windowJobs.set(jobKey, controller);
+    start(controller.signal);
+  }
+}
+
 export interface PointCloudAssetCacheDiagnostics {
   pointCloudBuffers: number;
   decodedFrames: number;

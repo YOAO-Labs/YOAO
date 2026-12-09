@@ -540,6 +540,9 @@ export function useWorkbenchShellModel({
   };
   const taskIdx = tasks.findIndex((t) => t.id === taskId);
   const [scenePlaybackActive, setScenePlaybackActive] = useState(false);
+  const settledTaskIdRef = useRef<string | undefined>(taskId);
+  if (!scenePlaybackActive) settledTaskIdRef.current = taskId;
+  const sidePanelTaskId = scenePlaybackActive ? settledTaskIdRef.current : taskId;
   const scenePlaybackRef = useRef(false);
   const scenePropagationPendingRef = useRef(false);
   const [scenePropagationPending, setScenePropagationPending] = useState(false);
@@ -602,7 +605,10 @@ export function useWorkbenchShellModel({
       pending: directTaskQuery.isFetching,
     });
   }, [currentTaskId, directTaskQuery.isFetching, requestedTaskId, stageKind, taskId]);
-  const maskCapabilities = useMaskCapabilities(taskId, secondaryReady && !!taskId && !isVideoTask);
+  const maskCapabilities = useMaskCapabilities(
+    sidePanelTaskId,
+    secondaryReady && !!sidePanelTaskId && !isVideoTask && stageKind !== "3d",
+  );
   const imageMaskSizeSupported =
     !imageWidth || !imageHeight || !maskCapabilities.data
       ? true
@@ -876,7 +882,7 @@ export function useWorkbenchShellModel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isVideoTask, s.selectedId, openPropagateDialog]);
-  const predictionsInfinite = usePredictions(taskId, undefined, debouncedConf);
+  const predictionsInfinite = usePredictions(sidePanelTaskId, undefined, debouncedConf);
   const predictionsData = useMemo(
     () => predictionsInfinite.data?.pages.flatMap((p) => p.items) ?? [],
     [predictionsInfinite.data?.pages],
@@ -958,7 +964,7 @@ export function useWorkbenchShellModel({
   cancelVideoIssueNavigationRef.current = videoIssueNavigation.cancel;
   const issuePins = useIssuePins({
     projectId: secondaryProjectId,
-    taskId: secondaryReady ? taskId : undefined,
+    taskId: secondaryReady ? sidePanelTaskId : undefined,
     stageGeom,
     setVp,
     isVideoTask,
@@ -2345,6 +2351,7 @@ export function useWorkbenchShellModel({
     currentProject,
     task,
     taskId,
+    sidePanelTaskId,
     taskIdx,
     tasks,
     tasksTotal,

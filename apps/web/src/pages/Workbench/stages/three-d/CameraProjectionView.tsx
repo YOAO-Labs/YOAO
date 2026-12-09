@@ -5,6 +5,7 @@ import type { NormalizedCameraBbox } from "@/api/generated";
 import type { SensorCalibration } from "@/types";
 
 import { useCameraOriginalImage } from "./useCameraOriginalImage";
+import { extractOriginalContentId } from "./pointCloudTiming";
 
 import { psrToCorners } from "./geometry/box3d";
 import { BOX_EDGES, projectPoints, unprojectPixelAtDepth } from "./geometry/projection";
@@ -29,8 +30,18 @@ const CAMERA_LOADING =
 const CAMERA_FIGCAPTION = "mt-1 text-xs text-muted-foreground text-center";
 
 interface CameraProjectionViewProps {
+  role?: string;
   name: string;
   imageUrl: string | null | undefined;
+  imageContentId?: string | null;
+  imageFrameIndex?: number | null;
+  playbackActive?: boolean;
+  onDisplayedImageChange?: (detail: {
+    role: string;
+    contentId: string | null;
+    frameIndex: number | null;
+    ready: boolean;
+  }) => void;
   calibration?: SensorCalibration | null;
   boxes: SceneBox[];
   highlightedIds: Set<string>;
@@ -169,8 +180,13 @@ interface CameraEditDrag {
 }
 
 export function CameraProjectionView({
+  role,
   name,
   imageUrl,
+  imageContentId,
+  imageFrameIndex = null,
+  playbackActive = false,
+  onDisplayedImageChange,
   calibration,
   boxes,
   highlightedIds,
@@ -213,18 +229,73 @@ export function CameraProjectionView({
   const [hover, setHover] = useState<{ depth: number; point: [number, number, number] } | null>(
     null,
   );
-  const originalImage = useCameraOriginalImage(visible ? imageUrl : null);
-  const retainedUrlRef = useRef<string | undefined>(undefined);
-  if (originalImage.url) retainedUrlRef.current = originalImage.url;
-  else if (!imageUrl) retainedUrlRef.current = undefined;
-  const displayUrl =
-    originalImage.url ?? (originalImage.failed ? undefined : retainedUrlRef.current);
+  const originalImage = useCameraOriginalImage(visible ? imageUrl : null, {
+    lane: playbackActive ? "prefetch" : "active",
+  });
+  const incomingContentId = imageContentId ?? extractOriginalContentId(imageUrl);
+  const retainedRef = useRef<
+    { url: string; contentId: string | null; frameIndex: number | null } | undefined
+  >(undefined);
+  if (originalImage.url) {
+    retainedRef.current = {
+      url: originalImage.url,
+      contentId: incomingContentId,
+      frameIndex: imageFrameIndex,
+    };
+  } else if (!imageUrl) {
+    retainedRef.current = undefined;
+  } else if (
+    playbackActive &&
+    retainedRef.current?.frameIndex != null &&
+    imageFrameIndex != null &&
+    retainedRef.current.frameIndex > imageFrameIndex
+  ) {
+    retainedRef.current = undefined;
+  }
+  const activeRetained = originalImage.failed ? undefined : retainedRef.current;
+  const displayUrl = originalImage.url ?? activeRetained?.url;
+  const displayedContentId = originalImage.url
+    ? incomingContentId
+    : (activeRetained?.contentId ?? null);
+  const displayedFrameIndex = originalImage.url
+    ? imageFrameIndex
+    : (activeRetained?.frameIndex ?? null);
   const imageFailed = !imageUrl || originalImage.failed || failedImageUrl === displayUrl;
   const preDecodedReady = Boolean(
     originalImage.url && originalImage.preDecoded && displayUrl === originalImage.url,
   );
   const imageReady =
     Boolean(displayUrl) && !imageFailed && (loadedImageUrl === displayUrl || preDecodedReady);
+  const isLagging = Boolean(
+    playbackActive &&
+    imageReady &&
+    displayedFrameIndex != null &&
+    imageFrameIndex != null &&
+    displayedFrameIndex !== imageFrameIndex,
+  );
+  const onDisplayedImageChangeRef = useRef(onDisplayedImageChange);
+  onDisplayedImageChangeRef.current = onDisplayedImageChange;
+  const lastReportedDisplayKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible || !role || !imageReady || !displayUrl) return;
+    const displayKey = `${role}:${displayedContentId ?? ""}:${displayedFrameIndex ?? ""}:${displayUrl}`;
+    if (lastReportedDisplayKeyRef.current === displayKey) return;
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      lastReportedDisplayKeyRef.current = displayKey;
+      onDisplayedImageChangeRef.current?.({
+        role,
+        contentId: displayedContentId,
+        frameIndex: displayedFrameIndex,
+        ready: true,
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [visible, role, imageReady, displayUrl, displayedContentId, displayedFrameIndex]);
   const effectiveNatSize =
     natSize ??
     (preDecodedReady && originalImage.width && originalImage.height
@@ -253,7 +324,14 @@ export function CameraProjectionView({
 
   useEffect(() => {
     if (!visible) return;
-    if (imageReady && showDepth && pointPositions && calibration && effectiveNatSize) {
+    if (
+      imageReady &&
+      !isLagging &&
+      showDepth &&
+      pointPositions &&
+      calibration &&
+      effectiveNatSize
+    ) {
       setRaster(
         buildDepthRaster(pointPositions, calibration, effectiveNatSize.w, effectiveNatSize.h),
       );
@@ -261,10 +339,10 @@ export function CameraProjectionView({
       setRaster(null);
       setHover(null);
     }
-  }, [visible, imageReady, showDepth, pointPositions, calibration, effectiveNatSize]);
+  }, [visible, imageReady, isLagging, showDepth, pointPositions, calibration, effectiveNatSize]);
 
   const draw = useCallback(() => {
-    if (!visible || !imageReady) return;
+    if (!visible || !imageReady || isLagging) return;
     const img = imgRef.current;
     const canvas = canvasRef.current;
     if (!img || !canvas) return;
@@ -471,6 +549,7 @@ export function CameraProjectionView({
     manualBbox,
     manualBboxMode,
     manualBboxStale,
+    isLagging,
   ]);
 
   useEffect(() => {
@@ -902,6 +981,12 @@ export function CameraProjectionView({
   return (
     <figure
       className={`${CAMERA_ITEM} ${fitToPanel ? "min-w-0 w-full" : expanded ? CAMERA_ITEM_EXPANDED : ""}`}
+      data-camera-panel-role={role}
+      data-camera-visible={visible ? "true" : "false"}
+      data-camera-content-id={displayedContentId ?? ""}
+      data-camera-frame-index={displayedFrameIndex ?? ""}
+      data-camera-ready={imageReady ? "true" : "false"}
+      data-camera-lagging={isLagging ? "true" : "false"}
     >
       <div
         className={`${CAMERA_VIEW} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
@@ -927,11 +1012,19 @@ export function CameraProjectionView({
             {imageFailed ? (imageUrl ? "相机图像加载失败" : "当前帧无图像") : "加载相机…"}
           </span>
         )}
+        {isLagging && (
+          <span
+            className="pointer-events-none absolute top-1 left-1 rounded bg-background/85 px-1.5 py-0.5 font-mono text-xs text-foreground shadow-sm"
+            data-testid="camera-lag-badge"
+          >
+            #{displayedFrameIndex}
+          </span>
+        )}
         <canvas
           ref={canvasRef}
           className={[
             CAMERA_CANVAS,
-            (!imageReady || !visible) && "pointer-events-none opacity-0",
+            (!imageReady || !visible || isLagging) && "pointer-events-none opacity-0",
             (seedMode || manualBboxMode) && CAMERA_CANVAS_SEED,
             interactionDisabled && CAMERA_CANVAS_BLOCKED,
           ]

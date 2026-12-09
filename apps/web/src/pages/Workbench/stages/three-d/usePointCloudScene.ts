@@ -48,6 +48,7 @@ interface UsePointCloudSceneParams {
   showAxisGizmo: boolean;
   cameraDamping: number;
   persistCameraView: boolean;
+  playbackActive?: boolean;
   pointCloudUrl: string | undefined;
   deferPointCloudDisplay?: boolean;
   continuityKey: string | null;
@@ -61,6 +62,7 @@ interface UsePointCloudSceneParams {
   onViewModeChange: (mode: PointCloudViewState["mode"]) => void;
   onTransformCommit: (id: string, psr: BoxPsr) => void;
   onTransformPreview: (id: string, psr: BoxPsr) => void;
+  onGeometryPainted?: (pointCloudUrl: string, at: number) => void;
 }
 
 interface UsePointCloudSceneResult {
@@ -122,6 +124,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     showAxisGizmo,
     cameraDamping,
     persistCameraView,
+    playbackActive = false,
     pointCloudUrl,
     deferPointCloudDisplay = false,
     continuityKey,
@@ -135,6 +138,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     onViewModeChange,
     onTransformCommit,
     onTransformPreview,
+    onGeometryPainted,
   } = params;
 
   const originalOwner = useOriginalAssetOwner();
@@ -159,6 +163,9 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
 
   const persistCameraViewRef = useRef(persistCameraView);
   persistCameraViewRef.current = persistCameraView;
+  const playbackActiveRef = useRef(playbackActive);
+  playbackActiveRef.current = playbackActive;
+  const lastSavedCameraViewRef = useRef<PointcloudCameraState | null>(pointcloudCamera);
   const pointcloudCameraRef = useRef(pointcloudCamera);
   pointcloudCameraRef.current = pointcloudCamera;
   const onWorkbenchLayoutChangeRef = useRef(onWorkbenchLayoutChange);
@@ -169,6 +176,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   onTransformCommitRef.current = onTransformCommit;
   const onTransformPreviewRef = useRef(onTransformPreview);
   onTransformPreviewRef.current = onTransformPreview;
+  const onGeometryPaintedRef = useRef(onGeometryPainted);
+  onGeometryPaintedRef.current = onGeometryPainted;
   const cameraSaveRafRef = useRef<number | null>(null);
   const pendingCameraViewRef = useRef<PointCloudViewState | null>(null);
   const suspendCameraSaveRef = useRef(false);
@@ -180,13 +189,24 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   const visibleRegionsRef = useRef(getVisibleRegions);
   visibleRegionsRef.current = getVisibleRegions;
 
+  const isSameCameraView = (a: PointcloudCameraState | null, b: PointcloudCameraState) => {
+    if (!a || a.mode !== b.mode) return false;
+    const eqVec = (u: readonly number[], v: readonly number[]) =>
+      u.length === 3 &&
+      v.length === 3 &&
+      Math.abs(u[0] - v[0]) < 1e-4 &&
+      Math.abs(u[1] - v[1]) < 1e-4 &&
+      Math.abs(u[2] - v[2]) < 1e-4;
+    return eqVec(a.position, b.position) && eqVec(a.target, b.target) && eqVec(a.up, b.up);
+  };
+
   const scheduleCameraViewSave = useCallback(
     (view: PointCloudViewState) => {
       if (suspendCameraSaveRef.current || originalOwner !== originalOwnerKey()) return;
       const loadedContinuityKey = loadedContinuityKeyRef.current;
       if (loadedContinuityKey !== null)
         storeRuntimeViewTransfer(loadedContinuityKey, view, originalOwner);
-      if (!persistCameraViewRef.current) return;
+      if (!persistCameraViewRef.current || playbackActiveRef.current) return;
       pendingCameraViewRef.current = view;
       if (cameraSaveRafRef.current !== null) return;
       cameraSaveRafRef.current = window.requestAnimationFrame(() => {
@@ -194,7 +214,9 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         cameraSaveRafRef.current = null;
         const next = pendingCameraViewRef.current;
         pendingCameraViewRef.current = null;
-        if (!next || !persistCameraViewRef.current) return;
+        if (!next || !persistCameraViewRef.current || playbackActiveRef.current) return;
+        if (isSameCameraView(lastSavedCameraViewRef.current, next)) return;
+        lastSavedCameraViewRef.current = next;
         onWorkbenchLayoutChangeRef.current({ pointcloudCamera: next });
       });
     },
@@ -399,6 +421,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         }
         loadedContinuityKeyRef.current = continuityKey;
         loadedOwnerRef.current = originalOwner;
+        lastSavedCameraViewRef.current = scene.getViewState();
         onViewModeChangeRef.current(scene.getViewState().mode);
         setLoadState({ stats: s, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
         publishPointCloudResourceTrace(pointCloudUrl, {
@@ -410,6 +433,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
           "geometry-ready",
           pointCloudUrl,
           () => !cancelled && loadSequence === loadSequenceRef.current,
+          (at) => onGeometryPaintedRef.current?.(pointCloudUrl, at),
         );
         suspendCameraSaveRef.current = false;
       })

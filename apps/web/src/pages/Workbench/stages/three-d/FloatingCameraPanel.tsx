@@ -11,6 +11,7 @@ import type { FloatingPanelBounds, FloatingPanelPoint } from "../../shell/useDra
 import { useDragMove } from "../../shell/useDragMove";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import CameraProjectionView from "./CameraProjectionView";
+import type { DisplayedCameraTelemetry } from "./pointCloudTiming";
 import type { SceneBox } from "./PointCloudScene";
 
 const CAM_PANEL =
@@ -28,6 +29,10 @@ interface FloatingCameraPanelProps {
   role: string;
   name: string;
   imageUrl: string | null | undefined;
+  imageContentId?: string | null;
+  imageFrameIndex?: number | null;
+  playbackActive?: boolean;
+  onDisplayedImageChange?: (detail: DisplayedCameraTelemetry) => void;
   calibration?: SensorCalibration | null;
   boxes: SceneBox[];
   highlightedIds: Set<string>;
@@ -201,7 +206,7 @@ export function FloatingCameraPanel({
           收起 ▾
         </button>
       </div>
-      <CameraProjectionView name={name} {...camProps} />
+      <CameraProjectionView role={role} name={name} {...camProps} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type ScenePlaybackRate = 1 | 2 | 4;
+export type ScenePlaybackRate = 1 | 2 | 4 | 8 | 10;
 
 export interface ScenePlaybackFrameState {
   taskId: string | null;
@@ -14,7 +14,7 @@ export interface ScenePlaybackTarget {
   frameIndex: number;
 }
 
-interface ScenePlaybackOptions {
+export interface ScenePlaybackOptions {
   active: boolean;
   onActiveChange: (active: boolean) => void;
   taskId: string | null;
@@ -24,6 +24,7 @@ interface ScenePlaybackOptions {
   visible?: boolean;
   blocker?: string | null;
   atEnd: boolean;
+  isNextBuffered?: (taskId: string) => boolean;
   resolveNext: (request: {
     taskId: string;
     restart: boolean;
@@ -37,7 +38,10 @@ interface PlaybackSession {
   taskId: string;
   previousTaskId: string | null;
   phase: "loading" | "dwell" | "resolving" | "navigating";
-  readyAt: number | null;
+  displayedAt: number | null;
+  nextDueAt: number | null;
+  navStartedAt: number | null;
+  navOverheadMs: number;
   deadline: number;
   restart: boolean;
   controller: AbortController;
@@ -113,8 +117,11 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
         taskId,
         previousTaskId: null,
         phase: "loading",
-        readyAt: null,
-        deadline: Date.now() + FRAME_WAIT_TIMEOUT_MS,
+        displayedAt: null,
+        nextDueAt: null,
+        navStartedAt: null,
+        navOverheadMs: 18,
+        deadline: performance.now() + FRAME_WAIT_TIMEOUT_MS,
         restart: atEnd || exhaustedTaskId.current === taskId,
         controller: new AbortController(),
       };
@@ -145,30 +152,46 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
       sceneId === run.sceneId &&
       frameState.taskId === run.taskId &&
       frameState.status === "ready";
-    const now = Date.now();
+    const periodMs = 1000 / rate;
+    const now = performance.now();
     if (run.phase !== "dwell" && now >= run.deadline) {
       stop("等待帧加载超过 15 秒，播放已暂停，请重试");
       return;
     }
     if (run.phase === "dwell" && !ready) {
       run.phase = "loading";
-      run.readyAt = null;
+      run.displayedAt = null;
+      run.nextDueAt = null;
       run.deadline = now + FRAME_WAIT_TIMEOUT_MS;
     }
     if (run.phase === "loading" && ready) {
       run.phase = "dwell";
-      run.readyAt = now;
+      run.displayedAt = now;
+      if (run.navStartedAt !== null) {
+        const measured = now - run.navStartedAt;
+        if (measured >= 0 && measured < periodMs * 0.75) {
+          run.navOverheadMs = Math.min(
+            periodMs * 0.45,
+            Math.max(0, run.navOverheadMs * 0.5 + measured * 0.5),
+          );
+        }
+        run.navStartedAt = null;
+      }
+      run.nextDueAt = now + periodMs;
     }
     setWaiting(run.phase !== "dwell");
     if (run.phase !== "dwell") {
       schedule(run.deadline - now);
     } else {
-      const remaining = 1000 / rate - (now - run.readyAt!);
+      const nextBuffered = latest.current.isNextBuffered?.(run.taskId) ?? false;
+      const leadMs = nextBuffered ? Math.min(run.navOverheadMs, periodMs * 0.45) : 0;
+      const remaining = (run.nextDueAt ?? now + periodMs) - leadMs - now;
       if (remaining > 0) {
         schedule(remaining);
       } else {
         run.phase = "resolving";
         run.deadline = now + FRAME_WAIT_TIMEOUT_MS;
+        run.navStartedAt = performance.now();
         setWaiting(true);
         schedule(FRAME_WAIT_TIMEOUT_MS);
         const isCurrent = () =>
@@ -191,7 +214,8 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
             run.previousTaskId = run.taskId;
             run.taskId = target.taskId;
             run.phase = "navigating";
-            run.readyAt = null;
+            run.displayedAt = null;
+            run.nextDueAt = null;
             const navGen = ++navigationGeneration.current;
             navigationInFlight.current = true;
             let accepted: boolean;

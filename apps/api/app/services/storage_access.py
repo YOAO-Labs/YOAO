@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import uuid
+import weakref
 from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -80,15 +81,25 @@ def unavailable(exc):
     return _sqlstate(exc) in {"55P03", "40P01"}
 
 
+_ENSURED_LOCATIONS: weakref.WeakKeyDictionary[AsyncEngine, set[uuid.UUID]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 async def ensure(db, location_id):
     """Commit initialization independently, never in the business transaction."""
+    bind_engine = engine(db)
+    ensured = _ENSURED_LOCATIONS.get(bind_engine)
+    if ensured is not None and location_id in ensured:
+        return
     try:
-        async with engine(db).begin() as connection:
+        async with bind_engine.begin() as connection:
             await connection.execute(_INITIALIZE_GATE, {"location": location_id})
     except DBAPIError as exc:
         if unavailable(exc):
             raise error("storage_maintenance_busy") from None
         raise
+    _ENSURED_LOCATIONS.setdefault(bind_engine, set()).add(location_id)
 
 
 async def gate_facts(db, location_id, *, lock=None):

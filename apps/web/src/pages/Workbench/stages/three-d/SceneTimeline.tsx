@@ -46,7 +46,14 @@ import {
   type TimelineFrameRange,
 } from "./sceneTimelineVirtualization";
 import { useWorkbenchPrimaryReady } from "../../state/workbenchReadySignal";
-import { prefetchPointCloudFrameAssets } from "./pointCloudAssetCache";
+import {
+  clearSceneBufferWindow,
+  isPointCloudFrameCachedSync,
+  prefetchPointCloudFrameAssets,
+  subscribePointCloudBufferUpdates,
+  syncSceneBufferWindow,
+  type SceneBufferWindowFrame,
+} from "./pointCloudAssetCache";
 import { CrossFrameJobCenter } from "./CrossFrameJobCenter";
 import {
   useScenePlayback,
@@ -73,6 +80,7 @@ interface SceneTimelineProps {
   frameState?: ScenePlaybackFrameState;
   playbackActive?: boolean;
   onPlaybackActiveChange?: (active: boolean) => void;
+  onDisplayPlaybackFrame?: (target: ScenePlaybackTarget) => Promise<boolean>;
   playbackBlockedReason?: string | null;
   onPlaybackTrackChange?: (trackId: string | null) => void;
   visible?: boolean;
@@ -296,6 +304,40 @@ function TimelineCell({
   );
 }
 
+function BufferedRangeBar({
+  start,
+  end,
+  sceneStart,
+  sceneEnd,
+}: {
+  start: number;
+  end: number;
+  sceneStart: number;
+  sceneEnd: number;
+}) {
+  const ref = useElementStyle<HTMLSpanElement>(
+    useMemo(() => {
+      const window = { from: sceneStart, to: sceneEnd };
+      const left = Math.max(0, Math.min(100, frameToPct(start, window)));
+      const right = Math.max(left, Math.min(100, frameToPct(end, window)));
+      const minWidth =
+        sceneEnd > sceneStart ? Math.max(1.5, 100 / (sceneEnd - sceneStart + 1)) : 100;
+      return {
+        "--scene-buffered-start": `${left}%`,
+        "--scene-buffered-width": `${Math.max(minWidth, right - left)}%`,
+      } as CSSProperties;
+    }, [end, sceneEnd, sceneStart, start]),
+  );
+  return (
+    <span
+      ref={ref}
+      data-testid="scene-timeline-buffered-range"
+      className="pointer-events-none absolute -bottom-0.5 h-1 rounded-full bg-primary/55 left-[var(--scene-buffered-start)] w-[var(--scene-buffered-width)]"
+      aria-hidden="true"
+    />
+  );
+}
+
 export function SceneTimeline({
   taskId,
   trackId,
@@ -312,6 +354,7 @@ export function SceneTimeline({
   frameState,
   playbackActive = false,
   onPlaybackActiveChange,
+  onDisplayPlaybackFrame,
   playbackBlockedReason,
   onPlaybackTrackChange,
   visible = true,
@@ -344,11 +387,48 @@ export function SceneTimeline({
   const seekDraggingRef = useRef(false);
   const expanded = expandedPreference && hasVerticalSpace;
   const selectedTrack = playbackActive ? followedTrackId : trackId;
-  const query = useSceneTimeline(taskId, range.startFrame, range.endFrame, selectedTrack);
+  const timelineAnchorRef = useRef<{
+    taskId: string | null;
+    sceneId: string | null;
+    knownTaskIds: Set<string>;
+  }>({ taskId, sceneId: null, knownTaskIds: new Set() });
+  if (
+    taskId &&
+    (!timelineAnchorRef.current.taskId || !timelineAnchorRef.current.knownTaskIds.has(taskId))
+  ) {
+    timelineAnchorRef.current = {
+      taskId,
+      sceneId: null,
+      knownTaskIds: new Set([taskId]),
+    };
+  }
+  const timelineQueryTaskId = timelineAnchorRef.current.taskId ?? taskId;
+  const query = useSceneTimeline(
+    timelineQueryTaskId,
+    range.startFrame,
+    range.endFrame,
+    selectedTrack,
+  );
   const data = query.data;
+  if (data?.scene_id && !query.isPlaceholderData) {
+    const known = new Set<string>();
+    for (const frame of data.frames ?? []) {
+      if (frame.task_id) known.add(frame.task_id);
+    }
+    if (taskId && known.has(taskId)) {
+      timelineAnchorRef.current.sceneId = data.scene_id;
+      timelineAnchorRef.current.knownTaskIds = known;
+    }
+  }
   const sceneStart = data?.scene_start_frame ?? 0;
   const sceneEnd = data?.scene_end_frame ?? -1;
-  const currentFrame = data?.current_frame_index ?? null;
+  const currentFrame = useMemo(() => {
+    if (taskId && data?.frames) {
+      const matched = data.frames.find((frame) => frame.task_id === taskId);
+      if (matched) return matched.frame_index;
+    }
+    return data?.current_frame_index ?? null;
+  }, [data?.current_frame_index, data?.frames, taskId]);
   const frameCount = sceneEnd >= sceneStart ? sceneEnd - sceneStart + 1 : 0;
   const showTrack = !!selectedTrack;
   const showQuality = Object.keys(qualityMarkers).length > 0;
@@ -544,8 +624,6 @@ export function SceneTimeline({
       });
       const epoch = navigationEpochRef.current;
       try {
-        const summary = frameByIndex.get(target.frameIndex);
-        if (summary) void prefetchFrame(summary);
         const allowed = await onNavigateFrame(target.taskId, target.annotationId);
         publishPointCloudNavigationTrace({
           source: "timeline",
@@ -738,6 +816,31 @@ export function SceneTimeline({
     [currentFrame, resolveAccessible, sceneStart],
   );
 
+  const isNextBuffered = useCallback(
+    (currentTaskId: string) => {
+      const curIdx =
+        data?.frames?.find((frame) => frame.task_id === currentTaskId)?.frame_index ?? currentFrame;
+      if (curIdx == null) return false;
+      for (let index = curIdx + 1; index <= sceneEnd; index += 1) {
+        const next = frameByIndex.get(index);
+        if (!next) return false;
+        if (next.state === "available" && next.task_id) {
+          const manifest = queryClient.getQueryData<
+            Awaited<ReturnType<typeof tasksApi.getPointCloudManifest>>
+          >(pointCloudManifestQueryKey(next.task_id));
+          if (!manifest?.point_cloud_url) return false;
+          return isPointCloudFrameCachedSync(
+            manifest.point_cloud_url,
+            manifest.axis_convention ?? "iso_8855",
+            prefetchDecimateThreshold ?? 500_000,
+          );
+        }
+      }
+      return false;
+    },
+    [currentFrame, data?.frames, frameByIndex, prefetchDecimateThreshold, queryClient, sceneEnd],
+  );
+
   const handleActiveChange = useCallback(
     (active: boolean) => {
       if (!active) cancelManual();
@@ -755,9 +858,41 @@ export function SceneTimeline({
     visible,
     blocker: playbackBlockedReason ?? (query.isError ? "Scene 摘要加载失败，请重试" : null),
     atEnd: currentFrame === sceneEnd,
+    isNextBuffered,
     resolveNext,
-    navigate: executeNavigation,
+    navigate: onDisplayPlaybackFrame ?? executeNavigation,
   });
+  const [bufferRevision, setBufferRevision] = useState(0);
+  useEffect(
+    () => subscribePointCloudBufferUpdates(() => setBufferRevision((value) => value + 1)),
+    [],
+  );
+  const bufferedRanges = useMemo(() => {
+    void bufferRevision;
+    if (!data?.frames?.length || sceneEnd < sceneStart) return [];
+    const ranges: Array<{ start: number; end: number }> = [];
+    for (const frame of data.frames) {
+      if (frame.state !== "available" || !frame.task_id) continue;
+      const manifest = queryClient.getQueryData<
+        Awaited<ReturnType<typeof tasksApi.getPointCloudManifest>>
+      >(pointCloudManifestQueryKey(frame.task_id));
+      const cached =
+        manifest?.point_cloud_url &&
+        isPointCloudFrameCachedSync(
+          manifest.point_cloud_url,
+          manifest.axis_convention ?? "iso_8855",
+          prefetchDecimateThreshold ?? 500_000,
+        );
+      if (!cached) continue;
+      const prev = ranges[ranges.length - 1];
+      if (prev && prev.end + 1 === frame.frame_index) {
+        prev.end = frame.frame_index;
+      } else {
+        ranges.push({ start: frame.frame_index, end: frame.frame_index });
+      }
+    }
+    return ranges;
+  }, [bufferRevision, data?.frames, prefetchDecimateThreshold, queryClient, sceneEnd, sceneStart]);
   useEffect(() => {
     if (!playbackActive) {
       setFollowedTrackId(null);
@@ -773,35 +908,106 @@ export function SceneTimeline({
       query.isPlaceholderData ||
       currentFrame == null ||
       (!playbackActive && !activeFrameReady)
-    )
+    ) {
       return;
-    const controller = new AbortController();
-    if (playbackActive) {
-      void resolveAccessible(currentFrame + 1, 1, controller.signal)
-        .then((next) => {
-          if (next && !controller.signal.aborted) void prefetchFrame(next);
-        })
-        .catch(() => {});
-    } else {
-      for (let index = currentFrame + 1; frameByIndex.has(index); index += 1) {
-        const next = frameByIndex.get(index)!;
-        if (next.state === "available") {
-          void prefetchFrame(next);
-          break;
-        }
+    }
+    let cancelled = false;
+    const windowAhead = playbackActive ? Math.min(16, Math.max(2, Math.ceil(rate * 2))) : 1;
+    const windowSummaries: SceneTimelineFrameSummary[] = [];
+    const currentSummary = frameByIndex.get(currentFrame);
+    if (currentSummary?.state === "available" && currentSummary.task_id) {
+      windowSummaries.push(currentSummary);
+    }
+    for (
+      let index = currentFrame + 1;
+      index <= sceneEnd && windowSummaries.length <= windowAhead;
+      index += 1
+    ) {
+      const candidate = frameByIndex.get(index);
+      if (!candidate) break;
+      if (candidate.state === "available" && candidate.task_id) {
+        windowSummaries.push(candidate);
       }
     }
-    return () => controller.abort();
+
+    const syncOptions = {
+      depthRasters: prefetchDepthRasters,
+      colorizeWithCamera: prefetchDepthRasters,
+      visibleCameraRoles,
+      ...(prefetchDecimateThreshold === undefined
+        ? {}
+        : { decimateThreshold: prefetchDecimateThreshold }),
+    };
+
+    const syncFromCache = () => {
+      if (cancelled || originalOwner !== originalOwnerKey()) return;
+      const resolved: SceneBufferWindowFrame[] = [];
+      for (const summary of windowSummaries) {
+        if (!summary.task_id) continue;
+        const cached = queryClient.getQueryData<
+          Awaited<ReturnType<typeof tasksApi.getPointCloudManifest>>
+        >(pointCloudManifestQueryKey(summary.task_id));
+        if (cached) {
+          resolved.push({ manifest: cached, frameIndex: summary.frame_index });
+        }
+      }
+      if (resolved.length > 0) {
+        syncSceneBufferWindow(resolved, syncOptions);
+      }
+    };
+
+    syncFromCache();
+
+    for (const summary of windowSummaries) {
+      const targetTaskId = summary.task_id;
+      if (!targetTaskId) continue;
+      if (targetTaskId !== taskId) {
+        void queryClient.prefetchQuery(taskOptions(targetTaskId)).catch(() => {});
+        void queryClient
+          .prefetchQuery({
+            queryKey: ["annotations", targetTaskId],
+            queryFn: ({ signal }) => tasksApi.getAnnotations(targetTaskId, undefined, { signal }),
+            staleTime: 60_000,
+          })
+          .catch(() => {});
+      }
+      const hasManifest = Boolean(
+        queryClient.getQueryData(pointCloudManifestQueryKey(targetTaskId)),
+      );
+      if (!hasManifest) {
+        void queryClient
+          .fetchQuery({
+            queryKey: pointCloudManifestQueryKey(targetTaskId),
+            queryFn: ({ signal }) => tasksApi.getPointCloudManifest(targetTaskId, { signal }),
+            staleTime: 5 * 60 * 1000,
+          })
+          .then(() => {
+            syncFromCache();
+          })
+          .catch(() => {});
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     activeFrameReady,
     currentFrame,
     frameByIndex,
+    originalOwner,
     playbackActive,
-    prefetchFrame,
+    prefetchDecimateThreshold,
+    prefetchDepthRasters,
     query.isPlaceholderData,
-    resolveAccessible,
+    queryClient,
+    rate,
+    sceneEnd,
     taskId,
+    visibleCameraRoles,
   ]);
+
+  useEffect(() => () => clearSceneBufferWindow(), []);
 
   useEffect(() => {
     if (!taskId) return;
@@ -1175,7 +1381,18 @@ export function SceneTimeline({
             <option value={1}>1 帧/秒</option>
             <option value={2}>2 帧/秒</option>
             <option value={4}>4 帧/秒</option>
+            <option value={8}>8 帧/秒</option>
+            <option value={10}>10 帧/秒</option>
           </NativeSelect>
+          {playbackActive && playback.waiting && (
+            <span
+              className="shrink-0 text-xs text-muted-foreground"
+              role="status"
+              data-scene-buffering="true"
+            >
+              缓冲中…
+            </span>
+          )}
           <div className="flex basis-full items-center gap-1 @[720px]:ml-auto @[720px]:basis-auto">
             {expanded && (
               <>
@@ -1269,6 +1486,15 @@ export function SceneTimeline({
               className="pointer-events-none absolute -bottom-0.5 h-0.5 bg-canvas-selection/40 left-[var(--scene-window-start)] w-[var(--scene-window-width)]"
               aria-hidden="true"
             />
+            {bufferedRanges.map((segment) => (
+              <BufferedRangeBar
+                key={`${segment.start}-${segment.end}`}
+                start={segment.start}
+                end={segment.end}
+                sceneStart={sceneStart}
+                sceneEnd={sceneEnd}
+              />
+            ))}
             <input
               type="range"
               className="h-3 min-w-0 flex-1 cursor-pointer accent-primary"

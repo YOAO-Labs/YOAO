@@ -148,6 +148,9 @@ export function startWorkbenchRoutePrefetch(
     }
 
     if (kind === "3d") {
+      if (typeof document !== "undefined" && document.querySelector("[data-scene-playback]")) {
+        return;
+      }
       startedAssets.add(assetKey);
       void queryClient
         .fetchQuery({

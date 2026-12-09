@@ -1,7 +1,12 @@
 import { chromium } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { runScenePlaybackBenchmark } from "./benchmark-scene-playback.mjs";
 
+const cliScenarioIndex = process.argv.indexOf("--scenario");
+const scenario =
+  process.env.POINTCLOUD_BENCH_SCENARIO ??
+  (cliScenarioIndex >= 0 ? process.argv[cliScenarioIndex + 1] : "renderer");
 const baseUrl = process.env.POINTCLOUD_BENCH_BASE_URL ?? "http://127.0.0.1:3000";
 const projectId = process.env.POINTCLOUD_BENCH_PROJECT_ID;
 const taskId = process.env.POINTCLOUD_BENCH_TASK_ID;
@@ -35,12 +40,24 @@ const resourcePhases = [
   "camera-textures-ready",
 ];
 
-if (!projectId || !taskId) {
+if (scenario !== "scene-playback" && (!projectId || !taskId)) {
   throw new Error("POINTCLOUD_BENCH_PROJECT_ID and POINTCLOUD_BENCH_TASK_ID are required");
 }
 const parsedBaseUrl = new URL(baseUrl);
 if (password === "123456" && !["localhost", "127.0.0.1", "::1"].includes(parsedBaseUrl.hostname)) {
   throw new Error("The default dev password may only be used against a loopback URL");
+}
+if (scenario === "scene-playback") {
+  const report = await runScenePlaybackBenchmark({
+    baseUrl,
+    email,
+    password,
+    projectId,
+    taskId,
+    rounds,
+  });
+  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  process.exit(0);
 }
 if (coldFrames.length === 0 || coldFrames.some((frame) => frame < 0)) {
   throw new Error("POINTCLOUD_BENCH_COLD_FRAMES must contain non-negative frame indexes");
