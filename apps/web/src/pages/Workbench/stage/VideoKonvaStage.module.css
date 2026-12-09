@@ -30,8 +30,13 @@
   position: absolute;
   top: 0;
   left: 0;
+  display: block;
   width: var(--video-w);
   height: var(--video-h);
+  max-width: none;
+  max-height: none;
+  min-width: 0;
+  min-height: 0;
   transform-origin: 0 0;
   transform: translate3d(var(--video-tx), var(--video-ty), 0) scale(var(--video-scale));
   object-fit: fill;
