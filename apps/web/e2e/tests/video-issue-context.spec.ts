@@ -441,7 +441,7 @@ async function seek(page: Page, frame: number) {
       let current = await readTimeline(page);
       if (!forceReset && frame >= current.from && frame <= current.to) return current;
       await expandTimeline(page);
-      await page.getByTestId("video-timeline-zoom-reset").click();
+      await page.getByTestId("playback-dock-zoom-reset").click();
       await expect
         .poll(
           async () => {
@@ -756,18 +756,18 @@ async function readViewport(page: Page): Promise<Viewport> {
 }
 
 async function readTimeline(page: Page): Promise<TimelineWindow> {
-  const overlay = page.getByTestId("video-playback-overlay");
-  await expect(overlay).toHaveAttribute("data-timeline-from", /\d/);
-  return overlay.evaluate((node) => ({
-    from: Number(node.getAttribute("data-timeline-from")),
-    to: Number(node.getAttribute("data-timeline-to")),
+  const dock = page.getByTestId("video-playback-dock");
+  await expect(dock).toHaveAttribute("data-window-start", /\d/);
+  return dock.evaluate((node) => ({
+    from: Number(node.getAttribute("data-window-start")),
+    to: Number(node.getAttribute("data-window-end")),
   }));
 }
 
 async function expandTimeline(page: Page) {
-  if (!(await page.getByTestId("video-timeline-details").isVisible()))
-    await page.getByTestId("video-timeline-toggle").click();
-  await expect(page.getByTestId("video-timeline-details")).toBeVisible();
+  if (!(await page.getByTestId("playback-dock-timeline").isVisible()))
+    await page.getByTestId("playback-dock-toggle").click();
+  await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
 }
 
 async function capturedContext(page: Page): Promise<VideoContext> {
@@ -832,7 +832,7 @@ async function changeView(page: Page, steps = 2) {
   await page.mouse.up({ button: "right" });
   expect((await readViewport(page)).zoom).toBeGreaterThan(before.zoom);
   await expandTimeline(page);
-  await page.getByTestId("video-timeline-zoom-in").click();
+  await page.getByTestId("playback-dock-zoom-in").click();
   expect((await readTimeline(page)).to - (await readTimeline(page)).from).toBeLessThan(179);
 }
 

@@ -22,7 +22,7 @@ import type { AnnotationResponse } from "@/types";
 import type { ProjectResponse } from "@/api/projects";
 import type { WorkbenchWorkspaceCommands } from "../../layout/workbenchPanelRegistry";
 import { pickChapterTargetFrame } from "../../stage/VideoChapterSidebar";
-import type { TimelineRangePurpose } from "../../stage/VideoPlaybackOverlay";
+import type { TimelineRangePurpose } from "../../stage/videoTimelineTypes";
 import type { VideoLoopRegion } from "../../stage/videoNavigationState";
 import { deriveSamplingStep } from "../../stage/videoSamplingGrid";
 import type { VideoTrackAnnotation } from "../../stage/videoStageTypes";

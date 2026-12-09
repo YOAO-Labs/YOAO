@@ -204,7 +204,7 @@ test.describe("workbench point-cloud quality", () => {
     await seed.injectToken(page, data.admin_email);
     await page.goto(`/projects/${lidar.lidar_project_id}/annotate?task=${taskId}`);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
-    await page.getByTestId("scene-timeline-toggle").click();
+    await page.getByTestId("playback-dock-toggle").click();
     await page.getByTestId("scene-quality-open").click();
     const panel = page.getByTestId("point-cloud-quality-panel");
     await expect(panel).toBeVisible();
@@ -247,8 +247,8 @@ test.describe("workbench point-cloud quality", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/projects/${lidar.lidar_project_id}/annotate?task=${taskId}`);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
-    await page.getByTestId("scene-timeline-toggle").click();
-    await expect(page.getByTestId(`scene-timeline-quality-${context.frameIndex}`)).toBeVisible();
+    await page.getByTestId("playback-dock-toggle").click();
+    await expect(page.getByTestId(`playback-dock-quality-${context.frameIndex}`)).toBeVisible();
 
     await page.getByTestId("scene-quality-open").click();
     const panel = page.getByTestId("point-cloud-quality-panel");

@@ -26,13 +26,7 @@ async function ready(page: Page) {
 }
 
 async function seek(page: Page, frame: number) {
-  const window = await page.getByTestId("video-playback-overlay").evaluate((node) => ({
-    from: Number(node.getAttribute("data-timeline-from")),
-    to: Number(node.getAttribute("data-timeline-to")),
-  }));
-  const mapping = rangeValueForFrame(frame, window);
-  expect(mapping.expressible).toBe(true);
-  await page.getByLabel("视频帧时间轴", { exact: true }).fill(String(mapping.value));
+  await page.getByLabel("播放位置", { exact: true }).fill(String(frame));
   await expect(stage(page)).toHaveAttribute("data-video-frame-index", String(frame));
   await expect
     .poll(() => source(page).evaluate((node: HTMLVideoElement) => node.seeking))

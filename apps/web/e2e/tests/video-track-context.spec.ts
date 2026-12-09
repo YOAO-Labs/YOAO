@@ -317,7 +317,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
       await select(page, track);
       await state(page, "keyframe", 0);
       await expect(page.getByTestId("video-track-context-source")).toContainText(sources[kind]);
-      await expect(page.getByTestId("video-timeline-track-keyframe")).toHaveCount(2);
+      await expect(page.getByTestId("playback-dock-track-keyframe")).toHaveCount(2);
       await expect(
         bar(page).getByRole("button", { name: "上一关键帧", exact: true }),
       ).toBeDisabled();
@@ -484,7 +484,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await seek(page, 5);
     await state(page, "held", 5);
     const identity = await bar(page).elementHandle();
-    const toggle = page.getByTestId("video-timeline-toggle");
+    const toggle = page.getByTestId("playback-dock-toggle");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");

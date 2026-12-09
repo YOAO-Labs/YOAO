@@ -38100,6 +38100,26 @@
         "title": "PlatformRole",
         "type": "string"
       },
+      "PlaybackDockState": {
+        "additionalProperties": false,
+        "description": "底部播放控件的展开状态与高度偏好。",
+        "properties": {
+          "expanded": {
+            "default": false,
+            "title": "Expanded",
+            "type": "boolean"
+          },
+          "height": {
+            "default": 220,
+            "maximum": 640.0,
+            "minimum": 120.0,
+            "title": "Height",
+            "type": "integer"
+          }
+        },
+        "title": "PlaybackDockState",
+        "type": "object"
+      },
       "PluginActivateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -73143,6 +73163,20 @@
               }
             ],
             "title": "Manualsectioncollapsed"
+          },
+          "playbackDock": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PlaybackDockState"
+            },
+            "propertyNames": {
+              "enum": [
+                "image",
+                "video",
+                "3d"
+              ]
+            },
+            "title": "Playbackdock",
+            "type": "object"
           },
           "pointcloudCamera": {
             "anyOf": [

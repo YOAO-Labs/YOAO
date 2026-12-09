@@ -203,21 +203,17 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
 
     const timeline = page.getByTestId("three-d-scene-timeline");
     await expect(timeline).toBeVisible({ timeout: 10_000 });
-    await expect(timeline).toContainText("nuScenes mini scene-0061");
-    await page.getByTestId("scene-timeline-toggle").click();
-    await expect(page.getByTestId("scene-timeline-frame-0")).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
+    await page.getByTestId("playback-dock-toggle").click();
+    await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
+    await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("0");
 
     const firstCard = page.locator('[data-testid^="box-list-item-"]').first();
     await firstCard.click({ position: { x: 12, y: 16 } });
-    await expect(timeline).toContainText("当前对象轨迹");
-    await expect(page.getByTestId("scene-timeline-track-frame-0")).toBeVisible();
-    await expect(page.getByTestId("scene-timeline-track-frame-1")).toBeVisible();
+    await expect(timeline.getByRole("button", { name: "轨迹密度" })).toBeVisible();
 
     await expect.poll(() => new Set(pcdRequestPaths).size).toBe(2);
-    await page.getByTestId("scene-timeline-frame-1").click();
+    await page.getByTestId("playback-dock-frame-input").fill("1");
+    await page.getByTestId("playback-dock-frame-input").press("Enter");
     await expect(page).toHaveURL(new RegExp(`task=${lidar.lidar_task_ids[1]}`));
     await expect(page.getByTestId("pointcloud-loading")).toBeVisible();
     expect(
@@ -232,24 +228,21 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       "目标帧加载期间应保留当前帧点云，直到可原子替换",
     ).toBeGreaterThan(0);
     releaseTargetPcd?.();
-    await expect(page.getByTestId("scene-timeline-frame-1")).toHaveAttribute(
-      "aria-current",
-      "step",
-    );
+    await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("1");
     await expect(page.locator('[data-testid^="box-list-item-"]').first()).toHaveAttribute(
       "data-selected",
       "true",
     );
-    await expect(timeline).toContainText("当前对象轨迹");
+    await expect(timeline.getByRole("button", { name: "轨迹密度" })).toBeVisible();
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => page.evaluate(() => window.__pointCloudColorWorkerCount ?? 0)).toBe(0);
     await expect(page.getByText("相机上色…")).toBeHidden();
 
-    const toggle = page.getByTestId("scene-timeline-toggle");
+    const toggle = page.getByTestId("playback-dock-toggle");
     await toggle.click();
-    await expect(page.getByTestId("scene-timeline-virtual-canvas")).toBeHidden();
+    await expect(page.getByTestId("playback-dock-timeline")).toBeHidden();
     await toggle.click();
-    await expect(page.getByTestId("scene-timeline-virtual-canvas")).toBeVisible();
+    await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible();
 
     expect(timelineRequests.length).toBeGreaterThan(0);

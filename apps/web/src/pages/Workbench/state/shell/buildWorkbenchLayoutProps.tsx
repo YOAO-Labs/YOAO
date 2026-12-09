@@ -14,7 +14,7 @@ import { WorkbenchStageOverlays } from "../../shell/WorkbenchStageOverlays";
 import { VideoTrackQualitySidebar } from "../../sidebar/VideoTrackQualitySidebar";
 import type { VideoStageControls } from "../../stage/videoStageControls";
 import type { TrackFilter } from "../../stage/VideoTrackPanel";
-import type { VideoTimelineChapterControls } from "../../stage/VideoPlaybackOverlay";
+import type { VideoTimelineChapterControls } from "../../stage/videoTimelineTypes";
 import { TOOL_REGISTRY } from "../../stage/tools";
 import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
 import type { ToolUnitId } from "@/constants/toolUnits";

@@ -225,8 +225,8 @@ for (const video of [false, true]) {
     if (video) {
       const beforeTimeline = (await dock.boundingBox())!;
       const ids = await accessibleTools(page);
-      await page.getByRole("button", { name: "展开时间轴详情" }).click();
-      await expect(page.getByTestId("video-timeline-details")).toBeVisible();
+      await page.getByTestId("playback-dock-toggle").click();
+      await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
       await page.evaluate(() =>
         Promise.allSettled(
           document

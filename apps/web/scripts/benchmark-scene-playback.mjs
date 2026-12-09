@@ -588,7 +588,7 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
   }
 
   async function jumpToFrame(frameIndex) {
-    const input = page.locator("#scene-frame-input");
+    const input = page.getByTestId("playback-dock-frame-input");
     await input.fill(String(frameIndex));
     await input.press("Enter");
   }
@@ -629,10 +629,10 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
 
     const rateSelect = page.locator('[aria-label="Scene 浏览速率"]');
     await rateSelect.selectOption(String(rate));
-    const playBtn = page.getByTestId("scene-timeline-play");
+    const playBtn = page.getByTestId("playback-dock-play");
     await page.waitForFunction(
       () => {
-        const btn = document.querySelector('[data-testid="scene-timeline-play"]');
+        const btn = document.querySelector('[data-testid="playback-dock-play"]');
         return btn instanceof HTMLButtonElement && !btn.disabled;
       },
       { timeout: 15_000 },

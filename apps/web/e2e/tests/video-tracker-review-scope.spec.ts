@@ -387,10 +387,10 @@ test.describe("Tracker 审阅范围：真实服务与范围所有权", () => {
     await seek(page, 11);
     const outside = await expectCandidates(page, secondPreview, 11, []);
     await expectScope(page, second.job_id, ["A"], 12, 15, 4);
-    await page.getByTestId("video-timeline-toggle").click();
+    await page.getByTestId("playback-dock-toggle").click();
     await expectScope(page, second.job_id, ["A"], 12, 15, 4);
     await expect(page.getByTestId("timeline-tracker-review-remaining-10-19")).toBeVisible();
-    await page.getByTestId("video-timeline-toggle").click();
+    await page.getByTestId("playback-dock-toggle").click();
     await expectScope(page, second.job_id, ["A"], 12, 15, 4);
 
     await selectReference(page, second.source_annotation_ids[1]);

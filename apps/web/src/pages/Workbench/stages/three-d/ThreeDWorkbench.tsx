@@ -22,6 +22,7 @@ import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionG
 
 import type {
   CameraPanelState,
+  PlaybackDockPreference,
   PointcloudCameraState,
   TriViewFloatState,
   WorkbenchCommonPreferences,
@@ -132,7 +133,7 @@ import { usePsrPatchPipeline } from "./usePsrPatchPipeline";
 import { useCameraPanels } from "./useCameraPanels";
 import { resolveWorkbenchPerformanceTier } from "../../state/performanceTier";
 import { useElementStyle } from "@/components/ui/useElementStyle";
-import { SceneTimeline } from "./SceneTimeline";
+import { ThreeDPlaybackDock } from "./ThreeDPlaybackDock";
 import {
   emitPointCloudFrameDisplayed,
   extractOriginalContentId,
@@ -232,6 +233,7 @@ interface ThreeDWorkbenchProps {
   triViewFloat: TriViewFloatState;
   cameraPanels: Record<string, CameraPanelState>;
   pointcloudCamera: PointcloudCameraState | null;
+  playbackDock?: PlaybackDockPreference;
   onWorkbenchLayoutChange: (patch: WorkbenchLayoutPatch) => void;
   workbenchCommon: WorkbenchCommonPreferences;
   workbenchPointcloud: WorkbenchPointcloudPreferences;
@@ -261,6 +263,7 @@ export function ThreeDWorkbench({
   onNavigateSceneFrame,
   cameraPanels,
   pointcloudCamera,
+  playbackDock,
   onWorkbenchLayoutChange,
   workbenchCommon,
   workbenchPointcloud,
@@ -270,6 +273,7 @@ export function ThreeDWorkbench({
   box3dDefaultSize,
   petDock,
 }: ThreeDWorkbenchProps) {
+  const stageRootRef = useRef<HTMLDivElement>(null);
   const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
     taskId: string;
     annotationId: string | null;
@@ -288,7 +292,7 @@ export function ThreeDWorkbench({
       const target = event.target as HTMLElement | null;
       if (
         target?.closest(
-          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="tab"], [data-workbench-layout-control], [data-scene-timeline]',
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="tab"], [data-workbench-layout-control], [data-scene-timeline], [data-playback-dock]',
         )
       )
         return;
@@ -2604,6 +2608,7 @@ export function ThreeDWorkbench({
 
   return (
     <div
+      ref={stageRootRef}
       className={ROOT}
       data-scene-playback={playbackActive ? "playing" : "paused"}
       data-scene-frame-state={frameState.status}
@@ -3063,9 +3068,11 @@ export function ThreeDWorkbench({
             </Suspense>
           )}
       </div>
-      <SceneTimeline
+      <ThreeDPlaybackDock
+        stageRootRef={stageRootRef}
         taskId={effectiveTaskId}
         trackId={playbackActive ? (playbackTrackId ?? selectedTrackId) : selectedTrackId}
+        selectedTrackLabel={selectedClass}
         frameState={frameState}
         onRetryFrame={() => {
           void manifestQuery.refetch();
@@ -3073,6 +3080,7 @@ export function ThreeDWorkbench({
           retryLoad();
         }}
         playbackActive={playbackActive}
+        committingTarget={committingTarget}
         onPlaybackActiveChange={onPlaybackActiveChange}
         onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
         playbackBlockedReason={playbackBlockedReason}
@@ -3090,6 +3098,9 @@ export function ThreeDWorkbench({
         qualityMarkers={qualityMarkers}
         qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
         onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
+        enlargedCameraOverlay={enlargedRole !== null}
+        dockPreference={playbackDock}
+        onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
       />
     </div>
   );

@@ -1,5 +1,7 @@
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import type { PlaybackDockPreference } from "@/api/auth";
+import { ImagePlaybackDock } from "./ImagePlaybackDock";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import type { CommentCanvasDrawing } from "@/api/comments";
 import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
@@ -149,6 +151,13 @@ export interface ImageWorkbenchProps {
   onIssuePinDrop?: (x: number, y: number) => void;
   annotationCommentCounts?: Record<string, number>;
   onOpenAnnotationComments?: (annotationId: string) => void;
+  taskId?: string | null;
+  playbackActive?: boolean;
+  onPlaybackActiveChange?: (active: boolean) => void;
+  playbackBlockedReason?: string | null;
+  onNavigateSceneFrame?: (targetTaskId: string) => Promise<boolean>;
+  playbackDock?: PlaybackDockPreference;
+  onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
 }
 
 export function ImageWorkbench({
@@ -247,7 +256,15 @@ export function ImageWorkbench({
   onIssuePinDrop,
   annotationCommentCounts,
   onOpenAnnotationComments,
+  taskId = null,
+  playbackActive = false,
+  onPlaybackActiveChange,
+  playbackBlockedReason,
+  onNavigateSceneFrame,
+  playbackDock,
+  onPlaybackDockChange,
 }: ImageWorkbenchProps) {
+  const stageRootRef = useRef<HTMLDivElement>(null);
   const imageScaleRange = useMemo(
     () =>
       fitAwareScaleRange(stageGeom.vpSize.w, stageGeom.vpSize.h, stageGeom.imgW, stageGeom.imgH),
@@ -325,138 +342,155 @@ export function ImageWorkbench({
   }, [focusSelectionEnabled, selectedId, selectedRasterMaskFocusRevision]);
 
   return (
-    <ImageStage
-      continuousCreation={continuousCreation}
-      bboxCreationMode={bboxCreationMode}
-      resourceCoordinator={resourceCoordinator}
-      maskCompareStore={maskCompareStore}
-      rasterMaskRecords={displayedRasterMaskRecords}
-      predictionRasterMaskRecords={predictionRasterMaskRecords}
-      tiledMaskOverviewRecord={editingRasterMaskRecord}
-      rasterMaskStatusById={rasterMaskStatusById}
-      onRetryRasterMask={onRetryRasterMask}
-      maskReadOnly={maskReadOnly || !!maskEditor?.tiledReadOnly}
-      readOnly={readOnly}
-      fileUrl={fileUrl}
-      imageSource={imageSource}
-      onRetryImagePyramid={onRetryImagePyramid}
-      mediaKey={mediaKey}
-      blurhash={blurhash}
-      imageWidth={imageWidth}
-      imageHeight={imageHeight}
-      tool={tool}
-      activeClass={activeClass}
-      selectedId={selectedId}
-      selectedIds={selectedIds}
-      fadedAiIds={fadedAiIds}
-      nudgeMap={nudgeMap}
-      pendingGeomMap={pendingGeomMap}
-      userBoxes={userBoxes}
-      aiBoxes={aiBoxes}
-      spacePan={spacePan}
-      vp={vp}
-      setVp={setVp}
-      fitTick={fitTick}
-      pendingDrawing={pendingDrawing}
-      onSelectBox={onSelectBox}
-      onAcceptPrediction={onAcceptPrediction}
-      onRejectPrediction={onRejectPrediction}
-      onDeleteUserBox={onDeleteUserBox}
-      secondaryBarHidden={secondaryBarHidden}
-      onToggleSecondaryBar={onToggleSecondaryBar}
-      onCommitDrawing={onCommitDrawing}
-      onPatchShapeFlag={onPatchShapeFlag}
-      clipboardActions={clipboardActions}
-      onCommitRotatedBbox={onCommitRotatedBbox}
-      onCommitRotateBbox={onCommitRotateBbox}
-      onSamPrompt={onSamPrompt}
-      samCandidates={samCandidates}
-      samMaskRecords={samMaskRecords}
-      onSelectSamMaskCandidate={onSelectSamMaskCandidate}
-      samActiveIdx={samActiveIdx}
-      samSessionPoints={samSessionPoints}
-      samSessionScribbles={samSessionScribbles}
-      samSessionExemplars={samSessionExemplars}
-      samSubTool={samSubTool}
-      samPolarity={samPolarity}
-      onCommitMove={onCommitMove}
-      onCommitResize={onCommitResize}
-      onCommitPolygonGeometry={onCommitPolygonGeometry}
-      onCommitKeypointGeometry={onCommitKeypointGeometry}
-      onCursorMove={onCursorMove}
-      onChangeUserBoxClass={onChangeUserBoxClass}
-      onJoinSelected={onJoinSelected}
-      onCropSelected={onCropSelected}
-      onCommitPolygonSlice={onCommitPolygonSlice}
-      onStageGeometry={onStageGeometry}
-      polygonDraft={polygonDraft}
-      keypointDraft={keypointDraft}
-      keypointSchema={keypointSchema}
-      canvasShapes={canvasShapes}
-      canvasEditable={canvasEditable}
-      canvasStroke={canvasStroke}
-      onCanvasStrokeCommit={onCanvasStrokeCommit}
-      historicalShapes={historicalShapes}
-      maskEditor={maskEditor}
-      onRefineSamCandidate={onRefineSamCandidate}
-      projectRenderingConfig={projectRenderingConfig}
-      issuePixelFeedbacks={issuePixelFeedbacks}
-      highlightIssueId={highlightIssueId}
-      onIssuePinClick={onIssuePinClick}
-      issuePinDropArmed={issuePinDropArmed}
-      onIssuePinDrop={onIssuePinDrop}
-      annotationCommentCounts={annotationCommentCounts}
-      onOpenAnnotationComments={onOpenAnnotationComments}
-      overlay={
-        <>
-          <FloatingDock
-            scale={vp.scale}
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={onUndo}
-            onRedo={onRedo}
-            onZoomIn={() =>
-              setVp((cur) => ({
-                ...cur,
-                scale: clampScale(cur.scale * 1.2, imageScaleRange),
-              }))
-            }
-            onZoomOut={() =>
-              setVp((cur) => ({
-                ...cur,
-                scale: clampScale(cur.scale / 1.2, imageScaleRange),
-              }))
-            }
-            onFit={() => setFitTick((n) => n + 1)}
-          />
-          {canvasEditable && (
-            <CanvasToolbar
-              stroke={canvasStroke}
-              onSetStroke={onSetCanvasStroke}
-              shapeCount={canvasShapeCount}
-              onUndo={onUndoCanvasShape}
-              onClear={onClearCanvasShapes}
-              onCancel={onCancelCanvasDraft}
-              onDone={onDoneCanvasDraft}
-            />
-          )}
-          {stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 && (
-            <Minimap
-              imgW={stageGeom.imgW}
-              imgH={stageGeom.imgH}
-              vpSize={stageGeom.vpSize}
-              vp={vp}
-              setVp={setVp}
-              thumbnailUrl={workbenchImagePreviewUrl(imageSource ?? null) ?? thumbnailUrl}
-              fileUrl={
-                imageSource?.kind === "single" ? imageSource.url : imageSource ? null : fileUrl
-              }
-              bottom={64}
-            />
-          )}
-          {overlays}
-        </>
-      }
-    />
+    <div ref={stageRootRef} className="flex size-full min-h-0 flex-col">
+      <div className="relative min-h-0 flex-1">
+        <ImageStage
+          continuousCreation={continuousCreation}
+          bboxCreationMode={bboxCreationMode}
+          resourceCoordinator={resourceCoordinator}
+          maskCompareStore={maskCompareStore}
+          rasterMaskRecords={displayedRasterMaskRecords}
+          predictionRasterMaskRecords={predictionRasterMaskRecords}
+          tiledMaskOverviewRecord={editingRasterMaskRecord}
+          rasterMaskStatusById={rasterMaskStatusById}
+          onRetryRasterMask={onRetryRasterMask}
+          maskReadOnly={maskReadOnly || !!maskEditor?.tiledReadOnly}
+          readOnly={readOnly}
+          fileUrl={fileUrl}
+          imageSource={imageSource}
+          onRetryImagePyramid={onRetryImagePyramid}
+          mediaKey={mediaKey}
+          blurhash={blurhash}
+          imageWidth={imageWidth}
+          imageHeight={imageHeight}
+          tool={tool}
+          activeClass={activeClass}
+          selectedId={selectedId}
+          selectedIds={selectedIds}
+          fadedAiIds={fadedAiIds}
+          nudgeMap={nudgeMap}
+          pendingGeomMap={pendingGeomMap}
+          userBoxes={userBoxes}
+          aiBoxes={aiBoxes}
+          spacePan={spacePan}
+          vp={vp}
+          setVp={setVp}
+          fitTick={fitTick}
+          pendingDrawing={pendingDrawing}
+          onSelectBox={onSelectBox}
+          onAcceptPrediction={onAcceptPrediction}
+          onRejectPrediction={onRejectPrediction}
+          onDeleteUserBox={onDeleteUserBox}
+          secondaryBarHidden={secondaryBarHidden}
+          onToggleSecondaryBar={onToggleSecondaryBar}
+          onCommitDrawing={onCommitDrawing}
+          onPatchShapeFlag={onPatchShapeFlag}
+          clipboardActions={clipboardActions}
+          onCommitRotatedBbox={onCommitRotatedBbox}
+          onCommitRotateBbox={onCommitRotateBbox}
+          onSamPrompt={onSamPrompt}
+          samCandidates={samCandidates}
+          samMaskRecords={samMaskRecords}
+          onSelectSamMaskCandidate={onSelectSamMaskCandidate}
+          samActiveIdx={samActiveIdx}
+          samSessionPoints={samSessionPoints}
+          samSessionScribbles={samSessionScribbles}
+          samSessionExemplars={samSessionExemplars}
+          samSubTool={samSubTool}
+          samPolarity={samPolarity}
+          onCommitMove={onCommitMove}
+          onCommitResize={onCommitResize}
+          onCommitPolygonGeometry={onCommitPolygonGeometry}
+          onCommitKeypointGeometry={onCommitKeypointGeometry}
+          onCursorMove={onCursorMove}
+          onChangeUserBoxClass={onChangeUserBoxClass}
+          onJoinSelected={onJoinSelected}
+          onCropSelected={onCropSelected}
+          onCommitPolygonSlice={onCommitPolygonSlice}
+          onStageGeometry={onStageGeometry}
+          polygonDraft={polygonDraft}
+          keypointDraft={keypointDraft}
+          keypointSchema={keypointSchema}
+          canvasShapes={canvasShapes}
+          canvasEditable={canvasEditable}
+          canvasStroke={canvasStroke}
+          onCanvasStrokeCommit={onCanvasStrokeCommit}
+          historicalShapes={historicalShapes}
+          maskEditor={maskEditor}
+          onRefineSamCandidate={onRefineSamCandidate}
+          projectRenderingConfig={projectRenderingConfig}
+          issuePixelFeedbacks={issuePixelFeedbacks}
+          highlightIssueId={highlightIssueId}
+          onIssuePinClick={onIssuePinClick}
+          issuePinDropArmed={issuePinDropArmed}
+          onIssuePinDrop={onIssuePinDrop}
+          annotationCommentCounts={annotationCommentCounts}
+          onOpenAnnotationComments={onOpenAnnotationComments}
+          overlay={
+            <>
+              <FloatingDock
+                scale={vp.scale}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={onUndo}
+                onRedo={onRedo}
+                onZoomIn={() =>
+                  setVp((cur) => ({
+                    ...cur,
+                    scale: clampScale(cur.scale * 1.2, imageScaleRange),
+                  }))
+                }
+                onZoomOut={() =>
+                  setVp((cur) => ({
+                    ...cur,
+                    scale: clampScale(cur.scale / 1.2, imageScaleRange),
+                  }))
+                }
+                onFit={() => setFitTick((n) => n + 1)}
+              />
+              {canvasEditable && (
+                <CanvasToolbar
+                  stroke={canvasStroke}
+                  onSetStroke={onSetCanvasStroke}
+                  shapeCount={canvasShapeCount}
+                  onUndo={onUndoCanvasShape}
+                  onClear={onClearCanvasShapes}
+                  onCancel={onCancelCanvasDraft}
+                  onDone={onDoneCanvasDraft}
+                />
+              )}
+              {stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 && (
+                <Minimap
+                  imgW={stageGeom.imgW}
+                  imgH={stageGeom.imgH}
+                  vpSize={stageGeom.vpSize}
+                  vp={vp}
+                  setVp={setVp}
+                  thumbnailUrl={workbenchImagePreviewUrl(imageSource ?? null) ?? thumbnailUrl}
+                  fileUrl={
+                    imageSource?.kind === "single" ? imageSource.url : imageSource ? null : fileUrl
+                  }
+                  bottom={64}
+                />
+              )}
+              {overlays}
+            </>
+          }
+        />
+      </div>
+      <ImagePlaybackDock
+        stageRootRef={stageRootRef}
+        taskId={taskId}
+        hasSelection={selectedId !== null || selectedIds.length > 0}
+        frameReady={stageGeom.imgW > 0}
+        playbackActive={playbackActive}
+        onPlaybackActiveChange={onPlaybackActiveChange}
+        playbackBlockedReason={playbackBlockedReason}
+        onNavigateSceneFrame={onNavigateSceneFrame}
+        onRetryFrame={onRetryImagePyramid ? () => void onRetryImagePyramid() : undefined}
+        dockPreference={playbackDock}
+        onDockPreferenceChange={onPlaybackDockChange}
+      />
+    </div>
   );
 }

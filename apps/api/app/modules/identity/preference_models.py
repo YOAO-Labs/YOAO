@@ -202,6 +202,15 @@ class PointcloudCameraState(BaseModel):
     mode: Literal["orbit", "bev"] = "orbit"
 
 
+class PlaybackDockState(BaseModel):
+    """底部播放控件的展开状态与高度偏好。"""
+
+    model_config = {"extra": "forbid"}
+
+    expanded: bool = False
+    height: int = Field(default=220, ge=120, le=640)
+
+
 class WorkbenchLayoutPreferences(BaseModel):
     """工作台布局偏好。
 
@@ -247,6 +256,9 @@ class WorkbenchLayoutPreferences(BaseModel):
     )
     pointcloud_camera: PointcloudCameraState | None = Field(
         default=None, alias="pointcloudCamera"
+    )
+    playback_dock: dict[Literal["image", "video", "3d"], PlaybackDockState] = Field(
+        default_factory=dict, alias="playbackDock"
     )
     workspace: WorkbenchWorkspacePreferences | None = None
 

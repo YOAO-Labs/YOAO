@@ -78,12 +78,27 @@ import {
   type VideoHandleKeypoints,
   type VideoPolyEditPreview,
 } from "./VideoKonvaInteractionLayer";
+import type { PlaybackDockPreference } from "@/api/auth";
 import {
-  VideoPlaybackOverlay,
-  type VideoLargeFrameStep,
-  type VideoTimelineChapter,
-  type VideoTimelineChapterControls,
-} from "./VideoPlaybackOverlay";
+  DEFAULT_PLAYBACK_DOCK_LAYOUT,
+  PlaybackDock,
+  usePlaybackDockConstraints,
+} from "../playback/PlaybackDock";
+import {
+  OVERVIEW_ONLY,
+  type PlaybackDockLayout,
+  type TimelineTabs,
+} from "../playback/playbackDockModel";
+import {
+  useVideoPlaybackDockModel,
+  type VideoDockPlaybackRate,
+} from "../playback/useVideoPlaybackDockModel";
+import type {
+  VideoLargeFrameStep,
+  VideoSegmentTimelineRange,
+  VideoTimelineChapter,
+  VideoTimelineChapterControls,
+} from "./videoTimelineTypes";
 import { VideoQcWarnings } from "./VideoQcWarnings";
 import { useVideoKonvaInteraction, isSamProbeTool } from "./videoKonvaInteraction";
 import { videoIntrinsicSize, clientToVideoNorm, videoNormToClient } from "./videoKonvaCoordinates";
@@ -289,10 +304,12 @@ interface VideoKonvaStageProps {
   trackerReview?: TrackerReviewProjection | null;
   reviewReference?: VideoTrackContextBarProps["reviewReference"];
   onSeekReviewFrame?: (frame: number) => void;
-  segmentRange?: import("./VideoPlaybackOverlay").VideoSegmentTimelineRange | null;
+  segmentRange?: VideoSegmentTimelineRange | null;
   videoSampling?: VideoSamplingConfig | null;
   defaultPlaybackRate?: number;
   largeFrameStep?: VideoLargeFrameStep;
+  playbackDock?: PlaybackDockPreference;
+  onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
 }
 
 const CONTEXT_MENU_DRAG_THRESHOLD_PX = 5;
@@ -391,6 +408,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       videoSampling = null,
       defaultPlaybackRate,
       largeFrameStep = 10,
+      playbackDock,
+      onPlaybackDockChange,
     },
     ref,
   ) {
@@ -406,6 +425,41 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       },
       [onVideoNode],
     );
+
+    const videoStageRootRef = useRef<HTMLDivElement>(null);
+    const [sessionPlaybackRate, setSessionPlaybackRate] = useState<VideoDockPlaybackRate>(() =>
+      defaultPlaybackRate === 0.25 ||
+      defaultPlaybackRate === 0.5 ||
+      defaultPlaybackRate === 1 ||
+      defaultPlaybackRate === 2 ||
+      defaultPlaybackRate === 4
+        ? defaultPlaybackRate
+        : 1,
+    );
+    useEffect(() => {
+      if (
+        defaultPlaybackRate === 0.25 ||
+        defaultPlaybackRate === 0.5 ||
+        defaultPlaybackRate === 1 ||
+        defaultPlaybackRate === 2 ||
+        defaultPlaybackRate === 4
+      ) {
+        setSessionPlaybackRate(defaultPlaybackRate);
+      }
+    }, [defaultPlaybackRate]);
+    const [localDockLayout, setLocalDockLayout] = useState<PlaybackDockLayout>(
+      playbackDock ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
+    );
+    const dockLayout = playbackDock ?? localDockLayout;
+    const handleDockLayoutChange = useCallback(
+      (next: PlaybackDockLayout) => {
+        setLocalDockLayout(next);
+        onPlaybackDockChange?.({ expanded: next.expanded, height: Math.round(next.height) });
+      },
+      [onPlaybackDockChange],
+    );
+    const [dockTabs, setDockTabs] = useState<TimelineTabs>(OVERVIEW_ONLY);
+    const { maxTimelineHeight, constrainedReason } = usePlaybackDockConstraints(videoStageRootRef);
 
     const { ref: setContainerNode, size: viewportSize } = useElementSize(containerRef);
     const { vp, vpRef, setVp: setViewport, fit, zoomAt: zoomViewportAt } = useViewportTransform();
@@ -597,7 +651,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onSelect,
       performanceTier,
       videoSampling,
-      defaultPlaybackRate: defaultPlaybackRate as (1 | 0.25 | 0.5 | 2 | 4) | undefined,
+      defaultPlaybackRate: sessionPlaybackRate,
       annotations,
       annotationWritesPending,
       predictedFrames,
@@ -2482,6 +2536,45 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [seekToFrame],
     );
 
+    const dockSource = useVideoPlaybackDockModel({
+      frameIndex,
+      maxFrame,
+      samplingStep,
+      largeFrameStep,
+      timebase,
+      isPlaying: isPlaybackActive,
+      jogPlayback,
+      playbackError,
+      onRetryPlayback: () => {
+        onSourceRetry?.();
+        controls.togglePlayback();
+      },
+      rate: sessionPlaybackRate,
+      onRateChange: setSessionPlaybackRate,
+      cachedRanges,
+      loopRegion,
+      propagateRange,
+      trackerReview,
+      segmentRange,
+      bookmarks,
+      chapters,
+      issueFrames,
+      globalTimelineDensity,
+      selectedTrackTimeline: effectiveSelectedTrackTimeline,
+      selectedTrackId: selectedContextTrack?.geometry.track_id ?? null,
+      annotations,
+      trackColorOverrides,
+      onSeek: handleOverlaySeek,
+      onSeekByFrames: seekOverlayByFrames,
+      onTogglePlay: controls.togglePlayback,
+      onSeekKeyframe: (direction) => controls.seekToKeyframe(direction),
+      onLoopRegionChange: (region) => {
+        if (region) setNormalizedLoopRegion(region);
+        else clearLoopRegion();
+      },
+      onSelectAnnotation: onSelect ? (annotationId) => onSelect(annotationId) : undefined,
+    });
+
     if (isLoading || (sourceStatus === "preparing" && !manifest?.video_url)) {
       return (
         <div className={styles.loadingState}>
@@ -3020,60 +3113,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             />
           )}
         </div>
-        {playbackError && (
-          <div data-testid="video-konva-playback-error" className={styles.playbackError}>
-            视频无法播放:
-            <CopyableError message={playbackError} />
-          </div>
-        )}
         <VideoQcWarnings warnings={qualityWarnings} />
-        <VideoPlaybackOverlay
-          sourceKey={logicalSourceKey}
-          windowControlsRef={timelineWindowControlsRef}
-          onViewInteraction={interruptIssueNavigation}
-          frameIndex={frameIndex}
-          maxFrame={maxFrame}
-          samplingStep={samplingStep}
-          largeFrameStep={largeFrameStep}
-          timebase={timebase}
-          isPlaying={isPlaybackActive}
-          playbackRateLabel={
-            isJogPlaying ? `${jogPlayback.direction < 0 ? "-" : ""}${jogPlayback.rate}x` : undefined
-          }
-          selectedTrackTimeline={effectiveSelectedTrackTimeline}
-          trackColor={effectiveSelectedTrackColor}
-          globalTimelineDensity={globalTimelineDensity}
-          predictionDensity={predictionDensity}
-          onSeekPredicted={hasPredictedFrames ? seekToAdjacentPredictedFrame : undefined}
-          trackColorOverrides={trackColorOverrides}
-          loopRegion={loopRegion}
-          propagateRange={propagateRange}
-          trackerReview={trackerReview}
-          onSeekReviewFrame={onSeekReviewFrame}
-          segmentRange={segmentRange}
-          rangeSelectPurpose={timelineChapterControls?.rangeSelectPurpose ?? "loop"}
-          bookmarks={bookmarks}
-          chapters={chapters}
-          issueFrames={issueFrames}
-          onSeekIssueFrame={onSeekIssueFrame}
-          hoverPreview={framePreview}
-          currentFrameEntryCount={frameViews.entries.length}
-          visible={playbackOverlayVisible && !drag}
-          interactive
-          highlightAction={highlightAction}
-          onSeek={handleOverlaySeek}
-          onSeekByFrames={seekOverlayByFrames}
-          onTogglePlay={controls.togglePlayback}
-          onLoopRegionChange={setNormalizedLoopRegion}
-          onClearLoopRegion={clearLoopRegion}
-          onSeekBookmark={handleOverlaySeekBookmark}
-          onSeekChapter={handleOverlaySeekChapter}
-          onRangeSelect={timelineChapterControls?.onRangeSelect}
-          hoveredChapterId={timelineChapterControls?.hoveredChapterId ?? null}
-          onHoverChapter={timelineChapterControls?.onHoverChapter}
-          onChapterResize={timelineChapterControls?.onResizeChapter}
-          onHoverFrameChange={previewFrame}
-        />
         <ContextMenu
           open={contextMenu.open && contextMenuItems.length > 0}
           x={contextMenu.x}
@@ -3110,13 +3150,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             currentFrameIndex={frameIndex}
             maxFrame={maxFrame}
             cachedFrameRanges={cachedRanges}
-            bottom={64}
+            bottom={12}
           />
         )}
       </div>
     );
     return (
-      <>
+      <div ref={videoStageRootRef} className="relative flex min-h-0 flex-1 flex-col">
         <VideoTrackContextBar
           frameIndex={frameIndex}
           trackerReview={trackerReview}
@@ -3150,7 +3190,17 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           {canvas}
           {overlays}
         </div>
-      </>
+        <PlaybackDock
+          source={dockSource}
+          layout={dockLayout}
+          onLayoutChange={handleDockLayoutChange}
+          tabs={dockTabs}
+          onTabsChange={setDockTabs}
+          maxTimelineHeight={maxTimelineHeight}
+          constrainedReason={constrainedReason}
+          testId="video-playback-dock"
+        />
+      </div>
     );
   },
 );

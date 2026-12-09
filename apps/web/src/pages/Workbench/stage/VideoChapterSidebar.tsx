@@ -13,14 +13,7 @@ import {
 } from "@/hooks/useVideoChapters";
 
 import type { FrameTimebase } from "./frameTimebase";
-
-const CHAPTER_PALETTE = [
-  "oklch(0.62 0.18 252)",
-  "oklch(0.65 0.18 152)",
-  "oklch(0.68 0.16 75)",
-  "oklch(0.62 0.20 25)",
-  "oklch(0.60 0.20 295)",
-];
+import { CHAPTER_PALETTE } from "./videoTimelineTypes";
 
 interface VideoChapterSidebarProps {
   datasetItemId: string | null;

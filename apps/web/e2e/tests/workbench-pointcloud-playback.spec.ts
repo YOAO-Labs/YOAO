@@ -3,7 +3,7 @@ import { expect, test, type SeedAPI, type SeedData } from "../fixtures/seed";
 
 const timeline = (page: Page) => page.getByTestId("three-d-scene-timeline");
 const player = (page: Page) => page.locator("[data-scene-playback]");
-const play = (page: Page) => page.getByTestId("scene-timeline-play");
+const play = (page: Page) => page.getByTestId("playback-dock-play");
 
 async function prepare(page: Page, seed: SeedAPI, owned: SeedData) {
   const data = await seed.seedLidar();
@@ -167,7 +167,7 @@ test("容器缩放与展开时间轴不重建点云画布", async ({ page, seed,
   await open(page, data.lidar_project_id, data.lidar_task_ids[0]);
   const canvas = page.locator("[data-workbench-render-surface] > canvas");
   const original = await canvas.elementHandle();
-  await expect(page.getByTestId("scene-timeline-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("playback-dock-toggle")).toHaveAttribute("aria-expanded", "false");
   for (const width of [320, 480, 744]) {
     await timeline(page).evaluate((element, value) => {
       (element as HTMLElement).style.width = `${value}px`;
@@ -181,8 +181,8 @@ test("容器缩放与展开时间轴不重建点云画布", async ({ page, seed,
   await timeline(page).evaluate((element) =>
     (element as HTMLElement).style.removeProperty("width"),
   );
-  await page.getByTestId("scene-timeline-toggle").click();
-  await expect(page.getByTestId("scene-timeline-virtual-canvas")).toBeVisible();
+  await page.getByTestId("playback-dock-toggle").click();
+  await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
   for (const width of [1440, 1728, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(timeline(page)).toBeVisible();
@@ -251,16 +251,16 @@ test("播放中暂停、跳转、打开设置和隐藏标签页均对齐当前�
     }
   };
 
-  await page.getByLabel("Scene 浏览速率", { exact: true }).selectOption("1");
+  await page.getByLabel("播放速率", { exact: true }).selectOption("1");
   await play(page).click();
   await expect(player(page)).toHaveAttribute("data-scene-playback", "playing");
-  await page.locator("#scene-frame-input").fill("1");
-  await page.locator("#scene-frame-input").press("Enter");
+  await page.getByTestId("playback-dock-frame-input").fill("1");
+  await page.getByTestId("playback-dock-frame-input").press("Enter");
   await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[1]}`));
   await assertActiveMatchesDisplayedAndEditable();
 
-  await page.locator("#scene-frame-input").fill("0");
-  await page.locator("#scene-frame-input").press("Enter");
+  await page.getByTestId("playback-dock-frame-input").fill("0");
+  await page.getByTestId("playback-dock-frame-input").press("Enter");
   await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[0]}`));
   await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready");
   await play(page).click();
@@ -271,8 +271,8 @@ test("播放中暂停、跳转、打开设置和隐藏标签页均对齐当前�
   await expect(page.getByRole("dialog")).toBeHidden();
   await assertActiveMatchesDisplayedAndEditable();
 
-  await page.locator("#scene-frame-input").fill("0");
-  await page.locator("#scene-frame-input").press("Enter");
+  await page.getByTestId("playback-dock-frame-input").fill("0");
+  await page.getByTestId("playback-dock-frame-input").press("Enter");
   await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[0]}`));
   await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready");
   await play(page).click();

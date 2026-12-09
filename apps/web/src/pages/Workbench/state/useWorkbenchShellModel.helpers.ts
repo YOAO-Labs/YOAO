@@ -11,7 +11,7 @@ import type { FloatingSelectionState } from "@/api/auth";
 import type { Viewport } from "./useViewportTransform";
 import type { PipelineStagePayload, TriggerPreannotationPayload } from "@/hooks/usePreannotation";
 import { videoIntrinsicSize } from "../stage/videoKonvaCoordinates";
-import type { TimelineRangePurpose } from "../stage/VideoPlaybackOverlay";
+import type { TimelineRangePurpose } from "../stage/videoTimelineTypes";
 import { cocoRleBounds, type CocoRle } from "../stage/shared/geometry/maskRle";
 import { ApiError } from "@/api/client";
 import type { TaskStatus } from "@/types";

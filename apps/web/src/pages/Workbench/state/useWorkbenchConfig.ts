@@ -7,6 +7,8 @@ import {
   type CameraPanelState,
   type FloatingPanelState,
   type FloatingSelectionState,
+  type PlaybackDockPreference,
+  type PlaybackDockStageKey,
   type PointcloudCameraState,
   type TriViewFloatState,
   type UserPreferences,
@@ -35,6 +37,7 @@ export type WorkbenchLayoutPatch = Omit<
   | "triViewFloat"
   | "cameraPanels"
   | "pointcloudCamera"
+  | "playbackDock"
 > & {
   floatingTaskQueue?: Partial<FloatingPanelState> | null;
   floatingClassPalette?: Partial<FloatingPanelState> | null;
@@ -44,6 +47,7 @@ export type WorkbenchLayoutPatch = Omit<
   triViewFloat?: Partial<TriViewFloatState> | null;
   cameraPanels?: Record<string, CameraPanelState>;
   pointcloudCamera?: PointcloudCameraState | null;
+  playbackDock?: Partial<Record<PlaybackDockStageKey, PlaybackDockPreference>>;
 };
 
 export interface WorkbenchConfigPatch {
@@ -218,6 +222,7 @@ const LAYOUT_KEY_NAMES = [
   "triViewFloat",
   "cameraPanels",
   "pointcloudCamera",
+  "playbackDock",
   "aiSectionCollapsed",
   "manualSectionCollapsed",
   "trackSectionCollapsed",
@@ -275,6 +280,9 @@ function readLocalLayout(userId: string | null | undefined): WorkbenchLayoutPatc
     pointcloudCamera: readJsonObject<PointcloudCameraState>(K.pointcloudCamera) as
       | PointcloudCameraState
       | undefined,
+    playbackDock: readJsonObject<Partial<Record<PlaybackDockStageKey, PlaybackDockPreference>>>(
+      K.playbackDock,
+    ) as Partial<Record<PlaybackDockStageKey, PlaybackDockPreference>> | undefined,
     aiSectionCollapsed: readBool(K.aiSectionCollapsed),
     manualSectionCollapsed: readBool(K.manualSectionCollapsed),
     trackSectionCollapsed: readBool(K.trackSectionCollapsed),
@@ -322,6 +330,7 @@ function writeLocalLayout(
     window.localStorage.setItem(K.floatingSelection, JSON.stringify(layout.floatingSelection));
     window.localStorage.setItem(K.cameraPanels, JSON.stringify(layout.cameraPanels));
     window.localStorage.setItem(K.pointcloudCamera, JSON.stringify(layout.pointcloudCamera));
+    window.localStorage.setItem(K.playbackDock, JSON.stringify(layout.playbackDock));
     window.localStorage.setItem(K.aiSectionCollapsed, layout.aiSectionCollapsed ? "1" : "0");
     window.localStorage.setItem(
       K.manualSectionCollapsed,
@@ -417,6 +426,7 @@ function mergeLayout(
   const pointcloudCamera = preferLocal
     ? (local.pointcloudCamera ?? remote?.pointcloudCamera)
     : (remote?.pointcloudCamera ?? local.pointcloudCamera);
+  const playbackDock = mergeLayoutPatch(local.playbackDock, remote?.playbackDock, preferLocal);
   return {
     workspace: merged.workspace,
     leftOpen: merged.leftOpen ?? DEFAULT_WORKBENCH_PREFERENCES.layout.leftOpen,
@@ -451,6 +461,10 @@ function mergeLayout(
     triViewFloat: mergeTriViewFloat(triViewFloat),
     cameraPanels: cameraPanels ?? DEFAULT_WORKBENCH_PREFERENCES.layout.cameraPanels,
     pointcloudCamera: pointcloudCamera ?? DEFAULT_WORKBENCH_PREFERENCES.layout.pointcloudCamera,
+    playbackDock: {
+      ...DEFAULT_WORKBENCH_PREFERENCES.layout.playbackDock,
+      ...playbackDock,
+    },
   };
 }
 
@@ -506,6 +520,13 @@ function applyLayoutPatch(
     cameraPanels: patch.cameraPanels === undefined ? current.cameraPanels : patch.cameraPanels,
     pointcloudCamera:
       patch.pointcloudCamera === undefined ? current.pointcloudCamera : patch.pointcloudCamera,
+    playbackDock:
+      patch.playbackDock === undefined
+        ? current.playbackDock
+        : {
+            ...current.playbackDock,
+            ...patch.playbackDock,
+          },
   };
 }
 

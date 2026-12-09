@@ -9,7 +9,7 @@ const MAIN_FIXTURE = "h264-issue-context";
 const MAX_FRAME = 179;
 
 const stage = (page: Page) => page.getByTestId("video-konva-stage");
-const timelineShell = (page: Page) => page.getByTestId("video-timeline-shell");
+const timelineShell = (page: Page) => page.getByTestId("playback-dock-scrubber");
 const navigation = (page: Page) => page.getByTestId("issue-frame-navigation");
 const modal = (page: Page) => page.getByRole("dialog").filter({ hasText: "标记问题 (Issue)" });
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -79,11 +79,11 @@ async function openWorkbench(page: Page, seekCase: SeekCase) {
 }
 
 async function readTimeline(page: Page): Promise<{ from: number; to: number }> {
-  const overlay = page.getByTestId("video-playback-overlay");
-  await expect(overlay).toHaveAttribute("data-timeline-from", /\d/);
-  return overlay.evaluate((node) => ({
-    from: Number(node.getAttribute("data-timeline-from")),
-    to: Number(node.getAttribute("data-timeline-to")),
+  const dock = page.getByTestId("video-playback-dock");
+  await expect(dock).toHaveAttribute("data-window-start", /\d/);
+  return dock.evaluate((node) => ({
+    from: Number(node.getAttribute("data-window-start")),
+    to: Number(node.getAttribute("data-window-end")),
   }));
 }
 
@@ -173,8 +173,8 @@ test.describe("视频时间轴真实指针定位", () => {
   test("展开时间轴：展开态几何下单次点击不被过渡层吞掉", async ({ page, seekCase }) => {
     await openWorkbench(page, seekCase);
     await setFrameByRange(page, 10);
-    await page.getByTestId("video-timeline-toggle").click();
-    await expect(page.getByTestId("video-timeline-details")).toBeVisible();
+    await page.getByTestId("playback-dock-toggle").click();
+    await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
     await revealTimeline(page);
     await clickTimelineFrame(page, 140);
     await expectNavigated(page, 140);
@@ -236,9 +236,9 @@ test.describe("视频时间轴真实指针定位", () => {
 
   test("缩放窗口与端点：点击映射与窗口语义一致且不越界", async ({ page, seekCase }) => {
     await openWorkbench(page, seekCase);
-    await page.getByTestId("video-timeline-toggle").click();
-    await expect(page.getByTestId("video-timeline-details")).toBeVisible();
-    await page.getByTestId("video-timeline-zoom-in").click();
+    await page.getByTestId("playback-dock-toggle").click();
+    await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
+    await page.getByTestId("playback-dock-zoom-in").click();
     await expect
       .poll(async () => {
         const window = await readTimeline(page);
@@ -251,7 +251,7 @@ test.describe("视频时间轴真实指针定位", () => {
     await revealTimeline(page);
     await clickTimelineFrame(page, mid);
     await expectNavigated(page, mid);
-    await page.getByTestId("video-timeline-zoom-reset").click();
+    await page.getByTestId("playback-dock-zoom-reset").click();
     await expect.poll(async () => (await readTimeline(page)).to).toBe(MAX_FRAME);
     await revealTimeline(page);
     await clickTimelineFrame(page, 0);

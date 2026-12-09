@@ -1,0 +1,835 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import type { SceneTimelineFrameSummary } from "@/api/generated";
+import { tasksApi } from "@/api/tasks";
+import { SCENE_TIMELINE_QUERY_KEY, useSceneTimeline } from "@/hooks/useSceneTimeline";
+import type { TaskStatus } from "@/types";
+import {
+  beginPointCloudNavigationTrace,
+  pointCloudNavigationGenerationForTask,
+  publishPointCloudNavigationTrace,
+} from "@/utils/pointCloudNavigationDiagnostics";
+
+import type { TimelineWindow } from "../stage/timelineCoords";
+import {
+  useScenePlayback,
+  type ScenePlaybackFrameState,
+  type ScenePlaybackRate,
+  type ScenePlaybackTarget,
+} from "../stages/three-d/useScenePlayback";
+import { useWorkbenchPrimaryReady } from "../state/workbenchReadySignal";
+import {
+  asFrame,
+  type DensityBin,
+  type FrameIndex,
+  type FrameRange,
+  type PlaybackDockSource,
+  type PlaybackError,
+  type PlaybackPhase,
+  type PlaybackRate,
+  type SceneFrameStatus,
+  type TimelineLane,
+  type TimelineMarker,
+} from "./playbackDockModel";
+import type { SceneMediaAdapter } from "./sceneMediaAdapter";
+
+const SCENE_TIMELINE_MAX_WINDOW = 200;
+const FRAME_NAVIGATION_SETTLE_MS = 160;
+const SCENE_RATES: readonly PlaybackRate[] = ([1, 2, 4, 8, 10] as const).map((value) => ({
+  value,
+  label: `${value} 帧/秒`,
+}));
+const SELECTED_TRACK_COLOR = "oklch(0.68 0.16 250)";
+
+const TASK_STATUS_SET: ReadonlySet<string> = new Set([
+  "pending",
+  "uploading",
+  "in_progress",
+  "completed",
+  "review",
+  "rejected",
+]);
+
+function toTaskStatus(raw: string | null | undefined): TaskStatus {
+  return raw && TASK_STATUS_SET.has(raw) ? (raw as TaskStatus) : "pending";
+}
+
+export interface UseScenePlaybackDockModelOptions {
+  taskId: string | null;
+  trackId: string | null;
+  selectedTrackLabel?: string | null;
+  frameState?: ScenePlaybackFrameState;
+  playbackActive?: boolean;
+  committingTarget?: { taskId: string; annotationId: string | null } | null;
+  onPlaybackActiveChange?: (active: boolean) => void;
+  onDisplayPlaybackFrame?: (target: ScenePlaybackTarget) => Promise<boolean>;
+  playbackBlockedReason?: string | null;
+  onPlaybackTrackChange?: (trackId: string | null) => void;
+  visible?: boolean;
+  onNavigateFrame: (taskId: string, annotationId: string | null) => Promise<boolean>;
+  onRetryFrame?: () => void;
+  qualityMarkers?: Record<number, "blocker" | "warning" | "info">;
+  mediaAdapter: SceneMediaAdapter;
+  visibleWindow?: TimelineWindow | null;
+  emitNavigationTrace?: boolean;
+}
+
+export interface ScenePlaybackDockResult {
+  source: PlaybackDockSource | null;
+  sceneId: string | null;
+  sceneName: string | null;
+  currentFrame: number | null;
+  sceneStart: number;
+  sceneEnd: number;
+  frameCount: number;
+  selectedTrack: string | null;
+}
+
+export function useScenePlaybackDockModel({
+  taskId,
+  trackId,
+  selectedTrackLabel,
+  frameState,
+  playbackActive = false,
+  committingTarget = null,
+  onPlaybackActiveChange,
+  onDisplayPlaybackFrame,
+  playbackBlockedReason,
+  onPlaybackTrackChange,
+  visible = true,
+  onNavigateFrame,
+  onRetryFrame,
+  qualityMarkers,
+  mediaAdapter,
+  visibleWindow = null,
+  emitNavigationTrace = false,
+}: UseScenePlaybackDockModelOptions): ScenePlaybackDockResult {
+  const queryClient = useQueryClient();
+  const [range, setRange] = useState<{ startFrame: number; endFrame: number }>({
+    startFrame: 0,
+    endFrame: SCENE_TIMELINE_MAX_WINDOW - 1,
+  });
+  const [navigatingTaskId, setNavigatingTaskId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [rate, setRate] = useState<ScenePlaybackRate>(2);
+  const [followedTrackId, setFollowedTrackId] = useState<string | null>(null);
+
+  const pendingNavigationRef = useRef<ScenePlaybackTarget | null>(null);
+  const navigationTimerRef = useRef<number | null>(null);
+  const navigationInFlightRef = useRef(false);
+  const expectedTaskRef = useRef<string | null>(null);
+  const navigationEpochRef = useRef(0);
+  const manualRequestRef = useRef<AbortController | null>(null);
+  const confirmedSceneRef = useRef<string | null | undefined>(undefined);
+
+  const selectedTrack = playbackActive ? followedTrackId : trackId;
+
+  const timelineAnchorRef = useRef<{
+    taskId: string | null;
+    sceneId: string | null;
+    knownTaskIds: Set<string>;
+  }>({ taskId, sceneId: null, knownTaskIds: new Set() });
+  if (
+    taskId &&
+    (!timelineAnchorRef.current.taskId || !timelineAnchorRef.current.knownTaskIds.has(taskId))
+  ) {
+    timelineAnchorRef.current = {
+      taskId,
+      sceneId: null,
+      knownTaskIds: new Set([taskId]),
+    };
+  }
+  const timelineQueryTaskId = timelineAnchorRef.current.taskId ?? taskId;
+  const query = useSceneTimeline(
+    timelineQueryTaskId,
+    range.startFrame,
+    range.endFrame,
+    selectedTrack,
+  );
+  const data = query.data;
+  if (data?.scene_id && !query.isPlaceholderData) {
+    const known = new Set<string>();
+    for (const frame of data.frames ?? []) {
+      if (frame.task_id) known.add(frame.task_id);
+    }
+    if (taskId && known.has(taskId)) {
+      timelineAnchorRef.current.sceneId = data.scene_id;
+      timelineAnchorRef.current.knownTaskIds = known;
+    }
+  }
+
+  const sceneStart = data?.scene_start_frame ?? 0;
+  const sceneEnd = data?.scene_end_frame ?? -1;
+  const frameCount = sceneEnd >= sceneStart ? sceneEnd - sceneStart + 1 : 0;
+
+  const currentFrame = useMemo(() => {
+    if (taskId && data?.frames) {
+      const matched = data.frames.find((frame) => frame.task_id === taskId);
+      if (matched) return matched.frame_index;
+    }
+    return data?.current_frame_index ?? null;
+  }, [data?.current_frame_index, data?.frames, taskId]);
+
+  const frameByIndex = useMemo(
+    () => new Map((data?.frames ?? []).map((frame) => [frame.frame_index, frame])),
+    [data?.frames],
+  );
+
+  useEffect(() => {
+    if (query.isPlaceholderData || !data?.scene_id || frameCount <= 1) return;
+    if (confirmedSceneRef.current !== data.scene_id) {
+      confirmedSceneRef.current = data.scene_id;
+      const cur = currentFrame ?? sceneStart;
+      const startFrame = Math.max(sceneStart, cur - 30);
+      const endFrame = Math.min(sceneEnd, startFrame + SCENE_TIMELINE_MAX_WINDOW - 1);
+      setRange((prev) =>
+        prev.startFrame === startFrame && prev.endFrame === endFrame
+          ? prev
+          : { startFrame, endFrame },
+      );
+    }
+  }, [currentFrame, data?.scene_id, frameCount, query.isPlaceholderData, sceneEnd, sceneStart]);
+
+  useEffect(() => {
+    if (frameCount <= 1 || !visibleWindow) return;
+    const desiredStart = Math.max(sceneStart, Math.floor(sceneStart + visibleWindow.from));
+    const desiredEnd = Math.min(sceneEnd, Math.ceil(sceneStart + visibleWindow.to));
+    const span = desiredEnd - desiredStart + 1;
+    const clampedStart =
+      span <= SCENE_TIMELINE_MAX_WINDOW
+        ? desiredStart
+        : Math.max(
+            sceneStart,
+            Math.min(
+              sceneEnd - SCENE_TIMELINE_MAX_WINDOW + 1,
+              Math.floor((desiredStart + desiredEnd - SCENE_TIMELINE_MAX_WINDOW) / 2),
+            ),
+          );
+    const clampedEnd = Math.min(sceneEnd, clampedStart + SCENE_TIMELINE_MAX_WINDOW - 1);
+    setRange((prev) => {
+      if (clampedStart >= prev.startFrame && clampedEnd <= prev.endFrame) return prev;
+      return { startFrame: clampedStart, endFrame: clampedEnd };
+    });
+  }, [frameCount, sceneEnd, sceneStart, visibleWindow]);
+
+  const cancelManual = useCallback(() => {
+    if (navigationTimerRef.current !== null) window.clearTimeout(navigationTimerRef.current);
+    navigationTimerRef.current = null;
+    pendingNavigationRef.current = null;
+    manualRequestRef.current?.abort();
+    manualRequestRef.current = null;
+  }, []);
+
+  const executeNavigation = useCallback(
+    async (target: ScenePlaybackTarget) => {
+      if (navigationInFlightRef.current) return false;
+      navigationInFlightRef.current = true;
+      expectedTaskRef.current = target.taskId;
+      setNavigatingTaskId(target.taskId);
+      const generation = emitNavigationTrace
+        ? (pointCloudNavigationGenerationForTask(target.taskId) ??
+          beginPointCloudNavigationTrace({
+            source: "timeline",
+            targetTaskId: target.taskId,
+            frameIndex: target.frameIndex,
+          }))
+        : 0;
+      if (emitNavigationTrace) {
+        publishPointCloudNavigationTrace({
+          source: "timeline",
+          type: "navigation-start",
+          generation,
+          taskId: target.taskId,
+          targetTaskId: target.taskId,
+          frameIndex: target.frameIndex,
+        });
+      }
+      const epoch = navigationEpochRef.current;
+      try {
+        const allowed = await onNavigateFrame(target.taskId, target.annotationId);
+        if (emitNavigationTrace) {
+          publishPointCloudNavigationTrace({
+            source: "timeline",
+            type: "navigation-resolved",
+            generation,
+            taskId: target.taskId,
+            targetTaskId: target.taskId,
+            frameIndex: target.frameIndex,
+            allowed,
+          });
+        }
+        if (epoch !== navigationEpochRef.current) return false;
+        if (allowed && !pendingNavigationRef.current) {
+          for (let index = target.frameIndex + 1; frameByIndex.has(index); index += 1) {
+            const next = frameByIndex.get(index)!;
+            if (next.state === "available" && taskId) {
+              void mediaAdapter.prefetchFrame(next, taskId);
+              break;
+            }
+          }
+        }
+        return allowed;
+      } finally {
+        navigationInFlightRef.current = false;
+        setNavigatingTaskId(null);
+      }
+    },
+    [emitNavigationTrace, frameByIndex, mediaAdapter, onNavigateFrame, taskId],
+  );
+
+  const runPendingNavigation: () => void = useCallback(() => {
+    navigationTimerRef.current = null;
+    if (navigationInFlightRef.current) {
+      navigationTimerRef.current = window.setTimeout(
+        runPendingNavigation,
+        FRAME_NAVIGATION_SETTLE_MS,
+      );
+      return;
+    }
+    const target = pendingNavigationRef.current;
+    pendingNavigationRef.current = null;
+    if (!target) return;
+    void executeNavigation(target).catch((error: unknown) =>
+      setNotice(error instanceof Error ? error.message : "切帧失败，请重试"),
+    );
+  }, [executeNavigation]);
+
+  const scheduleNavigation = useCallback(
+    (summary: SceneTimelineFrameSummary) => {
+      if (!summary.task_id || summary.task_id === taskId || summary.state !== "available") return;
+      onPlaybackActiveChange?.(false);
+      cancelManual();
+      const generation = emitNavigationTrace
+        ? beginPointCloudNavigationTrace({
+            source: "timeline",
+            targetTaskId: summary.task_id,
+            frameIndex: summary.frame_index,
+          })
+        : 0;
+      pendingNavigationRef.current = {
+        taskId: summary.task_id,
+        annotationId: summary.selected_track?.annotation_id ?? null,
+        frameIndex: summary.frame_index,
+      };
+      if (navigationInFlightRef.current) {
+        if (emitNavigationTrace) {
+          publishPointCloudNavigationTrace({
+            source: "timeline",
+            type: "navigation-intent-queued",
+            generation,
+            taskId: summary.task_id,
+            targetTaskId: summary.task_id,
+            frameIndex: summary.frame_index,
+            pending: true,
+          });
+        }
+        navigationTimerRef.current = window.setTimeout(
+          runPendingNavigation,
+          FRAME_NAVIGATION_SETTLE_MS,
+        );
+        return;
+      }
+      runPendingNavigation();
+    },
+    [cancelManual, emitNavigationTrace, onPlaybackActiveChange, runPendingNavigation, taskId],
+  );
+
+  useEffect(() => {
+    if (taskId == null && expectedTaskRef.current != null) return;
+    if (expectedTaskRef.current !== taskId) {
+      cancelManual();
+      navigationEpochRef.current += 1;
+    }
+    expectedTaskRef.current = null;
+  }, [cancelManual, taskId]);
+
+  useEffect(
+    () => () => {
+      cancelManual();
+      navigationEpochRef.current += 1;
+    },
+    [cancelManual],
+  );
+
+  const fetchFrames = useCallback(
+    async (startFrame: number, endFrame: number, signal: AbortSignal) => {
+      if (!taskId) throw new Error("当前任务不可用");
+      const result = await queryClient.fetchQuery({
+        queryKey: [
+          SCENE_TIMELINE_QUERY_KEY,
+          1,
+          taskId,
+          startFrame,
+          endFrame,
+          selectedTrack ?? null,
+        ],
+        queryFn: ({ signal: querySignal }) =>
+          tasksApi.getSceneTimeline(taskId, startFrame, endFrame, selectedTrack, {
+            signal: querySignal,
+          }),
+        staleTime: 30_000,
+      });
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (result.scene_id !== data?.scene_id) throw new Error("Scene 已改变，请重新定位");
+      return result.frames ?? [];
+    },
+    [data?.scene_id, queryClient, selectedTrack, taskId],
+  );
+
+  const resolveAccessible = useCallback(
+    async (start: number, direction: 1 | -1, signal: AbortSignal) => {
+      let index = start;
+      let skipped = 0;
+      let frames = frameByIndex;
+      while (index >= sceneStart && index <= sceneEnd) {
+        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+        let frame = frames.get(index);
+        if (!frame) {
+          const end = Math.min(sceneEnd, index + SCENE_TIMELINE_MAX_WINDOW - 1);
+          const begin = Math.max(sceneStart, index - SCENE_TIMELINE_MAX_WINDOW + 1);
+          frames = new Map(
+            (
+              await fetchFrames(
+                direction === 1 ? index : begin,
+                direction === 1 ? end : index,
+                signal,
+              )
+            ).map((item) => [item.frame_index, item]),
+          );
+          frame = frames.get(index);
+        }
+        if (!frame) throw new Error(`帧 ${index} 的摘要不可用，请重试`);
+        if (frame.state === "available" && frame.task_id) {
+          if (skipped) setNotice(`已跳过 ${skipped} 个缺失或不可访问帧`);
+          return frame;
+        }
+        skipped += 1;
+        index += direction;
+      }
+      return null;
+    },
+    [fetchFrames, frameByIndex, sceneEnd, sceneStart],
+  );
+
+  const resolveNext = useCallback(
+    async ({ restart, signal }: { taskId: string; restart: boolean; signal: AbortSignal }) => {
+      const frame = await resolveAccessible(
+        restart ? sceneStart : (currentFrame ?? sceneStart) + 1,
+        1,
+        signal,
+      );
+      return frame?.task_id
+        ? {
+            taskId: frame.task_id,
+            annotationId: frame.selected_track?.annotation_id ?? null,
+            frameIndex: frame.frame_index,
+          }
+        : null;
+    },
+    [currentFrame, resolveAccessible, sceneStart],
+  );
+
+  const isNextBuffered = useCallback(
+    (currentTaskId: string) => {
+      const curIdx =
+        data?.frames?.find((frame) => frame.task_id === currentTaskId)?.frame_index ?? currentFrame;
+      if (curIdx == null) return false;
+      for (let index = curIdx + 1; index <= sceneEnd; index += 1) {
+        const next = frameByIndex.get(index);
+        if (!next) return false;
+        if (next.state === "available" && next.task_id) {
+          return mediaAdapter.isBuffered(next);
+        }
+      }
+      return false;
+    },
+    [currentFrame, data?.frames, frameByIndex, mediaAdapter, sceneEnd],
+  );
+
+  const handleActiveChange = useCallback(
+    (active: boolean) => {
+      if (!active) cancelManual();
+      onPlaybackActiveChange?.(active);
+    },
+    [cancelManual, onPlaybackActiveChange],
+  );
+
+  const playback = useScenePlayback({
+    active: playbackActive,
+    onActiveChange: handleActiveChange,
+    taskId,
+    sceneId: !taskId || query.isPlaceholderData || !data ? undefined : data.scene_id,
+    frameState: frameState ?? { taskId, status: "loading" },
+    rate,
+    visible,
+    blocker: playbackBlockedReason ?? (query.isError ? "Scene 摘要加载失败，请重试" : null),
+    atEnd: currentFrame === sceneEnd,
+    isNextBuffered,
+    resolveNext,
+    navigate: onDisplayPlaybackFrame ?? executeNavigation,
+  });
+
+  const [bufferRevision, setBufferRevision] = useState(0);
+  useEffect(
+    () => mediaAdapter.subscribeBufferUpdates(() => setBufferRevision((value) => value + 1)),
+    [mediaAdapter],
+  );
+
+  useEffect(() => {
+    if (!playbackActive) {
+      setFollowedTrackId(null);
+      onPlaybackTrackChange?.(null);
+    }
+  }, [onPlaybackTrackChange, playbackActive]);
+
+  const activeFrameReady = useWorkbenchPrimaryReady(taskId);
+
+  useEffect(() => {
+    if (
+      !taskId ||
+      query.isPlaceholderData ||
+      currentFrame == null ||
+      (!playbackActive && !activeFrameReady)
+    ) {
+      return;
+    }
+    const windowAhead = playbackActive ? Math.min(16, Math.max(2, Math.ceil(rate * 2))) : 1;
+    const windowSummaries: SceneTimelineFrameSummary[] = [];
+    const currentSummary = frameByIndex.get(currentFrame);
+    if (currentSummary?.state === "available" && currentSummary.task_id) {
+      windowSummaries.push(currentSummary);
+    }
+    for (
+      let index = currentFrame + 1;
+      index <= sceneEnd && windowSummaries.length <= windowAhead;
+      index += 1
+    ) {
+      const candidate = frameByIndex.get(index);
+      if (!candidate) break;
+      if (candidate.state === "available" && candidate.task_id) {
+        windowSummaries.push(candidate);
+      }
+    }
+    if (windowSummaries.length > 0) {
+      mediaAdapter.syncWindow(windowSummaries, taskId, { playbackActive });
+    }
+  }, [
+    activeFrameReady,
+    currentFrame,
+    frameByIndex,
+    mediaAdapter,
+    playbackActive,
+    query.isPlaceholderData,
+    rate,
+    sceneEnd,
+    taskId,
+  ]);
+
+  useEffect(() => () => mediaAdapter.clearWindow(), [mediaAdapter]);
+
+  useEffect(() => {
+    if (!emitNavigationTrace || !taskId) return;
+    publishPointCloudNavigationTrace({
+      source: "timeline",
+      type: "timeline-state",
+      generation: pointCloudNavigationGenerationForTask(taskId),
+      taskId,
+      frameIndex: currentFrame,
+      status: query.isPlaceholderData
+        ? "placeholder"
+        : query.isFetching
+          ? "fetching"
+          : query.isError
+            ? "error"
+            : "ready",
+      pending: navigationInFlightRef.current || pendingNavigationRef.current !== null,
+    });
+  }, [
+    currentFrame,
+    emitNavigationTrace,
+    query.isError,
+    query.isFetching,
+    query.isPlaceholderData,
+    taskId,
+  ]);
+
+  const manualNavigate = useCallback(
+    async (index: number, direction?: 1 | -1) => {
+      onPlaybackActiveChange?.(false);
+      cancelManual();
+      setNotice(null);
+      const controller = new AbortController();
+      manualRequestRef.current = controller;
+      try {
+        const frame = direction
+          ? await resolveAccessible(index, direction, controller.signal)
+          : (frameByIndex.get(index) ?? (await fetchFrames(index, index, controller.signal))[0]);
+        if (controller.signal.aborted) return;
+        if (
+          !frame ||
+          frame.frame_index !== (direction ? frame.frame_index : index) ||
+          frame.state !== "available" ||
+          !frame.task_id
+        ) {
+          setNotice(direction ? "已到可访问帧边界" : `帧 ${index} 缺失或不可访问`);
+          return;
+        }
+        scheduleNavigation(frame);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setNotice(error instanceof Error ? error.message : "帧摘要加载失败，请重试");
+        }
+      }
+    },
+    [
+      cancelManual,
+      fetchFrames,
+      frameByIndex,
+      onPlaybackActiveChange,
+      resolveAccessible,
+      scheduleNavigation,
+    ],
+  );
+
+  const bufferedRanges = useMemo<FrameRange[]>(() => {
+    void bufferRevision;
+    if (!data?.frames?.length || sceneEnd < sceneStart) return [];
+    const ranges: FrameRange[] = [];
+    for (const frame of data.frames) {
+      if (!mediaAdapter.isBuffered(frame)) continue;
+      const local = frame.frame_index - sceneStart;
+      const prev = ranges[ranges.length - 1];
+      if (prev && prev.to + 1 === local) {
+        prev.to = asFrame(local);
+      } else {
+        ranges.push({ from: asFrame(local), to: asFrame(local) });
+      }
+    }
+    return ranges;
+  }, [bufferRevision, data?.frames, mediaAdapter, sceneEnd, sceneStart]);
+
+  const lanes = useMemo<TimelineLane[]>(() => {
+    if (!data?.frames?.length || frameCount <= 1) return [];
+    const result: TimelineLane[] = [];
+
+    const statusFrames = new Map<FrameIndex, SceneFrameStatus>();
+    const densityBins: DensityBin[] = [];
+    const trackSegments: FrameRange[] = [];
+    const trackKeyframes: FrameIndex[] = [];
+
+    const sortedFrames = [...data.frames].sort((a, b) => a.frame_index - b.frame_index);
+    for (const frame of sortedFrames) {
+      const local = frame.frame_index - sceneStart;
+      if (local < 0 || local >= frameCount) continue;
+      const idx = asFrame(local);
+      if (frame.state === "missing") {
+        statusFrames.set(idx, { kind: "missing" });
+      } else if (frame.state === "unavailable") {
+        statusFrames.set(idx, { kind: "unavailable" });
+      } else {
+        statusFrames.set(idx, { kind: "task", status: toTaskStatus(frame.task_status) });
+      }
+      densityBins.push({
+        range: { from: idx, to: idx },
+        count: frame.annotation_count ?? 0,
+      });
+      if (selectedTrack && frame.selected_track_present) {
+        const prev = trackSegments[trackSegments.length - 1];
+        if (prev && prev.to + 1 === local) {
+          prev.to = idx;
+        } else {
+          trackSegments.push({ from: idx, to: idx });
+        }
+        if (frame.selected_track?.temporal_role === "keyframe") {
+          trackKeyframes.push(idx);
+        }
+      }
+    }
+
+    result.push({ kind: "status", frames: statusFrames });
+    result.push({ kind: "density", bins: densityBins });
+
+    if (selectedTrack) {
+      result.push({
+        kind: "object",
+        trackId: selectedTrack,
+        label: selectedTrackLabel || "当前对象",
+        color: SELECTED_TRACK_COLOR,
+        selected: true,
+        segments: trackSegments,
+        keyframes: trackKeyframes,
+      });
+    }
+
+    if (qualityMarkers && Object.keys(qualityMarkers).length > 0) {
+      const markers: TimelineMarker[] = Object.entries(qualityMarkers)
+        .map(([rawFrame, severity]): TimelineMarker | null => {
+          const local = Number(rawFrame) - sceneStart;
+          if (!Number.isFinite(local) || local < 0 || local >= frameCount) return null;
+          return {
+            frame: asFrame(local),
+            label:
+              severity === "blocker"
+                ? "阻断质检问题"
+                : severity === "warning"
+                  ? "质检警告"
+                  : "质检提示",
+            tone: severity === "blocker" ? "danger" : severity === "warning" ? "caution" : "info",
+          };
+        })
+        .filter((item): item is TimelineMarker => item !== null)
+        .sort((a, b) => a.frame - b.frame);
+      if (markers.length > 0) {
+        result.push({ kind: "markers", purpose: "quality", markers });
+      }
+    }
+
+    return result;
+  }, [data?.frames, frameCount, qualityMarkers, sceneStart, selectedTrack, selectedTrackLabel]);
+
+  const source = useMemo<PlaybackDockSource | null>(() => {
+    if (query.isError && !data?.scene_id) {
+      return {
+        kind: "failed",
+        message: "Scene 时间轴加载失败，请重试",
+        retry: () => {
+          void query.refetch();
+        },
+      };
+    }
+    if (!taskId || !data?.scene_id || currentFrame == null || frameCount <= 1) {
+      return null;
+    }
+
+    const localFrame = asFrame(Math.min(Math.max(currentFrame - sceneStart, 0), frameCount - 1));
+
+    const playReason =
+      playbackBlockedReason ??
+      (query.isError ? "Scene 摘要加载失败，请重试" : null) ??
+      (navigatingTaskId
+        ? "正在切帧"
+        : query.isPlaceholderData || frameState?.status !== "ready"
+          ? "等待当前帧就绪"
+          : null);
+
+    let phase: PlaybackPhase;
+    if (committingTarget) {
+      phase = { kind: "committing", target: localFrame };
+    } else if (playbackActive) {
+      phase = playback.waiting ? { kind: "buffering" } : { kind: "playing" };
+    } else {
+      phase = { kind: "paused" };
+    }
+
+    const errorMessage =
+      playback.error ??
+      (frameState?.status === "error" ? frameState.error || "当前帧加载失败，请重试" : null) ??
+      notice ??
+      (query.isError ? "Scene 摘要加载失败，请重试" : null);
+
+    const error: PlaybackError | null = errorMessage
+      ? {
+          message: errorMessage,
+          stopsPlayback: Boolean(playback.error || frameState?.status === "error"),
+          retry: () => {
+            setNotice(null);
+            playback.pause();
+            onRetryFrame?.();
+            void query.refetch();
+          },
+        }
+      : null;
+
+    const selectedObjectLane = lanes.find(
+      (lane): lane is Extract<TimelineLane, { kind: "object" }> =>
+        lane.kind === "object" && lane.selected,
+    );
+
+    return {
+      kind: "ready",
+      model: {
+        axis: { frameCount },
+        frame: localFrame,
+        phase,
+        playBlockedReason: playbackActive ? null : playReason,
+        error,
+        rates: SCENE_RATES,
+        rate,
+        largeFrameStep: 10,
+        bufferedRanges,
+        loop: null,
+        lanes,
+        commands: {
+          play: () => {
+            if (playReason || !onPlaybackActiveChange) return;
+            cancelManual();
+            setNotice(null);
+            setFollowedTrackId(trackId);
+            onPlaybackTrackChange?.(trackId);
+            onPlaybackActiveChange(true);
+          },
+          pause: () => {
+            playback.pause();
+          },
+          seek: (target) => {
+            void manualNavigate(sceneStart + target);
+          },
+          step: (delta) => {
+            if (delta === 0) return;
+            const direction: 1 | -1 = delta > 0 ? 1 : -1;
+            void manualNavigate(currentFrame + delta, direction);
+          },
+          seekKeyframe: (direction) => {
+            if (!selectedObjectLane || selectedObjectLane.keyframes.length === 0) return;
+            const candidates =
+              direction > 0
+                ? selectedObjectLane.keyframes.filter((kf) => kf > localFrame)
+                : selectedObjectLane.keyframes.filter((kf) => kf < localFrame).reverse();
+            if (candidates.length > 0) {
+              void manualNavigate(sceneStart + candidates[0]);
+            }
+          },
+          setRate: (nextRate) => {
+            setRate(nextRate as ScenePlaybackRate);
+          },
+        },
+      },
+    };
+  }, [
+    bufferedRanges,
+    cancelManual,
+    committingTarget,
+    currentFrame,
+    data?.scene_id,
+    frameCount,
+    frameState?.error,
+    frameState?.status,
+    lanes,
+    manualNavigate,
+    navigatingTaskId,
+    notice,
+    onPlaybackActiveChange,
+    onPlaybackTrackChange,
+    onRetryFrame,
+    playback,
+    playbackActive,
+    playbackBlockedReason,
+    query,
+    rate,
+    sceneStart,
+    taskId,
+    trackId,
+  ]);
+
+  return {
+    source,
+    sceneId: data?.scene_id ?? null,
+    sceneName: data?.scene_name ?? null,
+    currentFrame,
+    sceneStart,
+    sceneEnd,
+    frameCount,
+    selectedTrack,
+  };
+}

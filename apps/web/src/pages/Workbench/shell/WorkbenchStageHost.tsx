@@ -46,7 +46,7 @@ import type {
   VideoTimelineChapter,
   VideoTimelineChapterControls,
   VideoSegmentTimelineRange,
-} from "../stage/VideoPlaybackOverlay";
+} from "../stage/videoTimelineTypes";
 import type { VideoManagedTrackAnnotation, VideoSamPrompt } from "../stage/videoStageTypes";
 import type { VideoMaskCandidate } from "../stage/videoMaskFrames";
 import type { StageKind } from "../stages/types";
@@ -595,6 +595,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             triViewFloat={workbenchLayout.triViewFloat}
             cameraPanels={workbenchLayout.cameraPanels}
             pointcloudCamera={workbenchLayout.pointcloudCamera}
+            playbackDock={workbenchLayout.playbackDock?.["3d"]}
             onWorkbenchLayoutChange={onWorkbenchLayoutChange}
             workbenchCommon={workbenchCommon}
             workbenchPointcloud={workbenchPointcloud}
@@ -623,6 +624,10 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             keypointSchema={videoKeypointSchema}
             frameIndex={videoFrameIndex}
             reviewDisplayMode={videoReviewDisplayMode}
+            playbackDock={workbenchLayout.playbackDock?.video}
+            onPlaybackDockChange={(next) =>
+              onWorkbenchLayoutChange({ playbackDock: { video: next } })
+            }
             hiddenTrackIds={hiddenVideoTrackIds}
             lockedTrackIds={lockedVideoTrackIds}
             trackColorOverrides={trackColorOverrides}
@@ -686,6 +691,15 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
           />
         ) : (
           <ImageWorkbench
+            taskId={taskId}
+            playbackActive={scenePlaybackActive}
+            onPlaybackActiveChange={onScenePlaybackActiveChange}
+            playbackBlockedReason={scenePlaybackBlockedReason}
+            onNavigateSceneFrame={onNavigateSceneFrame}
+            playbackDock={workbenchLayout.playbackDock?.image}
+            onPlaybackDockChange={(next) =>
+              onWorkbenchLayoutChange({ playbackDock: { image: next } })
+            }
             continuousCreation={continuousCreation}
             bboxCreationMode={bboxCreationMode}
             resourceCoordinator={resourceCoordinator}

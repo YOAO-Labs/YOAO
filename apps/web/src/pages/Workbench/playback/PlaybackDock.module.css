@@ -1,0 +1,139 @@
+.range {
+  appearance: none;
+  background: transparent;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 24px;
+  background: transparent;
+}
+
+.range::-moz-range-track {
+  background: transparent;
+}
+
+.range::-moz-range-thumb {
+  width: 12px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+}
+
+.tabStrip {
+  display: flex;
+  align-items: flex-end;
+  padding: 4px var(--sc-pad-box-x) 0 0;
+  background: var(--sc-accent);
+}
+
+.tabList {
+  gap: 0;
+  align-items: flex-end;
+  padding-inline: 0 8px;
+}
+
+.tab {
+  position: relative;
+  justify-content: space-between;
+  max-width: 160px;
+  height: 28px;
+  flex-shrink: 1;
+  gap: 8px;
+  padding: 0 6px 0 12px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+  font-weight: 400;
+}
+
+.tab::before,
+.tab::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.tab:not([aria-selected="true"])::before {
+  inset: 3px 2px;
+  z-index: -1;
+  border-radius: 6px;
+  background: var(--sc-border-strong);
+  opacity: 0;
+}
+
+.tab:not([aria-selected="true"]):hover::before {
+  opacity: 1;
+}
+
+.tab:not([aria-selected="true"])::after {
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 1px;
+  background: var(--sc-border-strong);
+}
+
+.tab:first-child:not([aria-selected="true"])::after,
+.tab:not([aria-selected="true"]):hover::after,
+.tab:hover + .tab:not([aria-selected="true"])::after,
+.tab[aria-selected="true"] + .tab::after {
+  opacity: 0;
+}
+
+.tab[aria-selected="true"] {
+  z-index: 1;
+  background: var(--sc-card);
+  color: var(--sc-foreground);
+}
+
+.tab[aria-selected="true"]::before,
+.tab[aria-selected="true"]::after {
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+}
+
+.tab:first-child {
+  border-top-left-radius: 0;
+}
+
+.tab[aria-selected="true"]:first-child::before {
+  display: none;
+}
+
+.tab[aria-selected="true"]::before {
+  left: -8px;
+  background: radial-gradient(circle at 0 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.tab[aria-selected="true"]::after {
+  right: -8px;
+  background: radial-gradient(circle at 100% 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.tabClose {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  color: var(--sc-muted-foreground);
+}
+
+.tabClose:hover {
+  background: var(--sc-border-strong);
+  color: var(--sc-foreground);
+}
+
+.tab:not(:has(.tabClose)) {
+  padding-right: 12px;
+}

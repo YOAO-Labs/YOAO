@@ -224,6 +224,13 @@ export interface NamedWorkspacePresetsPatch {
   };
 }
 
+export type PlaybackDockStageKey = "image" | "video" | "3d";
+
+export interface PlaybackDockPreference {
+  expanded: boolean;
+  height: number;
+}
+
 export interface WorkbenchLayoutPreferences {
   workspace?: WorkspacePreferences | null;
   leftOpen: boolean;
@@ -241,6 +248,7 @@ export interface WorkbenchLayoutPreferences {
   triViewFloat: TriViewFloatState;
   cameraPanels: Record<string, CameraPanelState>;
   pointcloudCamera: PointcloudCameraState | null;
+  playbackDock: Partial<Record<PlaybackDockStageKey, PlaybackDockPreference>>;
 }
 
 export interface AIToolPreferences {
@@ -404,6 +412,7 @@ export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
     },
     cameraPanels: {},
     pointcloudCamera: null,
+    playbackDock: {},
   },
 };
 

@@ -58,7 +58,7 @@ import type { WorkbenchWorkspaceCommands } from "../layout/workbenchPanelRegistr
 import { WorkbenchLayout } from "../shell/WorkbenchLayout";
 import { setActiveClassesConfig, UNKNOWN_CLASS } from "../stage/colors";
 import type { VideoStageControls } from "../stage/videoStageControls";
-import type { VideoTimelineChapterControls } from "../stage/VideoPlaybackOverlay";
+import type { VideoTimelineChapterControls } from "../stage/videoTimelineTypes";
 import type { VideoTrackerPropagateDialog } from "../stage/VideoTrackerPropagateDialog";
 import type { VideoMaskCorrectionDialog } from "../stage/VideoMaskCorrectionDialog";
 import type { VideoTrackerReviewBar } from "../stage/VideoTrackerReviewBar";
@@ -1086,12 +1086,14 @@ export function useWorkbenchShellModel({
     taskLockPhaseAllowed &&
       videoCollaborationResolved &&
       !videoCollaborationEnabled &&
-      (stageKind !== "3d" || (sceneMayEdit && !scenePlaybackActive)),
+      !scenePlaybackActive &&
+      (stageKind !== "3d" || sceneMayEdit),
   );
   const sceneWriteBlocked =
-    stageKind === "3d" && (scenePlaybackActive || !sceneMayEdit || !taskLockReady);
+    (stageKind === "3d" && (scenePlaybackActive || !sceneMayEdit || !taskLockReady)) ||
+    (stageKind === "image" && scenePlaybackActive);
   useEffect(() => {
-    if (stageKind !== "3d") setScenePlayback(false);
+    if (stageKind !== "3d" && stageKind !== "image") setScenePlayback(false);
   }, [setScenePlayback, stageKind]);
   const navigateScenePreview = useCallback(
     (targetTaskId: string) => selectTask(targetTaskId, { scenePreview: true }),

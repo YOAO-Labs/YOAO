@@ -39,7 +39,7 @@ import type {
   VideoTimelineChapter,
   VideoTimelineChapterControls,
   VideoSegmentTimelineRange,
-} from "../../stage/VideoPlaybackOverlay";
+} from "../../stage/videoTimelineTypes";
 import type { VideoManagedTrackAnnotation, VideoSamPrompt } from "../../stage/videoStageTypes";
 import type { VideoMaskCandidate } from "../../stage/videoMaskFrames";
 import type { UseMaskEditorReturn } from "../../state/useMaskEditor";
@@ -103,6 +103,8 @@ export interface VideoWorkbenchProps {
   segmentRange?: VideoSegmentTimelineRange | null;
   videoSampling?: VideoSamplingConfig | null;
   performanceTier?: WorkbenchCommonPreferences["performanceTier"];
+  playbackDock?: import("@/api/auth").PlaybackDockPreference;
+  onPlaybackDockChange?: (next: import("@/api/auth").PlaybackDockPreference) => void;
   onSelect: (id: string | null, opts?: { shift?: boolean }) => void;
   onFrameIndexChange: (frameIndex: number) => void;
   onCreate: (frameIndex: number, geom: Geom) => void;
@@ -196,6 +198,8 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       trackerReview,
       reviewReference,
       onSeekReviewFrame,
+      playbackDock,
+      onPlaybackDockChange,
       segmentRange,
       videoSampling,
       performanceTier,
@@ -389,6 +393,8 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           videoSampling={videoSampling}
           defaultPlaybackRate={workbenchVideo.defaultPlaybackRate}
           largeFrameStep={workbenchVideo.largeFrameStep}
+          playbackDock={playbackDock}
+          onPlaybackDockChange={onPlaybackDockChange}
         />
       </Suspense>
     );

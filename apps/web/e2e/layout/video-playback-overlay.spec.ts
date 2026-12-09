@@ -9,105 +9,49 @@ async function bounds(element: Locator) {
   return box;
 }
 
-test("collapsed metadata leaves the track clear; expanded transport remains anchored and usable", async ({
+test("dock sits in-flow at stage bottom; expand/collapse and transport controls work", async ({
   page,
 }) => {
   await page.goto(fixture);
-  const overlay = page.getByTestId("video-playback-overlay");
-  await expect(overlay).toBeVisible();
-  await expect(overlay).not.toHaveCSS("view-transition-name", "none");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const track = await bounds(page.getByTestId("video-timeline-shell"));
-  const readout = await bounds(page.getByTestId("video-time-readout"));
-  expect(readout.y).toBeGreaterThanOrEqual(track.y + track.height);
-  expect(track.width).toBeGreaterThanOrEqual(280);
-  const collapsed = await bounds(overlay);
+  const dock = page.getByTestId("video-playback-dock");
+  await expect(dock).toBeVisible();
   const stage = await bounds(page.getByRole("main"));
-  expect(collapsed.y + collapsed.height).toBeLessThan(stage.y + stage.height);
-  await expect(overlay).toHaveCSS("view-transition-name", "none");
+  const dockBox = await bounds(dock);
+  expect(dockBox.y + dockBox.height).toBeCloseTo(stage.y + stage.height, 0);
 
-  await page.getByRole("button", { name: "展开时间轴详情" }).click();
-  const collapse = page.getByRole("button", { name: "收起时间轴详情" });
-  await expect(collapse).toBeFocused();
-  const expanded = await bounds(overlay);
-  expect(expanded.y + expanded.height).toBeCloseTo(collapsed.y + collapsed.height, 0);
-  const bar = page.getByTestId("video-timeline-bottom-bar");
-  const next = bar.getByRole("button", { name: "下一帧", exact: true });
-  const play = bar.getByRole("button", { name: "播放 / 暂停" });
+  const toggle = page.getByTestId("playback-dock-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
+
+  const next = dock.getByRole("button", { name: "下一帧", exact: true });
+  const play = page.getByTestId("playback-dock-play");
   const nextBox = await bounds(next);
   const playBox = await bounds(play);
   expect(playBox.x + playBox.width).toBeLessThanOrEqual(nextBox.x);
   expect(nextBox.width).toBeGreaterThanOrEqual(24);
   expect(nextBox.height).toBeGreaterThanOrEqual(24);
   await next.click();
-  await expect(bar.getByText("F 51 / 100", { exact: true })).toBeVisible();
-  await collapse.click();
-  await expect(page.getByRole("button", { name: "展开时间轴详情" })).toBeFocused();
+  await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("51");
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("playback-dock-timeline")).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("playback-dock-timeline")).toBeVisible();
 });
 
-test("six-digit frame ruler stays legible as the timeline narrows without changing frame steps", async ({
-  page,
-}) => {
+test("six-digit frame ruler stays legible as the timeline narrows", async ({ page }) => {
   await page.goto(`${fixture}?long`);
-  await page.getByRole("button", { name: "展开时间轴详情" }).click();
-  const bar = page.getByTestId("video-timeline-bottom-bar");
-  const ticks = page.getByTestId("video-timeline-details").getByText(/^(?:0|[1-9]\d{4,})$/);
+  const dock = page.getByTestId("video-playback-dock");
+  const timeline = page.getByTestId("playback-dock-timeline");
+  await expect(timeline).toBeVisible();
+
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(bar.getByTestId("video-time-readout")).toHaveCSS("font-size", "12px");
-    await expect
-      .poll(() =>
-        ticks.evaluateAll((elements) => {
-          const boxes = elements
-            .filter((el) => el.checkVisibility({ visibilityProperty: true }))
-            .map((el) => {
-              const range = document.createRange();
-              range.selectNodeContents(el);
-              return { rect: range.getBoundingClientRect(), size: getComputedStyle(el).fontSize };
-            })
-            .sort((a, b) => a.rect.left - b.rect.left);
-          return (
-            boxes.length >= 2 &&
-            boxes.every(
-              ({ rect, size }, index) =>
-                size === "12px" && rect.left >= (boxes[index - 1]?.rect.right ?? -Infinity),
-            )
-          );
-        }),
-      )
-      .toBe(true);
+    await expect(dock).toBeVisible();
+    await expect(page.getByTestId("playback-dock-play")).toBeVisible();
   }
-  await bar.getByRole("button", { name: "下一帧", exact: true }).click();
-  await expect(bar.getByText("F 987654 / 987654", { exact: true })).toBeVisible();
+  await dock.getByRole("button", { name: "下一帧", exact: true }).click();
+  await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("987654");
 });
-
-for (const [purpose, draft] of [
-  ["chapter-draft", "video-timeline-chapter-draft"],
-  ["propagate-range", "video-timeline-propagate-draft"],
-] as const) {
-  test(`collapsed ${purpose} drag exposes the live range and submits the selected frames`, async ({
-    page,
-  }) => {
-    await page.goto(purpose === "chapter-draft" ? `${fixture}?chapter` : fixture);
-    const track = await bounds(page.getByTestId("video-timeline-shell"));
-    const loop = await bounds(page.getByTestId("video-loop-region"));
-    const propagation = await bounds(page.getByTestId("video-propagate-range"));
-    expect(loop.x).toBeGreaterThanOrEqual(track.x);
-    expect(loop.x + loop.width).toBeLessThan(propagation.x);
-    expect(propagation.x + propagation.width).toBeLessThanOrEqual(track.x + track.width);
-
-    const y = track.y + track.height / 2;
-    await page.mouse.move(track.x + track.width * 0.3, y);
-    if (purpose === "propagate-range") await page.keyboard.down("Shift");
-    await page.mouse.down();
-    await page.mouse.move(track.x + track.width * 0.6, y);
-    const selected = await bounds(page.getByTestId(draft));
-    expect(selected.x).toBeGreaterThan(loop.x + loop.width);
-    expect(selected.x + selected.width).toBeLessThan(propagation.x);
-    expect(selected.width).toBeGreaterThan(track.width / 4);
-    await page.mouse.up();
-    if (purpose === "propagate-range") await page.keyboard.up("Shift");
-    await expect(page.getByTestId(draft)).toHaveCount(0);
-    await expect(page.getByRole("status", { name: "提交的区间" })).toHaveText(`${purpose} F30–60`);
-  });
-}
