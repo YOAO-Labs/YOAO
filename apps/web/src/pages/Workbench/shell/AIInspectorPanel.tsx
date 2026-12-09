@@ -1247,6 +1247,7 @@ function BoxesList({
   isVideoTask,
 }: BoxesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
   const aiHeaderRef = useRef<HTMLDivElement>(null);
   const manualHeaderRef = useRef<HTMLDivElement>(null);
   const aiListWrapRef = useRef<HTMLDivElement>(null);
@@ -1405,9 +1406,18 @@ function BoxesList({
       setManualScrollMargin(
         manualListWrapRef.current?.offsetTop ?? nextHeaderH + nextManualHeaderH,
       );
+      const scroller = parentRef.current;
+      const content = scrollContentRef.current;
+      if (scroller && content) {
+        const maxTop = Math.max(0, content.offsetHeight - scroller.clientHeight);
+        if (scroller.scrollTop > maxTop) {
+          scroller.scrollTop = maxTop;
+        }
+      }
     };
     syncOffsets();
     const observer = new ResizeObserver(syncOffsets);
+    if (scrollContentRef.current) observer.observe(scrollContentRef.current);
     if (aiHeaderRef.current) observer.observe(aiHeaderRef.current);
     if (manualHeaderRef.current) observer.observe(manualHeaderRef.current);
     if (aiListWrapRef.current) observer.observe(aiListWrapRef.current);
@@ -1655,10 +1665,14 @@ function BoxesList({
         <InspectorDockHostContext.Provider value={dockSlot}>
           <ScrollArea
             ref={parentRef}
-            className={cn("flex-1 overflow-y-auto", hasSelectionBar && "pb-16")}
+            className={cn(
+              "flex-1 overflow-y-auto [overflow-anchor:none]",
+              hasSelectionBar && "pb-16",
+            )}
           >
             <div
-              className="relative flex min-h-full flex-col"
+              ref={scrollContentRef}
+              className="relative flex flex-col"
               // eslint-disable-next-line no-restricted-syntax -- Dynamic sticky offsets from measured section header heights
               style={
                 {
