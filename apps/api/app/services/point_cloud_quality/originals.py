@@ -2,7 +2,6 @@
 
 import asyncio
 from dataclasses import dataclass, field
-import hashlib
 import threading
 import uuid
 
@@ -421,10 +420,7 @@ def normalize_points(points, axis_convention):
 def parse_points(stage, convention):
     stage.file.seek(0)
     payload = stage.file.read(MAX_BYTES + 1)
-    if (
-        len(payload) != stage.size
-        or hashlib.sha256(payload).hexdigest() != stage.sha256
-    ):
+    if len(payload) != stage.size:
         raise ContentError("source_changed")
     return normalize_points(parse_pcd_positions(payload), convention)
 

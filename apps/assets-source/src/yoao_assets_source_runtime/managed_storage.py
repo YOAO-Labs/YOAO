@@ -12,6 +12,7 @@ import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
+import math
 from typing import Any, BinaryIO, Callable
 
 from yoao_assets_images.contract import ObjectIdentity
@@ -231,6 +232,31 @@ class ManagedStorage:
                 on_written=on_written,
             )
 
+    def _budget_timeout(
+        self, byte_budget: int, *, bytes_per_second: int = 8 * 1024 * 1024
+    ) -> float:
+        if self._timeout < TIMEOUT_SECONDS:
+            return self._timeout
+        estimated = math.ceil(max(0, int(byte_budget)) / bytes_per_second)
+        return max(self._timeout, min(3600.0, float(estimated)))
+
+    @staticmethod
+    def _can_server_side_copy(
+        client: Any, source_client: Any, target: ManagedOriginalMaterial
+    ) -> bool:
+        if target.destination is not None or source_client is None:
+            return False
+        client_endpoint = getattr(getattr(client, "meta", None), "endpoint_url", None)
+        source_endpoint = getattr(
+            getattr(source_client, "meta", None), "endpoint_url", None
+        )
+        return (
+            isinstance(client_endpoint, str)
+            and bool(client_endpoint)
+            and client_endpoint == source_endpoint
+            and callable(getattr(client, "upload_part_copy", None))
+        )
+
     async def _publish_object_with(
         self,
         client: Any,
@@ -254,19 +280,28 @@ class ManagedStorage:
         prepared = receipt = None
         completion_started = False
         try:
+            inspect_timeout = self._budget_timeout(max_bytes)
             source = await physical.run(
                 managed_original.inspect_object,
                 source_client,
                 source_bucket,
                 source_key,
                 max_bytes=max_bytes,
-                timeout_seconds=self._timeout,
+                timeout_seconds=inspect_timeout,
             )
             physical.check()
             if source_etag is not None and source.etag != source_etag:
                 raise ManagedStorageError("source_changed")
             if source_version_id is not None and source.version_id != source_version_id:
                 raise ManagedStorageError("source_changed")
+            copy_timeout = self._budget_timeout(
+                source.size_bytes, bytes_per_second=4 * 1024 * 1024
+            )
+            copy_source_client = (
+                None
+                if self._can_server_side_copy(client, source_client, target)
+                else source_client
+            )
             prepared = await physical.run(
                 managed_original.prepare_copy,
                 client,
@@ -276,8 +311,8 @@ class ManagedStorage:
                 target.object_key,
                 source,
                 content_type=content_type,
-                timeout_seconds=self._timeout,
-                source_client=source_client,
+                timeout_seconds=copy_timeout,
+                source_client=copy_source_client,
             )
             physical.check()
             if on_prepared is not None:
@@ -306,7 +341,7 @@ class ManagedStorage:
                 sha256=prepared.sha256,
                 size_bytes=prepared.size_bytes,
                 max_bytes=max_bytes,
-                timeout_seconds=self._timeout,
+                timeout_seconds=copy_timeout,
             )
             physical.check()
             return await _write_result(target, prepared, receipt, verified, image=image)

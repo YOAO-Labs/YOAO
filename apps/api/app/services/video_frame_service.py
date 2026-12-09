@@ -631,9 +631,7 @@ async def chunk_samples(db, ctx, chunk_id, *, expected_output_id=None):
     )
 
 
-@_http_errors
-async def legacy_manifest(db, ctx):
-    ctx = await _physical_context(db, ctx)
+async def _legacy_manifest_from_physical(db, ctx):
     poster = None
     if ctx.metadata.poster_frame_path:
         await db.commit()
@@ -656,6 +654,12 @@ async def legacy_manifest(db, ctx):
         poster_url=poster,
         metadata=ctx.metadata,
     )
+
+
+@_http_errors
+async def legacy_manifest(db, ctx):
+    ctx = await _physical_context(db, ctx)
+    return await _legacy_manifest_from_physical(db, ctx)
 
 
 @_http_errors
@@ -683,7 +687,7 @@ async def manifest_v2(
         )
         for row in segment_rows
     ]
-    manifest = await legacy_manifest(db, ctx)
+    manifest = await _legacy_manifest_from_physical(db, ctx)
     base = base_url.rstrip("/")
     service_base = (
         f"{base}/api/v1/tasks/{ctx.task_id}/video"

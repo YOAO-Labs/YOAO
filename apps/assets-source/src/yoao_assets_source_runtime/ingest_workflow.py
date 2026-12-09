@@ -69,7 +69,7 @@ _SCAN_IMAGE_EXTENSIONS = frozenset(
     {"jpg", "jpeg", "png", "bmp", "webp", "tiff", "tif", "gif", "svg"}
 )
 _SCAN_VIDEO_EXTENSIONS = frozenset({"mp4", "avi", "mov", "mkv", "wmv", "flv", "webm"})
-_SCAN_POINT_CLOUD_EXTENSIONS = frozenset({"pcd", "bin", "las", "ply"})
+_SCAN_POINT_CLOUD_EXTENSIONS = frozenset({"pcd", "bin", "las", "laz", "ply"})
 _ERROR_MESSAGES = {
     "invalid_source_object": "Invalid source object path",
     "archive_entry_read_failed": "Archive entry could not be read",
@@ -955,7 +955,7 @@ async def _zip_source_entry(archive: SafeZipArchive, entry) -> IngestSourceEntry
     relpath = entry.normalized_path
     basename = PurePosixPath(relpath).name
     content_type = mimetypes.guess_type(basename)[0] or "application/octet-stream"
-    file_type = _mime_file_type(content_type)
+    file_type = _mime_file_type(content_type, basename)
     digest = hashlib.md5(usedforsecurity=False)
     header = bytearray()
     total = 0
@@ -1034,11 +1034,14 @@ def _scan_source_entry(relative: str, key: str, size: int | None) -> IngestSourc
     )
 
 
-def _mime_file_type(content_type: str) -> str:
+def _mime_file_type(content_type: str, file_name: str = "") -> str:
     if content_type.startswith("image/"):
         return "image"
     if content_type.startswith("video/"):
         return "video"
+    extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+    if extension in _SCAN_POINT_CLOUD_EXTENSIONS:
+        return "point_cloud"
     return "other"
 
 

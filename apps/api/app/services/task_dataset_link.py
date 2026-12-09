@@ -16,9 +16,11 @@ from app.services.labeling_e2e_fixture_writes import LabelingE2EFixtureWrites
 
 
 def _validate_role(role: str) -> None:
-    if role != "primary_lidar" and not role.startswith("camera_"):
+    if role != "primary_lidar" and (
+        not role.startswith("camera_") or not role[len("camera_") :].strip()
+    ):
         raise ValueError(
-            f"invalid role {role!r}: must be 'primary_lidar' or start with 'camera_'"
+            f"invalid role {role!r}: must be 'primary_lidar' or 'camera_<name>'"
         )
 
 

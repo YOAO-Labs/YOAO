@@ -35,9 +35,19 @@ async def upload_init(
 ):
     from app.services import task_uploads
 
+    file_type = _infer_file_type(data.content_type, data.file_name)
+    if file_type == "video":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "video_direct_upload_unsupported",
+                "message": "视频文件需通过数据集上传并关联项目，以生成视频元信息与帧时间表",
+            },
+        )
+
     try:
         task_id, upload_url = await task_uploads.initialize(
-            db, current_user, request, data, _infer_file_type(data.content_type)
+            db, current_user, request, data, file_type
         )
         expires_in = int(
             (upload_url.deadline - datetime.now(timezone.utc)).total_seconds()
@@ -224,9 +234,15 @@ async def backfill_project_thumbnails(
     )
 
 
-def _infer_file_type(content_type: str) -> str:
+_POINT_CLOUD_EXTENSIONS = frozenset({".pcd", ".ply", ".las", ".laz", ".bin"})
+
+
+def _infer_file_type(content_type: str, file_name: str = "") -> str:
     if content_type.startswith("image/"):
         return "image"
     if content_type.startswith("video/"):
         return "video"
+    lowered = file_name.lower()
+    if any(lowered.endswith(ext) for ext in _POINT_CLOUD_EXTENSIONS):
+        return "point_cloud"
     return "other"

@@ -193,3 +193,48 @@ def test_public_storage_failure_preserves_uncertain_physical_ownership():
         "physical_outcome": "unknown",
         "stage": "write",
     }
+
+
+def test_managed_storage_scales_timeout_and_detects_same_endpoint_server_copy():
+    from types import SimpleNamespace
+    from yoao_assets_source_runtime.ingest_workflow import _mime_file_type
+    from yoao_assets_source_runtime.managed_storage import ManagedStorage
+
+    same_a = SimpleNamespace(
+        meta=SimpleNamespace(endpoint_url="http://localhost:9000"),
+        upload_part_copy=lambda **_: {},
+    )
+    same_b = SimpleNamespace(
+        meta=SimpleNamespace(endpoint_url="http://localhost:9000"),
+        upload_part_copy=lambda **_: {},
+    )
+    diff = SimpleNamespace(
+        meta=SimpleNamespace(endpoint_url="http://other:9000"),
+        upload_part_copy=lambda **_: {},
+    )
+    managed_target = SimpleNamespace(destination=None)
+    external_target = SimpleNamespace(
+        destination=SimpleNamespace(endpoint_url="http://ext:9000")
+    )
+
+    storage = ManagedStorage(same_a, timeout_seconds=60)
+    assert (
+        storage._budget_timeout(452_297_214, bytes_per_second=4 * 1024 * 1024) >= 108.0
+    )
+    assert (
+        storage._budget_timeout(5 * 1024**3, bytes_per_second=8 * 1024 * 1024) == 640.0
+    )
+
+    short_storage = ManagedStorage(same_a, timeout_seconds=5)
+    assert short_storage._budget_timeout(452_297_214) == 5
+
+    assert ManagedStorage._can_server_side_copy(same_a, same_b, managed_target) is True
+    assert ManagedStorage._can_server_side_copy(same_a, diff, managed_target) is False
+    assert (
+        ManagedStorage._can_server_side_copy(same_a, same_b, external_target) is False
+    )
+
+    assert _mime_file_type("application/octet-stream", "frame_000.pcd") == "point_cloud"
+    assert _mime_file_type("application/octet-stream", "scan.laz") == "point_cloud"
+    assert _mime_file_type("image/png", "cam.png") == "image"
+    assert _mime_file_type("video/mp4", "clip.mp4") == "video"

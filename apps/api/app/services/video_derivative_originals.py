@@ -30,7 +30,7 @@ from app.services.content_snapshot import ContentError
 from app.services.directory_policy import owns_media
 from app.services.reference_keys import is_reference
 
-MAX_SOURCE_BYTES = 512 * 1024**2
+MAX_SOURCE_BYTES = 5 * 1024**3
 COPY_SECONDS = 300
 JOB_SECONDS = 1800
 CONTENTION_ATTEMPTS = 8

@@ -350,8 +350,9 @@ async def _resolve_task(db, task_id, kind, lock):
         if scene.source_metadata is None:
             reject("source_budget_exceeded", 422)
         raw = raw_contract(item.metadata)
+        expected_map = map_contract(scene.source_metadata)
         scene_source = _scene_contract(
-            scene.source_metadata, map_contract(scene.source_metadata), for_export=True
+            scene.source_metadata, expected_map, for_export=True
         )
         if raw["sample"].get("scene_token") != scene_source["scene"]["token"]:
             reject("contract_changed")
@@ -362,7 +363,7 @@ async def _resolve_task(db, task_id, kind, lock):
         )
         row = await _owner(db, pointer, lock)
         locator = resolve(row)
-        expected = raw if kind == "raw_lidar" else map_contract(scene.source_metadata)
+        expected = raw if kind == "raw_lidar" else expected_map
         if (
             row["dataset_id"] != item.dataset_id
             or row["kind"] != kind
@@ -375,7 +376,7 @@ async def _resolve_task(db, task_id, kind, lock):
         endpoint, location_facts = await sources.saved_location(
             db, locator.location_id, row.get("storage_ref"), lock=lock, bounded=True
         )
-        resolve(row, endpoint_url=endpoint)
+        row_snapshot = snapshot(row, endpoint_url=endpoint)
         source = sources.OriginalSource(
             "dataset_auxiliary",
             row["id"],
@@ -390,7 +391,7 @@ async def _resolve_task(db, task_id, kind, lock):
             locator.location_id,
             location_facts.config_revision,
             None,
-            snapshot(row, endpoint_url=endpoint),
+            row_snapshot,
             sources.ItemFacts(
                 item.id,
                 item.dataset_id,

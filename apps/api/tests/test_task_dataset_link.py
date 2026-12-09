@@ -69,6 +69,10 @@ async def test_invalid_role_raises(task_and_items, db_session: AsyncSession):
     task, items = task_and_items
     with pytest.raises(ValueError):
         await svc.link_items(db_session, task.id, [(items[0].id, "foo", None)])
+    with pytest.raises(ValueError):
+        await svc.link_items(db_session, task.id, [(items[0].id, "camera_", None)])
+    with pytest.raises(ValueError):
+        await svc.link_items(db_session, task.id, [(items[0].id, "camera_   ", None)])
 
 
 async def test_unique_role_per_task(task_and_items, db_session: AsyncSession):

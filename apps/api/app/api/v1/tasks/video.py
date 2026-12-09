@@ -213,6 +213,7 @@ async def get_point_cloud_manifest(
         link
         for link in links
         if link.role.startswith("camera_")
+        and bool(link.role[len("camera_") :].strip())
         and items_by_id.get(link.dataset_item_id) is not None
     ]
 
@@ -332,12 +333,30 @@ async def get_point_cloud_manifest(
                     scene.scene_id, primary_item.frame_index
                 )
 
+    primary_name = (
+        (
+            items_by_id.get(primary_link.dataset_item_id).file_name
+            if primary_link is not None
+            and items_by_id.get(primary_link.dataset_item_id) is not None
+            else None
+        )
+        or task.file_name
+        or task.file_path
+        or ""
+    )
+    point_cloud_format = "pcd"
+    if "." in primary_name:
+        ext = primary_name.rsplit(".", 1)[-1].lower()
+        if ext in {"pcd", "ply", "las", "laz", "bin"}:
+            point_cloud_format = ext
+
     return TaskPointCloudManifestResponse(
         task_id=task.id,
         original_identity_path=f"/api/v1/files/tasks/{task.id}/original-identity",
         original_identity=_build_identity(
             primary_resource, embedded_identities.get(primary_resource)
         ),
+        point_cloud_format=point_cloud_format,
         cameras=cameras,
         expires_in=0,
         axis_convention=axis_convention,

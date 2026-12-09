@@ -232,7 +232,7 @@ def _managed_client(storage: StorageService):
     return StorageService(
         client_config=Config(
             connect_timeout=2,
-            read_timeout=60,
+            read_timeout=300,
             retries={"total_max_attempts": 1, "mode": "standard"},
             proxies={},
         )
