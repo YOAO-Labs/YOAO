@@ -11,6 +11,10 @@ export {
 export type { PointCloudRendererMode } from "../pointCloudExperiment";
 export type PointCloudActualBackend = "legacy-webgl2" | "webgpu" | "webgl2-fallback";
 
+export function usesWebGpuNodePipeline(backend: PointCloudActualBackend): boolean {
+  return backend !== "legacy-webgl2";
+}
+
 export interface PointCloudRendererStatus {
   requestedMode: PointCloudRendererMode;
   actualBackend: PointCloudActualBackend;

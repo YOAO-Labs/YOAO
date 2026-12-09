@@ -4,8 +4,17 @@ import {
   POINT_CLOUD_WEBGPU_STORAGE_KEY,
   pointCloudRendererModeFromExperiment,
   readPointCloudWebGpuExperiment,
+  usesWebGpuNodePipeline,
   writePointCloudWebGpuExperiment,
 } from "./pointCloudRenderer";
+
+describe("usesWebGpuNodePipeline", () => {
+  it("enables the node layer for both webgpu and webgl2-fallback backends", () => {
+    expect(usesWebGpuNodePipeline("webgpu")).toBe(true);
+    expect(usesWebGpuNodePipeline("webgl2-fallback")).toBe(true);
+    expect(usesWebGpuNodePipeline("legacy-webgl2")).toBe(false);
+  });
+});
 
 describe("pointCloudRenderer experiment flag", () => {
   beforeEach(() => window.localStorage.clear());

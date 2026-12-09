@@ -20,6 +20,7 @@ import {
 import {
   createPointCloudRenderer,
   disposePointCloudRenderer,
+  usesWebGpuNodePipeline,
   type PointCloudRenderer,
   type PointCloudRendererMode,
   type PointCloudRendererStatus,
@@ -219,10 +220,9 @@ export class PointCloudScene {
       antialias: true,
       onDeviceLost: options.onDeviceLost,
     });
-    const createWebGpuLayer =
-      surface.status.actualBackend === "webgpu"
-        ? (await import("./rendering/webgpuPointCloudLayer")).createWebGpuPointCloudLayer
-        : undefined;
+    const createWebGpuLayer = usesWebGpuNodePipeline(surface.status.actualBackend)
+      ? (await import("./rendering/webgpuPointCloudLayer")).createWebGpuPointCloudLayer
+      : undefined;
     return new PointCloudScene(container, options, surface, createWebGpuLayer);
   }
 
@@ -616,7 +616,7 @@ export class PointCloudScene {
     let pointObject: THREE.Object3D;
     let geom: THREE.BufferGeometry;
     let reusedWebGpuLayer = false;
-    if (this.rendererStatus.actualBackend === "legacy-webgl2") {
+    if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
       geom = new THREE.BufferGeometry();
       geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       geom.setAttribute("color", new THREE.BufferAttribute(frame.heightColors.slice(), 3));
@@ -1355,7 +1355,7 @@ export class PointCloudScene {
       let material: THREE.PointsMaterial | null = null;
       let webGpuLayer: WebGpuPointCloudLayer | null = null;
       let object: THREE.Object3D;
-      if (this.rendererStatus.actualBackend === "legacy-webgl2") {
+      if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
         material = new THREE.PointsMaterial({
           size: this.pointSize * 0.8,
           color,

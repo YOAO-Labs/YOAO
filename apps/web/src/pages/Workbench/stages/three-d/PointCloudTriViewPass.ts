@@ -12,7 +12,11 @@ import {
   type TriView,
 } from "./geometry/triview";
 import type { GpuCameraTextureSample } from "./rendering/cameraTextureColorNode";
-import type { PointCloudActualBackend, PointCloudRenderer } from "./rendering/pointCloudRenderer";
+import {
+  usesWebGpuNodePipeline,
+  type PointCloudActualBackend,
+  type PointCloudRenderer,
+} from "./rendering/pointCloudRenderer";
 import type {
   createWebGpuPointCloudLayer as CreateWebGpuPointCloudLayerFn,
   WebGpuPointCloudLayer,
@@ -224,7 +228,7 @@ export class PointCloudTriViewPass {
     private readonly pixelRatio: number,
     private readonly createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn,
   ) {
-    if (backend === "legacy-webgl2") {
+    if (!usesWebGpuNodePipeline(backend)) {
       this.material = new THREE.PointsMaterial({
         size: 2,
         vertexColors: true,
