@@ -1,9 +1,9 @@
-CREATE OR REPLACE FUNCTION aap_labeling_v1.scene_read_query(p_request jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, pg_temp
-SET TimeZone = 'UTC'
+CREATE OR REPLACE FUNCTION yoao_labeling_v1.scene_read_query(p_request jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET "TimeZone" TO 'UTC'
 AS $function$
 DECLARE
     v_action text := p_request ->> 'action';
@@ -285,9 +285,9 @@ BEGIN
                        CASE WHEN direct.scene_id IS NOT NULL
                             THEN direct.frame_index ELSE linked.frame_index END AS frame_index
                 FROM task_items AS ti
-                LEFT JOIN aap_assets_v1.spatial_item_references AS direct
+                LEFT JOIN yoao_assets_v1.spatial_item_references AS direct
                        ON direct.item_id = ti.direct_item_id
-                LEFT JOIN aap_assets_v1.spatial_item_references AS linked
+                LEFT JOIN yoao_assets_v1.spatial_item_references AS linked
                        ON linked.item_id = ti.linked_item_id
             )
             SELECT COALESCE(
@@ -310,7 +310,7 @@ BEGIN
             v_scene_id := (p_request ->> 'scene_id')::uuid;
             WITH scene_items AS (
                 SELECT item_id, frame_index
-                FROM aap_assets_v1.spatial_item_references
+                FROM yoao_assets_v1.spatial_item_references
                 WHERE scene_id = v_scene_id
                   AND frame_index IS NOT NULL
             ), direct_by_item AS (
@@ -483,7 +483,7 @@ BEGIN
             v_track_found := FOUND;
             IF v_track_found THEN
                 v_data := v_data || pg_catalog.jsonb_build_object(
-                    'track', aap_labeling_v1._scene_read_track_json(
+                    'track', yoao_labeling_v1._scene_read_track_json(
                         v_track_pk,
                         v_track_project_id,
                         v_track_scene_id,
@@ -498,7 +498,7 @@ BEGIN
                 );
                 SELECT COALESCE(
                            pg_catalog.jsonb_agg(
-                               aap_labeling_v1._scene_read_interval_json(
+                               yoao_labeling_v1._scene_read_interval_json(
                                    i.id,
                                    i.scene_track_id,
                                    i.start_frame,
@@ -518,7 +518,7 @@ BEGIN
                 IF v_action IN ('load_command_track', 'load_track_detail') THEN
                     SELECT COALESCE(
                                pg_catalog.jsonb_agg(
-                                   aap_labeling_v1._scene_read_annotation_json(
+                                   yoao_labeling_v1._scene_read_annotation_json(
                                        a.id,
                                        a.task_id,
                                        a.project_id,
@@ -568,7 +568,7 @@ BEGIN
             v_scene_id := (p_request ->> 'scene_id')::uuid;
             WITH scene_items AS (
                 SELECT item_id, frame_index
-                FROM aap_assets_v1.spatial_item_references
+                FROM yoao_assets_v1.spatial_item_references
                 WHERE scene_id = v_scene_id
                   AND frame_index IS NOT NULL
             ), direct_by_item AS (
@@ -608,7 +608,7 @@ BEGIN
 
             SELECT COALESCE(
                        pg_catalog.jsonb_agg(
-                           aap_labeling_v1._scene_read_track_json(
+                           yoao_labeling_v1._scene_read_track_json(
                                t.id,
                                t.project_id,
                                t.scene_id,
@@ -632,7 +632,7 @@ BEGIN
 
             SELECT COALESCE(
                        pg_catalog.jsonb_agg(
-                           aap_labeling_v1._scene_read_interval_json(
+                           yoao_labeling_v1._scene_read_interval_json(
                                i.id,
                                i.scene_track_id,
                                i.start_frame,
@@ -653,7 +653,7 @@ BEGIN
 
             WITH scene_items AS (
                 SELECT item_id, frame_index
-                FROM aap_assets_v1.spatial_item_references
+                FROM yoao_assets_v1.spatial_item_references
                 WHERE scene_id = v_scene_id
                   AND frame_index IS NOT NULL
             ), direct_by_item AS (
@@ -684,7 +684,7 @@ BEGIN
             )
             SELECT COALESCE(
                        pg_catalog.jsonb_agg(
-                           aap_labeling_v1._scene_read_annotation_json(
+                           yoao_labeling_v1._scene_read_annotation_json(
                                a.id,
                                a.task_id,
                                a.project_id,
@@ -796,7 +796,7 @@ BEGIN
                 )
                 SELECT COALESCE(
                            pg_catalog.jsonb_agg(
-                               aap_labeling_v1._scene_read_annotation_json(
+                               yoao_labeling_v1._scene_read_annotation_json(
                                    a.id,
                                    a.task_id,
                                    a.project_id,
@@ -823,7 +823,7 @@ BEGIN
             ELSE
                 SELECT COALESCE(
                            pg_catalog.jsonb_agg(
-                               aap_labeling_v1._scene_read_annotation_json(
+                               yoao_labeling_v1._scene_read_annotation_json(
                                    a.id,
                                    a.task_id,
                                    a.project_id,

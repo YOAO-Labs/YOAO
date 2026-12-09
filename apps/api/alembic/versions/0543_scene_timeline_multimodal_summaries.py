@@ -11,7 +11,7 @@ down_revision = "bo0542"
 branch_labels = depends_on = None
 
 _SQL = Path(__file__).resolve().parents[1] / "sql"
-_ROUTINE = "aap_labeling_v1.scene_read_query(jsonb)"
+_ROUTINE = "yoao_labeling_v1.scene_read_query(jsonb)"
 
 
 @contextmanager
@@ -47,13 +47,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    lines = (
-        (_SQL / "0349_labeling_scene_read.sql").read_text(encoding="utf-8").splitlines()
+    sql = (_SQL / "0543_scene_timeline_multimodal_summaries.sql").read_text(
+        encoding="utf-8"
     )
-    sql = "\n".join(lines[104:1031]).replace(
-        "CREATE FUNCTION aap_labeling_v1.scene_read_query(p_request jsonb)",
-        "CREATE OR REPLACE FUNCTION aap_labeling_v1.scene_read_query(p_request jsonb)",
-        1,
+    sql = sql.replace(
+        "                WHERE a.is_active IS TRUE",
+        "                WHERE a.annotation_type IN ('box_3d', 'point_mask_3d')\n                  AND a.is_active IS TRUE",
     )
     with _routine_ddl():
         op.get_bind().exec_driver_sql(sql)

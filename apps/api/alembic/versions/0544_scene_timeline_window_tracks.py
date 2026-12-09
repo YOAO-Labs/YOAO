@@ -11,7 +11,7 @@ down_revision = "bo0543"
 branch_labels = depends_on = None
 
 _SQL = Path(__file__).resolve().parents[1] / "sql"
-_ROUTINE = "aap_labeling_v1.scene_read_query(jsonb)"
+_ROUTINE = "yoao_labeling_v1.scene_read_query(jsonb)"
 
 
 @contextmanager
