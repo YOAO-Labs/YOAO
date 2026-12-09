@@ -138,18 +138,16 @@ export function useVideoPlaybackDockModel({
   const lanes = useMemo<TimelineLane[]>(() => {
     const result: TimelineLane[] = [];
 
-    if (globalTimelineDensity && globalTimelineDensity.length > 0) {
-      result.push({
-        kind: "density",
-        bins: globalTimelineDensity.map((bin) => ({
-          range: {
-            from: asFrame(Math.max(0, bin.from)),
-            to: asFrame(Math.min(maxFrame, bin.to)),
-          },
-          count: bin.density,
-        })),
-      });
-    }
+    result.push({
+      kind: "density",
+      bins: (globalTimelineDensity ?? []).map((bin) => ({
+        range: {
+          from: asFrame(Math.max(0, bin.from)),
+          to: asFrame(Math.min(maxFrame, bin.to)),
+        },
+        count: bin.density,
+      })),
+    });
 
     if (annotations && annotations.length > 0) {
       const binSize = Math.max(1, Math.ceil(frameCount / CLASS_DENSITY_BINS));
@@ -240,20 +238,18 @@ export function useVideoPlaybackDockModel({
       });
     }
 
-    if (chapters && chapters.length > 0) {
-      result.push({
-        kind: "range",
-        purpose: "chapter",
-        ranges: chapters.map((chapter, index) => ({
-          range: {
-            from: asFrame(Math.max(0, chapter.startFrame)),
-            to: asFrame(Math.min(maxFrame, chapter.endFrame)),
-          },
-          label: chapter.title,
-          color: chapter.color || CHAPTER_PALETTE[index % CHAPTER_PALETTE.length],
-        })),
-      });
-    }
+    result.push({
+      kind: "range",
+      purpose: "chapter",
+      ranges: (chapters ?? []).map((chapter, index) => ({
+        range: {
+          from: asFrame(Math.max(0, chapter.startFrame)),
+          to: asFrame(Math.min(maxFrame, chapter.endFrame)),
+        },
+        label: chapter.title,
+        color: chapter.color || CHAPTER_PALETTE[index % CHAPTER_PALETTE.length],
+      })),
+    });
 
     if (segmentRange) {
       const ranges: LabeledRange[] = [
@@ -294,44 +290,38 @@ export function useVideoPlaybackDockModel({
       });
     }
 
-    if (trackerReview && trackerReview.remainingIntervals.length > 0) {
-      result.push({
-        kind: "range",
-        purpose: "review",
-        ranges: trackerReview.remainingIntervals.map((run) => ({
-          range: {
-            from: asFrame(Math.max(0, run.fromFrame)),
-            to: asFrame(Math.min(maxFrame, run.toFrame)),
-          },
-          label: "待复核",
-          color: CHAPTER_PALETTE[3],
-        })),
-      });
-    }
+    result.push({
+      kind: "range",
+      purpose: "review",
+      ranges: (trackerReview?.remainingIntervals ?? []).map((run) => ({
+        range: {
+          from: asFrame(Math.max(0, run.fromFrame)),
+          to: asFrame(Math.min(maxFrame, run.toFrame)),
+        },
+        label: "待复核",
+        color: CHAPTER_PALETTE[3],
+      })),
+    });
 
-    if (bookmarks && bookmarks.length > 0) {
-      result.push({
-        kind: "markers",
-        purpose: "bookmark",
-        markers: bookmarks.map((bm) => ({
-          frame: asFrame(Math.max(0, Math.min(maxFrame, bm.frameIndex))),
-          label: bm.label || `书签 F${bm.frameIndex}`,
-          tone: "neutral" as const,
-        })),
-      });
-    }
+    result.push({
+      kind: "markers",
+      purpose: "bookmark",
+      markers: (bookmarks ?? []).map((bm) => ({
+        frame: asFrame(Math.max(0, Math.min(maxFrame, bm.frameIndex))),
+        label: bm.label || `书签 F${bm.frameIndex}`,
+        tone: "neutral" as const,
+      })),
+    });
 
-    if (issueFrames && issueFrames.length > 0) {
-      result.push({
-        kind: "markers",
-        purpose: "issue",
-        markers: issueFrames.map((frame) => ({
-          frame: asFrame(Math.max(0, Math.min(maxFrame, frame))),
-          label: `问题 F${frame}`,
-          tone: "danger" as const,
-        })),
-      });
-    }
+    result.push({
+      kind: "markers",
+      purpose: "issue",
+      markers: (issueFrames ?? []).map((frame) => ({
+        frame: asFrame(Math.max(0, Math.min(maxFrame, frame))),
+        label: `问题 F${frame}`,
+        tone: "danger" as const,
+      })),
+    });
 
     return result;
   }, [

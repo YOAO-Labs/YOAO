@@ -53,7 +53,7 @@ const FOLLOW_LEAD = 0.1;
 
 export const DEFAULT_PLAYBACK_DOCK_LAYOUT: PlaybackDockLayout = {
   expanded: false,
-  height: 220,
+  height: 244,
 };
 
 export function usePlaybackDockConstraints(stageRootRef: RefObject<HTMLElement | null>) {

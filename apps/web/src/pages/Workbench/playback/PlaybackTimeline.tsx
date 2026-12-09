@@ -245,32 +245,30 @@ export function PlaybackTimeline({
   const geometry = { x, cell, win, maxFrame, width: trackWidth };
   const openTab = (tab: TimelineDetailTab) => onTabsChange(openTimelineTab(tabs, tab));
 
-  const annotationRow = (label: ReactNode): Row[] =>
-    densityLane
-      ? [
-          {
-            key: "density",
-            label,
-            graphics: <DensityBars bins={densityLane.bins} unit="个标注" geometry={geometry} />,
-          },
-        ]
-      : [];
-  const trackRow = (label: ReactNode): Row[] =>
-    allObjects.length > 0
-      ? [
-          {
-            key: "track-density",
-            label,
-            graphics: (
-              <DensityBars
-                bins={trackDensityBins(allObjects, model.axis.frameCount, densityLane)}
-                unit="条轨迹"
-                geometry={geometry}
-              />
-            ),
-          },
-        ]
-      : [];
+  const annotationRow = (label: ReactNode): Row[] => [
+    {
+      key: "density",
+      label,
+      graphics: <DensityBars bins={densityLane?.bins ?? []} unit="个标注" geometry={geometry} />,
+    },
+  ];
+  const trackRow = (label: ReactNode): Row[] => [
+    {
+      key: "track-density",
+      label,
+      graphics: (
+        <DensityBars
+          bins={
+            allObjects.length > 0
+              ? trackDensityBins(allObjects, model.axis.frameCount, densityLane)
+              : []
+          }
+          unit="条轨迹"
+          geometry={geometry}
+        />
+      ),
+    },
+  ];
   const laneRow = (lane: FixedLane): Row => ({
     key: laneKey(lane),
     label: laneLabel(lane),
@@ -285,11 +283,7 @@ export function PlaybackTimeline({
       rows = [
         ...(statusLane ? [laneRow(statusLane)] : []),
         ...annotationRow(
-          classLanes.length > 0 ? (
-            <OpenTabLabel onOpen={() => openTab("annotations")}>标注密度</OpenTabLabel>
-          ) : (
-            "标注密度"
-          ),
+          <OpenTabLabel onOpen={() => openTab("annotations")}>标注密度</OpenTabLabel>,
         ),
         ...trackRow(<OpenTabLabel onOpen={() => openTab("tracks")}>轨迹密度</OpenTabLabel>),
         ...fixedLanes
@@ -300,26 +294,28 @@ export function PlaybackTimeline({
     case "annotations":
       rows = [
         ...annotationRow("全部类别"),
-        ...classLanes.map((lane) => ({
-          key: `class:${lane.classId}`,
-          label: <ClassLabel lane={lane} />,
-          graphics: (
-            <DensityBars
-              bins={lane.bins}
-              unit={`个${lane.label}标注`}
-              geometry={geometry}
-              max={classMax}
-              color={lane.color}
-            />
-          ),
-        })),
+        ...(classLanes.length > 0
+          ? classLanes.map((lane) => ({
+              key: `class:${lane.classId}`,
+              label: <ClassLabel lane={lane} />,
+              graphics: (
+                <DensityBars
+                  bins={lane.bins}
+                  unit={`个${lane.label}标注`}
+                  geometry={geometry}
+                  max={classMax}
+                  color={lane.color}
+                />
+              ),
+            }))
+          : [{ key: "class:empty", label: "暂无类别", graphics: null }]),
       ];
       break;
     case "tracks":
       rows = trackRow("轨迹密度");
       break;
   }
-  const showObjects = tabs.active === "tracks" && allObjects.length > 0;
+  const showObjects = tabs.active === "tracks";
   const objectVirtualizer = useVirtualizer({
     count: showObjects ? objects.length : 0,
     getScrollElement: () => scrollRef.current,
@@ -505,7 +501,7 @@ export function PlaybackTimeline({
                 <div ref={labelSpacerRef} className="pt-(--obj-pad-top) pb-(--obj-pad-bottom)">
                   <ObjectLabels
                     objects={visibleObjects}
-                    emptyText="当前窗口内没有对象"
+                    emptyText={allObjects.length === 0 ? "暂无轨迹" : "当前窗口内没有对象"}
                     onSelect={model.commands.selectObject}
                   />
                 </div>

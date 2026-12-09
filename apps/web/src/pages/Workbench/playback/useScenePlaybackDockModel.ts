@@ -687,7 +687,7 @@ export function useScenePlaybackDockModel({
       });
     }
 
-    if (qualityMarkers && Object.keys(qualityMarkers).length > 0) {
+    if (qualityMarkers !== undefined) {
       const markers: TimelineMarker[] = Object.entries(qualityMarkers)
         .map(([rawFrame, severity]): TimelineMarker | null => {
           const local = Number(rawFrame) - sceneStart;
@@ -705,9 +705,7 @@ export function useScenePlaybackDockModel({
         })
         .filter((item): item is TimelineMarker => item !== null)
         .sort((a, b) => a.frame - b.frame);
-      if (markers.length > 0) {
-        result.push({ kind: "markers", purpose: "quality", markers });
-      }
+      result.push({ kind: "markers", purpose: "quality", markers });
     }
 
     return result;
