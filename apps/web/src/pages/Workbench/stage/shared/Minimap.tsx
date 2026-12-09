@@ -211,14 +211,20 @@ export function Minimap({
   }, [frameSource, mw, mh]);
 
   useEffect(() => {
+    if (isLive) return;
     drawFrame();
-  }, [drawFrame, frameVersion, needsMinimap]);
+  }, [drawFrame, frameVersion, needsMinimap, isLive]);
 
   useEffect(() => {
     if (!isLive || !frameSource || !needsMinimap) return;
     let raf = 0;
-    const tick = () => {
-      drawFrame();
+    let lastDraw = 0;
+    const MINIMAP_LIVE_INTERVAL_MS = 125;
+    const tick = (now: number) => {
+      if (now - lastDraw >= MINIMAP_LIVE_INTERVAL_MS) {
+        lastDraw = now;
+        drawFrame();
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

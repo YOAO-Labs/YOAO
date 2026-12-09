@@ -33,6 +33,7 @@ import { usePredictions } from "@/hooks/usePredictions";
 import { useAnnotationBulkUpdate } from "@/hooks/useAnnotationGroup";
 import { usePreannotationProgress } from "@/hooks/usePreannotation";
 import { useTaskLock } from "@/hooks/useTaskLock";
+import { createWorkbenchCursorStore } from "./workbenchCursorStore";
 import { useAcceptNativeMaskCandidate } from "@/hooks/useAcceptNativeMaskCandidate";
 import { useBatches } from "@/hooks/useBatches";
 import { useBatchEventsSocket } from "@/hooks/useBatchEventsSocket";
@@ -452,7 +453,9 @@ export function useWorkbenchShellModel({
   const setSelectedId = s.setSelectedId;
   const { vp, setVp } = useViewportTransform();
   const [fitTick, setFitTick] = useState(0);
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const cursorStore = useMemo(() => createWorkbenchCursorStore(), []);
+  useEffect(() => () => cursorStore.dispose(), [cursorStore]);
+  const setCursor = cursorStore.setCursor;
   const [showHotkeys, setShowHotkeys] = useState(false);
   const [workbenchSettingsOpen, setWorkbenchSettingsOpen] = useState(false);
   const workspaceCommands = useRef<WorkbenchWorkspaceCommands>(null);
@@ -2426,7 +2429,7 @@ export function useWorkbenchShellModel({
     fitTick,
     setFitTick,
     setCursor,
-    cursor,
+    cursorStore,
     crossFramePropagate,
     crossFramePropagateBatch,
     crossFramePropagateToTask,

@@ -7,65 +7,81 @@ type Vec3 = readonly [number, number, number];
 
 const FIT_YAW_MIN_POINTS = 20;
 
-function rotationQuaternions(rotation: Vec3): {
+interface BoxTransform {
+  cx: number;
+  cy: number;
+  cz: number;
+  hx: number;
+  hy: number;
+  hz: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  r00: number;
+  r01: number;
+  r02: number;
+  r10: number;
+  r11: number;
+  r12: number;
+  r20: number;
+  r21: number;
+  r22: number;
   q: THREE.Quaternion;
-  qInv: THREE.Quaternion;
-} {
-  const q = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(rotation[0], rotation[1], rotation[2], "XYZ"),
-  );
-  return { q, qInv: q.clone().invert() };
 }
 
-function collectInsidePoints(
-  positions: Float32Array,
-  psr: Psr,
-): {
-  count: number;
-  worldX: Float32Array;
-  worldY: Float32Array;
-  worldZ: Float32Array;
-  localX: Float32Array;
-  localY: Float32Array;
-  localZ: Float32Array;
-} {
-  const { center, size } = psr;
-  const { qInv } = rotationQuaternions(psr.rotation);
-  const hx = size[0] / 2;
-  const hy = size[1] / 2;
-  const hz = size[2] / 2;
-  const n = Math.floor(positions.length / 3);
-  const wx = new Float32Array(n);
-  const wy = new Float32Array(n);
-  const wz = new Float32Array(n);
-  const lx = new Float32Array(n);
-  const ly = new Float32Array(n);
-  const lz = new Float32Array(n);
-  const tmp = new THREE.Vector3();
-  let count = 0;
-  for (let i = 0; i < n; i++) {
-    const px = positions[i * 3];
-    const py = positions[i * 3 + 1];
-    const pz = positions[i * 3 + 2];
-    tmp.set(px - center[0], py - center[1], pz - center[2]).applyQuaternion(qInv);
-    if (Math.abs(tmp.x) <= hx && Math.abs(tmp.y) <= hy && Math.abs(tmp.z) <= hz) {
-      wx[count] = px;
-      wy[count] = py;
-      wz[count] = pz;
-      lx[count] = tmp.x;
-      ly[count] = tmp.y;
-      lz[count] = tmp.z;
-      count++;
-    }
-  }
+function buildBoxTransform(psr: Psr): BoxTransform {
+  const q = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(psr.rotation[0], psr.rotation[1], psr.rotation[2], "XYZ"),
+  );
+  const qInv = q.clone().invert();
+  const mat = new THREE.Matrix4().makeRotationFromQuaternion(qInv);
+  const e = mat.elements;
+  const r00 = e[0],
+    r01 = e[4],
+    r02 = e[8];
+  const r10 = e[1],
+    r11 = e[5],
+    r12 = e[9];
+  const r20 = e[2],
+    r21 = e[6],
+    r22 = e[10];
+
+  const hx = psr.size[0] / 2;
+  const hy = psr.size[1] / 2;
+  const hz = psr.size[2] / 2;
+  const ax = Math.abs(r00) * hx + Math.abs(r10) * hy + Math.abs(r20) * hz + 1e-6;
+  const ay = Math.abs(r01) * hx + Math.abs(r11) * hy + Math.abs(r21) * hz + 1e-6;
+  const az = Math.abs(r02) * hx + Math.abs(r12) * hy + Math.abs(r22) * hz + 1e-6;
+  const cx = psr.center[0];
+  const cy = psr.center[1];
+  const cz = psr.center[2];
+
   return {
-    count,
-    worldX: wx.subarray(0, count),
-    worldY: wy.subarray(0, count),
-    worldZ: wz.subarray(0, count),
-    localX: lx.subarray(0, count),
-    localY: ly.subarray(0, count),
-    localZ: lz.subarray(0, count),
+    cx,
+    cy,
+    cz,
+    hx,
+    hy,
+    hz,
+    minX: cx - ax,
+    maxX: cx + ax,
+    minY: cy - ay,
+    maxY: cy + ay,
+    minZ: cz - az,
+    maxZ: cz + az,
+    r00,
+    r01,
+    r02,
+    r10,
+    r11,
+    r12,
+    r20,
+    r21,
+    r22,
+    q,
   };
 }
 
@@ -74,37 +90,73 @@ function clampSize(s: Vec3): Vec3 {
 }
 
 export function fitSize(positions: Float32Array, psr: Psr, padding: number = 0.05): Psr {
-  const inside = collectInsidePoints(positions, psr);
-  if (inside.count < 3) {
-    return { center: psr.center, size: psr.size, rotation: psr.rotation };
+  const t = buildBoxTransform(psr);
+  const {
+    cx,
+    cy,
+    cz,
+    hx,
+    hy,
+    hz,
+    minX: bMinX,
+    maxX: bMaxX,
+    minY: bMinY,
+    maxY: bMaxY,
+    minZ: bMinZ,
+    maxZ: bMaxZ,
+    r00,
+    r01,
+    r02,
+    r10,
+    r11,
+    r12,
+    r20,
+    r21,
+    r22,
+  } = t;
+  const n = Math.floor(positions.length / 3);
+  let count = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (let i = 0; i < n; i += 1) {
+    const i3 = i * 3;
+    const px = positions[i3];
+    if (px < bMinX || px > bMaxX) continue;
+    const py = positions[i3 + 1];
+    if (py < bMinY || py > bMaxY) continue;
+    const pz = positions[i3 + 2];
+    if (pz < bMinZ || pz > bMaxZ) continue;
+    const dx = px - cx;
+    const dy = py - cy;
+    const dz = pz - cz;
+    const lx = r00 * dx + r01 * dy + r02 * dz;
+    if (lx < -hx || lx > hx) continue;
+    const ly = r10 * dx + r11 * dy + r12 * dz;
+    if (ly < -hy || ly > hy) continue;
+    const lz = r20 * dx + r21 * dy + r22 * dz;
+    if (lz < -hz || lz > hz) continue;
+    count += 1;
+    if (lx < minX) minX = lx;
+    if (lx > maxX) maxX = lx;
+    if (ly < minY) minY = ly;
+    if (ly > maxY) maxY = ly;
+    if (lz < minZ) minZ = lz;
+    if (lz > maxZ) maxZ = lz;
   }
-  let minX = inside.localX[0];
-  let maxX = minX;
-  let minY = inside.localY[0];
-  let maxY = minY;
-  let minZ = inside.localZ[0];
-  let maxZ = minZ;
-  for (let i = 1; i < inside.count; i++) {
-    const x = inside.localX[i];
-    const y = inside.localY[i];
-    const z = inside.localZ[i];
-    if (x < minX) minX = x;
-    else if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    else if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z;
-    else if (z > maxZ) maxZ = z;
+
+  if (count < 3) {
+    return { center: psr.center, size: psr.size, rotation: psr.rotation };
   }
   const cxLocal = (minX + maxX) / 2;
   const cyLocal = (minY + maxY) / 2;
   const czLocal = (minZ + maxZ) / 2;
-  const { q } = rotationQuaternions(psr.rotation);
-  const offset = new THREE.Vector3(cxLocal, cyLocal, czLocal).applyQuaternion(q);
-  const newCenter: Vec3 = [
-    psr.center[0] + offset.x,
-    psr.center[1] + offset.y,
-    psr.center[2] + offset.z,
-  ];
+  const offset = new THREE.Vector3(cxLocal, cyLocal, czLocal).applyQuaternion(t.q);
+  const newCenter: Vec3 = [cx + offset.x, cy + offset.y, cz + offset.z];
   const newSize = clampSize([
     maxX - minX + 2 * padding,
     maxY - minY + 2 * padding,
@@ -114,13 +166,56 @@ export function fitSize(positions: Float32Array, psr: Psr, padding: number = 0.0
 }
 
 export function fitBottom(positions: Float32Array, psr: Psr): Psr {
-  const inside = collectInsidePoints(positions, psr);
-  if (inside.count === 0) {
-    return { center: psr.center, size: psr.size, rotation: psr.rotation };
+  const {
+    cx,
+    cy,
+    cz,
+    hx,
+    hy,
+    hz,
+    minX: bMinX,
+    maxX: bMaxX,
+    minY: bMinY,
+    maxY: bMaxY,
+    minZ: bMinZ,
+    maxZ: bMaxZ,
+    r00,
+    r01,
+    r02,
+    r10,
+    r11,
+    r12,
+    r20,
+    r21,
+    r22,
+  } = buildBoxTransform(psr);
+  const n = Math.floor(positions.length / 3);
+  let count = 0;
+  let zMin = Infinity;
+
+  for (let i = 0; i < n; i += 1) {
+    const i3 = i * 3;
+    const px = positions[i3];
+    if (px < bMinX || px > bMaxX) continue;
+    const py = positions[i3 + 1];
+    if (py < bMinY || py > bMaxY) continue;
+    const pz = positions[i3 + 2];
+    if (pz < bMinZ || pz > bMaxZ) continue;
+    const dx = px - cx;
+    const dy = py - cy;
+    const dz = pz - cz;
+    const lx = r00 * dx + r01 * dy + r02 * dz;
+    if (lx < -hx || lx > hx) continue;
+    const ly = r10 * dx + r11 * dy + r12 * dz;
+    if (ly < -hy || ly > hy) continue;
+    const lz = r20 * dx + r21 * dy + r22 * dz;
+    if (lz < -hz || lz > hz) continue;
+    count += 1;
+    if (pz < zMin) zMin = pz;
   }
-  let zMin = inside.worldZ[0];
-  for (let i = 1; i < inside.count; i++) {
-    if (inside.worldZ[i] < zMin) zMin = inside.worldZ[i];
+
+  if (count === 0) {
+    return { center: psr.center, size: psr.size, rotation: psr.rotation };
   }
   const newCz = zMin + psr.size[2] / 2;
   return {
@@ -131,28 +226,71 @@ export function fitBottom(positions: Float32Array, psr: Psr): Psr {
 }
 
 export function fitYaw(positions: Float32Array, psr: Psr): Psr {
-  const inside = collectInsidePoints(positions, psr);
-  if (inside.count < FIT_YAW_MIN_POINTS) {
-    return { center: psr.center, size: psr.size, rotation: psr.rotation };
-  }
+  const {
+    cx,
+    cy,
+    cz,
+    hx,
+    hy,
+    hz,
+    minX: bMinX,
+    maxX: bMaxX,
+    minY: bMinY,
+    maxY: bMaxY,
+    minZ: bMinZ,
+    maxZ: bMaxZ,
+    r00,
+    r01,
+    r02,
+    r10,
+    r11,
+    r12,
+    r20,
+    r21,
+    r22,
+  } = buildBoxTransform(psr);
+  const n = Math.floor(positions.length / 3);
+  let count = 0;
   let sumX = 0;
   let sumY = 0;
-  for (let i = 0; i < inside.count; i++) {
-    sumX += inside.worldX[i];
-    sumY += inside.worldY[i];
+  let sumXX = 0;
+  let sumXY = 0;
+  let sumYY = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const i3 = i * 3;
+    const px = positions[i3];
+    if (px < bMinX || px > bMaxX) continue;
+    const py = positions[i3 + 1];
+    if (py < bMinY || py > bMaxY) continue;
+    const pz = positions[i3 + 2];
+    if (pz < bMinZ || pz > bMaxZ) continue;
+    const dx = px - cx;
+    const dy = py - cy;
+    const dz = pz - cz;
+    const lx = r00 * dx + r01 * dy + r02 * dz;
+    if (lx < -hx || lx > hx) continue;
+    const ly = r10 * dx + r11 * dy + r12 * dz;
+    if (ly < -hy || ly > hy) continue;
+    const lz = r20 * dx + r21 * dy + r22 * dz;
+    if (lz < -hz || lz > hz) continue;
+    count += 1;
+    sumX += dx;
+    sumY += dy;
+    sumXX += dx * dx;
+    sumXY += dx * dy;
+    sumYY += dy * dy;
   }
-  const meanX = sumX / inside.count;
-  const meanY = sumY / inside.count;
-  let a = 0;
-  let b = 0;
-  let d = 0;
-  for (let i = 0; i < inside.count; i++) {
-    const dx = inside.worldX[i] - meanX;
-    const dy = inside.worldY[i] - meanY;
-    a += dx * dx;
-    b += dx * dy;
-    d += dy * dy;
+
+  if (count < FIT_YAW_MIN_POINTS) {
+    return { center: psr.center, size: psr.size, rotation: psr.rotation };
   }
+  const meanX = sumX / count;
+  const meanY = sumY / count;
+  const a = sumXX - count * meanX * meanX;
+  const b = sumXY - count * meanX * meanY;
+  const d = sumYY - count * meanY * meanY;
+
   const tr = a + d;
   const det = a * d - b * b;
   const disc = Math.max(0, (tr / 2) * (tr / 2) - det);

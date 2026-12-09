@@ -76,6 +76,7 @@ import {
   type VideoHandleObb,
   type VideoPreviewObb,
   type VideoHandleKeypoints,
+  type VideoPolyEditPreview,
 } from "./VideoKonvaInteractionLayer";
 import {
   VideoPlaybackOverlay,
@@ -166,6 +167,7 @@ const EMPTY_SAM_MASK_RECORDS: RasterMaskRenderRecord<"interactive">[] = [];
 const EMPTY_SESSION_POINTS: { pt: [number, number]; polarity: 1 | 0; obj?: number }[] = [];
 const EMPTY_SESSION_BOXES: { bbox: [number, number, number, number]; obj?: number }[] = [];
 const EMPTY_ANNOTATIONS: AnnotationResponse[] = [];
+const EMPTY_ENTRIES: never[] = [];
 const EMPTY_AI_BOXES: AiBox[] = [];
 const EMPTY_LOCKED = new Set<string>();
 const EMPTY_SELECTED_IDS: string[] = [];
@@ -606,7 +608,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       lockedTrackIds,
       readOnly,
       drag: null,
-      currentFrameEntries: [],
+      currentFrameEntries: EMPTY_ENTRIES,
       issuePixelFeedbacks,
       onUpdate: (onUpdate ?? noopUpdate) as Parameters<
         typeof useVideoPlaybackController
@@ -768,11 +770,41 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [frameIndex, pendingDrawing],
     );
 
+    const [pendingGeometryOverrides, setPendingGeometryOverrides] = useState<
+      Map<string, AnnotationResponse["geometry"]>
+    >(() => new Map());
+    useEffect(() => {
+      setPendingGeometryOverrides((prev) => (prev.size === 0 ? prev : new Map()));
+    }, [annotations]);
+
+    const effectiveAnnotations = useMemo(() => {
+      if (pendingGeometryOverrides.size === 0) return annotations;
+      return annotations.map((ann) => {
+        const override = pendingGeometryOverrides.get(ann.id);
+        return override ? { ...ann, geometry: override } : ann;
+      });
+    }, [annotations, pendingGeometryOverrides]);
+
+    const handleOptimisticUpdate = useCallback(
+      (
+        annotation: AnnotationResponse,
+        geometry: Parameters<NonNullable<VideoKonvaStageProps["onUpdate"]>>[1],
+      ) => {
+        setPendingGeometryOverrides((prev) => {
+          const next = new Map(prev);
+          next.set(annotation.id, geometry);
+          return next;
+        });
+        onUpdate?.(annotation, geometry);
+      },
+      [onUpdate],
+    );
+
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
       () =>
         deriveVideoFrameViews({
-          annotations,
+          annotations: effectiveAnnotations,
           frameIndex,
           selectedId,
           selectedIds,
@@ -786,7 +818,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           samplingStep,
         }),
       [
-        annotations,
+        effectiveAnnotations,
         frameIndex,
         hiddenTrackIds,
         lockedTrackIds,
@@ -1067,6 +1099,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const videoTracks = useMemo(() => annotations.filter(isVideoTrack), [annotations]);
     const qualityWarnings = useMemo(() => {
+      if (isPlaybackActive) return [];
       const warnings: string[] = [];
       const maxGap = Math.max(30, Math.round(timebase.fps * 2));
       for (const ann of videoTracks) {
@@ -1096,13 +1129,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         }
       }
       return [...new Set(warnings)].slice(0, 3);
-    }, [frameViews.entries, timebase.fps, videoTracks]);
+    }, [frameViews.entries, isPlaybackActive, timebase.fps, videoTracks]);
 
     const interaction = useVideoKonvaInteraction({
       containerRef,
       vpRef,
       size,
-      annotations,
+      annotations: effectiveAnnotations,
       entries: frameViews.entries,
       maskEntries: selectableMaskRecords,
       ghost: frameViews.ghost,
@@ -1120,11 +1153,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onSelect: onSelect ?? noopSelect,
       onCreate: onCreate ?? noopCreate,
       onPendingDraw,
-      onUpdate: onUpdate ?? noopUpdate,
+      onUpdate: onUpdate ? handleOptimisticUpdate : noopUpdate,
       onSamPrompt,
       samPolarity,
     });
-    const { drag } = interaction;
+    const { drag, isDragging, subscribeLiveDrag } = interaction;
+    const isDraggingRef = useRef(isDragging);
+    isDraggingRef.current = isDragging;
     const pointDrag =
       (drag?.kind === "polyMove" || drag?.kind === "polyVertex") &&
       drag.id === selectedId &&
@@ -1133,6 +1168,52 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       !isPlaybackActive
         ? drag
         : null;
+    const polyEditPreview = useMemo<VideoPolyEditPreview | null>(() => {
+      if (!pointDrag) return null;
+      const entry = frameViews.entries.find((e) => e.id === pointDrag.id);
+      if (!entry) return null;
+      return {
+        id: entry.id,
+        points: pointDrag.current,
+        holes: pointDrag.kind === "polyMove" ? pointDrag.currentHoles : entry.holes,
+        open: Boolean(entry.open),
+        color: entry.color,
+      };
+    }, [frameViews.entries, pointDrag]);
+    const polyVertexLayerRef = useRef<Konva.Layer>(null);
+    const polyVertexRefs = useRef<(Konva.Circle | null)[]>([]);
+    const creationScopeHintRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      if (!isDragging) return;
+      return subscribeLiveDrag((live) => {
+        if (!live) return;
+        if (live.kind === "polyMove" || live.kind === "polyVertex") {
+          const pts = live.current;
+          for (let i = 0; i < pts.length; i += 1) {
+            const node = polyVertexRefs.current[i];
+            if (node) {
+              node.setAttrs({ x: pts[i][0] * size.w, y: pts[i][1] * size.h });
+            }
+          }
+          polyVertexLayerRef.current?.batchDraw();
+          return;
+        }
+        if (live.kind === "draw" && creationScopeHintRef.current) {
+          const geom = normalizeGeom(live.start, live.current);
+          const curVp = vpRef.current;
+          const left = Math.max(
+            8,
+            Math.min(curVp.tx + geom.x * size.w * curVp.scale, viewportSize.w - 240),
+          );
+          const top = Math.max(
+            8,
+            Math.min(curVp.ty + geom.y * size.h * curVp.scale - 30, viewportSize.h - 90),
+          );
+          creationScopeHintRef.current.style.setProperty("--creation-scope-left", `${left}px`);
+          creationScopeHintRef.current.style.setProperty("--creation-scope-top", `${top}px`);
+        }
+      });
+    }, [isDragging, subscribeLiveDrag, size.w, size.h, vpRef, viewportSize.w, viewportSize.h]);
 
     const pointsDraft = useVideoPolygonDraft();
     const pointsOwnerRef = useRef<VideoDrawingDraft | null>(null);
@@ -1166,7 +1247,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (!isVideoToolEnabled || isVideoToolEnabled(videoTool));
     useEffect(() => {
       keypointOwnerRef.current = null;
-      setKeypointDraft([]);
+      setKeypointDraft((prev) => (prev.length === 0 ? prev : []));
     }, [frameIndex, keypointSchema?.nodes.length, videoTool]);
 
     useEffect(() => {
@@ -1718,29 +1799,32 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const contextMenuItems = useMemo<DropdownItem[]>(
       () =>
-        buildVideoContextMenuItems({
-          contextMenuAnnotation,
-          selectedAnnotation,
-          contextMenuTargetId,
-          selectedVideoBboxes,
-          readOnly,
-          frameIndex,
-          trackActions,
-          canDeleteSelectedTrackKeyframe,
-          deleteSelectedTrackKeyframe,
-          onChangeUserBoxClass,
-          onComposeTracks,
-          onConvertToBboxes,
-          onDelete,
-          onPropagateTrack,
-          onToggleHiddenTrack,
-          onToggleLockedTrack,
-          hiddenTrackIds,
-          lockedTrackIds,
-          maskKeyframeActions,
-        }),
+        !contextMenu.open
+          ? []
+          : buildVideoContextMenuItems({
+              contextMenuAnnotation,
+              selectedAnnotation,
+              contextMenuTargetId,
+              selectedVideoBboxes,
+              readOnly,
+              frameIndex,
+              trackActions,
+              canDeleteSelectedTrackKeyframe,
+              deleteSelectedTrackKeyframe,
+              onChangeUserBoxClass,
+              onComposeTracks,
+              onConvertToBboxes,
+              onDelete,
+              onPropagateTrack,
+              onToggleHiddenTrack,
+              onToggleLockedTrack,
+              hiddenTrackIds,
+              lockedTrackIds,
+              maskKeyframeActions,
+            }),
       [
         canDeleteSelectedTrackKeyframe,
+        contextMenu.open,
         contextMenuAnnotation,
         contextMenuTargetId,
         deleteSelectedTrackKeyframe,
@@ -2202,8 +2286,38 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [keypointDrawEnabled, onSpacePanDragStart, pausePlayback, spacePan],
     );
 
+    const panPendingDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+    const panRafRef = useRef<number | null>(null);
+    useEffect(
+      () => () => {
+        if (panRafRef.current !== null) window.cancelAnimationFrame(panRafRef.current);
+      },
+      [],
+    );
+
     const onPointerMove = useCallback(
       (evt: ReactPointerEvent<HTMLDivElement>) => {
+        const start = panRef.current;
+        if (start) {
+          const dx = evt.clientX - start.x;
+          const dy = evt.clientY - start.y;
+          panRef.current = { x: evt.clientX, y: evt.clientY };
+          panPendingDeltaRef.current.dx += dx;
+          panPendingDeltaRef.current.dy += dy;
+          if (panRafRef.current === null) {
+            panRafRef.current = window.requestAnimationFrame(() => {
+              panRafRef.current = null;
+              const { dx: accDx, dy: accDy } = panPendingDeltaRef.current;
+              panPendingDeltaRef.current.dx = 0;
+              panPendingDeltaRef.current.dy = 0;
+              if (accDx !== 0 || accDy !== 0) {
+                setVp((cur) => ({ ...cur, tx: cur.tx + accDx, ty: cur.ty + accDy }));
+              }
+            });
+          }
+          return;
+        }
+        if (isDraggingRef.current) return;
         showPlaybackOverlay();
         if (onCursorMove || pointsDrawEnabled || maskToolActive) {
           const rect = containerRef.current?.getBoundingClientRect();
@@ -2255,12 +2369,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             maskStrokeRef.current = { lastX: x, lastY: y };
           }
         }
-        const start = panRef.current;
-        if (!start) return;
-        const dx = evt.clientX - start.x;
-        const dy = evt.clientY - start.y;
-        panRef.current = { x: evt.clientX, y: evt.clientY };
-        setVp((cur) => ({ ...cur, tx: cur.tx + dx, ty: cur.ty + dy }));
       },
       [
         isPlaybackActive,
@@ -2346,6 +2454,33 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         markWorkbenchPrimaryAssetReady(manifest.task_id);
       }
     }, [manifest?.task_id, frameSource, sourceStatus]);
+
+    const combinedOverlayLabels = useMemo(
+      () => (maskLabels.length === 0 ? frameViews.labels : [...frameViews.labels, ...maskLabels]),
+      [frameViews.labels, maskLabels],
+    );
+    const annotationMaskRecords = useMemo(
+      () => displayedMaskRecords.filter((record) => record.source === "annotation"),
+      [displayedMaskRecords],
+    );
+    const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+    const handleAiSelect = useCallback((id: string) => onSelect?.(id), [onSelect]);
+    const handleOverlaySeek = useCallback(
+      (frame: number) => {
+        showPlaybackOverlay();
+        pausePlayback({ snapToGrid: false });
+        seekToFrame(frame, { recordHistory: true });
+      },
+      [pausePlayback, seekToFrame, showPlaybackOverlay],
+    );
+    const handleOverlaySeekBookmark = useCallback(
+      (targetFrame: number) => seekToFrame(targetFrame, { recordHistory: true }),
+      [seekToFrame],
+    );
+    const handleOverlaySeekChapter = useCallback(
+      (_chapterId: string, frame: number) => seekToFrame(frame, { recordHistory: true }),
+      [seekToFrame],
+    );
 
     if (isLoading || (sourceStatus === "preparing" && !manifest?.video_url)) {
       return (
@@ -2440,17 +2575,27 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         onPointerLeave={onPointerLeave}
         onDoubleClick={isPointsDrawTool || keypointDrawEnabled ? undefined : fitViewport}
       >
-        <video
-          ref={setVideoNode}
-          data-testid="video-konva-source"
-          src={manifest.video_url || undefined}
-          poster={manifest.poster_url ?? undefined}
-          crossOrigin="anonymous"
-          preload="auto"
-          playsInline
-          className={styles.hiddenVideo}
-        />
         <div className={styles.konvaHost}>
+          <video
+            ref={setVideoNode}
+            data-testid="video-konva-source"
+            src={manifest.video_url || undefined}
+            poster={manifest.poster_url ?? undefined}
+            crossOrigin="anonymous"
+            preload="auto"
+            playsInline
+            className={`${styles.videoPlane}${!isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}`}
+            // eslint-disable-next-line no-restricted-syntax -- GPU-composited video plane tracks viewport affine transform without 2D canvas blits.
+            style={
+              {
+                "--video-w": `${size.w}px`,
+                "--video-h": `${size.h}px`,
+                "--video-tx": `${vp.tx}px`,
+                "--video-ty": `${vp.ty}px`,
+                "--video-scale": vp.scale,
+              } as CSSProperties
+            }
+          />
           <Stage
             ref={stageRef}
             width={viewportSize.w || 1}
@@ -2476,7 +2621,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             />
             <VideoKonvaTracksLayer
               entries={frameViews.entries}
-              pointDrag={pointDrag}
+              hiddenEntryId={polyEditPreview?.id ?? null}
               previews={frameViews.previews}
               ghost={frameViews.ghost}
               carryOverGhosts={frameViews.carryOverGhosts}
@@ -2484,6 +2629,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               scale={vp.scale}
               visual={visual}
               keypointSchema={keypointSchema}
+              isPlaybackActive={isPlaybackActive}
             />
             <VideoKonvaMaskLayer
               records={displayedMaskRecords}
@@ -2544,29 +2690,32 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             )}
             <VideoKonvaOverlayLayer
               pendingDraft={pendingDraft}
-              labels={[...frameViews.labels, ...maskLabels]}
+              labels={combinedOverlayLabels}
               size={size}
               scale={vp.scale}
               visual={visual}
+              isPlaybackActive={isPlaybackActive}
             />
             <VideoKonvaAiLayer
               boxes={frameAiBoxes}
               size={size}
               scale={vp.scale}
               selectedId={selectedId}
-              listening={videoTool === "select" && !readOnly}
+              listening={videoTool === "select" && !readOnly && !isDragging && !isPlaybackActive}
               visual={visual}
-              onSelect={(id) => onSelect?.(id)}
+              onSelect={handleAiSelect}
             />
             <VideoKonvaInteractionLayer
               size={size}
               scale={vp.scale}
               drag={drag}
+              subscribeLiveDrag={subscribeLiveDrag}
               handleBox={handleBox}
               preview={preview}
               handleObb={handleObb}
               previewObb={previewObb}
               handleKeypoints={handleKeypoints}
+              polyEditPreview={polyEditPreview}
               onResizeHandlePointerDown={interaction.onResizeHandlePointerDown}
               onObbResizePointerDown={interaction.onObbResizePointerDown}
               onObbRotatePointerDown={interaction.onObbRotatePointerDown}
@@ -2727,10 +2876,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 const livePoints = pointDrag?.current ?? entry.points;
                 const hex = colorToHex(entry.color);
                 return (
-                  <Layer name="poly-edit">
+                  <Layer ref={polyVertexLayerRef} name="poly-edit" listening={!isDragging}>
                     {livePoints.map(([px, py], i) => (
                       <Circle
                         key={i}
+                        ref={(el) => {
+                          polyVertexRefs.current[i] = el;
+                        }}
                         x={px * size.w}
                         y={py * size.h}
                         radius={5 / vp.scale}
@@ -2738,6 +2890,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                         fill="white"
                         stroke={hex}
                         strokeWidth={1.5 / vp.scale}
+                        perfectDrawEnabled={false}
+                        shadowForStrokeEnabled={false}
                         onPointerDown={(e) =>
                           interaction.onVertexPointerDown(selectedId, i, livePoints, e)
                         }
@@ -2813,6 +2967,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           </Stage>
           {creationScopeHint && (
             <div
+              ref={creationScopeHintRef}
               data-testid="video-creation-scope-hint"
               data-source-frame-index={creationScopeHint.frameIndex}
               className="pointer-events-none absolute left-[var(--creation-scope-left)] top-[var(--creation-scope-top)] z-local-3 max-w-[calc(100%-16px)] rounded border border-border bg-card px-2 py-1 text-xs text-foreground shadow-sm"
@@ -2842,14 +2997,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           />
           <VideoStageCommentBadges
             entries={frameViews.entries}
-            maskRecords={displayedMaskRecords.filter((record) => record.source === "annotation")}
+            maskRecords={annotationMaskRecords}
             annotations={annotations}
             counts={drag ? undefined : annotationCommentCounts}
             imgW={size.w}
             imgH={size.h}
             vp={vp}
             viewportSize={viewportSize}
-            selectedIds={new Set(selectedIds)}
+            selectedIds={selectedIdsSet}
             onOpenAnnotationComments={onOpenAnnotationComments}
             interactive={annotationCommentBadgesInteractive}
           />
@@ -2906,17 +3061,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           visible={playbackOverlayVisible && !drag}
           interactive
           highlightAction={highlightAction}
-          onSeek={(frame) => {
-            showPlaybackOverlay();
-            pausePlayback({ snapToGrid: false });
-            seekToFrame(frame, { recordHistory: true });
-          }}
+          onSeek={handleOverlaySeek}
           onSeekByFrames={seekOverlayByFrames}
           onTogglePlay={controls.togglePlayback}
           onLoopRegionChange={setNormalizedLoopRegion}
           onClearLoopRegion={clearLoopRegion}
-          onSeekBookmark={(targetFrame) => seekToFrame(targetFrame, { recordHistory: true })}
-          onSeekChapter={(_, frame) => seekToFrame(frame, { recordHistory: true })}
+          onSeekBookmark={handleOverlaySeekBookmark}
+          onSeekChapter={handleOverlaySeekChapter}
           onRangeSelect={timelineChapterControls?.onRangeSelect}
           hoveredChapterId={timelineChapterControls?.hoveredChapterId ?? null}
           onHoverChapter={timelineChapterControls?.onHoverChapter}

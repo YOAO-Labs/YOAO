@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type Node from "three/src/nodes/core/Node.js";
 import type UniformNode from "three/src/nodes/core/UniformNode.js";
-import { clamp, float, mat3, mat4, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, clamp, float, mat3, mat4, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 
 import type { SensorCalibration } from "@/types";
 
@@ -110,8 +110,6 @@ export function createCameraTextureColorNode(
   emptyDepthTexture.needsUpdate = true;
   const colorizationEnabled = uniform(0);
   const slots: CameraTextureSlot[] = [];
-  let bestColor = baseColorNode;
-  let bestScore = float(1e9) as unknown as Node<"float">;
 
   for (let index = 0; index < 6; index += 1) {
     const extrinsic = uniform(new THREE.Matrix4());
@@ -120,57 +118,85 @@ export function createCameraTextureColorNode(
     const width = uniform(1);
     const height = uniform(1);
     const enabled = uniform(0);
-    const cameraPoint = mat4(rect).mul(mat4(extrinsic).mul(vec4(positionNode, 1)));
-    const projected = mat3(intrinsic).mul(cameraPoint.xyz);
-    const depth = projected.z;
-    const pixel = projected.xy.div(depth);
-    const normalizedUv = vec2(pixel.x.div(width), float(1).sub(pixel.y.div(height)));
-    const slot: CameraTextureSlot = {
-      colorTextureNode: texture(
-        emptyColorTexture,
-        normalizedUv,
-      ) as unknown as CameraTextureSlot["colorTextureNode"],
-      depthTextureNode: texture(
-        emptyDepthTexture,
-        normalizedUv,
-      ) as unknown as CameraTextureSlot["depthTextureNode"],
+    const colorTextureNode = texture(
+      emptyColorTexture,
+      vec2(0, 0),
+    ) as unknown as CameraTextureSlot["colorTextureNode"];
+    const depthTextureNode = texture(
+      emptyDepthTexture,
+      vec2(0, 0),
+    ) as unknown as CameraTextureSlot["depthTextureNode"];
+    slots.push({
+      colorTextureNode,
+      depthTextureNode,
       extrinsic,
       rect,
       intrinsic,
       width,
       height,
       enabled,
-    };
-    const rasterDepth = slot.depthTextureNode.r;
-    const inside = depth
-      .greaterThan(0)
-      .and(pixel.x.greaterThanEqual(0))
-      .and(pixel.x.lessThan(slot.width))
-      .and(pixel.y.greaterThanEqual(0))
-      .and(pixel.y.lessThan(slot.height));
-    const visible = inside
-      .and(depth.sub(rasterDepth).lessThanEqual(0.1))
-      .and(slot.enabled.greaterThan(0.5));
-    const centered = pixel
-      .sub(vec2(slot.width.div(2), slot.height.div(2)))
-      .div(vec2(slot.width, slot.height));
-    const score = centered.dot(centered);
-    const better = visible.and(score.lessThan(bestScore));
-    bestColor = better.select(slot.colorTextureNode.rgb, bestColor);
-    bestScore = better.select(score, bestScore);
-    slots.push(slot);
+    });
   }
 
-  const clampedColor = clamp(bestColor, 0, 1) as unknown as Node<"vec3">;
-  const gammaAdjusted = clampedColor.pow(vec3(adjust.inverseGamma));
-  const adjustedColor = clamp(
-    gammaAdjusted.sub(0.5).mul(adjust.contrast).add(0.5).add(adjust.brightness),
-    0,
-    1,
-  ) as unknown as Node<"vec3">;
-  const node = colorizationEnabled
-    .greaterThan(0.5)
-    .select(adjustedColor, baseColorNode) as unknown as Node<"vec3">;
+  const evaluateColor = Fn(() => {
+    const outColor = baseColorNode.toVar();
+    If(colorizationEnabled.greaterThan(0.5), () => {
+      const bestColor = baseColorNode.toVar();
+      const bestScore = float(1e9).toVar();
+      for (let index = 0; index < slots.length; index += 1) {
+        const slot = slots[index];
+        If(slot.enabled.greaterThan(0.5), () => {
+          const cameraPoint = mat4(slot.rect).mul(mat4(slot.extrinsic).mul(vec4(positionNode, 1)));
+          const projected = mat3(slot.intrinsic).mul(cameraPoint.xyz);
+          const depth = projected.z;
+          If(depth.greaterThan(0), () => {
+            const pixel = projected.xy.div(depth);
+            const inside = pixel.x
+              .greaterThanEqual(0)
+              .and(pixel.x.lessThan(slot.width))
+              .and(pixel.y.greaterThanEqual(0))
+              .and(pixel.y.lessThan(slot.height));
+            If(inside, () => {
+              const normalizedUv = vec2(
+                pixel.x.div(slot.width),
+                float(1).sub(pixel.y.div(slot.height)),
+              );
+              const rasterDepth = (
+                slot.depthTextureNode as unknown as { sample: (uv: Node<"vec2">) => Node<"vec4"> }
+              ).sample(normalizedUv).r;
+              If(depth.sub(rasterDepth).lessThanEqual(0.1), () => {
+                const centered = pixel
+                  .sub(vec2(slot.width.div(2), slot.height.div(2)))
+                  .div(vec2(slot.width, slot.height));
+                const score = centered.dot(centered);
+                If(score.lessThan(bestScore), () => {
+                  bestColor.assign(
+                    (
+                      slot.colorTextureNode as unknown as {
+                        sample: (uv: Node<"vec2">) => Node<"vec4">;
+                      }
+                    ).sample(normalizedUv).rgb,
+                  );
+                  bestScore.assign(score);
+                });
+              });
+            });
+          });
+        });
+      }
+      const clampedColor = clamp(bestColor, 0, 1);
+      const gammaAdjusted = clampedColor.pow(vec3(adjust.inverseGamma));
+      const adjustedColor = clamp(
+        gammaAdjusted.sub(0.5).mul(adjust.contrast).add(0.5).add(adjust.brightness),
+        0,
+        1,
+      );
+      outColor.assign(adjustedColor);
+    });
+    return outColor;
+  });
+
+  const node = evaluateColor() as unknown as Node<"vec3">;
 
   const updateSlot = (slot: CameraTextureSlot, sample?: GpuCameraTextureSample) => {
     slot.colorTextureNode.value = sample?.texture ?? emptyColorTexture;

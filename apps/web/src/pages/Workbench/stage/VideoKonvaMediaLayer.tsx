@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import Konva from "konva";
+import { memo, useEffect, useRef } from "react";
+import type Konva from "konva";
 import { Layer, Image as KonvaImage } from "react-konva";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
 import type { VideoFramePresentation } from "./videoStageControls";
@@ -16,6 +16,7 @@ interface VideoKonvaMediaLayerProps {
   viewport: { w: number; h: number };
   isPlaybackActive: boolean;
   smoothing?: boolean;
+  useGpuVideoPlane?: boolean;
 }
 
 export function pickMediaImageSource(
@@ -31,7 +32,7 @@ function isDrawableLayer(layer: Konva.Layer | null): layer is Konva.Layer {
   return !!layer && typeof (layer as { batchDraw?: unknown }).batchDraw === "function";
 }
 
-export function VideoKonvaMediaLayer({
+function VideoKonvaMediaLayerComponent({
   videoEl,
   bitmap,
   frameIndex,
@@ -43,22 +44,56 @@ export function VideoKonvaMediaLayer({
   viewport,
   isPlaybackActive,
   smoothing = true,
+  useGpuVideoPlane = true,
 }: VideoKonvaMediaLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
   const imageRef = useRef<Konva.Image>(null);
 
-  useEffect(() => {
-    const layer = layerRef.current;
-    if (!isPlaybackActive || !isDrawableLayer(layer) || !videoEl) return;
-    const anim = new Konva.Animation(() => {}, layer);
-    anim.start();
-    return () => {
-      anim.stop();
-    };
-  }, [isPlaybackActive, videoEl]);
+  const renderOnCanvas = !isPlaybackActive && (Boolean(bitmap) || !useGpuVideoPlane);
+  const imageSource = renderOnCanvas ? pickMediaImageSource(false, videoEl, bitmap) : undefined;
 
   useEffect(() => {
     if (isPlaybackActive) return;
+    const expectedSource = pickMediaImageSource(false, videoEl, bitmap);
+    const presentation = framePresentation;
+    const shouldPresent =
+      !!presentation &&
+      presentation.frameIndex === frameIndex &&
+      presentation.image === expectedSource &&
+      size.w > 0 &&
+      size.h > 0 &&
+      viewport.w > 0 &&
+      viewport.h > 0 &&
+      presentation.isCurrent() &&
+      !!onFramePresented;
+
+    if (!renderOnCanvas) {
+      if (!shouldPresent || !presentation) return;
+      let disposed = false;
+      let rafId: number | null = null;
+      const notifyNative = () => {
+        if (disposed || !presentation.isCurrent()) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (!disposed && presentation.isCurrent()) onFramePresented?.(presentation);
+        });
+      };
+      if (videoEl && videoEl.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        notifyNative();
+      } else if (videoEl) {
+        videoEl.addEventListener("loadeddata", notifyNative, { once: true });
+        videoEl.addEventListener("seeked", notifyNative, { once: true });
+      }
+      return () => {
+        disposed = true;
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        if (videoEl) {
+          videoEl.removeEventListener("loadeddata", notifyNative);
+          videoEl.removeEventListener("seeked", notifyNative);
+        }
+      };
+    }
+
     const layer = layerRef.current;
     if (!isDrawableLayer(layer)) return;
     const shouldNotify =
@@ -66,23 +101,11 @@ export function VideoKonvaMediaLayer({
       typeof frameIndex === "number" &&
       preciseFrameIndex === frameIndex &&
       !!onPreciseFramePainted;
-    const imageSource = pickMediaImageSource(false, videoEl, bitmap);
-    const presentation = framePresentation;
-    const shouldPresent =
-      !!presentation &&
-      presentation.frameIndex === frameIndex &&
-      presentation.image === imageSource &&
-      size.w > 0 &&
-      size.h > 0 &&
-      viewport.w > 0 &&
-      viewport.h > 0 &&
-      presentation.isCurrent() &&
-      !!onFramePresented;
     const eventName = "draw.mediaFramePaint";
     let disposed = false;
     const notify = () => {
       layer.off(eventName, notify);
-      if (disposed || imageRef.current?.image() !== imageSource || !layer.isVisible()) return;
+      if (disposed || imageRef.current?.image() !== expectedSource || !layer.isVisible()) return;
       if (shouldNotify) onPreciseFramePainted?.(frameIndex as number);
       if (shouldPresent && presentation?.isCurrent()) onFramePresented?.(presentation);
     };
@@ -90,7 +113,7 @@ export function VideoKonvaMediaLayer({
     const repaintNative = () => {
       if (!disposed) layer.batchDraw();
     };
-    if (videoEl && imageSource === videoEl) {
+    if (videoEl && expectedSource === videoEl) {
       videoEl.addEventListener("loadeddata", repaintNative);
       videoEl.addEventListener("seeked", repaintNative);
     }
@@ -98,13 +121,14 @@ export function VideoKonvaMediaLayer({
     return () => {
       disposed = true;
       if (shouldNotify || shouldPresent) layer.off(eventName, notify);
-      if (videoEl && imageSource === videoEl) {
+      if (videoEl && expectedSource === videoEl) {
         videoEl.removeEventListener("loadeddata", repaintNative);
         videoEl.removeEventListener("seeked", repaintNative);
       }
     };
   }, [
     isPlaybackActive,
+    renderOnCanvas,
     bitmap,
     videoEl,
     frameIndex,
@@ -118,10 +142,8 @@ export function VideoKonvaMediaLayer({
     viewport.h,
   ]);
 
-  const imageSource = pickMediaImageSource(isPlaybackActive, videoEl, bitmap);
-
   return (
-    <Layer name="media-bg" listening={false} ref={layerRef}>
+    <Layer name="media-bg" listening={false} visible={renderOnCanvas} ref={layerRef}>
       {imageSource && (
         <KonvaImage
           ref={imageRef}
@@ -131,9 +153,12 @@ export function VideoKonvaMediaLayer({
           width={size.w}
           height={size.h}
           listening={false}
+          perfectDrawEnabled={false}
           imageSmoothingEnabled={smoothing}
         />
       )}
     </Layer>
   );
 }
+
+export const VideoKonvaMediaLayer = memo(VideoKonvaMediaLayerComponent);

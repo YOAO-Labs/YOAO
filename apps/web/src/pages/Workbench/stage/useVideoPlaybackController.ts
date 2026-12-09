@@ -435,13 +435,15 @@ export function useVideoPlaybackController({
     metadataGenerationId: manifest?.metadata_generation_id,
     frameIndex,
     enabled: !isPlaybackActive && playableSource,
-    decodeEnabled: !frameClock.isSeeking || presentationRequest !== null,
+    decodeEnabled: true,
     bitmapBudgetBytes: performanceConfig.videoDecoderBitmapCacheBytes,
     chunkBudgetBytes: performanceConfig.videoChunkByteCacheBytes,
     prefetchFrames: performanceConfig.videoDecodePrefetchFrames,
   });
   const preciseBitmap =
     precise.bitmap && precise.bitmap.frameIndex === frameIndex ? precise.bitmap : null;
+  const preciseBitmapRef = useRef(preciseBitmap);
+  preciseBitmapRef.current = preciseBitmap;
   const nativeBitmap = activeBitmap && activeBitmap.frameIndex === frameIndex ? activeBitmap : null;
   const displayBitmap = isPlaybackActive ? null : (preciseBitmap ?? nativeBitmap);
   const displayBitmapRef = useRef(displayBitmap);
@@ -458,6 +460,7 @@ export function useVideoPlaybackController({
 
   const captureVerifiedFrame = useCallback(
     (video: HTMLVideoElement | null, targetFrame: number) => {
+      if (preciseBitmapRef.current?.frameIndex === targetFrame) return Promise.resolve(null);
       const evidence = getFrameEvidence(targetFrame);
       if (!video || !evidence || evidence.video !== video) return Promise.resolve(null);
       const epoch = sourceOwnerRef.current.epoch;

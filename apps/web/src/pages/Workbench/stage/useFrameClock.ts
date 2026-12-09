@@ -84,6 +84,7 @@ export function useFrameClock({
     null,
   );
   const nativeFrameRef = useRef<NativeVideoFrameEvidence | null>(null);
+  const lastEmittedFrameRef = useRef<number | null>(null);
   const mountedRef = useRef(false);
   const latestRef = useRef({ frameIndex, timebase, isPlaying, onFrameChange });
   latestRef.current = { frameIndex, timebase, isPlaying, onFrameChange };
@@ -187,6 +188,12 @@ export function useFrameClock({
     [patchDiagnostics],
   );
 
+  useEffect(() => {
+    if (!isPlaying && nativeFrameRef.current) {
+      setNativeFrame((cur) => (cur === nativeFrameRef.current ? cur : nativeFrameRef.current));
+    }
+  }, [isPlaying]);
+
   const updateFrameFromTime = useCallback(
     (mediaTime: number, source: FrameReadySource, video: HTMLVideoElement, epoch: number) => {
       if (
@@ -198,6 +205,7 @@ export function useFrameClock({
         return;
       const latest = latestRef.current;
       const mediaFrame = timeToFrame(mediaTime, latest.timebase);
+      const pending = pendingSeekRef.current;
       if (source === "rvfc") {
         const previous = nativeFrameRef.current;
         if (
@@ -209,15 +217,17 @@ export function useFrameClock({
         ) {
           const evidence = { frameIndex: mediaFrame, mediaTime, video, ownerEpoch: epoch };
           nativeFrameRef.current = evidence;
-          setNativeFrame(evidence);
+          if (!latest.isPlaying || pending) {
+            setNativeFrame(evidence);
+          }
         }
       }
-      const pending = pendingSeekRef.current;
       if (pending) {
         if (pending.ownerEpoch !== epoch || pending.frameIndex !== mediaFrame) {
           patchDiagnostics({ staleCallbacks: diagnosticsRef.current.staleCallbacks + 1 });
           return;
         }
+        lastEmittedFrameRef.current = mediaFrame;
         latest.onFrameChange(mediaFrame);
         if (getFrameEvidence(mediaFrame)) {
           recordSeek(pending, "rvfc");
@@ -230,7 +240,14 @@ export function useFrameClock({
         }
         return;
       }
-      if (latest.isPlaying) latest.onFrameChange(mediaFrame);
+      if (latest.isPlaying) {
+        diagnosticsRef.current = { ...diagnosticsRef.current, lastFrameReadySource: source };
+        if (lastEmittedFrameRef.current !== mediaFrame) {
+          lastEmittedFrameRef.current = mediaFrame;
+          latest.onFrameChange(mediaFrame);
+        }
+        return;
+      }
       patchDiagnostics({ lastFrameReadySource: source });
     },
     [getFrameEvidence, patchDiagnostics, recordSeek, settleSeek, videoRef],

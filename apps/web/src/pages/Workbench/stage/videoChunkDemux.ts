@@ -29,11 +29,17 @@ export type BuildEncodedVideoDecodePlanResult =
   | { ok: true; plan: EncodedVideoDecodePlan }
   | { ok: false; reason: PreciseFrameFallbackReason };
 
+const base64BytesCache = new Map<string, Uint8Array>();
+
 function decodeBase64ToBytes(b64: string): Uint8Array | null {
+  const cached = base64BytesCache.get(b64);
+  if (cached) return cached;
   try {
     const binary = atob(b64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    if (base64BytesCache.size >= 32) base64BytesCache.clear();
+    base64BytesCache.set(b64, bytes);
     return bytes;
   } catch {
     return null;

@@ -4,14 +4,14 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 
 import type { LidarAxisConvention } from "./geometry/axisConvention";
 import { isPointInPolygon, type ScreenPoint } from "./geometry/pointInPolygon";
+import { SpatialPointGrid } from "./geometry/spatialGrid";
 import { framePerspectiveBox } from "./geometry/viewFraming";
-import type { Psr, TriView } from "./geometry/triview";
+import { FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
   setClientCameraViewport,
-  subtractClientRect,
   PointCloudTriViewPass,
   type ClientRectSnapshot,
   type PointCloudVisibleRegions,
@@ -41,14 +41,16 @@ import {
   resolvePointCloudRenderPlan,
 } from "./rendering/pointCloudRenderScheduler";
 
-const DEFAULT_DECIMATE_THRESHOLD = 500_000;
+const DEFAULT_DECIMATE_THRESHOLD = 1_500_000;
 const WEBGPU_MIN_POINT_CAPACITY = 65_536;
+const INTERACTIVE_LOD_THRESHOLD = 800_000;
+const INTERACTIVE_LOD_TARGET_POINTS = 400_000;
+const TRIVIEW_CULL_THRESHOLD = 100_000;
 const POINT_CLOUD_TEST_PROBES_ENABLED = import.meta.env.DEV || import.meta.env.MODE === "e2e";
 
 function webGpuPointCapacity(pointCount: number): number {
-  let capacity = WEBGPU_MIN_POINT_CAPACITY;
-  while (capacity < pointCount) capacity *= 2;
-  return capacity;
+  if (pointCount <= WEBGPU_MIN_POINT_CAPACITY) return WEBGPU_MIN_POINT_CAPACITY;
+  return Math.ceil((pointCount * 1.15) / 4096) * 4096;
 }
 
 const NEIGHBOR_PAST_COLOR = 0x4a90d9;
@@ -154,6 +156,15 @@ export class PointCloudScene {
   private sourcePointCount = 0;
   private renderedPointCount = 0;
   private baseColors: Float32Array | null = null;
+  private usingCustomColors = false;
+  private hasPointMaskHighlight = false;
+  private spatialGrid: SpatialPointGrid | null = null;
+  private triViewBox: Psr | null = null;
+  private triViewLocalGeometry: THREE.BufferGeometry | null = null;
+  private triViewLocalCapacity = 0;
+  private lodIndexAttribute: THREE.BufferAttribute | null = null;
+  private orbitInteracting = false;
+  private lodRestoreTimer: number | null = null;
   private renderScheduler!: PointCloudRenderScheduler;
   private readonly triViewPass: PointCloudTriViewPass;
   private triViewLayout: TriViewClientLayout | null = null;
@@ -286,6 +297,12 @@ export class PointCloudScene {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.1;
     this.setOrbitMouseMode("orbit");
+    this.controls.addEventListener("start", () => {
+      this.setOrbitInteracting(true);
+    });
+    this.controls.addEventListener("end", () => {
+      this.scheduleLodRestore();
+    });
     this.controls.addEventListener("change", () => {
       this.onViewChange?.(this.getViewState());
       this.invalidateMain("orbit-controls");
@@ -374,10 +391,7 @@ export class PointCloudScene {
     const { renderMain, renderTri } = resolvePointCloudRenderPlan(dirtyMask, controlsChanged);
     const canvasRect = this.renderer.domElement.getBoundingClientRect();
     const mainRect = this.container.getBoundingClientRect();
-    let mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
-    for (const region of this.triViewPass.getOccludingRegions()) {
-      mainRegions = mainRegions.flatMap((piece) => subtractClientRect(piece, region));
-    }
+    const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
     let mainPasses = 0;
     let triPasses = 0;
     const previousAutoClear = this.renderer.autoClear;
@@ -670,6 +684,22 @@ export class PointCloudScene {
     this.sourcePointCount = total;
     this.renderedPointCount = rendered;
     this.baseColors = frame.heightColors;
+    this.usingCustomColors = false;
+    this.hasPointMaskHighlight = false;
+    this.spatialGrid = null;
+    this.lodIndexAttribute = null;
+    if (
+      !usesWebGpuNodePipeline(this.rendererStatus.actualBackend) &&
+      rendered > INTERACTIVE_LOD_THRESHOLD
+    ) {
+      const lodCount = INTERACTIVE_LOD_TARGET_POINTS;
+      const indices = new Uint32Array(lodCount);
+      const step = rendered / lodCount;
+      for (let i = 0; i < lodCount; i += 1) {
+        indices[i] = Math.floor(i * step);
+      }
+      this.lodIndexAttribute = new THREE.BufferAttribute(indices, 1);
+    }
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
     this.pointRaycastObject = pointRaycastObject;
@@ -677,7 +707,7 @@ export class PointCloudScene {
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
     if (!reusedWebGpuLayer) this.scene.add(this.points);
-    this.triViewPass.setGeometry(geom);
+    this.syncTriViewGeometry();
     this.prewarmTriView();
     this.invalidateTri();
     this.viewCenter.fromArray(frame.viewCenter);
@@ -757,9 +787,7 @@ export class PointCloudScene {
     const nx1 = Math.max(toNdcX(x0), toNdcX(x1));
     const ny0 = Math.min(toNdcY(y0), toNdcY(y1));
     const ny1 = Math.max(toNdcY(y0), toNdcY(y1));
-    return this.collectProjectedPoints(
-      (ndcX, ndcY) => ndcX >= nx0 && ndcX <= nx1 && ndcY >= ny0 && ndcY <= ny1,
-    );
+    return this.collectProjectedPoints(nx0, nx1, ny0, ny1, null);
   }
 
   private collectPointsInScreenPolygon(
@@ -771,14 +799,30 @@ export class PointCloudScene {
     const rect = this.container.getBoundingClientRect();
     const toNdcX = (cx: number) => ((cx - rect.left) / rect.width) * 2 - 1;
     const toNdcY = (cy: number) => -((cy - rect.top) / rect.height) * 2 + 1;
-    const ndcPolygon = polygon.map((p) => ({ x: toNdcX(p.x), y: toNdcY(p.y) }));
-    return this.collectProjectedPoints((ndcX, ndcY) =>
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const ndcPolygon = polygon.map((p) => {
+      const x = toNdcX(p.x);
+      const y = toNdcY(p.y);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      return { x, y };
+    });
+    return this.collectProjectedPoints(minX, maxX, minY, maxY, (ndcX, ndcY) =>
       isPointInPolygon({ x: ndcX, y: ndcY }, ndcPolygon),
     );
   }
 
   private collectProjectedPoints(
-    containsNdc: (ndcX: number, ndcY: number) => boolean,
+    minNdcX: number,
+    maxNdcX: number,
+    minNdcY: number,
+    maxNdcY: number,
+    containsNdc: ((ndcX: number, ndcY: number) => boolean) | null,
   ): { positions: Float32Array; indices: number[] } | null {
     const positions = this.getPointPositions();
     if (!positions) return null;
@@ -787,19 +831,35 @@ export class PointCloudScene {
       this.camera.projectionMatrix,
       this.camera.matrixWorldInverse,
     );
-    const v = new THREE.Vector4();
+    const e = vp.elements;
+    const m00 = e[0],
+      m01 = e[4],
+      m02 = e[8],
+      m03 = e[12];
+    const m10 = e[1],
+      m11 = e[5],
+      m12 = e[9],
+      m13 = e[13];
+    const m30 = e[3],
+      m31 = e[7],
+      m32 = e[11],
+      m33 = e[15];
     const out: number[] = [];
     const indices: number[] = [];
     const n = Math.floor(positions.length / 3);
-    for (let i = 0; i < n; i++) {
-      const px = positions[i * 3];
-      const py = positions[i * 3 + 1];
-      const pz = positions[i * 3 + 2];
-      v.set(px, py, pz, 1).applyMatrix4(vp);
-      if (v.w <= 0) continue;
-      const ndcX = v.x / v.w;
-      const ndcY = v.y / v.w;
-      if (containsNdc(ndcX, ndcY)) {
+    for (let i = 0; i < n; i += 1) {
+      const i3 = i * 3;
+      const px = positions[i3];
+      const py = positions[i3 + 1];
+      const pz = positions[i3 + 2];
+      const w = m30 * px + m31 * py + m32 * pz + m33;
+      if (w <= 0) continue;
+      const invW = 1 / w;
+      const ndcX = (m00 * px + m01 * py + m02 * pz + m03) * invW;
+      if (ndcX < minNdcX || ndcX > maxNdcX) continue;
+      const ndcY = (m10 * px + m11 * py + m12 * pz + m13) * invW;
+      if (ndcY < minNdcY || ndcY > maxNdcY) continue;
+      if (!containsNdc || containsNdc(ndcX, ndcY)) {
         out.push(px, py, pz);
         indices.push(i * this.pointIndexStride);
       }
@@ -884,8 +944,118 @@ export class PointCloudScene {
 
   setTriViewBox(box: Psr | null): void {
     if (!this.triViewPass.setBox(box)) return;
+    this.triViewBox = box;
+    this.syncTriViewGeometry();
     this.prewarmTriView();
     this.invalidateTri();
+  }
+
+  private getSpatialGrid(): SpatialPointGrid | null {
+    if (this.spatialGrid) return this.spatialGrid;
+    const geom = this.pointGeometry;
+    if (!geom || this.renderedPointCount === 0) return null;
+    const posAttr = geom.getAttribute("position") as THREE.BufferAttribute | undefined;
+    if (!posAttr) return null;
+    this.spatialGrid = new SpatialPointGrid(posAttr.array as Float32Array, this.renderedPointCount);
+    return this.spatialGrid;
+  }
+
+  private syncTriViewGeometry(): void {
+    const geom = this.pointGeometry;
+    if (!geom) {
+      this.triViewPass.setGeometry(null);
+      return;
+    }
+    const box = this.triViewBox;
+    if (!box || this.renderedPointCount <= TRIVIEW_CULL_THRESHOLD) {
+      this.triViewPass.setGeometry(geom);
+      return;
+    }
+    const grid = this.getSpatialGrid();
+    const posAttr = geom.getAttribute("position") as THREE.BufferAttribute | undefined;
+    const colAttr = geom.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (!grid || !posAttr || !colAttr) {
+      this.triViewPass.setGeometry(geom);
+      return;
+    }
+    const halfDiag = Math.hypot(box.size[0], box.size[1], box.size[2]) * 0.5 + FRAME_MARGIN + 0.5;
+    const extracted = grid.extractAabbPoints(
+      box.center[0] - halfDiag,
+      box.center[0] + halfDiag,
+      box.center[1] - halfDiag,
+      box.center[1] + halfDiag,
+      box.center[2] - halfDiag,
+      box.center[2] + halfDiag,
+      posAttr.array as Float32Array,
+      colAttr.array as Float32Array,
+      Math.floor(this.renderedPointCount * 0.25),
+    );
+    if (!extracted) {
+      this.triViewPass.setGeometry(geom);
+      return;
+    }
+    const needed = Math.max(1024, extracted.count);
+    if (!this.triViewLocalGeometry || needed > this.triViewLocalCapacity) {
+      this.triViewLocalGeometry?.dispose();
+      const cap = Math.max(16_384, Math.ceil((needed * 1.5) / 4096) * 4096);
+      const localGeom = new THREE.BufferGeometry();
+      const posBuf = new Float32Array(cap * 3);
+      const colBuf = new Float32Array(cap * 3);
+      if (extracted.count > 0) {
+        posBuf.set(extracted.positions);
+        colBuf.set(extracted.colors);
+      }
+      const pAttr = new THREE.BufferAttribute(posBuf, 3);
+      const cAttr = new THREE.BufferAttribute(colBuf, 3);
+      pAttr.setUsage(THREE.DynamicDrawUsage);
+      cAttr.setUsage(THREE.DynamicDrawUsage);
+      localGeom.setAttribute("position", pAttr);
+      localGeom.setAttribute("color", cAttr);
+      localGeom.setDrawRange(0, extracted.count);
+      this.triViewLocalGeometry = localGeom;
+      this.triViewLocalCapacity = cap;
+    } else {
+      const pAttr = this.triViewLocalGeometry.getAttribute("position") as THREE.BufferAttribute;
+      const cAttr = this.triViewLocalGeometry.getAttribute("color") as THREE.BufferAttribute;
+      if (extracted.count > 0) {
+        (pAttr.array as Float32Array).set(extracted.positions);
+        (cAttr.array as Float32Array).set(extracted.colors);
+        pAttr.clearUpdateRanges();
+        pAttr.addUpdateRange(0, extracted.count * 3);
+        pAttr.needsUpdate = true;
+        cAttr.clearUpdateRanges();
+        cAttr.addUpdateRange(0, extracted.count * 3);
+        cAttr.needsUpdate = true;
+      }
+      this.triViewLocalGeometry.setDrawRange(0, extracted.count);
+    }
+    this.triViewPass.setGeometry(this.triViewLocalGeometry);
+  }
+
+  private setOrbitInteracting(active: boolean): void {
+    if (this.lodRestoreTimer !== null) {
+      window.clearTimeout(this.lodRestoreTimer);
+      this.lodRestoreTimer = null;
+    }
+    if (this.orbitInteracting === active) return;
+    this.orbitInteracting = active;
+    if (
+      !usesWebGpuNodePipeline(this.rendererStatus.actualBackend) &&
+      this.pointGeometry &&
+      this.lodIndexAttribute
+    ) {
+      this.pointGeometry.setIndex(active ? this.lodIndexAttribute : null);
+      this.invalidateMain(active ? "orbit-lod-on" : "orbit-lod-off");
+    }
+  }
+
+  private scheduleLodRestore(): void {
+    if (!this.orbitInteracting) return;
+    if (this.lodRestoreTimer !== null) window.clearTimeout(this.lodRestoreTimer);
+    this.lodRestoreTimer = window.setTimeout(() => {
+      this.lodRestoreTimer = null;
+      this.setOrbitInteracting(false);
+    }, 120);
   }
 
   private prewarmTriView(): void {
@@ -1090,11 +1260,16 @@ export class PointCloudScene {
   setPointColors(colors: Float32Array | null) {
     const geom = this.pointGeometry;
     if (!geom) return;
+    if (colors === null && !this.usingCustomColors) return;
     const target = colors ?? this.baseColors;
     if (!target) return;
+    this.usingCustomColors = colors !== null;
     const attr = geom.getAttribute("color") as THREE.BufferAttribute;
     (attr.array as Float32Array).set(target);
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, target.length);
     attr.needsUpdate = true;
+    this.syncTriViewGeometry();
     this.invalidateMain();
     this.invalidateTri();
   }
@@ -1114,12 +1289,16 @@ export class PointCloudScene {
   }
 
   highlightPointMask(indices: readonly number[] | null) {
+    const isEmpty = !indices || indices.length === 0;
     if (this.webGpuPointLayer) {
+      if (isEmpty && !this.hasPointMaskHighlight) return;
+      this.hasPointMaskHighlight = !isEmpty;
       this.webGpuPointLayer.setSelection(indices, this.pointIndexStride);
       this.invalidateMain();
       this.invalidateTri();
       return;
     }
+    if (isEmpty && !this.hasPointMaskHighlight) return;
     const geom = this.pointGeometry;
     if (!geom) return;
     const base = this.baseColors;
@@ -1127,17 +1306,24 @@ export class PointCloudScene {
     const attr = geom.getAttribute("color") as THREE.BufferAttribute;
     const colors = attr.array as Float32Array;
     colors.set(base);
-    if (indices && indices.length > 0) {
-      const selected = new Set(indices);
+    if (!isEmpty && this.pointIndexStride > 0) {
       const count = Math.floor(colors.length / 3);
-      for (let i = 0; i < count; i += 1) {
-        if (!selected.has(i * this.pointIndexStride)) continue;
-        colors[i * 3] = 1;
-        colors[i * 3 + 1] = 0.12;
-        colors[i * 3 + 2] = 0.12;
+      for (let k = 0; k < indices.length; k += 1) {
+        const raw = indices[k];
+        if (raw % this.pointIndexStride !== 0) continue;
+        const i = raw / this.pointIndexStride;
+        if (i >= 0 && i < count) {
+          colors[i * 3] = 1;
+          colors[i * 3 + 1] = 0.12;
+          colors[i * 3 + 2] = 0.12;
+        }
       }
     }
+    this.hasPointMaskHighlight = !isEmpty;
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, this.renderedPointCount * 3);
     attr.needsUpdate = true;
+    this.syncTriViewGeometry();
     this.invalidateMain();
     this.invalidateTri();
   }
@@ -1462,7 +1648,29 @@ export class PointCloudScene {
     this.raycaster.setFromCamera(ndc, this.camera);
     const pointPickTarget =
       this.pointRaycastObject ?? (this.points instanceof THREE.Points ? this.points : null);
-    if (!pointPickTarget) return null;
+    if (!pointPickTarget || this.renderedPointCount === 0) return null;
+
+    const positionAttribute = pointPickTarget.geometry.getAttribute("position") as
+      | THREE.BufferAttribute
+      | undefined;
+    if (!positionAttribute) return null;
+
+    if (this.renderedPointCount > 10_000) {
+      const grid = this.getSpatialGrid();
+      if (grid) {
+        pointPickTarget.updateMatrixWorld(true);
+        const invMat = new THREE.Matrix4().copy(pointPickTarget.matrixWorld).invert();
+        const localRay = this.raycaster.ray.clone().applyMatrix4(invMat);
+        const hit = grid.raycast(localRay, 0.3, positionAttribute.array as Float32Array);
+        if (!hit || hit.index < 0 || hit.index >= this.renderedPointCount) return null;
+        const pointPosition = new THREE.Vector3().fromBufferAttribute(positionAttribute, hit.index);
+        pointPosition.applyMatrix4(pointPickTarget.matrixWorld);
+        return {
+          pointIndex: hit.index * this.pointIndexStride,
+          position: [pointPosition.x, pointPosition.y, pointPosition.z],
+        };
+      }
+    }
 
     const previousThreshold = this.raycaster.params.Points?.threshold ?? 1;
     this.raycaster.params.Points = {
@@ -1487,9 +1695,6 @@ export class PointCloudScene {
     ) {
       return null;
     }
-    const positionAttribute = pointPickTarget.geometry.getAttribute(
-      "position",
-    ) as THREE.BufferAttribute;
     const pointPosition = new THREE.Vector3().fromBufferAttribute(positionAttribute, hit.index);
     pointPickTarget.updateMatrixWorld(true);
     pointPosition.applyMatrix4(pointPickTarget.matrixWorld);
@@ -1614,6 +1819,15 @@ export class PointCloudScene {
       delete this.container.dataset.pointcloudLastInvalidateReason;
       delete this.container.dataset.pointcloudLastInvalidateAt;
     }
+    if (this.lodRestoreTimer !== null) {
+      window.clearTimeout(this.lodRestoreTimer);
+      this.lodRestoreTimer = null;
+    }
+    this.triViewLocalGeometry?.dispose();
+    this.triViewLocalGeometry = null;
+    this.triViewLocalCapacity = 0;
+    this.spatialGrid = null;
+    this.lodIndexAttribute = null;
     this.renderScheduler.dispose();
     this.removePoints();
     this.triViewPass.dispose();

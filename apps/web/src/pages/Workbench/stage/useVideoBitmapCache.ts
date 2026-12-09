@@ -32,6 +32,11 @@ interface OwnedVideoBitmap extends CachedVideoBitmap {
 }
 
 const DEFAULT_MAX_ITEMS = 48;
+const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
+
+function bitmapByteSize(entry: OwnedVideoBitmap): number {
+  return Math.max(1, entry.width) * Math.max(1, entry.height) * 4;
+}
 
 function closeBitmap(bitmap: ImageBitmap) {
   try {
@@ -63,9 +68,11 @@ export function useVideoBitmapCache({
   taskId,
   sourceKey = "",
   maxItems = DEFAULT_MAX_ITEMS,
-}: UseVideoBitmapCacheArgs) {
+  maxBytes = DEFAULT_MAX_BYTES,
+}: UseVideoBitmapCacheArgs & { maxBytes?: number }) {
   const supported = typeof window !== "undefined" && typeof window.createImageBitmap === "function";
   const cacheRef = useRef(new Map<string, OwnedVideoBitmap>());
+  const cacheBytesRef = useRef(0);
   const inFlightRef = useRef(new Map<string, symbol>());
   const ownerRef = useRef({ taskId, sourceKey, epoch: 0 });
   if (ownerRef.current.taskId !== taskId || ownerRef.current.sourceKey !== sourceKey) {
@@ -90,14 +97,21 @@ export function useVideoBitmapCache({
     (key: string, entry: OwnedVideoBitmap) => {
       const cache = cacheRef.current;
       const old = cache.get(key);
-      if (old) closeBitmap(old.bitmap);
+      if (old) {
+        cacheBytesRef.current = Math.max(0, cacheBytesRef.current - bitmapByteSize(old));
+        closeBitmap(old.bitmap);
+      }
       cache.delete(key);
       cache.set(key, entry);
-      while (cache.size > maxItems) {
+      cacheBytesRef.current += bitmapByteSize(entry);
+      while (cache.size > maxItems || (cache.size > 1 && cacheBytesRef.current > maxBytes)) {
         const oldestKey = cache.keys().next().value;
         if (!oldestKey) break;
         const oldest = cache.get(oldestKey);
-        if (oldest) closeBitmap(oldest.bitmap);
+        if (oldest) {
+          cacheBytesRef.current = Math.max(0, cacheBytesRef.current - bitmapByteSize(oldest));
+          closeBitmap(oldest.bitmap);
+        }
         cache.delete(oldestKey);
       }
       setDiagnostics((cur) => ({
@@ -109,21 +123,24 @@ export function useVideoBitmapCache({
       }));
       bumpVersion();
     },
-    [bumpVersion, maxItems, supported],
+    [bumpVersion, maxBytes, maxItems, supported],
   );
 
   useEffect(() => {
     const cache = cacheRef.current;
-    while (cache.size > maxItems) {
+    while (cache.size > maxItems || (cache.size > 1 && cacheBytesRef.current > maxBytes)) {
       const oldestKey = cache.keys().next().value;
       if (!oldestKey) break;
       const oldest = cache.get(oldestKey);
-      if (oldest) closeBitmap(oldest.bitmap);
+      if (oldest) {
+        cacheBytesRef.current = Math.max(0, cacheBytesRef.current - bitmapByteSize(oldest));
+        closeBitmap(oldest.bitmap);
+      }
       cache.delete(oldestKey);
     }
     setDiagnostics((cur) => ({ ...cur, supported, cacheSize: cache.size }));
     bumpVersion();
-  }, [bumpVersion, maxItems, supported]);
+  }, [bumpVersion, maxBytes, maxItems, supported]);
 
   const capture = useCallback(
     async (video: HTMLVideoElement | null, frameIndex: number, proof: VideoBitmapCaptureProof) => {
@@ -216,6 +233,7 @@ export function useVideoBitmapCache({
     ownerRef.current.epoch += 1;
     for (const entry of cacheRef.current.values()) closeBitmap(entry.bitmap);
     cacheRef.current.clear();
+    cacheBytesRef.current = 0;
     inFlightRef.current.clear();
     setActiveFrameIndex(null);
     setDiagnostics((cur) => ({
@@ -236,6 +254,7 @@ export function useVideoBitmapCache({
       ownerRef.current.epoch += 1;
       for (const entry of cache.values()) closeBitmap(entry.bitmap);
       cache.clear();
+      cacheBytesRef.current = 0;
       inFlight.clear();
     };
   }, []);

@@ -1,4 +1,4 @@
-import { memo, Fragment } from "react";
+import { memo, Fragment, useMemo } from "react";
 import { Rect, Line } from "react-konva";
 import type { VideoPolygonGeometry } from "@/types";
 import { colorToHex, hexToRgba } from "./colors";
@@ -42,16 +42,26 @@ function VideoKonvaTrackShapeComponent({
   const x = geom.x * size.w;
   const y = geom.y * size.h;
   const badge = 6 / scale;
-  const dash = dashed ? [6 / scale, 4 / scale] : undefined;
+  const dash = useMemo(() => (dashed ? [6 / scale, 4 / scale] : undefined), [dashed, scale]);
   const fill = hexToRgba(hex, fillAlpha(selected, visual));
   const minPts = open ? 2 : 3;
-  const rings = points && !open && holes?.length ? [{ points, holes }] : undefined;
+  const rings = useMemo(
+    () => (points && !open && holes?.length ? [{ points, holes }] : undefined),
+    [points, open, holes],
+  );
+  const flatPoints = useMemo(
+    () =>
+      points && points.length >= minPts
+        ? points.flatMap(([px, py]) => [px * size.w, py * size.h])
+        : null,
+    [points, minPts, size.w, size.h],
+  );
   return (
     <Fragment>
-      {points && points.length >= minPts ? (
+      {flatPoints ? (
         <Line
           name="video-track-shape"
-          points={points.flatMap(([px, py]) => [px * size.w, py * size.h])}
+          points={flatPoints}
           closed={!open}
           fillRule={rings ? "evenodd" : undefined}
           sceneFunc={
@@ -67,6 +77,8 @@ function VideoKonvaTrackShapeComponent({
           fill={open ? undefined : fill}
           lineCap="round"
           lineJoin="round"
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
           listening={false}
         />
       ) : (
@@ -80,6 +92,8 @@ function VideoKonvaTrackShapeComponent({
           strokeWidth={sw}
           dash={dash}
           fill={fill}
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
           listening={false}
         />
       )}
@@ -91,6 +105,8 @@ function VideoKonvaTrackShapeComponent({
           width={badge}
           height={badge}
           fill={PREDICTED_BADGE_HEX}
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
           listening={false}
         />
       )}

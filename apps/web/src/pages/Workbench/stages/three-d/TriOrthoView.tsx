@@ -199,10 +199,14 @@ export function TriOrthoView({
     if (!cssW || !cssH) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
+    const pixelW = Math.round(cssW * dpr);
+    const pixelH = Math.round(cssH * dpr);
+    if (canvas.width !== pixelW) canvas.width = pixelW;
+    if (canvas.height !== pixelH) canvas.height = pixelH;
+    const styleW = `${cssW}px`;
+    const styleH = `${cssH}px`;
+    if (canvas.style.width !== styleW) canvas.style.width = styleW;
+    if (canvas.style.height !== styleH) canvas.style.height = styleH;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

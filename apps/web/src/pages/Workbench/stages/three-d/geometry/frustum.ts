@@ -3,7 +3,6 @@ import * as THREE from "three";
 import type { SensorCalibration } from "@/types";
 
 import { fitBottom, fitYaw, psrFromPoints } from "./autofit";
-import { projectPoints } from "./projection";
 import type { Psr } from "./triview";
 
 type Vec3 = [number, number, number];
@@ -31,26 +30,98 @@ export function normalizeRect(ax: number, ay: number, bx: number, by: number): S
   };
 }
 
+function composeProjectionMatrix(calib: SensorCalibration): Float64Array {
+  const { extrinsic: e, intrinsic: k, rect } = calib;
+  let m00 = e[0],
+    m01 = e[1],
+    m02 = e[2],
+    m03 = e[3];
+  let m10 = e[4],
+    m11 = e[5],
+    m12 = e[6],
+    m13 = e[7];
+  let m20 = e[8],
+    m21 = e[9],
+    m22 = e[10],
+    m23 = e[11];
+  if (rect) {
+    const r00 = rect[0] * m00 + rect[1] * m10 + rect[2] * m20;
+    const r01 = rect[0] * m01 + rect[1] * m11 + rect[2] * m21;
+    const r02 = rect[0] * m02 + rect[1] * m12 + rect[2] * m22;
+    const r03 = rect[0] * m03 + rect[1] * m13 + rect[2] * m23 + rect[3];
+    const r10 = rect[4] * m00 + rect[5] * m10 + rect[6] * m20;
+    const r11 = rect[4] * m01 + rect[5] * m11 + rect[6] * m21;
+    const r12 = rect[4] * m02 + rect[5] * m12 + rect[6] * m22;
+    const r13 = rect[4] * m03 + rect[5] * m13 + rect[6] * m23 + rect[7];
+    const r20 = rect[8] * m00 + rect[9] * m10 + rect[10] * m20;
+    const r21 = rect[8] * m01 + rect[9] * m11 + rect[10] * m21;
+    const r22 = rect[8] * m02 + rect[9] * m12 + rect[10] * m22;
+    const r23 = rect[8] * m03 + rect[9] * m13 + rect[10] * m23 + rect[11];
+    m00 = r00;
+    m01 = r01;
+    m02 = r02;
+    m03 = r03;
+    m10 = r10;
+    m11 = r11;
+    m12 = r12;
+    m13 = r13;
+    m20 = r20;
+    m21 = r21;
+    m22 = r22;
+    m23 = r23;
+  }
+  const out = new Float64Array(12);
+  out[0] = k[0] * m00 + k[1] * m10 + k[2] * m20;
+  out[1] = k[0] * m01 + k[1] * m11 + k[2] * m21;
+  out[2] = k[0] * m02 + k[1] * m12 + k[2] * m22;
+  out[3] = k[0] * m03 + k[1] * m13 + k[2] * m23;
+  out[4] = k[3] * m00 + k[4] * m10 + k[5] * m20;
+  out[5] = k[3] * m01 + k[4] * m11 + k[5] * m21;
+  out[6] = k[3] * m02 + k[4] * m12 + k[5] * m22;
+  out[7] = k[3] * m03 + k[4] * m13 + k[5] * m23;
+  out[8] = k[6] * m00 + k[7] * m10 + k[8] * m20;
+  out[9] = k[6] * m01 + k[7] * m11 + k[8] * m21;
+  out[10] = k[6] * m02 + k[7] * m12 + k[8] * m22;
+  out[11] = k[6] * m03 + k[7] * m13 + k[8] * m23;
+  return out;
+}
+
 export function selectPointsInRect(
   positions: Float32Array,
   rect: SeedRect,
   calib: SensorCalibration,
 ): RectSelection {
   const n = Math.floor(positions.length / 3);
-  const tuples: Vec3[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    tuples[i] = [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
-  }
-  const { pixels, visible, depths } = projectPoints(tuples, calib);
+  const p = composeProjectionMatrix(calib);
+  const p00 = p[0],
+    p01 = p[1],
+    p02 = p[2],
+    p03 = p[3];
+  const p10 = p[4],
+    p11 = p[5],
+    p12 = p[6],
+    p13 = p[7];
+  const p20 = p[8],
+    p21 = p[9],
+    p22 = p[10],
+    p23 = p[11];
+  const { x0, y0, x1, y1 } = rect;
   const indices: number[] = [];
   const outDepths: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if (!visible[i]) continue;
-    const [u, v] = pixels[i];
-    if (u >= rect.x0 && u <= rect.x1 && v >= rect.y0 && v <= rect.y1) {
-      indices.push(i);
-      outDepths.push(depths[i]);
-    }
+  for (let i = 0; i < n; i += 1) {
+    const i3 = i * 3;
+    const x = positions[i3];
+    const y = positions[i3 + 1];
+    const z = positions[i3 + 2];
+    const w = p20 * x + p21 * y + p22 * z + p23;
+    if (w <= 0) continue;
+    const invW = 1 / w;
+    const u = (p00 * x + p01 * y + p02 * z + p03) * invW;
+    if (u < x0 || u > x1) continue;
+    const v = (p10 * x + p11 * y + p12 * z + p13) * invW;
+    if (v < y0 || v > y1) continue;
+    indices.push(i);
+    outDepths.push(w);
   }
   return { indices, depths: outDepths };
 }

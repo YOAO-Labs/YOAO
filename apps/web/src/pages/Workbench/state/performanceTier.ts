@@ -27,7 +27,7 @@ export const WORKBENCH_PERFORMANCE_TIERS: Record<
     previewCache: 60,
     prefetchHalfWindow: 1,
     anchorPrefetch: 4,
-    pcdDecimate: 250_000,
+    pcdDecimate: 500_000,
   },
   standard: {
     videoBitmapCache: 48,
@@ -37,7 +37,7 @@ export const WORKBENCH_PERFORMANCE_TIERS: Record<
     previewCache: 120,
     prefetchHalfWindow: 3,
     anchorPrefetch: 8,
-    pcdDecimate: 500_000,
+    pcdDecimate: 1_500_000,
   },
   aggressive: {
     videoBitmapCache: 96,
@@ -47,7 +47,7 @@ export const WORKBENCH_PERFORMANCE_TIERS: Record<
     previewCache: 240,
     prefetchHalfWindow: 6,
     anchorPrefetch: 16,
-    pcdDecimate: 1_000_000,
+    pcdDecimate: 5_000_000,
   },
 };
 

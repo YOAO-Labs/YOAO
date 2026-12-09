@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { AnnotationResponse } from "@/types";
 import {
   AnnotationCommentBadgeTargets,
@@ -80,7 +81,7 @@ export interface VideoStageCommentBadgesProps extends BuildVideoAnnotationCommen
   interactive?: boolean;
 }
 
-export function VideoStageCommentBadges({
+export const VideoStageCommentBadges = memo(function VideoStageCommentBadges({
   onOpenAnnotationComments,
   interactive = true,
   ...options
@@ -93,4 +94,4 @@ export function VideoStageCommentBadges({
       interactive={interactive}
     />
   );
-}
+});

@@ -293,6 +293,29 @@ function bufferRequest(
     lane,
   );
 }
+const MAX_FRAME_CACHE_BYTES = 384 * 1024 * 1024;
+const MAX_IDB_PERSIST_FRAME_BYTES = 64 * 1024 * 1024;
+
+function trimByBytes<T>(
+  cache: Map<string, Entry<T>>,
+  maxBytes: number,
+  dispose?: (entry: Entry<T>) => void,
+) {
+  let totalBytes = 0;
+  for (const entry of cache.values()) {
+    if (entry.ready) totalBytes += entry.bytes;
+  }
+  if (totalBytes <= maxBytes) return;
+  for (const [key, entry] of cache) {
+    if (totalBytes <= maxBytes || cache.size <= 1) break;
+    if (!entry.ready || entry.consumers || entry.references) continue;
+    cache.delete(key);
+    entry.retired = true;
+    totalBytes = Math.max(0, totalBytes - entry.bytes);
+    dispose?.(entry);
+  }
+}
+
 function frameRequest(
   state: OwnerCache,
   url: string,
@@ -337,7 +360,16 @@ function frameRequest(
         signal: privateSignal,
       });
       check(state, privateSignal);
-      if (state.owner && contentRef) {
+      const frameEntry = state.frames.get(key);
+      const frameBytes = frame.positions.byteLength + frame.heightColors.byteLength;
+      if (frameEntry) frameEntry.bytes = frameBytes;
+      const rawBuf = state.buffers.get(url);
+      if (rawBuf && rawBuf.ready && rawBuf.consumers === 0 && rawBuf.references === 0) {
+        state.buffers.delete(url);
+        rawBuf.retired = true;
+      }
+      trimByBytes(state.frames, MAX_FRAME_CACHE_BYTES);
+      if (state.owner && contentRef && frameBytes <= MAX_IDB_PERSIST_FRAME_BYTES) {
         writeVerifiedParsedPointCloud(
           state.owner,
           contentRef.contentId,

@@ -26,6 +26,23 @@
   pointer-events: none;
 }
 
+.videoPlane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--video-w);
+  height: var(--video-h);
+  transform-origin: 0 0;
+  transform: translate3d(var(--video-tx), var(--video-ty), 0) scale(var(--video-scale));
+  object-fit: fill;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.videoPlaneHidden {
+  visibility: hidden;
+}
+
 .konvaHost {
   position: absolute;
   inset: 0;

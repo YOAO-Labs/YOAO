@@ -121,6 +121,7 @@ export function createWebGpuPointCloudLayer(
   sprite.frustumCulled = false;
   const clippingGroup = options.clipping ? new ClippingGroup() : null;
   if (clippingGroup) clippingGroup.add(sprite);
+  let hasActiveSelection = false;
 
   return {
     object: clippingGroup ?? sprite,
@@ -136,11 +137,18 @@ export function createWebGpuPointCloudLayer(
       }
       (position.array as Float32Array).set(positions);
       (colorAttribute.array as Float32Array).set(colors);
+      position.clearUpdateRanges();
+      position.addUpdateRange(0, positions.length);
       position.needsUpdate = true;
+      colorAttribute.clearUpdateRanges();
+      colorAttribute.addUpdateRange(0, colors.length);
       colorAttribute.needsUpdate = true;
-      if (selectionAttribute) {
-        (selectionAttribute.array as Float32Array).fill(0);
+      if (selectionAttribute && hasActiveSelection) {
+        (selectionAttribute.array as Float32Array).fill(0, 0, Math.max(sprite.count, pointCount));
+        selectionAttribute.clearUpdateRanges();
+        selectionAttribute.addUpdateRange(0, Math.max(sprite.count, pointCount));
         selectionAttribute.needsUpdate = true;
+        hasActiveSelection = false;
       }
       sprite.count = pointCount;
       geometry.setDrawRange(0, pointCount);
@@ -164,14 +172,22 @@ export function createWebGpuPointCloudLayer(
     },
     setSelection(indices, pointIndexStride) {
       if (!selectionAttribute) return;
+      const nextEmpty = !indices || indices.length === 0;
+      if (nextEmpty && !hasActiveSelection) return;
       const values = selectionAttribute.array as Float32Array;
-      values.fill(0);
-      if (indices && indices.length > 0) {
-        const selected = new Set(indices);
-        for (let i = 0; i < sprite.count; i += 1) {
-          if (selected.has(i * pointIndexStride)) values[i] = 1;
+      const activeCount = sprite.count;
+      values.fill(0, 0, activeCount);
+      if (!nextEmpty && pointIndexStride > 0) {
+        for (let k = 0; k < indices.length; k += 1) {
+          const raw = indices[k];
+          if (raw % pointIndexStride !== 0) continue;
+          const idx = raw / pointIndexStride;
+          if (idx >= 0 && idx < activeCount) values[idx] = 1;
         }
       }
+      hasActiveSelection = !nextEmpty;
+      selectionAttribute.clearUpdateRanges();
+      selectionAttribute.addUpdateRange(0, activeCount);
       selectionAttribute.needsUpdate = true;
     },
     setCameraColorization(samples) {

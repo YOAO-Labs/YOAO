@@ -1,9 +1,10 @@
-import { useMemo } from "react";
-import { Layer, Line, Circle, Rect, Ellipse, Group, Text } from "react-konva";
+import { memo, useEffect, useMemo, useRef } from "react";
+import { Layer, Line, Circle, Rect, Ellipse, Group, Text, Shape } from "react-konva";
+import type Konva from "konva";
 import type { KeypointSchema } from "@/types";
 import { useTheme } from "@/hooks/useTheme";
 import { colorToHex, cssVarToHex, hexToRgba } from "./colors";
-import { strokeWidthFor, type AnnotationVisualConfig } from "./annotationVisual";
+import { fillAlpha, strokeWidthFor, type AnnotationVisualConfig } from "./annotationVisual";
 import { screenToWorld } from "./shared/viewport/scaleCancel";
 import { VideoKonvaTrackShape } from "./VideoKonvaTrackShape";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
@@ -17,6 +18,7 @@ const TRACK_OCCLUDED_DOT_RADIUS = 0.0052;
 interface VideoKonvaTracksLayerProps {
   entries: VideoEntryView[];
   pointDrag?: Extract<VideoDragState, { kind: "polyMove" | "polyVertex" }> | null;
+  hiddenEntryId?: string | null;
   previews: VideoTrackPreviewView[];
   ghost: VideoGhostView | null;
   carryOverGhosts?: VideoGhostView[];
@@ -24,11 +26,13 @@ interface VideoKonvaTracksLayerProps {
   scale: number;
   visual: AnnotationVisualConfig;
   keypointSchema?: KeypointSchema | null;
+  isPlaybackActive?: boolean;
 }
 
-export function VideoKonvaTracksLayer({
+function VideoKonvaTracksLayerComponent({
   entries,
   pointDrag,
+  hiddenEntryId = null,
   previews,
   ghost,
   carryOverGhosts,
@@ -36,13 +40,204 @@ export function VideoKonvaTracksLayer({
   scale,
   visual,
   keypointSchema,
+  isPlaybackActive = false,
 }: VideoKonvaTracksLayerProps) {
   const { resolved: theme } = useTheme();
   const occludedDotFill = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
+  const previewDash = useMemo(() => [4 / scale, 4 / scale], [scale]);
+  const ghostDash = useMemo(() => [6 / scale, 4 / scale], [scale]);
+  const uncertaintyDash = useMemo(() => [3 / scale, 5 / scale], [scale]);
+  const playbackLayerRef = useRef<Konva.Layer>(null);
+  const playbackDataRef = useRef({
+    entries,
+    previews,
+    size,
+    scale,
+    visual,
+    keypointSchema,
+    occludedDotFill,
+  });
+  playbackDataRef.current = {
+    entries,
+    previews,
+    size,
+    scale,
+    visual,
+    keypointSchema,
+    occludedDotFill,
+  };
+
+  useEffect(() => {
+    if (isPlaybackActive) {
+      playbackLayerRef.current?.batchDraw();
+    }
+  }, [isPlaybackActive, entries, previews, size, scale, visual, keypointSchema, occludedDotFill]);
+
+  const flattenedPreviews = useMemo(
+    () =>
+      isPlaybackActive
+        ? []
+        : previews.map((preview) => ({
+            preview,
+            flatPoints: preview.points.flatMap((p) => [p.x * size.w, p.y * size.h]),
+          })),
+    [isPlaybackActive, previews, size.w, size.h],
+  );
+
+  if (isPlaybackActive) {
+    return (
+      <Layer ref={playbackLayerRef} name="tracks" listening={false}>
+        <Shape
+          name="video-playback-tracks-batch"
+          listening={false}
+          perfectDrawEnabled={false}
+          sceneFunc={(context) => {
+            const {
+              entries: curEntries,
+              previews: curPreviews,
+              size: curSize,
+              scale: curScale,
+              visual: curVisual,
+              keypointSchema: curSchema,
+            } = playbackDataRef.current;
+            const ctx = context._context;
+            const w = curSize.w;
+            const h = curSize.h;
+            const invScale = curScale > 0 ? 1 / curScale : 1;
+
+            for (let i = 0; i < curPreviews.length; i += 1) {
+              const pv = curPreviews[i];
+              const pts = pv.points;
+              if (pts.length === 0 || (pts.length === 1 && !pv.selected)) continue;
+              const hex = colorToHex(pv.color);
+              ctx.save();
+              ctx.beginPath();
+              ctx.moveTo(pts[0].x * w, pts[0].y * h);
+              for (let j = 1; j < pts.length; j += 1) {
+                ctx.lineTo(pts[j].x * w, pts[j].y * h);
+              }
+              ctx.strokeStyle = hex;
+              ctx.lineWidth = (pv.selected ? 2.5 : 1.5) * invScale;
+              ctx.lineCap = "round";
+              ctx.lineJoin = "round";
+              ctx.globalAlpha = pv.selected ? 0.82 : 0.42;
+              if (!pv.selected) ctx.setLineDash([4 * invScale, 4 * invScale]);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            const normalSw = screenToWorld(strokeWidthFor(false, curVisual), curScale);
+            const selectedSw = screenToWorld(strokeWidthFor(true, curVisual), curScale);
+            const dashArr = [6 * invScale, 4 * invScale];
+            for (let i = 0; i < curEntries.length; i += 1) {
+              const e = curEntries[i];
+              const hex = colorToHex(e.color);
+              const sw = e.selected ? selectedSw : normalSw;
+              if (e.rotatedBbox) {
+                const g = e.rotatedBbox;
+                const rw = g.w * w;
+                const rh = g.h * h;
+                ctx.save();
+                ctx.translate(g.cx * w, g.cy * h);
+                ctx.rotate((g.angle * Math.PI) / 180);
+                ctx.fillStyle = hexToRgba(
+                  hex,
+                  e.selected ? curVisual.fillOpacitySelected : curVisual.fillOpacity,
+                );
+                ctx.strokeStyle = hex;
+                ctx.lineWidth = sw;
+                ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+                ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
+                ctx.restore();
+                continue;
+              }
+              if (e.keypoints) {
+                const edges = curSchema?.edges ?? [];
+                ctx.save();
+                ctx.strokeStyle = hex;
+                ctx.lineWidth = sw;
+                for (let k = 0; k < edges.length; k += 1) {
+                  const [from, to] = edges[k];
+                  const a = e.keypoints[from];
+                  const b = e.keypoints[to];
+                  if (!a || !b || a.v === 0 || b.v === 0) continue;
+                  ctx.globalAlpha = a.v === 1 || b.v === 1 ? 0.6 : 1;
+                  ctx.beginPath();
+                  ctx.moveTo(a.x * w, a.y * h);
+                  ctx.lineTo(b.x * w, b.y * h);
+                  ctx.stroke();
+                }
+                ctx.globalAlpha = 1;
+                const radius = (e.selected ? 5 : 4) * invScale;
+                for (let k = 0; k < e.keypoints.length; k += 1) {
+                  const pt = e.keypoints[k];
+                  const kpColor = keypointColorByIndex(k, curSchema);
+                  ctx.beginPath();
+                  ctx.arc(pt.x * w, pt.y * h, pt.v === 0 ? radius * 0.6 : radius, 0, Math.PI * 2);
+                  ctx.fillStyle =
+                    pt.v === 2 ? kpColor : pt.v === 1 ? "white" : hexToRgba(kpColor, 0.25);
+                  ctx.fill();
+                  if (pt.v !== 0) {
+                    ctx.strokeStyle = kpColor;
+                    ctx.lineWidth = 1.5 * invScale;
+                    ctx.stroke();
+                  }
+                }
+                ctx.restore();
+                continue;
+              }
+              if (e.points && e.points.length >= (e.open ? 2 : 3)) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(e.points[0][0] * w, e.points[0][1] * h);
+                for (let p = 1; p < e.points.length; p += 1) {
+                  ctx.lineTo(e.points[p][0] * w, e.points[p][1] * h);
+                }
+                if (!e.open) {
+                  ctx.closePath();
+                  ctx.fillStyle = hexToRgba(hex, fillAlpha(e.selected, curVisual));
+                  ctx.fill();
+                }
+                ctx.strokeStyle = hex;
+                ctx.lineWidth = sw;
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+                if (e.dashed) ctx.setLineDash(dashArr);
+                ctx.stroke();
+                ctx.restore();
+                continue;
+              }
+              const rx = e.geom.x * w;
+              const ry = e.geom.y * h;
+              const rw = e.geom.w * w;
+              const rh = e.geom.h * h;
+              ctx.fillStyle = hexToRgba(hex, fillAlpha(e.selected, curVisual));
+              ctx.fillRect(rx, ry, rw, rh);
+              ctx.strokeStyle = hex;
+              ctx.lineWidth = sw;
+              if (e.dashed) {
+                ctx.save();
+                ctx.setLineDash(dashArr);
+                ctx.strokeRect(rx, ry, rw, rh);
+                ctx.restore();
+              } else {
+                ctx.strokeRect(rx, ry, rw, rh);
+              }
+              if (e.predicted) {
+                const badge = 6 * invScale;
+                ctx.fillStyle = "#8b5cf6";
+                ctx.fillRect(rx, ry, badge, badge);
+              }
+            }
+          }}
+        />
+      </Layer>
+    );
+  }
 
   return (
     <Layer name="tracks" listening={false}>
-      {previews.map((preview) => {
+      {flattenedPreviews.map(({ preview, flatPoints }) => {
         if (preview.points.length === 0) return null;
         if (preview.points.length === 1 && !preview.selected) return null;
         const hex = colorToHex(preview.color);
@@ -50,13 +245,15 @@ export function VideoKonvaTracksLayer({
           <Line
             key={`preview-line-${preview.key}`}
             name="video-track-path-preview"
-            points={preview.points.flatMap((p) => [p.x * size.w, p.y * size.h])}
+            points={flatPoints}
             stroke={hex}
             strokeWidth={(preview.selected ? 2.5 : 1.5) / scale}
-            dash={preview.selected ? undefined : [4 / scale, 4 / scale]}
+            dash={preview.selected ? undefined : previewDash}
             lineCap="round"
             lineJoin="round"
             opacity={preview.selected ? 0.82 : 0.42}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
             listening={false}
           />
         );
@@ -85,6 +282,7 @@ export function VideoKonvaTracksLayer({
           : [],
       )}
       {entries.map((entry) => {
+        if (hiddenEntryId && entry.id === hiddenEntryId) return null;
         if (entry.rotatedBbox) {
           const geometry = entry.rotatedBbox;
           const hex = colorToHex(entry.color);
@@ -191,11 +389,13 @@ export function VideoKonvaTracksLayer({
           closed={!ghost.open}
           stroke={colorToHex(ghost.color)}
           strokeWidth={screenToWorld(strokeWidthFor(false, visual), scale)}
-          dash={[6 / scale, 4 / scale]}
+          dash={ghostDash}
           lineCap="round"
           lineJoin="round"
           fill={ghost.open ? undefined : hexToRgba(colorToHex(ghost.color), 0.05)}
           opacity={0.6}
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
           listening={false}
         />
       )}
@@ -215,8 +415,10 @@ export function VideoKonvaTracksLayer({
               radiusY={(ghost.geom.h / 2) * size.h + 2 * ghost.uncertainty.sy * size.h}
               stroke={hex}
               strokeWidth={stroke}
-              dash={[3 / scale, 5 / scale]}
+              dash={uncertaintyDash}
               opacity={0.3}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
               listening={false}
             />
           ) : null;
@@ -231,9 +433,11 @@ export function VideoKonvaTracksLayer({
                 height={ghost.geom.h * size.h}
                 stroke={hex}
                 strokeWidth={stroke}
-                dash={[6 / scale, 4 / scale]}
+                dash={ghostDash}
                 fill={hexToRgba(hex, 0.05)}
                 opacity={0.6}
+                perfectDrawEnabled={false}
+                shadowForStrokeEnabled={false}
                 listening={false}
               />
             </>
@@ -251,10 +455,12 @@ export function VideoKonvaTracksLayer({
               closed={!g.open}
               stroke={hex}
               strokeWidth={stroke}
-              dash={[3 / scale, 5 / scale]}
+              dash={uncertaintyDash}
               lineCap="round"
               lineJoin="round"
               opacity={0.34}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
               listening={false}
             />
           );
@@ -269,8 +475,10 @@ export function VideoKonvaTracksLayer({
             height={g.geom.h * size.h}
             stroke={hex}
             strokeWidth={stroke}
-            dash={[3 / scale, 5 / scale]}
+            dash={uncertaintyDash}
             opacity={0.34}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
             listening={false}
           />
         );
@@ -278,3 +486,5 @@ export function VideoKonvaTracksLayer({
     </Layer>
   );
 }
+
+export const VideoKonvaTracksLayer = memo(VideoKonvaTracksLayerComponent);

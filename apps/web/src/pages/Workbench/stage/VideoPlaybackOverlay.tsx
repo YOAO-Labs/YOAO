@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useElementSize } from "./shared/useViewportTransform";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ButtonHTMLAttributes,
   HTMLAttributes,
@@ -181,12 +181,25 @@ export function densityBinGradient(
 
 function useCssVars<T extends HTMLElement>(vars: CSSVars) {
   const ref = useRef<T>(null);
+  const prevRef = useRef<Record<string, string>>({});
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    Object.entries(vars).forEach(([key, value]) => {
-      el.style.setProperty(key, String(value));
-    });
+    const prev = prevRef.current;
+    const next: Record<string, string> = {};
+    for (const [key, rawValue] of Object.entries(vars)) {
+      const val = String(rawValue);
+      next[key] = val;
+      if (prev[key] !== val) {
+        el.style.setProperty(key, val);
+      }
+    }
+    for (const key of Object.keys(prev)) {
+      if (!(key in next)) {
+        el.style.removeProperty(key);
+      }
+    }
+    prevRef.current = next;
   }, [vars]);
   return ref;
 }
@@ -216,7 +229,7 @@ function TimelineDiv({ vars, ...props }: HTMLAttributes<HTMLDivElement> & { vars
   return <div ref={ref} {...props} />;
 }
 
-export function VideoPlaybackOverlay({
+function VideoPlaybackOverlayComponent({
   sourceKey = "",
   windowControlsRef,
   onViewInteraction,
@@ -1874,3 +1887,5 @@ export function VideoPlaybackOverlay({
     </div>
   );
 }
+
+export const VideoPlaybackOverlay = memo(VideoPlaybackOverlayComponent);

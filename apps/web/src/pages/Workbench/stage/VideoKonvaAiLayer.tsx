@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { Layer, Rect, Label, Line, Tag, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { classColorForCanvas, colorToHex, displayClassName, hexToRgba } from "./colors";
@@ -35,7 +36,7 @@ function aiLabelText(b: AiBox, content: AnnotationVisualConfig["labelContent"]["
   );
 }
 
-export function VideoKonvaAiLayer({
+function VideoKonvaAiLayerComponent({
   boxes,
   size,
   scale,
@@ -47,6 +48,7 @@ export function VideoKonvaAiLayer({
 }: VideoKonvaAiLayerProps) {
   const aiContent = visual.labelContent.ai;
   const labelFontSize = visual.labelFontSize / scale;
+  const aiDash = useMemo(() => [4 / scale, 3 / scale], [scale]);
   return (
     <Layer name="ai" listening={listening}>
       {boxes.map((b) => {
@@ -63,11 +65,13 @@ export function VideoKonvaAiLayer({
               closed={Boolean(b.polygon)}
               stroke={color}
               strokeWidth={(selected ? 2.5 : 1.5) / scale}
-              dash={[4 / scale, 3 / scale]}
+              dash={aiDash}
               fill={b.polygon ? hexToRgba(color, selected ? 0.12 : 0.05) : undefined}
               opacity={faded ? 0.35 : 1}
               lineCap="round"
               lineJoin="round"
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
               onPointerDown={(e: KonvaEventObject<PointerEvent>) => {
                 e.cancelBubble = true;
                 onSelect(b.id);
@@ -86,9 +90,11 @@ export function VideoKonvaAiLayer({
             height={b.h * size.h}
             stroke={color}
             strokeWidth={(selected ? 2.5 : 1.5) / scale}
-            dash={[4 / scale, 3 / scale]}
+            dash={aiDash}
             fill={hexToRgba(color, selected ? 0.12 : 0.05)}
             opacity={faded ? 0.35 : 1}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
             onPointerDown={(e: KonvaEventObject<PointerEvent>) => {
               e.cancelBubble = true;
               onSelect(b.id);
@@ -112,13 +118,14 @@ export function VideoKonvaAiLayer({
             opacity={faded ? 0.35 : 1}
             listening={false}
           >
-            <Tag fill={hex} cornerRadius={3 / scale} />
+            <Tag fill={hex} cornerRadius={3 / scale} perfectDrawEnabled={false} />
             <Text
               text={text}
               fill="white"
               fontSize={labelFontSize}
               padding={BOX_LABEL_PAD_PX / scale}
               fontFamily={BOX_LABEL_FONT_FAMILY}
+              perfectDrawEnabled={false}
             />
           </Label>
         );
@@ -126,3 +133,5 @@ export function VideoKonvaAiLayer({
     </Layer>
   );
 }
+
+export const VideoKonvaAiLayer = memo(VideoKonvaAiLayerComponent);

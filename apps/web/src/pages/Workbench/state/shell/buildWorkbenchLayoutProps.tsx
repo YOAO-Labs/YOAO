@@ -8,6 +8,7 @@ import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { annotationGuideVersion } from "@/utils/annotationGuide";
 import type { WorkbenchWorkspaceCommands } from "../../layout/workbenchPanelRegistry";
 import type { WorkbenchLayout } from "../../shell/WorkbenchLayout";
+import type { WorkbenchCursorStore } from "../workbenchCursorStore";
 import type { SelectedAnnotationCardProps } from "../../shell/SelectedAnnotationCard";
 import { WorkbenchStageOverlays } from "../../shell/WorkbenchStageOverlays";
 import { VideoTrackQualitySidebar } from "../../sidebar/VideoTrackQualitySidebar";
@@ -183,7 +184,7 @@ export interface BuildWorkbenchLayoutPropsParams {
     ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
   >["setFitTick"];
   setCursor: (cursor: { x: number; y: number } | null) => void;
-  cursor: { x: number; y: number } | null;
+  cursorStore: WorkbenchCursorStore;
   crossFramePropagate: ComponentProps<
     typeof WorkbenchLayout
   >["stageHost"]["common"]["onCrossFramePropagate"];
@@ -399,7 +400,7 @@ export function buildWorkbenchLayoutProps(
     fitTick,
     setFitTick,
     setCursor,
-    cursor,
+    cursorStore,
     crossFramePropagate,
     crossFramePropagateBatch,
     crossFramePropagateToTask,
@@ -1064,7 +1065,7 @@ export function buildWorkbenchLayoutProps(
       activeClass: s.activeClass,
       imageWidth,
       imageHeight,
-      cursor,
+      cursorStore,
       preannotationProgress,
       preannotationConn,
       preannotationRetries,

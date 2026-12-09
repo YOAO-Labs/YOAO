@@ -1,12 +1,13 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore, memo } from "react";
 import { Icon } from "@/components/ui/Icon";
 import type { ReconnectState } from "@/hooks/useReconnectingWebSocket";
 import type { TaskLockConflictDetail } from "@/types";
 import type { VideoSegment } from "@/api/videoTracker";
 import { formatDuration } from "../state/useSessionStats";
+import type { WorkbenchCursorStore } from "../state/workbenchCursorStore";
 import { ToolGestureHintPill, type ToolGestureHintPillProps } from "./ToolGestureHintPill";
 
 interface PreannotationProgress {
@@ -25,7 +26,8 @@ interface StatusBarProps {
   activeClass: string;
   imageWidth: number | null;
   imageHeight: number | null;
-  cursor: { x: number; y: number } | null;
+  cursor?: { x: number; y: number } | null;
+  cursorStore?: WorkbenchCursorStore;
   preannotationProgress: PreannotationProgress | null;
   preannotationConn: ReconnectState;
   preannotationRetries: number;
@@ -62,6 +64,39 @@ function lockStatusText(lockError: string, lockConflict?: TaskLockConflictDetail
   return name ? `${name} 正在编辑` : "他人正在编辑";
 }
 
+const EMPTY_CURSOR_SUBSCRIBE = () => () => {};
+const EMPTY_CURSOR_SNAPSHOT = () => null;
+
+const StatusCursorReadout = memo(function StatusCursorReadout({
+  cursor,
+  cursorStore,
+  imageWidth,
+  imageHeight,
+}: {
+  cursor?: { x: number; y: number } | null;
+  cursorStore?: WorkbenchCursorStore;
+  imageWidth: number;
+  imageHeight: number;
+}) {
+  const subscribed = useSyncExternalStore(
+    cursorStore ? cursorStore.subscribe : EMPTY_CURSOR_SUBSCRIBE,
+    cursorStore ? cursorStore.getSnapshot : EMPTY_CURSOR_SNAPSHOT,
+    EMPTY_CURSOR_SNAPSHOT,
+  );
+  const effective = cursor !== undefined ? cursor : subscribed;
+  const cursorText = effective
+    ? `(${Math.round(effective.x * imageWidth)}, ${Math.round(effective.y * imageHeight)})`
+    : null;
+  return (
+    <span className="mono inline-grid tabular-nums text-foreground" data-testid="status-cursor">
+      <span className="invisible col-start-1 row-start-1" aria-hidden="true">
+        ({imageWidth}, {imageHeight})
+      </span>
+      <span className="col-start-1 row-start-1">{cursorText ?? "—"}</span>
+    </span>
+  );
+});
+
 export function StatusBar({
   userBoxesCount,
   aiBoxesCount,
@@ -69,6 +104,7 @@ export function StatusBar({
   imageWidth,
   imageHeight,
   cursor,
+  cursorStore,
   preannotationProgress,
   preannotationConn,
   preannotationRetries,
@@ -98,10 +134,6 @@ export function StatusBar({
     ? Math.max(0, new Date(activeVideoSegment.lock_expires_at).getTime() - now)
     : 0;
   const dimText = imageWidth && imageHeight ? `${imageWidth}×${imageHeight}` : "—";
-  const cursorText =
-    cursor && imageWidth && imageHeight
-      ? `(${Math.round(cursor.x * imageWidth)}, ${Math.round(cursor.y * imageHeight)})`
-      : null;
   const etaText =
     avgLeadMs && remainingTaskCount && remainingTaskCount > 0
       ? `${formatDuration(avgLeadMs)}/题 · 剩 ${remainingTaskCount} · 约 ${formatDuration(avgLeadMs * remainingTaskCount)}`
@@ -270,15 +302,12 @@ export function StatusBar({
             <Sep />
             <span>
               光标{" "}
-              <span
-                className="mono inline-grid tabular-nums text-foreground"
-                data-testid="status-cursor"
-              >
-                <span className="invisible col-start-1 row-start-1" aria-hidden="true">
-                  ({imageWidth}, {imageHeight})
-                </span>
-                <span className="col-start-1 row-start-1">{cursorText ?? "—"}</span>
-              </span>
+              <StatusCursorReadout
+                cursor={cursor}
+                cursorStore={cursorStore}
+                imageWidth={imageWidth!}
+                imageHeight={imageHeight!}
+              />
             </span>
           </>
         )}

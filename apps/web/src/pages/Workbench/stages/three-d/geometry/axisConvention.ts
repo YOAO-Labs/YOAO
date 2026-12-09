@@ -94,6 +94,9 @@ export function applyConventionToPositions(
   positions: Float32Array,
   convention: LidarAxisConvention,
 ): void {
+  if (convention === "iso_8855" || convention === "ros_rep103" || convention === "raw") {
+    return;
+  }
   const m = rotationMatrixFor(convention);
   const m00 = m[0],
     m01 = m[1],

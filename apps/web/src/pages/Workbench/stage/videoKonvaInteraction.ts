@@ -395,8 +395,12 @@ export interface UseVideoKonvaInteractionParams {
   samPolarity?: "positive" | "negative";
 }
 
+export type LiveVideoDragListener = (drag: VideoDragState) => void;
+
 export interface VideoKonvaInteraction {
   drag: VideoDragState;
+  isDragging: boolean;
+  subscribeLiveDrag: (listener: LiveVideoDragListener) => () => void;
   getDrawingDraft: () => VideoDrawingDraft | null;
   discardDrawingDraft: () => void;
   continuingTrack: boolean;
@@ -437,10 +441,26 @@ export function useVideoKonvaInteraction(
 ): VideoKonvaInteraction {
   const [drag, setDrag] = useState<VideoDragState>(null);
   const dragRef = useRef<VideoDragState>(null);
-  dragRef.current = drag;
+  const liveListenersRef = useRef(new Set<LiveVideoDragListener>());
   const drawingOwnerRef = useRef<
     (Omit<VideoDrawingDraft, "continuingTrack"> & { continuingTrack: boolean }) | null
   >(null);
+
+  const notifyLiveListeners = useCallback((next: VideoDragState) => {
+    for (const listener of liveListenersRef.current) listener(next);
+  }, []);
+
+  const subscribeLiveDrag = useCallback((listener: LiveVideoDragListener) => {
+    liveListenersRef.current.add(listener);
+    return () => {
+      liveListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const startDrag = useCallback((next: VideoDragState) => {
+    dragRef.current = next;
+    setDrag(next);
+  }, []);
 
   const getDrawingDraft = useCallback((): VideoDrawingDraft | null => {
     const owner = drawingOwnerRef.current;
@@ -456,8 +476,9 @@ export function useVideoKonvaInteraction(
     if (dragRef.current?.kind !== "draw") return;
     dragRef.current = null;
     drawingOwnerRef.current = null;
+    notifyLiveListeners(null);
     setDrag(null);
-  }, []);
+  }, [notifyLiveListeners]);
 
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -477,7 +498,7 @@ export function useVideoKonvaInteraction(
         const probePt = pointFromClient(native.clientX, native.clientY);
         if (!probePt) return;
         p.onSelect(null);
-        setDrag({
+        startDrag({
           kind: "samProbe",
           mode: samProbeMode(p.videoTool),
           start: probePt,
@@ -503,11 +524,9 @@ export function useVideoKonvaInteraction(
           !!p.selectedTrack &&
           !p.selectedTrack.geometry.keyframes.some((kf) => kf.frame_index === p.frameIndex),
       };
-      const nextDrag = { kind: "draw", start: pt, current: pt } as const;
-      dragRef.current = nextDrag;
-      setDrag(nextDrag);
+      startDrag({ kind: "draw", start: pt, current: pt });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const beginMove = useCallback(
@@ -531,7 +550,7 @@ export function useVideoKonvaInteraction(
           isVideoPolygon(ann) || isVideoPolygonTrack(ann)
             ? polygonTranslationBounds(pts, holes)
             : undefined;
-        setDrag({
+        startDrag({
           kind: "polyMove",
           id: hit.id,
           frameIndex: p.frameIndex,
@@ -545,7 +564,7 @@ export function useVideoKonvaInteraction(
         return;
       }
       if (ann && isVideoRotatedBbox(ann)) {
-        setDrag({
+        startDrag({
           kind: "obbMove",
           id: hit.id,
           start: pt,
@@ -556,9 +575,9 @@ export function useVideoKonvaInteraction(
         return;
       }
       if (ann && isVideoKeypoint(ann)) return;
-      setDrag({ kind: "move", id: hit.id, start: pt, origin: hit.geom, current: hit.geom });
+      startDrag({ kind: "move", id: hit.id, start: pt, origin: hit.geom, current: hit.geom });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const onResizeHandlePointerDown = useCallback(
@@ -577,9 +596,9 @@ export function useVideoKonvaInteraction(
       if (p.readOnly || p.isPlaybackActive || (trackId && p.lockedTrackIds.has(trackId))) return;
       const pt = pointFromClient(native.clientX, native.clientY);
       if (!pt) return;
-      setDrag({ kind: "resize", id: entryId, dir, start: pt, origin: geom, current: geom });
+      startDrag({ kind: "resize", id: entryId, dir, start: pt, origin: geom, current: geom });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const onVertexPointerDown = useCallback(
@@ -598,7 +617,7 @@ export function useVideoKonvaInteraction(
       if (p.readOnly || p.isPlaybackActive || (trackId && p.lockedTrackIds.has(trackId))) return;
       const pt = pointFromClient(e.evt.clientX, e.evt.clientY);
       if (!pt) return;
-      setDrag({
+      startDrag({
         kind: "polyVertex",
         id: entryId,
         frameIndex: p.frameIndex,
@@ -608,7 +627,7 @@ export function useVideoKonvaInteraction(
         current: points,
       });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const onObbResizePointerDown = useCallback(
@@ -625,7 +644,7 @@ export function useVideoKonvaInteraction(
       if (p.readOnly || p.isPlaybackActive) return;
       const pt = pointFromClient(e.evt.clientX, e.evt.clientY);
       if (!pt) return;
-      setDrag({
+      startDrag({
         kind: "obbResize",
         id: entryId,
         dir,
@@ -635,7 +654,7 @@ export function useVideoKonvaInteraction(
         imageSize: p.size,
       });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const onObbRotatePointerDown = useCallback(
@@ -651,7 +670,7 @@ export function useVideoKonvaInteraction(
       if (p.readOnly || p.isPlaybackActive) return;
       const pt = pointFromClient(e.evt.clientX, e.evt.clientY);
       if (!pt) return;
-      setDrag({
+      startDrag({
         kind: "obbRotate",
         id: entryId,
         origin: geometry,
@@ -660,7 +679,7 @@ export function useVideoKonvaInteraction(
         imageSize: p.size,
       });
     },
-    [pointFromClient],
+    [pointFromClient, startDrag],
   );
 
   const onKeypointPointerDown = useCallback(
@@ -687,9 +706,9 @@ export function useVideoKonvaInteraction(
         });
         return;
       }
-      setDrag({ kind: "keypointNode", id: entryId, nodeIdx, origin: points, current: points });
+      startDrag({ kind: "keypointNode", id: entryId, nodeIdx, origin: points, current: points });
     },
-    [],
+    [startDrag],
   );
 
   const onStagePointerDown = useCallback(
@@ -807,17 +826,51 @@ export function useVideoKonvaInteraction(
   useEffect(() => {
     if (!interacting) return;
     let lastPt: { x: number; y: number } | null = null;
+    let cachedRect: DOMRect | null =
+      paramsRef.current.containerRef.current?.getBoundingClientRect() ?? null;
+    let rafId: number | null = null;
+
+    const refreshRect = () => {
+      cachedRect = paramsRef.current.containerRef.current?.getBoundingClientRect() ?? null;
+    };
+
+    const pointFromCachedRect = (clientX: number, clientY: number) => {
+      const p = paramsRef.current;
+      const rect = cachedRect ?? p.containerRef.current?.getBoundingClientRect() ?? null;
+      if (!rect) return null;
+      cachedRect = rect;
+      return clientToVideoNorm(clientX, clientY, rect, p.vpRef.current, p.size);
+    };
+
+    const flushLive = () => {
+      rafId = null;
+      if (dragRef.current) {
+        notifyLiveListeners(dragRef.current);
+      }
+    };
+
     const onMove = (ev: PointerEvent) => {
-      const pt = pointFromClient(ev.clientX, ev.clientY);
+      const pt = pointFromCachedRect(ev.clientX, ev.clientY);
       if (!pt) return;
       lastPt = pt;
-      setDrag((cur) => advanceDrag(cur, pt, { shiftKey: ev.shiftKey, altKey: ev.altKey }));
+      dragRef.current = advanceDrag(dragRef.current, pt, {
+        shiftKey: ev.shiftKey,
+        altKey: ev.altKey,
+      });
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushLive);
+      }
     };
     const onUp = (ev: PointerEvent) => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       const finalDrag = dragRef.current;
-      const pt = pointFromClient(ev.clientX, ev.clientY) ?? lastPt;
+      const pt = pointFromCachedRect(ev.clientX, ev.clientY) ?? lastPt;
       drawingOwnerRef.current = null;
       dragRef.current = null;
+      notifyLiveListeners(null);
       setDrag(null);
       if (!pt) return;
       if (finalDrag?.kind === "polyMove" || finalDrag?.kind === "polyVertex") {
@@ -828,22 +881,34 @@ export function useVideoKonvaInteraction(
       }
     };
     const onCancel = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       dragRef.current = null;
       drawingOwnerRef.current = null;
+      notifyLiveListeners(null);
       setDrag(null);
     };
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("resize", refreshRect, { passive: true });
+    window.addEventListener("scroll", refreshRect, { passive: true, capture: true });
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("resize", refreshRect);
+      window.removeEventListener("scroll", refreshRect, true);
     };
-  }, [interacting, pointFromClient, commit]);
+  }, [interacting, commit, notifyLiveListeners]);
 
   return {
     drag,
+    isDragging: interacting,
+    subscribeLiveDrag,
     getDrawingDraft,
     discardDrawingDraft,
     continuingTrack: drag?.kind === "draw" && !!drawingOwnerRef.current?.continuingTrack,

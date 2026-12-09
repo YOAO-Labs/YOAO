@@ -118,6 +118,42 @@ export function visibleInReviewMode(source: string | null, mode?: DiffMode): boo
   return source === "manual" || source === "legacy";
 }
 
+const previewPointsCache = new WeakMap<object, VideoPreviewPoint[]>();
+
+function getTrackPreviewPoints(
+  ann: AnnotationResponse & {
+    geometry: {
+      track_id: string;
+      keyframes: Array<{
+        frame_index: number;
+        bbox: { x: number; y: number; w: number; h: number };
+        occluded?: boolean;
+      }>;
+      outside?: unknown;
+    };
+  },
+): VideoPreviewPoint[] {
+  const cached = previewPointsCache.get(ann.geometry);
+  if (cached) return cached;
+  const previewTrack = {
+    type: "video_track_bbox" as const,
+    track_id: ann.geometry.track_id,
+    keyframes: ann.geometry.keyframes,
+    outside: ann.geometry.outside as never,
+  };
+  const points: VideoPreviewPoint[] = [...ann.geometry.keyframes]
+    .filter((kf) => !isFrameOutside(previewTrack as never, kf.frame_index))
+    .sort((a, b) => a.frame_index - b.frame_index)
+    .map((kf) => ({
+      frame: kf.frame_index,
+      x: kf.bbox.x + kf.bbox.w / 2,
+      y: kf.bbox.y + kf.bbox.h / 2,
+      occluded: Boolean(kf.occluded),
+    }));
+  previewPointsCache.set(ann.geometry, points);
+  return points;
+}
+
 export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoFrameViews {
   const {
     annotations,
@@ -284,30 +320,13 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         !hiddenTrackIds.has(ann.geometry.track_id) &&
         currentFrameTrackIds.has(ann.geometry.track_id),
     )
-    .map((ann) => {
-      const previewTrack = {
-        type: "video_track_bbox" as const,
-        track_id: ann.geometry.track_id,
-        keyframes: ann.geometry.keyframes,
-        outside: ann.geometry.outside,
-      };
-      const points: VideoPreviewPoint[] = [...ann.geometry.keyframes]
-        .filter((kf) => !isFrameOutside(previewTrack, kf.frame_index))
-        .sort((a, b) => a.frame_index - b.frame_index)
-        .map((kf) => ({
-          frame: kf.frame_index,
-          x: kf.bbox.x + kf.bbox.w / 2,
-          y: kf.bbox.y + kf.bbox.h / 2,
-          occluded: Boolean(kf.occluded),
-        }));
-      return {
-        key: annotationRenderKey(ann),
-        id: ann.id,
-        color: getTrackColor(ann.geometry.track_id, ann.class_name, trackColorOverrides),
-        selected: selectedSet.has(ann.id),
-        points,
-      };
-    });
+    .map((ann) => ({
+      key: annotationRenderKey(ann),
+      id: ann.id,
+      color: getTrackColor(ann.geometry.track_id, ann.class_name, trackColorOverrides),
+      selected: selectedSet.has(ann.id),
+      points: getTrackPreviewPoints(ann),
+    }));
 
   let ghost: VideoGhostView | null = null;
   const selectedTrack = videoTracks.find((ann) => ann.id === selectedId) ?? null;

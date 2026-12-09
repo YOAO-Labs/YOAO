@@ -15,7 +15,7 @@ describe("workbench performance tiers", () => {
       previewCache: 120,
       prefetchHalfWindow: 3,
       anchorPrefetch: 8,
-      pcdDecimate: 500_000,
+      pcdDecimate: 1_500_000,
     });
   });
 

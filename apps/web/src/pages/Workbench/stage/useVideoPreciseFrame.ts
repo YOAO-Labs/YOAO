@@ -825,32 +825,30 @@ export function useVideoPreciseFrame({
     const currentPlan = buildGopPlan(bytes, samples, frameIndex);
     if (!currentPlan.ok) return;
     const currentGopStart = currentPlan.plan.gopStartDecodeIndex;
-    const targets: number[] = [];
+    const targets: Array<{ fi: number; plan: typeof currentPlan.plan }> = [];
     for (let i = 1; i <= prefetchFrames; i++) {
       const fi = frameIndex + dir * i;
       if (fi < 0) break;
       if (Math.floor(fi / chunkSize) !== targetChunkId) break;
       const fiPlan = buildGopPlan(bytes, samples, fi);
       if (!fiPlan.ok || fiPlan.plan.gopStartDecodeIndex !== currentGopStart) break;
-      targets.push(fi);
+      targets.push({ fi, plan: fiPlan.plan });
     }
     if (targets.length === 0) return;
     let cancelled = false;
     const gen = generationRef.current;
     void (async () => {
-      for (const fi of targets) {
+      for (const { fi, plan } of targets) {
         if (cancelled) return;
-        const result = buildGopPlan(bytes, samples, fi);
-        if (!result.ok) continue;
         setPrefetchRequests((n) => n + 1);
         const decoded = await decoderRef.current.decodePlan({
-          plan: result.plan,
+          plan,
           identity: {
             taskId: decoderTaskId,
             datasetItemId,
-            chunkId: result.plan.chunkId,
-            gopStartDecodeIndex: result.plan.gopStartDecodeIndex,
-            configFingerprint: JSON.stringify([result.plan.configFingerprint, chunkIdentity]),
+            chunkId: plan.chunkId,
+            gopStartDecodeIndex: plan.gopStartDecodeIndex,
+            configFingerprint: JSON.stringify([plan.configFingerprint, chunkIdentity]),
           },
           targetFrameIndex: fi,
           generation: gen,

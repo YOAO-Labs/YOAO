@@ -389,6 +389,16 @@ export class PointCloudTriViewPass {
     }
 
     renderer.setScissorTest(true);
+    const panelScissors = clientRectToRendererScissors(
+      layout.panel,
+      canvasRect,
+      this.backend,
+      layout.visibleRegions,
+    );
+    for (const ps of panelScissors) {
+      renderer.setScissor(ps.x, ps.y, ps.width, ps.height);
+      renderer.clear(true, true, true);
+    }
     let passCount = 0;
     for (const rect of layout.views) {
       const scissors = clientRectToRendererScissors(
