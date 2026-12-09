@@ -37,6 +37,12 @@ interface Entry<T> {
   retired: boolean;
   bytes: number;
 }
+interface ReadyCameraImageAddress {
+  url: string;
+  width: number;
+  height: number;
+  release(): void;
+}
 interface OwnerCache {
   key: string;
   owner: OriginalOwner | null;
@@ -44,6 +50,7 @@ interface OwnerCache {
   buffers: Map<string, Entry<ArrayBuffer>>;
   frames: Map<string, Entry<DecodedPointCloudFrame>>;
   blobs: Map<string, Entry<Blob>>;
+  addresses: Map<string, Entry<ReadyCameraImageAddress>>;
   bitmaps: Map<string, Entry<ImageBitmap>>;
   depths: Map<string, Entry<GpuDepthRaster[]>>;
   active: AbortController | null;
@@ -64,10 +71,23 @@ function retire(state: OwnerCache) {
   state.retired = true;
   state.active?.abort();
   state.prefetch?.abort();
-  for (const cache of [state.buffers, state.frames, state.blobs, state.bitmaps, state.depths]) {
+  for (const cache of [
+    state.buffers,
+    state.frames,
+    state.blobs,
+    state.addresses,
+    state.bitmaps,
+    state.depths,
+  ]) {
     for (const entry of cache.values()) {
       entry.retired = true;
       entry.controller.abort();
+    }
+  }
+  for (const entry of state.addresses.values()) {
+    if (entry.value) {
+      entry.value.release();
+      entry.value = undefined;
     }
   }
   for (const entry of state.bitmaps.values()) {
@@ -79,6 +99,7 @@ function retire(state: OwnerCache) {
   state.buffers.clear();
   state.frames.clear();
   state.blobs.clear();
+  state.addresses.clear();
   state.bitmaps.clear();
   state.depths.clear();
 }
@@ -94,6 +115,7 @@ function stateForOwner(): OwnerCache {
       buffers: new Map(),
       frames: new Map(),
       blobs: new Map(),
+      addresses: new Map(),
       bitmaps: new Map(),
       depths: new Map(),
       active: null,
@@ -380,22 +402,124 @@ function blobRequest(state: OwnerCache, url: string, signal?: AbortSignal, lane:
     lane,
   );
 }
+async function buildReadyCameraImageAddress(
+  state: OwnerCache,
+  url: string,
+  signal: AbortSignal,
+  lane: Lane,
+): Promise<ReadyCameraImageAddress> {
+  const blob = await blobRequest(state, url, signal, lane).promise;
+  check(state, signal);
+  const address = await createOriginalImageAddress(blob, signal);
+  let image: HTMLImageElement | null = null;
+  const onAbort = () => {
+    if (image) image.src = "";
+  };
+  try {
+    check(state, signal);
+    let width = 0;
+    let height = 0;
+    if (typeof Image !== "undefined") {
+      image = new Image();
+      image.decoding = "async";
+      signal.addEventListener("abort", onAbort, { once: true });
+      image.src = address.url;
+      if (typeof image.decode === "function") {
+        await image.decode().catch(() => undefined);
+      }
+      width = image.naturalWidth || 0;
+      height = image.naturalHeight || 0;
+    }
+    check(state, signal);
+    return {
+      url: address.url,
+      width,
+      height,
+      release: address.release,
+    };
+  } catch (error) {
+    address.release();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    image = null;
+  }
+}
+export function getReadyCameraImageAddressSync(
+  url: string,
+): { url: string; width: number; height: number } | null {
+  if (!current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
+  const entry = current.addresses.get(url);
+  if (!entry?.ready || !entry.value) return null;
+  touch(current.addresses, url, entry);
+  return { url: entry.value.url, width: entry.value.width, height: entry.value.height };
+}
+export async function acquireReadyCameraImageAddress(
+  url: string,
+  signal?: AbortSignal,
+  lane: Lane = "active",
+): Promise<{ url: string; width: number; height: number; release(): void }> {
+  const state = stateForOwner();
+  if (lane !== "prefetch") {
+    const blob = state.blobs.get(url);
+    if (blob) promoteOriginalRead(blob.controller.signal);
+  }
+  const result = request(
+    state,
+    state.addresses,
+    url,
+    36,
+    (privateSignal) =>
+      buildReadyCameraImageAddress(
+        state,
+        url,
+        privateSignal,
+        state.addresses.get(url)?.lane ?? lane,
+      ),
+    signal,
+    lane,
+    (addr) => addr.release(),
+  );
+  const entry = result.entry;
+  entry.references++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry.references--;
+    if (entry.retired && entry.references === 0 && entry.value) {
+      entry.value.release();
+      entry.value = undefined;
+    }
+    trim(state.addresses, 36, (e) => e.value?.release());
+  };
+  try {
+    const value = await result.promise;
+    check(state, signal);
+    return { url: value.url, width: value.width, height: value.height, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+export function prefetchCameraImageAddresses(urls: readonly string[], lane: Lane = "active"): void {
+  const state = stateForOwner();
+  for (const url of urls) {
+    if (!url || !isOriginalDownloadPath(url)) continue;
+    const existing = state.addresses.get(url);
+    if (existing && !existing.controller.signal.aborted) continue;
+    void acquireReadyCameraImageAddress(url, undefined, lane)
+      .then((handle) => handle.release())
+      .catch(() => undefined);
+  }
+}
 export async function acquireCameraImageAddress(
   url: string,
   signal?: AbortSignal,
   lane: Lane = "active",
 ) {
-  const state = stateForOwner();
-  const blob = await blobRequest(state, url, signal, lane).promise;
-  check(state, signal);
-  const address = await createOriginalImageAddress(blob, signal);
-  try {
-    check(state, signal);
-    return address;
-  } catch (error) {
-    address.release();
-    throw error;
-  }
+  return acquireReadyCameraImageAddress(url, signal, lane);
 }
 async function decodeBitmap(state: OwnerCache, blob: Blob, signal: AbortSignal) {
   const typed = await typedOriginalImageBlob(blob, signal);
@@ -585,8 +709,13 @@ export async function prefetchPointCloudFrameAssets(
       camerasToPrefetch.map(async (camera) => {
         if (!camera.image_url) return null;
         try {
-          if (typeof createImageBitmap === "undefined") {
-            await blobRequest(state, camera.image_url, signal, "prefetch").promise;
+          const addrHandle = await acquireReadyCameraImageAddress(
+            camera.image_url,
+            signal,
+            "prefetch",
+          );
+          addrHandle.release();
+          if (!options.depthRasters || typeof createImageBitmap === "undefined") {
             return null;
           }
           const handle = await acquireCameraBitmap(camera.image_url, signal, "prefetch");

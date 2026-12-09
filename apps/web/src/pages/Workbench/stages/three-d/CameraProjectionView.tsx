@@ -214,24 +214,54 @@ export function CameraProjectionView({
     null,
   );
   const originalImage = useCameraOriginalImage(visible ? imageUrl : null);
-  const displayUrl = originalImage.url;
+  const retainedUrlRef = useRef<string | undefined>(undefined);
+  if (originalImage.url) retainedUrlRef.current = originalImage.url;
+  else if (!imageUrl) retainedUrlRef.current = undefined;
+  const displayUrl =
+    originalImage.url ?? (originalImage.failed ? undefined : retainedUrlRef.current);
   const imageFailed = !imageUrl || originalImage.failed || failedImageUrl === displayUrl;
-  const imageReady = !!displayUrl && loadedImageUrl === displayUrl && !imageFailed;
+  const preDecodedReady = Boolean(
+    originalImage.url && originalImage.preDecoded && displayUrl === originalImage.url,
+  );
+  const imageReady =
+    Boolean(displayUrl) && !imageFailed && (loadedImageUrl === displayUrl || preDecodedReady);
+  const effectiveNatSize =
+    natSize ??
+    (preDecodedReady && originalImage.width && originalImage.height
+      ? { w: originalImage.width, h: originalImage.height }
+      : null);
 
   useEffect(() => {
-    setNatSize(null);
+    setNatSize(
+      preDecodedReady && originalImage.width && originalImage.height
+        ? { w: originalImage.width, h: originalImage.height }
+        : null,
+    );
     setHover(null);
-  }, [displayUrl]);
+  }, [displayUrl, preDecodedReady, originalImage.width, originalImage.height]);
+
+  const [showLoadingBadge, setShowLoadingBadge] = useState(false);
+  const transientLoading = visible && !imageReady && !imageFailed;
+  useEffect(() => {
+    if (!transientLoading) {
+      setShowLoadingBadge(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowLoadingBadge(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [transientLoading, imageUrl]);
 
   useEffect(() => {
     if (!visible) return;
-    if (imageReady && showDepth && pointPositions && calibration && natSize) {
-      setRaster(buildDepthRaster(pointPositions, calibration, natSize.w, natSize.h));
+    if (imageReady && showDepth && pointPositions && calibration && effectiveNatSize) {
+      setRaster(
+        buildDepthRaster(pointPositions, calibration, effectiveNatSize.w, effectiveNatSize.h),
+      );
     } else {
       setRaster(null);
       setHover(null);
     }
-  }, [visible, imageReady, showDepth, pointPositions, calibration, natSize]);
+  }, [visible, imageReady, showDepth, pointPositions, calibration, effectiveNatSize]);
 
   const draw = useCallback(() => {
     if (!visible || !imageReady) return;
@@ -877,7 +907,6 @@ export function CameraProjectionView({
         className={`${CAMERA_VIEW} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
       >
         <img
-          key={displayUrl ?? "pending-original"}
           ref={imgRef}
           src={displayUrl}
           alt={name}
@@ -893,7 +922,7 @@ export function CameraProjectionView({
           onLoad={handleImgLoad}
           onError={() => setFailedImageUrl(displayUrl ?? null)}
         />
-        {!imageReady && (
+        {!imageReady && (imageFailed || showLoadingBadge) && (
           <span className={CAMERA_LOADING} role="status">
             {imageFailed ? (imageUrl ? "相机图像加载失败" : "当前帧无图像") : "加载相机…"}
           </span>

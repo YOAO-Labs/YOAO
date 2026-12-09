@@ -6,10 +6,10 @@ import threading
 
 from starlette.responses import StreamingResponse
 
-from app.services import managed_original_reader as reader
 from app.services.content_snapshot import ContentError
 from app.services.storage_access import mark_unsettled
 from app.services.storage_io_settlement import _drain
+from app.services.verified_original_cache import capture_with_cache
 
 DOWNLOAD_MAX_BYTES = 512 * 1024**2
 COPY_SECONDS = 120
@@ -20,7 +20,7 @@ _slots = threading.BoundedSemaphore(16)
 
 async def capture_download(spec, **read_options):
     """Keep download admission separate from the existing image reader pool."""
-    return await reader.capture(
+    return await capture_with_cache(
         spec,
         max_bytes=DOWNLOAD_MAX_BYTES,
         timeout_seconds=COPY_SECONDS,

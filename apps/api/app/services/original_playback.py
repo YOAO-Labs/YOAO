@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 import threading
 from uuid import UUID
 
-from app.services import managed_original_reader as reader
 from app.services import original_binary as originals
 from app.services.content_snapshot import ContentError
 from app.services.original_playback_registry import MAX_STAGE_BYTES
+from app.services.verified_original_cache import capture_with_cache
 
 COPY_SECONDS = 900
 _copy_slots = threading.BoundedSemaphore(8)
@@ -42,7 +42,7 @@ def owned_playback_contexts(
 
 
 async def capture_video(spec, **read_options):
-    return await reader.capture(
+    return await capture_with_cache(
         spec,
         max_bytes=MAX_STAGE_BYTES,
         timeout_seconds=COPY_SECONDS,

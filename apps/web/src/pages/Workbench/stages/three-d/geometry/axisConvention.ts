@@ -1,5 +1,3 @@
-import * as THREE from "three";
-
 import type { Psr } from "./triview";
 
 export type LidarAxisConvention =
@@ -172,45 +170,86 @@ export function applyConventionToExtrinsic(
   ];
 }
 
-function mat3ToThree(m: Mat3): THREE.Matrix3 {
-  const out = new THREE.Matrix3();
-  out.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
-  return out;
+function mulMat3(a: Mat3, b: Mat3): Mat3 {
+  return [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ];
+}
+
+function transposeMat3(m: Mat3): Mat3 {
+  return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+}
+
+function mulMat3Vec3(m: Mat3, v: readonly [number, number, number]): [number, number, number] {
+  return [
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+    m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+    m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+  ];
+}
+
+function mat3FromEulerXYZ(x: number, y: number, z: number): Mat3 {
+  const a = Math.cos(x),
+    b = Math.sin(x);
+  const c = Math.cos(y),
+    d = Math.sin(y);
+  const e = Math.cos(z),
+    f = Math.sin(z);
+  const ae = a * e,
+    af = a * f,
+    be = b * e,
+    bf = b * f;
+  return [c * e, -c * f, d, af + be * d, ae - bf * d, -b * c, bf - ae * d, be + af * d, a * c];
+}
+
+function eulerXYZFromMat3(m: Mat3): [number, number, number] {
+  const m11 = m[0],
+    m12 = m[1],
+    m13 = m[2];
+  const m21 = m[3],
+    m22 = m[4],
+    m23 = m[5];
+  const m32 = m[7],
+    m33 = m[8];
+  const clamped = Math.max(-1, Math.min(1, m13));
+  const y = Math.asin(clamped);
+  if (Math.abs(m13) < 0.9999999) {
+    return [Math.atan2(-m23, m33), y, Math.atan2(-m12, m11)];
+  }
+  return [Math.atan2(m32, m22), y, 0];
 }
 
 export function unapplyConventionToPsr(psr: Psr, convention: LidarAxisConvention): Psr {
-  const m = rotationMatrixFor(convention);
-  const R = mat3ToThree(m);
-  const Rt = R.clone().transpose();
-  const c = new THREE.Vector3(psr.center[0], psr.center[1], psr.center[2]).applyMatrix3(Rt);
-  const eulerIso = new THREE.Euler(psr.rotation[0], psr.rotation[1], psr.rotation[2], "XYZ");
-  const Rbox = new THREE.Matrix4().makeRotationFromEuler(eulerIso);
-  const R4 = new THREE.Matrix4().setFromMatrix3(R);
-  const Rt4 = new THREE.Matrix4().setFromMatrix3(Rt);
-  const RboxSrc = Rt4.clone().multiply(Rbox).multiply(R4);
-  const eulerSrc = new THREE.Euler().setFromRotationMatrix(RboxSrc, "XYZ");
+  const R = rotationMatrixFor(convention);
+  const Rt = transposeMat3(R);
+  const center = mulMat3Vec3(Rt, psr.center);
+  const Rbox = mat3FromEulerXYZ(psr.rotation[0], psr.rotation[1], psr.rotation[2]);
+  const RboxSrc = mulMat3(mulMat3(Rt, Rbox), R);
   return {
-    center: [c.x, c.y, c.z],
+    center,
     size: [psr.size[0], psr.size[1], psr.size[2]],
-    rotation: [eulerSrc.x, eulerSrc.y, eulerSrc.z],
+    rotation: eulerXYZFromMat3(RboxSrc),
   };
 }
 
 export function applyConventionToPsr(psr: Psr, convention: LidarAxisConvention): Psr {
-  const m = rotationMatrixFor(convention);
-  const R = mat3ToThree(m);
-  const Rt = R.clone().transpose();
-  const c = new THREE.Vector3(psr.center[0], psr.center[1], psr.center[2]).applyMatrix3(R);
-  const eulerSrc = new THREE.Euler(psr.rotation[0], psr.rotation[1], psr.rotation[2], "XYZ");
-  const Rbox = new THREE.Matrix4().makeRotationFromEuler(eulerSrc);
-  const R4 = new THREE.Matrix4().setFromMatrix3(R);
-  const Rt4 = new THREE.Matrix4().setFromMatrix3(Rt);
-  const RboxIso = R4.clone().multiply(Rbox).multiply(Rt4);
-  const eulerIso = new THREE.Euler().setFromRotationMatrix(RboxIso, "XYZ");
+  const R = rotationMatrixFor(convention);
+  const Rt = transposeMat3(R);
+  const center = mulMat3Vec3(R, psr.center);
+  const Rbox = mat3FromEulerXYZ(psr.rotation[0], psr.rotation[1], psr.rotation[2]);
+  const RboxIso = mulMat3(mulMat3(R, Rbox), Rt);
   return {
-    center: [c.x, c.y, c.z],
+    center,
     size: [psr.size[0], psr.size[1], psr.size[2]],
-    rotation: [eulerIso.x, eulerIso.y, eulerIso.z],
+    rotation: eulerXYZFromMat3(RboxIso),
   };
 }
 

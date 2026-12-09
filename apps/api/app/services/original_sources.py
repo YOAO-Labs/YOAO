@@ -518,10 +518,15 @@ async def _gate(db, location_id, lock, *, bounded=False):
     )
 
 
-async def _read_route(db, source, lock, *, bounded=False):
+async def _read_route(db, source, lock, *, bounded=False, gate_cache=None):
     from app.services import storage_migration_read_publications as publications
 
-    gate = await _gate_state(db, source.location_id, lock, bounded=bounded)
+    if gate_cache is not None and source.location_id in gate_cache:
+        gate = gate_cache[source.location_id]
+    else:
+        gate = await _gate_state(db, source.location_id, lock, bounded=bounded)
+        if gate_cache is not None:
+            gate_cache[source.location_id] = gate
     route = await publications.lookup(
         db,
         source_location_id=source.location_id,
@@ -537,12 +542,17 @@ async def _read_route(db, source, lock, *, bounded=False):
     return replace(source, maintenance_revision=gate["revision"], read_route=route)
 
 
-async def _locations(db, location_ids, lock, *, bounded=False):
+async def _locations(db, location_ids, lock, *, bounded=False, location_cache=None):
     locations = []
     for location_id in sorted(location_ids):
-        location = await storage_registry_data.get_location(
-            db, location_id, lock="share_nowait" if lock else None
-        )
+        if location_cache is not None and location_id in location_cache:
+            location = location_cache[location_id]
+        else:
+            location = await storage_registry_data.get_location(
+                db, location_id, lock="share_nowait" if lock else None
+            )
+            if location_cache is not None:
+                location_cache[location_id] = location
         if location is not None:
             locations.append(location)
     return locations
@@ -568,7 +578,16 @@ def _safe_locator(bucket, key):
         raise ContentError("no_readable_original")
 
 
-async def _item(db, item_id, lock, *, bounded=False, wait_for_item=False):
+async def _item(
+    db,
+    item_id,
+    lock,
+    *,
+    bounded=False,
+    wait_for_item=False,
+    location_cache=None,
+    gate_cache=None,
+):
     item = await original_source_data.item_source_facts(
         db, item_id, lock=lock, wait=wait_for_item
     )
@@ -624,7 +643,9 @@ async def _item(db, item_id, lock, *, bounded=False, wait_for_item=False):
     if not candidates:
         raise ContentError("no_readable_original")
     location_ids = sorted({row.location_id for row in candidates})
-    locations = await _locations(db, location_ids, lock, bounded=bounded)
+    locations = await _locations(
+        db, location_ids, lock, bounded=bounded, location_cache=location_cache
+    )
     if lock:
         candidates = await _replicas(db, asset.id, True, bounded=bounded)
     if len(candidates) != 1:
@@ -683,7 +704,7 @@ async def _item(db, item_id, lock, *, bounded=False, wait_for_item=False):
         replica_facts,
         location_facts,
     )
-    return await _read_route(db, source, lock, bounded=bounded)
+    return await _read_route(db, source, lock, bounded=bounded, gate_cache=gate_cache)
 
 
 async def resolve_item(db, item_id, *, lock=False):
@@ -693,7 +714,15 @@ async def resolve_item(db, item_id, *, lock=False):
 
 
 async def _task_source(
-    db, relation, lock, *, source=None, bounded=False, wait_for_item=False
+    db,
+    relation,
+    lock,
+    *,
+    source=None,
+    bounded=False,
+    wait_for_item=False,
+    location_cache=None,
+    gate_cache=None,
 ):
     if relation.original_id is None:
         if relation.item_id is None:
@@ -705,6 +734,8 @@ async def _task_source(
                 lock,
                 **({"bounded": True} if bounded else {}),
                 **({"wait_for_item": True} if wait_for_item else {}),
+                location_cache=location_cache,
+                gate_cache=gate_cache,
             )
         if (
             relation.file_path != source.object_key
@@ -753,7 +784,7 @@ async def _task_source(
         None,
         location_facts,
     )
-    return await _read_route(db, source, lock, bounded=bounded)
+    return await _read_route(db, source, lock, bounded=bounded, gate_cache=gate_cache)
 
 
 async def resolve_task(
@@ -826,6 +857,8 @@ class CachedResolver:
         self._links = {}
         self._items = {}
         self._tasks = {}
+        self._locations = {}
+        self._gates = {}
 
     def _remember_relation(self, relation):
         if relation.task_id not in self._relations:
@@ -859,6 +892,8 @@ class CachedResolver:
                     self.lock,
                     source=self._items.get(relation.item_id),
                     bounded=self.max_links is not None,
+                    location_cache=self._locations,
+                    gate_cache=self._gates,
                 )
         self._remember_relation(source.relation)
         self._tasks[task_id] = source
@@ -890,6 +925,8 @@ class CachedResolver:
                     selected.item_id,
                     self.lock,
                     **({"bounded": True} if self.max_links is not None else {}),
+                    location_cache=self._locations,
+                    gate_cache=self._gates,
                 )
             result = _camera_source(source, relation)
         self._remember_relation(relation)

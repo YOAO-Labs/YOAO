@@ -10,6 +10,7 @@ import { mountOverlayScrollbars } from "./lib/overlayScrollbars";
 import { bindAuthQueryCache } from "./stores/authQueryCache";
 import { bindAuthStorage } from "./stores/authStore";
 import { bindSettingsHistoryGuard } from "./pages/Settings/useUnsavedSettingsGuard";
+import { bootstrapWorkbenchRoute } from "./utils/workbenchBootstrap";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles/shadcn.css";
@@ -22,6 +23,7 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       staleTime: 30_000,
+      refetchOnWindowFocus: false,
     },
   },
 });
@@ -36,16 +38,17 @@ if (import.meta.hot)
     unbindSettingsHistoryGuard();
   });
 
-void initializeErrorReporting().then(() => {
-  ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode>
-      <ErrorBoundary>
-        <QueryClientProvider client={queryClient}>
-          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-            <App />
-          </BrowserRouter>
-        </QueryClientProvider>
-      </ErrorBoundary>
-    </React.StrictMode>,
-  );
-});
+void initializeErrorReporting();
+bootstrapWorkbenchRoute(queryClient);
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <App />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
+  </React.StrictMode>,
+);

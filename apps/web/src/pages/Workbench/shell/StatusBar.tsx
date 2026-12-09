@@ -150,7 +150,7 @@ export function StatusBar({
           <>
             <span className={cn(inlineItem, lockRemainingMs < 60_000 && "text-status-caution")}>
               <Icon name="lock" size={11} /> 锁剩余{" "}
-              <span data-testid="task-lock-countdown" className="mono font-medium">
+              <span data-testid="task-lock-countdown" className="mono font-medium tabular-nums">
                 {formatLockTime(lockRemainingMs)}
               </span>
             </span>

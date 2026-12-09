@@ -458,19 +458,54 @@ async def _attach_image_pyramids_batch(
                     result[task.id] = ImagePyramidSummary.model_validate(
                         item.pyramid.model_dump()
                     )
+    video_thumb_tasks = [
+        (task, dimensions.get(task.id, (None, None, None, None, None))[2])
+        for task in tasks
+        if task.file_type == "video"
+        and dimensions.get(task.id, (None, None, None, None, None))[2]
+    ]
+    video_thumbnails: dict[uuid.UUID, tuple[str, str]] = {}
+    if video_thumb_tasks:
+        import asyncio
+        from sqlalchemy.ext.asyncio import async_sessionmaker
+        from app.services import storage_access, video_derivatives
+
+        if len(video_thumb_tasks) == 1:
+            only_task, only_path = video_thumb_tasks[0]
+            checked = await video_derivatives.thumbnail(db, task_id=only_task.id)
+            if checked is not None and checked[0] == only_path:
+                video_thumbnails[only_task.id] = checked
+        else:
+            session_factory = async_sessionmaker(
+                storage_access.engine(db), expire_on_commit=False
+            )
+            sem = asyncio.Semaphore(8)
+
+            async def _resolve_video_thumb(video_task: Task, expected_path: str):
+                async with sem:
+                    async with session_factory() as thumb_db:
+                        checked = await video_derivatives.thumbnail(
+                            thumb_db, task_id=video_task.id
+                        )
+                        if checked is not None and checked[0] == expected_path:
+                            return video_task.id, checked
+                return video_task.id, None
+
+            pairs = await asyncio.gather(
+                *(_resolve_video_thumb(t, p) for t, p in video_thumb_tasks)
+            )
+            for tid, checked in pairs:
+                if checked is not None:
+                    video_thumbnails[tid] = checked
     for task in tasks:
         width, height, path, *_ = dimensions.get(
             task.id, (None, None, None, None, None)
         )
         task._image_pyramid_thumbnail = None
         task._media_cache_thumbnail = None
-        task._video_derivative_thumbnail = None
+        task._video_derivative_thumbnail = video_thumbnails.get(task.id)
         if task.file_type == "video":
-            from app.services import video_derivatives
-
-            checked = await video_derivatives.thumbnail(db, task_id=task.id)
-            if checked is not None and checked[0] == path:
-                task._video_derivative_thumbnail = checked
+            pass
         elif path:
             pair = assets.get(task.id)
             if (

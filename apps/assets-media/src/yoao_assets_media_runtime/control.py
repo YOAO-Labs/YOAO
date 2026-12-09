@@ -304,13 +304,13 @@ class MediaControl:
     ) -> list[SourceReference]:
         references = []
         encoded_size = 1024
-        for start in range(0, len(requests), 4):
+        for start in range(0, len(requests), 16):
             batch = await asyncio.gather(
                 *(
                     (self.raw_source_reference if raw_only else self.source_reference)(
                         request
                     )
-                    for request in requests[start : start + 4]
+                    for request in requests[start : start + 16]
                 ),
                 return_exceptions=True,
             )

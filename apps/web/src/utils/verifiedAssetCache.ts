@@ -233,6 +233,7 @@ export interface VerifiedResourceHint {
   sha256: string;
   ownerKind: "dataset_asset" | "task_original";
   sizeBytes: number;
+  downloadPath?: string;
 }
 
 const HINT_STORAGE_PREFIX = "yoao-verified-hint-v1:";
@@ -275,6 +276,14 @@ export function writeVerifiedResourceHint(
   if (!isOriginalOwnerCurrent(owner)) return;
   try {
     sessionStorage.setItem(hintKey(owner.userId, resourcePath), JSON.stringify(hint));
+  } catch {
+    return;
+  }
+}
+
+export function deleteVerifiedResourceHint(owner: OriginalOwner, resourcePath: string): void {
+  try {
+    sessionStorage.removeItem(hintKey(owner.userId, resourcePath));
   } catch {
     return;
   }

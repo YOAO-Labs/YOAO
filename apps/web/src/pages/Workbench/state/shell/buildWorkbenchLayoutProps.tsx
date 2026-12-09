@@ -110,6 +110,7 @@ export interface BuildWorkbenchLayoutPropsParams {
   requestVideoSelection: ComponentProps<typeof WorkbenchLayout>["inspector"]["onSelectVideoObject"];
   contentBlockedReason: ComponentProps<typeof WorkbenchLayout>["banners"]["contentBlockedReason"];
   contentBlockedDetail: ComponentProps<typeof WorkbenchLayout>["banners"]["contentBlockedDetail"];
+  contentBlockedPending?: boolean;
   retryWorkbenchImagePyramid: (() => Promise<void>) | undefined;
   lockError: string | null;
   lockConflict: ComponentProps<typeof WorkbenchLayout>["banners"]["lockConflict"];
@@ -360,6 +361,7 @@ export function buildWorkbenchLayoutProps(
     requestVideoSelection,
     contentBlockedReason,
     contentBlockedDetail,
+    contentBlockedPending,
     retryWorkbenchImagePyramid,
     lockError,
     lockConflict,
@@ -591,6 +593,7 @@ export function buildWorkbenchLayoutProps(
       task,
       contentBlockedReason,
       contentBlockedDetail,
+      contentBlockedPending,
       onRetryContent: retryWorkbenchImagePyramid,
       lockError,
       lockConflict,

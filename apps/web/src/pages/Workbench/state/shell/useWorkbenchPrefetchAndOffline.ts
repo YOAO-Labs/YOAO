@@ -130,7 +130,7 @@ export function useWorkbenchPrefetchAndOffline({
         imageCurrent()
       ) {
         void loadAbortableImage(t.thumbnail_url, controller.signal).catch(() => {});
-      } else if (stageKind === "video" && next) {
+      } else if (stageKind === "video") {
         const videoOwnerKey = videoDerivativeOwnerKey();
         if (videoOwnerKey) {
           void queryClient
@@ -163,6 +163,7 @@ export function useWorkbenchPrefetchAndOffline({
     };
     prefetch(tasks[idx + 1], true);
     prefetch(tasks[idx + 2], true);
+    prefetch(tasks[idx + 3], true);
     prefetch(tasks[idx - 1], false);
     return () => {
       controller.abort();

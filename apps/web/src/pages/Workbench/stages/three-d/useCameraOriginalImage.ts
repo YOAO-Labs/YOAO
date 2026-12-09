@@ -1,24 +1,45 @@
 import { useEffect, useState } from "react";
 import { originalOwnerKey } from "@/api/originals";
-import { acquireCameraImageAddress } from "./pointCloudAssetCache";
+import {
+  acquireReadyCameraImageAddress,
+  getReadyCameraImageAddressSync,
+} from "./pointCloudAssetCache";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
 
-export function useCameraOriginalImage(source: string | null | undefined) {
+interface CameraOriginalImageState {
+  key: string;
+  url?: string;
+  width?: number;
+  height?: number;
+  preDecoded?: boolean;
+  failed?: boolean;
+}
+
+export function useCameraOriginalImage(
+  source: string | null | undefined,
+): CameraOriginalImageState {
   const ownerKey = useOriginalAssetOwner();
   const key = JSON.stringify([ownerKey, source]);
-  const [result, setResult] = useState<{ key: string; url?: string; failed?: boolean }>();
+  const syncReady = source ? getReadyCameraImageAddressSync(source) : null;
+  const [result, setResult] = useState<CameraOriginalImageState>();
   useEffect(() => {
     if (!source) return;
     const controller = new AbortController();
     let release: (() => void) | undefined;
-    void acquireCameraImageAddress(source, controller.signal).then(
+    void acquireReadyCameraImageAddress(source, controller.signal).then(
       (address) => {
         if (controller.signal.aborted || ownerKey !== originalOwnerKey()) {
           address.release();
           return;
         }
         release = address.release;
-        setResult({ key, url: address.url });
+        setResult({
+          key,
+          url: address.url,
+          width: address.width,
+          height: address.height,
+          preDecoded: address.width > 0 && address.height > 0,
+        });
       },
       () => {
         if (!controller.signal.aborted && ownerKey === originalOwnerKey())
@@ -30,5 +51,15 @@ export function useCameraOriginalImage(source: string | null | undefined) {
       release?.();
     };
   }, [key, ownerKey, source]);
-  return result?.key === key ? result : { key };
+  if (result?.key === key) return result;
+  if (syncReady) {
+    return {
+      key,
+      url: syncReady.url,
+      width: syncReady.width,
+      height: syncReady.height,
+      preDecoded: syncReady.width > 0 && syncReady.height > 0,
+    };
+  }
+  return { key };
 }

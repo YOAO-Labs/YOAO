@@ -646,7 +646,7 @@ class ImageControl:
             policy=self.policy,
             force=False,
         )
-        return await self.prepare_image_media(request)
+        return await self._native_call("prepare_image_media", request)
 
     async def _best_effort_repair(self, operation: Awaitable[object]) -> bool:
         """Derived references must not deny an otherwise authorized source read."""

@@ -1,5 +1,6 @@
 import {
   lazy,
+  Suspense,
   useCallback,
   useMemo,
   useRef,
@@ -12,12 +13,12 @@ import {
 import { ConflictModal } from "@/components/workbench/ConflictModal";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import type { VideoStageControls } from "../stage/videoStageControls";
-import { VideoChapterSidebar } from "../stage/VideoChapterSidebar";
-import { VideoTrackerPropagateDialog } from "../stage/VideoTrackerPropagateDialog";
+import type { VideoChapterSidebar as VideoChapterSidebarComponent } from "../stage/VideoChapterSidebar";
+import type { VideoTrackerPropagateDialog as VideoTrackerPropagateDialogComponent } from "../stage/VideoTrackerPropagateDialog";
 import { AIInspectorPanel, AIPredictionPopover } from "./AIInspectorPanel";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
-import { DiscussionPanel } from "./DiscussionPanel";
-import { HistoryPanel } from "./HistoryPanel";
+import type { DiscussionPanel as DiscussionPanelComponent } from "./DiscussionPanel";
+import type { HistoryPanel as HistoryPanelComponent } from "./HistoryPanel";
 import type { FloatingPanelRect } from "./FloatingPanelShell";
 import { clampFloatingPosition, type FloatingPanelPoint } from "./useDragMove";
 import { SelectedAnnotationCard, type SelectedAnnotationCardProps } from "./SelectedAnnotationCard";
@@ -51,6 +52,22 @@ const WorkbenchSettingsDialog = lazy(() =>
 const HotkeyCheatSheet = lazy(() =>
   import("./HotkeyCheatSheet").then((module) => ({ default: module.HotkeyCheatSheet })),
 );
+const DiscussionPanel = lazy(() =>
+  import("./DiscussionPanel").then((module) => ({ default: module.DiscussionPanel })),
+);
+const HistoryPanel = lazy(() =>
+  import("./HistoryPanel").then((module) => ({ default: module.HistoryPanel })),
+);
+const VideoTrackerPropagateDialog = lazy(() =>
+  import("../stage/VideoTrackerPropagateDialog").then((module) => ({
+    default: module.VideoTrackerPropagateDialog,
+  })),
+);
+const VideoChapterSidebar = lazy(() =>
+  import("../stage/VideoChapterSidebar").then((module) => ({
+    default: module.VideoChapterSidebar,
+  })),
+);
 
 const PET_CARRY_VISIBLE_HEIGHT = WORKBENCH_PET_SIZE.h / 2;
 
@@ -66,16 +83,16 @@ interface WorkbenchLayoutProps {
   statusBar: ComponentProps<typeof StatusBar>;
   inspector: ComponentProps<typeof AIInspectorPanel>;
   aiPopover: ComponentProps<typeof AIPredictionPopover>;
-  videoTracker: ComponentProps<typeof VideoTrackerPropagateDialog>;
-  videoChapters?: ComponentProps<typeof VideoChapterSidebar> | null;
+  videoTracker: ComponentProps<typeof VideoTrackerPropagateDialogComponent>;
+  videoChapters?: ComponentProps<typeof VideoChapterSidebarComponent> | null;
   hotkeys: ComponentProps<typeof HotkeyCheatSheet>;
   offlineQueue: ComponentProps<typeof OfflineQueueDrawer>;
   workbenchSettings: ComponentProps<typeof WorkbenchSettingsDialog>;
   conflict: ComponentProps<typeof ConflictModal>;
   deleteConfirm?: ComponentProps<typeof DeleteConfirmModal>;
   guidePanel?: ComponentProps<typeof GuidePanel>;
-  discussionPanel: ComponentProps<typeof DiscussionPanel>;
-  historyPanel: ComponentProps<typeof HistoryPanel>;
+  discussionPanel: ComponentProps<typeof DiscussionPanelComponent>;
+  historyPanel: ComponentProps<typeof HistoryPanelComponent>;
   floatingSelection?: SelectedAnnotationCardProps | null;
   pet?: ({ enabled: boolean } & WorkbenchPetProps) | null;
 }
@@ -255,13 +272,27 @@ export function WorkbenchLayout({
             />
           ),
           inspector: <AIInspectorPanel {...inspector} open floating onDetach={undefined} />,
-          discussion: <DiscussionPanel {...discussionPanel} floating onDetach={undefined} />,
-          history: <HistoryPanel {...historyPanel} />,
+          discussion: (
+            <Suspense fallback={null}>
+              <DiscussionPanel {...discussionPanel} floating onDetach={undefined} />
+            </Suspense>
+          ),
+          history: (
+            <Suspense fallback={null}>
+              <HistoryPanel {...historyPanel} />
+            </Suspense>
+          ),
           "ai-task": <AIPredictionPopover {...aiPopover} />,
-          "video-tracker": <VideoTrackerPropagateDialog {...videoTracker} />,
+          "video-tracker": (
+            <Suspense fallback={null}>
+              <VideoTrackerPropagateDialog {...videoTracker} />
+            </Suspense>
+          ),
           "video-chapters": videoChapters ? (
             <ScrollArea className="h-full overflow-y-auto bg-card">
-              <VideoChapterSidebar {...videoChapters} />
+              <Suspense fallback={null}>
+                <VideoChapterSidebar {...videoChapters} />
+              </Suspense>
             </ScrollArea>
           ) : null,
           "tri-view": null,

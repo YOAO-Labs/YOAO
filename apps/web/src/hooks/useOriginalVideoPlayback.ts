@@ -16,6 +16,11 @@ import {
   type VideoOriginalResource,
 } from "@/api/originalVideo";
 import { useAuthStore } from "@/stores/authStore";
+import {
+  deleteVerifiedResourceHint,
+  readVerifiedResourceHint,
+  writeVerifiedResourceHint,
+} from "@/utils/verifiedAssetCache";
 
 type Status = "idle" | "preparing" | "ready" | "refreshing" | "error";
 interface Snapshot {
@@ -141,6 +146,43 @@ async function takeInflightVideoPrefetch(
   return taken ?? null;
 }
 
+function videoHintPath(resource: VideoOriginalResource): string {
+  return `${originalResourcePath(resource)}-video`;
+}
+
+function saveVideoIdentityHint(
+  owner: OriginalOwner,
+  resource: VideoOriginalResource,
+  identity: OriginalIdentity,
+): void {
+  if (identity.media_type !== "video") return;
+  writeVerifiedResourceHint(owner, videoHintPath(resource), {
+    ownerKind: identity.owner_kind,
+    contentId: identity.content_id,
+    sha256: identity.sha256,
+    sizeBytes: identity.size_bytes,
+    downloadPath: identity.download_path,
+  });
+}
+
+function readVideoIdentityHint(
+  owner: OriginalOwner,
+  resource: VideoOriginalResource,
+): OriginalIdentity | null {
+  const hint = readVerifiedResourceHint(owner, videoHintPath(resource));
+  if (!hint || typeof hint.downloadPath !== "string" || !hint.downloadPath) return null;
+  return Object.freeze({
+    owner_kind: hint.ownerKind,
+    content_id: hint.contentId,
+    sha256: hint.sha256,
+    size_bytes: hint.sizeBytes,
+    media_type: "video",
+    verification_state: "verified",
+    original_availability: "unchecked",
+    download_path: hint.downloadPath,
+  });
+}
+
 export function prefetchOriginalVideoLease(
   resource: VideoOriginalResource,
   owner: OriginalOwner,
@@ -152,15 +194,44 @@ export function prefetchOriginalVideoLease(
   const token = useAuthStore.getState().token;
   const promise = (async (): Promise<WarmVideoEntry | null> => {
     try {
-      const identity = Object.freeze({
-        ...(await describeOriginal(resource, { owner, signal: controller.signal })),
-      });
-      if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) return null;
-      const lease = await prepareOriginalVideo(resource, {
-        owner,
-        signal: controller.signal,
-        identity,
-      });
+      const hinted = readVideoIdentityHint(owner, resource);
+      let identity: OriginalIdentity;
+      let lease: OriginalVideoLease;
+      if (hinted) {
+        try {
+          identity = hinted;
+          lease = await prepareOriginalVideo(resource, {
+            owner,
+            signal: controller.signal,
+            identity,
+          });
+        } catch (error) {
+          if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) return null;
+          if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          deleteVerifiedResourceHint(owner, videoHintPath(resource));
+          identity = Object.freeze({
+            ...(await describeOriginal(resource, { owner, signal: controller.signal })),
+          });
+          if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) return null;
+          saveVideoIdentityHint(owner, resource, identity);
+          lease = await prepareOriginalVideo(resource, {
+            owner,
+            signal: controller.signal,
+            identity,
+          });
+        }
+      } else {
+        identity = Object.freeze({
+          ...(await describeOriginal(resource, { owner, signal: controller.signal })),
+        });
+        if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) return null;
+        saveVideoIdentityHint(owner, resource, identity);
+        lease = await prepareOriginalVideo(resource, {
+          owner,
+          signal: controller.signal,
+          identity,
+        });
+      }
       if (controller.signal.aborted || !isOriginalOwnerCurrent(owner)) {
         void lease.release();
         return null;
@@ -199,7 +270,7 @@ useAuthStore.subscribe(() => {
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => clearWarmVideoLeases(true));
 }
-const BACKGROUND_IDLE_MS = 3_000;
+const BACKGROUND_IDLE_MS = 10 * 60_000;
 
 function sourceMatches(video: HTMLVideoElement, path: string): boolean {
   const source = video.getAttribute("src");
@@ -441,6 +512,7 @@ class VideoSession {
           });
           this.assertCurrent(controller.signal);
           identity = Object.freeze({ ...identity });
+          saveVideoIdentityHint(this.owner, this.resource, identity);
           this.update({
             identity,
             contentKey: JSON.stringify([

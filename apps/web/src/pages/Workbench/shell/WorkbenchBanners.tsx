@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { TaskLockConflictDetail, TaskResponse } from "@/types";
 
 const BANNER_BASE = "flex items-center gap-1.5 border-b border-border px-3.5 py-1.5 text-sm";
@@ -10,6 +10,7 @@ interface WorkbenchBannersProps {
   task: TaskResponse | undefined;
   contentBlockedReason?: string | null;
   contentBlockedDetail?: string | null;
+  contentBlockedPending?: boolean;
   onRetryContent?: () => unknown;
   lockError: string | null;
   lockConflict?: TaskLockConflictDetail | null;
@@ -34,6 +35,7 @@ export function WorkbenchBanners({
   task,
   contentBlockedReason,
   contentBlockedDetail,
+  contentBlockedPending = false,
   onRetryContent,
   lockError,
   lockConflict,
@@ -46,9 +48,24 @@ export function WorkbenchBanners({
   onReopen,
   onAcceptRejection,
 }: WorkbenchBannersProps) {
+  const transientPending = Boolean(
+    contentBlockedReason && contentBlockedPending && !contentBlockedDetail,
+  );
+  const [showPendingBanner, setShowPendingBanner] = useState(false);
+  useEffect(() => {
+    if (!transientPending) {
+      setShowPendingBanner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowPendingBanner(true), 400);
+    return () => window.clearTimeout(timer);
+  }, [transientPending, contentBlockedReason]);
+  const showContentBlockedBanner = Boolean(
+    contentBlockedReason && (!transientPending || showPendingBanner),
+  );
   return (
     <>
-      {contentBlockedReason && (
+      {showContentBlockedBanner && (
         <div role="status" className={`${BANNER_BASE} bg-status-caution-soft text-foreground`}>
           <Icon name="warning" size={13} className="flex-shrink-0" />
           <div className="min-w-0 flex-1">

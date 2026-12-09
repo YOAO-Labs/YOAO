@@ -2388,6 +2388,7 @@ export function useWorkbenchShellModel({
     requestVideoSelection,
     contentBlockedReason,
     contentBlockedDetail,
+    contentBlockedPending: imageReadPending,
     retryWorkbenchImagePyramid,
     lockError,
     lockConflict,

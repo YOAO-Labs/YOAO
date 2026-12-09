@@ -180,9 +180,44 @@ async def public_identities(db, resources, actor, request, api_key_id=None):
     proof = await _credentials(db, actor, request, api_key_id)
     resolved = {}
     last_key = None
+    actor_by_scope = {}
+    visible_tasks = set()
+    resolver = original_sources.CachedResolver(db, lock=True)
     for resource in resources:
         try:
-            source, key = await _current(db, resource, proof)
+            scope = resource.scope
+            cached_actor = actor_by_scope.get(scope)
+            if cached_actor is None:
+                cached_actor = await access.actor_and_key(
+                    db, proof.actor_id, proof.key_id, scope, proof
+                )
+                actor_by_scope[scope] = cached_actor
+            current_actor, key = cached_actor
+            with db.no_autoflush:
+                if resource.kind == "item":
+                    dataset_id = await access.managed_dataset(
+                        db, resource.item_id, current_actor, lock=True
+                    )
+                    if dataset_id != resource.dataset_id:
+                        raise HTTPException(404, "Dataset item not found")
+                    source = await original_sources.resolve_item(
+                        db, resource.item_id, lock=True
+                    )
+                    if source.item_facts.dataset_id != resource.dataset_id:
+                        raise ContentError("content_binding_changed")
+                else:
+                    if resource.task_id not in visible_tasks:
+                        await access.visible_task(
+                            db, resource.task_id, current_actor, lock=True
+                        )
+                        visible_tasks.add(resource.task_id)
+                    source = await (
+                        resolver.link(resource.task_id, resource.link_id)
+                        if resource.kind == "camera"
+                        else resolver.task(resource.task_id)
+                    )
+            if source.bucket is None:
+                raise ContentError("reference_requires_verified_content")
         except Exception:
             resolved[resource] = None
             continue
