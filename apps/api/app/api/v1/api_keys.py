@@ -8,11 +8,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.api_key import ApiKey
+from app.db.models.api_key import ApiKey, IdentityApiKeyUsage
 from app.db.pg_errors import raise_for_pg_contention
 from app.deps import get_current_principal, get_db
 from app.modules.identity.contract import Principal
@@ -49,6 +49,19 @@ async def _lock_active_key(
     return key
 
 
+def _serialize_key(key: ApiKey, last_used_at: datetime | None) -> ApiKeyOut:
+    return ApiKeyOut(
+        id=key.id,
+        name=key.name,
+        key_prefix=key.key_prefix,
+        scopes=list(key.scopes),
+        expires_at=key.expires_at,
+        last_used_at=last_used_at,
+        revoked_at=key.revoked_at,
+        created_at=key.created_at,
+    )
+
+
 @router.get("", response_model=list[ApiKeyOut])
 async def list_my_keys(
     principal: Principal = Depends(get_current_principal),
@@ -56,12 +69,13 @@ async def list_my_keys(
 ):
     rows = (
         await db.execute(
-            select(ApiKey)
+            select(ApiKey, IdentityApiKeyUsage.last_used_at)
+            .outerjoin(IdentityApiKeyUsage, IdentityApiKeyUsage.api_key_id == ApiKey.id)
             .where(ApiKey.user_id == principal.actor_id)
             .order_by(ApiKey.created_at.desc(), ApiKey.id.desc())
         )
-    ).scalars()
-    return list(rows)
+    ).all()
+    return [_serialize_key(key, last_used_at) for key, last_used_at in rows]
 
 
 @router.post("", response_model=ApiKeyCreated, status_code=201)
@@ -89,9 +103,7 @@ async def create_my_key(
     db.add(key)
     await db.commit()
     await db.refresh(key)
-    return ApiKeyCreated(
-        **ApiKeyOut.model_validate(key).model_dump(), plaintext=plaintext
-    )
+    return ApiKeyCreated(**_serialize_key(key, None).model_dump(), plaintext=plaintext)
 
 
 @router.patch("/{key_id}", response_model=ApiKeyOut)
@@ -115,7 +127,12 @@ async def update_my_key(
         )
     await db.commit()
     await db.refresh(key)
-    return key
+    last_used_at = await db.scalar(
+        select(IdentityApiKeyUsage.last_used_at).where(
+            IdentityApiKeyUsage.api_key_id == key.id
+        )
+    )
+    return _serialize_key(key, last_used_at)
 
 
 @router.post("/{key_id}/rotate", response_model=ApiKeyCreated)
@@ -128,12 +145,14 @@ async def rotate_my_key(
     plaintext = _generate_plaintext_key()
     key.key_prefix = plaintext[:12]
     key.key_hash = await asyncio.to_thread(hash_api_key, plaintext)
-    key.last_used_at = None
+    await db.execute(
+        update(IdentityApiKeyUsage)
+        .where(IdentityApiKeyUsage.api_key_id == key.id)
+        .values(last_used_at=None)
+    )
     await db.commit()
     await db.refresh(key)
-    return ApiKeyCreated(
-        **ApiKeyOut.model_validate(key).model_dump(), plaintext=plaintext
-    )
+    return ApiKeyCreated(**_serialize_key(key, None).model_dump(), plaintext=plaintext)
 
 
 @router.delete("/{key_id}", status_code=204)

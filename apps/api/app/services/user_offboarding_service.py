@@ -15,7 +15,7 @@ from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.api_key import ApiKey
+from app.db.models.api_key import ApiKey, IdentityApiKeyUsage
 from app.db.models.audit_log import AuditLog
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
@@ -69,6 +69,7 @@ class _OffboardingFacts:
     tasks: list[Task]
     locks: list[TaskLock]
     api_keys: list[ApiKey]
+    api_key_last_used: dict[uuid.UUID, datetime | None]
 
 
 def _normalize_reason(raw_reason: str | None) -> tuple[str | None, bool]:
@@ -348,17 +349,16 @@ async def _load_facts(
         .scalars()
         .all()
     )
-    api_keys = list(
-        (
-            await db.execute(
-                select(ApiKey)
-                .where(ApiKey.user_id == target_user_id)
-                .order_by(ApiKey.created_at.desc(), ApiKey.id)
-            )
+    api_key_rows = (
+        await db.execute(
+            select(ApiKey, IdentityApiKeyUsage.last_used_at)
+            .outerjoin(IdentityApiKeyUsage, IdentityApiKeyUsage.api_key_id == ApiKey.id)
+            .where(ApiKey.user_id == target_user_id)
+            .order_by(ApiKey.created_at.desc(), ApiKey.id)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
+    api_keys = [key for key, _ in api_key_rows]
+    api_key_last_used = {key.id: last_used_at for key, last_used_at in api_key_rows}
     other_unreserved = await other_unreserved_super_admin_count(db, target_user_id)
     target_out = await serialize_user_out(db, target)
     return _OffboardingFacts(
@@ -373,6 +373,7 @@ async def _load_facts(
         tasks=tasks,
         locks=locks,
         api_keys=api_keys,
+        api_key_last_used=api_key_last_used,
     )
 
 
@@ -686,7 +687,7 @@ def _build_preview(facts: _OffboardingFacts) -> OffboardingPreview:
                 id=key.id,
                 name=key.name,
                 key_prefix=key.key_prefix,
-                last_used_at=key.last_used_at,
+                last_used_at=facts.api_key_last_used.get(key.id),
                 revoked_at=key.revoked_at,
             )
             for key in facts.api_keys

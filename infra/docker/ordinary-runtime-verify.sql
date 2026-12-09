@@ -8,6 +8,7 @@ DECLARE
         'public.project_templates'::pg_catalog.regclass,
         'public.organization_members'::pg_catalog.regclass,
         'public.api_keys'::pg_catalog.regclass,
+        'public.identity_api_key_usage'::pg_catalog.regclass,
         'public.users'::pg_catalog.regclass,
         'public.projects'::pg_catalog.regclass,
         'public.project_members'::pg_catalog.regclass,

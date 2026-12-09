@@ -1841,6 +1841,7 @@ GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq1 TO :"application_role"
 GRANT SELECT, UPDATE ON TABLE public.project_templates TO :"application_role";
 GRANT SELECT ON TABLE public.organization_members TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.api_keys TO :"application_role";
+GRANT SELECT, UPDATE ON TABLE public.identity_api_key_usage TO :"application_role";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO :"application_role";
 GRANT SELECT, UPDATE, DELETE ON TABLE public.projects, public.tasks TO :"application_role";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_members, public.groups, public.task_batches, public.task_locks, public.annotation_comments, public.annotation_feedbacks, public.task_events TO :"application_role";

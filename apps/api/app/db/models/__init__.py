@@ -165,7 +165,7 @@ from app.db.models.email_verification_token import EmailVerificationToken
 from app.db.models.notification import Notification
 from app.db.models.notification_preference import NotificationPreference
 from app.db.models.system_setting import SystemSetting
-from app.db.models.api_key import ApiKey
+from app.db.models.api_key import ApiKey, IdentityApiKeyUsage
 from app.db.models.async_job import AsyncJob, AsyncJobKind, AsyncJobStatus
 from app.db.models.export_artifact import ExportArtifact
 from app.db.models.export_output import ExportOutput
@@ -350,6 +350,7 @@ __all__ = [
     "NotificationPreference",
     "SystemSetting",
     "ApiKey",
+    "IdentityApiKeyUsage",
     "AsyncJob",
     "AsyncJobKind",
     "AsyncJobStatus",
