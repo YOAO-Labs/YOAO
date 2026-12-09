@@ -889,15 +889,20 @@ export function buildWorkbenchLayoutProps(
         hiddenVideoTrackIds: s.hiddenVideoTrackIds,
         lockedVideoTrackIds: s.lockedVideoTrackIds,
         trackColorOverrides: s.trackColorOverrides,
-        onVideoFrameIndexChange: (frameIndex) =>
+        onVideoFrameIndexChange: (frameIndex) => {
+          const clampedSegment =
+            videoDomain.videoCollaborationEnabled && videoDomain.activeVideoSegment
+              ? videoDomain.activeVideoSegment
+              : null;
           s.setVideoFrameIndex(
-            currentVideoSegment
+            clampedSegment
               ? Math.max(
-                  currentVideoSegment.work_start_frame,
-                  Math.min(currentVideoSegment.work_end_frame, frameIndex),
+                  clampedSegment.work_start_frame,
+                  Math.min(clampedSegment.work_end_frame, frameIndex),
                 )
               : frameIndex,
-          ),
+          );
+        },
         onVideoCreate: videoActions.handleVideoCreate,
         onVideoCreatePointsTrack: videoActions.handleVideoPointsTrackCreate,
         onVideoCreatePoints: videoActions.handleVideoPointsCreate,
