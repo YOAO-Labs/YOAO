@@ -49587,6 +49587,13 @@
             "title": "Summary Version",
             "type": "integer"
           },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/SceneTimelineTrackSummary"
+            },
+            "title": "Tracks",
+            "type": "array"
+          },
           "window_end_frame": {
             "anyOf": [
               {
@@ -49645,6 +49652,56 @@
           "class_name"
         ],
         "title": "SceneTimelineTrackOccurrence",
+        "type": "object"
+      },
+      "SceneTimelineTrackSpan": {
+        "properties": {
+          "end_frame": {
+            "title": "End Frame",
+            "type": "integer"
+          },
+          "start_frame": {
+            "title": "Start Frame",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_frame",
+          "end_frame"
+        ],
+        "title": "SceneTimelineTrackSpan",
+        "type": "object"
+      },
+      "SceneTimelineTrackSummary": {
+        "properties": {
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "keyframes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Keyframes",
+            "type": "array"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/SceneTimelineTrackSpan"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "track_id": {
+            "title": "Track Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "track_id",
+          "class_name"
+        ],
+        "title": "SceneTimelineTrackSummary",
         "type": "object"
       },
       "SceneTrackCommandExecuteRequest": {
@@ -121258,6 +121315,16 @@
                 }
               ],
               "title": "Track Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_tracks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Tracks",
+              "type": "boolean"
             }
           }
         ],

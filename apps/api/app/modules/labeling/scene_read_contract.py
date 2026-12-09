@@ -61,6 +61,11 @@ class TimelineAnnotationSummaries(_Request):
     track_id: StrictStr | None
 
 
+class TimelineWindowTracks(_Request):
+    action: Literal["timeline_window_tracks"]
+    task_ids: list[uuid.UUID]
+
+
 class LoadCommandTrack(_Request):
     action: Literal["load_command_track"]
     project_id: uuid.UUID
@@ -121,6 +126,7 @@ SceneReadRequest: TypeAlias = Annotated[
     | SceneFrameTasks
     | TimelineTasks
     | TimelineAnnotationSummaries
+    | TimelineWindowTracks
     | LoadCommandTrack
     | LoadTrackDetail
     | LoadTimelineTrack
@@ -159,6 +165,14 @@ class TimelineAnnotationSummary(_Closed):
     selected_source: StrictStr | None
     selected_class_name: StrictStr | None
     selected_temporal_role: StrictStr | None
+
+
+class TimelineWindowTrackOccurrence(_Closed):
+    task_id: uuid.UUID
+    track_id: StrictStr
+    annotation_id: uuid.UUID
+    class_name: StrictStr
+    temporal_role: StrictStr
 
 
 class SceneTrackRecord(_Closed):
@@ -236,6 +250,7 @@ class SceneReadData(_Closed):
     intervals: list[SceneTrackIntervalRecord]
     members: list[SceneAnnotationRecord]
     candidate_counts: list[CandidateTrackCount]
+    window_tracks: list[TimelineWindowTrackOccurrence] = Field(default_factory=list)
 
 
 class SceneReadReply(_Closed):
@@ -329,6 +344,10 @@ def decode_scene_read_reply(request: object, value: object) -> SceneReadData:
         allowed = set(request.task_ids)
         if any(row.task_id not in allowed for row in data.annotation_summaries):
             raise SceneReadUnavailable()
+    elif request.action == "timeline_window_tracks":
+        allowed = set(request.task_ids)
+        if any(row.task_id not in allowed for row in data.window_tracks):
+            raise SceneReadUnavailable()
     elif request.action in {
         "load_command_track",
         "load_track_detail",
@@ -406,6 +425,7 @@ def scene_read_schema() -> dict[str, object]:
                 "scene_frame_tasks",
                 "timeline_tasks",
                 "timeline_annotation_summaries",
+                "timeline_window_tracks",
                 "load_command_track",
                 "load_track_detail",
                 "load_timeline_track",

@@ -444,12 +444,14 @@ export const tasksApi = {
     endFrame: number,
     trackId?: string | null,
     init?: RequestInit,
+    includeTracks = false,
   ) => {
     const query = new URLSearchParams({
       start_frame: String(startFrame),
       end_frame: String(endFrame),
     });
     if (trackId) query.set("track_id", trackId);
+    if (includeTracks) query.set("include_tracks", "true");
     return apiClient.silentGet<SceneTimelineResponse>(`/tasks/${id}/scene-timeline?${query}`, init);
   },
 

@@ -111,6 +111,18 @@ class SceneTimelineFrame(_SDKModel):
     selected_track_present: bool | None = None
 
 
+class SceneTimelineTrackSpan(_SDKModel):
+    start_frame: int
+    end_frame: int
+
+
+class SceneTimelineTrackSummary(_SDKModel):
+    track_id: str
+    class_name: str
+    spans: list[SceneTimelineTrackSpan] = Field(default_factory=list)
+    keyframes: list[int] = Field(default_factory=list)
+
+
 class SceneTimeline(_SDKModel):
     summary_version: Literal[1] = 1
     scene_id: UUID | None = None
@@ -122,6 +134,7 @@ class SceneTimeline(_SDKModel):
     window_start_frame: int | None = None
     window_end_frame: int | None = None
     frames: list[SceneTimelineFrame] = Field(default_factory=list)
+    tracks: list[SceneTimelineTrackSummary] = Field(default_factory=list)
 
 
 class SceneTrackInterval(_SDKModel):

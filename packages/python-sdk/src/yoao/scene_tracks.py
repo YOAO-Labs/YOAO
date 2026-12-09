@@ -48,6 +48,7 @@ class SceneTracks:
         start_frame: int,
         end_frame: int,
         track_id: str | None = None,
+        include_tracks: bool = False,
     ) -> SceneTimeline:
         """Read an inclusive timeline window of at most 200 frames.
 
@@ -70,6 +71,7 @@ class SceneTracks:
                     "start_frame": start_frame,
                     "end_frame": end_frame,
                     "track_id": track_id,
+                    "include_tracks": include_tracks if include_tracks else None,
                 }
             ),
         )

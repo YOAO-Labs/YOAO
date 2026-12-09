@@ -331,4 +331,4 @@ Each phase ships on its own and ends with its checks green.
 
 ## Current status
 
-Phases 0, 1, 2, and Phase 3 (video client-side object rows + per-class density + vertical virtualization) are implemented in the working tree. Remaining: Phase 3 scene multi-track window API/SDK contract, and live E2E/benchmark runs against a seeded environment.
+Phases 0, 1, 2, and 3 are implemented across frontend, backend, database migrations (`bo0543`, `bo0544`), OpenAPI snapshot, and Python SDK contracts. Remaining: applying migrations and running live Playwright E2E and playback benchmarks against a seeded environment.

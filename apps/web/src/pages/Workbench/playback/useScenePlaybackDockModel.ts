@@ -11,7 +11,9 @@ import {
   publishPointCloudNavigationTrace,
 } from "@/utils/pointCloudNavigationDiagnostics";
 
+import { getTrackColor } from "../stage/colors";
 import type { TimelineWindow } from "../stage/timelineCoords";
+import { shortTrackId } from "../stage/videoStageGeometry";
 import {
   useScenePlayback,
   type ScenePlaybackFrameState,
@@ -146,6 +148,7 @@ export function useScenePlaybackDockModel({
     range.startFrame,
     range.endFrame,
     selectedTrack,
+    true,
   );
   const data = query.data;
   if (data?.scene_id && !query.isPlaceholderData) {
@@ -650,7 +653,29 @@ export function useScenePlaybackDockModel({
     result.push({ kind: "status", frames: statusFrames });
     result.push({ kind: "density", bins: densityBins });
 
-    if (selectedTrack) {
+    if (data.tracks && data.tracks.length > 0) {
+      for (const track of data.tracks) {
+        const segments: FrameRange[] = [];
+        for (const span of track.spans ?? []) {
+          const from = Math.max(0, Math.min(frameCount - 1, span.start_frame - sceneStart));
+          const to = Math.max(from, Math.min(frameCount - 1, span.end_frame - sceneStart));
+          segments.push({ from: asFrame(from), to: asFrame(to) });
+        }
+        const keyframes = (track.keyframes ?? [])
+          .map((fi) => fi - sceneStart)
+          .filter((local) => local >= 0 && local < frameCount)
+          .map(asFrame);
+        result.push({
+          kind: "object",
+          trackId: track.track_id,
+          label: `${track.class_name} #${shortTrackId(track.track_id)}`,
+          color: getTrackColor(track.track_id, track.class_name),
+          selected: track.track_id === selectedTrack,
+          segments,
+          keyframes,
+        });
+      }
+    } else if (selectedTrack) {
       result.push({
         kind: "object",
         trackId: selectedTrack,
@@ -686,7 +711,15 @@ export function useScenePlaybackDockModel({
     }
 
     return result;
-  }, [data?.frames, frameCount, qualityMarkers, sceneStart, selectedTrack, selectedTrackLabel]);
+  }, [
+    data?.frames,
+    data?.tracks,
+    frameCount,
+    qualityMarkers,
+    sceneStart,
+    selectedTrack,
+    selectedTrackLabel,
+  ]);
 
   const source = useMemo<PlaybackDockSource | null>(() => {
     if (query.isError && !data?.scene_id) {

@@ -9,11 +9,20 @@ export function useSceneTimeline(
   startFrame: number,
   endFrame: number,
   trackId?: string | null,
+  includeTracks = false,
 ) {
   return useQuery({
-    queryKey: [SCENE_TIMELINE_QUERY_KEY, 1, taskId, startFrame, endFrame, trackId ?? null],
+    queryKey: [
+      SCENE_TIMELINE_QUERY_KEY,
+      1,
+      taskId,
+      startFrame,
+      endFrame,
+      trackId ?? null,
+      includeTracks,
+    ],
     queryFn: ({ signal }) =>
-      tasksApi.getSceneTimeline(taskId!, startFrame, endFrame, trackId, { signal }),
+      tasksApi.getSceneTimeline(taskId!, startFrame, endFrame, trackId, { signal }, includeTracks),
     enabled: !!taskId,
     staleTime: 30_000,
     placeholderData: (previous) =>

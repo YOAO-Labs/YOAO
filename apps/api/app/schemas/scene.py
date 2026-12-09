@@ -74,6 +74,18 @@ class SceneTimelineFrameSummary(BaseModel):
     selected_track_present: bool | None = None
 
 
+class SceneTimelineTrackSpan(BaseModel):
+    start_frame: int
+    end_frame: int
+
+
+class SceneTimelineTrackSummary(BaseModel):
+    track_id: str
+    class_name: str
+    spans: list[SceneTimelineTrackSpan] = Field(default_factory=list)
+    keyframes: list[int] = Field(default_factory=list)
+
+
 class SceneTimelineResponse(BaseModel):
     """3D Scene 时间轴窗口摘要。start/end 均为包含端点。"""
 
@@ -87,6 +99,7 @@ class SceneTimelineResponse(BaseModel):
     window_start_frame: int | None = None
     window_end_frame: int | None = None
     frames: list[SceneTimelineFrameSummary] = Field(default_factory=list)
+    tracks: list[SceneTimelineTrackSummary] = Field(default_factory=list)
 
 
 class InferenceResult(BaseModel):

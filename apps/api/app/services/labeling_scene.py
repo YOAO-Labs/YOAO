@@ -129,6 +129,21 @@ async def get_scene_timeline_annotation_summaries(
     }
 
 
+async def get_scene_timeline_window_tracks(
+    db: AsyncSession,
+    *,
+    task_ids: set[uuid.UUID],
+):
+    if not task_ids:
+        return []
+    result = await read_scene_data(
+        db,
+        "timeline_window_tracks",
+        task_ids=list(task_ids),
+    )
+    return result.window_tracks
+
+
 async def read_spatial_item_facts(
     db: AsyncSession,
     item_ids: list[uuid.UUID],

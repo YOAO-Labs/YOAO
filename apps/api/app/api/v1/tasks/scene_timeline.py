@@ -12,11 +12,14 @@ from app.schemas.scene import (
     SceneTimelineFrameSummary,
     SceneTimelineResponse,
     SceneTimelineTrackOccurrence,
+    SceneTimelineTrackSpan,
+    SceneTimelineTrackSummary,
 )
 from app.services.labeling_scene import (
     read_scene_data,
     get_scene_timeline_annotation_summaries,
     get_scene_timeline_window,
+    get_scene_timeline_window_tracks,
 )
 from app.services.project_access import get_workspace_project
 from app.services.identity_contracts import IdentityActorFacts
@@ -35,6 +38,7 @@ async def get_task_scene_timeline(
     start_frame: int = Query(..., ge=0),
     end_frame: int = Query(..., ge=0),
     track_id: str | None = Query(default=None, min_length=1, max_length=64),
+    include_tracks: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -132,6 +136,45 @@ async def get_task_scene_timeline(
             )
         )
 
+    tracks: list[SceneTimelineTrackSummary] = []
+    if include_tracks and visible_task_ids:
+        frame_by_task = {
+            entry.task_id: fi
+            for fi, entry in window.frame_tasks.items()
+            if entry.task_id in visible_task_ids
+        }
+        occurrences = await get_scene_timeline_window_tracks(
+            db, task_ids=visible_task_ids
+        )
+        by_track: dict[str, tuple[str, set[int], set[int]]] = {}
+        for occ in occurrences:
+            fi = frame_by_task.get(occ.task_id)
+            if fi is None:
+                continue
+            entry = by_track.get(occ.track_id)
+            if entry is None:
+                entry = (occ.class_name, set(), set())
+                by_track[occ.track_id] = entry
+            entry[1].add(fi)
+            if occ.temporal_role == "keyframe":
+                entry[2].add(fi)
+        for tid in sorted(by_track):
+            class_name, frame_set, kf_set = by_track[tid]
+            spans: list[SceneTimelineTrackSpan] = []
+            for fi in sorted(frame_set):
+                if spans and spans[-1].end_frame + 1 == fi:
+                    spans[-1].end_frame = fi
+                else:
+                    spans.append(SceneTimelineTrackSpan(start_frame=fi, end_frame=fi))
+            tracks.append(
+                SceneTimelineTrackSummary(
+                    track_id=tid,
+                    class_name=class_name,
+                    spans=spans,
+                    keyframes=sorted(kf_set),
+                )
+            )
+
     return SceneTimelineResponse(
         scene_id=window.scene_id,
         scene_name=window.scene_name,
@@ -142,4 +185,5 @@ async def get_task_scene_timeline(
         window_start_frame=start_frame,
         window_end_frame=end_frame,
         frames=frames,
+        tracks=tracks,
     )
