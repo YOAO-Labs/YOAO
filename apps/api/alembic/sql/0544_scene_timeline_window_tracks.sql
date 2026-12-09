@@ -57,7 +57,7 @@ BEGIN
         WHEN 'resolve_primary_link' THEN
             v_required_keys := ARRAY['schema', 'action', 'task_id'];
             v_required_key_count := 3;
-        WHEN 'resolve_task_frames', 'timeline_window_tracks' THEN
+        WHEN 'resolve_task_frames' THEN
             v_required_keys := ARRAY['schema', 'action', 'task_ids'];
             v_required_key_count := 3;
         WHEN 'scene_frame_tasks' THEN
@@ -107,7 +107,7 @@ BEGIN
                 RAISE EXCEPTION 'invalid Labeling scene read request' USING ERRCODE = '22023';
             END IF;
             PERFORM (p_request ->> 'task_id')::uuid;
-        WHEN 'resolve_task_frames' THEN
+        WHEN 'resolve_task_frames', 'timeline_window_tracks' THEN
             IF pg_catalog.jsonb_typeof(p_request -> 'task_ids') <> 'array' THEN
                 RAISE EXCEPTION 'invalid Labeling scene read request' USING ERRCODE = '22023';
             END IF;

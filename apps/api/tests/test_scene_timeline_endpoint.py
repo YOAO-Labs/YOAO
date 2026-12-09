@@ -160,7 +160,7 @@ async def test_scene_timeline_returns_window_density_and_selected_track(
     assert body["scene_end_frame"] == 4
     assert body["populated_frame_count"] == 5
     assert [frame["frame_index"] for frame in body["frames"]] == [1, 2, 3]
-    assert body["frames"][0]["annotation_count"] == 2
+    assert body["frames"][0]["annotation_count"] == 3
     assert body["frames"][0]["selected_track"] == {
         "annotation_id": str(selected.id),
         "source": "manual",
@@ -311,7 +311,71 @@ async def test_scene_timeline_no_scene_returns_stable_empty_response(
         "window_start_frame": None,
         "window_end_frame": None,
         "frames": [],
+        "tracks": [],
     }
+
+
+async def test_scene_timeline_include_tracks_returns_window_spans_and_keyframes(
+    db_session, httpx_client, super_admin
+):
+    user, token = super_admin
+    project, _, _, tasks = await _seed_scene(
+        db_session, owner_id=user.id, frame_indexes=range(5), linked=True
+    )
+    a0 = await _add_annotation(
+        db_session, task=tasks[0], project=project, user_id=user.id, track_id="trk_a"
+    )
+    a0.temporal_role = "keyframe"
+    await _add_annotation(
+        db_session, task=tasks[1], project=project, user_id=user.id, track_id="trk_a"
+    )
+    a3 = await _add_annotation(
+        db_session, task=tasks[3], project=project, user_id=user.id, track_id="trk_a"
+    )
+    a3.temporal_role = "keyframe"
+    b2 = await _add_annotation(
+        db_session,
+        task=tasks[2],
+        project=project,
+        user_id=user.id,
+        annotation_type="bbox",
+        track_id="trk_b",
+    )
+    b2.temporal_role = "keyframe"
+    await _add_annotation(
+        db_session,
+        task=tasks[4],
+        project=project,
+        user_id=user.id,
+        track_id="trk_b",
+        active=False,
+    )
+    await db_session.flush()
+
+    response = await httpx_client.get(
+        f"/api/v1/tasks/{tasks[0].id}/scene-timeline",
+        params={"start_frame": 0, "end_frame": 4, "include_tracks": True},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tracks"] == [
+        {
+            "track_id": "trk_a",
+            "class_name": "car",
+            "spans": [
+                {"start_frame": 0, "end_frame": 1},
+                {"start_frame": 3, "end_frame": 3},
+            ],
+            "keyframes": [0, 3],
+        },
+        {
+            "track_id": "trk_b",
+            "class_name": "car",
+            "spans": [{"start_frame": 2, "end_frame": 2}],
+            "keyframes": [2],
+        },
+    ]
 
 
 async def test_scene_timeline_validates_window_bounds(
