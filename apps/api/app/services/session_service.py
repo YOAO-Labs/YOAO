@@ -80,7 +80,7 @@ async def login_direct(
         )
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账户已被停用")
-    if user.email_verified_at is None:
+    if settings.email_verification_required and user.email_verified_at is None:
         raise HTTPException(
             status_code=400,
             detail={
