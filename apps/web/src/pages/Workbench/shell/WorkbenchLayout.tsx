@@ -30,6 +30,7 @@ import { ToolDock } from "./ToolDock";
 import { Topbar } from "./Topbar";
 import { WorkbenchBanners } from "./WorkbenchBanners";
 import { WorkbenchStageHost } from "./WorkbenchStageHost";
+import type { ThreeDHistoryBridge } from "../stages/three-d/ThreeDWorkbench";
 import {
   WorkbenchPet,
   WORKBENCH_PET_SIZE,
@@ -148,6 +149,17 @@ export function WorkbenchLayout({
   const rootRef = useRef<HTMLDivElement>(null);
   const [petPosition, setPetPositionState] = useState(readWorkbenchPetPosition);
   const [threeDDetailsVisible, setThreeDDetailsVisible] = useState(false);
+  const [threeDHistoryBridge, setThreeDHistoryBridge] = useState<ThreeDHistoryBridge | null>(null);
+  const resolvedTopbar = useMemo(() => {
+    if (stageHost.common.stageKind !== "3d" || !threeDHistoryBridge) return topbar;
+    return {
+      ...topbar,
+      canUndo: threeDHistoryBridge.canUndo,
+      canRedo: threeDHistoryBridge.canRedo,
+      onUndo: threeDHistoryBridge.undo,
+      onRedo: threeDHistoryBridge.redo,
+    };
+  }, [stageHost.common.stageKind, threeDHistoryBridge, topbar]);
   const linkedFloatingSelection =
     pet?.enabled && floatingSelection && !floatingSelection.collapsed
       ? carriedSelectionFromPet(floatingSelection.position, petPosition)
@@ -194,7 +206,7 @@ export function WorkbenchLayout({
         renderTopbar={(menu, state, layoutSettings) => (
           <>
             <Topbar
-              {...topbar}
+              {...resolvedTopbar}
               guideSlot={
                 guidePanel ? (
                   <GuidePanel
@@ -229,6 +241,7 @@ export function WorkbenchLayout({
                     ref={videoControlsRef}
                     {...stageHost}
                     petDock={petDock}
+                    onThreeDHistoryBridgeChange={setThreeDHistoryBridge}
                     common={
                       stageHost.common.stageKind === "video"
                         ? {

@@ -1,13 +1,32 @@
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PlaybackDockPreference } from "@/api/auth";
+import { useAuthStore } from "@/stores/authStore";
 import { ImagePlaybackDock } from "./ImagePlaybackDock";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import type { CommentCanvasDrawing } from "@/api/comments";
 import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
 import { clampScale, fitAwareScaleRange } from "../../stage/shared/viewport/zoom";
 import { CanvasToolbar } from "../../stage/CanvasToolbar";
-import { FloatingDock } from "../../shell/FloatingDock";
+import { ViewportDisplayHeader, ViewportZoomControl } from "../../shell/ViewportDisplayHeader";
+import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegistry";
+import {
+  FillOpacityDisplayControl,
+  FocusSelectionDisplayControl,
+  LabelOverlayDisplayControl,
+  MediaEnhanceDisplayControl,
+  MinimapDisplayControl,
+  NeighborOverlayDisplayControl,
+  PixelSamplingDisplayControl,
+  ReviewDiffModeControl,
+  SnapGridDisplayControl,
+  StrokeWidthDisplayControl,
+} from "../../shell/workbenchDisplayControls";
+import type { DiffMode } from "../../modes/types";
+import {
+  fitZoomPresetViewport,
+  zoomViewportAroundCenter,
+} from "../../shell/workbenchDisplayControls.helpers";
 import { ImageStage } from "../../stage/ImageStage";
 import { Minimap } from "../../stage/Minimap";
 import type { AiBox } from "../../state/transforms";
@@ -129,10 +148,6 @@ export interface ImageWorkbenchProps {
   canvasStroke: string;
   onCanvasStrokeCommit: (points: number[], stroke: string) => void;
   historicalShapes?: NonNullable<CommentCanvasDrawing["shapes"]>;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
   onSetCanvasStroke: (stroke: string) => void;
   canvasShapeCount: number;
   onUndoCanvasShape: () => void;
@@ -158,6 +173,8 @@ export interface ImageWorkbenchProps {
   onNavigateSceneFrame?: (targetTaskId: string) => Promise<boolean>;
   playbackDock?: PlaybackDockPreference;
   onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
+  reviewDiffMode?: DiffMode;
+  onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
 
 export function ImageWorkbench({
@@ -234,10 +251,6 @@ export function ImageWorkbench({
   canvasStroke,
   onCanvasStrokeCommit,
   historicalShapes,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
   onSetCanvasStroke,
   canvasShapeCount,
   onUndoCanvasShape,
@@ -263,6 +276,8 @@ export function ImageWorkbench({
   onNavigateSceneFrame,
   playbackDock,
   onPlaybackDockChange,
+  reviewDiffMode,
+  onSetReviewDiffMode,
 }: ImageWorkbenchProps) {
   const stageRootRef = useRef<HTMLDivElement>(null);
   const imageScaleRange = useMemo(
@@ -285,8 +300,134 @@ export function ImageWorkbench({
         : null,
     [editingRasterMaskId, rasterMaskRecords],
   );
-  const { config: focusConfig } = useWorkbenchConfig();
-  const focusSelectionEnabled = focusConfig.common.focusSelectionEnabled;
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const {
+    config: workbenchConfig,
+    setFields: onWorkbenchConfigChange,
+    lockedFields,
+  } = useWorkbenchConfig(projectRenderingConfig);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const focusSelectionEnabled = workbenchConfig.common.focusSelectionEnabled;
+  const handleZoomIn = useCallback(() => {
+    setVp((cur) =>
+      zoomViewportAroundCenter(cur, clampScale(cur.scale * 1.2, imageScaleRange), stageGeom.vpSize),
+    );
+  }, [imageScaleRange, setVp, stageGeom.vpSize]);
+  const handleZoomOut = useCallback(() => {
+    setVp((cur) =>
+      zoomViewportAroundCenter(cur, clampScale(cur.scale / 1.2, imageScaleRange), stageGeom.vpSize),
+    );
+  }, [imageScaleRange, setVp, stageGeom.vpSize]);
+  const handleZoomPreset = useCallback(
+    (targetScale: number) => {
+      const clamped = clampScale(targetScale, imageScaleRange);
+      setVp(
+        fitZoomPresetViewport(clamped, stageGeom.vpSize, {
+          w: stageGeom.imgW,
+          h: stageGeom.imgH,
+        }),
+      );
+    },
+    [imageScaleRange, setVp, stageGeom.imgH, stageGeom.imgW, stageGeom.vpSize],
+  );
+  const renderDisplayControl = useCallback(
+    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+      switch (controlId) {
+        case "fillOpacity":
+          return (
+            <FillOpacityDisplayControl
+              value={workbenchConfig.common.fillOpacity}
+              onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
+              inPopover={inPopover}
+            />
+          );
+        case "strokeWidth":
+          return (
+            <StrokeWidthDisplayControl
+              value={workbenchConfig.common.strokeWidth}
+              onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
+              inPopover={inPopover}
+            />
+          );
+        case "labelOverlay":
+          return (
+            <LabelOverlayDisplayControl
+              common={workbenchConfig.common}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "mediaEnhance":
+          return (
+            <MediaEnhanceDisplayControl
+              image={workbenchConfig.image}
+              lockedFields={lockedFields}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "pixelSampling":
+          return (
+            <PixelSamplingDisplayControl
+              smoothImage={workbenchConfig.image.smoothImage}
+              lockedFields={lockedFields}
+              onToggle={() =>
+                onWorkbenchConfigChange({
+                  image: { smoothImage: !workbenchConfig.image.smoothImage },
+                })
+              }
+            />
+          );
+        case "neighborOverlay":
+          return (
+            <NeighborOverlayDisplayControl
+              common={workbenchConfig.common}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "gridOverlay":
+          return (
+            <SnapGridDisplayControl
+              enabled={workbenchConfig.image.snapToGrid}
+              lockedFields={lockedFields}
+              onToggle={() =>
+                onWorkbenchConfigChange({
+                  image: { snapToGrid: !workbenchConfig.image.snapToGrid },
+                })
+              }
+            />
+          );
+        case "focusSelection":
+          return (
+            <FocusSelectionDisplayControl
+              enabled={workbenchConfig.common.focusSelectionEnabled}
+              onToggle={() =>
+                onWorkbenchConfigChange({
+                  common: { focusSelectionEnabled: !workbenchConfig.common.focusSelectionEnabled },
+                })
+              }
+            />
+          );
+        case "minimap":
+          return (
+            <MinimapDisplayControl
+              visible={showMinimap}
+              onToggle={() => setShowMinimap((prev) => !prev)}
+            />
+          );
+        default:
+          return null;
+      }
+    },
+    [
+      lockedFields,
+      onWorkbenchConfigChange,
+      showMinimap,
+      workbenchConfig.common,
+      workbenchConfig.image,
+    ],
+  );
   const focusStateRef = useRef({
     aiBoxes,
     userBoxes,
@@ -343,6 +484,25 @@ export function ImageWorkbench({
 
   return (
     <div ref={stageRootRef} className="flex size-full min-h-0 flex-col">
+      <ViewportDisplayHeader
+        surface="image"
+        userId={userId}
+        renderControl={renderDisplayControl}
+        leadingSlot={
+          reviewDiffMode !== undefined && onSetReviewDiffMode ? (
+            <ReviewDiffModeControl diffMode={reviewDiffMode} onSetDiffMode={onSetReviewDiffMode} />
+          ) : undefined
+        }
+        trailingSlot={
+          <ViewportZoomControl
+            scale={vp.scale}
+            onZoomOut={handleZoomOut}
+            onZoomIn={handleZoomIn}
+            onFit={() => setFitTick((n) => n + 1)}
+            onZoomPreset={handleZoomPreset}
+          />
+        }
+      />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ImageStage
           continuousCreation={continuousCreation}
@@ -428,26 +588,6 @@ export function ImageWorkbench({
           onOpenAnnotationComments={onOpenAnnotationComments}
           overlay={
             <>
-              <FloatingDock
-                scale={vp.scale}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={onUndo}
-                onRedo={onRedo}
-                onZoomIn={() =>
-                  setVp((cur) => ({
-                    ...cur,
-                    scale: clampScale(cur.scale * 1.2, imageScaleRange),
-                  }))
-                }
-                onZoomOut={() =>
-                  setVp((cur) => ({
-                    ...cur,
-                    scale: clampScale(cur.scale / 1.2, imageScaleRange),
-                  }))
-                }
-                onFit={() => setFitTick((n) => n + 1)}
-              />
               {canvasEditable && (
                 <CanvasToolbar
                   stroke={canvasStroke}
@@ -459,7 +599,7 @@ export function ImageWorkbench({
                   onDone={onDoneCanvasDraft}
                 />
               )}
-              {stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 && (
+              {showMinimap && stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 && (
                 <Minimap
                   imgW={stageGeom.imgW}
                   imgH={stageGeom.imgH}
@@ -470,7 +610,7 @@ export function ImageWorkbench({
                   fileUrl={
                     imageSource?.kind === "single" ? imageSource.url : imageSource ? null : fileUrl
                   }
-                  bottom={64}
+                  bottom={12}
                 />
               )}
               {overlays}

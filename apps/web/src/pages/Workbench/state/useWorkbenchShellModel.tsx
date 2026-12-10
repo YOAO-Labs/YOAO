@@ -2075,7 +2075,6 @@ export function useWorkbenchShellModel({
     taskId,
     disabled: workbenchSettingsOpen || showHotkeys,
     classPickerActive: !!samPendingGeom || !!videoSamPendingAccept,
-    ignoredKeys: stageKind === "3d" ? workspaceUi.threeDOwnedKeys : undefined,
     stage: stageKind === "3d" ? "threed" : stageKind,
     videoMode: isVideoTask,
     requestVideoTool,

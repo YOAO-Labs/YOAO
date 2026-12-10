@@ -1,0 +1,147 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
+import {
+  LabelOverlayDisplayControl,
+  MediaEnhanceDisplayControl,
+  PixelSamplingDisplayControl,
+  PointColorDisplayControl,
+  ThreeDViewTrailingControls,
+} from "./workbenchDisplayControls";
+import {
+  fitZoomPresetViewport,
+  parseCssImageFilter,
+  serializeCssImageFilter,
+  zoomViewportAroundCenter,
+} from "./workbenchDisplayControls.helpers";
+
+describe("workbenchDisplayControls.helpers", () => {
+  it("parses and serializes cssImageFilter cleanly", () => {
+    expect(parseCssImageFilter("")).toEqual({
+      brightness: 1,
+      contrast: 1,
+      invert: false,
+      custom: false,
+    });
+    expect(parseCssImageFilter("brightness(1.3) contrast(1.15) invert(1)")).toEqual({
+      brightness: 1.3,
+      contrast: 1.15,
+      invert: true,
+      custom: false,
+    });
+    expect(parseCssImageFilter("brightness(120%) invert(100%)")).toEqual({
+      brightness: 1.2,
+      contrast: 1,
+      invert: true,
+      custom: false,
+    });
+    expect(parseCssImageFilter("saturate(1.5)")).toMatchObject({ custom: true });
+
+    expect(serializeCssImageFilter({ brightness: 1, contrast: 1, invert: false })).toBe("");
+    expect(serializeCssImageFilter({ brightness: 1.3, contrast: 1.15, invert: true })).toBe(
+      "brightness(1.3) contrast(1.15) invert(1)",
+    );
+  });
+
+  it("zooms around viewport center and fits preset scales", () => {
+    const next = zoomViewportAroundCenter({ scale: 1, tx: 100, ty: 50 }, 2, { w: 800, h: 600 });
+    expect(next).toEqual({ scale: 2, tx: -200, ty: -200 });
+
+    const preset = fitZoomPresetViewport(1, { w: 800, h: 600 }, { w: 400, h: 200 });
+    expect(preset).toEqual({ scale: 1, tx: 200, ty: 200 });
+  });
+});
+
+describe("workbenchDisplayControls components", () => {
+  it("updates label visibility and annotation comments from LabelOverlayDisplayControl", () => {
+    const onConfigChange = vi.fn();
+    render(
+      <LabelOverlayDisplayControl
+        common={DEFAULT_WORKBENCH_PREFERENCES.common}
+        onConfigChange={onConfigChange}
+        inPopover={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-label-overlay"));
+    fireEvent.click(screen.getByRole("button", { name: "仅选中" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ common: { labelVisibility: "selected" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "已开启" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ common: { showAnnotationComments: false } });
+  });
+
+  it("applies presets and respects lockedFields in MediaEnhanceDisplayControl", () => {
+    const onConfigChange = vi.fn();
+    const { rerender } = render(
+      <MediaEnhanceDisplayControl
+        image={DEFAULT_WORKBENCH_PREFERENCES.image}
+        lockedFields={[]}
+        onConfigChange={onConfigChange}
+        inPopover={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-media-enhance"));
+    fireEvent.click(screen.getByRole("button", { name: "反色" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ image: { cssImageFilter: "invert(1)" } });
+
+    rerender(
+      <MediaEnhanceDisplayControl
+        image={DEFAULT_WORKBENCH_PREFERENCES.image}
+        lockedFields={["cssImageFilter"]}
+        onConfigChange={onConfigChange}
+        inPopover={false}
+      />,
+    );
+    expect(screen.getByTestId("viewport-ctl-media-enhance")).toBeDisabled();
+  });
+
+  it("disables locked PixelSamplingDisplayControl and toggles unlocked state", () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <PixelSamplingDisplayControl smoothImage={true} lockedFields={[]} onToggle={onToggle} />,
+    );
+    fireEvent.click(screen.getByTestId("viewport-ctl-pixel-sampling"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PixelSamplingDisplayControl
+        smoothImage={true}
+        lockedFields={["smoothImage"]}
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.getByTestId("viewport-ctl-pixel-sampling")).toBeDisabled();
+  });
+
+  it("toggles camera RGB colorization in PointColorDisplayControl and invokes 3D view actions", () => {
+    const onConfigChange = vi.fn();
+    const onBevView = vi.fn();
+    const onResetView = vi.fn();
+    render(
+      <>
+        <PointColorDisplayControl
+          pointcloud={DEFAULT_WORKBENCH_PREFERENCES.pointcloud}
+          hasCameras={true}
+          onConfigChange={onConfigChange}
+          inPopover={false}
+        />
+        <ThreeDViewTrailingControls
+          viewMode="orbit"
+          onBevView={onBevView}
+          onResetView={onResetView}
+        />
+      </>,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-point-color"));
+    fireEvent.click(screen.getByRole("button", { name: "已关闭" }));
+    expect(onConfigChange).toHaveBeenCalledWith({ pointcloud: { colorizeWithCamera: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: "俯视" }));
+    fireEvent.click(screen.getByRole("button", { name: "重置视角" }));
+    expect(onBevView).toHaveBeenCalledTimes(1);
+    expect(onResetView).toHaveBeenCalledTimes(1);
+  });
+});

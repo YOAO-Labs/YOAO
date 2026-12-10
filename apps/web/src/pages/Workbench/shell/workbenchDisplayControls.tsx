@@ -1,0 +1,1026 @@
+import {
+  Axis3d,
+  Camera,
+  Contrast,
+  Crosshair,
+  Droplets,
+  Grid3x3,
+  Layers,
+  Map as MapIcon,
+  Palette,
+  RotateCcw,
+  Scan,
+  Sparkles,
+  Tag,
+} from "lucide-react";
+
+import type {
+  WorkbenchCommonPreferences,
+  WorkbenchImagePreferences,
+  WorkbenchPointcloudPreferences,
+} from "@/api/auth";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { cn } from "@/lib/utils";
+import type { DiffMode } from "../modes/types";
+import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
+import { ViewportHeaderScrubControl, ViewportHeaderToggle } from "./ViewportDisplayHeader";
+import {
+  MEDIA_ENHANCE_PRESETS,
+  parseCssImageFilter,
+  serializeCssImageFilter,
+} from "./workbenchDisplayControls.helpers";
+
+const CTL_BTN =
+  "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center justify-center gap-(--sc-ctrl-gap-xs) rounded-sm px-(--sc-ctrl-px-xs-icon) text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45";
+
+const CTL_BTN_ACTIVE = "bg-selected text-foreground";
+
+const POPOVER_ROW_BTN =
+  "inline-flex h-(--sc-ctrl-h-xs) items-center justify-center rounded-sm border border-border bg-background px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45";
+
+const POPOVER_ROW_BTN_ACTIVE = "border-foreground/30 bg-selected text-foreground";
+
+const LABEL_VISIBILITY_OPTIONS: ReadonlyArray<{
+  value: WorkbenchCommonPreferences["labelVisibility"];
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "always", label: "全部显示", shortLabel: "标签" },
+  { value: "selected", label: "仅选中", shortLabel: "仅选中" },
+  { value: "none", label: "隐藏标签", shortLabel: "隐标签" },
+];
+
+const CULL_MODE_OPTIONS: ReadonlyArray<{
+  value: WorkbenchPointcloudPreferences["neighborPointCull"];
+  label: string;
+}> = [
+  { value: "keep", label: "保留" },
+  { value: "cull", label: "剔除" },
+  { value: "align", label: "对齐" },
+];
+
+export function FillOpacityDisplayControl({
+  value,
+  onChange,
+  inPopover,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  inPopover: boolean;
+}) {
+  return (
+    <ViewportHeaderScrubControl
+      label="填充透明度"
+      value={value}
+      min={0}
+      max={0.8}
+      step={0.05}
+      formatValue={(v) => `${Math.round(v * 100)}%`}
+      onChange={onChange}
+      icon={<Droplets className="size-3.5" />}
+      inPopover={inPopover}
+    />
+  );
+}
+
+export function StrokeWidthDisplayControl({
+  value,
+  onChange,
+  inPopover,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  inPopover: boolean;
+}) {
+  return (
+    <ViewportHeaderScrubControl
+      label="边框线宽"
+      value={value}
+      min={0.5}
+      max={6}
+      step={0.5}
+      formatValue={(v) => `${v.toFixed(1)}px`}
+      onChange={onChange}
+      icon={<Scan className="size-3.5" />}
+      inPopover={inPopover}
+    />
+  );
+}
+
+export function PointSizeDisplayControl({
+  value,
+  onChange,
+  inPopover,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  inPopover: boolean;
+}) {
+  return (
+    <ViewportHeaderScrubControl
+      label="点云点大小"
+      value={value}
+      min={0.01}
+      max={0.3}
+      step={0.01}
+      formatValue={(v) => v.toFixed(2)}
+      onChange={onChange}
+      icon={<Sparkles className="size-3.5" />}
+      inPopover={inPopover}
+    />
+  );
+}
+
+export function LabelOverlayDisplayControl({
+  common,
+  onConfigChange,
+  inPopover,
+}: {
+  common: WorkbenchCommonPreferences;
+  onConfigChange: (patch: WorkbenchConfigPatch) => void;
+  inPopover: boolean;
+}) {
+  const current =
+    LABEL_VISIBILITY_OPTIONS.find((item) => item.value === common.labelVisibility) ??
+    LABEL_VISIBILITY_OPTIONS[0];
+  const isActive = common.labelVisibility !== "none";
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1" role="group" aria-label="标签显示模式">
+        {LABEL_VISIBILITY_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={common.labelVisibility === opt.value}
+            onClick={() => onConfigChange({ common: { labelVisibility: opt.value } })}
+            className={cn(
+              POPOVER_ROW_BTN,
+              common.labelVisibility === opt.value && POPOVER_ROW_BTN_ACTIVE,
+            )}
+          >
+            {opt.shortLabel}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, isActive && CTL_BTN_ACTIVE)}
+        title={`标签与浮标：${current.label}`}
+        aria-label="标签与浮标"
+        data-testid="viewport-ctl-label-overlay"
+      >
+        <Tag className="size-3.5" />
+        <span>{current.shortLabel}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-60 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-foreground">标注标签可见性</span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="标注标签可见性">
+              {LABEL_VISIBILITY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={common.labelVisibility === opt.value}
+                  onClick={() => onConfigChange({ common: { labelVisibility: opt.value } })}
+                  className={cn(
+                    POPOVER_ROW_BTN,
+                    common.labelVisibility === opt.value && POPOVER_ROW_BTN_ACTIVE,
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between border-t border-border pt-2">
+            <span className="text-xs text-foreground">显示评论徽标</span>
+            <button
+              type="button"
+              aria-pressed={common.showAnnotationComments}
+              onClick={() =>
+                onConfigChange({
+                  common: { showAnnotationComments: !common.showAnnotationComments },
+                })
+              }
+              className={cn(
+                POPOVER_ROW_BTN,
+                common.showAnnotationComments && POPOVER_ROW_BTN_ACTIVE,
+              )}
+            >
+              {common.showAnnotationComments ? "已开启" : "已关闭"}
+            </button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function MediaEnhanceDisplayControl({
+  image,
+  lockedFields,
+  onConfigChange,
+  inPopover,
+}: {
+  image: WorkbenchImagePreferences;
+  lockedFields: readonly LockableField[];
+  onConfigChange: (patch: WorkbenchConfigPatch) => void;
+  inPopover: boolean;
+}) {
+  const locked = lockedFields.includes("cssImageFilter");
+  const parsed = parseCssImageFilter(image.cssImageFilter);
+  const active = image.cssImageFilter.trim().length > 0;
+
+  const applyParams = (
+    patch: Partial<{ brightness: number; contrast: number; invert: boolean }>,
+  ) => {
+    const next = serializeCssImageFilter({
+      brightness: patch.brightness ?? parsed.brightness,
+      contrast: patch.contrast ?? parsed.contrast,
+      invert: patch.invert ?? parsed.invert,
+    });
+    onConfigChange({ image: { cssImageFilter: next } });
+  };
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          disabled={locked}
+          aria-pressed={parsed.invert}
+          title={locked ? "由项目渲染配置锁定" : "快速反色切换"}
+          onClick={() => applyParams({ invert: !parsed.invert })}
+          className={cn(POPOVER_ROW_BTN, parsed.invert && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          反色
+        </button>
+        <button
+          type="button"
+          disabled={locked || !active}
+          onClick={() => onConfigChange({ image: { cssImageFilter: "" } })}
+          className={POPOVER_ROW_BTN}
+        >
+          重置
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        disabled={locked}
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title={locked ? "画面滤镜由项目渲染配置锁定" : "画面增强（亮度 / 对比度 / 反色）"}
+        aria-label="画面滤镜"
+        data-testid="viewport-ctl-media-enhance"
+      >
+        <Contrast className="size-3.5" />
+        <span>滤镜</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">画面增强滤镜</span>
+            {active && (
+              <button
+                type="button"
+                onClick={() => onConfigChange({ image: { cssImageFilter: "" } })}
+                className={CTL_BTN}
+              >
+                <RotateCcw className="size-3" />
+                <span>重置</span>
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {MEDIA_ENHANCE_PRESETS.map((preset) => {
+              const selected = image.cssImageFilter.trim() === preset.filter;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onConfigChange({ image: { cssImageFilter: preset.filter } })}
+                  className={cn(POPOVER_ROW_BTN, "px-1", selected && POPOVER_ROW_BTN_ACTIVE)}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="flex items-center justify-between text-muted-foreground">
+              <span>亮度</span>
+              <span className="font-sans tabular-nums text-foreground">
+                {Math.round(parsed.brightness * 100)}%
+              </span>
+            </span>
+            <input
+              type="range"
+              aria-label="亮度"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={parsed.brightness}
+              onChange={(e) => applyParams({ brightness: Number(e.target.value) })}
+              className="h-1.5 w-full accent-foreground"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="flex items-center justify-between text-muted-foreground">
+              <span>对比度</span>
+              <span className="font-sans tabular-nums text-foreground">
+                {Math.round(parsed.contrast * 100)}%
+              </span>
+            </span>
+            <input
+              type="range"
+              aria-label="对比度"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={parsed.contrast}
+              onChange={(e) => applyParams({ contrast: Number(e.target.value) })}
+              className="h-1.5 w-full accent-foreground"
+            />
+          </label>
+          <div className="flex items-center justify-between border-t border-border pt-2">
+            <span className="text-xs text-foreground">反色显示</span>
+            <button
+              type="button"
+              aria-pressed={parsed.invert}
+              onClick={() => applyParams({ invert: !parsed.invert })}
+              className={cn(POPOVER_ROW_BTN, parsed.invert && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {parsed.invert ? "已开启" : "已关闭"}
+            </button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function PixelSamplingDisplayControl({
+  smoothImage,
+  lockedFields,
+  onToggle,
+}: {
+  smoothImage: boolean;
+  lockedFields: readonly LockableField[];
+  onToggle: () => void;
+}) {
+  const locked = lockedFields.includes("smoothImage");
+  return (
+    <ViewportHeaderToggle
+      active={!smoothImage}
+      disabled={locked}
+      onClick={onToggle}
+      ariaLabel={smoothImage ? "切换为锐利像素（关闭平滑）" : "切换为像素平滑"}
+      title={
+        locked
+          ? "像素采样方式由项目渲染配置锁定"
+          : smoothImage
+            ? "当前：像素平滑（点击切换为锐利像素）"
+            : "当前：锐利像素（点击开启像素平滑）"
+      }
+      testId="viewport-ctl-pixel-sampling"
+    >
+      <Grid3x3 className="size-3.5" />
+      <span>{smoothImage ? "平滑" : "锐利"}</span>
+    </ViewportHeaderToggle>
+  );
+}
+
+export function FocusSelectionDisplayControl({
+  enabled,
+  onToggle,
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <ViewportHeaderToggle
+      active={enabled}
+      onClick={onToggle}
+      ariaLabel="选中自动聚焦"
+      title={enabled ? "已开启选中对象自动居中聚焦" : "开启选中对象自动居中聚焦"}
+      testId="viewport-ctl-focus-selection"
+    >
+      <Crosshair className="size-3.5" />
+      <span>聚焦</span>
+    </ViewportHeaderToggle>
+  );
+}
+
+export function MinimapDisplayControl({
+  visible,
+  onToggle,
+}: {
+  visible: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <ViewportHeaderToggle
+      active={visible}
+      onClick={onToggle}
+      ariaLabel="缩略导航图"
+      title={visible ? "隐藏缩略导航图" : "显示缩略导航图"}
+      testId="viewport-ctl-minimap"
+    >
+      <MapIcon className="size-3.5" />
+      <span>导航图</span>
+    </ViewportHeaderToggle>
+  );
+}
+
+export function SnapGridDisplayControl({
+  enabled,
+  lockedFields,
+  onToggle,
+}: {
+  enabled: boolean;
+  lockedFields: readonly LockableField[];
+  onToggle: () => void;
+}) {
+  const locked = lockedFields.includes("snapToGrid");
+  return (
+    <ViewportHeaderToggle
+      active={enabled}
+      disabled={locked}
+      onClick={onToggle}
+      ariaLabel="像素网格吸附"
+      title={locked ? "网格吸附由项目渲染配置锁定" : "切换像素网格吸附"}
+      testId="viewport-ctl-grid-overlay"
+    >
+      <Grid3x3 className="size-3.5" />
+      <span>吸附</span>
+    </ViewportHeaderToggle>
+  );
+}
+
+export function PointColorDisplayControl({
+  pointcloud,
+  hasCameras,
+  onConfigChange,
+  inPopover,
+}: {
+  pointcloud: WorkbenchPointcloudPreferences;
+  hasCameras: boolean;
+  onConfigChange: (patch: WorkbenchConfigPatch) => void;
+  inPopover: boolean;
+}) {
+  const cameraActive = pointcloud.colorizeWithCamera && hasCameras;
+
+  if (inPopover) {
+    return (
+      <button
+        type="button"
+        disabled={!hasCameras}
+        aria-pressed={cameraActive}
+        title={hasCameras ? "用标定相机图像给点云采样 RGB" : "当前帧无可用标定相机"}
+        onClick={() =>
+          onConfigChange({ pointcloud: { colorizeWithCamera: !pointcloud.colorizeWithCamera } })
+        }
+        className={cn(POPOVER_ROW_BTN, cameraActive && POPOVER_ROW_BTN_ACTIVE)}
+      >
+        {cameraActive ? "相机 RGB" : "高度着色"}
+      </button>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, cameraActive && CTL_BTN_ACTIVE)}
+        title={cameraActive ? "当前：相机 RGB 上色" : "当前：高度着色（点击配置相机上色）"}
+        aria-label="点云着色"
+        data-testid="viewport-ctl-point-color"
+      >
+        <Palette className="size-3.5" />
+        <span>{cameraActive ? "相机 RGB" : "高度"}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">相机 RGB 上色</span>
+            <button
+              type="button"
+              disabled={!hasCameras}
+              aria-pressed={pointcloud.colorizeWithCamera}
+              onClick={() =>
+                onConfigChange({
+                  pointcloud: { colorizeWithCamera: !pointcloud.colorizeWithCamera },
+                })
+              }
+              className={cn(
+                POPOVER_ROW_BTN,
+                pointcloud.colorizeWithCamera && hasCameras && POPOVER_ROW_BTN_ACTIVE,
+              )}
+            >
+              {!hasCameras ? "无相机" : pointcloud.colorizeWithCamera ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          {hasCameras && pointcloud.colorizeWithCamera && (
+            <>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="flex items-center justify-between text-muted-foreground">
+                  <span>对比度</span>
+                  <span className="font-sans tabular-nums text-foreground">
+                    {pointcloud.colorizeContrast.toFixed(2)}
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="上色对比度"
+                  min={0.5}
+                  max={2.5}
+                  step={0.05}
+                  value={pointcloud.colorizeContrast}
+                  onChange={(e) =>
+                    onConfigChange({ pointcloud: { colorizeContrast: Number(e.target.value) } })
+                  }
+                  className="h-1.5 w-full accent-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="flex items-center justify-between text-muted-foreground">
+                  <span>亮度</span>
+                  <span className="font-sans tabular-nums text-foreground">
+                    {pointcloud.colorizeBrightness.toFixed(2)}
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="上色亮度"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.05}
+                  value={pointcloud.colorizeBrightness}
+                  onChange={(e) =>
+                    onConfigChange({ pointcloud: { colorizeBrightness: Number(e.target.value) } })
+                  }
+                  className="h-1.5 w-full accent-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="flex items-center justify-between text-muted-foreground">
+                  <span>Gamma</span>
+                  <span className="font-sans tabular-nums text-foreground">
+                    {pointcloud.colorizeGamma.toFixed(2)}
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="上色 Gamma"
+                  min={0.5}
+                  max={3}
+                  step={0.05}
+                  value={pointcloud.colorizeGamma}
+                  onChange={(e) =>
+                    onConfigChange({ pointcloud: { colorizeGamma: Number(e.target.value) } })
+                  }
+                  className="h-1.5 w-full accent-foreground"
+                />
+              </label>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function NeighborOverlayDisplayControl({
+  common,
+  pointcloud,
+  onConfigChange,
+  inPopover,
+}: {
+  common: WorkbenchCommonPreferences;
+  pointcloud?: WorkbenchPointcloudPreferences;
+  onConfigChange: (patch: WorkbenchConfigPatch) => void;
+  inPopover: boolean;
+}) {
+  const active = common.crossFrameOverlayEnabled || Boolean(pointcloud?.neighborPointOverlay);
+
+  if (!pointcloud) {
+    return (
+      <ViewportHeaderToggle
+        active={common.crossFrameOverlayEnabled}
+        onClick={() =>
+          onConfigChange({
+            common: { crossFrameOverlayEnabled: !common.crossFrameOverlayEnabled },
+          })
+        }
+        ariaLabel="邻帧参考"
+        title="显示前后相邻帧的标注框参考"
+        testId="viewport-ctl-neighbor-overlay"
+      >
+        <Layers className="size-3.5" />
+        <span>邻帧</span>
+      </ViewportHeaderToggle>
+    );
+  }
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={common.crossFrameOverlayEnabled}
+          onClick={() =>
+            onConfigChange({
+              common: { crossFrameOverlayEnabled: !common.crossFrameOverlayEnabled },
+            })
+          }
+          className={cn(POPOVER_ROW_BTN, common.crossFrameOverlayEnabled && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          框参考
+        </button>
+        <button
+          type="button"
+          aria-pressed={pointcloud.neighborPointOverlay}
+          onClick={() =>
+            onConfigChange({
+              pointcloud: { neighborPointOverlay: !pointcloud.neighborPointOverlay },
+            })
+          }
+          className={cn(POPOVER_ROW_BTN, pointcloud.neighborPointOverlay && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          叠点云
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title="跨帧框参考与邻帧点云叠加"
+        aria-label="邻帧参考"
+        data-testid="viewport-ctl-neighbor-overlay"
+      >
+        <Layers className="size-3.5" />
+        <span>邻帧</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">跨帧标注框参考</span>
+            <button
+              type="button"
+              aria-pressed={common.crossFrameOverlayEnabled}
+              onClick={() =>
+                onConfigChange({
+                  common: { crossFrameOverlayEnabled: !common.crossFrameOverlayEnabled },
+                })
+              }
+              className={cn(
+                POPOVER_ROW_BTN,
+                common.crossFrameOverlayEnabled && POPOVER_ROW_BTN_ACTIVE,
+              )}
+            >
+              {common.crossFrameOverlayEnabled ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          <div className="flex items-center justify-between border-t border-border pt-2">
+            <span className="text-xs text-foreground">邻帧点云叠加</span>
+            <button
+              type="button"
+              aria-pressed={pointcloud.neighborPointOverlay}
+              onClick={() =>
+                onConfigChange({
+                  pointcloud: { neighborPointOverlay: !pointcloud.neighborPointOverlay },
+                })
+              }
+              className={cn(
+                POPOVER_ROW_BTN,
+                pointcloud.neighborPointOverlay && POPOVER_ROW_BTN_ACTIVE,
+              )}
+            >
+              {pointcloud.neighborPointOverlay ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          {pointcloud.neighborPointOverlay && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">叠加帧数</span>
+                <div className="flex items-center gap-1">
+                  {([1, 2, 3] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={pointcloud.neighborPointOverlayK === k}
+                      onClick={() => onConfigChange({ pointcloud: { neighborPointOverlayK: k } })}
+                      className={cn(
+                        POPOVER_ROW_BTN,
+                        "font-sans tabular-nums",
+                        pointcloud.neighborPointOverlayK === k && POPOVER_ROW_BTN_ACTIVE,
+                      )}
+                    >
+                      ±{k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">动态点处理</span>
+                <div className="flex items-center gap-1">
+                  {CULL_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={pointcloud.neighborPointCull === opt.value}
+                      onClick={() =>
+                        onConfigChange({ pointcloud: { neighborPointCull: opt.value } })
+                      }
+                      className={cn(
+                        POPOVER_ROW_BTN,
+                        pointcloud.neighborPointCull === opt.value && POPOVER_ROW_BTN_ACTIVE,
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ThreeDGridAxisDisplayControl({
+  pointcloud,
+  onConfigChange,
+  inPopover,
+}: {
+  pointcloud: WorkbenchPointcloudPreferences;
+  onConfigChange: (patch: WorkbenchConfigPatch) => void;
+  inPopover: boolean;
+}) {
+  const active = pointcloud.showGrid || pointcloud.showAxisGizmo;
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={pointcloud.showGrid}
+          onClick={() => onConfigChange({ pointcloud: { showGrid: !pointcloud.showGrid } })}
+          className={cn(POPOVER_ROW_BTN, pointcloud.showGrid && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          网格
+        </button>
+        <button
+          type="button"
+          aria-pressed={pointcloud.showAxisGizmo}
+          onClick={() =>
+            onConfigChange({ pointcloud: { showAxisGizmo: !pointcloud.showAxisGizmo } })
+          }
+          className={cn(POPOVER_ROW_BTN, pointcloud.showAxisGizmo && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          坐标轴
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title="地面网格与 XYZ 坐标轴"
+        aria-label="网格与坐标轴"
+        data-testid="viewport-ctl-threed-grid-axis"
+      >
+        <Axis3d className="size-3.5" />
+        <span>网格/轴</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-52 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">地面参考网格</span>
+            <button
+              type="button"
+              aria-pressed={pointcloud.showGrid}
+              onClick={() => onConfigChange({ pointcloud: { showGrid: !pointcloud.showGrid } })}
+              className={cn(POPOVER_ROW_BTN, pointcloud.showGrid && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {pointcloud.showGrid ? "显示" : "隐藏"}
+            </button>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">XYZ 坐标轴</span>
+            <button
+              type="button"
+              aria-pressed={pointcloud.showAxisGizmo}
+              onClick={() =>
+                onConfigChange({ pointcloud: { showAxisGizmo: !pointcloud.showAxisGizmo } })
+              }
+              className={cn(POPOVER_ROW_BTN, pointcloud.showAxisGizmo && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {pointcloud.showAxisGizmo ? "显示" : "隐藏"}
+            </button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ThreeDCameraPanelsDisplayControl({
+  cameraCount,
+  cameraPresentation,
+  showDepthHint,
+  layoutDisabled,
+  onSetCameraPresentation,
+  onToggleDepthHint,
+  inPopover,
+}: {
+  cameraCount: number;
+  cameraPresentation: "floating" | "docked";
+  showDepthHint: boolean;
+  layoutDisabled?: boolean;
+  onSetCameraPresentation?: (mode: "floating" | "docked") => void;
+  onToggleDepthHint: () => void;
+  inPopover: boolean;
+}) {
+  if (cameraCount <= 0) return null;
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        {onSetCameraPresentation && (
+          <button
+            type="button"
+            disabled={layoutDisabled}
+            aria-pressed={cameraPresentation === "docked"}
+            onClick={() =>
+              onSetCameraPresentation(cameraPresentation === "docked" ? "floating" : "docked")
+            }
+            className={cn(
+              POPOVER_ROW_BTN,
+              cameraPresentation === "docked" && POPOVER_ROW_BTN_ACTIVE,
+            )}
+          >
+            {cameraPresentation === "docked" ? "停靠中" : "悬浮中"}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={showDepthHint}
+          onClick={onToggleDepthHint}
+          className={cn(POPOVER_ROW_BTN, showDepthHint && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          深度提示
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(
+          CTL_BTN,
+          (cameraPresentation === "docked" || showDepthHint) && CTL_BTN_ACTIVE,
+        )}
+        title={`多相机视图（${cameraCount} 路）与深度提示`}
+        aria-label="多相机视图"
+        data-testid="viewport-ctl-camera-panels"
+      >
+        <Camera className="size-3.5" />
+        <span className="font-sans tabular-nums">相机 {cameraCount}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-56 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2">
+          {onSetCameraPresentation && (
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-foreground">相机窗格模式</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={layoutDisabled}
+                  aria-pressed={cameraPresentation === "floating"}
+                  onClick={() => onSetCameraPresentation("floating")}
+                  className={cn(
+                    POPOVER_ROW_BTN,
+                    cameraPresentation === "floating" && POPOVER_ROW_BTN_ACTIVE,
+                  )}
+                >
+                  悬浮
+                </button>
+                <button
+                  type="button"
+                  disabled={layoutDisabled}
+                  aria-pressed={cameraPresentation === "docked"}
+                  onClick={() => onSetCameraPresentation("docked")}
+                  className={cn(
+                    POPOVER_ROW_BTN,
+                    cameraPresentation === "docked" && POPOVER_ROW_BTN_ACTIVE,
+                  )}
+                >
+                  停靠
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">相机深度提示</span>
+            <button
+              type="button"
+              aria-pressed={showDepthHint}
+              onClick={onToggleDepthHint}
+              className={cn(POPOVER_ROW_BTN, showDepthHint && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {showDepthHint ? "已开启" : "已关闭"}
+            </button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ReviewDiffModeControl({
+  diffMode,
+  onSetDiffMode,
+}: {
+  diffMode: DiffMode;
+  onSetDiffMode: (mode: DiffMode) => void;
+}) {
+  return (
+    <SegmentedControl
+      aria-label="审核图层"
+      data-testid="viewport-review-diff-mode"
+      value={diffMode}
+      onValueChange={(next) => {
+        if (next !== null) onSetDiffMode(next);
+      }}
+      className="h-(--sc-ctrl-h-xs) border-0 bg-muted p-0.5"
+    >
+      {(["final", "raw", "diff"] as const).map((m) => (
+        <SegmentedControlItem key={m} value={m} className="h-5 px-2 text-xs leading-none">
+          {m === "final" ? "仅最终" : m === "raw" ? "仅 AI" : "叠加"}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  );
+}
+
+export function ThreeDViewTrailingControls({
+  viewMode,
+  onBevView,
+  onResetView,
+}: {
+  viewMode: "orbit" | "bev";
+  onBevView: () => void;
+  onResetView: () => void;
+}) {
+  return (
+    <div
+      className="flex shrink-0 items-center gap-0.5"
+      role="group"
+      aria-label="3D 视角控制"
+      data-testid="viewport-threed-view-controls"
+    >
+      <button
+        type="button"
+        onClick={onBevView}
+        aria-pressed={viewMode === "bev"}
+        className={cn(CTL_BTN, "px-2", viewMode === "bev" && CTL_BTN_ACTIVE)}
+      >
+        俯视
+      </button>
+      <button
+        type="button"
+        onClick={onResetView}
+        title="重置视角"
+        aria-label="重置视角"
+        className={cn(CTL_BTN, "size-6 px-0")}
+      >
+        <RotateCcw className="size-3.5" />
+      </button>
+    </div>
+  );
+}

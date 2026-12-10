@@ -42,11 +42,9 @@ test("offline actions and errors keep the status row typography", async ({ page 
   await expectUniformText(row);
 });
 
-test("review layer buttons keep status text metrics when selected", async ({ page }) => {
+test("review status bar stays passive and preserves status text metrics", async ({ page }) => {
   await page.goto(`${fixture}?review`);
   const row = page.getByTestId("workbench-status-bar");
-  const overlay = row.getByRole("radio", { name: "叠加" });
-  await overlay.click();
-  await expect(overlay).toBeChecked();
+  await expect(row.getByRole("radio", { name: "叠加" })).toHaveCount(0);
   await expectUniformText(row);
 });

@@ -312,7 +312,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.tool.translateGizmo",
-    keys: ["W"],
+    keys: ["G"],
     desc: "3D：选中框时切平移 gizmo",
     category: "draw",
     stages: ["threed"],
@@ -320,7 +320,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.tool.rotateGizmo",
-    keys: ["E"],
+    keys: ["R"],
     desc: "3D：选中框时切旋转 gizmo",
     category: "draw",
     stages: ["threed"],
@@ -328,7 +328,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.tool.scaleGizmo",
-    keys: ["R"],
+    keys: ["T"],
     desc: "3D：选中框时切缩放 gizmo",
     category: "draw",
     stages: ["threed"],
@@ -1443,6 +1443,36 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
 
   const editableAction = dispatchEditableCommand(e, ctx, stage, match);
   if (editableAction) return editableAction;
+
+  if (stage === "threed") {
+    if (e.ctrlKey || e.metaKey) {
+      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
+        return { type: "selectAllUser" };
+      }
+      return null;
+    }
+    if (e.key === "?" && !e.altKey) return { type: "showHotkeys" };
+    if (e.key === "Escape" && !e.altKey && !e.shiftKey) return { type: "cancel" };
+    if (ctx.pendingActive) return null;
+    if (!e.altKey && !e.shiftKey && ((e.key >= "1" && e.key <= "9") || e.key === "0")) {
+      if (ctx.attributeHotkey) {
+        const hit = ctx.attributeHotkey(e.key);
+        if (hit) {
+          if (hit.type === "boolean") {
+            return { type: "setAttribute", key: hit.key, value: !hit.currentValue };
+          }
+          if (hit.type === "select" && hit.options && hit.options.length > 0) {
+            const cur = hit.currentValue == null ? "" : String(hit.currentValue);
+            const idx = hit.options.indexOf(cur);
+            const next = hit.options[(idx + 1) % hit.options.length];
+            return { type: "setAttribute", key: hit.key, value: next };
+          }
+        }
+      }
+      return { type: "setClassByDigit", idx: e.key === "0" ? 9 : parseInt(e.key, 10) - 1 };
+    }
+    return null;
+  }
 
   if (e.ctrlKey || e.metaKey) {
     const k = e.key.toLowerCase();

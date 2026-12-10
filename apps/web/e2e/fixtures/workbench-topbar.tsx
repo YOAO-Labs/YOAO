@@ -126,6 +126,10 @@ function Fixture() {
         onSkip={noop}
         mode={reviewMode ? "review" : "annotate"}
         reviewInfoSlot={reviewMode ? <ReviewerMiniPanel /> : undefined}
+        canUndo={true}
+        canRedo={false}
+        onUndo={noop}
+        onRedo={noop}
         onApprove={reviewMode ? noop : undefined}
         onReject={reviewMode ? noop : undefined}
         videoSegments={segments}

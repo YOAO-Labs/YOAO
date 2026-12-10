@@ -715,7 +715,7 @@ export const FIXED_SHORTCUTS: FixedShortcutDef[] = [
     id: "fixed.threed.gizmo",
     label: "切换 gizmo / 放置 / 测量模式",
     domain: "threed",
-    bindings: withAllModifiers("w", "e", "r", "b", "p", "m", "v"),
+    bindings: withAllModifiers("g", "r", "t", "b", "p", "m", "v"),
     when: "any",
     applies: "3D / 点云工作台本地监听",
   },

@@ -460,11 +460,11 @@ test("short dock layout follows shared layout code without scheduling long stres
   const short = selectSuites("pull_request", ["apps/web/e2e/tests/workbench-layout.spec.ts"]);
   assert.deepEqual(short.planned, ["smoke", "layout-short"]);
   assert.equal(short.timelineLayout, false);
-  const floating = selectSuites("pull_request", [
-    "apps/web/src/pages/Workbench/shell/FloatingDock.tsx",
+  const viewportHeader = selectSuites("pull_request", [
+    "apps/web/src/pages/Workbench/shell/ViewportDisplayHeader.tsx",
   ]);
-  assert.deepEqual(floating.planned, ["smoke", "layout-short"]);
-  assert.equal(floating.timelineLayout, false);
+  assert.deepEqual(viewportHeader.planned, ["smoke", "layout-short"]);
+  assert.equal(viewportHeader.timelineLayout, false);
   assert.deepEqual(
     selectSuites("pull_request", ["apps/web/e2e/tests/workbench-layout-matrix.spec.ts"]).planned,
     ["smoke", "layout-stress", "layout-short"],

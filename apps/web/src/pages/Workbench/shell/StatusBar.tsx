@@ -1,5 +1,4 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useState, useSyncExternalStore, memo } from "react";
 import { Icon } from "@/components/ui/Icon";
@@ -15,8 +14,6 @@ interface PreannotationProgress {
   total: number;
   status: string;
 }
-
-type DiffMode = "final" | "raw" | "diff";
 
 export type WorkbenchSaveState = "saving" | "saved" | "local" | "sync-error";
 
@@ -39,8 +36,6 @@ interface StatusBarProps {
   lockRemainingMs?: number;
   lockError?: string | null;
   lockConflict?: TaskLockConflictDetail | null;
-  diffMode?: DiffMode;
-  onSetDiffMode?: (m: DiffMode) => void;
   activeVideoSegment?: VideoSegment | null;
   segmentLeaseError?: string | null;
   saveState?: WorkbenchSaveState;
@@ -119,8 +114,6 @@ export function StatusBar({
   lockRemainingMs,
   lockError,
   lockConflict,
-  diffMode,
-  onSetDiffMode,
   activeVideoSegment,
   segmentLeaseError,
   saveState = "saved",
@@ -263,28 +256,6 @@ export function StatusBar({
             ))}
         </span>
         <Sep />
-        {diffMode !== undefined && onSetDiffMode && (
-          <>
-            <SegmentedControl
-              aria-label="审核图层"
-              value={diffMode}
-              onValueChange={(next) => {
-                if (next !== null) onSetDiffMode(next);
-              }}
-            >
-              {(["final", "raw", "diff"] as const).map((m) => (
-                <SegmentedControlItem
-                  key={m}
-                  value={m}
-                  className="h-6 px-2 leading-(--sc-leading-xs)"
-                >
-                  {m === "final" ? "仅最终" : m === "raw" ? "仅 AI" : "叠加"}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-            <Sep />
-          </>
-        )}
         {(offlineQueueCount && offlineQueueCount > 0) || online === false ? (
           <button
             type="button"

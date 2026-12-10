@@ -2,7 +2,7 @@ import { acquireCameraImageAddress } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
 import type { CSSProperties } from "react";
 import * as THREE from "three";
-import type { Box3DGeometry, SensorCalibration } from "@/types";
+import type { AnnotationResponse, Box3DGeometry, SensorCalibration } from "@/types";
 import type { Psr } from "./geometry/triview";
 import { cameraAnchor, type Anchor } from "./geometry/cameraAnchor";
 import type { CameraSample } from "./geometry/colorize";
@@ -203,4 +203,47 @@ export function enlargedCameraNavigationDirection(
   if (event.key === "ArrowLeft") return -1;
   if (event.key === "ArrowRight") return 1;
   return null;
+}
+
+export function resolveThreeDTransformModeKey(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
+): "translate" | "rotate" | "scale" | null {
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === "g") return "translate";
+  if (key === "r") return "rotate";
+  if (key === "t") return "scale";
+  return null;
+}
+
+export function isReadOnlyBlockedThreeDKey(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey">,
+): boolean {
+  const key = event.key.toLowerCase();
+  if (event.ctrlKey || event.metaKey) {
+    return (
+      ["z", "y", "v", "d", "enter"].includes(key) ||
+      (event.shiftKey && (key === "arrowleft" || key === "arrowright"))
+    );
+  }
+  return (
+    ["b", "p", "g", "r", "t", "q", "l", "h", "enter", "delete", "backspace"].includes(key) ||
+    (event.shiftKey && (key === "arrowleft" || key === "arrowright"))
+  );
+}
+
+export function selectDeletableThreeDAnnotations(
+  annotations: readonly AnnotationResponse[],
+  selectedIds: readonly string[],
+  selectedId: string | null,
+): AnnotationResponse[] {
+  const ids = selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
+  if (ids.length === 0) return [];
+  const idSet = new Set(ids);
+  return annotations.filter(
+    (a) =>
+      idSet.has(a.id) &&
+      (a.geometry?.type === "box_3d" || a.geometry?.type === "point_mask_3d") &&
+      !a.is_locked,
+  );
 }

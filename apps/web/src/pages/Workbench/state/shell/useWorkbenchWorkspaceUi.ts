@@ -19,27 +19,6 @@ import type { useWorkbenchState } from "../useWorkbenchState";
 
 type WorkbenchStoreState = ReturnType<typeof useWorkbenchState>;
 
-const THREE_D_OWNED_KEYS = new Set([
-  "b",
-  "B",
-  "p",
-  "P",
-  "v",
-  "V",
-  "w",
-  "W",
-  "e",
-  "E",
-  "r",
-  "R",
-  "Mod+c",
-  "Mod+d",
-  "Mod+y",
-  "Mod+z",
-  "Delete",
-  "Backspace",
-]);
-
 export interface UseWorkbenchWorkspaceUiParams {
   mode: "annotate" | "review";
   isVideoTask: boolean;
@@ -233,7 +212,6 @@ export function useWorkbenchWorkspaceUi({
     changeClassAttrEditing,
     shortcutPrefs,
     toolHotkeyHints,
-    threeDOwnedKeys: THREE_D_OWNED_KEYS,
     workspaceState,
     setWorkspaceState,
     leftOpen: workspaceState.taskQueueVisible,

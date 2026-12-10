@@ -740,3 +740,73 @@ describe("自定义命令派发不依赖旧键位", () => {
     ).toBeNull();
   });
 });
+
+describe("dispatchKey · threed stage isolation", () => {
+  const threeDCtx: Partial<DispatchCtx> = { stage: "threed", hasSelection: true };
+
+  it("does not hijack Space or Arrow keys in 3D so playback shortcuts remain functional", () => {
+    expect(dispatch({ key: " " }, threeDCtx)).toBeNull();
+    expect(dispatch({ key: "ArrowLeft" }, threeDCtx)).toBeNull();
+    expect(dispatch({ key: "ArrowRight" }, threeDCtx)).toBeNull();
+    expect(dispatch({ key: "ArrowUp" }, threeDCtx)).toBeNull();
+    expect(dispatch({ key: "ArrowDown" }, threeDCtx)).toBeNull();
+  });
+
+  it("blocks image-only commands and 3D-owned local keys from firing image handlers", () => {
+    const blocked: KeyboardEventInit[] = [
+      { key: "c" },
+      { key: "n" },
+      { key: "u" },
+      { key: "[" },
+      { key: "]" },
+      { key: "+" },
+      { key: "-" },
+      { key: "j" },
+      { key: "k" },
+      { key: "a" },
+      { key: "d" },
+      { key: "e" },
+      { key: "w" },
+      { key: "g" },
+      { key: "r" },
+      { key: "t" },
+      { key: "Delete" },
+      { key: "Backspace" },
+      { key: "Tab" },
+      { code: "Backquote", key: "`" },
+      { key: "ArrowRight", altKey: true },
+      { key: "z", ctrlKey: true },
+      { key: "y", ctrlKey: true },
+      { key: "c", ctrlKey: true },
+      { key: "v", ctrlKey: true },
+      { key: "d", ctrlKey: true },
+      { key: "0", ctrlKey: true },
+    ];
+    for (const init of blocked) {
+      expect(dispatch(init, threeDCtx), JSON.stringify(init)).toBeNull();
+    }
+  });
+
+  it("preserves shared 3D shell commands (task nav, select-all, hotkeys, cancel, digit class)", () => {
+    expect(dispatch({ key: "ArrowRight", ctrlKey: true }, threeDCtx)).toEqual({
+      type: "navigateTask",
+      dir: "next",
+    });
+    expect(dispatch({ key: "ArrowLeft", metaKey: true }, threeDCtx)).toEqual({
+      type: "navigateTask",
+      dir: "prev",
+    });
+    expect(dispatch({ key: "a", ctrlKey: true }, threeDCtx)).toEqual({ type: "selectAllUser" });
+    expect(dispatch({ key: "?" }, threeDCtx)).toEqual({ type: "showHotkeys" });
+    expect(dispatch({ key: "Escape" }, threeDCtx)).toEqual({ type: "cancel" });
+    expect(dispatch({ key: "2" }, threeDCtx)).toEqual({ type: "setClassByDigit", idx: 1 });
+    expect(dispatch({ key: "2" }, { ...threeDCtx, pendingActive: true })).toBeNull();
+  });
+
+  it("advertises Blender-style G / R / T gizmo shortcuts in HOTKEYS", () => {
+    const byId = new Map(HOTKEYS.map((item) => [item.id, item.keys]));
+    expect(byId.get("threed.tool.translateGizmo")).toEqual(["G"]);
+    expect(byId.get("threed.tool.rotateGizmo")).toEqual(["R"]);
+    expect(byId.get("threed.tool.scaleGizmo")).toEqual(["T"]);
+  });
+});

@@ -209,7 +209,7 @@ export function ThreeDPsrEditPanel({
                       ? `${selectedBoxIds.length} 个框已选中 · 可批量改类 / 删除`
                       : selectedLocked
                         ? "已锁定 · 点「已锁定」解锁后可编辑"
-                        : "拖 gizmo 或改数值 · W 平移 / E 转 / R 缩放"}
+                        : "拖 gizmo 或改数值 · G 平移 / R 转 / T 缩放"}
                 </div>
                 {selectedPsrEditable && (
                   <div className={FIT_GROUP} role="group" aria-label="自动贴合">

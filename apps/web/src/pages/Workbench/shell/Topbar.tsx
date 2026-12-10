@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { Maximize2, Minimize2, Redo2, Undo2 } from "lucide-react";
 import { Badge } from "@/components/shadcn/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -68,6 +69,11 @@ interface TopbarProps {
   isApproving?: boolean;
   isRejecting?: boolean;
   reviewInfoSlot?: React.ReactNode;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  primaryStageSlot?: React.ReactNode;
   videoSegments?: VideoSegment[];
   activeVideoSegmentId?: string | null;
   onSelectVideoSegment?: (segmentId: string | null) => void;
@@ -134,6 +140,11 @@ export function Topbar({
   isApproving = false,
   isRejecting = false,
   reviewInfoSlot,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  primaryStageSlot,
   videoSegments,
   activeVideoSegmentId,
   onSelectVideoSegment,
@@ -155,6 +166,23 @@ export function Topbar({
   }
   const openBugDrawer = useBugDrawerStore((state) => state.openDrawer);
   const [skipOpen, setSkipOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== "undefined" && Boolean(document.fullscreenElement),
+  );
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === "undefined") return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.();
+    } else {
+      void document.documentElement.requestFullscreen?.();
+    }
+  }, []);
   const status = task?.status;
   const isReview = status === "review";
   const isCompleted = status === "completed";
@@ -202,7 +230,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-32 min-w-16 max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="h-7 w-28 min-w-16 shrink max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -279,7 +307,7 @@ export function Topbar({
         </div>
 
         <div className="flex min-w-0 flex-auto items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:px-0! @max-[700px]:gap-0.5">
-          <div className="flex items-center gap-2.5 min-w-0 @max-[700px]:hidden">
+          <div className="flex items-center gap-2 min-w-0 @max-[700px]:hidden">
             <span className="font-mono shrink-0 text-sm text-muted-foreground @max-[1400px]:hidden">
               {projectDisplayId}
             </span>
@@ -428,6 +456,38 @@ export function Topbar({
           </Button>
 
           <div className="flex shrink-0 items-center gap-1.5 @max-[1000px]:hidden">
+            {mode !== "review" && onUndo && onRedo && (
+              <div
+                className="flex shrink-0 items-center gap-0.5"
+                role="group"
+                aria-label="撤销与重做"
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onUndo}
+                  disabled={!canUndo}
+                  title="撤销 (Ctrl+Z)"
+                  aria-label="撤销 (Ctrl+Z)"
+                  data-testid="topbar-undo"
+                  className={TOPBAR_ICON_BTN_CLASS}
+                >
+                  <Undo2 className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={onRedo}
+                  disabled={!canRedo}
+                  title="重做 (Ctrl+Shift+Z)"
+                  aria-label="重做 (Ctrl+Shift+Z)"
+                  data-testid="topbar-redo"
+                  className={TOPBAR_ICON_BTN_CLASS}
+                >
+                  <Redo2 className="size-3.5" />
+                </Button>
+              </div>
+            )}
             {smartItems.length > 0 && (
               <DropdownMenu
                 items={smartItems}
@@ -465,6 +525,9 @@ export function Topbar({
               <span className="size-1.5 rounded-full bg-status-info" />
               阈值 {(confThreshold * 100).toFixed(0)}%
             </span>
+          )}
+          {primaryStageSlot && (
+            <div className="flex shrink-0 items-center gap-1.5">{primaryStageSlot}</div>
           )}
           {mode === "annotate" && (
             <>
@@ -568,6 +631,22 @@ export function Topbar({
               </span>
             </Button>
 
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? "退出全屏" : "全屏模式"}
+              aria-label={isFullscreen ? "退出全屏" : "全屏模式"}
+              data-testid="topbar-fullscreen"
+              className={TOPBAR_ICON_BTN_CLASS}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="size-3.5" />
+              ) : (
+                <Maximize2 className="size-3.5" />
+              )}
+            </Button>
+
             {onOpenWorkbenchSettings && (
               <Button
                 variant="ghost"
@@ -585,8 +664,35 @@ export function Topbar({
             <DropdownMenu
               footer={videoSegmentSelect}
               items={[
+                ...(mode !== "review" && onUndo
+                  ? [
+                      {
+                        id: "undo",
+                        label: "撤销",
+                        kbd: "Ctrl+Z",
+                        disabled: !canUndo,
+                        onSelect: onUndo,
+                      },
+                    ]
+                  : []),
+                ...(mode !== "review" && onRedo
+                  ? [
+                      {
+                        id: "redo",
+                        label: "重做",
+                        kbd: "Ctrl+Shift+Z",
+                        disabled: !canRedo,
+                        onSelect: onRedo,
+                      },
+                    ]
+                  : []),
                 ...smartItems,
                 { id: "hotkeys", label: "快捷键", onSelect: onShowHotkeys },
+                {
+                  id: "fullscreen",
+                  label: isFullscreen ? "退出全屏" : "全屏模式",
+                  onSelect: toggleFullscreen,
+                },
                 { id: "theme", label: themeActionLabel, onSelect: () => setTheme(nextTheme) },
                 { id: "bug-report", label: "报告 Bug / 提交反馈", onSelect: openBugDrawer },
                 ...(onOpenWorkbenchSettings

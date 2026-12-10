@@ -1,0 +1,166 @@
+# 3D Point Cloud Workbench Optimization Plan
+
+> Status: in progress (Phase 0 complete; Phase 1 next)
+> Release milestone: Not yet determined
+
+## Goal
+
+Close existing interaction defects in the 3D point-cloud workbench and bring its daily annotation speed, spatial readability, visualization controls, and track-review ergonomics up to parity with best-in-class LiDAR labeling workbenches, while preserving our repository's existing advantages (eight coordinate conventions with mismatch reprojection, ego-aligned neighbor point-cloud dynamic culling/alignment, multi-camera calibration revisions with 2D member residuals, and the 3D quality-governance replay pipeline).
+
+The interaction and capability reference is Supervisely's 3D Point Cloud and Episodes toolbox. This plan borrows structure and ergonomics, not its code.
+
+## Scope
+
+In scope:
+
+- 3D shortcut isolation, keyboard deletion/history parity for `point_mask_3d`, tool persistence across frames, and dead-code cleanup in `apps/web/src/pages/Workbench/stages/three-d/` and `apps/web/src/pages/Workbench/state/`.
+- Visual readability for 3D cuboids (heading indicator, live edge dimensions, stable scene-level track numbering) and TriView ergonomics (body drag-to-translate, configurable Cuboid Vicinity clipping).
+- PCD `intensity` and native `rgb`/`rgba` channel parsing, quantile-clamped height coloring, Z-elevation slicing / quick ground hiding, and surfacing high-frequency 3D display controls into a viewport display header aligned with the future cross-workbench viewport header contract.
+- Camera navigation ergonomics (orthographic BEV toggle, clickable axis gizmo / standard views, lock-orbit on selected object, camera-pose jump from 2D photo context, per-class default box size templates, keyboard nudging, and object-centric follow playback).
+- Point segmentation upgrades (unlabeled-only / overwrite draw modes, depth-range/visible-only filtering, region-grow clustering, 3D brush), non-destructive Area of Interest (AOI) box, and cross-frame batch operation extensions.
+- Main-thread offloading for neighbor dynamic culling/alignment, independent main-viewport vs. TriView invalidation scheduling, and structural decomposition of `ThreeDWorkbench.tsx`.
+
+Out of scope (tracked in companion plans):
+
+- Cross-modal client media decoding, OPFS binary caching, isolated GPU CLAHE/enhancement, and adaptive point-budget/streaming architecture: [1796915659_cross-modal-media-engine-upgrade.md](1796915659_cross-modal-media-engine-upgrade.md).
+- Rolling out the shared two-tier topbar and `ViewportDisplayHeader` across `image`, `video`, and `3d` workbenches: [1796915658_unified-viewport-display-header.md](1796915658_unified-viewport-display-header.md) (Phase 2 of this plan implements the 3D slots against that shared contract).
+- Trained deep-learning 3D detection/tracking backends (only training-free geometric/registration helpers and opening the workbench AI hook boundary are scoped here).
+- Multi-camera video synchronization or 360-degree panorama walkthroughs.
+
+## Reference evidence
+
+Collected on 2026-12-10 from Supervisely's live point-clouds-tracking workbench (read-only browser inspection), official Supervisely documentation (`3D Point Cloud and Episodes`, `Performance Upgrade for Dense Clouds`, `Massive Point Cloud Annotation`), and static analysis of shipped CDN bundles with REA (`structure-only` JavaScript analysis):
+
+- Observed UI and interaction patterns (browser inspection + official docs):
+  - Two-tier top chrome: a thin global workspace bar plus a per-viewport `ViewHeader` with pinnable display controls (`Opacity`, `Border`, `Point size` split for Perspective vs. Ortho, `Point colors`, `Object ID/Tags/Author` + visibility mode, `Class vs. Random color`, `Navigation Gizmo`, `Area of Interest`, `Cameras` FOV diagram & layout presets, `Follow object`, collapsible `Top · Side · Front` drawer).
+  - Cuboid readability and refinement: default heading indicator, live edge dimensions in meters across Perspective and Top/Side/Front views, `Cuboid vicinity` slider (with optional `Apply in Perspective too`), `Lock camera on object` orbit mode, `Shift+G` XYZ translation arrows, and Blender-style modal `G`/`R`/`T` with `X`/`Y`/`Z` axis locks.
+  - Top-view elevation slicer (`Full height` toggle + `Thickness` in meters + follow position/heading/Z), per-camera projected point density (`%`), local contrast (CLAHE) toggle, and `Move to camera position`.
+  - Point segmentation: combined click-polygon + drag-lasso `Point Cloud Pen` with front/back depth-layer band controls, double-click region-grow, `Unlabeled only` / `Overwrite` (`Alt` hold) / `Overlay` draw modes, and zoom-independent 3D Brush.
+  - Episode review: `Play object` + `Follow the object` + `Loop object frames`, `On Screen` frustum-filtered object list, `Remove after this figure`, `Move to new object`, and configurable frame-conflict policies (`Always ask` / `Replace` / `Skip`).
+- Static bundle verification (REA Evidence `ev_efc62c7fe6068fc5b44eaf1f6cae95fcdf160db4a3a7d18b30ea1bf3e0217f6f`, 30 point-cloud chunks, 443 Webpack modules, 0 parse failures; `ev_713b40412ba3e10aa03dd7e5a3d194b88ca4e22bf3019e0c97930be1e60281f4` for `viewer-webgpu` digest): confirmed engine command surface (`fitCuboidLimits`, `moveCameraToPhoto`, `playObject`, `setFollowObject`, `setPointBudget`, `setIssuePins`, `removeFiguresInRange`, `compactTimelineLanes`) and context actions (`CUBOID_FIT_TO_POINTS`, `CUBOID_DROP_TO_GROUND`).
+- Limitations: REA ran in `structure-only` mode on static chunks without executing bundle bootstrap; WASM export names were verified via local read-only binary inspection because WABT was not installed.
+
+## Baseline
+
+Audited from repository source on 2026-12-10. Paths are relative to `apps/web/src/pages/Workbench/` unless prefixed with `apps/`.
+
+| Capability                           | Current repository implementation                                                                                                                                                      | Gaps / defects                                                                                                                                                                                                                                                               |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shortcut isolation & registry        | `state/shell/useWorkbenchWorkspaceUi.ts:22-41` (`THREE_D_OWNED_KEYS`), `state/hotkeys.ts:1361-1601`, `state/hotkeyBindings.ts:714-798`, plus 8+ window listeners in `stages/three-d/`  | `Space` and `←`/`→` (when a box is selected) are hijacked by image-mode `dispatchKey` (`hotkeys.ts:1520-1535`), breaking 3D playback play/pause and frame stepping; image keys (`C`, `N`, `U`, `[`, `]`, `1-9`) leak into 3D; 3D hotkeys are hardcoded and non-customizable. |
+| Point mask editing & history         | `stages/three-d/ThreeDWorkbench.tsx:1347-1359,1496-1576`                                                                                                                               | `Delete`/`Backspace` checks `selectedBoxIds.length === 0`, making keyboard deletion impossible for `point_mask_3d`; creating a `point_mask_3d` omits `history.push(...)`; selection has no depth band, overwrite protection, region-grow, or 3D brush.                       |
+| 3D box readability                   | `stages/three-d/PointCloudScene.ts:1580-1617`, `CameraProjectionView.tsx:434-451`, `ThreeDWorkbench.tsx:646-655`                                                                       | Uniform 12-edge wireframe with no heading/front-face indicator and no edge dimensions; canvas `#N` labels re-index alphabetically per frame and jump across frames.                                                                                                          |
+| Cuboid creation & TriView refinement | `ThreeDWorkbench.helpers.ts:11,21-28`, `TriOrthoView.tsx:148-156`, `PointCloudScene.ts:1767-1770`, `ThreeDWorkbench.tsx:1078-1090`                                                     | Single global `box3dDefaultSize` (`4.0×1.8×1.6m`) instead of per-class templates; TriView `hitTest` has no body-drag translation; 3D gizmo locks rotate to Z-only; no keyboard nudging; frame switch resets `threeDTool` to `"select"`.                                      |
+| PCD channels & point filtering       | `geometry/pcdParser.ts:185-210`, `geometry/pointcloudFrame.ts:82-118`, `PointCloudTriViewPass.ts`                                                                                      | Parser discards `intensity`, `rgb`/`rgba`, `ring`; height LUT scales across raw `[zMin, zMax]` (single outlier flattens contrast); no Z-slice, ground-point hide, Cuboid Vicinity slider, or AOI box.                                                                        |
+| Display controls & camera chrome     | `state/workbenchSettingsFields.ts:510-660`, `ThreeDWorkbench.tsx:2734-2759`, `PointCloudScene.ts:464-587,743-767`                                                                      | All display settings live inside Settings modal; viewport only exposes `俯视` (still perspective) and `重置视角`; axis gizmo is non-interactive; no camera-pose jump from 2D photo panels; no follow-selected-object camera mode.                                            |
+| Playback & cross-frame jobs          | `ThreeDPlaybackDock.tsx`, `CrossFrameJobCenter.tsx`, `FramePickerContent.tsx:55,94`, `layout/workbenchPanelRegistry.tsx:115`                                                           | No `Play Object` loop or `On Screen` frustum filter; async jobs only support `propagate` with `skip_existing` (conflict selector disabled); `FramePicker` caps lookup at `±20` frames; `ai-task` panel is disabled for `3d`.                                                 |
+| Runtime & code hygiene               | `rendering/pointCloudRenderScheduler.ts:14-18`, `PointCloudScene.ts:400-402`, `useThreeDNeighborAlignment.ts:215-280`, `ThreeDWorkbench.tsx` (3,127 LOC), `ThreeDMeasurementPanel.tsx` | Any invalidation clears and redraws main + all 3 TriViews together; neighbor culling/alignment runs synchronously on the main thread on every box change; `ThreeDMeasurementPanel.tsx` is dead code (0 imports); `ThreeDWorkbench.tsx` is a 3,127-line monolith.             |
+
+## Defects and gaps to close
+
+1. **Shortcut leak & broken 3D playback keys (P0)**: Image-mode `dispatchKey` intercepts `Space` and `ArrowLeft`/`ArrowRight` in `stage === "threed"`, preventing `usePlaybackShortcuts` from toggling playback or stepping frames while a box is selected.
+2. **Broken `point_mask_3d` keyboard delete & missing creation undo (P0)**: Selecting a `point_mask_3d` cannot be deleted via keyboard and creating one cannot be undone.
+3. **Ambiguous 3D box orientation & unstable `#N` track labels (P0)**: Uniform wireframes hide 0-degree vs. 180-degree heading flips; frame-local sorting causes `#N` badges to shift whenever another track enters or leaves a frame.
+4. **Tool reset on frame navigation & dead measurement panel (P0)**: Switching frames resets `threeDTool` to `"select"`, breaking multi-frame continuous labeling; `ThreeDMeasurementPanel.tsx` remains unused dead code.
+5. **TriView translation gap, missing edge dimensions, and clutter in dense scenes (P1)**: Users must leave TriView to translate a box, must inspect the PSR form to read box size, and cannot clip surrounding points with an adjustable vicinity margin.
+6. **Missing PCD `intensity`/`rgb` channels, outlier-sensitive height LUT, and no Z-slice/ground filter (P1)**: Rich LiDAR attributes are discarded at parse time, and ground/ceiling clutter degrades both BEV and TriView inspection.
+7. **Buried display settings & limited camera controls (P1)**: Point size, color mode, neighbor overlay, depth hint, and camera controls require opening the Settings modal; BEV lacks orthographic projection; axis gizmo is display-only; photo context lacks density control, local contrast, and "move 3D camera to photo pose".
+8. **Lack of per-class 3D templates, keyboard nudging, and object-centric review (P1)**: Creating pedestrians or trucks requires manual resizing from a car-sized global default; no fine keyboard nudging; no single-object follow playback or frustum-filtered `On Screen` list.
+9. **Point-mask bleed-through, missing AOI, and narrow cross-frame batching (P2)**: Screen-space selection punches through background geometry without depth gating or overwrite protection; cross-frame jobs lack overwrite policy, batch interpolation, batch attribute/class edit, and `remove after frame`; 3D geometric/registration AI helpers are not wired.
+10. **Main-thread neighbor compute, coupled 4-view redraws, and monolith coupling (P2)**: Neighbor culling/alignment blocks UI interactions during box drags, and `ThreeDWorkbench.tsx` concentrates unrelated subsystems in one file.
+
+## Target design
+
+### 1. Shortcut ownership & state isolation (Phase 0)
+
+- Make `stage === "threed"` an explicit branch in `state/hotkeys.ts` (`dispatchKey`) rather than relying on an incomplete `THREE_D_OWNED_KEYS` denylist. Only shell-wide commands valid in 3D (`?`, `Ctrl/Cmd+←/→` task nav, `Esc`, `Ctrl/Cmd+A`, layout/save commands) are handled by `useWorkbenchHotkeys`; playback keys (`Space`, `←`/`→`, `,`/`.`, `Home`/`End`) flow cleanly to `usePlaybackShortcuts`; 3D editing/tool keys belong to a single consolidated 3D shortcut dispatcher (`stages/three-d/useThreeDShortcuts.ts`).
+- Register all 3D actions in the shared shortcut registry (`state/hotkeyBindings.ts`) so they appear accurately in the hotkey cheatsheet and support user customization in Phase 3 without breaking existing defaults.
+- Preserve `threeDTool` across same-scene frame transitions (`ThreeDWorkbench.tsx`), clearing only active uncommitted drafts (open measurement anchors, unclosed polygon vertices, active drags).
+
+### 2. Cuboid readability & TriView refinement (Phase 1)
+
+- **Heading indicator**: Add a distinct `+X` front-face cue in `PointCloudScene.ts` (short heading arrow from box center/front-face midpoint + subtle front-face diagonal or highlighted front edge) and mirror the front-face indicator in `CameraProjectionView.tsx` and `TriOrthoView.tsx`. Add a 180-degree yaw flip action (`Shift+R` or context menu "翻转朝向 180°") with full undo support.
+- **Stable track numbering**: Derive canvas `#N` labels from a deterministic scene-level track order (from `scene-timeline` track index or stable `track_id` hash/tail) rather than sorting only the current frame's annotations.
+- **Live edge dimensions**: Render compact `L / W / H` meter labels along selected cuboid edges in `TriOrthoView.tsx` (2 visible axes per ortho view) and optionally in 3D viewport (default on, toggleable from the viewport header). Follow `font-sans tabular-nums` and semantic tokens (`--sc-*`).
+- **TriView body drag-to-translate**: Extend `TriOrthoView.tsx` `hitTest` so dragging inside the projected rectangle translates the box along the two axes of that ortho plane (Top: local/world XY, Side: XZ, Front: YZ), keeping camera frozen during drag and re-centering on pointer release.
+- **Cuboid Vicinity clipping**: Replace the hardcoded `FRAME_MARGIN = 0.6m` in `PointCloudTriViewPass.ts` with a user-adjustable vicinity margin (`0.2m`–`10.0m`, default `1.0m` or `0.6m`, quick toggle + slider) plus an `Apply in Perspective` checkbox that applies the same local OBB/AABB clip box to the main 3D point cloud pass.
+
+### 3. PCD channels, colorization, Z-slice & Viewport Display Header (Phase 2)
+
+- **PCD attribute parsing (`geometry/pcdParser.ts` + `pointcloud.worker.ts`)**:
+  - Parse optional `intensity` (normalized float32 with P2–P98 auto-range + user gain/gamma), native `rgb`/`rgba` (packed uint32/float32), and optional `ring` alongside `x, y, z`.
+  - Preserve zero-allocation stride decimation when optional fields are absent.
+- **Color modes**: Expand from 2 modes (`Height` / `Camera RGB`) to `Height (P2–P98 clamped)` | `Intensity` | `Distance` | `Native RGB` | `Camera RGB`, plus `Class Color` vs. `Random Per-Object Color` (re-shuffle on click) for boxes/masks.
+- **Z-elevation slice & quick ground hide**:
+  - Add a non-destructive Z-band filter (`zMin` / `zMax` or `groundZ + offset` + `thickness` meters, with a one-click `Hide ground` preset using the existing `groundZ` estimate) evaluated in the point-cloud shader/material (zero geometry rebuild) and usable in both Top/TriView and Perspective.
+- **Viewport Display Header (aligned with cross-workbench `ViewHeader` contract)**:
+  - Introduce a thin (`30px` `--sc-ctrl-h-sm`), flat in-flow viewport header bar above the 3D canvas (no stacked borders/shadows/nested cards; strictly compliant with `AGENTS.md` UI layout and `lint:css-tokens`) built on a reusable slot + persisted-pin primitive (`shell/ViewportDisplayHeader.tsx`) so `image` and `video` workbenches can adopt the exact same header shell later.
+  - Default pinned 3D controls: `Point Size` popover (Perspective + TriView sliders), `Point Color` mode selector, `Z-Slice / Ground` toggle, `Label Overlay` (`ID / Class / Attrs` + `Always / Hover / Selected`), `Object Color` (`Class / Random`), `Cameras` quick menu (mode `Off / Floating / Docked`, per-camera toggle, layout), `Follow Object` toggle, `TriView` toggle, `BEV (Ortho)` & `Reset View`.
+  - Upgrade per-camera headers (`FloatingCameraPanel.tsx` / `CameraDockPanel.tsx` / `ThreeDCameraOverlayLayer.tsx`) with: projected LiDAR point density `%` (0–100%), client-side local contrast boost toggle for dark imagery, and **"定位 3D 视角到该相机"** (`moveCameraToPhoto`: snaps 3D Perspective camera position, quaternion, and FOV to the calibrated camera extrinsic/intrinsic).
+
+### 4. Navigation ergonomics, per-class templates & object-centric review (Phase 3)
+
+- **Camera & navigation**:
+  - True orthographic `BEV` (`THREE.OrthographicCamera` toggle synced to Perspective target/zoom) in addition to perspective orbit.
+  - Make the bottom-left 3D axis gizmo interactive (clicking `±X / ±Y / ±Z` snaps to Front/Back/Left/Right/Top/Bottom views, plus `Num1/3/7` + `Ctrl` shortcuts).
+  - Add **Lock Camera on Selected Object** (orbit center stays locked to selected box center while rotating/zooming) and **Follow Selected Object** across frames/playback.
+  - Allow tool-free viewport orbit via middle-drag (orbit around selected box or cursor point) and `Ctrl+drag` while any drawing/editing tool is active.
+  - Add optional WASD+QE camera fly mode (either via an explicit navigation mode preference or by supporting Blender-style modal `G`/`R`/`S` transforms alongside `W`/`E`/`R` presets; see Open items).
+- **Per-class 3D templates & keyboard nudging**:
+  - Allow per-class default `[l, w, h]` dimensions in project label schema (falling back to project `box3dDefaultSize`).
+  - Add precision keyboard nudging for selected 3D boxes (translate, yaw step, resize step with `Shift` coarse/fine modifier, debounced single undo entry) and optional Pitch/Roll rotation handles in 3D gizmo when unlocked.
+  - Add compact hover shortcut cards on `ToolDock` 3D tools summarizing click/drag/modifier behavior.
+- **Object-centric playback & timeline review**:
+  - Add **`Play Object`** action in `ThreeDPlaybackDock.tsx` (plays and optionally loops only the selected track's frame span while keeping `Follow Object` engaged) and `On Screen` frustum filter toggle in the annotation/track sidebar.
+  - Add jump-to-track-boundary shortcuts (`[`/`]` to previous/next start/end of tracked intervals).
+
+### 5. Point segmentation, AOI & cross-frame batch upgrades (Phase 4)
+
+- **Point segmentation (`point-mask`)**:
+  - Add draw conflict modes: `Unlabeled only` (default, protects points owned by other `point_mask_3d` annotations), `Overwrite` (or hold `Alt`/`Option` temporarily), and `Overlay`.
+  - Add **depth-layer band gating** (`front` / `back` depth range or surface-visible-only filter using camera depth buffer / spatial grid) to stop screen-space lasso/polygon from selecting occluded background points.
+  - Add **double-click Euclidean region-grow** (executed in `pointcloud.worker.ts` via `spatialGrid.ts`) and a zoom-independent screen-disc **3D Brush** mode.
+- **Area of Interest (AOI)**:
+  - Add a non-destructive 3D working bounding box tool (`Alt+A`) that clips rendered and selectable points outside the box, with `Hide surroundings`, `Keep outline while using other tools`, `Reset`, and `Delete`.
+- **Cross-frame & geometric AI upgrades**:
+  - Extend `CrossFrameJobCenter.tsx` and `apps/api/app/schemas/cross_frame_job.py` to support `conflict_policy: "skip_existing" | "overwrite"`, batch range interpolation, batch class/attribute propagation across a track, and `Remove after current frame` (`TrackOperationsPanel.tsx`). Remove the `±20` hard cap in `FramePickerContent.tsx` in favor of dynamic window/numeric entry.
+  - Enable training-free geometric helpers behind a clean 3D assist entry: improved click-to-cluster auto-fit (ground-excluded connected cluster around picked point), ICP/registration-refined cross-frame box propagation (worker/backend), and automatic ground-plane segmentation (slope-grid / progressive plane fitting).
+
+### 6. Performance offloading, pass scheduling & monolith decomposition (Phase 5)
+
+- Move `cullDynamicPoints` and `perObjectAlign` out of the React `useEffect` in `useThreeDNeighborAlignment.ts` into `geometry/pointcloud.worker.ts` with latest-wins generation cancellation so dragging a box never stalls the main thread.
+- Refactor `PointCloudRenderScheduler` + `PointCloudScene.ts` to support independent scissor-region invalidation (`main` vs. `triview` dirty flags using scissor-scoped clear) so orbiting the main viewport does not redraw TriView and dragging TriView handles only redraws affected panes when main view is static.
+- Split `ThreeDWorkbench.tsx` (3,127 LOC) into focused domain modules (`useThreeDShortcuts.ts`, `useThreeDCuboidActions.ts`, `useThreeDPointMaskActions.ts`, `useThreeDCameraSync.ts`, `ThreeDViewportHeader.tsx`) with zero behavior change during extraction.
+
+## Staged execution plan
+
+Each phase ends in a coherent, independently verifiable state.
+
+| Phase              | Slice                                                     | Primary files                                                                                                                                                                                                                                                                                                                         | Acceptance criteria                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 0 (Done)** | Correctness, shortcut isolation & hygiene                 | `state/hotkeys.ts`, `state/hotkeyBindings.ts`, `state/shell/useWorkbenchWorkspaceUi.ts`, `stages/three-d/ThreeDWorkbench.tsx`, `stages/three-d/ThreeDWorkbench.helpers.ts`, `stages/three-d/usePointCloudScene.ts`, `stages/three-d/ThreeDToolBar.tsx`, `stages/three-d/ThreeDPsrEditPanel.tsx`, deleted `ThreeDMeasurementPanel.tsx` | (1) `Space` toggles 3D playback and `←`/`→` steps frames even when a 3D box is selected; image-only keys do not fire in 3D; gizmo bindings switched to `G`/`R`/`T` (freeing `W`/`A`/`S`/`D`/`Q`/`E`). (2) `Delete`/`Backspace` deletes selected `point_mask_3d` and `Ctrl/Cmd+Z` undoes `point_mask_3d` creation. (3) Frame navigation keeps active `threeDTool` armed while clearing drafts; layered `Escape` exits tools/drafts before deselecting. (4) Unit tests cover 3D hotkey dispatch, `G`/`R`/`T` mapping, read-only guard, and `point_mask_3d` deletion; dead file removed. |
+| **Phase 1**        | 3D readability & TriView ergonomics                       | `PointCloudScene.ts`, `TriOrthoView.tsx`, `TriViewPanel.tsx`, `PointCloudTriViewPass.ts`, `CameraProjectionView.tsx`, `ThreeDWorkbench.tsx`                                                                                                                                                                                           | (1) Every 3D cuboid displays an unambiguous `+X` heading indicator in 3D, TriView, and 2D camera projections, plus 180-degree flip action. (2) Canvas `#N` track labels remain identical across frame switches when other tracks enter/exit. (3) Selected cuboid displays live `L / W / H` edge dimensions in TriView and 3D. (4) Dragging inside a TriView box translates along that ortho plane with undo commit. (5) Adjustable Cuboid Vicinity margin clips TriView and optionally Perspective.                                                                                   |
+| **Phase 2**        | PCD channels, Z-slice & Viewport Display Header           | `geometry/pcdParser.ts`, `geometry/pointcloudFrame.ts`, `geometry/pointcloud.worker.ts`, `PointCloudScene.ts`, `rendering/webgpuPointCloudLayer.ts`, new `shell/ViewportDisplayHeader.tsx`, `FloatingCameraPanel.tsx`, `CameraDockPanel.tsx`, `ThreeDCameraOverlayLayer.tsx`                                                          | (1) Binary/ASCII/compressed PCDs with `intensity` and `rgb`/`rgba` parse cleanly in worker; `Height (P2–P98)`, `Intensity`, `Distance`, `Native RGB`, and `Camera RGB` modes switch without reloading PCD. (2) Z-slice / `Hide ground` filters points interactively in both WebGL2 and WebGPU paths. (3) Viewport Display Header exposes pinnable display controls (`lint:css-tokens` passes, no nested card chrome). (4) Camera panels support projected point density `%`, local contrast toggle, and `Move 3D camera to photo pose`.                                               |
+| **Phase 3**        | Navigation, per-class templates & object-centric playback | `PointCloudScene.ts`, `geometry/viewFraming.ts`, `ThreeDWorkbench.helpers.ts`, `ThreeDPlaybackDock.tsx`, `state/hotkeyBindings.ts`, `ToolDock.tsx`                                                                                                                                                                                    | (1) Orthographic BEV toggle, clickable axis gizmo (`±X/Y/Z`), middle-drag orbit around selected box, and `Lock/Follow object` work without breaking camera continuity. (2) Per-class 3D default box sizes apply on 1-click placement when configured. (3) Keyboard nudging edits selected box with single debounced undo step. (4) `Play Object` loops selected track frames with camera follow; `On Screen` filters object list to current frustum.                                                                                                                                  |
+| **Phase 4**        | Point segmentation, AOI & cross-frame batching            | `PointCloudScene.ts`, `geometry/pointcloud.worker.ts`, `geometry/spatialGrid.ts`, `ThreeDWorkbench.tsx`, `CrossFrameJobCenter.tsx`, `TrackOperationsPanel.tsx`, `FramePickerContent.tsx`, `apps/api/app/api/v1/tasks/cross_frame_jobs.py`                                                                                             | (1) `point-mask` enforces `Unlabeled only` / `Overwrite` (`Alt`) modes, depth-band gating, double-click region-grow, and 3D Brush. (2) AOI box clips outside points non-destructively and retains thin outline under other tools. (3) Cross-frame jobs support `overwrite` conflict policy, batch range interpolation, and `remove after frame`; `FramePicker` is not capped at `±20`.                                                                                                                                                                                                |
+| **Phase 5**        | Worker offloading, pass scheduling & decomposition        | `useThreeDNeighborAlignment.ts`, `geometry/pointcloud.worker.ts`, `rendering/pointCloudRenderScheduler.ts`, `PointCloudScene.ts`, `ThreeDWorkbench.tsx`                                                                                                                                                                               | (1) Neighbor culling/alignment executes off main thread with generation cancellation; box drags maintain interactive frame rate with ±3 neighbor frames enabled. (2) Main and TriView passes invalidate independently. (3) `ThreeDWorkbench.tsx` decomposed into cohesive hooks/components with all existing 3D unit tests passing.                                                                                                                                                                                                                                                   |
+
+## Architectural invariants
+
+- Preserve the existing `WorkbenchDockWorkspace` (`dockview-react`, ADR-0072) panel tree and the shared single-canvas `data-workbench-render-surface` scissor-rendering architecture (ADR-0070). All 3D viewport header chrome sits in-flow above the transparent main 3D viewport host so `PointCloudScene` continues to measure `mainRect` and TriView rects dynamically without introducing secondary WebGL/WebGPU contexts.
+- Execution sequence: land **3D Phase 0** first, then **Unified Viewport Display Header Phase 0–1** ([1796915658_unified-viewport-display-header.md](1796915658_unified-viewport-display-header.md)), then proceed across 3D Phase 1–5 and media engine upgrades in parallel slices.
+
+## Open items
+
+1. **WASD fly navigation vs. transform gizmo keys (Decided — Option B)**: Switch 3D transform gizmo / modal transform bindings to **`G` (Translate) / `R` (Rotate) / `T` (Scale)** so **`W` / `A` / `S` / `D` / `Q` / `E`** are completely free for 3D camera fly navigation with zero collision on `S`.
+2. **Per-class 3D size template schema**: Confirm whether per-class `[l, w, h]` defaults live on the existing project label class `metadata` / `attributes_schema` JSON (no DB migration) or as a dedicated typed column/field in project label config.
+3. **WebGPU default promotion**: Phase 2–5 changes must maintain parity on both `legacy-webgl2` and `webgpu-experimental` backends; flipping `webgpu` to default remains gated on the device matrix in `.agents/skills/yoao-renderer-validation/SKILL.md`.
+4. **Shared `ViewportDisplayHeader` rollout (Decided)**: Land `shell/ViewportDisplayHeader.tsx` right after 3D Phase 0 via [1796915658_unified-viewport-display-header.md](1796915658_unified-viewport-display-header.md) Phase 0–1, then adopt across `image`, `video`, and `3d`.
+
+## Verification
+
+At each phase boundary:
+
+- Automated frontend checks: `pnpm --filter web test` (focused 3D/hotkey/geometry unit suites + regression cases for each closed defect), `pnpm --filter web lint:css-tokens`, and `pnpm --filter web typecheck`.
+- Backend checks (Phase 4 API changes): targeted `pytest` suites covering `cross_frame_jobs` conflict policies and track operations, plus OpenAPI snapshot sync if schemas change.
+- Live browser verification: fresh `agent-browser` session against an isolated test stack exercising real 3D scenes (both WebGL2 and WebGPU paths where applicable, per `.agents/skills/yoao-renderer-validation/SKILL.md`), verifying rendered UI against the design gate (flat sections, zero nested card styling, semantic `--sc-*` tokens).
+- Final hygiene: `git diff --check` and documentation updates (`YOAO-Labs/YOAO-Docs`, `CHANGELOG.md`) upon phase completion per `docs/plans/README.md`.

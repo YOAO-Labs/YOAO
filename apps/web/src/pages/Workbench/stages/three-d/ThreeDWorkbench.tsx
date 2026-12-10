@@ -41,8 +41,20 @@ import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useToastStore } from "@/components/ui/Toast";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Tooltip } from "@/components/ui/Tooltip";
 import { useAuthStore } from "@/stores/authStore";
+import { ViewportDisplayHeader } from "../../shell/ViewportDisplayHeader";
+import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegistry";
+import {
+  LabelOverlayDisplayControl,
+  NeighborOverlayDisplayControl,
+  PointColorDisplayControl,
+  PointSizeDisplayControl,
+  ReviewDiffModeControl,
+  ThreeDCameraPanelsDisplayControl,
+  ThreeDGridAxisDisplayControl,
+  ThreeDViewTrailingControls,
+} from "../../shell/workbenchDisplayControls";
+import type { DiffMode } from "../../modes/types";
 import { classColorForCanvas, displayClassName } from "@/pages/Workbench/stage/colors";
 import { buildTrackLabelText, shouldShowLabel } from "@/pages/Workbench/stage/annotationVisual";
 import type { ThreeDTool } from "@/pages/Workbench/state/useWorkbenchState";
@@ -154,24 +166,15 @@ const SensorCalibrationSheet = lazy(() =>
 );
 
 const ROOT = "flex flex-col size-full min-h-0 bg-transparent";
-const VIEWPORT_WRAP = "relative flex-1 min-h-0";
+const VIEWPORT_WRAP = "relative flex-1 min-h-0 [--top-toolbar-height:48px]";
 const VIEWPORT = "absolute inset-0";
 const PLACING = "cursor-crosshair";
 const CREATION_BLOCKED = "cursor-wait";
 const BOX_SELECT_RECT =
   "absolute left-[var(--rect-l)] top-[var(--rect-t)] w-[var(--rect-w)] h-[var(--rect-h)] z-local-3 pointer-events-none border border-canvas-selection bg-canvas-selection/10 opacity-50";
 const POINT_MASK_PATH_PREVIEW = "absolute inset-0 z-local-3 size-full pointer-events-none";
-const CONTROLS =
-  "absolute top-3 right-3 z-local-4 flex max-w-[calc(100%-24px)] flex-col items-end gap-1.5 pointer-events-none";
-const CONTROL_BAR =
-  "flex h-9 items-center gap-1 max-w-full px-1 rounded-full bg-card/95 border border-border/60 shadow-sm backdrop-blur-md pointer-events-auto";
 const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
-const BTN_ACTIVE =
-  "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
-const SIZE_CTL = "flex items-center gap-1.5 text-sm text-muted-foreground";
-const SELECT_CTL =
-  "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-sm";
 const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const ERR = "text-sm text-status-danger";
@@ -195,9 +198,11 @@ import {
   enlargedCameraNavigationDirection,
   geometryConvention,
   isPsrFieldBad,
+  isReadOnlyBlockedThreeDKey,
   loadCameraSample,
   psrToForm,
   resolveBox3dDefaultSize,
+  selectDeletableThreeDAnnotations,
   sortedIndices,
   type PsrField,
 } from "./ThreeDWorkbench.helpers";
@@ -213,6 +218,13 @@ function rendererBackendLabel(status: PointCloudRendererStatus | null): string {
   if (status.actualBackend === "webgpu") return "WebGPU";
   if (status.actualBackend === "webgl2-fallback") return "WebGL2 fallback";
   return "Legacy WebGL2";
+}
+
+export interface ThreeDHistoryBridge {
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
 }
 
 interface ThreeDWorkbenchProps {
@@ -246,6 +258,9 @@ interface ThreeDWorkbenchProps {
   onWorkbenchConfigUpdate: (patch: WorkbenchConfigPatch) => Promise<void>;
   box3dDefaultSize?: [number, number, number] | null;
   petDock?: WorkbenchPetDock;
+  onHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
+  reviewDiffMode?: DiffMode;
+  onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
 
 export function ThreeDWorkbench({
@@ -276,6 +291,9 @@ export function ThreeDWorkbench({
   onWorkbenchConfigUpdate,
   box3dDefaultSize,
   petDock,
+  onHistoryBridgeChange,
+  reviewDiffMode,
+  onSetReviewDiffMode,
 }: ThreeDWorkbenchProps) {
   const stageRootRef = useRef<HTMLDivElement>(null);
   const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
@@ -300,28 +318,7 @@ export function ThreeDWorkbench({
         )
       )
         return;
-      const key = event.key.toLowerCase();
-      const editing =
-        event.ctrlKey || event.metaKey
-          ? ["z", "y", "v", "d", "enter"].includes(key)
-          : [
-              "b",
-              "p",
-              "w",
-              "e",
-              "r",
-              "q",
-              "l",
-              "h",
-              "enter",
-              "delete",
-              "backspace",
-              "arrowleft",
-              "arrowright",
-              "arrowup",
-              "arrowdown",
-            ].includes(key);
-      if (!editing) return;
+      if (!isReadOnlyBlockedThreeDKey(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (playbackActive) onPlaybackActiveChange?.(false);
@@ -369,7 +366,6 @@ export function ThreeDWorkbench({
   axisConventionRef.current = axisConvention;
   const viewportWrapRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const controlsRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<PointCloudScene | null>(null);
   const [rendererMode] = useState(() =>
     pointCloudRendererModeFromExperiment(readPointCloudWebGpuExperiment()),
@@ -461,6 +457,27 @@ export function ThreeDWorkbench({
   annotationsRef.current = annotations;
   const commitHistoryRef = useRef(history.commit);
   commitHistoryRef.current = history.commit;
+  useEffect(() => {
+    if (!onHistoryBridgeChange) return;
+    onHistoryBridgeChange({
+      canUndo: !readOnly && history.canUndo,
+      canRedo: !readOnly && history.canRedo,
+      undo: () => {
+        if (writeAllowedRef.current) void history.undo();
+      },
+      redo: () => {
+        if (writeAllowedRef.current) void history.redo();
+      },
+    });
+    return () => onHistoryBridgeChange(null);
+  }, [
+    history.canRedo,
+    history.canUndo,
+    history.redo,
+    history.undo,
+    onHistoryBridgeChange,
+    readOnly,
+  ]);
 
   const { id: routeProjectId } = useParams<{ id: string }>();
   const resolvedProjectId = routeProjectId ?? "";
@@ -548,22 +565,6 @@ export function ThreeDWorkbench({
     });
     return () => registerLayoutActions?.(null);
   }, [cameraPresentation, handleResetCameraPanels, registerLayoutActions]);
-
-  useLayoutEffect(() => {
-    const controls = controlsRef.current;
-    const viewport = viewportWrapRef.current;
-    if (!controls || !viewport) return;
-    const setToolbarHeight = (height: number) => {
-      viewport.style.setProperty("--top-toolbar-height", `${Math.round(height)}px`);
-    };
-    setToolbarHeight(controls.getBoundingClientRect().height);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      setToolbarHeight(entry.contentRect.height);
-    });
-    observer.observe(controls);
-    return () => observer.disconnect();
-  }, []);
 
   useLayoutEffect(() => {
     const viewport = viewportWrapRef.current;
@@ -1084,7 +1085,8 @@ export function ThreeDWorkbench({
     setMeasurementDraft([]);
     setCompletedMeasurements([]);
     measurementIdRef.current = 0;
-    onSetThreeDTool("select");
+    setPointMaskPolygonPoints([]);
+    setPointMaskCursor(null);
     setPointCloudViewMode("orbit");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
@@ -1122,10 +1124,19 @@ export function ThreeDWorkbench({
   }, [boxClasses.length, onSetThreeDTool, readOnly, seedMode, threeDTool]);
 
   useEffect(() => {
+    if (canPlacePointMask) return;
+    if (threeDTool !== "point-mask") return;
+    setPointMaskPolygonPoints([]);
+    setPointMaskCursor(null);
+    onSetThreeDTool("select");
+  }, [canPlacePointMask, onSetThreeDTool, threeDTool]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
+      if (e.ctrlKey || e.metaKey) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       if (e.key === "Enter" && measuring) {
         e.preventDefault();
         completeMeasurement();
@@ -1133,21 +1144,41 @@ export function ThreeDWorkbench({
         e.preventDefault();
         finishPointMaskPolygonRef.current(e.altKey);
       } else if (e.key === "Escape" && measuring && measurementDraft.length > 0) {
+        e.preventDefault();
         setMeasurementDraft([]);
-      } else if (e.key === "Escape" || e.key === "v" || e.key === "V") {
+      } else if (e.key === "Escape" && pointMaskPolygonPoints.length > 0) {
+        e.preventDefault();
+        setPointMaskPolygonPoints([]);
+        setPointMaskCursor(null);
+      } else if (e.key === "Escape") {
+        if (threeDTool !== "select" || seedMode || boxCreationIssue) {
+          e.preventDefault();
+          setPointMaskPolygonPoints([]);
+          setPointMaskCursor(null);
+          setMeasurementDraft([]);
+          setSeedMode(false);
+          setBoxCreationIssue(null);
+          onSetThreeDTool("select");
+        }
+      } else if (!e.altKey && (e.key === "v" || e.key === "V")) {
         setPointMaskPolygonPoints([]);
         setPointMaskCursor(null);
         setMeasurementDraft([]);
         setSeedMode(false);
         setBoxCreationIssue(null);
         onSetThreeDTool("select");
-      } else if ((e.key === "b" || e.key === "B") && canPlaceBox) onSetThreeDTool("box");
-      else if ((e.key === "p" || e.key === "P") && canPlacePointMask) onSetThreeDTool("point-mask");
-      else if (e.key === "m" || e.key === "M") onSetThreeDTool("measure");
+      } else if (!e.altKey && (e.key === "b" || e.key === "B") && canPlaceBox) {
+        onSetThreeDTool("box");
+      } else if (!e.altKey && (e.key === "p" || e.key === "P") && canPlacePointMask) {
+        onSetThreeDTool("point-mask");
+      } else if (!e.altKey && (e.key === "m" || e.key === "M")) {
+        onSetThreeDTool("measure");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    boxCreationIssue,
     canPlaceBox,
     canPlacePointMask,
     completeMeasurement,
@@ -1155,6 +1186,9 @@ export function ThreeDWorkbench({
     measuring,
     onSetThreeDTool,
     pointMaskPolygonMode,
+    pointMaskPolygonPoints.length,
+    seedMode,
+    threeDTool,
   ]);
 
   useEffect(() => {
@@ -1219,13 +1253,21 @@ export function ThreeDWorkbench({
     );
   }, [selectedBoxIds, selectedId]);
 
+  const editableSelectedAnnotations = useCallback(
+    () => selectDeletableThreeDAnnotations(annotationsRef.current ?? [], selectedIds, selectedId),
+    [selectedIds, selectedId],
+  );
+
   const handleDeleteSelected = useCallback(() => {
     if (readOnly) return;
-    const targets = editableSelectedBoxAnnotations();
+    const targets = editableSelectedAnnotations();
     if (targets.length === 0) return;
+    if (targets.some((annotation) => annotation.geometry?.type === "point_mask_3d")) {
+      sceneRef.current?.highlightPointMask(null);
+    }
     void history.commit(targets.map((annotation) => ({ kind: "delete", annotation })));
     onSelectBox(null);
-  }, [readOnly, editableSelectedBoxAnnotations, history.commit, onSelectBox]);
+  }, [readOnly, editableSelectedAnnotations, history.commit, onSelectBox]);
 
   const handleChangeClass = useCallback(
     (cls: string) => {
@@ -1345,18 +1387,19 @@ export function ThreeDWorkbench({
   }, [selectedId, selectedPsrEditable, handleFitSize, handleFitBottom, handleFitDefault]);
 
   useEffect(() => {
-    if (readOnly || selectedBoxIds.length === 0) return;
+    if (readOnly || (selectedIds.length === 0 && !selectedId)) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (editableSelectedAnnotations().length === 0) return;
       e.preventDefault();
       handleDeleteSelected();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [readOnly, selectedBoxIds.length, handleDeleteSelected]);
+  }, [readOnly, selectedIds.length, selectedId, editableSelectedAnnotations, handleDeleteSelected]);
 
   const handleToggleLock = useCallback(() => {
     if (!writeAllowedRef.current) return;
@@ -1522,15 +1565,18 @@ export function ThreeDWorkbench({
         decimate_stride: selected.decimateStride,
         source_point_count: selected.sourcePointCount,
       };
-      createAnnotation.mutate(
-        {
-          annotation_type: "point_mask_3d",
-          tool_unit_id: POINT_MASK_TOOL_UNIT,
-          class_name: pointMaskPlaceClass,
-          geometry,
+      const payload = {
+        annotation_type: "point_mask_3d" as const,
+        tool_unit_id: POINT_MASK_TOOL_UNIT,
+        class_name: pointMaskPlaceClass,
+        geometry,
+      };
+      createAnnotation.mutate(payload, {
+        onSuccess: (created) => {
+          history.push({ kind: "create", annotationId: created.id, payload });
+          onSelectBox(created.id);
         },
-        { onSuccess: (created) => onSelectBox(created.id) },
-      );
+      });
       onSetThreeDTool("select");
     },
     [
@@ -1541,6 +1587,7 @@ export function ThreeDWorkbench({
       pointMaskPlaceClass,
       axisConvention,
       createAnnotation,
+      history,
       onSelectBox,
       onSetThreeDTool,
     ],
@@ -2190,6 +2237,7 @@ export function ThreeDWorkbench({
       if (isWorkbenchInteractionBlocked(e)) return;
       if (calibrationSheetOpen) return;
       if (e.key === "Escape") {
+        e.preventDefault();
         if (seedMode) setSeedMode(false);
         else setEnlargedRole(null);
       } else {
@@ -2629,6 +2677,85 @@ export function ThreeDWorkbench({
     }
   }, [drawingSelection, measuring, boxCreationSaving, placing]);
 
+  const renderDisplayControl = useCallback(
+    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+      switch (controlId) {
+        case "pointSize":
+          return (
+            <PointSizeDisplayControl
+              value={workbenchPointcloud.pointSize}
+              onChange={(nextSize) =>
+                onWorkbenchConfigChange({ pointcloud: { pointSize: nextSize } })
+              }
+              inPopover={inPopover}
+            />
+          );
+        case "pointColor":
+          return (
+            <PointColorDisplayControl
+              pointcloud={workbenchPointcloud}
+              hasCameras={cameras.length > 0}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "labelOverlay":
+          return (
+            <LabelOverlayDisplayControl
+              common={workbenchCommon}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "neighborOverlay":
+          return (
+            <NeighborOverlayDisplayControl
+              common={workbenchCommon}
+              pointcloud={workbenchPointcloud}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "threeDGridAxis":
+          return (
+            <ThreeDGridAxisDisplayControl
+              pointcloud={workbenchPointcloud}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "cameraPanels":
+          return (
+            <ThreeDCameraPanelsDisplayControl
+              cameraCount={cameras.length}
+              cameraPresentation={cameraPresentation}
+              showDepthHint={workbenchPointcloud.showDepthHint}
+              layoutDisabled={dockLayout?.disabled}
+              onSetCameraPresentation={
+                dockLayout ? (mode) => dockLayout.commands.setCameraPresentation(mode) : undefined
+              }
+              onToggleDepthHint={() =>
+                onWorkbenchConfigChange({
+                  pointcloud: { showDepthHint: !workbenchPointcloud.showDepthHint },
+                })
+              }
+              inPopover={inPopover}
+            />
+          );
+        default:
+          return null;
+      }
+    },
+    [
+      cameraPresentation,
+      cameras.length,
+      dockLayout,
+      onWorkbenchConfigChange,
+      workbenchCommon,
+      workbenchPointcloud,
+    ],
+  );
+
   return (
     <div
       ref={stageRootRef}
@@ -2644,6 +2771,23 @@ export function ThreeDWorkbench({
         }
       }}
     >
+      <ViewportDisplayHeader
+        surface="3d"
+        userId={userId}
+        renderControl={renderDisplayControl}
+        leadingSlot={
+          reviewDiffMode !== undefined && onSetReviewDiffMode ? (
+            <ReviewDiffModeControl diffMode={reviewDiffMode} onSetDiffMode={onSetReviewDiffMode} />
+          ) : undefined
+        }
+        trailingSlot={
+          <ThreeDViewTrailingControls
+            viewMode={pointCloudViewMode}
+            onBevView={handleBevView}
+            onResetView={handleResetView}
+          />
+        }
+      />
       <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
         <div
           ref={viewportRef}
@@ -2730,33 +2874,6 @@ export function ThreeDWorkbench({
           onToggleMeasurementVisible={toggleMeasurementVisible}
           onDeleteMeasurement={deleteMeasurement}
         />
-
-        <div ref={controlsRef} className={CONTROLS}>
-          <div className={CONTROL_BAR}>
-            <Button
-              type="button"
-              size="xs"
-              className="h-7 rounded-full"
-              variant={pointCloudViewMode === "bev" ? "primary" : "ghost"}
-              onClick={handleBevView}
-              aria-pressed={pointCloudViewMode === "bev"}
-            >
-              俯视
-            </Button>
-            <Tooltip name="重置视角" side="bottom">
-              <Button
-                type="button"
-                size="xs"
-                className="size-7 rounded-full p-0"
-                variant="ghost"
-                aria-label="重置视角"
-                onClick={handleResetView}
-              >
-                <Icon name="rotate-ccw" size={14} />
-              </Button>
-            </Tooltip>
-          </div>
-        </div>
 
         <ContextMenu
           open={contextMenu.open && contextMenuItems.length > 0}

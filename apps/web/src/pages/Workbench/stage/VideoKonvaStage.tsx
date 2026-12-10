@@ -53,7 +53,21 @@ import { captureVideoIssueViewport } from "./videoIssueViewport";
 import type { VideoTimelineWindowControls } from "./videoStageControls";
 import type { PendingDrawing, VideoTool } from "../state/useWorkbenchState";
 import type { DiffMode } from "../modes/types";
-import { FloatingDock } from "../shell/FloatingDock";
+import { ViewportDisplayHeader, ViewportZoomControl } from "../shell/ViewportDisplayHeader";
+import type { ViewportDisplayControlId } from "../shell/viewportDisplayRegistry";
+import {
+  FillOpacityDisplayControl,
+  FocusSelectionDisplayControl,
+  LabelOverlayDisplayControl,
+  MinimapDisplayControl,
+  ReviewDiffModeControl,
+  StrokeWidthDisplayControl,
+} from "../shell/workbenchDisplayControls";
+import {
+  fitZoomPresetViewport,
+  zoomViewportAroundCenter,
+} from "../shell/workbenchDisplayControls.helpers";
+import type { WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
 import { Minimap } from "./Minimap";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
@@ -220,6 +234,7 @@ interface VideoKonvaStageProps {
   selectedId?: string | null;
   hiddenTrackIds?: Set<string>;
   reviewDisplayMode?: DiffMode;
+  onSetReviewDiffMode?: (mode: DiffMode) => void;
   trackColorOverrides?: Record<string, string>;
   activeClass?: string;
   keypointSchema?: KeypointSchema | null;
@@ -311,11 +326,12 @@ interface VideoKonvaStageProps {
   largeFrameStep?: VideoLargeFrameStep;
   playbackDock?: PlaybackDockPreference;
   onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
+  userId?: string | null;
+  workbenchCommon?: WorkbenchCommonPreferences;
+  onWorkbenchConfigChange?: (patch: WorkbenchConfigPatch) => void;
 }
 
 const CONTEXT_MENU_DRAG_THRESHOLD_PX = 5;
-
-const noop = () => {};
 
 export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStageProps>(
   function VideoKonvaStage(
@@ -348,6 +364,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       selectedId = null,
       hiddenTrackIds,
       reviewDisplayMode,
+      onSetReviewDiffMode,
       trackColorOverrides,
       activeClass = "",
       keypointSchema = null,
@@ -411,6 +428,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       largeFrameStep = 10,
       playbackDock,
       onPlaybackDockChange,
+      userId,
+      workbenchCommon,
+      onWorkbenchConfigChange,
     },
     ref,
   ) {
@@ -2516,7 +2536,75 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               ? styles.toolSelect
               : "";
 
-    const videoMinimapVisible = viewportSize.w > 0 && viewportSize.h > 0;
+    const [showMinimap, setShowMinimap] = useState(true);
+    const videoMinimapVisible = showMinimap && viewportSize.w > 0 && viewportSize.h > 0;
+    const handleHeaderZoomIn = useCallback(() => {
+      setVp((cur) => zoomViewportAroundCenter(cur, clampScale(cur.scale * 1.2), viewportSize));
+    }, [setVp, viewportSize]);
+    const handleHeaderZoomOut = useCallback(() => {
+      setVp((cur) => zoomViewportAroundCenter(cur, clampScale(cur.scale / 1.2), viewportSize));
+    }, [setVp, viewportSize]);
+    const handleHeaderZoomPreset = useCallback(
+      (targetScale: number) => {
+        setVp(fitZoomPresetViewport(clampScale(targetScale), viewportSize, size));
+      },
+      [setVp, size, viewportSize],
+    );
+    const renderDisplayControl = useCallback(
+      (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+        switch (controlId) {
+          case "fillOpacity":
+            if (!workbenchCommon || !onWorkbenchConfigChange) return null;
+            return (
+              <FillOpacityDisplayControl
+                value={workbenchCommon.fillOpacity}
+                onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
+                inPopover={inPopover}
+              />
+            );
+          case "strokeWidth":
+            if (!workbenchCommon || !onWorkbenchConfigChange) return null;
+            return (
+              <StrokeWidthDisplayControl
+                value={workbenchCommon.strokeWidth}
+                onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
+                inPopover={inPopover}
+              />
+            );
+          case "labelOverlay":
+            if (!workbenchCommon || !onWorkbenchConfigChange) return null;
+            return (
+              <LabelOverlayDisplayControl
+                common={workbenchCommon}
+                onConfigChange={onWorkbenchConfigChange}
+                inPopover={inPopover}
+              />
+            );
+          case "focusSelection":
+            if (!workbenchCommon || !onWorkbenchConfigChange) return null;
+            return (
+              <FocusSelectionDisplayControl
+                enabled={workbenchCommon.focusSelectionEnabled}
+                onToggle={() =>
+                  onWorkbenchConfigChange({
+                    common: { focusSelectionEnabled: !workbenchCommon.focusSelectionEnabled },
+                  })
+                }
+              />
+            );
+          case "minimap":
+            return (
+              <MinimapDisplayControl
+                visible={showMinimap}
+                onToggle={() => setShowMinimap((prev) => !prev)}
+              />
+            );
+          default:
+            return null;
+        }
+      },
+      [onWorkbenchConfigChange, showMinimap, workbenchCommon],
+    );
 
     useEffect(() => {
       if (
@@ -3140,17 +3228,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           items={contextMenuItems}
           onClose={closeContextMenu}
         />
-        <FloatingDock
-          scale={vp.scale}
-          canUndo={false}
-          canRedo={false}
-          onUndo={noop}
-          onRedo={noop}
-          onZoomIn={() => setVp((cur) => ({ ...cur, scale: clampScale(cur.scale * 1.2) }))}
-          onZoomOut={() => setVp((cur) => ({ ...cur, scale: clampScale(cur.scale / 1.2) }))}
-          onFit={fitViewport}
-          showHistory={false}
-        />
         {videoMinimapVisible && (
           <Minimap
             imgW={size.w}
@@ -3175,6 +3252,28 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     );
     return (
       <div ref={videoStageRootRef} className="relative flex min-h-0 flex-1 flex-col">
+        <ViewportDisplayHeader
+          surface="video"
+          userId={userId}
+          renderControl={renderDisplayControl}
+          leadingSlot={
+            reviewDisplayMode !== undefined && onSetReviewDiffMode ? (
+              <ReviewDiffModeControl
+                diffMode={reviewDisplayMode}
+                onSetDiffMode={onSetReviewDiffMode}
+              />
+            ) : undefined
+          }
+          trailingSlot={
+            <ViewportZoomControl
+              scale={vp.scale}
+              onZoomOut={handleHeaderZoomOut}
+              onZoomIn={handleHeaderZoomIn}
+              onFit={fitViewport}
+              onZoomPreset={handleHeaderZoomPreset}
+            />
+          }
+        />
         <VideoTrackContextBar
           frameIndex={frameIndex}
           trackerReview={trackerReview}

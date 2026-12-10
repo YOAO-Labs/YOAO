@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { StatusBar } from "@/pages/Workbench/shell/StatusBar";
 import "@/styles/shadcn.css";
@@ -10,7 +9,6 @@ document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark
 function Fixture() {
   const state = location.search.slice(1);
   const offline = state === "offline";
-  const [mode, setMode] = useState<"raw" | "final" | "diff">("final");
   return (
     <StatusBar
       userBoxesCount={9}
@@ -29,8 +27,6 @@ function Fixture() {
       offlineQueueCount={offline ? 3 : 0}
       saveState={offline ? "sync-error" : "saved"}
       saveError={offline ? "保存失败" : null}
-      diffMode={state === "review" ? mode : undefined}
-      onSetDiffMode={setMode}
       toolHint={state === "review" ? { reviewMode: true } : { tool: "select" }}
     />
   );

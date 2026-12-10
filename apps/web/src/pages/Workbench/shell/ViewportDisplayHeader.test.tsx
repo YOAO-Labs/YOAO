@@ -1,0 +1,133 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ViewportDisplayHeader, ViewportZoomControl } from "./ViewportDisplayHeader";
+import { ReviewDiffModeControl } from "./workbenchDisplayControls";
+import { Topbar } from "./Topbar";
+
+describe("ViewportDisplayHeader", () => {
+  it("renders default pinned controls and lets users toggle pins persistently", () => {
+    window.localStorage.clear();
+    const { rerender } = render(
+      <ViewportDisplayHeader
+        surface="image"
+        userId="tester"
+        renderControl={(id) => {
+          if (id === "fillOpacity") return <span data-testid="ctrl-opacity">Opacity</span>;
+          if (id === "gridOverlay") return <span data-testid="ctrl-grid">Grid</span>;
+          if (id === "zoomFit") return <span data-testid="ctrl-zoom">Zoom</span>;
+          return null;
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("ctrl-opacity")).toBeInTheDocument();
+    expect(screen.getByTestId("ctrl-zoom")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctrl-grid")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("viewport-display-pin-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "置顶参考网格" }));
+
+    expect(screen.getAllByTestId("ctrl-grid").length).toBeGreaterThanOrEqual(1);
+
+    rerender(
+      <ViewportDisplayHeader
+        surface="image"
+        userId="tester"
+        renderControl={(id) => {
+          if (id === "fillOpacity") return <span data-testid="ctrl-opacity">Opacity</span>;
+          if (id === "gridOverlay") return <span data-testid="ctrl-grid">Grid</span>;
+          if (id === "zoomFit") return <span data-testid="ctrl-zoom">Zoom</span>;
+          return null;
+        }}
+      />,
+    );
+    expect(screen.getAllByTestId("ctrl-grid").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("invokes zoom actions from ViewportZoomControl", () => {
+    const onZoomIn = vi.fn();
+    const onZoomOut = vi.fn();
+    const onFit = vi.fn();
+    render(
+      <ViewportZoomControl scale={1.25} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onFit={onFit} />,
+    );
+    expect(screen.getByText("125%")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "放大" }));
+    fireEvent.click(screen.getByRole("button", { name: "缩小" }));
+    fireEvent.click(screen.getByRole("button", { name: "适应视口" }));
+    expect(onZoomIn).toHaveBeenCalledTimes(1);
+    expect(onZoomOut).toHaveBeenCalledTimes(1);
+    expect(onFit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Topbar Tier 1 & ReviewDiffModeControl", () => {
+  it("renders unified Undo/Redo in annotate mode, hides them in review mode, and switches review diffMode in ViewportDisplayHeader", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const onSetDiffMode = vi.fn();
+    const { rerender } = render(
+      <Topbar
+        projectName="Demo"
+        projectDisplayId="P-1"
+        task={undefined}
+        taskIdx={0}
+        taskTotal={10}
+        aiRunning={false}
+        isSubmitting={false}
+        onShowHotkeys={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onSubmit={vi.fn()}
+        mode="annotate"
+        canUndo={true}
+        canRedo={false}
+        onUndo={onUndo}
+        onRedo={onRedo}
+      />,
+    );
+
+    const undoBtn = screen.getByRole("button", { name: "撤销 (Ctrl+Z)" });
+    const redoBtn = screen.getByRole("button", { name: "重做 (Ctrl+Shift+Z)" });
+    expect(undoBtn).not.toBeDisabled();
+    expect(redoBtn).toBeDisabled();
+    fireEvent.click(undoBtn);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("topbar-fullscreen")).toBeInTheDocument();
+
+    rerender(
+      <>
+        <Topbar
+          projectName="Demo"
+          projectDisplayId="P-1"
+          task={undefined}
+          taskIdx={0}
+          taskTotal={10}
+          aiRunning={false}
+          isSubmitting={false}
+          onShowHotkeys={vi.fn()}
+          onPrev={vi.fn()}
+          onNext={vi.fn()}
+          onSubmit={vi.fn()}
+          mode="review"
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+          canUndo={true}
+          canRedo={false}
+          onUndo={onUndo}
+          onRedo={onRedo}
+        />
+        <ViewportDisplayHeader
+          surface="image"
+          renderControl={() => null}
+          leadingSlot={<ReviewDiffModeControl diffMode="diff" onSetDiffMode={onSetDiffMode} />}
+        />
+      </>,
+    );
+
+    expect(screen.queryByTestId("topbar-undo")).not.toBeInTheDocument();
+    expect(screen.getByTestId("viewport-review-diff-mode")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("仅最终"));
+    expect(onSetDiffMode).toHaveBeenCalledWith("final");
+  });
+});

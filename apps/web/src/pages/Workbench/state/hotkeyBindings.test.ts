@@ -311,6 +311,8 @@ describe("固定监听与自定义绑定的回归", () => {
   it.each([
     ["image.tool.select", bind("a", "shift"), "fixed.review.approve"],
     ["common.task.next", bind("p", "shift"), "fixed.threed.gizmo"],
+    ["common.task.next", bind("g"), "fixed.threed.gizmo"],
+    ["common.task.next", bind("t"), "fixed.threed.gizmo"],
     ["common.task.next", bind("d", "mod", "shift"), "fixed.threed.clipboardHistory"],
     ["video.tool.select", bind("r", "shift"), "fixed.review.reject"],
     ["video.tool.select", bind("t", "shift"), "fixed.video.propagateTrack"],

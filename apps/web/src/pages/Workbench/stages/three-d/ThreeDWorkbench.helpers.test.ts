@@ -4,13 +4,16 @@ vi.mock("./pointCloudAssetCache", () => ({
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   isPsrFieldBad,
+  isReadOnlyBlockedThreeDKey,
   enlargedCameraNavigationDirection,
   loadCameraSample,
   parsePsrForm,
   psrFormToGeometry,
+  resolveThreeDTransformModeKey,
+  selectDeletableThreeDAnnotations,
 } from "./ThreeDWorkbench.helpers";
 import type { PsrField } from "./ThreeDWorkbench.helpers";
-import type { SensorCalibration } from "@/types";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 import { dispatchKey } from "../../state/hotkeys";
 
 afterEach(() => {
@@ -134,5 +137,92 @@ describe("相机放大浮层的方向键归属", () => {
         enlargedCameraNavigationDirection(new KeyboardEvent("keydown", { key, [modifier]: true })),
       ).toBeNull();
     }
+  });
+});
+
+describe("3D Phase 0 键位与删除辅助规则", () => {
+  it("resolveThreeDTransformModeKey maps G/R/T without claiming W/E or modified browser chords", () => {
+    expect(
+      resolveThreeDTransformModeKey({ key: "g", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBe("translate");
+    expect(
+      resolveThreeDTransformModeKey({ key: "G", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBe("translate");
+    expect(
+      resolveThreeDTransformModeKey({ key: "r", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBe("rotate");
+    expect(
+      resolveThreeDTransformModeKey({ key: "t", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBe("scale");
+    expect(
+      resolveThreeDTransformModeKey({ key: "w", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBeNull();
+    expect(
+      resolveThreeDTransformModeKey({ key: "e", ctrlKey: false, metaKey: false, altKey: false }),
+    ).toBeNull();
+    expect(
+      resolveThreeDTransformModeKey({ key: "r", ctrlKey: true, metaKey: false, altKey: false }),
+    ).toBeNull();
+    expect(
+      resolveThreeDTransformModeKey({ key: "t", ctrlKey: false, metaKey: true, altKey: false }),
+    ).toBeNull();
+  });
+
+  it("isReadOnlyBlockedThreeDKey allows plain ArrowLeft/ArrowRight navigation while blocking Shift propagate and G/R/T edits", () => {
+    expect(
+      isReadOnlyBlockedThreeDKey({
+        key: "ArrowLeft",
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyBlockedThreeDKey({
+        key: "ArrowRight",
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+      }),
+    ).toBe(false);
+    expect(
+      isReadOnlyBlockedThreeDKey({
+        key: "ArrowRight",
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: true,
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyBlockedThreeDKey({
+        key: "ArrowLeft",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: true,
+      }),
+    ).toBe(true);
+    expect(
+      isReadOnlyBlockedThreeDKey({ key: "g", ctrlKey: false, metaKey: false, shiftKey: false }),
+    ).toBe(true);
+    expect(
+      isReadOnlyBlockedThreeDKey({ key: "t", ctrlKey: false, metaKey: false, shiftKey: false }),
+    ).toBe(true);
+    expect(
+      isReadOnlyBlockedThreeDKey({ key: "w", ctrlKey: false, metaKey: false, shiftKey: false }),
+    ).toBe(false);
+  });
+
+  it("selectDeletableThreeDAnnotations includes unlocked box_3d and point_mask_3d while excluding locked items", () => {
+    const anns = [
+      { id: "b1", is_locked: false, geometry: { type: "box_3d" } },
+      { id: "m1", is_locked: false, geometry: { type: "point_mask_3d" } },
+      { id: "m2", is_locked: true, geometry: { type: "point_mask_3d" } },
+    ] as unknown as AnnotationResponse[];
+
+    expect(selectDeletableThreeDAnnotations(anns, [], "m1").map((a) => a.id)).toEqual(["m1"]);
+    expect(
+      selectDeletableThreeDAnnotations(anns, ["b1", "m1", "m2"], "b1").map((a) => a.id),
+    ).toEqual(["b1", "m1"]);
+    expect(selectDeletableThreeDAnnotations(anns, [], "m2")).toEqual([]);
   });
 });

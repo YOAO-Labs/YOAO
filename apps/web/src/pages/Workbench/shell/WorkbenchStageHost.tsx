@@ -64,6 +64,7 @@ import type { MaskCompareTileStore } from "../stage/shared/maskCompareTileStore"
 import type { WorkbenchImageSource } from "../stage/imagePyramid";
 import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCoordinator";
 import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
+import type { ThreeDHistoryBridge } from "../stages/three-d/ThreeDWorkbench";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
 
 import {
@@ -159,6 +160,8 @@ interface WorkbenchStageHostCommonProps {
   onWorkbenchConfigChange: (patch: WorkbenchConfigPatch) => void;
   onWorkbenchConfigUpdate: (patch: WorkbenchConfigPatch) => Promise<void>;
   projectRenderingConfig?: ProjectRenderingConfig | null;
+  reviewDiffMode?: DiffMode;
+  onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
 
 interface WorkbenchStageHostVideoProps {
@@ -332,10 +335,6 @@ interface WorkbenchStageHostEditorProps {
   canvasStroke: string;
   onCanvasStrokeCommit: (points: number[], stroke: string) => void;
   historicalShapes?: NonNullable<CommentCanvasDrawing["shapes"]>;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
   onSetCanvasStroke: (stroke: string) => void;
   canvasShapeCount: number;
   onUndoCanvasShape: () => void;
@@ -363,6 +362,7 @@ interface WorkbenchStageHostProps {
   ai?: WorkbenchStageHostAiProps;
   editors?: WorkbenchStageHostEditorProps;
   petDock?: WorkbenchPetDock;
+  onThreeDHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
 }
 
 function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind: StageKind): T {
@@ -372,7 +372,7 @@ function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind
 
 export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageHostProps>(
   function WorkbenchStageHost(props, ref) {
-    const { common, video, image, ai, editors, petDock } = props;
+    const { common, video, image, ai, editors, petDock, onThreeDHistoryBridgeChange } = props;
     const {
       stageKind,
       maskCompareStore,
@@ -409,6 +409,8 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onWorkbenchConfigChange,
       onWorkbenchConfigUpdate,
       projectRenderingConfig: stageProjectRenderingConfig,
+      reviewDiffMode,
+      onSetReviewDiffMode,
     } = common;
     const [ImageWorkbench] = useState(() => getLoadedImageWorkbench() ?? LazyImageWorkbench);
     const [VideoWorkbench] = useState(() => getLoadedVideoWorkbench() ?? LazyVideoWorkbench);
@@ -547,10 +549,6 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       canvasStroke,
       onCanvasStrokeCommit,
       historicalShapes,
-      canUndo,
-      canRedo,
-      onUndo,
-      onRedo,
       onSetCanvasStroke,
       canvasShapeCount,
       onUndoCanvasShape,
@@ -604,6 +602,9 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onWorkbenchConfigUpdate={onWorkbenchConfigUpdate}
             box3dDefaultSize={stageProjectRenderingConfig?.box3dDefaultSize ?? null}
             petDock={petDock}
+            onHistoryBridgeChange={onThreeDHistoryBridgeChange}
+            reviewDiffMode={reviewDiffMode}
+            onSetReviewDiffMode={onSetReviewDiffMode}
           />
         ) : stageKind === "video" ? (
           <VideoWorkbench
@@ -624,6 +625,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             keypointSchema={videoKeypointSchema}
             frameIndex={videoFrameIndex}
             reviewDisplayMode={videoReviewDisplayMode}
+            onSetReviewDiffMode={onSetReviewDiffMode}
             playbackDock={workbenchLayout.playbackDock?.video}
             onPlaybackDockChange={(next) =>
               onWorkbenchLayoutChange({ playbackDock: { video: next } })
@@ -700,6 +702,8 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onPlaybackDockChange={(next) =>
               onWorkbenchLayoutChange({ playbackDock: { image: next } })
             }
+            reviewDiffMode={reviewDiffMode}
+            onSetReviewDiffMode={onSetReviewDiffMode}
             continuousCreation={continuousCreation}
             bboxCreationMode={bboxCreationMode}
             resourceCoordinator={resourceCoordinator}
@@ -773,10 +777,6 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             canvasStroke={canvasStroke}
             onCanvasStrokeCommit={onCanvasStrokeCommit}
             historicalShapes={historicalShapes}
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={onUndo}
-            onRedo={onRedo}
             onSetCanvasStroke={onSetCanvasStroke}
             canvasShapeCount={canvasShapeCount}
             onUndoCanvasShape={onUndoCanvasShape}

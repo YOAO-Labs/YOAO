@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
+import { resolveThreeDTransformModeKey } from "./ThreeDWorkbench.helpers";
 
 import type { PointcloudCameraState } from "@/api/auth";
 import type { WorkbenchLayoutPatch } from "@/pages/Workbench/state/useWorkbenchConfig";
@@ -508,15 +509,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-      const mode =
-        e.key === "w" || e.key === "W"
-          ? "translate"
-          : e.key === "e" || e.key === "E"
-            ? "rotate"
-            : e.key === "r" || e.key === "R"
-              ? "scale"
-              : null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const mode = resolveThreeDTransformModeKey(e);
       if (mode) {
         sceneRef.current?.setTransformMode(mode);
         onTransformModeChange?.(mode);

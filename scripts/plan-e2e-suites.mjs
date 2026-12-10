@@ -140,7 +140,12 @@ const shortLayout = chromiumSubset(
     "workbench-ai-tracker-layout",
     "workbench-context-toolbars",
   ],
-  [...layoutPaths, `${workbench}/shell/FloatingDock.tsx`],
+  [
+    ...layoutPaths,
+    `${workbench}/shell/ViewportDisplayHeader.tsx`,
+    `${workbench}/shell/viewportDisplayRegistry.ts`,
+    `${workbench}/shell/workbenchDisplayControls.tsx`,
+  ],
   "ordinary Chromium dock, persistence, compact layout, and short rearrangement cases",
 );
 

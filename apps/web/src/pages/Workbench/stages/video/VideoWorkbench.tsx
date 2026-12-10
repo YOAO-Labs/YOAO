@@ -85,6 +85,7 @@ export interface VideoWorkbenchProps {
   frameIndex: number;
   selectedIds?: string[];
   reviewDisplayMode?: DiffMode;
+  onSetReviewDiffMode?: (mode: DiffMode) => void;
   hiddenTrackIds: Set<string>;
   lockedTrackIds: Set<string>;
   trackColorOverrides?: Record<string, string>;
@@ -183,6 +184,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       frameIndex,
       selectedIds = [],
       reviewDisplayMode,
+      onSetReviewDiffMode,
       hiddenTrackIds,
       lockedTrackIds,
       trackColorOverrides,
@@ -246,7 +248,8 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     },
     ref,
   ) {
-    const { config: workbenchConfig } = useWorkbenchConfig();
+    const userId = useAuthStore((state) => state.user?.id ?? null);
+    const { config: workbenchConfig, setFields: onWorkbenchConfigChange } = useWorkbenchConfig();
     const workbenchVideo = workbenchConfig.video;
     const confirmedManifest = useRef<TaskVideoManifestResponse>(undefined);
     const currentManifest = incomingManifest?.task_id === taskId ? incomingManifest : undefined;
@@ -330,6 +333,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           selectedId={selectedId}
           hiddenTrackIds={hiddenTrackIds}
           reviewDisplayMode={reviewDisplayMode}
+          onSetReviewDiffMode={onSetReviewDiffMode}
           trackColorOverrides={trackColorOverrides}
           activeClass={activeClass}
           keypointSchema={keypointSchema}
@@ -395,6 +399,9 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           largeFrameStep={workbenchVideo.largeFrameStep}
           playbackDock={playbackDock}
           onPlaybackDockChange={onPlaybackDockChange}
+          userId={userId}
+          workbenchCommon={workbenchConfig.common}
+          onWorkbenchConfigChange={onWorkbenchConfigChange}
         />
       </Suspense>
     );

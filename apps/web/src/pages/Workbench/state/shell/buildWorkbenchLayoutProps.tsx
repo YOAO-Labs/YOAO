@@ -607,6 +607,38 @@ export function buildWorkbenchLayoutProps(
       isApproving: topbarActions.isApproving,
       isRejecting: topbarActions.isRejecting,
       reviewInfoSlot: topbarActions.reviewInfoSlot,
+      canUndo:
+        stageKind === "3d"
+          ? false
+          : interactiveAi.maskToolActive
+            ? maskEditor.canUndo
+            : history.canUndo,
+      canRedo:
+        stageKind === "3d"
+          ? false
+          : interactiveAi.maskToolActive
+            ? maskEditor.canRedo
+            : history.canRedo,
+      onUndo:
+        stageKind === "3d"
+          ? undefined
+          : () => {
+              if (interactiveAi.maskToolActive && maskEditor.canUndo) {
+                maskEditor.undo();
+                return;
+              }
+              void history.undo();
+            },
+      onRedo:
+        stageKind === "3d"
+          ? undefined
+          : () => {
+              if (interactiveAi.maskToolActive && maskEditor.canRedo) {
+                maskEditor.redo();
+                return;
+              }
+              void history.redo();
+            },
       videoSegments:
         videoDomain.videoCollaborationEnabled && mode === "annotate"
           ? videoDomain.videoSegmentsQuery.data?.segments
@@ -659,6 +691,8 @@ export function buildWorkbenchLayoutProps(
         onWorkbenchConfigChange: s.setWorkbenchFields,
         onWorkbenchConfigUpdate: s.updateWorkbenchConfig,
         projectRenderingConfig: currentProject?.rendering_config ?? null,
+        reviewDiffMode: modeState.diffMode,
+        onSetReviewDiffMode: modeState.onSetDiffMode,
         overlays: (
           <WorkbenchStageOverlays
             projectId={projectId}
@@ -987,10 +1021,6 @@ export function buildWorkbenchLayoutProps(
             s.appendCanvasShape({ type: "line", points, stroke });
         },
         historicalShapes: hoveredCommentShapes ?? undefined,
-        canUndo: history.canUndo,
-        canRedo: history.canRedo,
-        onUndo: history.undo,
-        onRedo: history.redo,
         onSetCanvasStroke: (stroke) => {
           if (discussionAndPet.canEditDiscussionCanvas()) s.setCanvasStroke(stroke);
         },
@@ -1051,8 +1081,6 @@ export function buildWorkbenchLayoutProps(
         ? videoDomain.activeVideoSegment
         : null,
       segmentLeaseError: videoDomain.segmentLeaseError,
-      diffMode: modeState.diffMode,
-      onSetDiffMode: modeState.onSetDiffMode,
     },
     inspector: {
       open: workspaceUi.rightOpen,

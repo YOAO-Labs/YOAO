@@ -59,9 +59,9 @@ export interface ThreeDToolBarProps {
 }
 
 const TRANSFORM_LABEL: Record<ThreeDTransformMode, string> = {
-  translate: "平移 W",
-  rotate: "旋转 E",
-  scale: "缩放 R",
+  translate: "平移 G",
+  rotate: "旋转 R",
+  scale: "缩放 T",
 };
 
 const SELECT_MODE_LABEL: Record<ThreeDPointMaskSelectMode, string> = {
@@ -101,7 +101,7 @@ export function ThreeDToolBar({
     const quickActions: ContextToolbarAction[] = [
       {
         id: "translate",
-        label: "平移模式 (W)",
+        label: "平移模式 (G)",
         icon: <Move className="size-3.5" />,
         active: transformMode === "translate",
         disabled: !canTransform,
@@ -109,7 +109,7 @@ export function ThreeDToolBar({
       },
       {
         id: "rotate",
-        label: "旋转模式 (E)",
+        label: "旋转模式 (R)",
         icon: <RotateCw className="size-3.5" />,
         active: transformMode === "rotate",
         disabled: !canTransform,
@@ -117,7 +117,7 @@ export function ThreeDToolBar({
       },
       {
         id: "scale",
-        label: "缩放模式 (R)",
+        label: "缩放模式 (T)",
         icon: <Maximize2 className="size-3.5" />,
         active: transformMode === "scale",
         disabled: !canTransform,
@@ -174,9 +174,9 @@ export function ThreeDToolBar({
                   if (next !== null) onSetTransformMode(next);
                 }}
               >
-                <SegmentedControlItem value="translate">平移 W</SegmentedControlItem>
-                <SegmentedControlItem value="rotate">旋转 E</SegmentedControlItem>
-                <SegmentedControlItem value="scale">缩放 R</SegmentedControlItem>
+                <SegmentedControlItem value="translate">平移 G</SegmentedControlItem>
+                <SegmentedControlItem value="rotate">旋转 R</SegmentedControlItem>
+                <SegmentedControlItem value="scale">缩放 T</SegmentedControlItem>
               </SegmentedControl>
             </ToolPanelSection>
             <ToolPanelSection title="一键贴合">
@@ -220,7 +220,7 @@ export function ThreeDToolBar({
                 </Button>
               </div>
             </ToolPanelSection>
-            <ToolPanelFooter hint="双击框聚焦 · W/E/R 切模式 · Q 贴合" />
+            <ToolPanelFooter hint="双击框聚焦 · G/R/T 切模式 · Q 贴合" />
           </div>
         )}
       </ContextToolbar>
