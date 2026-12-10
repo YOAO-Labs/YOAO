@@ -1393,7 +1393,8 @@ function BoxesList({
     showFrameFilter &&
     (aiReviewableCount > 0 || userBoxes.length > 0 || Boolean(resolvedVideoTrackPanel));
 
-  const aiOpen = !aiSectionCollapsed && aiReviewableCount > 0 && filteredAiBoxes.length > 0;
+  const hasAiRows = aiReviewableCount > 0 && filteredAiBoxes.length > 0;
+  const aiOpen = !aiSectionCollapsed && hasAiRows;
   const manualOpen = !manualSectionCollapsed && orderedUserBoxes.length > 0;
 
   useLayoutEffect(() => {
@@ -1716,8 +1717,8 @@ function BoxesList({
                 </span>
               </div>
 
-              <div ref={aiListWrapRef}>
-                <InspectorCollapsible open={aiOpen}>
+              <div ref={aiListWrapRef} hidden={!hasAiRows}>
+                <InspectorCollapsible open={!aiSectionCollapsed}>
                   <div
                     className="relative py-0.5 h-[var(--ai-inspector-ai-height)]"
                     // eslint-disable-next-line no-restricted-syntax -- Virtualizer total height for AI section

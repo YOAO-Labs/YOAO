@@ -267,7 +267,11 @@ export function StatusBar({
               }}
             >
               {(["final", "raw", "diff"] as const).map((m) => (
-                <SegmentedControlItem key={m} value={m} className="h-6 px-2">
+                <SegmentedControlItem
+                  key={m}
+                  value={m}
+                  className="h-6 px-2 leading-(--sc-leading-xs)"
+                >
                   {m === "final" ? "仅最终" : m === "raw" ? "仅 AI" : "叠加"}
                 </SegmentedControlItem>
               ))}

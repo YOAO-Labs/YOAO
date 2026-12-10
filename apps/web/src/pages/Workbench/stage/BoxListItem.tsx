@@ -208,7 +208,7 @@ export function BoxListItem({
 
   useEffect(() => {
     if (!actionsPinned) return;
-    const handlePointerDown = (event: PointerEvent) => {
+    const dismissOutside = (event: PointerEvent) => {
       if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
         setActionsPinnedId(null);
       }
@@ -218,10 +218,12 @@ export function BoxListItem({
         setActionsPinnedId(null);
       }
     };
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("pointermove", dismissOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("pointermove", dismissOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [actionsPinned]);
@@ -295,7 +297,7 @@ export function BoxListItem({
         <QueueText
           text={displayClassName(b.cls)}
           className={cn(
-            "min-w-0 flex-1 text-sm text-foreground",
+            "min-w-0 flex-1 text-sm text-foreground @min-[220px]:max-w-3/5",
             selected ? "font-semibold" : "font-medium",
           )}
         />
@@ -361,19 +363,7 @@ export function BoxListItem({
             重试
           </button>
         )}
-        <div
-          ref={actionsRef}
-          className="group/act relative flex items-center justify-end"
-          onMouseLeave={(event) => {
-            if (actionsPinned) setActionsPinnedId(null);
-            if (
-              event.currentTarget.contains(document.activeElement) &&
-              document.activeElement instanceof HTMLElement
-            ) {
-              document.activeElement.blur();
-            }
-          }}
-        >
+        <div ref={actionsRef} className="group/act relative flex items-center justify-end">
           <div
             className={cn(
               "absolute right-full top-1/2 z-base flex -translate-y-1/2 items-center gap-1 rounded-md border border-border bg-popover p-0.5 shadow-md",
