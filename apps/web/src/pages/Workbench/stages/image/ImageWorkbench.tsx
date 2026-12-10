@@ -343,7 +343,7 @@ export function ImageWorkbench({
 
   return (
     <div ref={stageRootRef} className="flex size-full min-h-0 flex-col">
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <ImageStage
           continuousCreation={continuousCreation}
           bboxCreationMode={bboxCreationMode}
