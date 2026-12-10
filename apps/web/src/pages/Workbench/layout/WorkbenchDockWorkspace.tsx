@@ -21,6 +21,8 @@ import {
   type DockviewWillShowOverlayLocationEvent,
   type DockviewWillDropEvent,
   type DroptargetOverlayModel,
+  type GetTabContextMenuItemsParams,
+  type ReactContextMenuItemConfig,
 } from "dockview-react";
 import { toast } from "sonner";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
@@ -89,13 +91,21 @@ export interface WorkbenchDockWorkspaceProps {
 
 type Executor = ReturnType<typeof createWorkbenchLayoutExecutor>;
 const SlotsContext = createContext<WorkbenchPanelSlots | null>(null);
-const PanelCloseContext = createContext<{
+const PanelActionContext = createContext<{
   hide: (id: PanelId) => void;
+  hideOthers: (ids: PanelId[]) => void;
+  dock: (id: PanelId, position: "left" | "right" | "below") => void;
+  float: (id: PanelId) => void;
   disabled: boolean;
+  compact: boolean;
   context: WorkspaceContext;
 }>({
   hide: () => {},
+  hideOthers: () => {},
+  dock: () => {},
+  float: () => {},
   disabled: true,
+  compact: false,
   context: "annotate:image",
 });
 
@@ -165,22 +175,112 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
 
 function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
   const [id, setId] = useState(group.activePanel?.id as PanelId | undefined);
+  const [panelIds, setPanelIds] = useState<PanelId[]>(() =>
+    group.panels.map((panel) => panel.id as PanelId),
+  );
+  const [isFloating, setIsFloating] = useState(() => group.api.location.type === "floating");
   useEffect(() => {
-    const update = () => setId(group.activePanel?.id as PanelId | undefined);
-    const subscription = group.api.onDidActivePanelChange(update);
+    const update = () => {
+      setId(group.activePanel?.id as PanelId | undefined);
+      setPanelIds(group.panels.map((panel) => panel.id as PanelId));
+      setIsFloating(group.api.location.type === "floating");
+    };
+    const subscriptions = [
+      group.api.onDidActivePanelChange(update),
+      group.api.onDidLocationChange(update),
+      group.model.onDidAddPanel(update),
+      group.model.onDidRemovePanel(update),
+    ];
     update();
-    return () => subscription.dispose();
+    return () => subscriptions.forEach((subscription) => subscription.dispose());
   }, [group]);
   const layout = useWorkbench3DLayout();
-  if (id !== "camera-view") return null;
+  const actions = useContext(PanelActionContext);
+  if (!id || id === "canvas") return null;
+  const spec = WORKBENCH_PANEL_REGISTRY[id];
+  const title = workbenchPanelTitle(id, actions.context);
+  const otherHideableIds = panelIds.filter(
+    (panelId) => panelId !== id && WORKBENCH_PANEL_REGISTRY[panelId].capabilities.hide,
+  );
+  const canMove = !actions.disabled && !actions.compact;
+  const items: DropdownItem[] = [
+    ...(spec.capabilities.dock
+      ? [
+          {
+            id: "dock-left",
+            label: "停靠到左侧",
+            disabled: !canMove,
+            onSelect: () => actions.dock(id, "left"),
+          },
+          {
+            id: "dock-right",
+            label: "停靠到右侧",
+            disabled: !canMove,
+            onSelect: () => actions.dock(id, "right"),
+          },
+          {
+            id: "dock-below",
+            label: "停靠到底部",
+            disabled: !canMove,
+            onSelect: () => actions.dock(id, "below"),
+          },
+        ]
+      : []),
+    ...(spec.capabilities.float && !isFloating
+      ? [
+          {
+            id: "float",
+            label: "悬浮显示",
+            disabled: !canMove,
+            onSelect: () => actions.float(id),
+          },
+        ]
+      : []),
+    ...(id === "camera-view"
+      ? [
+          {
+            id: "camera-float",
+            label: "悬浮显示",
+            disabled: layout?.disabled,
+            onSelect: () => layout?.commands.setCameraPresentation("floating"),
+          },
+        ]
+      : []),
+    ...(spec.capabilities.hide || otherHideableIds.length > 0
+      ? [{ id: "divider-hide", label: "", divider: true }]
+      : []),
+    ...(spec.capabilities.hide
+      ? [
+          {
+            id: "hide",
+            label: `隐藏${title}`,
+            disabled: actions.disabled,
+            onSelect: () => actions.hide(id),
+          },
+        ]
+      : []),
+    ...(otherHideableIds.length > 0
+      ? [
+          {
+            id: "hide-others",
+            label: "隐藏同组其他面板",
+            disabled: actions.disabled,
+            onSelect: () => actions.hideOthers(otherHideableIds),
+          },
+        ]
+      : []),
+  ];
   return (
-    <div className="flex h-full items-center gap-1 pr-1" data-workbench-layout-control>
+    <div
+      className="flex h-7 items-center gap-0.5 pe-1"
+      data-workbench-layout-control
+      onPointerDown={(event) => event.stopPropagation()}
+    >
       {id === "camera-view" && (
         <button
           type="button"
-          className="rounded-sm px-1 text-sm text-muted-foreground hover:bg-accent disabled:opacity-50"
+          className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-sm px-(--sc-ctrl-px-xs) text-xs leading-none text-muted-foreground hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
           disabled={layout?.disabled}
-          onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
             layout?.commands.setCameraPresentation("floating");
@@ -189,38 +289,62 @@ function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
           悬浮显示
         </button>
       )}
+      {items.length > 0 && (
+        <DropdownMenu
+          align="end"
+          items={items}
+          panelAriaLabel={`${title}面板操作`}
+          trigger={(trigger) => (
+            <button
+              {...trigger}
+              type="button"
+              aria-label={`${title}面板操作`}
+              title="面板操作"
+              className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+            >
+              <Icon name="more" size={13} />
+            </button>
+          )}
+        />
+      )}
     </div>
   );
 }
 
 function PanelTab({ api }: IDockviewPanelHeaderProps) {
   const id = api.id as PanelId;
-  const { hide, disabled, context } = useContext(PanelCloseContext);
+  const { hide, disabled, context } = useContext(PanelActionContext);
   const title = workbenchPanelTitle(id, context);
+  const canHide = WORKBENCH_PANEL_REGISTRY[id].capabilities.hide;
   return (
     <div
-      className="flex h-full min-w-0 items-center gap-1 pl-2 text-sm"
+      className={styles.panelTab}
       data-workbench-layout-control
+      onAuxClick={(event) => {
+        if (event.button === 1 && canHide && !disabled) {
+          event.preventDefault();
+          event.stopPropagation();
+          hide(id);
+        }
+      }}
     >
-      <span className={cn("relative flex h-full min-w-0 items-center", styles.panelTabLabel)}>
-        <span className="truncate" title={title}>
-          {title}
-        </span>
+      <span className={styles.panelTabLabel} title={title}>
+        {title}
       </span>
-      {WORKBENCH_PANEL_REGISTRY[id].capabilities.hide && (
+      {canHide && (
         <Tooltip name={`隐藏${title}`} side="bottom">
           <button
             type="button"
             aria-label={`隐藏${title}`}
             disabled={disabled}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+            className={cn(styles.panelTabClose, "disabled:opacity-50")}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
               hide(id);
             }}
           >
-            <Icon name="x" size={14} />
+            <Icon name="x" size={12} />
           </button>
         </Tooltip>
       )}
@@ -345,6 +469,9 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const [activePreset, setActivePreset] = useState<ActiveWorkspacePreset>("custom");
   const published = useRef(EMPTY_STATE);
   const [visiblePanels, setVisiblePanels] = useState<PanelId[]>([...PERIPHERAL_PANELS]);
+  const [dragFloatPanelId, setDragFloatPanelId] = useState<PanelId | null>(null);
+  const [floatZoneActive, setFloatZoneActive] = useState(false);
+  const dragFloatRef = useRef<PanelId | null>(null);
   const restoring = useRef(false);
   const pointerDown = useRef(false);
   const interaction = useRef(false);
@@ -708,6 +835,35 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           return;
         }
         armOverlayPassthrough(event.nativeEvent);
+        const panelId = event.panel.id as PanelId;
+        const spec = WORKBENCH_PANEL_REGISTRY[panelId];
+        const alreadyStandaloneFloat =
+          event.panel.group.api.location.type === "floating" &&
+          event.panel.group.panels.length === 1;
+        if (!alreadyStandaloneFloat && (spec.capabilities.float || panelId === "camera-view")) {
+          const canvasEl = api.groups.find((group) => group.id === "canvas")?.element;
+          const hostRect = host.current?.getBoundingClientRect();
+          const canvasRect = canvasEl?.getBoundingClientRect();
+          if (
+            host.current &&
+            hostRect &&
+            canvasRect &&
+            canvasRect.width > 0 &&
+            canvasRect.height > 0
+          ) {
+            host.current.style.setProperty(
+              "--float-drop-x",
+              `${Math.round(canvasRect.left - hostRect.left + canvasRect.width / 2)}px`,
+            );
+            host.current.style.setProperty(
+              "--float-drop-y",
+              `${Math.round(canvasRect.top - hostRect.top + canvasRect.height / 2)}px`,
+            );
+            dragFloatRef.current = panelId;
+            setDragFloatPanelId(panelId);
+            setFloatZoneActive(false);
+          }
+        }
       }),
       api.onWillDragGroup((event) => {
         if (blocked() || event.group.id === "canvas" || event.group.id === "parking") {
@@ -715,6 +871,37 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           return;
         }
         armOverlayPassthrough(event.nativeEvent);
+        const activeId = event.group.activePanel?.id as PanelId | undefined;
+        const alreadyFloat = event.group.api.location.type === "floating";
+        if (
+          activeId &&
+          !alreadyFloat &&
+          event.group.panels.length === 1 &&
+          (WORKBENCH_PANEL_REGISTRY[activeId].capabilities.float || activeId === "camera-view")
+        ) {
+          const canvasEl = api.groups.find((group) => group.id === "canvas")?.element;
+          const hostRect = host.current?.getBoundingClientRect();
+          const canvasRect = canvasEl?.getBoundingClientRect();
+          if (
+            host.current &&
+            hostRect &&
+            canvasRect &&
+            canvasRect.width > 0 &&
+            canvasRect.height > 0
+          ) {
+            host.current.style.setProperty(
+              "--float-drop-x",
+              `${Math.round(canvasRect.left - hostRect.left + canvasRect.width / 2)}px`,
+            );
+            host.current.style.setProperty(
+              "--float-drop-y",
+              `${Math.round(canvasRect.top - hostRect.top + canvasRect.height / 2)}px`,
+            );
+            dragFloatRef.current = activeId;
+            setDragFloatPanelId(activeId);
+            setFloatZoneActive(false);
+          }
+        }
       }),
       api.onWillShowOverlay((event) => {
         guardDrop(event);
@@ -741,11 +928,20 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       api.onDidActivePanelChange(persist),
       api.onDidMovePanel(persist),
     ];
-    const release = () => {
+    const release = (event?: Event) => {
+      if (
+        event?.type === "drop" &&
+        event.target instanceof HTMLElement &&
+        event.target.closest("[data-workbench-float-dropzone]")
+      )
+        return;
       restoreDragSizes = undefined;
       movedPanel = movedGroup = undefined;
       pointerDown.current = false;
       setOverlayPassthrough(false);
+      dragFloatRef.current = null;
+      setDragFloatPanelId(null);
+      setFloatZoneActive(false);
       persist();
     };
     window.addEventListener("pointerup", release);
@@ -959,6 +1155,76 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       )}
     />
   );
+  const hideOthers = useCallback(
+    (ids: PanelId[]) =>
+      run((engine) => {
+        for (const panelId of ids) engine.hide(panelId);
+      }, true),
+    [run],
+  );
+  const dockPanel = useCallback(
+    (id: PanelId, position: "left" | "right" | "below") =>
+      run((engine) => engine.dock(id, position)),
+    [run],
+  );
+  const floatPanel = useCallback(
+    (id: PanelId, position?: { left: number; top: number }) =>
+      run((engine) => engine.float(id, position)),
+    [run],
+  );
+  const getTabContextMenuItems = useCallback(
+    ({
+      panel,
+      group,
+    }: GetTabContextMenuItemsParams): ("separator" | ReactContextMenuItemConfig)[] => {
+      const id = panel.id as PanelId;
+      if (id === "canvas") return [];
+      const spec = WORKBENCH_PANEL_REGISTRY[id];
+      const title = workbenchPanelTitle(id, context);
+      const canMove = !owner.readOnly && !compact;
+      const isFloating = group.api.location.type === "floating";
+      const otherHideableIds = group.panels
+        .map((entry) => entry.id as PanelId)
+        .filter((panelId) => panelId !== id && WORKBENCH_PANEL_REGISTRY[panelId].capabilities.hide);
+      const items: ("separator" | ReactContextMenuItemConfig)[] = [];
+      if (spec.capabilities.dock) {
+        items.push(
+          { label: "停靠到左侧", disabled: !canMove, action: () => dockPanel(id, "left") },
+          { label: "停靠到右侧", disabled: !canMove, action: () => dockPanel(id, "right") },
+          { label: "停靠到底部", disabled: !canMove, action: () => dockPanel(id, "below") },
+        );
+      }
+      if (spec.capabilities.float && !isFloating) {
+        items.push({ label: "悬浮显示", disabled: !canMove, action: () => floatPanel(id) });
+      }
+      if (id === "camera-view") {
+        items.push({
+          label: "悬浮显示",
+          disabled: owner.readOnly || compact,
+          action: () => commands.setCameraPresentation("floating"),
+        });
+      }
+      if (items.length > 0 && (spec.capabilities.hide || otherHideableIds.length > 0)) {
+        items.push("separator");
+      }
+      if (spec.capabilities.hide) {
+        items.push({
+          label: `隐藏${title}`,
+          disabled: owner.readOnly,
+          action: () => commands.hide(id),
+        });
+      }
+      if (otherHideableIds.length > 0) {
+        items.push({
+          label: "隐藏同组其他面板",
+          disabled: owner.readOnly,
+          action: () => hideOthers(otherHideableIds),
+        });
+      }
+      return items;
+    },
+    [commands, compact, context, dockPanel, floatPanel, hideOthers, owner.readOnly],
+  );
   return (
     <Workbench3DLayoutContext.Provider
       value={{
@@ -977,8 +1243,16 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       }}
     >
       <SlotsContext.Provider value={slots}>
-        <PanelCloseContext.Provider
-          value={{ hide: commands.hide, disabled: owner.readOnly, context }}
+        <PanelActionContext.Provider
+          value={{
+            hide: commands.hide,
+            hideOthers,
+            dock: dockPanel,
+            float: floatPanel,
+            disabled: owner.readOnly,
+            compact,
+            context,
+          }}
         >
           {renderTopbar(
             menu,
@@ -991,15 +1265,26 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           )}
           {(owner.error || owner.readOnlyReason) && (
             <div
-              role="status"
-              className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-sm text-muted-foreground"
+              role={owner.error ? "alert" : "status"}
+              className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1 text-sm text-muted-foreground"
             >
-              {owner.error ? (
-                <CopyableError message={owner.error} />
-              ) : owner.readOnlyReason === "newer-schema" ? (
-                "此布局来自新版，当前使用只读标准布局。"
-              ) : (
-                "保存的布局无法恢复，请从布局菜单重置。"
+              <span>
+                {owner.error ? (
+                  <CopyableError message={owner.error} />
+                ) : owner.readOnlyReason === "newer-schema" ? (
+                  "此布局来自新版，当前使用只读标准布局。"
+                ) : (
+                  "保存的布局无法恢复。"
+                )}
+              </span>
+              {!owner.error && owner.readOnlyReason !== "newer-schema" && !compact && (
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center rounded-sm px-(--sc-ctrl-px-xs) text-xs leading-none text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  重置为标准布局
+                </button>
               )}
             </div>
           )}
@@ -1058,6 +1343,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
               components={components}
               defaultTabComponent={PanelTab}
               rightHeaderActionsComponent={PanelHeaderActions}
+              getTabContextMenuItems={getTabContextMenuItems}
               theme={theme}
               onReady={(event) => setApi(event.api)}
               floatingGroupBounds="boundedWithinViewport"
@@ -1065,8 +1351,70 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
               dndEdges={dropOverlays.edge}
               dropOverlayModel={dropOverlayModel}
             />
+            {dragFloatPanelId && (
+              <div
+                data-workbench-float-dropzone
+                data-active={floatZoneActive}
+                className={styles.floatDropZone}
+                onDragEnter={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setFloatZoneActive(true);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.dataTransfer.dropEffect = "move";
+                  if (!floatZoneActive) setFloatZoneActive(true);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                    setFloatZoneActive(false);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const panelId = dragFloatRef.current;
+                  dragFloatRef.current = null;
+                  pointerDown.current = false;
+                  host.current?.classList.remove(styles.dragPassthrough);
+                  setDragFloatPanelId(null);
+                  setFloatZoneActive(false);
+                  if (!panelId) return;
+                  if (panelId === "camera-view") {
+                    commands.setCameraPresentation("floating");
+                    return;
+                  }
+                  const hostRect = host.current?.getBoundingClientRect();
+                  const zoneRect = event.currentTarget.getBoundingClientRect();
+                  const dropX =
+                    event.clientX === 0 && event.clientY === 0
+                      ? zoneRect.left + zoneRect.width / 2
+                      : event.clientX;
+                  const dropY =
+                    event.clientX === 0 && event.clientY === 0
+                      ? zoneRect.top + zoneRect.height / 2
+                      : event.clientY;
+                  const position = hostRect
+                    ? {
+                        left: dropX - hostRect.left,
+                        top: dropY - hostRect.top,
+                      }
+                    : undefined;
+                  floatPanel(panelId, position);
+                }}
+              >
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                  <Icon name="pictureInPicture2" size={16} />
+                  {floatZoneActive
+                    ? `松开悬浮显示「${workbenchPanelTitle(dragFloatPanelId, context)}」`
+                    : "拖到此处悬浮显示"}
+                </span>
+                <span className={styles.floatDropHint}>拖向画布四周停靠，拖到中央变为悬浮窗口</span>
+              </div>
+            )}
           </div>
-        </PanelCloseContext.Provider>
+        </PanelActionContext.Provider>
       </SlotsContext.Provider>
     </Workbench3DLayoutContext.Provider>
   );

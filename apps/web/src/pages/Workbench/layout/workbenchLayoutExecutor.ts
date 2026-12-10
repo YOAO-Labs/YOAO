@@ -242,7 +242,7 @@ export interface WorkbenchLayoutExecutor {
   toggleSide(side: WorkspaceSide): void;
   resizeSide(side: WorkspaceSide, percent: number): void;
   tab(id: PanelId, target: PanelId): void;
-  float(id: PanelId): void;
+  float(id: PanelId, position?: { left: number; top: number }): void;
   applyPreset(preset: WorkspacePresetId): void;
   enterCompact(): void;
   exitCompact(): boolean;
@@ -674,15 +674,26 @@ export function createWorkbenchLayoutExecutor(
     }
     group.api.setVisible(true);
   }
-  function float(id: PanelId) {
+  function float(id: PanelId, position?: { left: number; top: number }) {
     if (desktop || !WORKBENCH_PANEL_REGISTRY[id].capabilities.float) return;
     exitCanvasMaximized();
     const item = panel(id);
+    const spec = WORKBENCH_PANEL_REGISTRY[id];
+    const width = Math.max(360, spec.width);
+    const height = Math.max(400, Math.min(520, spec.height));
     setFloat(
       item.group.api.location.type === "floating" && item.group.panels.length === 1
         ? item.group
         : item,
-      clampWorkspaceRect({ left: 32, top: 32, width: 360, height: 480 }, getBounds()),
+      clampWorkspaceRect(
+        {
+          left: position ? Math.round(position.left - width / 2) : 32,
+          top: position ? Math.round(position.top - 24) : 32,
+          width,
+          height,
+        },
+        getBounds(),
+      ),
     );
     panel(id).api.setActive();
     ensureParking();

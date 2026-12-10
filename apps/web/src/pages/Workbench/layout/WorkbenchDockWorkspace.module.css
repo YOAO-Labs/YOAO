@@ -2,30 +2,32 @@
   position: relative;
   --dv-overlay-z-index: 20;
   --dv-group-view-background-color: var(--sc-card);
-  --dv-tabs-and-actions-container-background-color: var(--sc-muted);
+  --dv-tabs-and-actions-container-background-color: var(--sc-accent);
   --dv-activegroup-visiblepanel-tab-background-color: transparent;
   --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
   --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--sc-foreground);
-  --dv-activegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--sc-foreground);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-secondary-foreground);
+  --dv-activegroup-hiddenpanel-tab-color: var(--sc-muted-foreground);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--sc-secondary-foreground);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-muted-foreground);
   --dv-scrollbar-background-color: var(--sc-muted-foreground);
   --dv-tabs-container-scrollbar-color: var(--sc-muted-foreground);
   --dv-tab-divider-color: transparent;
   --dv-separator-border: var(--sc-border);
   --dv-active-sash-color: var(--sc-primary);
-  --dv-drag-over-background-color: var(--sc-accent);
+  --dv-sash-size: 6px;
+  --dv-drag-over-background-color: color-mix(in oklab, var(--sc-primary) 12%, transparent);
   --dv-drag-over-border-color: var(--sc-primary);
   --dv-drag-over-border: 1px solid var(--sc-primary);
-  --dv-floating-group-border: 1px solid var(--sc-border);
-  --dv-floating-border: 1px solid var(--sc-border);
-  --dv-floating-titlebar-background-color: var(--sc-muted);
+  --dv-floating-group-border: 1px solid var(--sc-border-strong);
+  --dv-floating-border: 1px solid var(--sc-border-strong);
+  --dv-floating-titlebar-background-color: var(--sc-accent);
   --dv-context-menu-background-color: var(--sc-popover);
-  --dv-context-menu-color: var(--sc-foreground);
+  --dv-context-menu-color: var(--sc-popover-foreground);
   --dv-tabs-and-actions-container-height: 32px;
-  --dv-tab-font-size: var(--sc-text-sm);
+  --dv-tab-font-size: var(--sc-text-xs);
+  --dv-transition-duration: var(--sc-duration-swap);
   --dv-border-radius: 0;
   min-width: 0;
   min-height: 0;
@@ -62,17 +64,230 @@
   clip-path: var(--workbench-clip) !important;
 }
 
-.workspace :global(.dv-tabs-container .dv-tab.dv-active-tab) .panelTabLabel::after {
+.workspace :global(.dv-tabs-and-actions-container) {
+  align-items: flex-end;
+  padding-top: 4px;
+  box-shadow: inset 0 -1px 0 var(--sc-border);
+}
+
+.workspace :global(.dv-tabs-container) {
+  align-items: flex-end;
+  gap: 0;
+  padding-inline: 0 8px;
+}
+
+.workspace :global(.dv-tabs-container.dv-horizontal .dv-tab:not(:first-child))::before {
+  content: none;
+}
+
+.workspace :global(.dv-tab:focus-visible)::after,
+.workspace :global(.dv-tab:has(:focus-visible))::after {
+  content: none !important;
+  outline: none !important;
+}
+
+.workspace :global(.dv-tab) {
+  height: 28px;
+  min-width: 0;
+  max-width: 168px;
+  padding: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.workspace :global(.dv-tab:first-child) {
+  border-top-left-radius: 0;
+}
+
+.workspace :global(.dv-tab:focus-visible) {
+  z-index: 2;
+  outline: 2px solid var(--sc-ring);
+  outline-offset: -2px;
+}
+
+.panelTab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+  padding-inline: 12px 6px;
+  border-radius: 8px 8px 0 0;
+  font-size: var(--sc-text-xs);
+  line-height: 1;
+  font-weight: 400;
+  transition: color var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+.panelTab:not(:has(.panelTabClose)) {
+  padding-inline-end: 12px;
+}
+
+.panelTab::before,
+.panelTab::after {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: -0.25rem;
-  width: 50%;
-  height: 2.5px;
-  transform: translateX(-50%);
-  border-radius: 9999px;
-  background: var(--sc-foreground);
   pointer-events: none;
+}
+
+.workspace :global(.dv-tab:first-child) .panelTab {
+  border-top-left-radius: 0;
+}
+
+.workspace :global(.dv-tab.dv-inactive-tab) .panelTab::before {
+  inset: 3px 2px;
+  z-index: -1;
+  border-radius: 6px;
+  background: var(--sc-border-strong);
+  opacity: 0;
+  transition: opacity var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+@media (hover: hover) {
+  .workspace :global(.dv-tab.dv-inactive-tab:hover) .panelTab {
+    color: var(--sc-foreground);
+  }
+
+  .workspace :global(.dv-tab.dv-inactive-tab:hover) .panelTab::before {
+    opacity: 1;
+  }
+}
+
+.workspace :global(.dv-tab.dv-inactive-tab) .panelTab::after {
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 1px;
+  background: var(--sc-border-strong);
+}
+
+.workspace :global(.dv-tab.dv-inactive-tab:first-child) .panelTab::after,
+.workspace :global(.dv-tab.dv-inactive-tab:hover) .panelTab::after,
+.workspace :global(.dv-tab:hover + .dv-tab.dv-inactive-tab) .panelTab::after,
+.workspace :global(.dv-tab.dv-active-tab + .dv-tab) .panelTab::after {
+  opacity: 0;
+}
+
+.workspace :global(.dv-tab.dv-active-tab) {
+  z-index: 1;
+}
+
+.workspace :global(.dv-tab.dv-active-tab) .panelTab {
+  background: var(--sc-card);
+  font-weight: 500;
+}
+
+.workspace :global(.dv-tab.dv-active-tab) .panelTab::before,
+.workspace :global(.dv-tab.dv-active-tab) .panelTab::after {
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+}
+
+.workspace :global(.dv-tab.dv-active-tab:first-child) .panelTab::before {
+  display: none;
+}
+
+.workspace :global(.dv-tab.dv-active-tab) .panelTab::before {
+  left: -8px;
+  background: radial-gradient(circle at 0 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.workspace :global(.dv-tab.dv-active-tab) .panelTab::after {
+  right: -8px;
+  background: radial-gradient(circle at 100% 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.panelTabLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelTabClose {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  color: var(--sc-muted-foreground);
+  transition:
+    background-color var(--sc-duration-swap) var(--sc-ease-color),
+    color var(--sc-duration-swap) var(--sc-ease-color),
+    opacity var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+.panelTabClose::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+@media (hover: hover) {
+  .workspace :global(.dv-tab.dv-inactive-tab) .panelTabClose {
+    opacity: 0;
+  }
+
+  .workspace :global(.dv-tab.dv-inactive-tab:hover) .panelTabClose,
+  .workspace :global(.dv-tab.dv-inactive-tab:focus-within) .panelTabClose {
+    opacity: 1;
+  }
+
+  .panelTabClose:hover {
+    background: var(--sc-border-strong);
+    color: var(--sc-foreground);
+  }
+}
+
+.panelTabClose:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 1px;
+}
+
+.workspace :global(.dv-tabs-overflow-dropdown-default) {
+  height: 24px;
+  margin-bottom: 2px;
+  margin-inline-end: 2px;
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+}
+
+@media (hover: hover) {
+  .workspace :global(.dv-tabs-overflow-dropdown-default:hover) {
+    background: var(--sc-border-strong);
+    color: var(--sc-foreground);
+  }
+}
+
+.workspace :global(.dv-tabs-overflow-container) {
+  border: 1px solid var(--sc-border);
+  border-radius: var(--radius-md);
+  background: var(--sc-popover);
+  box-shadow: var(--sc-shadow-popover);
+  overscroll-behavior: contain;
+}
+
+.workspace :global(.dv-context-menu) {
+  padding: 4px;
+  border: 1px solid var(--sc-border);
+  border-radius: var(--radius-md);
+  background: var(--sc-popover);
+  color: var(--sc-popover-foreground);
+  box-shadow: var(--sc-shadow-popover);
+  font-size: var(--sc-text-sm);
+}
+
+.workspace :global(.dv-context-menu-item) {
+  border-radius: var(--radius-sm);
 }
 
 .workspace :global(.dv-split-view-container) {
@@ -84,7 +299,8 @@
 }
 
 .workspace :global(.dv-resize-container) {
-  border: 1px solid var(--sc-border);
+  border: 1px solid var(--sc-border-strong);
+  box-shadow: var(--shadow-lg);
 }
 
 .locked :global(.dv-sash),
@@ -120,4 +336,56 @@
 
 .workspace.dragPassthrough :global(.dv-render-overlay) {
   pointer-events: none;
+}
+
+.floatDropZone {
+  position: absolute;
+  top: var(--float-drop-y, 50%);
+  left: var(--float-drop-x, 50%);
+  z-index: var(--sc-z-popover);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 220px;
+  max-width: min(320px, calc(100% - 48px));
+  min-height: 84px;
+  padding: 14px 20px;
+  border: 1.5px dashed var(--sc-border-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--sc-popover) 92%, transparent);
+  color: var(--sc-foreground);
+  box-shadow: var(--sc-shadow-popover);
+  backdrop-filter: blur(var(--sc-overlay-blur));
+  transform: translate(-50%, -50%);
+  transition:
+    border-color var(--sc-duration-swap) var(--sc-ease-color),
+    background-color var(--sc-duration-swap) var(--sc-ease-color),
+    transform var(--sc-duration-swap) var(--sc-ease-out);
+}
+
+.floatDropZone[data-active="true"] {
+  border-style: solid;
+  border-color: var(--sc-primary);
+  background: color-mix(in oklab, var(--sc-popover) 96%, var(--sc-primary) 4%);
+  transform: translate(-50%, -50%) scale(1.02);
+}
+
+.floatDropHint {
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace :global(.dv-drop-target-container .dv-drop-target-anchor),
+  .workspace :global(.dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection),
+  .floatDropZone {
+    transition: none !important;
+  }
+
+  .floatDropZone[data-active="true"] {
+    transform: translate(-50%, -50%);
+  }
 }

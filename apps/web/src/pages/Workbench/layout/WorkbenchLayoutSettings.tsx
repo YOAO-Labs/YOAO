@@ -106,7 +106,7 @@ export function WorkbenchLayoutQuickMenu({
       <div className="space-y-2 px-2.5 py-2">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-foreground">我的预设</span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground tabular-nums">
             {namedPresets.count} / {MAX_NAMED_WORKSPACE_PRESETS}
           </span>
         </div>
@@ -143,7 +143,6 @@ export function WorkbenchLayoutQuickMenu({
           }}
         >
           <input
-            autoFocus
             value={name}
             aria-label="快速保存预设名称"
             placeholder="预设名称"
@@ -220,81 +219,83 @@ function SavedPresetRow({
         </button>
       </li>
     );
+  const disabledNote = !restorable
+    ? "这份预设无法恢复，只能删除"
+    : !applicable
+      ? `保存于${CONTEXT_LABELS[preset.context]}，切换到该工作类型后可应用`
+      : null;
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
-      {draft === null ? (
-        <>
-          <span className="min-w-0 flex-1 truncate text-sm" title={preset.name}>
-            {preset.name}
-          </span>
-          <span className="text-xs text-muted-foreground">{CONTEXT_LABELS[preset.context]}</span>
-          <button
-            type="button"
-            className={SMALL_ACTION_CLASS}
-            disabled={controls.disabled || controls.busy || !applicable}
-            title={
-              restorable
-                ? applicable
-                  ? undefined
-                  : `保存于${CONTEXT_LABELS[preset.context]}，切换到该工作类型后可应用`
-                : "这份预设无法恢复，只能删除"
-            }
-            onClick={() => controls.onApply(preset)}
-          >
-            应用
-          </button>
-          <button
-            type="button"
-            className={SMALL_ACTION_CLASS}
-            disabled={controls.busy || !restorable}
-            title={restorable ? undefined : "这份预设无法恢复，只能删除"}
-            onClick={() => setDraft(preset.name)}
-          >
-            重命名
-          </button>
-          <button
-            type="button"
-            aria-label={`删除预设 ${preset.name}`}
-            className={cn(SMALL_ACTION_CLASS, "hover:text-status-danger")}
-            disabled={controls.busy}
-            onClick={() => setConfirming(true)}
-          >
-            <Icon name="trash" size={13} />
-            删除
-          </button>
-        </>
-      ) : (
-        <>
-          <input
-            autoFocus
-            value={draft}
-            aria-label={`重命名预设 ${preset.name}`}
-            maxLength={MAX_WORKSPACE_PRESET_NAME_LENGTH}
-            className={TEXT_FIELD_CLASS}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && draft.trim()) {
+    <li className="space-y-1 rounded-lg border border-border bg-card px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {draft === null ? (
+          <>
+            <span className="min-w-0 flex-1 truncate text-sm" title={preset.name}>
+              {preset.name}
+            </span>
+            <span className="text-xs text-muted-foreground">{CONTEXT_LABELS[preset.context]}</span>
+            <button
+              type="button"
+              className={SMALL_ACTION_CLASS}
+              disabled={controls.disabled || controls.busy || !applicable}
+              onClick={() => controls.onApply(preset)}
+            >
+              应用
+            </button>
+            <button
+              type="button"
+              className={SMALL_ACTION_CLASS}
+              disabled={controls.busy || !restorable}
+              onClick={() => setDraft(preset.name)}
+            >
+              重命名
+            </button>
+            <button
+              type="button"
+              aria-label={`删除预设 ${preset.name}`}
+              className={cn(SMALL_ACTION_CLASS, "hover:text-status-danger")}
+              disabled={controls.busy}
+              onClick={() => setConfirming(true)}
+            >
+              <Icon name="trash" size={13} />
+              删除
+            </button>
+          </>
+        ) : (
+          <>
+            <input
+              autoFocus
+              value={draft}
+              aria-label={`重命名预设 ${preset.name}`}
+              maxLength={MAX_WORKSPACE_PRESET_NAME_LENGTH}
+              className={TEXT_FIELD_CLASS}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && draft.trim()) {
+                  controls.onRename(preset.id, draft);
+                  setDraft(null);
+                }
+                if (event.key === "Escape") setDraft(null);
+              }}
+            />
+            <button
+              type="button"
+              className={SMALL_ACTION_CLASS}
+              disabled={!draft.trim() || controls.busy}
+              onClick={() => {
                 controls.onRename(preset.id, draft);
                 setDraft(null);
-              }
-              if (event.key === "Escape") setDraft(null);
-            }}
-          />
-          <button
-            type="button"
-            className={SMALL_ACTION_CLASS}
-            disabled={!draft.trim() || controls.busy}
-            onClick={() => {
-              controls.onRename(preset.id, draft);
-              setDraft(null);
-            }}
-          >
-            保存名称
-          </button>
-          <button type="button" className={SMALL_ACTION_CLASS} onClick={() => setDraft(null)}>
-            取消
-          </button>
-        </>
+              }}
+            >
+              保存名称
+            </button>
+            <button type="button" className={SMALL_ACTION_CLASS} onClick={() => setDraft(null)}>
+              取消
+            </button>
+          </>
+        )}
+      </div>
+      {draft === null && disabledNote && (
+        <p className="text-xs text-muted-foreground">{disabledNote}</p>
       )}
     </li>
   );
@@ -315,7 +316,7 @@ function SavedPresets({ controls }: { controls: NamedPresetControls }) {
     <div className="space-y-3 border-t border-border pt-4">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-sm font-medium">我的预设</h3>
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {controls.count} / {MAX_NAMED_WORKSPACE_PRESETS}
         </span>
       </div>
@@ -471,11 +472,7 @@ export function WorkbenchLayoutSettings({
             </button>
           );
         })}
-        <div
-          aria-label="自定义布局"
-          aria-current={activePreset === "custom" ? "true" : undefined}
-          className={card(activePreset === "custom")}
-        >
+        <div className={card(activePreset === "custom")}>
           <span
             aria-hidden="true"
             className="flex aspect-video w-full shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-muted/30 text-muted-foreground"
@@ -492,7 +489,7 @@ export function WorkbenchLayoutSettings({
       <details className="group border-t border-border pt-3">
         <summary className="flex min-h-(--sc-ctrl-h-sm) cursor-pointer list-none items-center justify-between gap-3 rounded-md py-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <span>面板与高级布局</span>
-          <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
+          <span className="flex items-center gap-2 text-xs font-normal text-muted-foreground tabular-nums">
             {panels.filter((item) => item.active).length} / {panels.length} 已显示
             <Icon name="chevDown" size={14} className="group-open:rotate-180" />
           </span>
