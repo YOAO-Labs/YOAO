@@ -9,7 +9,13 @@ import {
   resolveVideoChunkDecoderEnabled,
 } from "./useVideoChunkDecoder";
 import { captureOriginalOwner } from "@/api/originals";
+import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import { readVerifiedCachedBlob, writeVerifiedCachedBlob } from "@/utils/verifiedAssetCache";
+import {
+  getWorkbenchMediaBudget,
+  registerExternalMediaCache,
+  type ExternalMediaCacheHandle,
+} from "./shared/workbenchMediaBudget";
 import {
   assertVideoDerivativeOwner,
   assertVideoSamplesIdentity,
@@ -23,7 +29,7 @@ import {
   videoMetadataRetryDelay,
 } from "@/api/videoDerivatives";
 import { ByteLru } from "./videoByteLru";
-import { buildGopPlan, type PreciseFrameFallbackReason } from "./videoChunkDemux";
+import type { PreciseFrameFallbackReason } from "./videoChunkDemux";
 import type { CachedVideoBitmap } from "./useVideoBitmapCache";
 
 export interface UseVideoPreciseFrameArgs {
@@ -103,6 +109,11 @@ export interface UseVideoPreciseFrameResult {
   diagnostics: VideoPreciseFrameDiagnostics;
   performance: VideoPreciseFramePerformanceDiagnostics;
   markFramePainted: (frameIndex: number) => void;
+  decodeKeyframePreviewUrl: (
+    targetFrameIndex: number,
+    previewWidth: number,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
 }
 
 const BYTES_GC_MS = 60_000;
@@ -426,8 +437,35 @@ export function useVideoPreciseFrame({
     );
   }, [chunkReady, chunkUrl, targetKey, chunkIdentity, chunk]);
 
+  const chunkBudgetHandleRef = useRef<ExternalMediaCacheHandle | null>(null);
+  const chunkBudgetOwnerRef = useRef(
+    `video-chunk-bytes:${Math.random().toString(36).slice(2, 10)}`,
+  );
+
+  useEffect(() => {
+    const handle = registerExternalMediaCache(getWorkbenchMediaBudget(), {
+      owner: chunkBudgetOwnerRef.current,
+      category: "video-chunk-bytes",
+      priority: 4,
+      evictableBytes: () => chunkBytesCacheRef.current.bytes,
+      evict: (targetBytes) => {
+        const freed = chunkBytesCacheRef.current.evictBytes(targetBytes);
+        handle.syncBytes(chunkBytesCacheRef.current.bytes);
+        setChunkCacheVersion((v) => v + 1);
+        return freed;
+      },
+    });
+    chunkBudgetHandleRef.current = handle;
+    handle.syncBytes(chunkBytesCacheRef.current.bytes);
+    return () => {
+      handle.dispose();
+      if (chunkBudgetHandleRef.current === handle) chunkBudgetHandleRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     chunkBytesCacheRef.current.setBudget(chunkBudgetBytes);
+    chunkBudgetHandleRef.current?.syncBytes(chunkBytesCacheRef.current.bytes);
     setChunkCacheVersion((v) => v + 1);
   }, [chunkBudgetBytes]);
 
@@ -458,7 +496,20 @@ export function useVideoPreciseFrame({
       const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
       const owner = captureOriginalOwner();
       let buffer: ArrayBuffer | null = null;
-      if (owner && source.identity.output_id && source.identity.sha256) {
+      const opfsKey =
+        owner && source.identity.output_id && source.identity.sha256
+          ? `${ownerKey}|${source.identity.output_id}|${source.identity.sha256}`
+          : null;
+      if (opfsKey) {
+        const opfsBytes = await readOpfsBinary("video-chunks-v1", opfsKey);
+        if (opfsBytes && opfsBytes.byteLength > 0) {
+          assertVideoDerivativeOwner(ownerKey, signal);
+          const copy = new Uint8Array(opfsBytes.byteLength);
+          copy.set(opfsBytes);
+          buffer = copy.buffer;
+        }
+      }
+      if (!buffer && owner && source.identity.output_id && source.identity.sha256) {
         const persisted = await readVerifiedCachedBlob(
           owner,
           source.identity.output_id,
@@ -467,6 +518,11 @@ export function useVideoPreciseFrame({
         if (persisted) {
           assertVideoDerivativeOwner(ownerKey, signal);
           buffer = await persisted.arrayBuffer();
+          if (opfsKey && buffer.byteLength > 0) {
+            void writeOpfsBinary("video-chunks-v1", opfsKey, new Uint8Array(buffer)).catch(
+              () => undefined,
+            );
+          }
         }
       }
       if (!buffer) {
@@ -479,6 +535,11 @@ export function useVideoPreciseFrame({
         buffer = await res.arrayBuffer();
         await verifyVideoChunkBytes(buffer, source.identity);
         assertVideoDerivativeOwner(ownerKey, signal);
+        if (opfsKey && buffer.byteLength > 0) {
+          void writeOpfsBinary("video-chunks-v1", opfsKey, new Uint8Array(buffer)).catch(
+            () => undefined,
+          );
+        }
         if (owner && source.identity.output_id && source.identity.sha256) {
           writeVerifiedCachedBlob(
             owner,
@@ -496,6 +557,7 @@ export function useVideoPreciseFrame({
         value: { buffer, expiresAt: Date.now() + BYTES_GC_MS },
         bytes: buffer.byteLength,
       });
+      chunkBudgetHandleRef.current?.syncBytes(chunkBytesCacheRef.current.bytes);
       scheduleChunkExpiry();
       setChunkCacheVersion((v) => v + 1);
       return buffer;
@@ -609,62 +671,59 @@ export function useVideoPreciseFrame({
     if (!pipelineEnabled || !bytes || !samples || targetChunkId === null || !datasetItemId) {
       return;
     }
-    const demuxStart = typeof performance !== "undefined" ? performance.now() : 0;
-    const result = buildGopPlan(bytes, samples, frameIndex);
-    const demuxMs = typeof performance !== "undefined" ? performance.now() - demuxStart : 0;
-    if (!result.ok) {
-      setPlanMeta({
-        taskId: null,
-        frameIndex: null,
-        gopStartDecodeIndex: null,
-        targetTimestampUs: null,
-        codec: null,
-      });
-      setFallbackReason(result.reason);
-      setDecoding(false);
-      return;
-    }
-    setLastDemuxMs(demuxMs);
-    const plan = result.plan;
-    const targetSample = plan.samples.find((s) => s.frameIndex === frameIndex);
-    setPlanMeta({
-      taskId,
-      frameIndex,
-      gopStartDecodeIndex: plan.gopStartDecodeIndex,
-      targetTimestampUs: targetSample?.timestampUs ?? null,
-      codec: plan.config.codec ?? null,
-    });
     if (decoderRef.current.activeBitmap?.frameIndex === frameIndex || !canDecode) {
       return;
     }
+    const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
     visibleTimingRef.current = {
       taskId,
       frameIndex,
-      startedAt: demuxStart,
+      startedAt,
       readyAt: null,
     };
-    const gopIdentity = {
-      taskId: decoderTaskId,
-      datasetItemId,
-      chunkId: plan.chunkId,
-      gopStartDecodeIndex: plan.gopStartDecodeIndex,
-      configFingerprint: JSON.stringify([plan.configFingerprint, chunkIdentity]),
-    };
+    const chunkKey = JSON.stringify([ownerKey, chunkIdentity ?? targetChunkId]);
     generationRef.current += 1;
     const generation = generationRef.current;
+    const abortController = new AbortController();
     let cancelled = false;
     setDecoding(true);
     setFallbackReason(null);
     void (async () => {
       try {
-        const decoded = await decoderRef.current.decodePlan({
-          plan,
-          identity: gopIdentity,
+        const decoded = await decoderRef.current.decodeChunkFrame({
+          chunkKey,
+          chunkBytes: bytes,
+          samples,
           targetFrameIndex: frameIndex,
+          identity: {
+            taskId: decoderTaskId,
+            datasetItemId,
+            chunkId: targetChunkId,
+          },
+          identitySuffix: chunkIdentity ?? "",
           generation,
           retainUncached: true,
+          signal: abortController.signal,
         });
         if (cancelled) return;
+        if (typeof decoded.demuxMs === "number") setLastDemuxMs(decoded.demuxMs);
+        if (decoded.gopStartDecodeIndex !== undefined) {
+          setPlanMeta({
+            taskId,
+            frameIndex,
+            gopStartDecodeIndex: decoded.gopStartDecodeIndex,
+            targetTimestampUs: decoded.targetTimestampUs ?? null,
+            codec: decoded.codec ?? null,
+          });
+        } else if (!decoded.bitmap) {
+          setPlanMeta({
+            taskId: null,
+            frameIndex: null,
+            gopStartDecodeIndex: null,
+            targetTimestampUs: null,
+            codec: null,
+          });
+        }
         const latest = latestRef.current;
         if (
           latest.taskId !== taskId ||
@@ -705,6 +764,7 @@ export function useVideoPreciseFrame({
     })();
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
     bytes,
@@ -822,44 +882,64 @@ export function useVideoPreciseFrame({
       return;
     }
     const chunkSize = manifest.chunk_size_frames;
-    const currentPlan = buildGopPlan(bytes, samples, frameIndex);
-    if (!currentPlan.ok) return;
-    const currentGopStart = currentPlan.plan.gopStartDecodeIndex;
-    const targets: Array<{ fi: number; plan: typeof currentPlan.plan }> = [];
+    const targetSampleIdx = samples.samples.findIndex((s) => s.frame_index === frameIndex);
+    if (targetSampleIdx < 0) return;
+    let currentGopStart = -1;
+    for (let j = targetSampleIdx; j >= 0; j -= 1) {
+      if (samples.samples[j].is_keyframe) {
+        currentGopStart = j;
+        break;
+      }
+    }
+    if (currentGopStart < 0) return;
+    const targets: number[] = [];
     for (let i = 1; i <= prefetchFrames; i++) {
       const fi = frameIndex + dir * i;
       if (fi < 0) break;
       if (Math.floor(fi / chunkSize) !== targetChunkId) break;
-      const fiPlan = buildGopPlan(bytes, samples, fi);
-      if (!fiPlan.ok || fiPlan.plan.gopStartDecodeIndex !== currentGopStart) break;
-      targets.push({ fi, plan: fiPlan.plan });
+      const fiIdx = samples.samples.findIndex((s) => s.frame_index === fi);
+      if (fiIdx < currentGopStart) break;
+      let sameGop = true;
+      for (let j = fiIdx; j > currentGopStart; j -= 1) {
+        if (samples.samples[j].is_keyframe) {
+          sameGop = false;
+          break;
+        }
+      }
+      if (!sameGop) break;
+      targets.push(fi);
     }
     if (targets.length === 0) return;
+    const chunkKey = JSON.stringify([ownerKey, chunkIdentity ?? targetChunkId]);
+    const abortController = new AbortController();
     let cancelled = false;
     const gen = generationRef.current;
     void (async () => {
-      for (const { fi, plan } of targets) {
+      for (const fi of targets) {
         if (cancelled) return;
         setPrefetchRequests((n) => n + 1);
-        const decoded = await decoderRef.current.decodePlan({
-          plan,
+        const decoded = await decoderRef.current.decodeChunkFrame({
+          chunkKey,
+          chunkBytes: bytes,
+          samples,
+          targetFrameIndex: fi,
           identity: {
             taskId: decoderTaskId,
             datasetItemId,
-            chunkId: plan.chunkId,
-            gopStartDecodeIndex: plan.gopStartDecodeIndex,
-            configFingerprint: JSON.stringify([plan.configFingerprint, chunkIdentity]),
+            chunkId: targetChunkId,
           },
-          targetFrameIndex: fi,
+          identitySuffix: chunkIdentity ?? "",
           generation: gen,
           retainUncached: false,
           allowReset: false,
+          signal: abortController.signal,
         });
         if (decoded.bitmap) prefetchedFramesRef.current.add(fi);
       }
     })();
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
     bitmap,
@@ -987,6 +1067,59 @@ export function useVideoPreciseFrame({
     [],
   );
 
+  const decodeKeyframePreviewUrl = useCallback(
+    async (
+      targetFrameIndex: number,
+      previewWidth: number,
+      signal?: AbortSignal,
+    ): Promise<string | null> => {
+      if (!pipelineEnabled || !bytes || !samples || targetChunkId === null) return null;
+      const inChunk = samples.samples.some((s) => s.frame_index === targetFrameIndex);
+      if (!inChunk) return null;
+      const chunkKey = JSON.stringify([ownerKey, chunkIdentity ?? targetChunkId]);
+      const result = await decoderRef.current.decodeKeyframePreview({
+        chunkKey,
+        chunkBytes: bytes,
+        samples,
+        targetFrameIndex,
+        previewWidth,
+        signal,
+      });
+      if (!result) return null;
+      try {
+        if (signal?.aborted) return null;
+        if (typeof OffscreenCanvas !== "undefined") {
+          const canvas = new OffscreenCanvas(result.width, result.height);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return null;
+          ctx.drawImage(result.bitmap, 0, 0, result.width, result.height);
+          const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.78 });
+          return signal?.aborted ? null : URL.createObjectURL(blob);
+        }
+        if (typeof document !== "undefined") {
+          const canvas = document.createElement("canvas");
+          canvas.width = result.width;
+          canvas.height = result.height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return null;
+          ctx.drawImage(result.bitmap, 0, 0, result.width, result.height);
+          const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, "image/webp", 0.78),
+          );
+          return !blob || signal?.aborted ? null : URL.createObjectURL(blob);
+        }
+        return null;
+      } finally {
+        try {
+          result.bitmap.close();
+        } catch {
+          void 0;
+        }
+      }
+    },
+    [bytes, chunkIdentity, ownerKey, pipelineEnabled, samples, targetChunkId],
+  );
+
   return {
     active,
     bitmap,
@@ -995,5 +1128,6 @@ export function useVideoPreciseFrame({
     diagnostics,
     performance: performanceDiagnostics,
     markFramePainted,
+    decodeKeyframePreviewUrl,
   };
 }

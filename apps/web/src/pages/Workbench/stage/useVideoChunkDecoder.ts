@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  EncodedVideoDecodePlan,
-  PreciseFrameFallbackReason,
-  VideoGopPlan,
+import type { VideoChunkSamplesResponse } from "@/types";
+import {
+  buildGopPlan,
+  type EncodedVideoDecodePlan,
+  type PreciseFrameFallbackReason,
+  type VideoGopPlan,
 } from "./videoChunkDemux";
 import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
+import { VideoDecodeWorkerClient, canUseVideoDecodeWorker } from "./videoDecodeWorkerClient";
 import { WORKBENCH_LOCAL_DEFAULTS } from "../state/workbenchLocalDefaults";
 import {
   getWorkbenchMediaBudget,
@@ -172,6 +175,14 @@ export function useVideoChunkDecoder({
     session: VideoGopDecoderSession | null;
     identity: VideoGopSessionIdentity | null;
   }>({ session: null, identity: null });
+  const workerClientRef = useRef<VideoDecodeWorkerClient | null>(null);
+  const getWorkerClient = useCallback((): VideoDecodeWorkerClient | null => {
+    if (!canUseVideoDecodeWorker()) return null;
+    if (!workerClientRef.current) {
+      workerClientRef.current = new VideoDecodeWorkerClient();
+    }
+    return workerClientRef.current.available ? workerClientRef.current : null;
+  }, []);
   const liveVideoFramesRef = useRef(0);
   const inFlightRef = useRef(new Map<string, Promise<VideoChunkDecodeResult>>());
   const taskIdRef = useRef(taskId);
@@ -596,6 +607,163 @@ export function useVideoChunkDecoder({
     [active, remember, taskId, resourceKey],
   );
 
+  const decodeChunkFrame = useCallback(
+    async (args: {
+      chunkKey: string;
+      chunkBytes: ArrayBuffer;
+      samples: VideoChunkSamplesResponse;
+      targetFrameIndex: number;
+      identity: Omit<VideoGopSessionIdentity, "gopStartDecodeIndex" | "configFingerprint">;
+      identitySuffix: string;
+      generation: number;
+      retainUncached?: boolean;
+      allowReset?: boolean;
+      signal?: AbortSignal;
+    }): Promise<
+      VideoChunkDecodeResult & {
+        demuxMs?: number;
+        gopStartDecodeIndex?: number;
+        targetTimestampUs?: number;
+        codec?: string;
+      }
+    > => {
+      if (!taskId || !active) {
+        return { bitmap: null, fallbackReason: "flag_disabled" };
+      }
+      const normalizedFrame = Math.max(0, Math.round(args.targetFrameIndex));
+      const key = chunkDecoderCacheKey(taskId, normalizedFrame, resourceKey);
+      const cached =
+        activeBitmapRef.current?.key === key
+          ? activeBitmapRef.current.entry
+          : (cacheRef.current.peek(key) ?? uncachedBitmapRef.current.get(key)?.entry);
+      if (cached) {
+        if (args.retainUncached ?? true) {
+          setDiagnostics((cur) => ({
+            ...cur,
+            lastQueueMs: 0,
+            lastCodecMs: 0,
+            lastBitmapMs: 0,
+            lastDecodeMs: 0,
+            lastDecodeMode: "bitmap-cache",
+          }));
+        }
+        return { bitmap: cached, fallbackReason: null, demuxMs: 0 };
+      }
+
+      const workerClient = getWorkerClient();
+      if (workerClient) {
+        const lifecycleGeneration = lifecycleGenerationRef.current;
+        const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
+        const workerResult = await workerClient.decodeFrame({
+          chunkKey: args.chunkKey,
+          chunkBytes: args.chunkBytes,
+          samples: args.samples,
+          targetFrameIndex: normalizedFrame,
+          identity: args.identity,
+          identitySuffix: args.identitySuffix,
+          generation: args.generation,
+          allowReset: args.allowReset,
+          signal: args.signal,
+        });
+        if (workerResult.ok) {
+          const isCurrent =
+            mountedRef.current &&
+            lifecycleGenerationRef.current === lifecycleGeneration &&
+            taskIdRef.current === taskId &&
+            resourceKeyRef.current === resourceKey;
+          if (!isCurrent) {
+            closeBitmap(workerResult.bitmap);
+            return { bitmap: null, fallbackReason: "stale_request" };
+          }
+          const entry: DecodedVideoFrameBitmap = {
+            frameIndex: normalizedFrame,
+            bitmap: workerResult.bitmap,
+            width: workerResult.width,
+            height: workerResult.height,
+          };
+          const totalMs =
+            typeof performance !== "undefined" ? Math.round(performance.now() - startedAt) : 0;
+          if (
+            !remember(key, entry, totalMs, args.retainUncached ?? true, {
+              queueMs: workerResult.queueMs,
+              codecMs: workerResult.codecMs,
+              bitmapMs: workerResult.bitmapMs,
+              mode: "session",
+            })
+          ) {
+            return { bitmap: null, fallbackReason: "memory_budget_exceeded" };
+          }
+          setDiagnostics((cur) => ({
+            ...cur,
+            activeDecoders: workerResult.stats.activeDecoders,
+            encodedChunksSubmitted: workerResult.stats.submits,
+            sessionCreates: workerResult.stats.sessionCreates,
+            sessionResets: workerResult.stats.resets,
+            sessionDisposals: workerResult.stats.disposals,
+          }));
+          return {
+            bitmap: entry,
+            fallbackReason: null,
+            demuxMs: workerResult.demuxMs,
+            gopStartDecodeIndex: workerResult.gopStartDecodeIndex,
+            targetTimestampUs: workerResult.targetTimestampUs,
+            codec: workerResult.codec,
+          };
+        }
+        if (workerResult.reason !== "worker_unavailable") {
+          return { bitmap: null, fallbackReason: workerResult.reason };
+        }
+      }
+
+      const demuxStart = typeof performance !== "undefined" ? performance.now() : 0;
+      const built = buildGopPlan(args.chunkBytes, args.samples, normalizedFrame);
+      const demuxMs = typeof performance !== "undefined" ? performance.now() - demuxStart : 0;
+      if (!built.ok) {
+        return { bitmap: null, fallbackReason: built.reason, demuxMs };
+      }
+      const plan = built.plan;
+      const targetSample = plan.samples.find((s) => s.frameIndex === normalizedFrame);
+      const fallback = await decodePlan({
+        plan,
+        identity: {
+          ...args.identity,
+          chunkId: plan.chunkId,
+          gopStartDecodeIndex: plan.gopStartDecodeIndex,
+          configFingerprint: JSON.stringify([plan.configFingerprint, args.identitySuffix]),
+        },
+        targetFrameIndex: normalizedFrame,
+        generation: args.generation,
+        retainUncached: args.retainUncached,
+        allowReset: args.allowReset,
+      });
+      return {
+        ...fallback,
+        demuxMs,
+        gopStartDecodeIndex: plan.gopStartDecodeIndex,
+        targetTimestampUs: targetSample?.timestampUs,
+        codec: plan.config.codec,
+      };
+    },
+    [active, decodePlan, getWorkerClient, remember, resourceKey, taskId],
+  );
+
+  const decodeKeyframePreview = useCallback(
+    async (args: {
+      chunkKey: string;
+      chunkBytes: ArrayBuffer;
+      samples: VideoChunkSamplesResponse;
+      targetFrameIndex: number;
+      previewWidth?: number;
+      signal?: AbortSignal;
+    }) => {
+      const workerClient = getWorkerClient();
+      if (!workerClient) return null;
+      const result = await workerClient.decodeKeyframePreview(args);
+      return result.ok ? result : null;
+    },
+    [getWorkerClient],
+  );
+
   const showFrame = useCallback(
     (frameIndex: number): DecodedVideoFrameBitmap | null => {
       if (!taskId || !active) return null;
@@ -669,6 +837,7 @@ export function useVideoChunkDecoder({
     inFlightRef.current.clear();
     sessionRef.current.session?.dispose();
     sessionRef.current = { session: null, identity: null };
+    workerClientRef.current?.clear();
     setActiveFrameIndex(null);
     setDiagnostics((cur) => ({
       ...cur,
@@ -722,12 +891,15 @@ export function useVideoChunkDecoder({
       const session = sessions.current.session;
       sessions.current = { session: null, identity: null };
       session?.dispose();
+      workerClientRef.current?.dispose();
+      workerClientRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     sessionRef.current.session?.dispose();
     sessionRef.current = { session: null, identity: null };
+    workerClientRef.current?.reset();
   }, [resourceKey]);
 
   useEffect(() => {
@@ -750,6 +922,8 @@ export function useVideoChunkDecoder({
     activeBitmap,
     activeFrameIndex,
     decodePlan,
+    decodeChunkFrame,
+    decodeKeyframePreview,
     showFrame,
     clear,
     diagnostics,

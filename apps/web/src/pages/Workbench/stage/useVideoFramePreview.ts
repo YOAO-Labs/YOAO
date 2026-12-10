@@ -60,6 +60,11 @@ interface UseVideoFramePreviewArgs {
   maxCacheItems?: number;
   scrubPrefetchHalfWindow?: number;
   anchorPrefetchCount?: number;
+  onDecodeLocalKeyframePreview?: (
+    frameIndex: number,
+    width: number,
+    signal: AbortSignal,
+  ) => Promise<string | null>;
 }
 
 const DEFAULT_MAX_CACHE_ITEMS = 120;
@@ -166,6 +171,7 @@ export function useVideoFramePreview({
   maxCacheItems = DEFAULT_MAX_CACHE_ITEMS,
   scrubPrefetchHalfWindow = DEFAULT_SCRUB_PREFETCH_HALF_WINDOW,
   anchorPrefetchCount = DEFAULT_ANCHOR_PREFETCH_COUNT,
+  onDecodeLocalKeyframePreview,
 }: UseVideoFramePreviewArgs) {
   const ownerKey = useVideoDerivativeOwnerKey();
   const scopeKey = JSON.stringify([ownerKey, taskId, metadataGenerationId, width, format, enabled]);
@@ -257,7 +263,12 @@ export function useVideoFramePreview({
         const oldest = cache.keys().next().value;
         if (!oldest) break;
         const evicted = cache.get(oldest);
-        if (evicted) cacheIndexRef.current.delete(evicted.requestKey);
+        if (evicted) {
+          cacheIndexRef.current.delete(evicted.requestKey);
+          if (evicted.value.url?.startsWith("blob:")) {
+            URL.revokeObjectURL(evicted.value.url);
+          }
+        }
         cache.delete(oldest);
       }
       patchDiagnostics({ cacheSize: cache.size });
@@ -361,11 +372,39 @@ export function useVideoFramePreview({
             }, retryDelay);
           }
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           finishInFlight();
           if (!isCurrent()) return;
           if (err instanceof ApiError && (err.status === 400 || err.status === 404)) {
             unsupportedTaskRef.current = taskId;
+            if (onDecodeLocalKeyframePreview) {
+              const localUrl = await onDecodeLocalKeyframePreview(
+                frameIndex,
+                width,
+                controller.signal,
+              ).catch(() => null);
+              if (localUrl && isCurrent() && requestSeqRef.current === requestId) {
+                const localPreview: VideoFramePreview = {
+                  frameIndex,
+                  status: "ready",
+                  url: localUrl,
+                  width,
+                  format,
+                  error: null,
+                };
+                remember(key, localPreview, "local-keyframe");
+                setPreview(localPreview);
+                setDiagnostics((cur) => ({
+                  ...cur,
+                  cacheSize: cacheRef.current.size,
+                  inFlight: inFlightRef.current.size,
+                  lastFrameIndex: localPreview.frameIndex,
+                  lastStatus: localPreview.status,
+                }));
+                return;
+              }
+              if (localUrl?.startsWith("blob:")) URL.revokeObjectURL(localUrl);
+            }
             if (requestSeqRef.current === requestId) setPreview(null);
             patchDiagnostics({ inFlight: inFlightRef.current.size, unsupported: true });
             return;
@@ -408,6 +447,7 @@ export function useVideoFramePreview({
       ownerKey,
       scopeKey,
       metadataGenerationId,
+      onDecodeLocalKeyframePreview,
       setPreview,
     ],
   );

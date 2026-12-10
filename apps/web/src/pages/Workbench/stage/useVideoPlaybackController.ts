@@ -399,6 +399,17 @@ export function useVideoPlaybackController({
     seekToAsync: seekNativeFrameAsync,
   } = frameClock;
 
+  const localKeyframePreviewRef = useRef<
+    ((targetFrame: number, width: number, signal: AbortSignal) => Promise<string | null>) | null
+  >(null);
+  const decodeLocalKeyframePreview = useCallback(
+    (targetFrame: number, width: number, signal: AbortSignal) =>
+      localKeyframePreviewRef.current
+        ? localKeyframePreviewRef.current(targetFrame, width, signal)
+        : Promise.resolve(null),
+    [],
+  );
+
   const {
     preview: framePreview,
     previewFor: previewFrame,
@@ -413,6 +424,7 @@ export function useVideoPlaybackController({
     maxCacheItems: performanceConfig.previewCache,
     scrubPrefetchHalfWindow: performanceConfig.prefetchHalfWindow,
     anchorPrefetchCount: performanceConfig.anchorPrefetch,
+    onDecodeLocalKeyframePreview: decodeLocalKeyframePreview,
   });
   const lastTrackPrefetchRef = useRef<{
     prefetch: typeof prefetchFrames;
@@ -444,6 +456,7 @@ export function useVideoPlaybackController({
     chunkBudgetBytes: performanceConfig.videoChunkByteCacheBytes,
     prefetchFrames: performanceConfig.videoDecodePrefetchFrames,
   });
+  localKeyframePreviewRef.current = precise.decodeKeyframePreviewUrl;
   const preciseBitmap =
     precise.bitmap && precise.bitmap.frameIndex === frameIndex ? precise.bitmap : null;
   const preciseBitmapRef = useRef(preciseBitmap);
