@@ -23,8 +23,6 @@ interface UseAnnotateModeParams {
   isCurrentContext?: () => boolean;
 }
 
-const noop = () => {};
-
 export function useAnnotateMode({
   mode,
   taskId,
@@ -155,41 +153,12 @@ export function useAnnotateMode({
     ],
   );
 
-  const bannerActions = useMemo(
-    () => ({
-      canWithdraw,
-      isWithdrawing: withdrawTaskMut.isPending,
-      isReopening: reopenTaskMut.isPending,
-      isAcceptingRejection: acceptRejectionMut.isPending,
-      onWithdraw: handleWithdrawTask,
-      onReopen: handleReopenTask,
-      onAcceptRejection: handleAcceptRejection,
-    }),
-    [
-      canWithdraw,
-      withdrawTaskMut.isPending,
-      reopenTaskMut.isPending,
-      acceptRejectionMut.isPending,
-      handleWithdrawTask,
-      handleReopenTask,
-      handleAcceptRejection,
-    ],
-  );
-
   return {
     isLocked: task?.status === "review" || task?.status === "completed",
     topbarActions,
-    bannerActions:
+    acceptRejection:
       mode === "annotate"
-        ? bannerActions
-        : {
-            canWithdraw: false,
-            isWithdrawing: false,
-            isReopening: false,
-            isAcceptingRejection: false,
-            onWithdraw: noop,
-            onReopen: noop,
-            onAcceptRejection: noop,
-          },
+        ? { pending: acceptRejectionMut.isPending, run: handleAcceptRejection }
+        : undefined,
   };
 }

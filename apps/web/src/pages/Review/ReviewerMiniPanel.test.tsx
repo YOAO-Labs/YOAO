@@ -17,11 +17,14 @@ it("今日审核指标先分别占位，再按标签显示通过数、退回数�
     ["今日退回", "2"],
     ["平均耗时", "2m 14s"],
   ];
+  const summary = within(screen.getByLabelText("今日审核概览"));
+  const metric = (label: string) =>
+    within(summary.getByText(label, { selector: "dt" }).parentElement!).getByRole("definition");
   for (const [label] of metrics) {
-    expect(within(screen.getByText(label).parentElement!).getByText("…")).toBeVisible();
+    expect(metric(label)).toHaveTextContent("…");
   }
   await screen.findByText("2m 14s");
   for (const [label, value] of metrics) {
-    expect(within(screen.getByText(label).parentElement!).getByText(value)).toBeVisible();
+    expect(metric(label)).toHaveTextContent(value);
   }
 });

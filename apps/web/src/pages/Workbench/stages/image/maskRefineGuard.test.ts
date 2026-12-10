@@ -3,11 +3,12 @@ import type { AnnotationResponse } from "@/types";
 import { useDecisionDialogStore } from "@/components/ui/decisionDialog";
 import { maskRefineBlockReason, promptEmptyRasterMaskChoice } from "./useImageAnnotationActions";
 
-function settleDialog(value: boolean | string | null) {
-  const head = useDecisionDialogStore.getState().queue[0];
-  if (!head) throw new Error("decisionDialog 队列为空");
-  useDecisionDialogStore.getState().settle(value);
-  useDecisionDialogStore.getState().dispose();
+function settleDialog(value: string | null) {
+  const { queue, settle, dispose } = useDecisionDialogStore.getState();
+  const request = queue[0]?.request;
+  if (request?.kind !== "choice") throw new Error("未找到 Mask 决策");
+  settle(request, value);
+  dispose(request);
 }
 
 function annotation(

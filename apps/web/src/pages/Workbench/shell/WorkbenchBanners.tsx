@@ -2,6 +2,11 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useEffect, useState, type ReactNode } from "react";
 import type { TaskLockConflictDetail, TaskResponse } from "@/types";
+import {
+  REJECT_REASON_TYPE_LABELS,
+  REJECT_REASON_TYPE_ORDER,
+} from "@/pages/Review/rejectReasonTypes";
+import type { WorkbenchModeState } from "../modes/types";
 
 const BANNER_BASE = "flex items-center gap-1.5 border-b border-border px-3.5 py-1.5 text-sm";
 
@@ -15,19 +20,20 @@ interface WorkbenchBannersProps {
   lockError: string | null;
   lockConflict?: TaskLockConflictDetail | null;
   modeBanner?: ReactNode;
-  canWithdraw: boolean;
-  isWithdrawing: boolean;
-  isReopening: boolean;
-  isAcceptingRejection: boolean;
-  onWithdraw: () => void;
-  onReopen: () => void;
-  onAcceptRejection: () => void;
+  acceptRejection?: WorkbenchModeState["acceptRejection"];
 }
 
 function lockErrorText(lockError: string, lockConflict?: TaskLockConflictDetail | null): string {
   if (lockError === "Lock expired") return "任务锁已过期，请刷新页面";
   const name = lockConflict?.locked_by?.name?.trim();
   return name ? `该任务正被 ${name} 编辑` : "该任务正被其他用户编辑";
+}
+
+function rejectionFeedback(task: TaskResponse) {
+  if (!task.reject_reason_type) return task.reject_reason;
+  const type = REJECT_REASON_TYPE_ORDER.find((value) => value === task.reject_reason_type);
+  const label = type ? REJECT_REASON_TYPE_LABELS[type] : task.reject_reason_type;
+  return task.reject_reason ? `${label} · ${task.reject_reason}` : label;
 }
 
 export function WorkbenchBanners({
@@ -40,13 +46,7 @@ export function WorkbenchBanners({
   lockError,
   lockConflict,
   modeBanner,
-  canWithdraw,
-  isWithdrawing,
-  isReopening,
-  isAcceptingRejection,
-  onWithdraw,
-  onReopen,
-  onAcceptRejection,
+  acceptRejection,
 }: WorkbenchBannersProps) {
   const transientPending = Boolean(
     contentBlockedReason && contentBlockedPending && !contentBlockedDetail,
@@ -63,6 +63,7 @@ export function WorkbenchBanners({
   const showContentBlockedBanner = Boolean(
     contentBlockedReason && (!transientPending || showPendingBanner),
   );
+  const feedback = mode === "annotate" && task ? rejectionFeedback(task) : null;
   return (
     <>
       {showContentBlockedBanner && (
@@ -90,9 +91,7 @@ export function WorkbenchBanners({
 
       {modeBanner}
       {mode === "review" && task?.skip_reason && (
-        <div
-          className={`${BANNER_BASE} border-violet-500/40 bg-status-info-soft text-violet-700 dark:text-violet-300`}
-        >
+        <div className={`${BANNER_BASE} bg-status-info-soft text-status-info`}>
           <Icon name="warning" size={13} />
           标注员跳过此题 · 可通过（无目标即视为完成）或退回重派
         </div>
@@ -107,14 +106,6 @@ export function WorkbenchBanners({
             已提交质检 · 等待审核
             {task.reviewer_claimed_at && <span className="ml-2 opacity-70">· 审核员已介入</span>}
           </span>
-          <Button
-            size="sm"
-            disabled={!canWithdraw || isWithdrawing}
-            onClick={onWithdraw}
-            title={canWithdraw ? "撤回提交，回到编辑态" : "审核员已介入，无法撤回"}
-          >
-            撤回提交
-          </Button>
         </div>
       )}
       {mode === "annotate" && task?.status === "completed" && (
@@ -128,38 +119,35 @@ export function WorkbenchBanners({
               <span className="ml-2 text-xs opacity-70">· 历史重开 {task.reopened_count} 次</span>
             )}
           </span>
-          <Button size="sm" disabled={isReopening} onClick={onReopen}>
-            继续编辑
-          </Button>
         </div>
       )}
       {mode === "annotate" && task?.status === "rejected" && (
-        <div
-          className={`${BANNER_BASE} gap-2 bg-status-danger-soft px-3.5 py-2 text-status-danger`}
-        >
+        <div className="flex items-center gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-sm text-status-danger">
           <Icon name="warning" size={13} className="flex-shrink-0" />
           <span className="flex-1">
-            <b>审核员退回：</b>
-            {task.reject_reason}
+            <b>审核员退回</b>
+            {feedback && `：${feedback}`}
           </span>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={isAcceptingRejection}
-            onClick={onAcceptRejection}
-          >
-            接受退回开始重做
-          </Button>
+          {acceptRejection && (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={acceptRejection.pending}
+              onClick={acceptRejection.run}
+            >
+              接受退回开始重做
+            </Button>
+          )}
         </div>
       )}
-      {mode === "annotate" && task?.status === "in_progress" && task.reject_reason && (
+      {mode === "annotate" && task?.status === "in_progress" && feedback && (
         <div
           className={`${BANNER_BASE} items-start gap-2 bg-status-caution-soft px-3.5 py-2 text-muted-foreground`}
         >
           <Icon name="rotate-ccw" size={13} className="mt-px flex-shrink-0" />
           <span>
             重做中 · <b>退回原因：</b>
-            {task.reject_reason}
+            {feedback}
           </span>
         </div>
       )}
