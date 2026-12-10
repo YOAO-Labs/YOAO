@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
 
 import { ContextToolbar } from "./ContextToolbar";
 import { Button } from "@/components/ui/Button";
-import { Button as IconButton } from "@/components/shadcn/ui/button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { VariantSelector } from "@/components/ml/VariantSelector";
@@ -16,7 +14,11 @@ import {
   type JsonSchemaField,
   type JsonSchemaObject,
 } from "../components/SchemaForm";
-import { TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS } from "./workbenchToolbarChrome";
+import {
+  TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS,
+  TOOLBAR_SELECT_CLASS as SELECT_CLASS,
+  ToolPanelHeader,
+} from "./workbenchToolbarChrome";
 import {
   buildSecondaryInferencePayload,
   hasConfigurableParams,
@@ -38,8 +40,6 @@ interface Props {
   onEnsureAttributeFields?: (fields: AttributeField[]) => void;
 }
 
-const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const CONFIDENCE_KEYS = new Set([
   "confidence",
   "conf",
@@ -315,31 +315,17 @@ export function SecondaryInferenceBar({
     >
       {(close) => (
         <div data-testid="secondary-inference-bar" className="flex min-w-0 flex-col gap-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-                <Icon name="sparkles" size={16} />
-              </span>
-              <div className="min-w-0">
-                <h2 className="m-0 text-sm font-semibold">二次推理</h2>
-                <p className="mb-0 mt-1 text-xs text-muted-foreground">
-                  {selected.writeTarget === "attributes"
-                    ? "识别选中对象，补全属性"
-                    : "在选中区域内识别并创建子对象"}
-                </p>
-              </div>
-            </div>
-            <IconButton
-              size="icon-xs"
-              variant="ghost"
-              className="shrink-0 rounded-full text-muted-foreground"
-              aria-label="收起二次推理设置"
-              title="收起设置，继续标注"
-              onClick={close}
-            >
-              <X />
-            </IconButton>
-          </div>
+          <ToolPanelHeader
+            icon={<Icon name="sparkles" size={15} />}
+            title="二次推理"
+            subtitle={
+              selected.writeTarget === "attributes"
+                ? "识别选中对象，补全属性"
+                : "在选中区域内识别并创建子对象"
+            }
+            closeAriaLabel="收起二次推理设置"
+            onClose={close}
+          />
           <div className="grid min-w-0 grid-cols-2 gap-3">
             <label className="flex min-w-0 flex-col gap-1.5">
               <span className={FIELD_LABEL_CLASS}>识别能力</span>

@@ -1,11 +1,9 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 
 import { useEffect, useId, useState } from "react";
-import { X } from "lucide-react";
 
 import { ContextToolbar, type ContextToolbarAction } from "./ContextToolbar";
 import { Button } from "@/components/ui/Button";
-import { Button as IconButton } from "@/components/shadcn/ui/button";
 import { Icon } from "@/components/ui/Icon";
 import type {
   MLBackendCapability,
@@ -18,10 +16,13 @@ import type { SamPolarity, Tool } from "../state/useWorkbenchState";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
-import { TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS } from "./workbenchToolbarChrome";
-
-const SELECT_CLASS =
-  "h-8 min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+import { isWorkbenchToolIconId } from "./WorkbenchToolIcon";
+import {
+  StaticToolIcon,
+  TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS,
+  TOOLBAR_SELECT_CLASS as SELECT_CLASS,
+  ToolPanelHeader,
+} from "./workbenchToolbarChrome";
 
 export interface InteractiveToolBarProps {
   tool: Tool;
@@ -423,8 +424,8 @@ export function InteractiveToolBar({
                     title="输出形态"
                   >
                     <option value="box">框</option>
-                    <option value="mask">掩膜</option>
-                    <option value="both">框与掩膜</option>
+                    <option value="mask">Mask</option>
+                    <option value="both">框 + Mask</option>
                   </select>
                 </label>
               )}
@@ -457,7 +458,7 @@ export function InteractiveToolBar({
               />
             </label>
           )}
-          {compact && exemplarConfidenceControl}
+          {exemplarConfidenceControl}
           <div
             className={
               showSession || canCancelSession
@@ -679,29 +680,35 @@ export function InteractiveToolBar({
       panelSize="compact"
       summary={
         <>
-          <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={14} />
+          {!capabilityRecoveryOnly && isWorkbenchToolIconId(tool) ? (
+            <StaticToolIcon id={tool} group="ai" />
+          ) : (
+            <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={14} />
+          )}
           {!capabilityRecoveryOnly && (
             <>
               {supportsPolarity && polarityDot}
               {refinementSummary ? (
-                <span className="max-w-28 truncate text-sm" title={refinementSummary}>
+                <span className="max-w-28 truncate text-sm leading-none" title={refinementSummary}>
                   {refinementSummary}
                 </span>
               ) : (
                 <>
                   {summaryText && (
-                    <span className="max-w-24 truncate text-sm" title={summaryText}>
+                    <span className="max-w-24 truncate text-sm leading-none" title={summaryText}>
                       {summaryText}
                     </span>
                   )}
                   {outputLabel && (
-                    <span className="text-sm text-muted-foreground">{outputLabel}</span>
+                    <span className="text-sm leading-none text-muted-foreground">
+                      {outputLabel}
+                    </span>
                   )}
                 </>
               )}
               {totalCandidates > 0 && (
                 <span
-                  className="text-xs tabular-nums text-muted-foreground"
+                  className="text-xs leading-none tabular-nums text-muted-foreground"
                   aria-label={`候选 ${hasActiveCandidate ? activeCandidateIndex + 1 : 0} / ${totalCandidates}`}
                 >
                   {hasActiveCandidate ? activeCandidateIndex + 1 : 0}/{totalCandidates}
@@ -732,31 +739,19 @@ export function InteractiveToolBar({
     >
       {(close) => (
         <div className="flex min-w-0 flex-col gap-3" data-workbench-ai-toolbar>
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
-                <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={16} />
-              </span>
-              <div className="min-w-0">
-                <h2 className="m-0 text-sm font-semibold">
-                  {capabilityRecoveryOnly ? "AI 连接" : meta.label}
-                </h2>
-                <p className="mb-0 mt-1 text-xs text-muted-foreground">
-                  {capabilityRecoveryOnly ? "恢复模型连接后继续标注" : hint}
-                </p>
-              </div>
-            </div>
-            <IconButton
-              size="icon-xs"
-              variant="ghost"
-              className="shrink-0 rounded-full text-muted-foreground"
-              aria-label="收起 AI 设置"
-              title="收起设置，继续标注"
-              onClick={close}
-            >
-              <X />
-            </IconButton>
-          </div>
+          <ToolPanelHeader
+            icon={
+              !capabilityRecoveryOnly && isWorkbenchToolIconId(tool) ? (
+                <StaticToolIcon id={tool} group="ai" size={16} />
+              ) : (
+                <Icon name={capabilityRecoveryOnly ? "info" : meta.icon} size={15} />
+              )
+            }
+            title={capabilityRecoveryOnly ? "AI 连接" : meta.label}
+            subtitle={capabilityRecoveryOnly ? "恢复模型连接后继续标注" : (hint ?? undefined)}
+            closeAriaLabel="收起 AI 设置"
+            onClose={close}
+          />
           {renderPrimary(false)}
           <button
             type="button"
@@ -861,8 +856,6 @@ export function InteractiveToolBar({
                   </div>
                 )}
               </div>
-
-              {exemplarConfidenceControl}
             </div>
 
             <p

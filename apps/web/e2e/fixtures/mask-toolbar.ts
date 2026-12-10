@@ -23,6 +23,16 @@ export async function openMaskSettings(page: Page) {
   await expect(openToolbar).toBeVisible();
 }
 
+export async function openMaskSettingsTab(
+  page: Page,
+  tabName: "基础参数" | "区域与组件" | "形态学" | "派生与合并",
+) {
+  await openMaskSettings(page);
+  const toolbar = page.getByTestId("mask-toolbar");
+  const pattern = tabName === "形态学" ? /^形态学/ : new RegExp(`^${tabName}$`);
+  await toolbar.getByRole("tab", { name: pattern }).click();
+}
+
 export async function closeMaskSettings(page: Page) {
   const toolbar = page.getByTestId("mask-toolbar");
   if ((await toolbar.locator(':scope:not([aria-hidden="true"])').count()) > 0) {

@@ -682,6 +682,18 @@ export function buildWorkbenchLayoutProps(
             taskId={taskId}
             stageKind={stageKind}
             isVideoTask={isVideoTask}
+            reviewMode={mode === "review"}
+            tool={s.tool}
+            videoTool={s.videoTool}
+            bboxCreationMode={s.bboxCreationMode}
+            onSetBboxCreationMode={s.setBboxCreationMode}
+            workbenchConfig={s.workbenchConfig}
+            onUpdateWorkbenchConfig={s.updateWorkbenchConfig}
+            lockedFields={
+              currentProject?.rendering_config?.controlPointsSize != null
+                ? new Set(["controlPointsSize"] as const)
+                : undefined
+            }
             isLocked={isLocked}
             isLockedForActions={isLockedForActions}
             currentProject={currentProject}

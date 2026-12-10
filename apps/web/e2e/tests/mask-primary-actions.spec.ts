@@ -1,4 +1,4 @@
-import { openMaskSettings, closeMaskSettings } from "../fixtures/mask-toolbar";
+import { openMaskSettings, openMaskSettingsTab, closeMaskSettings } from "../fixtures/mask-toolbar";
 import { openSelectedMaskEditor } from "../helpers/mask-selection";
 import { json, waitForApiWrite } from "../helpers/api-response";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -59,9 +59,12 @@ async function beginEdit(page: Page, annotationId: string) {
   await expect(page.getByTestId("mask-primary-action")).toHaveText("已保存");
 }
 async function chooseAdvanced(page: Page, name: string) {
-  await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
-  await page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toBeHidden();
+  const tab =
+    name === "膨胀" || name === "腐蚀" || name === "开运算" || name === "闭运算"
+      ? "形态学"
+      : "区域与组件";
+  await openMaskSettingsTab(page, tab);
+  await page.getByTestId("mask-toolbar").getByRole("button", { name, exact: true }).click();
 }
 async function primaryKey(page: Page, key = "Enter") {
   await closeMaskSettings(page);
@@ -202,7 +205,7 @@ test.describe("Mask phase primary actions", () => {
     await expect(page.getByTestId("mask-primary-action")).toHaveText("保存 Mask");
     await expect(page.getByTitle("撤销笔画 (Ctrl+Z)")).toBeEnabled();
 
-    await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
+    await openMaskSettingsTab(page, "区域与组件");
     await page.getByLabel("组件与孔洞面积阈值").fill("100000");
     await page.getByRole("button", { name: /去除小组件/ }).click();
     await expect(page.getByTestId("mask-primary-action")).toHaveText("应用区域预览");

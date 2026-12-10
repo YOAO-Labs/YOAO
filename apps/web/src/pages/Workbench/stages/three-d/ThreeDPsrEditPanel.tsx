@@ -33,7 +33,19 @@ const RESET_BTN =
 const EDIT_ROW =
   "flex gap-1.5 [&_input]:flex-1 [&_input]:min-w-0 [&_input]:px-1.5 [&_input]:py-1 [&_input]:rounded-sm [&_input]:border [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground [&_input]:text-sm";
 const DELETE_BTN =
-  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-rose-600 dark:border-rose-400 bg-transparent text-status-danger cursor-pointer text-sm hover:bg-rose-600 dark:hover:bg-rose-400 hover:text-white dark:hover:text-white";
+  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-status-danger bg-transparent text-status-danger cursor-pointer text-sm hover:bg-status-danger-soft";
+
+const PSR_FIELD_ARIA_LABELS: Record<PsrField, string> = {
+  cx: "中心 X",
+  cy: "中心 Y",
+  cz: "中心 Z",
+  l: "长度 L",
+  w: "宽度 W",
+  h: "高度 H",
+  yaw: "偏航角 Yaw",
+  pitch: "俯仰角 Pitch",
+  roll: "翻滚角 Roll",
+};
 
 export interface ThreeDPsrEditPanelProps {
   editPanelRef: Ref<HTMLDivElement>;
@@ -231,14 +243,11 @@ export function ThreeDPsrEditPanel({
                         贴地
                       </button>
                     </Tooltip>
-                    <button
-                      type="button"
-                      className={BTN}
-                      onClick={onFitYaw}
-                      title="贴朝向(实验):点云稀疏时主轴可能反转 180°"
-                    >
-                      朝向⚗
-                    </button>
+                    <Tooltip name="朝向拟合（实验）" desc="点云稀疏时主轴可能反转 180°" side="top">
+                      <button type="button" className={BTN} onClick={onFitYaw}>
+                        朝向
+                      </button>
+                    </Tooltip>
                   </div>
                 )}
                 {PSR_GROUPS.map((g) => (
@@ -264,7 +273,7 @@ export function ThreeDPsrEditPanel({
                           step={g.step}
                           min={g.min}
                           value={form[k]}
-                          aria-label={k}
+                          aria-label={PSR_FIELD_ARIA_LABELS[k]}
                           disabled={!selectedPsrEditable}
                           onChange={(e) => onFieldChange(k, e.target.value)}
                           onBlur={() => onFieldBlur(k)}

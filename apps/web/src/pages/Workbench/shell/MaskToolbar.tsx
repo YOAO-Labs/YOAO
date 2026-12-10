@@ -4,25 +4,20 @@ import { useState } from "react";
 import {
   Brush,
   Check,
-  ChevronDown,
   Eraser,
   Lasso,
+  PaintBucket,
   Redo2,
   RotateCcw,
-  Undo2,
-  X,
-  PaintBucket,
   Scissors,
-  Shapes,
+  Undo2,
 } from "lucide-react";
-import { Icon } from "@/components/ui/Icon";
-import { Button, buttonVariants } from "@/components/shadcn/ui/button";
-import { DropdownMenu } from "@/components/ui/DropdownMenu";
-import { ContextToolbar } from "./ContextToolbar";
-import { Field, FieldLabel } from "@/components/shadcn/ui/field";
+import { Button } from "@/components/shadcn/ui/button";
 import { Input } from "@/components/shadcn/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { ContextToolbar } from "./ContextToolbar";
 import {
   MASK_BRUSH_MAX_PX,
   MASK_BRUSH_MIN_PX,
@@ -43,12 +38,14 @@ import {
   MASK_EDIT_BLOCK_REASON_LABELS,
   type MaskPrimaryActions,
 } from "../state/maskPrimaryActions";
-import { TOOLBAR_FIELD_LABEL_CLASS } from "./workbenchToolbarChrome";
-
-const ACTION =
-  "block w-full rounded-sm px-2 py-1.5 text-left text-sm enabled:hover:bg-accent focus-visible:bg-accent disabled:opacity-50";
-const HEADING = "px-2 py-1.5 text-sm font-medium";
-const CHOICE = "flex cursor-pointer items-center gap-2 px-2 py-1 text-sm";
+import {
+  StaticToolIcon,
+  ToolNoticeBanner,
+  ToolPanelFooter,
+  ToolPanelHeader,
+  ToolPanelSection,
+  ToolParamSlider,
+} from "./workbenchToolbarChrome";
 
 interface MaskToolbarProps {
   actions: MaskPrimaryActions;
@@ -139,6 +136,8 @@ const POINTER_TOOLS = [
   { value: "lasso_subtract", Icon: Lasso, label: "套索扣除", text: "扣除", title: "套索扣除" },
 ] as const;
 
+type MaskSettingsTab = "basic" | "region" | "morph" | "derive";
+
 export function MaskToolbar({
   actions,
   onPrimaryAction,
@@ -179,21 +178,12 @@ export function MaskToolbar({
 }: MaskToolbarProps) {
   const currentToolLabel =
     tool === "brush" ? "笔刷" : tool === "erase" ? "橡皮" : (operationLabel[tool] ?? "Mask 工具");
-  const CurrentToolIcon =
-    tool === "brush"
-      ? Brush
-      : tool === "erase"
-        ? Eraser
-        : tool.startsWith("lasso")
-          ? Lasso
-          : tool.startsWith("fill") || tool === "hole_fill"
-            ? PaintBucket
-            : tool === "slice_mask"
-              ? Scissors
-              : Shapes;
+  const isVideoTrack = onCommitAndPropagate !== undefined;
+  const [activeTab, setActiveTab] = useState<MaskSettingsTab>("basic");
   const [componentThreshold, setComponentThreshold] = useState(16);
   const [morphologyRadius, setMorphologyRadius] = useState(1);
   const [kernelShape, setKernelShape] = useState<MaskKernelShape>("disk");
+
   const runMorphology = (operation: "dilate" | "erode" | "open" | "close") => {
     void onRunOperation(operation, {
       type: "morphology",
@@ -202,366 +192,64 @@ export function MaskToolbar({
       radius: morphologyRadius,
     });
   };
+
+  const badgeTone =
+    phase === "error" ? "danger" : dirty || phase === "saving" ? "caution" : "neutral";
+
   const renderSettings = (close: () => void) => (
     <>
-      <div className="flex items-center gap-2" data-testid="mask-toolbar-header">
-        <span className="flex size-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Icon name="brush" size={13} />
-        </span>
-        <b className="text-sm font-semibold tracking-wide">Mask 编辑</b>
-        <span
-          className={cn(
-            "rounded-full bg-muted px-2 py-0.5 text-xs font-medium",
-            dirty ? "text-status-caution" : "text-muted-foreground",
-          )}
-        >
-          {phaseLabel[phase]}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="ml-auto rounded-full text-muted-foreground"
-          aria-label="收起 Mask 设置"
-          title="收起设置，继续绘制"
-          onClick={() => close()}
-        >
-          <X />
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2" data-testid="mask-toolbar-controls">
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          <SegmentedControl
-            value={POINTER_TOOLS.find(({ value }) => value === tool)?.value ?? null}
-            disabled={!canEdit}
-            aria-label="Mask pointer 工具"
-            className="[&_button]:h-6 [&_button]:gap-1 [&_button]:px-2 [&_svg]:size-3"
-            onValueChange={(next) => {
-              if (next !== null) onSetTool(next);
-            }}
-          >
-            {POINTER_TOOLS.map(({ value, Icon, label, text, title }) => (
-              <SegmentedControlItem key={value} value={value} title={title} aria-label={label}>
-                <Icon />
-                {text}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-
-          <DropdownMenu
-            align="start"
-            panelAriaLabel="Mask 高级工具"
-            panelClassName="z-workbench-top max-h-[min(32rem,var(--available-height))] w-72"
-            trigger={(trigger) => (
-              <button
-                {...trigger}
-                type="button"
-                data-workbench-tool-menu-trigger
-                className={buttonVariants({ variant: "outline", size: "xs" })}
-                disabled={!canEdit}
-                title="Mask 高级工具"
-              >
-                <span>{operationLabel[tool] ?? "高级"}</span>
-                <ChevronDown />
-              </button>
-            )}
-            content={({ Close, close }) => (
-              <>
-                <h3 className={HEADING}>区域工具</h3>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("fill_add")}
-                >
-                  填充命中区域
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("fill_subtract")}
-                >
-                  擦除命中区域
-                </Close>
-                <hr className="my-1 border-border" />
-                <h3 className={HEADING}>组件与孔洞</h3>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("component_keep")}
-                >
-                  保留命中组件
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("component_delete")}
-                >
-                  删除命中组件
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("component_copy")}
-                >
-                  复制命中组件为新实例
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() => onSetTool("hole_fill")}
-                >
-                  填充命中孔洞
-                </Close>
-                <label className="flex items-center gap-2 px-2 py-1.5 text-sm">
-                  面积阈值
-                  <Input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={componentThreshold}
-                    aria-label="组件与孔洞面积阈值"
-                    onChange={(event) =>
-                      setComponentThreshold(
-                        Math.max(1, Number.parseInt(event.target.value, 10) || 1),
-                      )
-                    }
-                    className="h-7 w-20"
-                  />
-                  <span className="text-xs text-muted-foreground">px</span>
-                </label>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() =>
-                    void onRunOperation("deburr", {
-                      type: "remove_small_components",
-                      maxArea: componentThreshold,
-                      connectivity,
-                    })
-                  }
-                >
-                  去除小组件（≤ {componentThreshold}px）
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() =>
-                    void onRunOperation("fill_holes_small", {
-                      type: "fill_holes",
-                      mode: "max_area",
-                      maxArea: componentThreshold,
-                    })
-                  }
-                >
-                  填充小孔洞（≤ {componentThreshold}px）
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() =>
-                    void onRunOperation("fill_holes_all", { type: "fill_holes", mode: "all" })
-                  }
-                >
-                  填充全部孔洞
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() =>
-                    void onRunInstanceOperation("split_components", {
-                      type: "split_components",
-                      keep: "largest",
-                      connectivity,
-                    })
-                  }
-                >
-                  拆分全部组件（保留最大）
-                </Close>
-                <hr className="my-1 border-border" />
-                <h3 className={HEADING}>派生与转换</h3>
-                {sliceUnavailableReason !== undefined && (
-                  <Close
-                    className={ACTION}
-                    disabled={sliceUnavailableReason !== null || dirty || largeCanvas}
-                    title={
-                      sliceUnavailableReason ??
-                      (dirty ? "请先保存当前 Mask 草稿" : "拖动两点定义切线，预览后确认")
-                    }
-                    onClick={() => onSetTool("slice_mask")}
-                  >
-                    直线切割为两个实例
-                  </Close>
-                )}
-                <Close
-                  className={ACTION}
-                  disabled={!onOpenConversion || dirty || largeCanvas}
-                  title={
-                    largeCanvas
-                      ? "大画布全图转换超出同步预算"
-                      : dirty
-                        ? "请先保存当前 Mask 草稿"
-                        : "打开标注转换中心"
-                  }
-                  onClick={() => onOpenConversion?.()}
-                >
-                  转为紧致 BBox / Polygon
-                </Close>
-                {onPrepareJoin && (
-                  <>
-                    {joinSupportsReplace && (
-                      <Close
-                        className={ACTION}
-                        disabled={!canPrepareJoin || largeCanvas}
-                        onClick={() => onPrepareJoin("replace_sources")}
-                      >
-                        合并已选 Mask（替换来源）
-                      </Close>
-                    )}
-                    <Close
-                      className={ACTION}
-                      disabled={!canPrepareJoin || largeCanvas}
-                      onClick={() => onPrepareJoin("preserve_sources")}
-                    >
-                      合并为副本（保留来源）
-                    </Close>
-                  </>
-                )}
-                {onPrepareOverlap && (
-                  <>
-                    <Close
-                      className={ACTION}
-                      disabled={largeCanvas}
-                      onClick={() => onPrepareOverlap("erase_same_class")}
-                    >
-                      预览同类严格非重叠
-                    </Close>
-                    <Close
-                      className={ACTION}
-                      disabled={largeCanvas}
-                      onClick={() => onPrepareOverlap("erase_all")}
-                    >
-                      预览全类严格非重叠
-                    </Close>
-                  </>
-                )}
-                <hr className="my-1 border-border" />
-                <h3 className={HEADING}>{largeCanvas ? "形态学（当前视口 ROI）" : "形态学"}</h3>
-                <label className="flex items-center gap-2 px-2 py-1.5 text-sm">
-                  半径
-                  <Input
-                    type="number"
-                    min={1}
-                    max={32}
-                    step={1}
-                    value={morphologyRadius}
-                    aria-label="形态学半径"
-                    onChange={(event) =>
-                      setMorphologyRadius(
-                        Math.max(1, Math.min(32, Number.parseInt(event.target.value, 10) || 1)),
-                      )
-                    }
-                    className="h-7 w-16"
-                  />
-                </label>
-                <fieldset>
-                  <legend className={HEADING}>结构元素</legend>
-                  {(["disk", "square"] as const).map((shape) => (
-                    <label className={CHOICE} key={shape}>
-                      <input
-                        type="radio"
-                        name="mask-kernel"
-                        checked={kernelShape === shape}
-                        onChange={() => setKernelShape(shape)}
-                        onClick={close}
-                      />
-                      {shape === "disk" ? "圆盘 kernel" : "方形 kernel"}
-                    </label>
-                  ))}
-                </fieldset>
-                <Close className={ACTION} onClick={() => runMorphology("dilate")}>
-                  膨胀
-                </Close>
-                <Close className={ACTION} onClick={() => runMorphology("erode")}>
-                  腐蚀
-                </Close>
-                <Close className={ACTION} onClick={() => runMorphology("open")}>
-                  开运算
-                </Close>
-                <Close className={ACTION} onClick={() => runMorphology("close")}>
-                  闭运算
-                </Close>
-                <Close
-                  className={ACTION}
-                  disabled={largeCanvas}
-                  onClick={() =>
-                    void onRunOperation("smooth", {
-                      type: "smooth",
-                      kernelShape,
-                      radius: morphologyRadius,
-                    })
-                  }
-                >
-                  边界平滑（闭→开）
-                </Close>
-                <hr className="my-1 border-border" />
-                <fieldset>
-                  <legend className={HEADING}>笔刷形状</legend>
-                  {(["circle", "square"] as const).map((shape) => (
-                    <label className={CHOICE} key={shape}>
-                      <input
-                        type="radio"
-                        name="mask-brush"
-                        checked={brushShape === shape}
-                        onChange={() => onSetBrushShape(shape)}
-                        onClick={close}
-                      />
-                      {shape === "circle" ? "圆形硬边" : "方形硬边"}
-                    </label>
-                  ))}
-                </fieldset>
-                <fieldset>
-                  <legend className={HEADING}>连通邻域</legend>
-                  {([4, 8] as const).map((value) => (
-                    <label className={CHOICE} key={value}>
-                      <input
-                        type="radio"
-                        name="mask-connectivity"
-                        checked={connectivity === value}
-                        onChange={() => onSetConnectivity(value)}
-                        onClick={close}
-                      />
-                      {value} 邻域
-                    </label>
-                  ))}
-                </fieldset>
-              </>
-            )}
+      <ToolPanelHeader
+        testId="mask-toolbar-header"
+        icon={
+          <StaticToolIcon
+            id={isVideoTrack ? "mask-track" : "mask"}
+            group={isVideoTrack ? "track" : "draw"}
+            size={16}
           />
-        </div>
-        <div className="flex min-w-0 basis-56 grow items-center justify-end gap-2">
+        }
+        title={isVideoTrack ? "Mask 轨迹编辑" : "Mask 编辑"}
+        hotkey="M"
+        badge={phaseLabel[phase]}
+        badgeTone={badgeTone}
+        closeAriaLabel="收起 Mask 设置"
+        closeTitle="收起设置，继续绘制"
+        onClose={close}
+      />
+
+      <div className="flex flex-wrap items-center gap-2" data-testid="mask-toolbar-controls">
+        <SegmentedControl
+          value={POINTER_TOOLS.find(({ value }) => value === tool)?.value ?? null}
+          disabled={!canEdit}
+          aria-label="Mask 绘制子工具"
+          className="[&_button]:h-6 [&_button]:gap-1 [&_button]:px-2 [&_svg]:size-3"
+          onValueChange={(next) => {
+            if (next !== null) onSetTool(next);
+          }}
+        >
+          {POINTER_TOOLS.map(({ value, Icon, label, text, title }) => (
+            <SegmentedControlItem key={value} value={value} title={title} aria-label={label}>
+              <Icon />
+              {text}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+
+        <div className="flex min-w-40 flex-1 items-center justify-end gap-2">
           {(tool === "brush" || tool === "erase") && (
-            <Field
-              orientation="horizontal"
-              className="min-w-0 flex-1 gap-2 [&>[data-slot=field-label]]:flex-none"
-            >
-              <FieldLabel htmlFor="mask-radius" className={TOOLBAR_FIELD_LABEL_CLASS}>
-                半径
-              </FieldLabel>
-              <Input
-                id="mask-radius"
-                type="range"
+            <div className="min-w-0 flex-1">
+              <ToolParamSlider
+                inputId="mask-radius"
+                inputTestId="mask-radius-slider"
+                label="半径"
+                value={radius}
                 min={MASK_BRUSH_MIN_PX}
                 max={MASK_BRUSH_MAX_PX}
                 step={1}
-                value={radius}
+                unit="px"
                 disabled={!canEdit}
-                onChange={(event) => onSetRadius(Number.parseInt(event.target.value, 10))}
-                className="h-5 min-w-12 flex-1 border-0 px-0 py-0 shadow-none"
-                data-testid="mask-radius-slider"
+                onChange={(next) => onSetRadius(Math.round(next))}
               />
-              <span className="mono min-w-8 text-right text-sm tabular-nums text-foreground">
-                {radius}px
-              </span>
-            </Field>
+            </div>
           )}
 
           <div
@@ -594,40 +282,392 @@ export function MaskToolbar({
           </div>
         </div>
       </div>
+
+      <ToolPanelSection first={false}>
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
+          <TabsList className="w-full" aria-label="Mask 高级设置分组">
+            <TabsTrigger value="basic">基础参数</TabsTrigger>
+            <TabsTrigger value="region">区域与组件</TabsTrigger>
+            <TabsTrigger value="morph">{largeCanvas ? "形态学 (ROI)" : "形态学"}</TabsTrigger>
+            <TabsTrigger value="derive">派生与合并</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="basic" className="pt-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs text-muted-foreground">笔刷形状</span>
+                <SegmentedControl
+                  value={brushShape}
+                  disabled={!canEdit}
+                  aria-label="笔刷形状"
+                  onValueChange={(next) => {
+                    if (next !== null) onSetBrushShape(next);
+                  }}
+                >
+                  <SegmentedControlItem value="circle">圆形硬边</SegmentedControlItem>
+                  <SegmentedControlItem value="square">方形硬边</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs text-muted-foreground">连通邻域</span>
+                <SegmentedControl
+                  value={String(connectivity) as "4" | "8"}
+                  disabled={!canEdit}
+                  aria-label="连通邻域"
+                  onValueChange={(next) => {
+                    if (next !== null) onSetConnectivity(Number(next) as MaskConnectivity);
+                  }}
+                >
+                  <SegmentedControlItem value="4">4 邻域</SegmentedControlItem>
+                  <SegmentedControlItem value="8">8 邻域</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="region" className="flex flex-col gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "fill_add" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("fill_add")}
+              >
+                <PaintBucket />
+                填充命中区域
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "fill_subtract" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("fill_subtract")}
+              >
+                擦除命中区域
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "component_keep" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("component_keep")}
+              >
+                保留命中组件
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "component_delete" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("component_delete")}
+              >
+                删除命中组件
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "component_copy" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("component_copy")}
+              >
+                复制命中组件为新实例
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "hole_fill" ? "default" : "outline"}
+                disabled={!canEdit || largeCanvas}
+                onClick={() => onSetTool("hole_fill")}
+              >
+                填充命中孔洞
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                面积阈值
+                <Input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={componentThreshold}
+                  disabled={!canEdit || largeCanvas}
+                  aria-label="组件与孔洞面积阈值"
+                  onChange={(event) =>
+                    setComponentThreshold(Math.max(1, Number.parseInt(event.target.value, 10) || 1))
+                  }
+                  className="h-(--sc-ctrl-h-xs) w-16 font-sans tabular-nums"
+                />
+                <span>px</span>
+              </label>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={!canEdit || largeCanvas}
+                onClick={() =>
+                  void onRunOperation("deburr", {
+                    type: "remove_small_components",
+                    maxArea: componentThreshold,
+                    connectivity,
+                  })
+                }
+              >
+                去除小组件（≤ {componentThreshold}px）
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={!canEdit || largeCanvas}
+                onClick={() =>
+                  void onRunOperation("fill_holes_small", {
+                    type: "fill_holes",
+                    mode: "max_area",
+                    maxArea: componentThreshold,
+                  })
+                }
+              >
+                填充小孔洞（≤ {componentThreshold}px）
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={!canEdit || largeCanvas}
+                onClick={() =>
+                  void onRunOperation("fill_holes_all", { type: "fill_holes", mode: "all" })
+                }
+              >
+                填充全部孔洞
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={!canEdit || largeCanvas}
+                onClick={() =>
+                  void onRunInstanceOperation("split_components", {
+                    type: "split_components",
+                    keep: "largest",
+                    connectivity,
+                  })
+                }
+              >
+                拆分全部组件（保留最大）
+              </Button>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="morph" className="flex flex-col gap-2.5 pt-2">
+            <div className="grid grid-cols-2 items-center gap-3">
+              <ToolParamSlider
+                label="核半径"
+                ariaLabel="形态学半径"
+                value={morphologyRadius}
+                min={1}
+                max={32}
+                step={1}
+                unit="px"
+                disabled={!canEdit}
+                onChange={(next) =>
+                  setMorphologyRadius(Math.max(1, Math.min(32, Math.round(next))))
+                }
+              />
+              <div className="flex items-center justify-end gap-2">
+                <span className="text-xs text-muted-foreground">结构元素</span>
+                <SegmentedControl
+                  value={kernelShape}
+                  disabled={!canEdit}
+                  aria-label="形态学结构元素"
+                  onValueChange={(next) => {
+                    if (next !== null) setKernelShape(next);
+                  }}
+                >
+                  <SegmentedControlItem value="disk">圆盘</SegmentedControlItem>
+                  <SegmentedControlItem value="square">方形</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canEdit}
+                onClick={() => runMorphology("dilate")}
+              >
+                膨胀
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canEdit}
+                onClick={() => runMorphology("erode")}
+              >
+                腐蚀
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canEdit}
+                onClick={() => runMorphology("open")}
+              >
+                开运算
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canEdit}
+                onClick={() => runMorphology("close")}
+              >
+                闭运算
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canEdit || largeCanvas}
+                onClick={() =>
+                  void onRunOperation("smooth", {
+                    type: "smooth",
+                    kernelShape,
+                    radius: morphologyRadius,
+                  })
+                }
+              >
+                边界平滑（闭→开）
+              </Button>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="derive" className="flex flex-wrap items-center gap-1.5 pt-2">
+            {sliceUnavailableReason !== undefined && (
+              <Button
+                type="button"
+                size="xs"
+                variant={tool === "slice_mask" ? "default" : "outline"}
+                disabled={!canEdit || sliceUnavailableReason !== null || dirty || largeCanvas}
+                title={
+                  sliceUnavailableReason ??
+                  (dirty ? "请先保存当前 Mask 草稿" : "拖动两点定义切线，预览后确认")
+                }
+                onClick={() => onSetTool("slice_mask")}
+              >
+                <Scissors />
+                直线切割为两个实例
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={!canEdit || !onOpenConversion || dirty || largeCanvas}
+              title={
+                largeCanvas
+                  ? "大画布全图转换超出同步预算"
+                  : dirty
+                    ? "请先保存当前 Mask 草稿"
+                    : "打开标注转换中心"
+              }
+              onClick={() => onOpenConversion?.()}
+            >
+              转为紧致 BBox / Polygon
+            </Button>
+            {onPrepareJoin && (
+              <>
+                {joinSupportsReplace && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={!canEdit || !canPrepareJoin || largeCanvas}
+                    onClick={() => onPrepareJoin("replace_sources")}
+                  >
+                    合并已选 Mask（替换来源）
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || !canPrepareJoin || largeCanvas}
+                  onClick={() => onPrepareJoin("preserve_sources")}
+                >
+                  合并为副本（保留来源）
+                </Button>
+              </>
+            )}
+            {onPrepareOverlap && (
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || largeCanvas}
+                  onClick={() => onPrepareOverlap("erase_same_class")}
+                >
+                  预览同类严格非重叠
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || largeCanvas}
+                  onClick={() => onPrepareOverlap("erase_all")}
+                >
+                  预览全类严格非重叠
+                </Button>
+              </>
+            )}
+          </TabsContent>
+        </Tabs>
+      </ToolPanelSection>
+
       {!canEdit && editBlockReason && (
-        <span className="basis-full text-sm text-status-caution" role="status">
+        <ToolNoticeBanner tone="caution">
           不可编辑：{MASK_EDIT_BLOCK_REASON_LABELS[editBlockReason]}
-        </span>
+        </ToolNoticeBanner>
       )}
       {largeCanvas && (
-        <span className="basis-full text-sm text-muted-foreground" role="status">
+        <ToolNoticeBanner tone="caution">
           大画布分块模式：形态学仅作用当前视口，全图扫描工具已禁用
-        </span>
+        </ToolNoticeBanner>
       )}
       {tool === "slice_mask" && !instanceOperationPreview && (
-        <span className="basis-full text-xs text-muted-foreground" role="status">
+        <ToolNoticeBanner tone="info">
           拖动两点定义直线，松手预览两块；较大块保留来源，像素相等时沿切线左侧保留。
-        </span>
+        </ToolNoticeBanner>
       )}
 
       {operationPreview && (
-        <div className="flex basis-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-2 py-1">
-          <span className="text-sm font-medium text-foreground">
+        <ToolNoticeBanner tone="info">
+          <strong className="font-medium text-foreground">
             {operationLabel[operationPreview.name] ?? operationPreview.name}
+          </strong>{" "}
+          · 变化 <span className="tabular-nums">{operationPreview.report.changedPixels} px</span> ·
+          面积{" "}
+          <span className="tabular-nums">
+            {operationPreview.report.beforeArea}→{operationPreview.report.afterArea}
+          </span>{" "}
+          · 组件{" "}
+          <span className="tabular-nums">
+            {operationPreview.report.beforeComponents}→{operationPreview.report.afterComponents}
+          </span>{" "}
+          · 孔洞{" "}
+          <span className="tabular-nums">
+            {operationPreview.report.beforeHoles}→{operationPreview.report.afterHoles}
           </span>
-          <span className="text-xs text-muted-foreground">
-            变化 {operationPreview.report.changedPixels} px
-          </span>
-          <span className="text-xs text-muted-foreground">
-            面积 {operationPreview.report.beforeArea}→{operationPreview.report.afterArea}· 组件{" "}
-            {operationPreview.report.beforeComponents}→{operationPreview.report.afterComponents}·
-            孔洞 {operationPreview.report.beforeHoles}→{operationPreview.report.afterHoles}
-          </span>
-        </div>
+        </ToolNoticeBanner>
       )}
+
       {instanceOperationPreview && (
-        <div className="flex max-w-3xl basis-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-2 py-1">
-          <span className="text-sm font-medium text-foreground">
+        <div className="flex max-w-3xl basis-full flex-wrap items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5">
+          <span className="text-xs font-medium text-foreground">
             {instanceOperationPreview.plan.kind === "copy_component"
               ? "复制组件"
               : instanceOperationPreview.plan.kind === "copy_keyframe"
@@ -640,7 +680,7 @@ export function MaskToolbar({
                       ? "直线切割"
                       : "拆分组件"}
           </span>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs tabular-nums text-muted-foreground">
             {instanceOperationPreview.plan.sourceCount} 个来源 →{" "}
             {instanceOperationPreview.plan.resultCount} 个结果
           </span>
@@ -649,11 +689,14 @@ export function MaskToolbar({
           )}
           {instancePreviewRows.length > 0 && (
             <ScrollArea
-              className="flex max-h-20 basis-full flex-wrap gap-x-3 gap-y-1 overflow-y-auto border-t border-border pt-1"
+              className="flex max-h-20 basis-full flex-wrap gap-x-3 gap-y-1 overflow-y-auto overscroll-contain border-t border-border pt-1"
               aria-label="受影响 Mask 对象"
             >
               {instancePreviewRows.map((row) => (
-                <span key={row.annotationId} className="text-xs text-muted-foreground">
+                <span
+                  key={row.annotationId}
+                  className="font-mono text-xs tabular-nums text-muted-foreground"
+                >
                   {row.annotationId.slice(0, 8)}·v{row.version ?? "?"}
                   {row.changedPixels === null ? "" : `·${row.changedPixels}px`}·
                   {row.status === "delete"
@@ -670,90 +713,73 @@ export function MaskToolbar({
           <span className="text-xs text-status-caution">待原子提交</span>
         </div>
       )}
+
       {instanceCommitError && (
-        <div
-          className="flex basis-full items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1"
-          role="alert"
-        >
-          <span className="text-sm text-destructive">
-            <CopyableError message={instanceCommitError} />
-          </span>
-        </div>
+        <ToolNoticeBanner tone="danger">
+          <CopyableError message={instanceCommitError} />
+        </ToolNoticeBanner>
       )}
       {operationStatus === "error" && (
-        <div
-          className="flex basis-full items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1"
-          role="alert"
-        >
-          <span className="text-sm text-destructive">
-            高级操作失败：
-            <CopyableError
-              message={
-                operationError instanceof Error
-                  ? operationError.message
-                  : String(operationError ?? "未知错误")
-              }
-            />
-          </span>
-        </div>
+        <ToolNoticeBanner tone="danger">
+          高级操作失败：
+          <CopyableError
+            message={
+              operationError instanceof Error
+                ? operationError.message
+                : String(operationError ?? "未知错误")
+            }
+          />
+        </ToolNoticeBanner>
       )}
 
-      <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 pt-2"
-        data-testid="mask-toolbar-footer"
+      <ToolPanelFooter
+        testId="mask-toolbar-footer"
+        hintTestId="mask-action-hint"
+        hint={actions.hint}
       >
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="mask-action-hint"
-          className="min-w-0 flex-1 text-xs text-muted-foreground"
+        <Button
+          data-testid="mask-secondary-action"
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={onSecondaryAction}
+          disabled={actions.secondary.disabled}
+          title={`${actions.secondary.label} (Esc)`}
         >
-          {actions.hint}
-        </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {actions.secondary.label}
+        </Button>
+        <Button
+          data-testid="mask-primary-action"
+          type="button"
+          size="xs"
+          variant={actions.primary.kind === "none" ? "ghost" : "default"}
+          onClick={onPrimaryAction}
+          disabled={actions.primary.disabled}
+          title={`${actions.primary.label} (Enter) · ${actions.primary.description}`}
+        >
+          {["save", "apply_region", "commit_instances"].includes(actions.primary.kind) ? (
+            <Check />
+          ) : actions.primary.kind !== "none" ? (
+            <RotateCcw />
+          ) : null}
+          {actions.primary.label}
+        </Button>
+        {onCommitAndPropagate && (
           <Button
-            data-testid="mask-secondary-action"
             type="button"
             size="xs"
-            variant="outline"
-            onClick={onSecondaryAction}
-            disabled={actions.secondary.disabled}
-            title={`${actions.secondary.label} (Esc)`}
+            variant="ghost"
+            onClick={onCommitAndPropagate}
+            disabled={!dirty || actions.primary.kind !== "save" || actions.primary.disabled}
+            title="保存人工纠错帧并选择定向重传播"
           >
-            {actions.secondary.label}
+            保存并传播
           </Button>
-          <Button
-            data-testid="mask-primary-action"
-            type="button"
-            size="xs"
-            variant={actions.primary.kind === "none" ? "ghost" : "default"}
-            onClick={onPrimaryAction}
-            disabled={actions.primary.disabled}
-            title={`${actions.primary.label} (Enter) · ${actions.primary.description}`}
-          >
-            {["save", "apply_region", "commit_instances"].includes(actions.primary.kind) ? (
-              <Check />
-            ) : actions.primary.kind !== "none" ? (
-              <RotateCcw />
-            ) : null}
-            {actions.primary.label}
-          </Button>
-          {onCommitAndPropagate && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={onCommitAndPropagate}
-              disabled={!dirty || actions.primary.kind !== "save" || actions.primary.disabled}
-              title="保存人工纠错帧并选择定向重传播"
-            >
-              保存并传播
-            </Button>
-          )}
-        </div>
-      </div>
+        )}
+      </ToolPanelFooter>
     </>
   );
+
   return (
     <ContextToolbar
       id="mask"
@@ -762,11 +788,14 @@ export function MaskToolbar({
       summaryTitle={`${currentToolLabel} · ${phaseLabel[phase]} · 悬停展开常用工具`}
       summary={
         <>
-          <CurrentToolIcon className="size-3.5 text-primary" />
+          <StaticToolIcon
+            id={isVideoTrack ? "mask-track" : "mask"}
+            group={isVideoTrack ? "track" : "draw"}
+          />
+          <span className="font-medium">{currentToolLabel}</span>
           {(tool === "brush" || tool === "erase") && (
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              {radius}
-              <span className="ml-0.5">px</span>
+            <span className="text-xs leading-none tabular-nums text-muted-foreground">
+              {radius}px
             </span>
           )}
           {(dirty || phase === "saving" || phase === "error") && (
@@ -807,6 +836,22 @@ export function MaskToolbar({
           onSelect: onUndo,
         },
       ]}
+      primaryContent={
+        (tool === "brush" || tool === "erase") && (
+          <div className="w-full">
+            <ToolParamSlider
+              label="半径"
+              value={radius}
+              min={MASK_BRUSH_MIN_PX}
+              max={MASK_BRUSH_MAX_PX}
+              step={1}
+              unit="px"
+              disabled={!canEdit}
+              onChange={(next) => onSetRadius(Math.round(next))}
+            />
+          </div>
+        )
+      }
     >
       {renderSettings}
     </ContextToolbar>

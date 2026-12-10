@@ -63,6 +63,7 @@ interface UsePointCloudSceneParams {
   onTransformCommit: (id: string, psr: BoxPsr) => void;
   onTransformPreview: (id: string, psr: BoxPsr) => void;
   onGeometryPainted?: (pointCloudUrl: string, at: number) => void;
+  onTransformModeChange?: (mode: "translate" | "rotate" | "scale") => void;
 }
 
 interface UsePointCloudSceneResult {
@@ -139,6 +140,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     onTransformCommit,
     onTransformPreview,
     onGeometryPainted,
+    onTransformModeChange,
   } = params;
 
   const originalOwner = useOriginalAssetOwner();
@@ -515,11 +517,14 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
             : e.key === "r" || e.key === "R"
               ? "scale"
               : null;
-      if (mode) sceneRef.current?.setTransformMode(mode);
+      if (mode) {
+        sceneRef.current?.setTransformMode(mode);
+        onTransformModeChange?.(mode);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedPsrEditable, sceneRef]);
+  }, [selectedId, selectedPsrEditable, sceneRef, onTransformModeChange]);
 
   return {
     stats: loadState.stats,

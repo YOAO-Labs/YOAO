@@ -26,7 +26,7 @@ const BTN_ACTIVE =
 const SELECT_CTL =
   "appearance-none min-w-[84px] px-1.5 py-1 rounded-sm border border-border bg-background text-foreground text-sm";
 const DELETE_BTN =
-  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-rose-600 dark:border-rose-400 bg-transparent text-status-danger cursor-pointer text-sm hover:bg-rose-600 dark:hover:bg-rose-400 hover:text-white dark:hover:text-white";
+  "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-status-danger bg-transparent text-status-danger cursor-pointer text-sm hover:bg-status-danger-soft";
 const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
 const CAM_GROUP =
   "absolute flex gap-2.5 max-h-[calc(100%-var(--top-toolbar-height)-48px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";

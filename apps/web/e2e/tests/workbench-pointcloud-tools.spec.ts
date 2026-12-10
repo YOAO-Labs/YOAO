@@ -313,9 +313,10 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     await page.locator("body").click();
     await page.keyboard.press("p");
 
-    const modeSelect = page.getByTestId("pointmask-mode-select");
-    await expect(modeSelect).toBeVisible({ timeout: 10_000 });
-    await modeSelect.selectOption("polygon");
+    const trigger = page.getByTestId("threed-point-mask-settings-trigger");
+    await expect(trigger).toBeVisible({ timeout: 10_000 });
+    await trigger.click();
+    await page.getByRole("button", { name: "多边形选点" }).click();
 
     const canvas = page.getByTestId("pc-viewport");
     const box = await canvas.boundingBox();
@@ -358,7 +359,8 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
     await page.locator("body").click();
     await page.keyboard.press("p");
-    await page.getByTestId("pointmask-mode-select").selectOption("polygon");
+    await page.getByTestId("threed-point-mask-settings-trigger").click();
+    await page.getByRole("button", { name: "多边形选点" }).click();
 
     const canvas = page.getByTestId("pc-viewport");
     const box = await canvas.boundingBox();

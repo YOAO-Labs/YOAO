@@ -93,7 +93,7 @@ export default function ContextToolbarPanel({
         data-testid={`${id}-toolbar`}
         onMouseDown={(event) => event.stopPropagation()}
         className={cn(
-          "z-workbench-top flex w-[min(42rem,calc(var(--anchor-width)-1.5rem))] max-w-(--available-width) max-h-[min(var(--available-height),var(--toolbar-stage-height,100dvh))] flex-col gap-3 overflow-y-auto rounded-2xl border border-border bg-card px-3 py-3 shadow-lg",
+          "z-workbench-top flex w-[min(42rem,calc(var(--anchor-width)-1.5rem))] max-w-(--available-width) max-h-[min(var(--available-height),var(--toolbar-stage-height,100dvh))] flex-col gap-3 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card px-3 py-3 shadow-lg",
           compact && "w-[min(28rem,calc(var(--anchor-width)-1.5rem))]",
           styles.panel,
         )}

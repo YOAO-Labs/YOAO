@@ -41,7 +41,7 @@ const STATE_LABELS: Record<FrameContext["state"], string> = {
   keyframe: "关键帧",
   interpolated: "插值帧",
   held: "保持帧",
-  outside: "outside",
+  outside: "目标消失",
   unavailable: "本帧无几何",
 };
 

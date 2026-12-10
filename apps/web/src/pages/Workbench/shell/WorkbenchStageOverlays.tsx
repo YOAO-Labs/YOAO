@@ -1,20 +1,25 @@
 import { lazy, type ComponentProps } from "react";
+import type { WorkbenchPreferences } from "@/api/auth";
 import type { AnnotationResponse, MLBackendResponse } from "@/types";
 import type { ProjectResponse } from "@/api/projects";
 import type { ToolUnitId } from "@/constants/toolUnits";
 import { AfterFirstOpen } from "@/components/ui/AfterFirstOpen";
+import { GeometryToolBar } from "./GeometryToolBar";
 import { InteractiveToolBar } from "./InteractiveToolBar";
 import { ManualCreationPopover } from "./ManualCreationPopover";
 import { MaskToolbar } from "./MaskToolbar";
 import { SecondaryInferenceBar } from "./SecondaryInferenceBar";
 import { WorkbenchOverlays } from "./WorkbenchOverlays";
+import { ContextToolbarRail } from "./workbenchToolbarChrome";
 import type { StageKind } from "../stages/types";
+import type { BboxCreationMode } from "../stage/ImageStage.helpers";
 import { isAIToolId, type ToolId } from "../stage/tools";
 import { UNKNOWN_CLASS } from "../stage/colors";
 import { maskSliceUnavailableReason } from "../stage/shared/geometry/maskMutationDraft";
 import { MANUAL_IMAGE_TOOLS } from "../state/manualImageCreation";
 import { attributeSchemaForUnit, classesForUnit } from "../state/useToolBindings";
-import type { useWorkbenchState } from "../state/useWorkbenchState";
+import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
+import type { useWorkbenchState, VideoTool } from "../state/useWorkbenchState";
 import type { useMaskEditorSession } from "../state/useMaskEditorSession";
 import type { useMaskPrimaryActionOwner } from "../state/useMaskPrimaryActionOwner";
 import type { useMLCapabilities } from "../state/useMLCapabilities";
@@ -35,6 +40,14 @@ export interface WorkbenchStageOverlaysProps {
   taskId: string | undefined;
   stageKind: StageKind;
   isVideoTask: boolean;
+  reviewMode?: boolean;
+  tool: ToolId;
+  videoTool: VideoTool;
+  bboxCreationMode: BboxCreationMode;
+  onSetBboxCreationMode: (mode: BboxCreationMode) => void;
+  workbenchConfig: WorkbenchPreferences;
+  onUpdateWorkbenchConfig: (patch: WorkbenchConfigPatch) => void;
+  lockedFields?: ReadonlySet<LockableField>;
   isLocked: boolean;
   isLockedForActions: boolean;
   currentProject: ProjectResponse | undefined;
@@ -156,6 +169,14 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     taskId,
     stageKind,
     isVideoTask,
+    reviewMode = false,
+    tool,
+    videoTool,
+    bboxCreationMode,
+    onSetBboxCreationMode,
+    workbenchConfig,
+    onUpdateWorkbenchConfig,
+    lockedFields,
     isLocked,
     isLockedForActions,
     currentProject,
@@ -269,75 +290,197 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           </span>
           <button
             type="button"
-            className="rounded-sm px-1.5 py-0.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             onClick={() => setContinuousEnabled(false)}
           >
             退出连续创建
           </button>
         </div>
       )}
-      {maskToolActive && (
-        <MaskToolbar
-          active={maskEditor.active}
-          tool={maskEditor.tool}
-          brushShape={maskEditor.brushShape}
-          connectivity={maskEditor.connectivity}
-          radius={maskEditor.radius}
-          dirty={hasPendingMaskDraft}
-          phase={maskEditor.phase}
-          canUndo={maskEditor.canUndo}
-          canRedo={maskEditor.canRedo}
-          operationPreview={maskEditor.operationPreview}
-          instanceOperationPreview={maskEditor.instanceOperationPreview}
-          operationStatus={maskEditor.operationStatus}
-          operationError={maskEditor.operationError}
-          canEdit={maskToolbarBlockReason === null}
-          canCommit={maskToolbarBaseBlockReason === null}
-          interactionFrozen={maskCompareInteractionBlocked}
-          largeCanvas={maskEditor.backend === "tiled"}
-          editBlockReason={maskToolbarBlockReason}
-          onSetTool={maskEditor.setTool}
-          onSetBrushShape={maskEditor.setBrushShape}
-          onSetConnectivity={maskEditor.setConnectivity}
-          onSetRadius={maskEditor.setRadius}
-          actions={maskPrimary.actions}
-          onPrimaryAction={() => void maskPrimary.runPrimary()}
-          onSecondaryAction={() => void maskPrimary.runSecondary()}
-          onRunOperation={maskEditor.runOperation}
-          onRunInstanceOperation={runMaskInstanceOperation}
-          onPrepareJoin={(joinMode) => void prepareMaskJoin(joinMode)}
-          onPrepareOverlap={(policy) => void prepareMaskOverlap(policy)}
-          canPrepareJoin={canPrepareMaskJoin}
-          joinSupportsReplace={!isVideoTask}
-          sliceUnavailableReason={
-            isVideoTask
-              ? undefined
-              : maskSliceUnavailableReason(selectedImageRasterMask ?? null, annotationsData ?? [])
-          }
-          instanceCommitting={maskInstanceCommitting}
-          instanceRefreshing={maskInstanceRefreshing}
-          instanceCommitError={maskInstanceCommitError}
-          instanceCanRetry={maskInstanceRecovery.retry}
-          instanceCanRefresh={maskInstanceRecovery.refresh}
-          instancePreviewDetail={maskInstancePreviewDetail}
-          instancePreviewRows={maskInstancePreviewRows}
-          instanceCommitBlocked={maskInstanceCommitBlocked}
-          onUndo={maskEditor.undo}
-          onRedo={maskEditor.redo}
-          onCommitAndPropagate={
-            isVideoTask && selectedVideoMask ? openVideoMaskCorrection : undefined
-          }
-          onOpenConversion={
-            isVideoTask
-              ? selectedVideoMask
-                ? () => openAnnotationConversion(selectedVideoMask.id)
+      <ContextToolbarRail>
+        {!maskToolActive &&
+          !isAIToolId(activeAiTool) &&
+          contextToolbar !== "tracker" &&
+          contextToolbar !== "recovery" &&
+          stageKind !== "3d" &&
+          !reviewMode && (
+            <GeometryToolBar
+              stageKind={stageKind}
+              tool={tool}
+              videoTool={videoTool}
+              readOnly={isLocked}
+              bboxCreationMode={bboxCreationMode}
+              onSetBboxCreationMode={onSetBboxCreationMode}
+              continuousEnabled={Boolean(continuousCreation)}
+              continuousClassName={continuousCreation?.className}
+              onSetContinuousEnabled={stageKind === "image" ? setContinuousEnabled : undefined}
+              config={workbenchConfig}
+              onUpdateConfig={onUpdateWorkbenchConfig}
+              lockedFields={lockedFields}
+            />
+          )}
+        {maskToolActive && (
+          <MaskToolbar
+            active={maskEditor.active}
+            tool={maskEditor.tool}
+            brushShape={maskEditor.brushShape}
+            connectivity={maskEditor.connectivity}
+            radius={maskEditor.radius}
+            dirty={hasPendingMaskDraft}
+            phase={maskEditor.phase}
+            canUndo={maskEditor.canUndo}
+            canRedo={maskEditor.canRedo}
+            operationPreview={maskEditor.operationPreview}
+            instanceOperationPreview={maskEditor.instanceOperationPreview}
+            operationStatus={maskEditor.operationStatus}
+            operationError={maskEditor.operationError}
+            canEdit={maskToolbarBlockReason === null}
+            canCommit={maskToolbarBaseBlockReason === null}
+            interactionFrozen={maskCompareInteractionBlocked}
+            largeCanvas={maskEditor.backend === "tiled"}
+            editBlockReason={maskToolbarBlockReason}
+            onSetTool={maskEditor.setTool}
+            onSetBrushShape={maskEditor.setBrushShape}
+            onSetConnectivity={maskEditor.setConnectivity}
+            onSetRadius={maskEditor.setRadius}
+            actions={maskPrimary.actions}
+            onPrimaryAction={() => void maskPrimary.runPrimary()}
+            onSecondaryAction={() => void maskPrimary.runSecondary()}
+            onRunOperation={maskEditor.runOperation}
+            onRunInstanceOperation={runMaskInstanceOperation}
+            onPrepareJoin={(joinMode) => void prepareMaskJoin(joinMode)}
+            onPrepareOverlap={(policy) => void prepareMaskOverlap(policy)}
+            canPrepareJoin={canPrepareMaskJoin}
+            joinSupportsReplace={!isVideoTask}
+            sliceUnavailableReason={
+              isVideoTask
+                ? undefined
+                : maskSliceUnavailableReason(selectedImageRasterMask ?? null, annotationsData ?? [])
+            }
+            instanceCommitting={maskInstanceCommitting}
+            instanceRefreshing={maskInstanceRefreshing}
+            instanceCommitError={maskInstanceCommitError}
+            instanceCanRetry={maskInstanceRecovery.retry}
+            instanceCanRefresh={maskInstanceRecovery.refresh}
+            instancePreviewDetail={maskInstancePreviewDetail}
+            instancePreviewRows={maskInstancePreviewRows}
+            instanceCommitBlocked={maskInstanceCommitBlocked}
+            onUndo={maskEditor.undo}
+            onRedo={maskEditor.redo}
+            onCommitAndPropagate={
+              isVideoTask && selectedVideoMask ? openVideoMaskCorrection : undefined
+            }
+            onOpenConversion={
+              isVideoTask
+                ? selectedVideoMask
+                  ? () => openAnnotationConversion(selectedVideoMask.id)
+                  : undefined
+                : selectedImageRasterMask
+                  ? () => openAnnotationConversion(selectedImageRasterMask.id)
+                  : undefined
+            }
+          />
+        )}
+        {(isAIToolId(activeAiTool) || (stageKind !== "3d" && capabilityError)) && (
+          <InteractiveToolBar
+            presentationHidden={contextToolbar !== "interactive" && contextToolbar !== "recovery"}
+            presentationKey={JSON.stringify([
+              projectId,
+              taskId,
+              activeAiTool,
+              isVideoTask ? videoFrameIndex : "image",
+              canRefineSelectedMask ? selectedMaskPromptSource : null,
+            ])}
+            tool={isAIToolId(activeAiTool) ? activeAiTool : "smart-point"}
+            capabilityRecoveryOnly={!isAIToolId(activeAiTool)}
+            backendName={mlCapabilities.capability?.name}
+            capability={mlCapabilities.capability}
+            samPolarity={samPolarity}
+            onSetSamPolarity={onSetSamPolarity}
+            isLoading={routing.isLoading || mlCapabilities.isLoading}
+            isError={!!capabilityError}
+            capabilityError={capabilityError}
+            onRetryCapabilities={retryInteractiveCapabilities}
+            isCapabilityRetrying={routing.isFetching || mlCapabilities.isFetching}
+            isRunning={sam.isRunning}
+            inferenceError={sam.error}
+            candidateCount={sam.candidates.length}
+            activeCandidateIndex={sam.activeIdx}
+            canAcceptCandidates={sam.canAcceptCandidates && !isLockedForActions}
+            candidateActionPending={
+              isVideoTask ? videoSamPendingAccept !== null : imageActions.samClassPickerActive
+            }
+            onCycleCandidate={sam.cycle}
+            onAcceptCandidate={isVideoTask ? requestVideoSamAccept : imageActions.requestSamAccept}
+            onCancelCandidates={sam.cancel}
+            canRetry={sam.canRetry}
+            onRetry={sam.retryLast}
+            exemplarOutputMode={exemplarOutputMode}
+            singleFrameOutputGeometry={effectiveSingleFrameOutputGeometry}
+            onSetSingleFrameOutputGeometry={setSingleFrameOutputGeometry}
+            nativeMaskOutputDisabledReason={nativeMaskOutputDisabledReason}
+            maskPromptSourceLabel={
+              canRefineSelectedMask && selectedMaskPromptSource
+                ? `精修 Mask · ${selectedMaskPromptSource.class_name}`
                 : undefined
-              : selectedImageRasterMask
-                ? () => openAnnotationConversion(selectedImageRasterMask.id)
-                : undefined
-          }
-        />
-      )}
+            }
+            onSetExemplarOutputMode={(mode) => {
+              handleSetExemplarOutputMode(mode);
+              sam.rerunExemplar(mode);
+            }}
+            exemplarText={sam.exemplarText}
+            onSetExemplarText={sam.setExemplarText}
+            exemplarThreshold={sam.exemplarThreshold}
+            onSetExemplarThreshold={sam.setExemplarThreshold}
+            exemplarThresholdDefault={((): number | undefined => {
+              const def = (
+                mlCapabilities.paramsSchema?.properties?.score_threshold as
+                  | { default?: unknown }
+                  | undefined
+              )?.default;
+              return typeof def === "number" ? def : undefined;
+            })()}
+            hasPromptSession={
+              sam.sessionPoints.length > 0 ||
+              sam.sessionScribbles.length > 0 ||
+              sam.sessionExemplars.length > 0
+            }
+            exemplarSessionActive={sam.sessionExemplars.length > 0}
+            models={mlCapabilities.models}
+            activeModelId={mlCapabilities.activeModelId}
+            onSetActiveModelId={(id) => {
+              mlCapabilities.setActiveModelId(id);
+              modelPref.save(id);
+            }}
+            capabilityWarnings={capabilityWarnings}
+            onFillAttribute={handleFillAttribute}
+            interactiveBackends={(activeInteractivePrompt
+              ? routing.candidatesFor(activeInteractivePrompt)
+              : []
+            )
+              .map((id) => backends.find((b) => b.id === id))
+              .filter((b): b is MLBackendResponse => !!b)}
+            selectedInteractiveId={interactiveBackendId}
+            onSelectInteractive={routing.setPreferredInteractiveId}
+            variantGroups={interactiveVariantGroups}
+            variantCombinations={interactiveVariantCombos}
+            variantDefaults={interactiveVariantSlice}
+            variantValue={interactiveProjectVariantSlice}
+            onVariantChange={handleInteractiveVariantChange}
+          />
+        )}
+        {selectedAnnotationForPanel && canUseSecondaryInference && (
+          <SecondaryInferenceBar
+            presentationHidden={contextToolbar !== "secondary"}
+            projectId={projectId}
+            taskId={selectedAnnotationForPanel.task_id}
+            annotation={selectedAnnotationForPanel}
+            readOnly={isLocked}
+            existingAttributeKeys={projectAttributeKeys}
+            onEnsureAttributeFields={handleEnsureAttributeFields}
+          />
+        )}
+      </ContextToolbarRail>
       <AfterFirstOpen
         open={
           videoToolConfirmationOpen ||
@@ -363,105 +506,6 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           }}
         />
       </AfterFirstOpen>
-      {(isAIToolId(activeAiTool) || (stageKind !== "3d" && capabilityError)) && (
-        <InteractiveToolBar
-          presentationHidden={contextToolbar !== "interactive" && contextToolbar !== "recovery"}
-          presentationKey={JSON.stringify([
-            projectId,
-            taskId,
-            activeAiTool,
-            isVideoTask ? videoFrameIndex : "image",
-            canRefineSelectedMask ? selectedMaskPromptSource : null,
-          ])}
-          tool={isAIToolId(activeAiTool) ? activeAiTool : "smart-point"}
-          capabilityRecoveryOnly={!isAIToolId(activeAiTool)}
-          backendName={mlCapabilities.capability?.name}
-          capability={mlCapabilities.capability}
-          samPolarity={samPolarity}
-          onSetSamPolarity={onSetSamPolarity}
-          isLoading={routing.isLoading || mlCapabilities.isLoading}
-          isError={!!capabilityError}
-          capabilityError={capabilityError}
-          onRetryCapabilities={retryInteractiveCapabilities}
-          isCapabilityRetrying={routing.isFetching || mlCapabilities.isFetching}
-          isRunning={sam.isRunning}
-          inferenceError={sam.error}
-          candidateCount={sam.candidates.length}
-          activeCandidateIndex={sam.activeIdx}
-          canAcceptCandidates={sam.canAcceptCandidates && !isLockedForActions}
-          candidateActionPending={
-            isVideoTask ? videoSamPendingAccept !== null : imageActions.samClassPickerActive
-          }
-          onCycleCandidate={sam.cycle}
-          onAcceptCandidate={isVideoTask ? requestVideoSamAccept : imageActions.requestSamAccept}
-          onCancelCandidates={sam.cancel}
-          canRetry={sam.canRetry}
-          onRetry={sam.retryLast}
-          exemplarOutputMode={exemplarOutputMode}
-          singleFrameOutputGeometry={effectiveSingleFrameOutputGeometry}
-          onSetSingleFrameOutputGeometry={setSingleFrameOutputGeometry}
-          nativeMaskOutputDisabledReason={nativeMaskOutputDisabledReason}
-          maskPromptSourceLabel={
-            canRefineSelectedMask && selectedMaskPromptSource
-              ? `精修 Mask · ${selectedMaskPromptSource.class_name}`
-              : undefined
-          }
-          onSetExemplarOutputMode={(mode) => {
-            handleSetExemplarOutputMode(mode);
-            sam.rerunExemplar(mode);
-          }}
-          exemplarText={sam.exemplarText}
-          onSetExemplarText={sam.setExemplarText}
-          exemplarThreshold={sam.exemplarThreshold}
-          onSetExemplarThreshold={sam.setExemplarThreshold}
-          exemplarThresholdDefault={((): number | undefined => {
-            const def = (
-              mlCapabilities.paramsSchema?.properties?.score_threshold as
-                | { default?: unknown }
-                | undefined
-            )?.default;
-            return typeof def === "number" ? def : undefined;
-          })()}
-          hasPromptSession={
-            sam.sessionPoints.length > 0 ||
-            sam.sessionScribbles.length > 0 ||
-            sam.sessionExemplars.length > 0
-          }
-          exemplarSessionActive={sam.sessionExemplars.length > 0}
-          models={mlCapabilities.models}
-          activeModelId={mlCapabilities.activeModelId}
-          onSetActiveModelId={(id) => {
-            mlCapabilities.setActiveModelId(id);
-            modelPref.save(id);
-          }}
-          capabilityWarnings={capabilityWarnings}
-          onFillAttribute={handleFillAttribute}
-          interactiveBackends={(activeInteractivePrompt
-            ? routing.candidatesFor(activeInteractivePrompt)
-            : []
-          )
-            .map((id) => backends.find((b) => b.id === id))
-            .filter((b): b is MLBackendResponse => !!b)}
-          selectedInteractiveId={interactiveBackendId}
-          onSelectInteractive={routing.setPreferredInteractiveId}
-          variantGroups={interactiveVariantGroups}
-          variantCombinations={interactiveVariantCombos}
-          variantDefaults={interactiveVariantSlice}
-          variantValue={interactiveProjectVariantSlice}
-          onVariantChange={handleInteractiveVariantChange}
-        />
-      )}
-      {selectedAnnotationForPanel && canUseSecondaryInference && (
-        <SecondaryInferenceBar
-          presentationHidden={contextToolbar !== "secondary"}
-          projectId={projectId}
-          taskId={selectedAnnotationForPanel.task_id}
-          annotation={selectedAnnotationForPanel}
-          readOnly={isLocked}
-          existingAttributeKeys={projectAttributeKeys}
-          onEnsureAttributeFields={handleEnsureAttributeFields}
-        />
-      )}
       {!pendingDrawing?.creation && (
         <WorkbenchOverlays
           pendingDrawing={pendingDrawing}
