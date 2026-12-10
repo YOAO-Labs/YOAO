@@ -43,7 +43,7 @@ import type { CommentCanvasDrawing } from "@/api/comments";
 import { Icon } from "@/components/ui/Icon";
 import type { Pt } from "./polygonGeom";
 import { buildSnapIndex, type SnapMatch } from "./shared/geometry/snap";
-import { isWorkbenchCursorToolId, resolveWorkbenchToolCursor } from "./workbenchToolCursor";
+import { WORKBENCH_CROSSHAIR_CURSOR, WORKBENCH_SELECT_CURSOR } from "./workbenchToolCursor";
 import { BlurhashLayer } from "./BlurhashLayer";
 import {
   imageBoxFromDrag,
@@ -803,31 +803,24 @@ export function ImageStage({
     }
   };
 
-  const toolCursor = isWorkbenchCursorToolId(tool)
-    ? resolveWorkbenchToolCursor(tool, {
-        polarity: samPolarity,
-        maskSubtool: tool === "mask" ? (maskEditor?.tool ?? null) : null,
-      })
-    : "crosshair";
-
   const containerCursor =
     drag?.kind === "pan"
       ? "grabbing"
       : tool === "hand" || spacePan
         ? "grab"
         : tool === "select"
-          ? "default"
+          ? WORKBENCH_SELECT_CURSOR
           : tool === "canvas"
-            ? toolCursor
+            ? WORKBENCH_CROSSHAIR_CURSOR
             : tool === "mask"
               ? customMaskCursorActive
                 ? maskCursorVisible
                   ? "none"
-                  : "default"
-                : toolCursor
+                  : WORKBENCH_SELECT_CURSOR
+                : WORKBENCH_CROSSHAIR_CURSOR
               : pendingDrawing
-                ? "default"
-                : toolCursor;
+                ? WORKBENCH_SELECT_CURSOR
+                : WORKBENCH_CROSSHAIR_CURSOR;
 
   useEffect(() => {
     const el = containerRef.current;

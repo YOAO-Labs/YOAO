@@ -174,7 +174,7 @@ import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/raste
 import { VideoTrackContextBar, type VideoTrackContextBarProps } from "./VideoTrackContextBar";
 import { VideoStageCommentBadges } from "./VideoStageCommentBadges";
 import type { AiBox } from "../state/transforms";
-import { isWorkbenchCursorToolId, resolveWorkbenchToolCursor } from "./workbenchToolCursor";
+import { WORKBENCH_CROSSHAIR_CURSOR, WORKBENCH_SELECT_CURSOR } from "./workbenchToolCursor";
 import styles from "./VideoKonvaStage.module.css";
 
 const SAM_PROBE_STROKE = "#a855f7";
@@ -2485,36 +2485,36 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (videoTool === "box" || videoTool === "track" || videoTool === "rotated-box") &&
       (!isVideoToolEnabled || isVideoToolEnabled(videoTool));
     const samProbeTool = isSamProbeTool(videoTool);
-    const videoToolCursor =
-      !issuePinDropArmed && isWorkbenchCursorToolId(videoTool)
-        ? resolveWorkbenchToolCursor(videoTool, {
-            polarity: samPolarity,
-            maskSubtool: maskToolActive ? (maskEditor?.tool ?? null) : null,
-          })
-        : "crosshair";
+    const videoMaskBrushRing =
+      maskToolActive && (maskEditor?.tool === "brush" || maskEditor?.tool === "erase");
+    const videoCrosshairActive =
+      issuePinDropArmed ||
+      creationEnabled ||
+      pointsDrawEnabled ||
+      keypointDrawEnabled ||
+      samProbeTool ||
+      (maskToolActive && !videoMaskBrushRing);
+    const videoStageCursor = videoCrosshairActive
+      ? WORKBENCH_CROSSHAIR_CURSOR
+      : WORKBENCH_SELECT_CURSOR;
 
     useEffect(() => {
       const el = containerRef.current;
       if (!el) return;
-      el.style.setProperty("--video-stage-cursor", videoToolCursor);
-    }, [videoToolCursor]);
+      el.style.setProperty("--video-stage-cursor", videoStageCursor);
+    }, [videoStageCursor]);
 
-    const videoMaskBrushRing =
-      maskToolActive && (maskEditor?.tool === "brush" || maskEditor?.tool === "erase");
     const cursorClass = issueNavigationPending
       ? "cursor-wait"
       : panning
         ? styles.rootPanning
         : spacePan
           ? styles.toolGrab
-          : issuePinDropArmed ||
-              creationEnabled ||
-              pointsDrawEnabled ||
-              keypointDrawEnabled ||
-              samProbeTool ||
-              (maskToolActive && !videoMaskBrushRing)
+          : videoCrosshairActive
             ? styles.toolCrosshair
-            : "";
+            : videoTool === "select"
+              ? styles.toolSelect
+              : "";
 
     const videoMinimapVisible = viewportSize.w > 0 && viewportSize.h > 0;
 
