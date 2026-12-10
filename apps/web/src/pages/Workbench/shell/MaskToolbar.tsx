@@ -260,7 +260,8 @@ export function MaskToolbar({
                 disabled={!canEdit}
                 title="Mask 高级工具"
               >
-                {operationLabel[tool] ?? "高级"} <ChevronDown />
+                <span>{operationLabel[tool] ?? "高级"}</span>
+                <ChevronDown />
               </button>
             )}
             content={({ Close, close }) => (

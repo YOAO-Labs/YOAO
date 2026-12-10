@@ -385,7 +385,7 @@ export function TaskQueuePanel({
               {rejectedCount > 0 && (
                 <span
                   title={`${rejectedCount} 个任务被退回，需重做`}
-                  className="inline-flex items-center gap-1 px-1.5 py-px border border-rose-500/30 rounded-full bg-status-danger-soft text-status-danger text-xs font-semibold"
+                  className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-1.5 py-px font-sans text-xs font-semibold tabular-nums text-status-danger"
                 >
                   <Icon name="warning" size={10} />
                   {rejectedCount} 待重做
@@ -422,7 +422,7 @@ export function TaskQueuePanel({
             </div>
           </div>
 
-          <ScrollArea ref={parentRef} className="flex-1 overflow-y-auto pb-2.5">
+          <ScrollArea ref={parentRef} className="flex-1 overflow-y-auto overscroll-contain pb-2.5">
             <VirtualInner height={virtualizer.getTotalSize()}>
               {virtualizer.getVirtualItems().map((vItem) => {
                 const t = sortedTasks[vItem.index];
@@ -452,7 +452,7 @@ export function TaskQueuePanel({
       {showPalette && (
         <ScrollArea
           className={cn(
-            "relative overflow-y-auto py-4 pt-4 pb-2.5 border-border",
+            "relative overflow-y-auto overscroll-contain py-4 pt-4 pb-2.5 border-border",
             continuousCreation ? "px-2 @min-[200px]:px-3.5" : "px-3.5",
             showQueue
               ? "flex-[0_1_var(--left-palette-height)] min-h-[112px] max-h-[min(45%,420px)] border-t"

@@ -5,6 +5,11 @@ export interface RejectPayload {
   reason?: string;
 }
 
+export interface RejectReasonOptions {
+  count: number;
+  skipReasonHint?: string | null;
+}
+
 export const REJECT_REASON_TYPE_LABELS: Record<RejectReasonType, string> = {
   missing: "漏标",
   extra: "多标",

@@ -5,13 +5,12 @@ async function expectCover(card: Locator, media: Locator, { fills = true } = {})
   const bounds = await media.evaluate((element) => {
     const thumbnail = element.parentElement!;
     const cover = thumbnail.parentElement!;
-    const body = cover.nextElementSibling!;
     const { x, y, width, height } = cover.getBoundingClientRect();
     const thumbnailBounds = thumbnail.getBoundingClientRect();
     const mediaBounds = element.getBoundingClientRect();
     return {
       height,
-      bodyHeight: body.getBoundingClientRect().height,
+      width,
       thumbnailMatches:
         thumbnailBounds.x === x &&
         thumbnailBounds.y === y &&
@@ -28,7 +27,7 @@ async function expectCover(card: Locator, media: Locator, { fills = true } = {})
     };
   });
   expect(bounds.height, (await card.textContent()) ?? "").toBeGreaterThan(0);
-  expect(bounds.height).toBe(bounds.bodyHeight);
+  expect(Math.abs(bounds.height - (bounds.width * 3) / 4)).toBeLessThan(1);
   expect(bounds.thumbnailMatches).toBe(true);
   if (fills) expect(bounds.mediaMatches).toBe(true);
   else expect(bounds.mediaCentered).toBe(true);
@@ -83,7 +82,8 @@ for (const area of ["annotate", "review"]) {
       const originalHeight = await checkLoadingCovers();
       if (area === "review") {
         await annotatorToggle.click();
-        expect(await checkLoadingCovers()).toBeGreaterThan(originalHeight);
+        await expect(success.getByText("标注员 小王")).toBeVisible();
+        expect(await checkLoadingCovers()).toBe(originalHeight);
       }
     } finally {
       release();

@@ -143,7 +143,7 @@ export function StatusBar({
 
   const Sep = () => <span aria-hidden className="h-3 w-px flex-shrink-0 self-center bg-border" />;
   const inlineItem = "inline-flex items-center gap-1";
-  const countValue = "mono font-semibold text-foreground";
+  const countValue = "font-sans font-semibold tabular-nums text-foreground";
   return (
     <ScrollArea
       data-testid="workbench-status-bar"
@@ -267,7 +267,11 @@ export function StatusBar({
               }}
             >
               {(["final", "raw", "diff"] as const).map((m) => (
-                <SegmentedControlItem key={m} value={m} className="h-6 px-2">
+                <SegmentedControlItem
+                  key={m}
+                  value={m}
+                  className="h-6 px-2 leading-(--sc-leading-xs)"
+                >
                   {m === "final" ? "仅最终" : m === "raw" ? "仅 AI" : "叠加"}
                 </SegmentedControlItem>
               ))}
@@ -281,17 +285,19 @@ export function StatusBar({
             onClick={onShowQueueDrawer}
             title={online === false ? "当前离线 · 点击查看离线队列详情" : "点击查看离线队列详情"}
             className={cn(
-              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded border border-amber-500/60 px-2 py-0.5 text-foreground",
-              online === false ? "bg-rose-500/20" : "bg-amber-500/20",
+              "inline-flex cursor-pointer appearance-none items-center gap-1 rounded border px-2 py-0.5",
+              online === false
+                ? "border-status-danger/40 bg-status-danger-soft text-status-danger"
+                : "border-status-caution/40 bg-status-caution-soft text-status-caution",
               !onShowQueueDrawer && "cursor-default",
             )}
           >
             <span className="font-semibold">{online === false ? "离线" : "暂存"}</span>
-            <span className="mono">· {offlineQueueCount ?? 0} 操作待同步</span>
+            <span className="font-sans tabular-nums">· {offlineQueueCount ?? 0} 操作待同步</span>
           </button>
         ) : null}
         <span title="本会话单题平均耗时与剩余 ETA（&lt; 10 题样本时显示 —）">
-          ETA <span className="mono font-medium text-foreground">{etaText}</span>
+          ETA <span className="font-sans font-medium tabular-nums text-foreground">{etaText}</span>
         </span>
         <Sep />
         <span>
@@ -316,7 +322,7 @@ export function StatusBar({
             <Sep />
             <span className="font-medium text-status-info">
               预标注{" "}
-              <span className="mono">
+              <span className="font-sans tabular-nums">
                 {preannotationProgress.current}/{preannotationProgress.total}
               </span>
             </span>
@@ -328,7 +334,7 @@ export function StatusBar({
             className={cn(
               "size-1.5 flex-shrink-0 rounded-full",
               preannotationConn === "open" && "bg-status-positive",
-              preannotationConn === "reconnecting" && "bg-amber-500",
+              preannotationConn === "reconnecting" && "bg-status-caution",
               preannotationConn === "failed" && "bg-muted-foreground",
             )}
           />

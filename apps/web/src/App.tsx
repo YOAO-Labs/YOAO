@@ -166,6 +166,13 @@ const SystemHealthPage = lazy(() =>
 const MyPerformancePage = lazy(() =>
   import("@/pages/Me/MyPerformancePage").then((m) => ({ default: m.MyPerformancePage })),
 );
+const ReviewQueueStatesPage = import.meta.env.DEV
+  ? lazy(() =>
+      import("@/states/review-queue/ReviewQueueStatesPage").then((m) => ({
+        default: m.ReviewQueueStatesPage,
+      })),
+    )
+  : null;
 import { RequireAuth } from "@/components/routing/RequireAuth";
 import { RequirePagePermission } from "@/components/routing/RequirePagePermission";
 import { RequireProjectAccess } from "@/components/routing/RequireProjectAccess";
@@ -360,6 +367,16 @@ export function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
+        {ReviewQueueStatesPage && (
+          <Route
+            path="/states/review-queue"
+            element={
+              <Suspense fallback={null}>
+                <ReviewQueueStatesPage />
+              </Suspense>
+            }
+          />
+        )}
 
         <Route
           path="/projects/:id/annotate"

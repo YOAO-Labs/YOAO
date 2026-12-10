@@ -19,17 +19,6 @@ interface UseReviewModeParams {
   resumeTaskLock?: (taskId: string) => void;
 }
 
-const noop = () => {};
-const emptyBannerActions = {
-  canWithdraw: false,
-  isWithdrawing: false,
-  isReopening: false,
-  isAcceptingRejection: false,
-  onWithdraw: noop,
-  onReopen: noop,
-  onAcceptRejection: noop,
-};
-
 export function useReviewMode({
   mode,
   taskId,
@@ -250,6 +239,5 @@ export function useReviewMode({
     onSetDiffMode: mode === "review" ? setDiffMode : undefined,
     banners: <ReviewClaimNotice message={message} retry={retry} />,
     topbarActions,
-    bannerActions: emptyBannerActions,
   };
 }

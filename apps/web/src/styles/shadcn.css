@@ -12,6 +12,16 @@
 @custom-variant workbench (&:where([data-density="workbench"] *));
 @custom-variant toggle-on (&:is([aria-checked="true"], [aria-pressed="true"]));
 
+@utility sc-button-optical {
+  &:where(:not([data-text-edges~="start"])):has(> svg:where(:first-child)) {
+    padding-inline-start: var(--sc-button-icon-padding);
+  }
+
+  &:where(:not([data-text-edges~="end"])):has(> svg:where(:last-child)) {
+    padding-inline-end: var(--sc-button-icon-padding);
+  }
+}
+
 @theme inline {
   --color-background: var(--sc-background);
   --color-foreground: var(--sc-foreground);
@@ -131,6 +141,7 @@
 
   --sc-border: #eaecf0;
   --sc-border-strong: #d3d7de;
+  --sc-image-outline: oklch(0 0 0 / 0.1);
   --sc-input: #7e8390;
   --sc-ring: var(--sc-foreground);
 
@@ -211,6 +222,7 @@
   --sc-font-mono:
     "Geist Mono Variable", "Geist Mono", "SF Mono", "JetBrains Mono", Menlo, Consolas,
     "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", monospace;
+  --sc-icon-stroke: 1.5;
   --sc-text-xs: 0.75rem;
   --sc-leading-xs: 1.125rem;
   --sc-text-sm: 0.875rem;
@@ -507,6 +519,7 @@
 
   --sc-border: #23252a;
   --sc-border-strong: #383b3f;
+  --sc-image-outline: oklch(1 0 0 / 0.1);
   --sc-input: #73767c;
 
   --sc-positive: #27a644;
@@ -566,7 +579,7 @@
   --sc-ctrl-h-md: 30px;
   --sc-ctrl-h-lg: 34px;
   --sc-ctrl-px-xs: 6px;
-  --sc-ctrl-px-xs-icon: 5px;
+  --sc-ctrl-px-xs-icon: 4px;
   --sc-ctrl-px-sm: 8px;
   --sc-ctrl-px-sm-icon: 6px;
   --sc-ctrl-px-md: 10px;
@@ -696,8 +709,10 @@ select:has(> option[disabled][hidden]) > option:disabled {
   .tab-trigger {
     @apply inline-flex h-(--sc-ctrl-h-md) shrink-0 items-center justify-center gap-(--sc-ctrl-gap-sm) whitespace-nowrap border-b-2 border-transparent bg-transparent px-2 text-sm leading-none font-medium text-muted-foreground no-underline transition-colors;
 
-    &:hover {
-      @apply text-foreground;
+    @media (hover: hover) {
+      &:hover {
+        @apply text-foreground;
+      }
     }
 
     &[aria-selected="true"],

@@ -34,10 +34,10 @@ const CARD_TITLE = "m-0 text-sm font-semibold";
 const CARD_HEADER_PLAIN = "border-b border-border px-4 py-3.5";
 const TABLE_CLASS =
   "w-full min-w-[760px] border-separate border-spacing-0 text-sm " +
-  "[&_th]:border-b [&_th]:border-border [&_th]:bg-muted [&_th]:whitespace-nowrap [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground " +
-  "[&_th:first-child]:pl-4 [&_th:last-child]:pr-4 " +
+  "[&_th]:border-b [&_th]:border-border [&_th]:bg-muted [&_th]:whitespace-nowrap [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground " +
+  "[&_th:first-child]:ps-4 [&_th:last-child]:pe-4 " +
   "[&_td]:border-b [&_td]:border-border [&_td]:px-3 [&_td]:py-3 [&_td]:align-middle " +
-  "[&_td:first-child]:py-2.5 [&_td:first-child]:pl-4 [&_td:last-child]:py-2.5 [&_td:last-child]:pr-4";
+  "[&_td:first-child]:py-2.5 [&_td:first-child]:ps-4 [&_td:last-child]:py-2.5 [&_td:last-child]:pe-4";
 
 function formatMs(ms: number | null | undefined): string {
   if (ms == null) return "—";
@@ -70,7 +70,7 @@ function QueryErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
+    <div role="alert" className="border-s-2 border-status-danger px-4 py-2">
       <h2 className="text-heading font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
@@ -92,10 +92,10 @@ function RefreshNotice({
   return (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-l-2 border-status-caution px-3 py-2"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-s-2 border-status-caution px-3 py-2"
     >
       <p className="m-0 text-sm">
-        <strong className="mr-2 text-status-caution">{resource}更新失败</strong>
+        <strong className="me-2 text-status-caution">{resource}更新失败</strong>
         <span className="text-muted-foreground">
           <CopyableError message={queryErrorMessage(error, resource)} /> 当前内容已保留。
         </span>
@@ -149,7 +149,7 @@ export function AnnotatorDashboard() {
   return (
     <>
       {rejectedCount > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 border-l-2 border-status-danger px-4 py-3">
+        <div className="mb-4 flex flex-wrap items-center gap-3 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2">
           <Icon name="warning" size={16} className="shrink-0 text-status-danger" />
           <div className="min-w-0 flex-[1_1_14rem]">
             <span className="text-sm font-semibold text-status-danger">
@@ -178,113 +178,109 @@ export function AnnotatorDashboard() {
         </div>
       )}
 
-      <div className="mt-4">
-        <Card>
-          <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
-            <h3 className={CARD_TITLE}>我的项目</h3>
-            {!projectsInitialError && (
-              <span className="text-xs text-muted-foreground">共 {sortedProjects.length} 个</span>
-            )}
-          </div>
-          {projectsQuery.isError && hasProjectData && (
-            <div className="px-4 pt-3">
-              <RefreshNotice
-                resource="项目列表"
-                error={projectsQuery.error}
-                onRetry={() => void projectsQuery.refetch()}
-              />
-            </div>
-          )}
-          {projectsRefreshPaused && (
-            <div className="px-4 pt-3">
-              <QueryPausedNotice resource="项目列表" />
-            </div>
-          )}
-          {projectsLoading ? (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              加载中...
-            </div>
-          ) : projectsInitialPaused ? (
-            <div className="p-4">
-              <QueryPausedState resource="项目列表" compact />
-            </div>
-          ) : projectsInitialError ? (
-            <div className="p-4">
-              <QueryErrorState
-                resource="项目列表"
-                error={projectsQuery.error}
-                onRetry={() => void projectsQuery.refetch()}
-              />
-            </div>
-          ) : noProjects ? (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              <Icon name="folder" size={28} className="mb-2 opacity-25" />
-              <div>暂无分配项目</div>
-              <div className="mt-1 text-xs">请联系项目管理员将你加入项目成员</div>
-            </div>
-          ) : (
-            <VirtualTableViewport
-              items={sortedProjects}
-              getItemKey={(p) => p.id}
-              columnCount={5}
-              estimateSize={56}
-              tableAriaLabel="我的项目"
-              className="max-h-[min(60dvh,32rem)]"
-              tableClassName={`${listStyles.table} ${TABLE_CLASS}`}
-              header={
-                <tr>
-                  {["项目", "类型", "进度", "待标", ""].map((h, i) => (
-                    <th key={i}>{h}</th>
-                  ))}
-                </tr>
-              }
-              renderRow={(p) => {
-                const remaining = Math.max(0, (p.total_tasks ?? 0) - (p.completed_tasks ?? 0));
-                const pct = p.total_tasks
-                  ? Math.round(((p.completed_tasks ?? 0) / p.total_tasks) * 100)
-                  : 0;
-                return (
-                  <tr key={p.id} className="cursor-pointer" onClick={() => openWorkbench(p.id)}>
-                    <td>
-                      <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
-                        {p.name}
-                      </div>
-                      <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-                        <span className="mono">{p.display_id}</span>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap text-xs text-muted-foreground">
-                      {projectDisplayType(p)}
-                    </td>
-                    <td className="whitespace-nowrap text-xs text-muted-foreground">
-                      {p.completed_tasks ?? 0} / {p.total_tasks ?? 0}{" "}
-                      <span className="mono">({pct}%)</span>
-                    </td>
-                    <td>
-                      <span className="[&_span]:text-xs">
-                        <Badge variant={remaining > 0 ? "default" : "outline"}>{remaining}</Badge>
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap text-right">
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={(e: MouseEvent<HTMLButtonElement>) => {
-                          e.stopPropagation();
-                          openWorkbench(p.id);
-                        }}
-                      >
-                        <Icon name="target" size={11} />
-                        打开
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              }}
+      <section className="mt-4" aria-labelledby="my-projects-title">
+        <h3
+          id="my-projects-title"
+          className="flex items-center gap-2 border-b border-border py-3 text-sm font-semibold"
+        >
+          我的项目
+          {hasProjectData && <Badge className="tabular-nums">{sortedProjects.length}</Badge>}
+        </h3>
+        {projectsQuery.isError && hasProjectData && (
+          <div className="px-4 pt-3">
+            <RefreshNotice
+              resource="项目列表"
+              error={projectsQuery.error}
+              onRetry={() => void projectsQuery.refetch()}
             />
-          )}
-        </Card>
-      </div>
+          </div>
+        )}
+        {projectsRefreshPaused && (
+          <div className="px-4 pt-3">
+            <QueryPausedNotice resource="项目列表" />
+          </div>
+        )}
+        {projectsLoading ? (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中...
+          </div>
+        ) : projectsInitialPaused ? (
+          <div className="p-4">
+            <QueryPausedState resource="项目列表" compact />
+          </div>
+        ) : projectsInitialError ? (
+          <div className="p-4">
+            <QueryErrorState
+              resource="项目列表"
+              error={projectsQuery.error}
+              onRetry={() => void projectsQuery.refetch()}
+            />
+          </div>
+        ) : noProjects ? (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            <Icon name="folder" size={28} className="mb-2 opacity-25" />
+            <div>暂无分配项目</div>
+            <div className="mt-1 text-xs">请联系项目管理员将你加入项目成员</div>
+          </div>
+        ) : (
+          <VirtualTableViewport
+            items={sortedProjects}
+            getItemKey={(p) => p.id}
+            columnCount={5}
+            estimateSize={56}
+            tableAriaLabel="我的项目"
+            className="max-h-[min(60dvh,32rem)]"
+            tableClassName={`${listStyles.table} ${TABLE_CLASS}`}
+            header={
+              <tr>
+                {["项目", "类型", "进度", "待标", ""].map((h, i) => (
+                  <th key={i}>{h}</th>
+                ))}
+              </tr>
+            }
+            renderRow={(p) => {
+              const remaining = Math.max(0, (p.total_tasks ?? 0) - (p.completed_tasks ?? 0));
+              const pct = p.total_tasks
+                ? Math.round(((p.completed_tasks ?? 0) / p.total_tasks) * 100)
+                : 0;
+              return (
+                <tr key={p.id} className="cursor-pointer" onClick={() => openWorkbench(p.id)}>
+                  <td>
+                    <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
+                      {p.name}
+                    </div>
+                    <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
+                      <span className="mono">{p.display_id}</span>
+                    </div>
+                  </td>
+                  <td className="whitespace-nowrap text-xs text-muted-foreground">
+                    {projectDisplayType(p)}
+                  </td>
+                  <td className="whitespace-nowrap font-sans text-xs tabular-nums text-muted-foreground">
+                    {p.completed_tasks ?? 0} / {p.total_tasks ?? 0} ({pct}%)
+                  </td>
+                  <td>
+                    <span className="font-sans tabular-nums">{remaining}</span>
+                  </td>
+                  <td className="whitespace-nowrap text-end">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={(e: MouseEvent<HTMLButtonElement>) => {
+                        e.stopPropagation();
+                        openWorkbench(p.id);
+                      }}
+                    >
+                      <Icon name="target" />
+                      打开
+                    </Button>
+                  </td>
+                </tr>
+              );
+            }}
+          />
+        )}
+      </section>
       <details className="mt-4">
         <summary className="cursor-pointer py-3 text-sm font-semibold">工作统计</summary>
         <WorkStats statsQuery={statsQuery} />
@@ -465,7 +461,9 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-heading font-semibold">{weeklyPct}%</span>
+                <span className="font-sans text-heading font-semibold tabular-nums">
+                  {weeklyPct}%
+                </span>
                 <span className="text-xs text-muted-foreground">完成率</span>
               </div>
             </div>

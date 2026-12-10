@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, lazy, Suspense } from "react";
+import { Badge } from "@/components/shadcn/ui/badge";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
@@ -78,12 +79,12 @@ function cn(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(" ");
 }
 
-const TOPBAR_BTN_CLASS = "h-7 px-2.5 text-sm has-[>svg]:px-2.5";
+const TOPBAR_BTN_CLASS = "h-7 text-sm";
 const TOPBAR_ICON_BTN_CLASS =
-  "h-7 w-7 justify-center p-0 has-[>svg]:px-0 border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
-const TOPBAR_NAV_BTN_CLASS = "h-7 w-7 justify-center p-0 has-[>svg]:px-0";
+  "size-7 px-0! border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
+const TOPBAR_NAV_BTN_CLASS = "size-7 px-0!";
 const TOPBAR_AI_BTN_CLASS =
-  "h-7 px-2.5 text-sm has-[>svg]:px-2.5 enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:p-0 @max-[1100px]:has-[>svg]:px-0";
+  "h-7 text-sm enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:px-0!";
 
 export function Topbar({
   projectName,
@@ -201,7 +202,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-32 max-w-full shrink-0 rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="h-7 w-32 min-w-16 max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -243,7 +244,7 @@ export function Topbar({
                 aria-label="返回"
                 className={TOPBAR_ICON_BTN_CLASS}
               >
-                <Icon name="arrowLeft" size={14} className="rtl:rotate-180" />
+                <Icon name="arrowLeft" size={14} className="rtl:-scale-x-100" />
               </Button>
             )}
             {onToggleSide && (
@@ -277,7 +278,7 @@ export function Topbar({
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-auto items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:p-0 @max-[1000px]:[&>button]:has-[>svg]:px-0 @max-[700px]:gap-0.5">
+        <div className="flex min-w-0 flex-auto items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:px-0! @max-[700px]:gap-0.5">
           <div className="flex items-center gap-2.5 min-w-0 @max-[700px]:hidden">
             <span className="mono font-mono shrink-0 text-sm text-muted-foreground @max-[1400px]:hidden">
               {projectDisplayId}
@@ -321,10 +322,16 @@ export function Topbar({
             aria-label="上一个任务"
             className={TOPBAR_NAV_BTN_CLASS}
           >
-            <Icon name="chevLeft" size={13} />
+            <Icon name="chevLeft" size={14} className="rtl:-scale-x-100" />
           </Button>
           {mode === "review" ? (
             <>
+              <Badge
+                variant="outline"
+                className="h-7 border-status-info/30 bg-status-info-soft text-sm text-status-info"
+              >
+                审核模式
+              </Badge>
               <Button
                 variant="primary"
                 size="sm"
@@ -335,7 +342,7 @@ export function Topbar({
                 title="通过 (A)"
                 className={TOPBAR_BTN_CLASS}
               >
-                <Icon name="check" size={13} />
+                <Icon name="check" size={14} />
                 <span className="@max-[1000px]:hidden">通过</span>
               </Button>
               <Button
@@ -349,7 +356,7 @@ export function Topbar({
                 title="退回 (R)"
                 className={`${TOPBAR_BTN_CLASS} aria-disabled:opacity-50`}
               >
-                <Icon name="x" size={12} />
+                <Icon name="x" size={14} />
                 <span className="@max-[1000px]:hidden">退回</span>
               </Button>
             </>
@@ -363,7 +370,7 @@ export function Topbar({
               title={canWithdraw ? "撤回提交，回到编辑态" : "审核员已介入，无法撤回"}
               className={TOPBAR_BTN_CLASS}
             >
-              <Icon name="chevLeft" size={13} />
+              <Icon name="chevLeft" size={14} className="rtl:-scale-x-100" />
               <span className="@max-[1000px]:hidden">撤回提交</span>
             </Button>
           ) : isCompleted ? (
@@ -376,7 +383,7 @@ export function Topbar({
               title="重开任务，回到编辑态"
               className={TOPBAR_BTN_CLASS}
             >
-              <Icon name="edit" size={13} />
+              <Icon name="edit" size={14} />
               <span className="@max-[1000px]:hidden">继续编辑</span>
             </Button>
           ) : (
@@ -391,7 +398,7 @@ export function Topbar({
                 data-testid="workbench-submit"
                 className={TOPBAR_BTN_CLASS}
               >
-                <Icon name="check" size={13} />
+                <Icon name="check" size={14} />
                 <span className="@max-[1000px]:hidden">{submitLabel}</span>
               </Button>
               {onSkip && (
@@ -404,7 +411,7 @@ export function Topbar({
                   data-testid="workbench-skip"
                   className={TOPBAR_BTN_CLASS}
                 >
-                  <Icon name="x" size={12} />
+                  <Icon name="x" size={14} />
                   <span className="@max-[1000px]:hidden">跳过</span>
                 </Button>
               )}
@@ -417,7 +424,7 @@ export function Topbar({
             aria-label="下一个任务"
             className={TOPBAR_NAV_BTN_CLASS}
           >
-            <Icon name="chevRight" size={13} />
+            <Icon name="chevRight" size={14} className="rtl:-scale-x-100" />
           </Button>
 
           <div className="flex shrink-0 items-center gap-1.5 @max-[1000px]:hidden">
@@ -432,7 +439,7 @@ export function Topbar({
                     title="智能切题 (N / U)"
                     className={cn(TOPBAR_ICON_BTN_CLASS, trigger["aria-expanded"] && "bg-muted")}
                   >
-                    <Icon name="wandSparkles" size={13} />
+                    <Icon name="wandSparkles" size={14} />
                   </Button>
                 )}
               />
@@ -450,10 +457,12 @@ export function Topbar({
           </div>
         </div>
         <div className="relative flex shrink-0 items-center justify-end gap-1.5 [&>button]:shrink-0 [&>button]:whitespace-nowrap @max-[700px]:gap-0.5">
-          {reviewInfoSlot && <div className="@max-[1100px]:hidden">{reviewInfoSlot}</div>}
+          {reviewInfoSlot && (
+            <div className="flex items-center @max-[1100px]:hidden">{reviewInfoSlot}</div>
+          )}
           {showThr && confThreshold !== undefined && (
-            <span className="mono absolute top-[calc(100%+6px)] right-0 z-local-overlay inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-status-info pointer-events-none bg-status-info-soft border border-violet-500/30 rounded-full shadow-md">
-              <span className="w-1.5 h-1.5 bg-violet-600 dark:bg-violet-400 rounded-full" />
+            <span className="pointer-events-none absolute end-0 top-[calc(100%+6px)] z-local-overlay inline-flex items-center gap-1.5 rounded-full border border-status-info/30 bg-status-info-soft px-2.5 py-1 font-sans text-xs font-medium tabular-nums text-status-info shadow-md">
+              <span className="size-1.5 rounded-full bg-status-info" />
               阈值 {(confThreshold * 100).toFixed(0)}%
             </span>
           )}
@@ -480,11 +489,11 @@ export function Topbar({
                   {trackerRunning ? (
                     <Icon
                       name="loader2"
-                      size={13}
+                      size={14}
                       className="animate-spin motion-reduce:animate-none"
                     />
                   ) : (
-                    <Icon name="bot" size={13} />
+                    <Icon name="bot" size={14} />
                   )}
                   <span className="@max-[1100px]:hidden">追踪</span>
                 </Button>
@@ -510,11 +519,11 @@ export function Topbar({
                   {aiRunning ? (
                     <Icon
                       name="loader2"
-                      size={13}
+                      size={14}
                       className="animate-spin motion-reduce:animate-none"
                     />
                   ) : (
-                    <Icon name="wandSparkles" size={13} />
+                    <Icon name="wandSparkles" size={14} />
                   )}
                   <span className="@max-[1100px]:hidden">{aiLabel}</span>
                 </Button>

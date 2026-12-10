@@ -10,7 +10,7 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 
 import { cn } from "@/lib/utils";
-import { buttonVariants, type Button } from "@/components/shadcn/ui/button";
+import { buttonTextEdges, buttonVariants, type Button } from "@/components/shadcn/ui/button";
 import { dialogContainer, DIALOG_BACKDROP_CLASS } from "./dialog-surface";
 
 function AlertDialog({ container, ...props }: ComponentProps<typeof AlertRoot>) {
@@ -39,7 +39,7 @@ function AlertDialogContent({
         data-surface-role="modal"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-3 rounded-lg border bg-popover p-(--sc-pad-panel) text-popover-foreground shadow-lg outline-none sc-dialog-surface data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg",
+          "group/alert-dialog-content fixed inset-auto top-1/2 left-1/2 z-modal m-0 grid max-h-[85dvh] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-(--sc-pad-panel) text-popover-foreground shadow-lg outline-none sc-dialog-surface data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg",
           className,
         )}
         {...props}
@@ -121,6 +121,9 @@ function AlertDialogAction({
   return (
     <AlertDialogClose
       value="confirm"
+      data-text-edges={
+        typeof props.children !== "function" ? buttonTextEdges(props.children) : undefined
+      }
       className={cn(buttonVariants({ variant, size }), className)}
       {...props}
     />
@@ -134,7 +137,13 @@ function AlertDialogCancel({
   ...props
 }: AnswerProps) {
   return (
-    <AlertDialogClose className={cn(buttonVariants({ variant, size }), className)} {...props} />
+    <AlertDialogClose
+      data-text-edges={
+        typeof props.children !== "function" ? buttonTextEdges(props.children) : undefined
+      }
+      className={cn(buttonVariants({ variant, size }), className)}
+      {...props}
+    />
   );
 }
 

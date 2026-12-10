@@ -1972,7 +1972,7 @@ export function useWorkbenchShellModel({
       ),
     [imageRasterMasks.records],
   );
-  const { topbarActions, bannerActions } = modeState;
+  const { topbarActions } = modeState;
   const isLocked = modeState.isLocked || sceneWriteBlocked || !!contentBlockedReason;
   const canEditChapters = !isLocked && isOwner;
   const videoTimelineChapterControls = useMemo<VideoTimelineChapterControls | undefined>(() => {

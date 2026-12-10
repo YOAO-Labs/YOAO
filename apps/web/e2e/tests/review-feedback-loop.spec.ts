@@ -34,25 +34,22 @@ test.describe("review feedback loop", () => {
 
     const rejectBtn = page.getByTestId("review-reject");
     await expect(rejectBtn).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("审核模式", { exact: true })).toBeVisible();
     await rejectBtn.click();
 
-    const choiceDialog = page.getByRole("alertdialog", { name: "退回原因（1 个任务）" });
-    await expect(choiceDialog).toBeVisible();
-    await choiceDialog.getByRole("button", { name: "类别错误" }).click();
-    await expect(choiceDialog).toBeHidden();
-
-    const noteDialog = page.getByRole("alertdialog", { name: "补充说明" });
-    await expect(noteDialog).toBeVisible();
-    await noteDialog.getByRole("textbox").fill(note);
+    const dialog = page.getByRole("alertdialog", { name: "退回原因（1 个任务）" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("radio", { name: "类别错误" }).check();
+    await dialog.getByRole("textbox", { name: "补充说明（可选）" }).fill(note);
     const rejected = waitForApiWrite(page, "POST", `/tasks/${taskId}/review/reject`);
-    await noteDialog.getByRole("button", { name: "确认退回" }).click();
+    await dialog.getByRole("button", { name: "确认退回" }).click();
     expect(await json(await rejected, 200)).toMatchObject({
       task_id: taskId,
       status: "rejected",
       reason_type: "wrong_label",
       reason: note,
     });
-    await expect(noteDialog).toBeHidden();
+    await expect(dialog).toBeHidden();
 
     const reviewerToken = await seed.accessToken(data.reviewer_email);
     const taskRes = await request.get(`${API_BASE}/api/v1/tasks/${taskId}`, {

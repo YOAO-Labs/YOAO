@@ -1,0 +1,161 @@
+.state-page {
+  container: state-page / inline-size;
+  margin-inline: calc(50% - 50vw);
+  min-height: 100dvh;
+  padding: var(--sc-pad-page-y) var(--sc-pad-page-x);
+}
+
+.state-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1080px;
+  margin-inline: auto;
+}
+
+.state-stage {
+  min-width: 0;
+  height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+
+.state-switcher {
+  all: unset;
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgb(20 20 20 / 0.92);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  font:
+    13px/1 system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  user-select: none;
+}
+
+.state-switcher-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.state-switcher-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 6px;
+  font-size: var(--sc-text-xs);
+  font-weight: 500;
+  color: rgb(255 255 255 / 0.45);
+}
+
+.state-switcher button {
+  all: unset;
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font: inherit;
+  color: rgb(255 255 255 / 0.6);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    color 200ms ease-out,
+    font-weight 200ms ease-out;
+}
+
+@media (hover: hover) {
+  .state-switcher button:hover {
+    color: rgb(255 255 255 / 0.85);
+  }
+}
+
+.state-switcher button[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.14);
+  color: rgb(255 255 255);
+  font-weight: 500;
+}
+
+.state-switcher button:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.7);
+  outline-offset: 2px;
+}
+
+.state-switcher-select {
+  position: relative;
+  align-self: flex-start;
+  max-width: 100%;
+  color: rgb(255 255 255);
+}
+
+.state-switcher-select select {
+  all: unset;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-block: var(--sc-pad-box-y);
+  padding-inline: var(--sc-pad-panel) var(--sc-ctrl-h-lg);
+  border-radius: 999px;
+  background: rgb(20 20 20 / 0.92);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  font:
+    500 13px/1 system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  cursor: pointer;
+}
+
+.state-switcher-select select:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.7);
+  outline-offset: 2px;
+}
+
+.state-switcher-select svg {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: rgb(255 255 255 / 0.6);
+}
+
+.state-page[data-switcher-hidden="true"] .state-switcher,
+.state-page[data-switcher-hidden="true"] .state-switcher-select {
+  display: none;
+}
+
+@container state-page (min-width: 1312px) {
+  .state-layout {
+    display: grid;
+    grid-template-columns: 208px 1080px;
+    justify-content: center;
+    gap: 24px;
+    align-items: start;
+    max-width: none;
+  }
+
+  .state-page[data-switcher-hidden="true"] .state-layout {
+    grid-template-columns: 1080px;
+  }
+
+  .state-switcher {
+    display: flex;
+    position: sticky;
+    top: 24px;
+  }
+
+  .state-switcher-select {
+    display: none;
+  }
+}
