@@ -1,11 +1,9 @@
 import { Suspense, lazy } from "react";
 import { useNavigate } from "react-router-dom";
-import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import type { DataManagerEntityScope } from "@/api/taskViews";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { Skeleton } from "@/components/shadcn/ui/skeleton";
+import { Button as ShadcnButton } from "@/components/shadcn/ui/button";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Separator } from "@/components/shadcn/ui/separator";
 import {
@@ -16,8 +14,20 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/shadcn/ui/sheet";
+import { Skeleton } from "@/components/shadcn/ui/skeleton";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useDataManagerObjectDetail, useDataManagerTrackDetail } from "@/hooks/useTaskViews";
 import { buildWorkbenchUrl } from "@/utils/workbenchNavigation";
+import { DataManagerErrorState } from "./DataManagerErrorState";
+import {
+  EMPTY_VALUE,
+  formatAnnotationSource,
+  formatGeometryType,
+  formatTrackQualityIssue,
+} from "./dataManagerLabels";
+import type { DetailStepControls } from "./TaskMatchesSheet";
 
 const DataManagerAnnotationPreview = lazy(() =>
   import("./DataManagerAnnotationPreview").then((m) => ({ default: m.default })),
@@ -33,9 +43,7 @@ function AttributeList({ values }: { values: Record<string, unknown> }) {
       {items.map(([key, value]) => (
         <div key={key} className="contents">
           <dt className="text-muted-foreground">{key}</dt>
-          <dd className="truncate text-right text-foreground" title={String(value)}>
-            {String(value)}
-          </dd>
+          <dd className="break-words text-end text-foreground">{String(value)}</dd>
         </div>
       ))}
     </dl>
@@ -47,11 +55,13 @@ export function EntityDetailSheet({
   scope,
   selected,
   onOpenChange,
+  stepControls,
 }: {
   projectId: string;
   scope: Exclude<DataManagerEntityScope, "tasks">;
   selected: string | null;
   onOpenChange: (open: boolean) => void;
+  stepControls?: DetailStepControls;
 }) {
   const navigate = useNavigate();
   const objectQ = useDataManagerObjectDetail(projectId, scope === "objects" ? selected : null);
@@ -81,18 +91,49 @@ export function EntityDetailSheet({
     <Sheet open={Boolean(selected)} onOpenChange={onOpenChange}>
       <SheetContent className={scope === "tracks" ? "sm:max-w-2xl" : "sm:max-w-xl"}>
         <SheetHeader>
-          <SheetTitle>
-            {scope === "objects"
-              ? (object?.class_name ?? "对象详情")
-              : (track?.track_id ?? "轨迹详情")}
-          </SheetTitle>
-          <SheetDescription>
-            {location
-              ? `${location.task_display_id}${location.scene_name ? ` / ${location.scene_name}` : ""}`
-              : "查看来源、属性、质量与定位信息"}
-          </SheetDescription>
+          <div className="flex items-start justify-between gap-3 pe-8">
+            <div className="min-w-0">
+              <SheetTitle>
+                {scope === "objects"
+                  ? (object?.class_name ?? "对象详情")
+                  : (track?.track_id ?? "轨迹详情")}
+              </SheetTitle>
+              <SheetDescription>
+                {location
+                  ? `${location.task_display_id}${location.scene_name ? ` / ${location.scene_name}` : ""}`
+                  : "查看来源、属性、质量与定位信息"}
+              </SheetDescription>
+            </div>
+            {stepControls && stepControls.total > 1 && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                  {stepControls.index + 1} / {stepControls.total}
+                </span>
+                <ShadcnButton
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="上一条"
+                  disabled={stepControls.index <= 0}
+                  onClick={stepControls.onPrev}
+                >
+                  <ChevronLeft aria-hidden="true" className="size-3.5" />
+                </ShadcnButton>
+                <ShadcnButton
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="下一条"
+                  disabled={stepControls.index >= stepControls.total - 1}
+                  onClick={stepControls.onNext}
+                >
+                  <ChevronRight aria-hidden="true" className="size-3.5" />
+                </ShadcnButton>
+              </div>
+            )}
+          </div>
         </SheetHeader>
-        <ScrollArea tabIndex={0} className="overflow-auto min-h-0 flex-1 px-4">
+        <ScrollArea tabIndex={0} className="min-h-0 flex-1 overflow-auto overscroll-contain px-4">
           {isLoading && (
             <div className="flex flex-col gap-3 py-2">
               <Skeleton className="h-24 w-full" />
@@ -100,9 +141,12 @@ export function EntityDetailSheet({
             </div>
           )}
           {isError && (
-            <div className="py-(--sc-pad-empty-y) text-center text-sm text-destructive">
-              详情不可用。实体可能已删除，或不在当前可见范围内。
-            </div>
+            <DataManagerErrorState
+              title="详情不可用"
+              description="实体可能已删除，或不在当前可见范围内。"
+              onRetry={() => void (scope === "objects" ? objectQ.refetch() : trackQ.refetch())}
+              className="my-2"
+            />
           )}
           {object && (
             <div className="flex flex-col gap-4 pb-6">
@@ -114,9 +158,9 @@ export function EntityDetailSheet({
                 />
               </Suspense>
               <div className="flex flex-wrap gap-2">
-                <Badge variant="default">{object.source}</Badge>
+                <Badge variant="default">{formatAnnotationSource(object.source)}</Badge>
                 <Badge variant="outline">{object.tool_unit_id}</Badge>
-                <Badge variant="outline">{object.annotation_type}</Badge>
+                <Badge variant="outline">{formatGeometryType(object.annotation_type)}</Badge>
                 {object.track_id && <Badge variant="accent">{object.track_id}</Badge>}
               </div>
               <Separator />
@@ -125,7 +169,7 @@ export function EntityDetailSheet({
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <dt className="text-muted-foreground">创建者</dt>
-                  <dd className="mt-1">{object.created_by_name ?? "未知"}</dd>
+                  <dd className="mt-1">{object.created_by_name ?? EMPTY_VALUE}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">未解决问题</dt>
@@ -134,7 +178,7 @@ export function EntityDetailSheet({
                 <div>
                   <dt className="text-muted-foreground">置信度</dt>
                   <dd className="mt-1 tabular-nums">
-                    {object.confidence === null ? "无" : object.confidence.toFixed(3)}
+                    {object.confidence === null ? EMPTY_VALUE : object.confidence.toFixed(3)}
                   </dd>
                 </div>
                 <div>
@@ -159,7 +203,7 @@ export function EntityDetailSheet({
                 {track.class_name && <Badge variant="outline">{track.class_name}</Badge>}
                 {track.quality_issues.map((issue) => (
                   <Badge key={issue} variant="warning">
-                    {issue}
+                    {formatTrackQualityIssue(issue)}
                   </Badge>
                 ))}
               </div>
@@ -197,13 +241,13 @@ export function EntityDetailSheet({
                   }
                   estimateSize={40}
                   ariaLabel="可见成员"
-                  className="max-h-80"
+                  className="max-h-80 overscroll-contain"
                   listClassName="flex flex-col gap-1"
                 >
                   {(member) => (
                     <button
                       type="button"
-                      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-xs hover:bg-muted"
+                      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-sm px-2 text-start text-xs hover:bg-muted"
                       onClick={() => {
                         navigate(
                           buildWorkbenchUrl(projectId, {
@@ -219,8 +263,10 @@ export function EntityDetailSheet({
                     >
                       <span className="font-mono">{member.task_display_id}</span>
                       <span className="text-muted-foreground">
-                        {member.frame_index === null ? "无帧" : `F${member.frame_index}`}
-                        {member.keyframe_source ? ` / ${member.keyframe_source}` : ""}
+                        {member.frame_index === null ? EMPTY_VALUE : `F${member.frame_index}`}
+                        {member.keyframe_source
+                          ? ` / ${formatAnnotationSource(member.keyframe_source)}`
+                          : ""}
                       </span>
                     </button>
                   )}

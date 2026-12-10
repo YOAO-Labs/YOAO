@@ -699,30 +699,35 @@ export function DataManagerTaskActionStatus({
     !controller.preannotateOpen,
   );
   const showJobs = Boolean(controller.exportJob || controller.preannotateJob);
-  if (!controller.assignmentResult && !showInlineError && !showJobs) {
-    return null;
-  }
+  const hasVisibleContent = Boolean(controller.assignmentResult || showInlineError || showJobs);
 
   return (
-    <div className={cn("flex flex-col gap-1.5 text-xs", className)}>
-      {controller.assignmentResult && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
-          <Badge variant="success">
-            已更新 {controller.assignmentResult.succeeded.length} 个任务
-          </Badge>
-          {controller.assignmentResult.failed_count > 0 && (
-            <span className="text-status-danger">
-              失败 {controller.assignmentResult.failed_count}
-            </span>
-          )}
-          {controller.assignmentResult.skipped_count > 0 && (
-            <span className="text-muted-foreground">
-              未变化 {controller.assignmentResult.skipped_count}
-            </span>
-          )}
-          <span className="text-muted-foreground">分派结果已保存</span>
-        </div>
-      )}
+    <div
+      className={cn("flex flex-col gap-1.5 text-xs", !hasVisibleContent && "sr-only", className)}
+    >
+      <div
+        role="status"
+        className={cn(controller.assignmentResult && "flex flex-wrap items-center gap-2 text-xs")}
+      >
+        {controller.assignmentResult && (
+          <>
+            <Badge variant="success">
+              已更新 {controller.assignmentResult.succeeded.length} 个任务
+            </Badge>
+            {controller.assignmentResult.failed_count > 0 && (
+              <span className="text-status-danger">
+                失败 {controller.assignmentResult.failed_count}
+              </span>
+            )}
+            {controller.assignmentResult.skipped_count > 0 && (
+              <span className="text-muted-foreground">
+                未变化 {controller.assignmentResult.skipped_count}
+              </span>
+            )}
+            <span className="text-muted-foreground">分派结果已保存</span>
+          </>
+        )}
+      </div>
       {showInlineError && controller.actionError && (
         <div role="alert" className="text-xs text-status-danger">
           <CopyableError message={controller.actionError} />
@@ -859,7 +864,7 @@ export function DataManagerTaskActionModals({
               </div>
               <ScrollArea
                 as="ul"
-                className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted p-2 text-xs"
+                className="max-h-64 overflow-y-auto overscroll-contain rounded-md border border-border bg-muted p-2 text-xs"
               >
                 {controller.assignmentPreview.items.map((item, index) => {
                   const changes = assignmentChanges(item, controller.memberById);
@@ -868,11 +873,11 @@ export function DataManagerTaskActionModals({
                       key={item.task_id}
                       className="flex items-start justify-between gap-3 border-b border-border py-2 last:border-b-0"
                     >
-                      <span className="mono flex shrink-0 items-center gap-1">
+                      <span className="flex shrink-0 items-center gap-1 font-mono">
                         {item.task_display_id ?? `任务 ${index + 1}`}
                         <CopyValueButton value={item.task_id} kind="id" label="复制分派任务 ID" />
                       </span>
-                      <span className="flex flex-col items-end gap-0.5 text-right">
+                      <span className="flex flex-col items-end gap-0.5 text-end">
                         <span
                           className={
                             item.will_change ? "text-status-positive" : "text-muted-foreground"
@@ -967,7 +972,7 @@ export function DataManagerTaskActions(props: DataManagerTaskActionsProps) {
   const controller = useDataManagerTaskActions(props);
   return (
     <>
-      <DataManagerTaskActionButtons controller={controller} className="ml-auto gap-2" />
+      <DataManagerTaskActionButtons controller={controller} className="ms-auto gap-2" />
       <DataManagerTaskActionStatus controller={controller} className="basis-full" />
       <DataManagerTaskActionModals controller={controller} />
     </>
@@ -996,7 +1001,7 @@ function AssignmentSelect({
     <label className="flex flex-col gap-1.5 text-sm">
       {label}
       <select
-        className="h-(--sc-ctrl-h-md) rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground"
+        className="h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-sm leading-none text-foreground"
         value={value}
         disabled={loading}
         onChange={(event) => onChange(event.target.value)}

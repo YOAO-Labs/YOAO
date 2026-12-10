@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 
-import type { DataManagerSection } from "./dataManagerUrlState";
 import { cn } from "@/lib/utils";
+import type { DataManagerSection } from "./dataManagerUrlState";
 
-const SECTIONS: Array<{ key: DataManagerSection; label: string; hint: string }> = [
-  { key: "overview", label: "项目概览", hint: "交付与质量" },
-  { key: "data", label: "数据浏览", hint: "任务、对象、轨迹" },
-  { key: "members", label: "成员绩效", hint: "产出与瓶颈" },
+const SECTIONS: Array<{ key: DataManagerSection; label: string }> = [
+  { key: "overview", label: "项目概览" },
+  { key: "data", label: "数据浏览" },
+  { key: "members", label: "成员绩效" },
 ];
 
 export function DataManagerFrame({
@@ -15,6 +15,7 @@ export function DataManagerFrame({
   section,
   onSectionChange,
   canViewMembers = false,
+  headerAction,
   children,
 }: {
   projectName: string;
@@ -22,22 +23,25 @@ export function DataManagerFrame({
   section: DataManagerSection;
   onSectionChange: (section: DataManagerSection) => void;
   canViewMembers?: boolean;
+  headerAction?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <>
-      <header className="shrink-0 pb-2">
-        <div className="flex items-start justify-between gap-4 max-md:flex-col">
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <h1 className="min-w-0 wrap-anywhere text-heading font-semibold">{projectName}</h1>
-              <span className="wrap-anywhere font-mono text-xs text-muted-foreground">
-                {projectDisplayId}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">Data Manager · 项目工作面</p>
-          </div>
-          <nav aria-label="Data Manager 项目区域" className="flex flex-wrap gap-1 max-md:w-full">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <h1 className="min-w-0 truncate text-heading font-semibold" title={projectName}>
+            {projectName}
+          </h1>
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">
+            {projectDisplayId}
+          </span>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 max-md:w-full">
+          <nav
+            aria-label="Data Manager 项目区域"
+            className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-0.5 rounded-md border border-border bg-muted p-0.5 max-md:w-full"
+          >
             {SECTIONS.filter((item) => item.key !== "members" || canViewMembers).map((item) => {
               const active = item.key === section;
               return (
@@ -46,24 +50,19 @@ export function DataManagerFrame({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "min-h-10 rounded-md border border-transparent px-3 py-1.5 text-start transition-colors hover:bg-muted max-md:flex-1",
-                    active ? "border-border bg-muted text-foreground" : "text-muted-foreground",
+                    "inline-flex h-full items-center justify-center rounded-sm px-2.5 text-sm leading-none transition-colors max-md:flex-1",
+                    active
+                      ? "bg-card font-medium text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => onSectionChange(item.key)}
                 >
-                  <span className="block text-sm font-medium">{item.label}</span>
-                  <span
-                    className={cn(
-                      "mt-0.5 block text-xs",
-                      active ? "text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {item.hint}
-                  </span>
+                  {item.label}
                 </button>
               );
             })}
           </nav>
+          {headerAction}
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col pt-3">{children}</div>

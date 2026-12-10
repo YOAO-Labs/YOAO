@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page } from "@/components/layout/Page";
 import { listStyles } from "@/components/ui/listStyles";
 import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
@@ -8,7 +7,6 @@ import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -37,8 +35,6 @@ import type {
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
 import { cn } from "@/lib/utils";
-import { Input } from "@/components/shadcn/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { DataManagerAnalyticsPanel } from "./data-manager/DataManagerAnalyticsPanel";
 import {
@@ -49,7 +45,6 @@ import {
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
-import { SearchInput } from "@/components/ui/SearchInput";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { formatFilterDraft, parseFilterValue } from "@/lib/filters/filterValues";
@@ -69,7 +64,9 @@ import {
   updateRuleAtPath,
   type DataManagerFilterExpression,
 } from "./data-manager/dataManagerFilterExpression";
+import { DataManagerErrorState } from "./data-manager/DataManagerErrorState";
 import { DataManagerExpressionEditor } from "./data-manager/DataManagerExpressionEditor";
+import { DataManagerLensToolbar } from "./data-manager/DataManagerLensToolbar";
 import {
   DataManagerProjectOverview,
   DataManagerSummaryStrip,
@@ -87,6 +84,13 @@ import {
 } from "./data-manager/ProjectMembersPerformance";
 import { DataManagerLensTabs } from "./data-manager/DataManagerLensTabs";
 import { DataManagerViewActions } from "./data-manager/DataManagerViewActions";
+import {
+  DataManagerDeleteViewDialog,
+  DataManagerDiscardViewDialog,
+  DataManagerSaveViewDialog,
+} from "./data-manager/DataManagerViewDialogs";
+import { DataManagerViewsRail } from "./data-manager/DataManagerViewsRail";
+import { EMPTY_VALUE, getTaskStatusMeta } from "./data-manager/dataManagerLabels";
 import { EntityDataManagerLens } from "./data-manager/EntityDataManagerLens";
 import { TaskMatchesSheet } from "./data-manager/TaskMatchesSheet";
 import {
@@ -104,14 +108,6 @@ import {
   type DataManagerSection,
   updateDataManagerUrl,
 } from "./data-manager/dataManagerUrlState";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/shadcn/ui/dialog";
 import { useToastStore } from "@/components/ui/Toast";
 import {
   AlertDialog,
@@ -139,9 +135,6 @@ const EMPTY_DATA_MANAGER_URL_STATE = {
   selectedTasks: null,
   layout: "list" as const,
 };
-
-const FIELD_CLASS =
-  "h-8 w-full appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-foreground disabled:bg-muted disabled:text-muted-foreground";
 
 const FALLBACK_FILTER_FIELDS: DataManagerFilterField[] = [
   {
@@ -213,23 +206,6 @@ function formatDate(value: string | null) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
-}
-
-function statusLabel(status: string) {
-  switch (status) {
-    case "pending":
-      return "待标注";
-    case "in_progress":
-      return "标注中";
-    case "review":
-      return "待审核";
-    case "completed":
-      return "已完成";
-    case "uploading":
-      return "上传中";
-    default:
-      return status;
-  }
 }
 
 function ruleValueLabel(rule: RuleChipDraft, fields: DataManagerFilterField[]) {
@@ -352,9 +328,7 @@ function ProjectDataManagerContent({ projectId: id }: { projectId: string }) {
 
   const content =
     section === "members" ? (
-      <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
-        <ProjectMembersPerformance key={`${id}:${user?.id}`} projectId={id} />
-      </ScrollArea>
+      <ProjectMembersPerformance key={`${id}:${user?.id}`} projectId={id} />
     ) : section === "overview" ? (
       <DataManagerProjectOverview
         projectId={id}
@@ -508,7 +482,7 @@ function TaskDataManagerPage({
   const [baselineSignature, setBaselineSignature] = useState("");
   const [pendingViewKey, setPendingViewKey] = useState<string | null>(null);
   const [pendingScope, setPendingScope] = useState<DataManagerEntityScope | null>(null);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [pendingDeleteViewKey, setPendingDeleteViewKey] = useState<string | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(
     () => typeof window !== "undefined" && localStorage.getItem("dm-analytics-open") === "1",
   );
@@ -946,16 +920,12 @@ function TaskDataManagerPage({
 
   if (schemaQ.isError)
     return (
-      <div
-        role="alert"
-        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
-      >
-        <p>无法加载 Data Manager 筛选字段。</p>
-        <Button size="sm" variant="ghost" className="mt-3" onClick={() => void schemaQ.refetch()}>
-          <Icon name="refresh" size={12} />
-          重试
-        </Button>
-      </div>
+      <DataManagerErrorState
+        title="无法加载 Data Manager 筛选字段"
+        description="请检查网络或服务状态后重试。"
+        onRetry={() => void schemaQ.refetch()}
+        retryLabel="重试"
+      />
     );
 
   const saveCurrent = async () => {
@@ -1013,18 +983,30 @@ function TaskDataManagerPage({
     }
   };
 
-  const removeCurrent = async () => {
-    if (!selectedView?.id || !canEditSelected) return;
+  const pendingDeleteView = pendingDeleteViewKey
+    ? findDataManagerView(views, pendingDeleteViewKey)
+    : undefined;
+
+  const canEditViewItem = (view: (typeof views)[number]) =>
+    Boolean(
+      view.id &&
+      (view.visibility === "private"
+        ? view.owner_id === user?.id || role === "super_admin"
+        : canManageProject),
+    );
+
+  const removeViewByKey = async (key: string) => {
+    const target = findDataManagerView(views, key);
+    if (!target?.id || !canEditViewItem(target)) return;
     try {
-      await deleteView.mutateAsync(selectedView.id);
-      switchView("builtin:all");
+      await deleteView.mutateAsync(target.id);
+      if (key === selectedKey) switchView("builtin:all");
       pushToast({ msg: "视图已删除", kind: "success" });
     } catch {
       pushToast({ msg: "无法删除视图", kind: "error" });
     }
   };
 
-  const visibleColumnSet = new Set(columns);
   const expressionRuleEntries = isFilterGroup(filterExpression)
     ? (filterExpression.rules
         .map((rule, index) => ({ rule, path: [index] }))
@@ -1153,7 +1135,7 @@ function TaskDataManagerPage({
               }
             />
           ) : (
-            <div role="alert" className="text-xs text-destructive">
+            <div role="alert" className="text-xs text-status-danger">
               此字段不在当前项目和查看粒度支持的筛选字段中，请移除条件后再查询。
             </div>
           )}
@@ -1209,12 +1191,40 @@ function TaskDataManagerPage({
     },
     {
       key: "private",
-      label: "我的视图",
+      label: "仅自己",
       items: views.filter((view) => !view.builtin && view.visibility !== "project"),
     },
-  ].filter((group) => group.items.length);
+  ]
+    .filter((group) => group.items.length)
+    .map((group) => ({
+      key: group.key,
+      label: group.label,
+      items: group.items.map((view) => ({
+        key: dataManagerViewKey(view),
+        name: view.name,
+        count: view.task_count ?? null,
+        invalid: view.invalid_fields.length > 0,
+        editable: canEditViewItem(view),
+      })),
+    }));
 
   const hasActiveFilters = !isEmptyFilter(filterExpression) || Boolean(debouncedKeyword || keyword);
+  const selectedTaskIndex = selectedTaskDetails
+    ? tasks.findIndex((item) => item.id === selectedTaskDetails.id)
+    : -1;
+  const taskStepControls =
+    selectedTaskIndex >= 0 && tasks.length > 1
+      ? {
+          index: selectedTaskIndex,
+          total: tasks.length,
+          onPrev: () => {
+            if (selectedTaskIndex > 0) setSelectedTask(tasks[selectedTaskIndex - 1]);
+          },
+          onNext: () => {
+            if (selectedTaskIndex < tasks.length - 1) setSelectedTask(tasks[selectedTaskIndex + 1]);
+          },
+        }
+      : undefined;
 
   return (
     <div className={listStyles.pane}>
@@ -1226,42 +1236,46 @@ function TaskDataManagerPage({
           if (isDirty) setPendingScope(nextScope);
           else onScopeChange(nextScope);
         }}
+        trailing={
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-sans text-xs tabular-nums text-muted-foreground">
+              匹配 {total.toLocaleString()} / 可见 {visibleTotal.toLocaleString()} 条任务
+            </span>
+            <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
+              {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
+            </Badge>
+            <DataManagerViewActions
+              analyticsOpen={analyticsOpen}
+              onToggleAnalytics={toggleAnalytics}
+              onRefresh={() => {
+                if (!queryReady || !filterReady) return;
+                tasksQ.refetch();
+                summaryQ.refetch();
+                viewsQ.refetch();
+              }}
+              refreshDisabled={
+                !queryReady || !filterReady || tasksQ.isFetching || summaryQ.isFetching
+              }
+              onSave={saveCurrent}
+              saveDisabled={!filterReady || createView.isPending || updateView.isPending}
+            />
+          </div>
+        }
       >
         <div className={listStyles.selectionHost}>
-          <ScrollArea
+          <div
             ref={scrollContainerRef}
             data-dm-scroll-owner="data"
-            className={cn(listStyles.viewport, "space-y-2", listStyles.selectionViewportPadding)}
+            className={cn(
+              "flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden pt-2",
+              listStyles.selectionViewportPadding,
+            )}
           >
-            <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
-              <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap">
-                {!!urlState.issues.length && (
-                  <div role="alert" className="mt-1 text-xs text-status-caution">
-                    URL 状态无法完整恢复，已使用安全默认值。
-                  </div>
-                )}
-                <span>{visibleTotal.toLocaleString()} 可见任务</span>
-                <span aria-hidden="true">·</span>
-                <span>{total.toLocaleString()} 当前匹配</span>
-                <span aria-hidden="true">·</span>
-                <span>{views.length.toLocaleString()} 个视图</span>
+            {!!urlState.issues.length && (
+              <div role="alert" className="shrink-0 text-xs text-status-caution">
+                URL 状态无法完整恢复，已使用安全默认值。
               </div>
-              <DataManagerViewActions
-                analyticsOpen={analyticsOpen}
-                onToggleAnalytics={toggleAnalytics}
-                onRefresh={() => {
-                  if (!queryReady || !filterReady) return;
-                  tasksQ.refetch();
-                  summaryQ.refetch();
-                  viewsQ.refetch();
-                }}
-                refreshDisabled={
-                  !queryReady || !filterReady || tasksQ.isFetching || summaryQ.isFetching
-                }
-                onSave={saveCurrent}
-                saveDisabled={!filterReady || createView.isPending || updateView.isPending}
-              />
-            </header>
+            )}
 
             <DataManagerSummaryStrip
               summary={summaryQ.data}
@@ -1289,218 +1303,69 @@ function TaskDataManagerPage({
               />
             )}
 
-            <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-              <ScrollArea
-                as="aside"
-                className={cn(
-                  "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
-                  !viewsRailOpen && "w-12",
-                )}
-                aria-label="已保存的数据视图"
-              >
-                <div
-                  className={cn(
-                    "flex items-center gap-1 px-1 pb-2",
-                    !viewsRailOpen && "justify-center",
-                  )}
-                >
-                  <button
-                    type="button"
-                    aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
-                    aria-expanded={viewsRailOpen}
-                    className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                    onClick={() => setViewsRailOpen((open) => !open)}
-                  >
-                    <Icon name={viewsRailOpen ? "panelLeftFilled" : "panelLeft"} size={14} />
-                  </button>
-                  {viewsRailOpen && (
-                    <span className="text-xs font-semibold text-muted-foreground">视图</span>
-                  )}
-                </div>
-                {viewsRailOpen && (
-                  <div className="mb-2 flex flex-col gap-2">
-                    {viewGroups.map((group) => (
-                      <details key={group.key} open className="group">
-                        <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-muted-foreground marker:text-muted-foreground">
-                          {group.label}
-                        </summary>
-                        <div className="mt-0.5 flex flex-col gap-0.5">
-                          {group.items.map((view) => {
-                            const key = dataManagerViewKey(view);
-                            const active = key === selectedKey;
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                className={cn(
-                                  "flex min-h-[34px] w-full cursor-pointer appearance-none items-center justify-between gap-2 rounded-sm border border-transparent bg-transparent px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:overflow-hidden [&>span:first-child]:text-ellipsis [&>span:first-child]:whitespace-nowrap",
-                                  active && "border-border bg-muted text-foreground",
-                                )}
-                                onClick={() => {
-                                  if (key === selectedKey) return;
-                                  if (isDirty) setPendingViewKey(key);
-                                  else switchView(key);
-                                }}
-                              >
-                                <span>{view.name}</span>
-                                <Badge
-                                  variant={
-                                    view.builtin
-                                      ? "outline"
-                                      : view.visibility === "project"
-                                        ? "accent"
-                                        : "default"
-                                  }
-                                >
-                                  {view.invalid_fields.length ? "失效" : (view.task_count ?? "—")}
-                                </Badge>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </details>
-                    ))}
-                  </div>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setDeleteConfirmOpen(true)}
-                  disabled={!canEditSelected || deleteView.isPending}
-                  className={cn(
-                    "w-full justify-start text-muted-foreground",
-                    !viewsRailOpen && "px-0",
-                  )}
-                  aria-label="删除当前视图"
-                >
-                  <Icon name="trash" size={12} />
-                  {viewsRailOpen && "删除"}
-                </Button>
-              </ScrollArea>
+            <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
+              <DataManagerViewsRail
+                open={viewsRailOpen}
+                onToggleOpen={() => setViewsRailOpen((open) => !open)}
+                groups={viewGroups}
+                selectedKey={selectedKey}
+                onSelect={(key) => {
+                  if (key === selectedKey) return;
+                  if (isDirty) setPendingViewKey(key);
+                  else switchView(key);
+                }}
+                onRequestDelete={(key) => setPendingDeleteViewKey(key)}
+                deleteDisabled={deleteView.isPending}
+              />
 
-              <div className="flex min-w-0 flex-col gap-2">
-                <section className="flex shrink-0 flex-col gap-2 p-2.5">
-                  <div className="flex items-center justify-between gap-3 px-0.5 pb-0.5">
-                    <div>
-                      <div className="text-sm font-semibold">
-                        {selectedView?.name ?? "任务视图"}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                        {selectedView?.builtin
-                          ? "内置视图"
-                          : selectedView?.visibility === "project"
-                            ? "项目共享"
-                            : "私有视图"}
-                        <span>·</span>
-                        {total.toLocaleString()} 条匹配
-                      </div>
-                    </div>
-                    <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
-                      {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch">
-                    <div className="hidden w-44 max-lg:block">
-                      <FilterCombobox
-                        label="选择任务视图"
-                        placeholder="选择视图"
-                        options={views.map((view) => ({
-                          value: dataManagerViewKey(view),
-                          label: view.name,
-                        }))}
-                        value={selectedKey}
-                        clearable={false}
-                        onValueChange={(key) => {
-                          if (!key || key === selectedKey) return;
-                          if (isDirty) setPendingViewKey(key);
-                          else switchView(key);
-                        }}
-                        className="w-full"
-                      />
-                    </div>
-                    <SearchInput
-                      ariaLabel="搜索任务编号或文件名"
-                      placeholder="搜索任务编号或文件名"
-                      value={keyword}
-                      onChange={setKeyword}
-                      width="auto"
-                      className="min-w-0 flex-1"
-                    />
-                    <FilterCombobox
-                      label="任务排序字段"
-                      placeholder="排序字段"
-                      options={schemaQ.data?.sort_fields ?? []}
-                      value={sort[0]?.field ?? "task.created_at"}
-                      clearable={false}
-                      onValueChange={(field) => {
-                        if (!field) return;
-                        setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
-                      }}
-                      className="w-40"
-                    />
-                    <Button
-                      onClick={() => {
-                        const current = sort[0] ?? {
-                          field: "task.created_at",
-                          direction: "asc" as const,
-                        };
-                        setSort([
-                          { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
-                        ]);
-                      }}
-                    >
-                      {sort[0]?.direction === "desc" ? "降序" : "升序"}
-                    </Button>
-                    <SegmentedControl
-                      aria-label="结果布局"
-                      value={layout}
-                      onValueChange={(next) => setLayout(next as "list" | "gallery")}
-                      className="shrink-0"
-                    >
-                      <SegmentedControlItem
-                        value="list"
-                        aria-label="列表视图"
-                        className="size-9 p-0"
-                      >
-                        <Icon name="list" size={14} />
-                      </SegmentedControlItem>
-                      <SegmentedControlItem
-                        value="gallery"
-                        aria-label="画廊视图"
-                        className="size-9 p-0"
-                      >
-                        <Icon name="grid" size={14} />
-                      </SegmentedControlItem>
-                    </SegmentedControl>
-                    <Popover>
-                      <PopoverTrigger render={<Button>列设置</Button>} />
-                      <PopoverContent align="end" aria-label="列设置" className="w-72">
-                        <div className="mb-2 text-sm font-medium">显示列</div>
-                        <ScrollArea className="max-h-80 overflow-y-auto">
-                          {columnOptions.map((column) => (
-                            <label
-                              key={column.key}
-                              className="flex min-h-8 items-center gap-2 text-xs"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={visibleColumnSet.has(column.key)}
-                                disabled={column.key === "display_id"}
-                                onChange={(event) =>
-                                  setColumns(
-                                    event.target.checked
-                                      ? [...columns, column.key]
-                                      : columns.filter((item) => item !== column.key),
-                                  )
-                                }
-                              />
-                              <span>{column.label}</span>
-                            </label>
-                          ))}
-                        </ScrollArea>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <DataManagerLensToolbar
+                  mobileViewLabel="选择任务视图"
+                  mobileViewOptions={views.map((view) => ({
+                    value: dataManagerViewKey(view),
+                    label: view.name,
+                  }))}
+                  selectedViewKey={selectedKey}
+                  onSelectView={(key) => {
+                    if (key === selectedKey) return;
+                    if (isDirty) setPendingViewKey(key);
+                    else switchView(key);
+                  }}
+                  searchLabel="搜索任务编号或文件名"
+                  searchPlaceholder="搜索任务编号或文件名"
+                  searchValue={keyword}
+                  onSearchChange={setKeyword}
+                  sortLabel="任务排序字段"
+                  sortOptions={schemaQ.data?.sort_fields ?? []}
+                  sortField={sort[0]?.field ?? "task.created_at"}
+                  onSortFieldChange={(field) => {
+                    setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
+                  }}
+                  sortDirection={sort[0]?.direction === "desc" ? "desc" : "asc"}
+                  onToggleSortDirection={() => {
+                    const current = sort[0] ?? {
+                      field: "task.created_at",
+                      direction: "asc" as const,
+                    };
+                    setSort([
+                      { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
+                    ]);
+                  }}
+                  layout={layout}
+                  onLayoutChange={setLayout}
+                  columns={columnOptions.map((col) => ({
+                    key: col.key,
+                    label: col.label,
+                    locked: col.key === "display_id",
+                  }))}
+                  visibleColumns={columns}
+                  onToggleColumn={(key) => {
+                    setColumns((prev) =>
+                      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+                    );
+                  }}
+                  onResetColumns={() => setColumns(defaultColumns)}
+                >
                   <DataManagerFilterBar
                     fields={filterFields}
                     chips={filterChips}
@@ -1524,17 +1389,17 @@ function TaskDataManagerPage({
                       />
                     )}
                   {!filterReady && (
-                    <div role="alert" className="text-xs text-destructive">
+                    <div role="alert" className="text-xs text-status-danger">
                       筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
                     </div>
                   )}
                   {showProjectTaskActions && (
                     <DataManagerTaskActionStatus controller={taskActions} />
                   )}
-                </section>
+                </DataManagerLensToolbar>
 
                 {layout === "gallery" ? (
-                  <div className="min-h-[280px] w-full min-w-0 max-w-full">
+                  <div className="flex min-h-[280px] flex-1 w-full min-w-0 max-w-full flex-col">
                     {tasksQ.isLoading ? (
                       <div
                         role="region"
@@ -1546,12 +1411,13 @@ function TaskDataManagerPage({
                         ))}
                       </div>
                     ) : tasksQ.isError && !tasks.length ? (
-                      <div
-                        role="alert"
-                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
-                      >
-                        无法加载任务，请刷新重试
-                      </div>
+                      <DataManagerErrorState
+                        title="无法加载任务"
+                        description="读取当前视图下的任务列表失败，请重试。"
+                        onRetry={() => void tasksQ.refetch()}
+                        retryLabel="重试"
+                        className="my-2"
+                      />
                     ) : !tasks.length ? (
                       <div
                         role="region"
@@ -1598,7 +1464,7 @@ function TaskDataManagerPage({
                         scrollElementRef={resultsScrollRef}
                         sentinelRef={infinite.sentinelRef}
                         onVisibleRangeChange={infinite.handleVisibleRange}
-                        className="max-h-[calc(100vh-260px)] min-h-[280px]"
+                        className="min-h-[280px] flex-1"
                         gridClassName="p-3"
                         footer={
                           <VirtualListFooter
@@ -1613,26 +1479,26 @@ function TaskDataManagerPage({
                         }
                         renderItem={(task) => {
                           const taskSelected = effectiveSelectedTaskIds.includes(task.id);
+                          const statusMeta = getTaskStatusMeta(task.status);
+                          const assigneeName = (task.effective_assignee ?? task.assignee)?.name;
                           return (
                             <article
-                              tabIndex={0}
                               className={cn(
-                                "group cursor-pointer overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring",
+                                "group overflow-hidden rounded-md border border-border bg-card transition-colors hover:border-ring",
                                 taskSelected && "border-strong bg-selected",
                               )}
-                              onClick={() => setSelectedTask(task)}
-                              onKeyDown={(event) => {
-                                if (event.target !== event.currentTarget) return;
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  setSelectedTask(task);
-                                }
-                              }}
                             >
                               <div className="relative flex h-32 items-center justify-center overflow-hidden bg-muted">
-                                <TaskPreview task={task} width={160} height={128} />
+                                <button
+                                  type="button"
+                                  aria-label={`查看任务 ${task.display_id} 详情`}
+                                  className="flex size-full items-center justify-center"
+                                  onClick={() => setSelectedTask(task)}
+                                >
+                                  <TaskPreview task={task} width={160} height={128} />
+                                </button>
                                 <label
-                                  className="absolute top-2 left-2 rounded-sm bg-background/85 p-1.5 shadow-sm"
+                                  className="absolute top-2 start-2 rounded-sm bg-background/85 p-1.5 shadow-sm"
                                   onClick={(event) => event.stopPropagation()}
                                 >
                                   <SelectionCheckbox
@@ -1647,9 +1513,13 @@ function TaskDataManagerPage({
                                 </label>
                               </div>
                               <div className="flex items-start justify-between gap-2 p-3">
-                                <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  className="min-w-0 flex-1 text-start"
+                                  onClick={() => setSelectedTask(task)}
+                                >
                                   <div
-                                    className="truncate font-mono text-sm font-medium"
+                                    className="truncate font-mono text-sm font-medium text-foreground"
                                     title={task.display_id}
                                   >
                                     {task.display_id}
@@ -1660,28 +1530,18 @@ function TaskDataManagerPage({
                                   >
                                     {task.file_name || "未命名文件"}
                                   </div>
-                                </div>
-                                <Badge
-                                  variant={
-                                    task.status === "completed"
-                                      ? "success"
-                                      : task.status === "review"
-                                        ? "warning"
-                                        : "outline"
-                                  }
-                                >
-                                  {statusLabel(task.status)}
-                                </Badge>
+                                </button>
+                                <Badge variant={statusMeta.badgeVariant}>{statusMeta.label}</Badge>
                               </div>
-                              <div className="flex items-center gap-3 px-3 pb-2 text-xs text-muted-foreground">
+                              <div className="flex items-center gap-3 px-3 pb-2 font-sans text-xs tabular-nums text-muted-foreground">
                                 <span>{task.annotation_count.toLocaleString()} 标注</span>
                                 <span>
                                   {task.unresolved_issue_count.toLocaleString()} 未解决问题
                                 </span>
                                 <span>{task.comment_count.toLocaleString()} 评论</span>
-                                {(task.effective_assignee ?? task.assignee)?.name && (
-                                  <span className="truncate">
-                                    {(task.effective_assignee ?? task.assignee)?.name}
+                                {assigneeName && (
+                                  <span className="truncate" title={assigneeName}>
+                                    {assigneeName}
                                   </span>
                                 )}
                               </div>
@@ -1700,7 +1560,7 @@ function TaskDataManagerPage({
                     scrollElementRef={resultsScrollRef}
                     sentinelRef={infinite.sentinelRef}
                     onVisibleRangeChange={infinite.handleVisibleRange}
-                    className="max-h-[calc(100vh-260px)] min-h-[280px] w-full min-w-0 max-w-full rounded-md border border-border bg-card"
+                    className="min-h-[280px] flex-1 w-full min-w-0 max-w-full rounded-md border border-border bg-card"
                     tableClassName={cn(
                       listStyles.table,
                       "min-w-[1040px] table-fixed [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:overflow-hidden [&_th]:text-ellipsis [&_th:first-child]:w-[58px] [&_td:first-child]:w-[58px]",
@@ -1725,6 +1585,7 @@ function TaskDataManagerPage({
                             className={cn(
                               column === "display_id" && "w-[130px]",
                               column === "file_name" && "min-w-[240px]",
+                              NUMERIC_TASK_COLUMNS.has(column) && "text-end",
                             )}
                           >
                             {columnOptions.find((item) => item.key === column)?.label ?? column}
@@ -1737,18 +1598,10 @@ function TaskDataManagerPage({
                       return (
                         <tr
                           key={task.id}
-                          tabIndex={0}
                           aria-selected={taskSelected}
                           data-selected={taskSelected || undefined}
                           className="cursor-pointer"
                           onClick={() => setSelectedTask(task)}
-                          onKeyDown={(event) => {
-                            if (event.target !== event.currentTarget) return;
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              setSelectedTask(task);
-                            }
-                          }}
                         >
                           <td className="w-[68px]">
                             <SelectionCheckbox
@@ -1767,9 +1620,25 @@ function TaskDataManagerPage({
                           {columns.map((column) => (
                             <td
                               key={`${task.id}-${column}`}
-                              title={column === "file_name" ? task.file_name : undefined}
+                              className={cn(
+                                NUMERIC_TASK_COLUMNS.has(column) && listStyles.numericCell,
+                              )}
+                              title={taskCellTitle(task, column)}
                             >
-                              {renderCell(task, column)}
+                              {column === "display_id" ? (
+                                <button
+                                  type="button"
+                                  className="max-w-full truncate font-mono text-start font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setSelectedTask(task);
+                                  }}
+                                >
+                                  {task.display_id}
+                                </button>
+                              ) : (
+                                renderCell(task, column)
+                              )}
                             </td>
                           ))}
                         </tr>
@@ -1794,11 +1663,13 @@ function TaskDataManagerPage({
                         </>
                       ) : tasksQ.isError ? (
                         <tr>
-                          <td
-                            colSpan={Math.max(2, columns.length + 2)}
-                            className="py-(--sc-pad-empty-y) text-center text-destructive"
-                          >
-                            无法加载任务，请刷新重试
+                          <td colSpan={Math.max(2, columns.length + 2)} className="p-4">
+                            <DataManagerErrorState
+                              title="无法加载任务"
+                              description="读取当前视图下的任务列表失败，请重试。"
+                              onRetry={() => void tasksQ.refetch()}
+                              retryLabel="重试"
+                            />
                           </td>
                         </tr>
                       ) : (
@@ -1854,7 +1725,7 @@ function TaskDataManagerPage({
                 )}
               </div>
             </div>
-          </ScrollArea>
+          </div>
           <SelectionBar
             placement="dock"
             role="group"
@@ -1873,67 +1744,25 @@ function TaskDataManagerPage({
             {showProjectTaskActions && <DataManagerTaskActionButtons controller={taskActions} />}
           </SelectionBar>
         </div>
-        <footer className="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground">
-          <div>
-            {[
-              ...(debouncedKeyword ? [`关键词 “${debouncedKeyword}”`] : []),
-              ...expressionRuleEntries
-                .filter(
-                  ({ rule }) => rule.value !== undefined || ["exists", "missing"].includes(rule.op),
-                )
-                .map(
-                  ({ rule }) =>
-                    `${fieldLabel.get(rule.field) ?? rule.field} ${filterOperatorLabel(rule.op)}`,
-                ),
-            ].join(" / ") || "全部任务"}
-          </div>
-        </footer>
-        <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>保存任务视图</DialogTitle>
-              <DialogDescription>保存当前搜索、筛选、排序和显示列。</DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1.5 text-sm">
-                视图名称
-                <Input
-                  value={saveName}
-                  onChange={(event) => setSaveName(event.target.value)}
-                  autoFocus
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm">
-                可见性
-                <select
-                  className={FIELD_CLASS}
-                  value={saveVisibility}
-                  onChange={(event) =>
-                    setSaveVisibility(event.target.value as "private" | "project")
-                  }
-                >
-                  <option value="private">仅自己</option>
-                  {canManageProject && <option value="project">项目共享</option>}
-                </select>
-              </label>
-            </div>
-            <DialogFooter>
-              <Button onClick={() => setSaveDialogOpen(false)}>取消</Button>
-              <Button
-                variant="primary"
-                onClick={createSavedView}
-                disabled={!saveName.trim() || !filterReady || createView.isPending}
-              >
-                保存
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <DataManagerSaveViewDialog
+          open={saveDialogOpen}
+          onOpenChange={setSaveDialogOpen}
+          title="保存任务视图"
+          name={saveName}
+          onNameChange={setSaveName}
+          visibility={saveVisibility}
+          onVisibilityChange={setSaveVisibility}
+          canManageProject={canManageProject}
+          filterReady={filterReady}
+          isPending={createView.isPending}
+          onSave={createSavedView}
+        />
         <TaskMatchesSheet
           projectId={id}
           task={selectedTaskDetails}
           filterJson={filterJson as Record<string, unknown>}
           open={Boolean(selectedTaskDetails)}
+          stepControls={taskStepControls}
           onOpenChange={(open) => {
             if (open) return;
             setSelectedTask(null);
@@ -1942,7 +1771,7 @@ function TaskDataManagerPage({
             });
           }}
         />
-        <AlertDialog
+        <DataManagerDiscardViewDialog
           open={Boolean(pendingViewKey || pendingScope)}
           onOpenChange={(open) => {
             if (!open) {
@@ -1950,50 +1779,24 @@ function TaskDataManagerPage({
               setPendingScope(null);
             }
           }}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>放弃未保存的视图修改？</AlertDialogTitle>
-              <AlertDialogDescription>
-                当前搜索、筛选、排序或显示列尚未保存。切换视图会丢弃这些修改。
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>继续编辑</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => {
-                  if (pendingViewKey) switchView(pendingViewKey);
-                  if (pendingScope) onScopeChange(pendingScope);
-                  setPendingViewKey(null);
-                  setPendingScope(null);
-                }}
-              >
-                放弃并切换
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-        <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>删除“{selectedView?.name}”？</AlertDialogTitle>
-              <AlertDialogDescription>
-                仅删除保存的视图配置，不会删除任务或标注。此操作无法撤销。
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>取消</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={async () => {
-                  await removeCurrent();
-                  setDeleteConfirmOpen(false);
-                }}
-              >
-                确认删除
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          onConfirm={() => {
+            if (pendingViewKey) switchView(pendingViewKey);
+            if (pendingScope) onScopeChange(pendingScope);
+            setPendingViewKey(null);
+            setPendingScope(null);
+          }}
+        />
+        <DataManagerDeleteViewDialog
+          open={Boolean(pendingDeleteViewKey)}
+          viewName={pendingDeleteView?.name}
+          onOpenChange={(open) => {
+            if (!open) setPendingDeleteViewKey(null);
+          }}
+          onConfirm={async () => {
+            if (pendingDeleteViewKey) await removeViewByKey(pendingDeleteViewKey);
+            setPendingDeleteViewKey(null);
+          }}
+        />
         {showProjectTaskActions && <DataManagerTaskActionModals controller={taskActions} />}
       </DataManagerLensTabs>
     </div>
@@ -2034,26 +1837,52 @@ function TaskPreview({
   );
 }
 
+const NUMERIC_TASK_COLUMNS = new Set([
+  "annotation_count",
+  "pending_prediction_shape_count",
+  "low_confidence_prediction_shape_count",
+  "pending_tracker_job_count",
+  "track_count",
+  "prediction_count",
+  "unresolved_issue_count",
+  "unresolved_feedback_count",
+  "comment_count",
+  "frame_index",
+  "duration",
+  "fps",
+  "frame_count",
+  "keyframe_count",
+  "outside_range_count",
+  "camera_count",
+  "calibration_issue_count",
+  "scene_total_frames",
+]);
+
+function taskCellTitle(task: DataManagerTask, column: string): string | undefined {
+  switch (column) {
+    case "file_name":
+      return task.file_name || undefined;
+    case "scene_name":
+      return task.scene_name ?? undefined;
+    case "assignee":
+      return (task.effective_assignee ?? task.assignee)?.name ?? undefined;
+    case "reviewer":
+      return (task.effective_reviewer ?? task.reviewer)?.name ?? undefined;
+    default:
+      return undefined;
+  }
+}
+
 function renderCell(task: DataManagerTask, column: string) {
   switch (column) {
     case "display_id":
-      return <span className="mono">{task.display_id}</span>;
+      return <span className="font-mono">{task.display_id}</span>;
     case "file_name":
-      return task.file_name || "—";
-    case "status":
-      return (
-        <Badge
-          variant={
-            task.status === "completed"
-              ? "success"
-              : task.status === "review"
-                ? "warning"
-                : "outline"
-          }
-        >
-          {statusLabel(task.status)}
-        </Badge>
-      );
+      return task.file_name || EMPTY_VALUE;
+    case "status": {
+      const statusMeta = getTaskStatusMeta(task.status);
+      return <Badge variant={statusMeta.badgeVariant}>{statusMeta.label}</Badge>;
+    }
     case "annotation_count":
       return task.annotation_count.toLocaleString();
     case "pending_prediction_shape_count":

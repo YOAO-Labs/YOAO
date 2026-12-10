@@ -31,8 +31,9 @@ import {
   type DataManagerFilterExpression,
 } from "./dataManagerFilterExpression";
 
-const FIELD_CLASS =
-  "h-8 w-full appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-foreground disabled:bg-muted disabled:text-muted-foreground";
+import { DM_SELECT_CLASS } from "./dataManagerLabels";
+
+const FIELD_CLASS = DM_SELECT_CLASS;
 
 function nodeLabel(node: unknown, fields: DataManagerFilterField[]): string {
   if (isFilterRule(node)) {
@@ -73,7 +74,7 @@ function GroupEditor({
     <div
       className={cn(
         "flex flex-col gap-2 py-2",
-        path.length > 0 && "ml-2 border-l-2 border-border pl-2",
+        path.length > 0 && "ms-2 border-s-2 border-border ps-2",
       )}
       data-filter-path={path.join(".") || "root"}
     >
@@ -129,7 +130,7 @@ function GroupEditor({
         )}
       </div>
       {!group.rules.length && (
-        <div role="alert" className="text-xs text-destructive">
+        <div role="alert" className="text-xs text-status-danger">
           组合至少需要一个条件
         </div>
       )}
@@ -150,7 +151,7 @@ function GroupEditor({
         }
         if (!isFilterRule(node)) {
           return (
-            <div key={childPath.join(".")} role="alert" className="text-xs text-destructive">
+            <div key={childPath.join(".")} role="alert" className="text-xs text-status-danger">
               条件格式无效
             </div>
           );
@@ -227,7 +228,7 @@ function GroupEditor({
                   }
                 />
               ) : (
-                <div role="alert" className="py-2 text-xs text-destructive">
+                <div role="alert" className="py-2 text-xs text-status-danger">
                   此字段在当前项目和查看粒度下不可用，请更换字段或移除条件后再查询。
                 </div>
               )}
@@ -294,7 +295,7 @@ export function DataManagerExpressionEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">{summary}</span>
-          {!valid && <span className="ml-2 text-destructive">存在未完成或无效条件</span>}
+          {!valid && <span className="ms-2 text-status-danger">存在未完成或无效条件</span>}
         </div>
         <div className="flex shrink-0 gap-1">
           <Button
@@ -324,7 +325,7 @@ export function DataManagerExpressionEditor({
       {structureIssue ? (
         <div
           role="alert"
-          className="border-l-2 border-status-danger bg-status-danger-soft p-3 text-xs text-status-danger"
+          className="border-s-2 border-status-danger bg-status-danger-soft p-3 text-xs text-status-danger"
         >
           {structureIssue}。请移除或重新创建该筛选条件。
         </div>

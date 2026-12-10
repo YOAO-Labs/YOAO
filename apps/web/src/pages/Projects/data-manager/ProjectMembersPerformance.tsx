@@ -1,4 +1,9 @@
+import { Info } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { Separator } from "@/components/shadcn/ui/separator";
+import { DataManagerErrorState } from "./DataManagerErrorState";
+import { formatGeometryType } from "./dataManagerLabels";
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -456,15 +461,15 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
   const selectedMember = memberItems.find((member) => member.user_id === selectedMemberId);
 
   return (
-    <section aria-label="成员绩效" className="flex min-w-0 flex-col gap-3 p-3 md:p-4">
-      <header className="flex flex-wrap items-start gap-3">
+    <section aria-label="成员绩效" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      <header className="flex shrink-0 flex-wrap items-start gap-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-foreground">成员绩效</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             对比当前项目的成员贡献与瓶颈；每个指标显示自己的单位和数据范围。
           </p>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ms-auto flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
@@ -900,56 +905,60 @@ function MembersTable({
   const colCount = workType === "annotation" ? 8 : 6;
   const headerRow = (
     <tr className="bg-muted text-xs text-muted-foreground">
-      <th scope="col" className="px-3 py-2 text-left font-medium">
+      <th scope="col" className="px-3 py-2 text-start font-medium">
         成员
       </th>
       {workType === "annotation" ? (
         <>
-          <th
-            scope="col"
-            className="px-3 py-2 text-right font-medium"
-            title="区间内创建且仍保留标注的不同图片任务数（按任务实际媒体类型统计，不含视频/点云）。多人标注同一图片时项目汇总按图片去重。"
-          >
-            已标注图片
+          <th scope="col" className="px-3 py-2 text-end font-medium">
+            <span className="inline-flex items-center justify-end gap-1">
+              已标注图片
+              <ColumnDefinitionHint
+                label="已标注图片定义"
+                description="区间内创建且仍保留标注的不同图片任务数（按任务实际媒体类型统计，不含视频/点云）。多人标注同一图片时项目汇总按图片去重。"
+              />
+            </span>
           </th>
-          <th
-            scope="col"
-            className="px-3 py-2 text-right font-medium"
-            title="区间内创建且仍保留的标注记录数，无需提交或审核。视频轨迹计一条，Scene 跨帧实例分别计数；删除或取消会减少计数。"
-          >
-            保留标注
+          <th scope="col" className="px-3 py-2 text-end font-medium">
+            <span className="inline-flex items-center justify-end gap-1">
+              保留标注
+              <ColumnDefinitionHint
+                label="保留标注定义"
+                description="区间内创建且仍保留的标注记录数，无需提交或审核。视频轨迹计一条，Scene 跨帧实例分别计数；删除或取消会减少计数。"
+              />
+            </span>
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             提交任务
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             审核通过
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             首审通过率
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             记录时长
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             当前待办
           </th>
         </>
       ) : (
         <>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             审核决策
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             通过
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             退回
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             记录时长
           </th>
-          <th scope="col" className="px-3 py-2 text-right font-medium">
+          <th scope="col" className="px-3 py-2 text-end font-medium">
             当前待审
           </th>
         </>
@@ -958,15 +967,15 @@ function MembersTable({
   );
 
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5">
         <h3 className="text-sm font-semibold text-foreground">成员贡献明细</h3>
         <span className="text-xs text-muted-foreground">
           点击姓名查看趋势、原因和依据 · 没有活动的成员仍保留
         </span>
       </div>
       {loading ? (
-        <ScrollArea className="overflow-x-auto">
+        <ScrollArea className="min-h-0 flex-1 overflow-x-auto">
           <table aria-label="项目成员绩效表" className={cn(listStyles.table, "min-w-[980px]")}>
             <thead className="bg-muted text-xs text-muted-foreground">{headerRow}</thead>
             <tbody className="divide-y divide-border">
@@ -983,7 +992,7 @@ function MembersTable({
           columnCount={colCount}
           estimateSize={52}
           tableAriaLabel="项目成员绩效表"
-          className="max-h-[min(65dvh,40rem)]"
+          className="min-h-0 flex-1"
           tableClassName={cn(listStyles.table, "min-w-[980px]")}
           scrollElementRef={scrollRef}
           sentinelRef={sentinelRef}
@@ -1023,6 +1032,27 @@ function MembersTable({
   );
 }
 
+function ColumnDefinitionHint({ label, description }: { label: string; description: string }) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          >
+            <Info aria-hidden="true" className="size-3.5" />
+          </button>
+        }
+      />
+      <PopoverContent align="end" className="w-72 p-3 text-start text-xs leading-relaxed">
+        {description}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function MemberSkeletonRow({ workType }: { workType: ProjectMembersWorkType }) {
   return (
     <tr>
@@ -1030,8 +1060,8 @@ function MemberSkeletonRow({ workType }: { workType: ProjectMembersWorkType }) {
         <Skeleton className="h-5 w-36" />
       </td>
       {Array.from({ length: workType === "annotation" ? 7 : 5 }, (_, index) => (
-        <td key={index} className="px-3 py-3 text-right">
-          <Skeleton className="ml-auto h-5 w-16" />
+        <td key={index} className="px-3 py-3 text-end">
+          <Skeleton className="ms-auto h-5 w-16" />
         </td>
       ))}
     </tr>
@@ -1054,7 +1084,7 @@ function MemberRow({
         <button
           type="button"
           onClick={() => onSelect(member.user_id)}
-          className="flex min-w-48 items-center gap-2 rounded-md text-left"
+          className="flex min-w-48 items-center gap-2 rounded-md text-start"
         >
           <UserAvatar
             size="sm"
@@ -1110,7 +1140,7 @@ function MetricCell({
 }) {
   const availability = metricAvailability(metric);
   return (
-    <td className="px-3 py-2.5 text-right align-middle font-mono tabular-nums">
+    <td className={cn(listStyles.numericCell, "px-3 py-2.5 text-end align-middle font-sans")}>
       <span
         className={
           availability === "unknown"
@@ -1219,9 +1249,9 @@ function MemberDetail({
 }) {
   const activeMember = detail?.member ?? member;
   const trend = detail?.trend ?? [];
-  const { resolved } = useTheme();
-  const chartColor = resolved === "dark" ? "#60a5fa" : "#2563eb";
-  const gridColor = resolved === "dark" ? "#2f2f36" : "#e4e4e7";
+  useTheme();
+  const chartColor = "var(--sc-chart-1)";
+  const gridColor = "var(--sc-border)";
   const trendData = trend.map((point) => ({
     date: formatPerformanceDate(point.date, timezone),
     提交任务: point.submitted_tasks,
@@ -1285,10 +1315,8 @@ function MemberDetail({
                 geometryDistribution={detail?.geometry_distribution ?? []}
               />
             )}
-            <section
-              aria-labelledby="member-trend-title"
-              className="rounded-md border border-border p-3"
-            >
+            <Separator />
+            <section aria-labelledby="member-trend-title">
               <div className="mb-2 flex items-start justify-between gap-2">
                 <div>
                   <h3 id="member-trend-title" className="text-sm font-semibold text-foreground">
@@ -1330,6 +1358,7 @@ function MemberDetail({
                         stroke={chartColor}
                         strokeWidth={2}
                         dot={false}
+                        isAnimationActive={false}
                       />
                       <Line
                         type="monotone"
@@ -1337,6 +1366,7 @@ function MemberDetail({
                         stroke="var(--sc-chart-emerald)"
                         strokeWidth={2}
                         dot={false}
+                        isAnimationActive={false}
                       />
                       <Line
                         type="monotone"
@@ -1344,6 +1374,7 @@ function MemberDetail({
                         stroke="var(--sc-chart-amber)"
                         strokeWidth={2}
                         dot={false}
+                        isAnimationActive={false}
                       />
                     </LineChart>
                   </ResponsiveContainer>
@@ -1352,7 +1383,8 @@ function MemberDetail({
                 <EmptyDetail text="当前范围暂无趋势数据" />
               )}
             </section>
-            <div className="grid gap-3 md:grid-cols-2">
+            <Separator />
+            <div className="grid gap-4 md:grid-cols-2">
               <BreakdownCard
                 title="退回原因"
                 data={reasonData}
@@ -1463,10 +1495,7 @@ function ComparisonCard({
     tone = delta >= 0 ? "text-status-positive" : "text-status-danger";
   }
   return (
-    <section
-      aria-label="上期对比"
-      className="rounded-md border border-border bg-muted/30 px-3 py-2.5"
-    >
+    <section aria-label="上期对比" className="border-t border-border pt-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-foreground">上期对比</h3>
@@ -1482,7 +1511,7 @@ function ComparisonCard({
             重试
           </Button>
         ) : (
-          <strong className={`font-mono text-sm ${tone}`}>{value}</strong>
+          <strong className={`font-sans text-sm tabular-nums ${tone}`}>{value}</strong>
         )}
       </div>
       <div className="mt-1 text-xs text-muted-foreground">
@@ -1504,7 +1533,7 @@ function RetainedContent({
   geometryDistribution: Array<{ annotation_type: string; count: number; pct?: number | null }>;
 }) {
   return (
-    <section aria-label="保留内容" className="rounded-md border border-border p-3">
+    <section aria-label="保留内容" className="border-t border-border pt-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-foreground">保留内容</h3>
@@ -1513,22 +1542,22 @@ function RetainedContent({
             跨帧实例分别计数；删除或取消会减少计数。已标注图片按任务实际媒体类型统计，不含视频与点云。
           </p>
         </div>
-        <div className="flex gap-3 text-right">
+        <div className="flex gap-3 text-end">
           <div>
             <div className="text-xs text-muted-foreground">已标注图片</div>
-            <strong className="font-mono text-sm text-foreground">
+            <strong className="font-sans text-sm tabular-nums text-foreground">
               {metricText(member.metrics.annotated_images, "张")}
             </strong>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">贡献任务</div>
-            <strong className="font-mono text-sm text-foreground">
+            <strong className="font-sans text-sm tabular-nums text-foreground">
               {metricText(member.metrics.contributed_tasks, "个")}
             </strong>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">保留标注记录</div>
-            <strong className="font-mono text-sm text-foreground">
+            <strong className="font-sans text-sm tabular-nums text-foreground">
               {metricText(member.metrics.retained_objects, "条")}
             </strong>
           </div>
@@ -1546,7 +1575,7 @@ function RetainedContent({
         <DistributionList
           title="几何类型"
           rows={geometryDistribution.map((row) => ({
-            label: row.annotation_type || "未分类",
+            label: row.annotation_type ? formatGeometryType(row.annotation_type) : "未分类",
             count: row.count,
             pct: row.pct,
           }))}
@@ -1597,7 +1626,7 @@ function BreakdownCard({
   empty: string;
 }) {
   return (
-    <section aria-label={title} className="rounded-md border border-border p-3">
+    <section aria-label={title}>
       <h3 className="text-sm font-semibold text-foreground">{title}</h3>
       {data.length ? (
         <div className="mt-3 h-36 w-full">
@@ -1623,7 +1652,13 @@ function BreakdownCard({
                   color: "var(--sc-foreground)",
                 }}
               />
-              <Bar dataKey="value" name="次数" fill={color} radius={[0, 3, 3, 0]} />
+              <Bar
+                dataKey="value"
+                name="次数"
+                fill={color}
+                radius={[0, 3, 3, 0]}
+                isAnimationActive={false}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -1678,8 +1713,8 @@ function EvidenceCard({
   const navigate = useNavigate();
   const location = useLocation();
   return (
-    <section aria-label="成员活动依据" className="rounded-md border border-border">
-      <div className="px-3 py-2.5">
+    <section aria-label="成员活动依据" className="border-t border-border pt-4">
+      <div className="pb-2.5">
         <h3 className="text-sm font-semibold text-foreground">活动依据</h3>
         <p className="mt-0.5 text-xs text-muted-foreground">事件属于当前项目和当前时间范围。</p>
       </div>
@@ -1791,13 +1826,12 @@ function EmptyDetail({ text }: { text: string }) {
 
 function ErrorState({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="rounded-md border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-      <p className="text-sm font-medium text-status-danger">成员绩效暂时无法加载</p>
-      <p className="mt-1 text-xs text-muted-foreground">请检查权限或稍后重试。</p>
-      <Button type="button" size="sm" variant="default" className="mt-3" onClick={onRetry}>
-        重试
-      </Button>
-    </div>
+    <DataManagerErrorState
+      title="成员绩效暂时无法加载"
+      description="请检查权限或稍后重试。"
+      onRetry={onRetry}
+      retryLabel="重试"
+    />
   );
 }
 
@@ -1809,7 +1843,7 @@ function InvalidState({ issues }: { issues: Array<{ key: string; message: string
     >
       <p className="text-sm font-medium text-status-caution">无法应用成员绩效筛选</p>
       <p className="mt-1 text-xs text-muted-foreground">请修正时间范围或 URL 参数后重试。</p>
-      <ul className="mx-auto mt-3 max-w-md space-y-1 text-left text-xs text-status-caution">
+      <ul className="mx-auto mt-3 max-w-md space-y-1 text-start text-xs text-status-caution">
         {issues.map((issue) => (
           <li key={`${issue.key}:${issue.message}`}>{issue.message}</li>
         ))}
@@ -1820,15 +1854,12 @@ function InvalidState({ issues }: { issues: Array<{ key: string; message: string
 
 function DetailError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div
-      role="alert"
-      className="rounded-md border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center"
-    >
-      <p className="text-sm font-medium text-status-danger">成员详情加载失败</p>
-      <Button type="button" size="sm" variant="default" className="mt-3" onClick={onRetry}>
-        重试
-      </Button>
-    </div>
+    <DataManagerErrorState
+      title="成员详情加载失败"
+      description="请稍后重试。"
+      onRetry={onRetry}
+      retryLabel="重试"
+    />
   );
 }
 
@@ -1857,7 +1888,10 @@ export function ProjectPerformanceSummary({
     return <ErrorState onRetry={() => void summaryQ.refetch()} />;
   }
   return (
-    <section aria-label="成员产出摘要" className="rounded-md border border-border bg-card p-3">
+    <section
+      aria-label="成员产出摘要"
+      className="rounded-md border border-border bg-card p-(--sc-pad-panel)"
+    >
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-foreground">成员产出</h3>
@@ -1874,19 +1908,19 @@ export function ProjectPerformanceSummary({
       <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
         <div>
           <div className="text-muted-foreground">提交任务</div>
-          <strong className="mt-1 block font-mono text-sm">
+          <strong className="mt-1 block font-sans text-sm tabular-nums">
             {metricText(totals?.submitted_tasks, "个")}
           </strong>
         </div>
         <div>
           <div className="text-muted-foreground">审核通过</div>
-          <strong className="mt-1 block font-mono text-sm">
+          <strong className="mt-1 block font-sans text-sm tabular-nums">
             {metricText(totals?.approved_task_outcomes, "个")}
           </strong>
         </div>
         <div>
           <div className="text-muted-foreground">当前待办</div>
-          <strong className="mt-1 block font-mono text-sm">
+          <strong className="mt-1 block font-sans text-sm tabular-nums">
             {metricText(totals?.current_backlog, "个")}
           </strong>
         </div>

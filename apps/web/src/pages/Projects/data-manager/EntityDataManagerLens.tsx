@@ -1,10 +1,9 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useVirtualizer } from "@tanstack/react-virtual";
 
 import type {
   DataManagerEntityScope,
@@ -20,30 +19,9 @@ import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/shadcn/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/shadcn/ui/dialog";
-import { Input } from "@/components/shadcn/ui/input";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { FilterValueEditor } from "@/components/filters/FilterValueEditor";
 import { useFilterDraftValidity } from "@/components/filters/useFilterDraftValidity";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
-import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { useAuthStore } from "@/stores/authStore";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -58,7 +36,6 @@ import {
 } from "@/hooks/useTaskViews";
 import { cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import { usePageTableHeader } from "@/hooks/usePageTableHeader";
 import { filterOperatorLabel } from "@/lib/filters/types";
 import {
   combineKeyword,
@@ -74,13 +51,26 @@ import {
   validateFilterStructure,
   type DataManagerFilterExpression,
 } from "./dataManagerFilterExpression";
-import { DataManagerExpressionEditor } from "./DataManagerExpressionEditor";
 import { DataManagerAnalyticsPanel } from "./DataManagerAnalyticsPanel";
+import { DataManagerErrorState } from "./DataManagerErrorState";
+import { DataManagerExpressionEditor } from "./DataManagerExpressionEditor";
 import { DataManagerFilterBar, type DataManagerFilterChip } from "./DataManagerFilterBar";
 import { DataManagerLensTabs } from "./DataManagerLensTabs";
+import { DataManagerLensToolbar } from "./DataManagerLensToolbar";
 import { DataManagerViewActions } from "./DataManagerViewActions";
+import {
+  DataManagerDeleteViewDialog,
+  DataManagerDiscardViewDialog,
+  DataManagerSaveViewDialog,
+} from "./DataManagerViewDialogs";
+import { DataManagerViewsRail } from "./DataManagerViewsRail";
+import {
+  EMPTY_VALUE,
+  formatAnnotationSource,
+  formatGeometryType,
+  formatTrackQualityIssue,
+} from "./dataManagerLabels";
 import { EntityDetailSheet } from "./EntityDetailSheet";
-import styles from "./EntityDataManagerLens.module.css";
 import {
   DATA_MANAGER_FILTER_KEYS,
   dataManagerUrlCodec,
@@ -90,9 +80,6 @@ import {
   updateDataManagerUrl,
 } from "./dataManagerUrlState";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
-
-const FIELD_CLASS =
-  "h-8 w-full appearance-none rounded-sm border border-border bg-background px-2 py-1.5 text-foreground disabled:bg-muted disabled:text-muted-foreground";
 
 type EntityScope = Exclude<DataManagerEntityScope, "tasks">;
 type FilterNode = DataManagerFilterExpression;
@@ -113,27 +100,22 @@ function entityRuleSummary(
   return `${filterOperatorLabel(rule.op)} ${(option?.label ?? raw) || "未填写"}`;
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  manual: "人工",
-  prediction_based: "接受 AI",
-  ai_tracker: "AI 追踪",
-  interpolated: "插值",
-};
-
 function sourceSummary(values: Record<string, number>) {
   const items = Object.entries(values).filter(([, count]) => count > 0);
   return items.length
-    ? items.map(([key, count]) => `${SOURCE_LABELS[key] ?? key} ${count}`).join(" / ")
-    : "无";
+    ? items.map(([key, count]) => `${formatAnnotationSource(key)} ${count}`).join(" / ")
+    : EMPTY_VALUE;
 }
 
 function attributeSummary(values: Record<string, unknown>) {
   const items = Object.entries(values).slice(0, 3);
-  return items.length ? items.map(([key, value]) => `${key}=${String(value)}`).join(" / ") : "无";
+  return items.length
+    ? items.map(([key, value]) => `${key}=${String(value)}`).join(" / ")
+    : EMPTY_VALUE;
 }
 
 function formatDate(value: string | null) {
-  if (!value) return "无";
+  if (!value) return EMPTY_VALUE;
   return new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
     day: "2-digit",
@@ -142,42 +124,36 @@ function formatDate(value: string | null) {
   }).format(new Date(value));
 }
 
-const COLUMN_WIDTHS: Record<string, number> = {
-  class_name: 150,
-  source: 110,
-  tool_geometry: 170,
-  track_id: 210,
-  attributes: 260,
-  task_location: 210,
-  feedback: 90,
-  updated_at: 150,
-  confidence: 100,
-  created_by: 140,
-  annotation_id: 240,
-  track_kind: 120,
-  range: 150,
-  coverage: 150,
-  visibility: 150,
-  sources: 220,
-  quality: 220,
-};
+const NUMERIC_ENTITY_COLUMNS = new Set(["feedback", "confidence"]);
 
 function objectCell(
   row: DataManagerObject,
   column: string,
   ordinal: number,
   trackOrdinals: ReadonlyMap<string, number>,
+  onOpenDetail: () => void,
 ) {
   switch (column) {
     case "class_name":
-      return <span className="font-medium">{row.class_name}</span>;
+      return (
+        <button
+          type="button"
+          className="max-w-full truncate text-start font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenDetail();
+          }}
+        >
+          {row.class_name}
+        </button>
+      );
     case "source":
-      return <Badge variant="outline">{SOURCE_LABELS[row.source] ?? row.source}</Badge>;
+      return <Badge variant="outline">{formatAnnotationSource(row.source)}</Badge>;
     case "tool_geometry":
-      return `${row.tool_unit_id} / ${row.annotation_type}`;
+      return `${row.tool_unit_id} / ${formatGeometryType(row.annotation_type)}`;
     case "track_id":
       return row.track_id ? (
-        <span className="inline-flex items-center gap-1 tabular-nums">
+        <span className="inline-flex items-center gap-1 font-sans tabular-nums">
           轨迹 {trackOrdinals.get(row.track_id)}
           <CopyValueButton
             value={row.track_id}
@@ -186,7 +162,7 @@ function objectCell(
           />
         </span>
       ) : (
-        "无"
+        EMPTY_VALUE
       );
     case "attributes":
       return attributeSummary(row.attributes);
@@ -201,27 +177,41 @@ function objectCell(
     case "updated_at":
       return formatDate(row.updated_at);
     case "confidence":
-      return row.confidence === null ? "无" : row.confidence.toFixed(3);
+      return row.confidence === null ? EMPTY_VALUE : row.confidence.toFixed(3);
     case "created_by":
-      return row.created_by_name ?? "未知";
+      return row.created_by_name ?? EMPTY_VALUE;
     case "annotation_id":
       return (
-        <span className="inline-flex items-center gap-1 tabular-nums">
+        <span className="inline-flex items-center gap-1 font-sans tabular-nums">
           对象 {ordinal}
           <CopyValueButton value={row.annotation_id} kind="id" label="复制标注 ID" />
         </span>
       );
     default:
-      return "无";
+      return EMPTY_VALUE;
   }
 }
 
-function trackCell(row: DataManagerTrack, column: string, ordinal: number) {
+function trackCell(
+  row: DataManagerTrack,
+  column: string,
+  ordinal: number,
+  onOpenDetail: () => void,
+) {
   switch (column) {
     case "track_id":
       return (
-        <span className="inline-flex items-center gap-1 tabular-nums">
-          轨迹 {ordinal}
+        <span className="inline-flex items-center gap-1 font-sans tabular-nums">
+          <button
+            type="button"
+            className="truncate text-start font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenDetail();
+            }}
+          >
+            轨迹 {ordinal}
+          </button>
           <CopyValueButton value={row.track_id} kind="id" label="复制轨迹 ID" />
         </span>
       );
@@ -242,9 +232,11 @@ function trackCell(row: DataManagerTrack, column: string, ordinal: number) {
     case "attributes":
       return attributeSummary(row.attributes);
     case "quality":
-      return row.quality_issues.length ? row.quality_issues.join(" / ") : "正常";
+      return row.quality_issues.length
+        ? row.quality_issues.map(formatTrackQualityIssue).join(" / ")
+        : "正常";
     default:
-      return "无";
+      return EMPTY_VALUE;
   }
 }
 
@@ -271,7 +263,7 @@ export function EntityDataManagerLens({
   onScopeChange: (scope: DataManagerEntityScope) => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlState = useUrlFilterState({
     codec: dataManagerUrlCodec,
@@ -316,7 +308,7 @@ export function EntityDataManagerLens({
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [saveName, setSaveName] = useState(scope === "objects" ? "对象视图" : "轨迹视图");
   const [saveVisibility, setSaveVisibility] = useState<"private" | "project">("private");
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [pendingDeleteViewKey, setPendingDeleteViewKey] = useState<string | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(
     () => typeof window !== "undefined" && localStorage.getItem("dm-analytics-open") === "1",
   );
@@ -327,9 +319,6 @@ export function EntityDataManagerLens({
   const mountedRef = useRef(false);
   const skipUrlSyncRef = useRef(false);
   const previousUrlRef = useRef(searchParams.toString());
-  const resultsStartRef = useRef<HTMLDivElement>(null);
-  const stickyHeaderRef = usePageTableHeader(scrollContainerRef, resultsStartRef);
-  const canvasRef = useRef<HTMLDivElement>(null);
   const identityRef = useRef(`${projectId}:${user?.id ?? "anonymous"}:${scope}`);
 
   useEffect(() => {
@@ -552,71 +541,19 @@ export function EntityDataManagerLens({
 
   const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
     itemCount: rows.length,
-    estimateSize: 46,
+    estimateSize: 52,
     hasNextPage: Boolean(activeQ.hasNextPage),
     isFetchingNextPage: activeQ.isFetchingNextPage,
     isFetchNextPageError: activeQ.isFetchNextPageError,
     fetchNextPage: () => activeQ.fetchNextPage(),
     resetKey: paginationScope,
-    scrollElementRef: scrollContainerRef,
+    scrollElementRef: tableScrollRef,
     enabled: queryReady && !activeQ.isLoading,
   });
 
-  const [scrollMargin, setScrollMargin] = useState(0);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollContainerRef.current,
-    estimateSize: () => 46,
-    overscan: 10,
-    getItemKey: (index) => rows[index]?.entity_key ?? index,
-    scrollMargin,
-  });
-  const lastVisibleIndex = virtualizer.range?.endIndex ?? -1;
   useEffect(() => {
-    if (lastVisibleIndex < 0) return;
-    handleVisibleRange(lastVisibleIndex, scrollContainerRef.current?.clientHeight ?? 0);
-  }, [handleVisibleRange, lastVisibleIndex, rows.length, scrollContainerRef]);
-  const hasRows = rows.length > 0;
-  useEffect(() => {
-    const scroller = scrollContainerRef.current;
-    const canvas = canvasRef.current;
-    if (!scroller || !canvas || !hasRows || typeof ResizeObserver === "undefined") return;
-    let frame = 0;
-    const measure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const next =
-          canvas.getBoundingClientRect().top -
-          scroller.getBoundingClientRect().top +
-          scroller.scrollTop;
-        setScrollMargin((current) => (Math.abs(current - next) < 1 ? current : next));
-      });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(canvas);
-    for (const child of scroller.children) {
-      if (child instanceof HTMLElement) observer.observe(child);
-    }
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [hasRows, scrollContainerRef]);
-  const virtualRows = virtualizer.getVirtualItems();
-  useEffect(() => {
-    const scroller = scrollContainerRef.current;
-    const target = resultsStartRef.current;
-    if (!scroller || !target) return;
-    const top = Math.max(
-      0,
-      target.getBoundingClientRect().top -
-        scroller.getBoundingClientRect().top +
-        scroller.scrollTop -
-        8,
-    );
-    if (scroller.scrollTop > top) scroller.scrollTo({ top });
-  }, [filterJson, sort, columns, scrollContainerRef]);
+    tableScrollRef.current?.scrollTo({ top: 0 });
+  }, [filterJson, sort, columns]);
 
   useEffect(() => {
     if (!hydrationRef.current || skipUrlSyncRef.current || !filterReady) {
@@ -730,19 +667,33 @@ export function EntityDataManagerLens({
     }
   };
 
-  const deleteCurrent = async () => {
-    if (!selectedView?.id || !canEditSelected) return;
+  const canEditViewItem = (view: (typeof views)[number]) =>
+    Boolean(
+      view.id &&
+      (view.visibility === "private"
+        ? view.owner_id === user?.id || role === "super_admin"
+        : canManageProject),
+    );
+
+  const pendingDeleteView = pendingDeleteViewKey
+    ? views.find(
+        (view) => (view.id ? `saved:${view.id}` : `builtin:${view.key}`) === pendingDeleteViewKey,
+      )
+    : undefined;
+
+  const deleteViewByKey = async (key: string) => {
+    const target = views.find(
+      (view) => (view.id ? `saved:${view.id}` : `builtin:${view.key}`) === key,
+    );
+    if (!target?.id || !canEditViewItem(target)) return;
     try {
-      await deleteView.mutateAsync(selectedView.id);
-      switchView("builtin:all");
-      setDeleteDialogOpen(false);
+      await deleteView.mutateAsync(target.id);
+      if (key === selectedKey) switchView("builtin:all");
       pushToast({ msg: "视图已删除", kind: "success" });
     } catch {
       pushToast({ msg: "无法删除视图", kind: "error" });
     }
   };
-
-  const gridTemplate = columns.map((column) => `${COLUMN_WIDTHS[column] ?? 150}px`).join(" ");
   const expressionRuleEntries = isFilterGroup(filter)
     ? (filter.rules
         .map((rule, index) => ({ rule, path: [index] }))
@@ -817,7 +768,7 @@ export function EntityDataManagerLens({
               }
             />
           ) : (
-            <div role="alert" className="text-xs text-destructive">
+            <div role="alert" className="text-xs text-status-danger">
               此字段不在当前项目和查看粒度支持的筛选字段中，请移除条件后再查询。
             </div>
           )}
@@ -838,25 +789,57 @@ export function EntityDataManagerLens({
     },
     {
       key: "private",
-      label: "我的视图",
+      label: "仅自己",
       items: views.filter((view) => !view.builtin && view.visibility !== "project"),
     },
-  ].filter((group) => group.items.length);
+  ]
+    .filter((group) => group.items.length)
+    .map((group) => ({
+      key: group.key,
+      label: group.label,
+      items: group.items.map((view) => ({
+        key: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
+        name: view.name,
+        count: view.result_count ?? null,
+        invalid: view.invalid_fields.length > 0,
+        editable: canEditViewItem(view),
+      })),
+    }));
 
   if (schemaQ.isError) {
     return (
-      <div
-        role="alert"
-        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-destructive"
-      >
-        <p>无法加载 Data Manager 筛选字段。</p>
-        <Button size="sm" variant="ghost" className="mt-3" onClick={() => void schemaQ.refetch()}>
-          <Icon name="refresh" size={12} />
-          重试
-        </Button>
-      </div>
+      <DataManagerErrorState
+        title="无法加载 Data Manager 筛选字段"
+        description="请检查网络或服务状态后重试。"
+        onRetry={() => void schemaQ.refetch()}
+        retryLabel="重试"
+      />
     );
   }
+
+  const defaultEntityColumns = schemaQ.data?.default_columns?.length
+    ? schemaQ.data.default_columns
+    : columnOptions.slice(0, 8).map((item) => item.key);
+  const hasActiveFilters = !isEmptyFilter(filter) || Boolean(debouncedKeyword || keyword);
+  const getEntityId = (row: EntityRow) =>
+    scope === "objects"
+      ? (row as DataManagerObject).annotation_id
+      : (row as DataManagerTrack).track_ref;
+  const selectedRowIndex = selected ? rows.findIndex((row) => getEntityId(row) === selected) : -1;
+  const entityStepControls =
+    selectedRowIndex >= 0 && rows.length > 1
+      ? {
+          index: selectedRowIndex,
+          total: rows.length,
+          onPrev: () => {
+            if (selectedRowIndex > 0) setSelected(getEntityId(rows[selectedRowIndex - 1]));
+          },
+          onNext: () => {
+            if (selectedRowIndex < rows.length - 1)
+              setSelected(getEntityId(rows[selectedRowIndex + 1]));
+          },
+        }
+      : undefined;
 
   return (
     <div className={listStyles.pane}>
@@ -868,28 +851,18 @@ export function EntityDataManagerLens({
           if (isDirty) setPendingScope(nextScope);
           else onScopeChange(nextScope);
         }}
-      >
-        <ScrollArea
-          ref={scrollContainerRef}
-          data-dm-scroll-owner="data"
-          className={`${listStyles.viewport} space-y-2`}
-        >
-          <header className="flex shrink-0 items-center justify-end gap-4 max-md:flex-col max-md:items-stretch">
-            <div
-              className="flex items-center justify-between gap-3 text-xs text-muted-foreground max-sm:flex-wrap"
-              aria-label={`${projectName} ${projectDisplayId} 数据浏览`}
-            >
-              {!!urlState.issues.length && (
-                <div role="alert" className="mt-1 text-xs text-status-caution">
-                  URL 状态无法完整恢复，已使用安全默认值。
-                </div>
-              )}
-              <span>{facets?.task_total ?? 0} 个可见任务</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {total} 条{scope === "objects" ? "对象" : "轨迹"}
-              </span>
-            </div>
+        trailing={
+          <div
+            className="flex flex-wrap items-center gap-2"
+            aria-label={`${projectName} ${projectDisplayId} 数据浏览`}
+          >
+            <span className="font-sans text-xs tabular-nums text-muted-foreground">
+              匹配 {total.toLocaleString()} {scope === "objects" ? "个对象" : "条轨迹"} · 可见{" "}
+              {(facets?.task_total ?? 0).toLocaleString()} 条任务
+            </span>
+            <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
+              {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
+            </Badge>
             <DataManagerViewActions
               analyticsOpen={analyticsOpen}
               onToggleAnalytics={toggleAnalytics}
@@ -901,7 +874,18 @@ export function EntityDataManagerLens({
               onSave={saveCurrent}
               saveDisabled={!filterReady || createView.isPending || updateView.isPending}
             />
-          </header>
+          </div>
+        }
+      >
+        <div
+          data-dm-scroll-owner="data"
+          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden pt-2"
+        >
+          {!!urlState.issues.length && (
+            <div role="alert" className="shrink-0 text-xs text-status-caution">
+              URL 状态无法完整恢复，已使用安全默认值。
+            </div>
+          )}
 
           {analyticsOpen && (
             <DataManagerAnalyticsPanel
@@ -912,176 +896,69 @@ export function EntityDataManagerLens({
             />
           )}
 
-          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-            <ScrollArea
-              as="aside"
-              className={cn(
-                "min-h-0 w-[210px] overflow-y-auto rounded-md border border-border bg-card p-2 max-lg:hidden",
-                !viewsRailOpen && "w-12",
-              )}
-              aria-label="已保存的数据视图"
-            >
-              <div
-                className={cn(
-                  "flex items-center gap-1 px-1 pb-2",
-                  !viewsRailOpen && "justify-center",
-                )}
-              >
-                <button
-                  type="button"
-                  aria-label={viewsRailOpen ? "折叠视图栏" : "展开视图栏"}
-                  aria-expanded={viewsRailOpen}
-                  className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() => setViewsRailOpen((open) => !open)}
-                >
-                  <Icon name={viewsRailOpen ? "panelLeftFilled" : "panelLeft"} size={14} />
-                </button>
-                {viewsRailOpen && (
-                  <span className="text-xs font-semibold text-muted-foreground">
-                    {scope === "objects" ? "对象视图" : "轨迹视图"}
-                  </span>
-                )}
-              </div>
-              {viewsRailOpen && (
-                <div className="mb-2 flex flex-col gap-2">
-                  {viewGroups.map((group) => (
-                    <details key={group.key} open className="group">
-                      <summary className="cursor-pointer px-1 py-1 text-xs font-semibold text-muted-foreground marker:text-muted-foreground">
-                        {group.label}
-                      </summary>
-                      <div className="mt-0.5 flex flex-col gap-0.5">
-                        {group.items.map((view) => {
-                          const key = view.id ? `saved:${view.id}` : `builtin:${view.key}`;
-                          return (
-                            <button
-                              key={`${scope}:${key}`}
-                              type="button"
-                              className={cn(
-                                "flex min-h-9 items-center justify-between gap-2 rounded-sm px-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
-                                key === selectedKey && "bg-muted text-foreground",
-                              )}
-                              onClick={() => {
-                                if (key === selectedKey) return;
-                                if (isDirty) setPendingViewKey(key);
-                                else switchView(key);
-                              }}
-                            >
-                              <span className="truncate">{view.name}</span>
-                              <Badge variant={view.invalid_fields.length ? "warning" : "outline"}>
-                                {view.invalid_fields.length ? "失效" : (view.result_count ?? "无")}
-                              </Badge>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  ))}
-                </div>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className={cn("mt-2 w-full justify-start", !viewsRailOpen && "px-0")}
-                disabled={!canEditSelected || deleteView.isPending}
-                onClick={() => setDeleteDialogOpen(true)}
-                aria-label="删除当前视图"
-              >
-                <Icon name="trash" size={12} />
-                {viewsRailOpen && "删除视图"}
-              </Button>
-            </ScrollArea>
+          <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
+            <DataManagerViewsRail
+              open={viewsRailOpen}
+              onToggleOpen={() => setViewsRailOpen((open) => !open)}
+              groups={viewGroups}
+              selectedKey={selectedKey}
+              onSelect={(key) => {
+                if (key === selectedKey) return;
+                if (isDirty) setPendingViewKey(key);
+                else switchView(key);
+              }}
+              onRequestDelete={(key) => setPendingDeleteViewKey(key)}
+              deleteDisabled={deleteView.isPending}
+            />
 
-            <div className="flex min-w-0 flex-col gap-2">
-              <section className="flex shrink-0 flex-col gap-2 rounded-md border border-border bg-card p-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold">{selectedView?.name ?? "视图"}</h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      已加载 {rows.length.toLocaleString()} / {total.toLocaleString()}
-                    </p>
-                  </div>
-                  <Badge variant={isDirty ? "warning" : canEditSelected ? "default" : "outline"}>
-                    {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch">
-                  <div className="hidden w-44 max-lg:block">
-                    <FilterCombobox
-                      label="选择实体视图"
-                      placeholder="选择视图"
-                      options={views.map((view) => ({
-                        value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
-                        label: view.name,
-                      }))}
-                      value={selectedKey}
-                      clearable={false}
-                      onValueChange={(key) => {
-                        if (!key || key === selectedKey) return;
-                        if (isDirty) setPendingViewKey(key);
-                        else switchView(key);
-                      }}
-                      className="w-full"
-                    />
-                  </div>
-                  <SearchInput
-                    ariaLabel="搜索任务、文件或 Scene"
-                    placeholder="搜索任务、文件或 Scene"
-                    value={keyword}
-                    onChange={setKeyword}
-                    width="auto"
-                    className="min-w-0 flex-1"
-                  />
-                  <FilterCombobox
-                    label="实体排序字段"
-                    placeholder="排序字段"
-                    options={schemaQ.data?.sort_fields ?? []}
-                    value={sort[0]?.field ?? null}
-                    clearable={false}
-                    onValueChange={(field) => {
-                      if (field) setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
-                    }}
-                    className="w-44"
-                  />
-                  <Button
-                    onClick={() => {
-                      const current = sort[0];
-                      if (current)
-                        setSort([
-                          { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
-                        ]);
-                    }}
-                  >
-                    {sort[0]?.direction === "desc" ? "降序" : "升序"}
-                  </Button>
-                  <Popover>
-                    <PopoverTrigger render={<Button>列设置</Button>} />
-                    <PopoverContent align="end" aria-label="列设置" className="w-64">
-                      <div className="flex flex-col gap-2">
-                        <div className="text-sm font-medium">显示列</div>
-                        {columnOptions.map((column) => (
-                          <label
-                            key={column.key}
-                            className="flex min-h-8 items-center gap-2 text-xs"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={columns.includes(column.key)}
-                              disabled={columns.length === 1 && columns.includes(column.key)}
-                              onChange={(event) =>
-                                setColumns(
-                                  event.target.checked
-                                    ? [...columns, column.key]
-                                    : columns.filter((item) => item !== column.key),
-                                )
-                              }
-                            />
-                            <span>{column.label}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+              <DataManagerLensToolbar
+                mobileViewLabel="选择实体视图"
+                mobileViewOptions={views.map((view) => ({
+                  value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
+                  label: view.name,
+                }))}
+                selectedViewKey={selectedKey}
+                onSelectView={(key) => {
+                  if (key === selectedKey) return;
+                  if (isDirty) setPendingViewKey(key);
+                  else switchView(key);
+                }}
+                searchLabel="搜索任务、文件或 Scene"
+                searchPlaceholder="搜索任务、文件或 Scene"
+                searchValue={keyword}
+                onSearchChange={setKeyword}
+                sortLabel="实体排序字段"
+                sortOptions={schemaQ.data?.sort_fields ?? []}
+                sortField={sort[0]?.field ?? ""}
+                onSortFieldChange={(field) => {
+                  setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
+                }}
+                sortDirection={sort[0]?.direction === "desc" ? "desc" : "asc"}
+                onToggleSortDirection={() => {
+                  const current = sort[0];
+                  if (current)
+                    setSort([
+                      { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
+                    ]);
+                }}
+                columns={columnOptions.map((col) => ({
+                  key: col.key,
+                  label: col.label,
+                  locked: columns.length === 1 && columns.includes(col.key),
+                }))}
+                visibleColumns={columns}
+                onToggleColumn={(key) => {
+                  setColumns((prev) =>
+                    prev.includes(key)
+                      ? prev.length > 1
+                        ? prev.filter((item) => item !== key)
+                        : prev
+                      : [...prev, key],
+                  );
+                }}
+                onResetColumns={() => setColumns(defaultEntityColumns)}
+              >
                 <DataManagerFilterBar
                   fields={fields}
                   chips={filterChips}
@@ -1108,228 +985,213 @@ export function EntityDataManagerLens({
                     />
                   )}
                 {!filterReady && (
-                  <div role="alert" className="text-xs text-destructive">
+                  <div role="alert" className="text-xs text-status-danger">
                     筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
                   </div>
                 )}
-              </section>
+              </DataManagerLensToolbar>
 
-              <ScrollArea
-                ref={resultsStartRef}
-                role="table"
-                aria-rowcount={total}
-                className="relative w-full min-w-0 max-w-full min-h-[280px] overflow-x-auto rounded-md border border-border bg-card"
-              >
-                <div
-                  ref={stickyHeaderRef}
-                  role="row"
-                  className={cn(
-                    styles.entityGrid,
-                    "relative z-base min-w-max border-b border-border bg-muted/50",
-                  )}
-                  // eslint-disable-next-line no-restricted-syntax -- schema columns determine the grid at runtime.
-                  style={{ "--dm-grid-columns": gridTemplate } as CSSProperties}
-                >
-                  {columns.map((column) => {
-                    const schemaColumn = columnOptions.find((item) => item.key === column);
-                    const activeSort = schemaColumn?.sort_field === sort[0]?.field;
-                    return (
-                      <button
-                        key={column}
-                        type="button"
-                        role="columnheader"
-                        aria-sort={
-                          activeSort
-                            ? sort[0]?.direction === "desc"
-                              ? "descending"
-                              : "ascending"
-                            : "none"
-                        }
-                        disabled={!schemaColumn?.sortable}
-                        className="flex h-10 items-center gap-1 px-3 text-left text-xs font-semibold text-muted-foreground disabled:cursor-default"
-                        onClick={() => {
-                          if (!schemaColumn?.sort_field) return;
-                          setSort([
-                            {
-                              field: schemaColumn.sort_field,
-                              direction:
-                                activeSort && sort[0]?.direction === "asc" ? "desc" : "asc",
-                            },
-                          ]);
-                        }}
-                      >
-                        {schemaColumn?.label ?? column}
-                        {activeSort && (
-                          <span aria-hidden="true">
-                            {sort[0]?.direction === "desc" ? "↓" : "↑"}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                {activeQ.isLoading && (
-                  <div className="flex flex-col gap-2 p-3">
-                    {Array.from({ length: 8 }, (_, index) => (
-                      <Skeleton key={index} className="h-10 w-full" />
-                    ))}
-                  </div>
+              <VirtualTableViewport
+                items={rows}
+                getItemKey={(row) => row.entity_key}
+                columnCount={Math.max(1, columns.length)}
+                estimateSize={52}
+                tableAriaLabel={scope === "objects" ? "对象数据表" : "轨迹数据表"}
+                scrollElementRef={tableScrollRef}
+                sentinelRef={sentinelRef}
+                onVisibleRangeChange={handleVisibleRange}
+                className="min-h-[280px] flex-1 w-full min-w-0 max-w-full rounded-md border border-border bg-card"
+                tableClassName={cn(
+                  listStyles.table,
+                  "min-w-[960px] [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap",
                 )}
-                {activeQ.isError && (
-                  <div className="flex h-64 items-center justify-center text-sm text-destructive">
-                    无法加载当前视图
-                    <Button size="xs" className="ms-2" onClick={() => void activeQ.refetch()}>
-                      重新加载
-                    </Button>
-                  </div>
-                )}
-                {!activeQ.isLoading && !activeQ.isError && !rows.length && (
-                  <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">
-                    当前条件没有匹配结果
-                  </div>
-                )}
-                {!!rows.length && (
-                  <div
-                    ref={canvasRef}
-                    className={cn(styles.virtualCanvas, "relative min-w-max")}
-                    // eslint-disable-next-line no-restricted-syntax -- virtualizer computes the scroll canvas height.
-                    style={
-                      {
-                        "--dm-virtual-height": `${virtualizer.getTotalSize()}px`,
-                      } as CSSProperties
-                    }
-                  >
-                    {virtualRows.map((virtualRow) => {
-                      const row = rows[virtualRow.index];
-                      const entitySelected =
-                        selected ===
-                        (scope === "objects"
-                          ? (row as DataManagerObject).annotation_id
-                          : (row as DataManagerTrack).track_ref);
-                      const selectedKey =
-                        scope === "objects"
-                          ? (row as DataManagerObject).annotation_id
-                          : (row as DataManagerTrack).track_ref;
-                      const selectRow = () => setSelected(selectedKey);
+                header={
+                  <tr>
+                    {columns.map((column) => {
+                      const schemaColumn = columnOptions.find((item) => item.key === column);
+                      const activeSort = schemaColumn?.sort_field === sort[0]?.field;
                       return (
-                        <div
-                          key={row.entity_key}
-                          role="row"
-                          tabIndex={0}
-                          aria-selected={entitySelected}
-                          className={cn(
-                            styles.virtualRow,
-                            "absolute left-0 grid h-[46px] min-w-max cursor-pointer border-b border-border text-left text-xs",
-                            entitySelected ? "bg-selected" : "hover:bg-muted",
-                          )}
-                          // eslint-disable-next-line no-restricted-syntax -- virtualizer provides each row offset at runtime.
-                          style={
-                            {
-                              "--dm-grid-columns": gridTemplate,
-                              "--dm-row-offset": `${virtualRow.start - scrollMargin}px`,
-                            } as CSSProperties
+                        <th
+                          key={column}
+                          aria-sort={
+                            activeSort
+                              ? sort[0]?.direction === "desc"
+                                ? "descending"
+                                : "ascending"
+                              : "none"
                           }
-                          onClick={selectRow}
-                          onKeyDown={(event) => {
-                            if (
-                              event.target !== event.currentTarget ||
-                              (event.key !== "Enter" && event.key !== " ")
-                            )
-                              return;
-                            event.preventDefault();
-                            selectRow();
-                          }}
+                          className={cn(NUMERIC_ENTITY_COLUMNS.has(column) && "text-end")}
                         >
-                          {columns.map((column) => {
-                            const content =
-                              scope === "objects"
-                                ? objectCell(
-                                    row as DataManagerObject,
-                                    column,
-                                    virtualRow.index + 1,
-                                    trackOrdinals,
-                                  )
-                                : trackCell(row as DataManagerTrack, column, virtualRow.index + 1);
-                            return (
-                              <span
-                                key={`${row.entity_key}:${column}`}
-                                role="cell"
-                                className="flex min-w-0 items-center overflow-hidden px-3 text-ellipsis whitespace-nowrap"
-                                title={typeof content === "string" ? content : undefined}
-                              >
-                                {content}
-                              </span>
-                            );
-                          })}
-                        </div>
+                          {schemaColumn?.sortable ? (
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                              onClick={() => {
+                                if (!schemaColumn.sort_field) return;
+                                setSort([
+                                  {
+                                    field: schemaColumn.sort_field,
+                                    direction:
+                                      activeSort && sort[0]?.direction === "asc" ? "desc" : "asc",
+                                  },
+                                ]);
+                              }}
+                            >
+                              {schemaColumn.label}
+                              {activeSort && (
+                                <span aria-hidden="true">
+                                  {sort[0]?.direction === "desc" ? "↓" : "↑"}
+                                </span>
+                              )}
+                            </button>
+                          ) : (
+                            (schemaColumn?.label ?? column)
+                          )}
+                        </th>
                       );
                     })}
-                  </div>
-                )}
-                <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
-                <VirtualListFooter
-                  loadedCount={rows.length}
-                  total={total}
-                  hasNextPage={Boolean(activeQ.hasNextPage)}
-                  isFetchingNextPage={activeQ.isFetchingNextPage}
-                  isFetchNextPageError={activeQ.isFetchNextPageError}
-                  onRetryNextPage={() => void activeQ.fetchNextPage()}
-                  onLoadMore={triggerNextPage}
-                />
-              </ScrollArea>
+                  </tr>
+                }
+                renderRow={(row, index) => {
+                  const rowId = getEntityId(row);
+                  const entitySelected = selected === rowId;
+                  const selectRow = () => setSelected(rowId);
+                  return (
+                    <tr
+                      key={row.entity_key}
+                      aria-selected={entitySelected}
+                      data-selected={entitySelected || undefined}
+                      className="cursor-pointer"
+                      onClick={selectRow}
+                    >
+                      {columns.map((column) => {
+                        const content =
+                          scope === "objects"
+                            ? objectCell(
+                                row as DataManagerObject,
+                                column,
+                                index + 1,
+                                trackOrdinals,
+                                selectRow,
+                              )
+                            : trackCell(row as DataManagerTrack, column, index + 1, selectRow);
+                        return (
+                          <td
+                            key={`${row.entity_key}:${column}`}
+                            className={cn(
+                              NUMERIC_ENTITY_COLUMNS.has(column) && listStyles.numericCell,
+                            )}
+                            title={typeof content === "string" ? content : undefined}
+                          >
+                            {content}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                }}
+                empty={
+                  activeQ.isLoading ? (
+                    <>
+                      {Array.from({ length: 6 }, (_, rowIndex) => (
+                        <tr key={`loading-${rowIndex}`}>
+                          {columns.map((column) => (
+                            <td key={`loading-${rowIndex}-${column}`}>
+                              <Skeleton className="h-4 w-full" />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </>
+                  ) : activeQ.isError ? (
+                    <tr>
+                      <td colSpan={Math.max(1, columns.length)} className="p-4">
+                        <DataManagerErrorState
+                          title="无法加载当前视图"
+                          description="读取数据失败，请重试。"
+                          onRetry={() => void activeQ.refetch()}
+                          retryLabel="重试"
+                        />
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={Math.max(1, columns.length)}
+                        className="py-(--sc-pad-empty-y) text-center text-muted-foreground"
+                      >
+                        {hasActiveFilters ? (
+                          <div className="flex flex-col items-center justify-center py-4 text-center">
+                            <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                              <Icon name="slidersHorizontal" size={18} />
+                            </div>
+                            <div className="font-semibold text-foreground">
+                              未找到匹配{scope === "objects" ? "对象" : "轨迹"}
+                            </div>
+                            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                              当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
+                            </p>
+                            <Button
+                              variant="default"
+                              size="sm"
+                              className="mt-3 inline-flex items-center gap-1.5"
+                              onClick={() => {
+                                setFilter({});
+                                setKeyword("");
+                              }}
+                            >
+                              <Icon name="rotate-ccw" size={12} />
+                              重置所有筛选
+                            </Button>
+                          </div>
+                        ) : (
+                          "当前条件没有匹配结果"
+                        )}
+                      </td>
+                    </tr>
+                  )
+                }
+                footer={
+                  <VirtualListFooter
+                    loadedCount={rows.length}
+                    total={total}
+                    hasNextPage={Boolean(activeQ.hasNextPage)}
+                    isFetchingNextPage={activeQ.isFetchingNextPage}
+                    isFetchNextPageError={activeQ.isFetchNextPageError}
+                    onRetryNextPage={() => void activeQ.fetchNextPage()}
+                    onLoadMore={triggerNextPage}
+                  />
+                }
+              />
             </div>
           </div>
-        </ScrollArea>
+        </div>
       </DataManagerLensTabs>
 
       <EntityDetailSheet
         projectId={projectId}
         scope={scope}
         selected={selected}
+        stepControls={entityStepControls}
         onOpenChange={(open) => !open && setSelected(null)}
       />
 
-      <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>保存{scope === "objects" ? "对象" : "轨迹"}视图</DialogTitle>
-            <DialogDescription>保存当前筛选、排序和列设置。</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            <label className="flex flex-col gap-1.5 text-sm">
-              视图名称
-              <Input
-                value={saveName}
-                onChange={(event) => setSaveName(event.target.value)}
-                autoFocus
-              />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              可见性
-              <select
-                className={FIELD_CLASS}
-                value={saveVisibility}
-                onChange={(event) => setSaveVisibility(event.target.value as "private" | "project")}
-              >
-                <option value="private">仅自己</option>
-                {canManageProject && <option value="project">项目共享</option>}
-              </select>
-            </label>
-          </div>
-          <DialogFooter>
-            <Button onClick={() => setSaveDialogOpen(false)}>取消</Button>
-            <Button
-              variant="primary"
-              onClick={createSavedView}
-              disabled={!saveName.trim() || !filterReady || createView.isPending}
-            >
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DataManagerSaveViewDialog
+        open={saveDialogOpen}
+        onOpenChange={setSaveDialogOpen}
+        title={`保存${scope === "objects" ? "对象" : "轨迹"}视图`}
+        description="保存当前筛选、排序和列设置。"
+        name={saveName}
+        onNameChange={setSaveName}
+        visibility={saveVisibility}
+        onVisibilityChange={setSaveVisibility}
+        canManageProject={canManageProject}
+        filterReady={filterReady}
+        isPending={createView.isPending}
+        onSave={createSavedView}
+      />
 
-      <AlertDialog
+      <DataManagerDiscardViewDialog
         open={Boolean(pendingViewKey || pendingScope)}
         onOpenChange={(open) => {
           if (!open) {
@@ -1337,44 +1199,25 @@ export function EntityDataManagerLens({
             setPendingScope(null);
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
-            <AlertDialogDescription>
-              切换后，当前筛选、排序或列设置的未保存修改会丢失。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>继续编辑</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (pendingViewKey) switchView(pendingViewKey);
-                if (pendingScope) onScopeChange(pendingScope);
-                setPendingViewKey(null);
-                setPendingScope(null);
-              }}
-            >
-              放弃并切换
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onConfirm={() => {
+          if (pendingViewKey) switchView(pendingViewKey);
+          if (pendingScope) onScopeChange(pendingScope);
+          setPendingViewKey(null);
+          setPendingScope(null);
+        }}
+      />
 
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>删除“{selectedView?.name}”？</AlertDialogTitle>
-            <AlertDialogDescription>
-              只删除保存的视图配置，不会删除任何标注或轨迹。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={deleteCurrent}>确认删除</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DataManagerDeleteViewDialog
+        open={Boolean(pendingDeleteViewKey)}
+        viewName={pendingDeleteView?.name}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteViewKey(null);
+        }}
+        onConfirm={async () => {
+          if (pendingDeleteViewKey) await deleteViewByKey(pendingDeleteViewKey);
+          setPendingDeleteViewKey(null);
+        }}
+      />
     </div>
   );
 }

@@ -1,9 +1,6 @@
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { cn } from "@/lib/utils";
+import { ChartNoAxesCombined, RefreshCw, Save } from "lucide-react";
 
-const actionClassName =
-  "h-7 gap-1.5 px-2 font-normal shadow-none has-[>svg]:px-2 hover:translate-y-0 active:scale-100";
+import { Button } from "@/components/shadcn/ui/button";
 
 export function DataManagerViewActions({
   analyticsOpen,
@@ -27,23 +24,27 @@ export function DataManagerViewActions({
       className="flex shrink-0 items-center justify-end gap-1.5"
     >
       <Button
-        size="xs"
-        className={cn(
-          actionClassName,
-          analyticsOpen && "bg-accent text-accent-foreground dark:bg-accent",
-        )}
+        type="button"
+        size="sm"
+        variant={analyticsOpen ? "secondary" : "outline"}
         aria-pressed={analyticsOpen}
         onClick={onToggleAnalytics}
       >
-        <Icon name="chartAnalytics" size={12} />
+        <ChartNoAxesCombined aria-hidden="true" className="size-3.5" />
         统计
       </Button>
-      <Button size="xs" className={actionClassName} onClick={onRefresh} disabled={refreshDisabled}>
-        <Icon name="refresh" size={12} />
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={onRefresh}
+        disabled={refreshDisabled}
+      >
+        <RefreshCw aria-hidden="true" className="size-3.5" />
         刷新
       </Button>
-      <Button size="xs" className={actionClassName} onClick={onSave} disabled={saveDisabled}>
-        <Icon name="save" size={12} />
+      <Button type="button" size="sm" variant="default" onClick={onSave} disabled={saveDisabled}>
+        <Save aria-hidden="true" className="size-3.5" />
         保存视图
       </Button>
     </div>

@@ -1,13 +1,15 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import type { DataManagerFilterField, DataManagerSummary } from "@/api/taskViews";
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useDataManagerSummary } from "@/hooks/useTaskViews";
 import { DataManagerCharts } from "./DataManagerCharts";
+import { DataManagerErrorState } from "./DataManagerErrorState";
+import { EMPTY_VALUE, getTaskStatusMeta } from "./dataManagerLabels";
 
 interface DataManagerOverviewProps {
   summary: DataManagerSummary | undefined;
@@ -17,7 +19,7 @@ interface DataManagerOverviewProps {
 }
 
 function metric(value: number | undefined) {
-  return value === undefined ? "—" : value.toLocaleString();
+  return value === undefined ? EMPTY_VALUE : value.toLocaleString();
 }
 
 const KIND_METRIC_LABELS: Record<string, string> = {
@@ -127,7 +129,7 @@ export function DataManagerSummaryStrip({
               {isLoading ? (
                 <Skeleton className="h-5 w-10" />
               ) : (
-                <strong className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                <strong className="font-sans text-sm font-semibold tabular-nums text-foreground">
                   {metric(item.value)}
                 </strong>
               )}
@@ -142,7 +144,7 @@ export function DataManagerSummaryStrip({
             key={item.label}
             type="button"
             onClick={() => item.drill && onDrill?.(item.drill)}
-            className="min-w-0 px-3 py-2 text-left transition-colors hover:bg-muted max-md:min-w-36"
+            className="min-w-0 rounded-md px-3 py-2 text-start transition-colors hover:bg-muted max-md:min-w-36"
           >
             {inner}
           </button>
@@ -188,28 +190,38 @@ export function DataManagerAnalyticsContent({
                 <div className="mb-2 text-xs font-semibold text-muted-foreground">属性完整度</div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {summary.attributes.length ? (
-                    summary.attributes.map((attribute) => (
-                      <div
-                        key={`${attribute.tool_unit_id}.${attribute.key}`}
-                        className="min-w-0 py-1"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="truncate font-medium">{attribute.label}</span>
-                          <span className="font-mono text-muted-foreground">
-                            {attribute.present}/{attribute.eligible}
-                          </span>
+                    summary.attributes.map((attribute) => {
+                      const pct =
+                        attribute.eligible > 0
+                          ? Math.round((attribute.present / attribute.eligible) * 100)
+                          : 0;
+                      return (
+                        <div
+                          key={`${attribute.tool_unit_id}.${attribute.key}`}
+                          className="min-w-0 py-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate font-medium">{attribute.label}</span>
+                            <span className="font-sans tabular-nums text-muted-foreground">
+                              {attribute.present}/{attribute.eligible}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-1.5"
+                            role="progressbar"
+                            aria-label={`${attribute.label}完整度`}
+                            aria-valuenow={attribute.present}
+                            aria-valuemin={0}
+                            aria-valuemax={Math.max(attribute.eligible, 1)}
+                          >
+                            <ProgressBar value={pct} color="var(--sc-chart-1)" />
+                          </div>
+                          <div className="mt-1.5 text-xs text-muted-foreground">
+                            缺失 {attribute.missing}
+                          </div>
                         </div>
-                        <progress
-                          className="mt-1.5 h-1.5 w-full accent-primary"
-                          value={attribute.present}
-                          max={Math.max(attribute.eligible, 1)}
-                          aria-label={`${attribute.label}完整度`}
-                        />
-                        <div className="mt-1.5 text-xs text-muted-foreground">
-                          缺失 {attribute.missing}
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
                     <span className="text-xs text-muted-foreground">项目未配置属性字段</span>
                   )}
@@ -237,24 +249,6 @@ export function DataManagerOverview(props: DataManagerOverviewProps) {
   );
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  pending: "待标注",
-  in_progress: "标注中",
-  review: "待审核",
-  completed: "已完成",
-  rejected: "已退回",
-  uploading: "上传中",
-};
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: "bg-chart-amber",
-  in_progress: "bg-status-info",
-  review: "bg-chart-amber",
-  completed: "bg-chart-emerald",
-  rejected: "bg-chart-rose",
-  uploading: "bg-chart-sky",
-};
-
 function OverviewMetric({
   label,
   value,
@@ -278,13 +272,13 @@ function OverviewMetric({
   return onClick ? (
     <button
       type="button"
-      className="rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-muted"
+      className="rounded-md border border-border bg-card p-(--sc-pad-panel) text-start transition-colors hover:bg-muted"
       onClick={onClick}
     >
       {content}
     </button>
   ) : (
-    <div className="rounded-lg border border-border bg-card p-4">{content}</div>
+    <div className="rounded-md border border-border bg-card p-(--sc-pad-panel)">{content}</div>
   );
 }
 
@@ -312,22 +306,11 @@ export function DataManagerProjectOverview({
 
   if (summaryQ.isError) {
     return (
-      <section
-        role="alert"
-        className="rounded-lg border border-status-danger/30 bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y)"
-      >
-        <div className="flex items-start gap-3">
-          <Icon name="warning" size={18} className="mt-0.5 shrink-0 text-status-danger" />
-          <div>
-            <h2 className="text-sm font-semibold text-status-danger">项目概览暂时不可用</h2>
-            <p className="mt-1 text-xs text-status-danger/80">无法读取当前项目的任务汇总。</p>
-            <Button size="sm" variant="ghost" className="mt-3" onClick={() => summaryQ.refetch()}>
-              <Icon name="refresh" size={12} />
-              重试
-            </Button>
-          </div>
-        </div>
-      </section>
+      <DataManagerErrorState
+        title="项目概览暂时不可用"
+        description="无法读取当前项目的任务汇总，请检查网络或服务状态后重试。"
+        onRetry={() => void summaryQ.refetch()}
+      />
     );
   }
 
@@ -348,7 +331,7 @@ export function DataManagerProjectOverview({
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {summaryQ.isLoading ? (
             Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="h-28 rounded-lg" />
+              <Skeleton key={index} className="h-28 rounded-md" />
             ))
           ) : (
             <>
@@ -380,7 +363,7 @@ export function DataManagerProjectOverview({
               <OverviewMetric
                 label="未解决问题"
                 value={feedback.toLocaleString()}
-                detail={feedback ? "需要处理" : "当前无反馈"}
+                detail={feedback ? "需要处理" : "当前无问题"}
                 onClick={
                   feedback > 0
                     ? () => onDrill?.({ field: "feedback.unresolved_count", op: "gt", value: "0" })
@@ -393,7 +376,7 @@ export function DataManagerProjectOverview({
       </section>
 
       {!summaryQ.isLoading && !visible && (
-        <section className="rounded-lg border border-dashed border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+        <section className="rounded-md border border-dashed border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="inbox" size={24} className="mx-auto text-muted-foreground" />
           <h2 className="mt-3 text-sm font-semibold">项目中还没有可见任务</h2>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -405,7 +388,7 @@ export function DataManagerProjectOverview({
       {!summaryQ.isLoading && summary && visible > 0 && (
         <div className="grid gap-4 xl:grid-cols-2">
           <section
-            className="rounded-lg border border-border bg-card p-4"
+            className="rounded-md border border-border bg-card p-(--sc-pad-panel)"
             aria-labelledby="delivery-title"
           >
             <div className="flex items-center justify-between gap-3">
@@ -415,30 +398,24 @@ export function DataManagerProjectOverview({
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">按当前可见任务计数</p>
               </div>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-sans text-xs tabular-nums text-muted-foreground">
                 {statusTotal.toLocaleString()} 条状态记录
               </span>
             </div>
             <div className="mt-4 flex flex-col gap-3">
               {Object.entries(summary.task_status).map(([status, count]) => {
                 const percentage = statusTotal ? Math.round((count / statusTotal) * 100) : 0;
+                const statusMeta = getTaskStatusMeta(status);
                 return (
                   <div key={status}>
                     <div className="flex items-center justify-between gap-3 text-xs">
-                      <span>{STATUS_LABELS[status] ?? status}</span>
-                      <span className="font-mono tabular-nums text-muted-foreground">
+                      <span>{statusMeta.label}</span>
+                      <span className="font-sans tabular-nums text-muted-foreground">
                         {count.toLocaleString()} · {percentage}%
                       </span>
                     </div>
-                    <div
-                      className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted"
-                      aria-hidden="true"
-                    >
-                      <div
-                        className={`h-full rounded-full ${STATUS_COLORS[status] ?? "bg-status-info"}`}
-                        // eslint-disable-next-line no-restricted-syntax -- status bar width is data-driven.
-                        style={{ width: `${percentage}%` } as CSSProperties}
-                      />
+                    <div className="mt-1.5" aria-hidden="true">
+                      <ProgressBar value={percentage} color={statusMeta.chartColorVar} />
                     </div>
                   </div>
                 );
@@ -447,7 +424,7 @@ export function DataManagerProjectOverview({
           </section>
 
           <section
-            className="rounded-lg border border-border bg-card p-4"
+            className="rounded-md border border-border bg-card p-(--sc-pad-panel)"
             aria-labelledby="quality-title"
           >
             <div>
@@ -456,10 +433,10 @@ export function DataManagerProjectOverview({
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">需要负责人优先查看的当前信号</p>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 divide-y divide-border">
               <button
                 type="button"
-                className="block w-full px-2 py-3 text-left hover:bg-muted"
+                className="block w-full px-2 py-3 text-start transition-colors hover:bg-muted"
                 onClick={() =>
                   onDrill?.({
                     field: "ai.low_confidence_prediction_shape_count",
@@ -476,7 +453,7 @@ export function DataManagerProjectOverview({
               </button>
               <button
                 type="button"
-                className="block w-full px-2 py-3 text-left hover:bg-muted"
+                className="block w-full px-2 py-3 text-start transition-colors hover:bg-muted"
                 onClick={() =>
                   onDrill?.({ field: "feedback.unresolved_count", op: "gt", value: "0" })
                 }
