@@ -3,6 +3,10 @@ import type Konva from "konva";
 import { Layer, Image as KonvaImage } from "react-konva";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
 import type { VideoFramePresentation } from "./videoStageControls";
+import {
+  attachIsolatedKonvaLayerEnhancer,
+  type MediaEnhanceFullParams,
+} from "./shared/mediaImageEnhancer";
 
 interface VideoKonvaMediaLayerProps {
   videoEl: HTMLVideoElement | null;
@@ -17,6 +21,7 @@ interface VideoKonvaMediaLayerProps {
   isPlaybackActive: boolean;
   smoothing?: boolean;
   mediaFilter?: string;
+  mediaEnhance?: MediaEnhanceFullParams;
   useGpuVideoPlane?: boolean;
 }
 
@@ -46,6 +51,7 @@ function VideoKonvaMediaLayerComponent({
   isPlaybackActive,
   smoothing = true,
   mediaFilter = "",
+  mediaEnhance,
   useGpuVideoPlane = true,
 }: VideoKonvaMediaLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
@@ -57,11 +63,14 @@ function VideoKonvaMediaLayerComponent({
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
+    if (mediaEnhance) {
+      return attachIsolatedKonvaLayerEnhancer(layer, mediaEnhance);
+    }
     const canvasEl = layer.getCanvas?.()._canvas;
     if (canvasEl) {
       canvasEl.style.filter = mediaFilter || "";
     }
-  }, [mediaFilter, renderOnCanvas]);
+  }, [mediaEnhance, mediaFilter, renderOnCanvas]);
 
   useEffect(() => {
     if (isPlaybackActive) return;

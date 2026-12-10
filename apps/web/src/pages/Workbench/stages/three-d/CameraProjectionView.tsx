@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hexToRgba } from "@/pages/Workbench/stage/colors";
+import { applyToneAndClaheToRgba } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
 import type { NormalizedCameraBbox } from "@/api/generated";
 import type { SensorCalibration } from "@/types";
 
@@ -1059,6 +1060,46 @@ export function CameraProjectionView({
     [interactionDisabled, manualBboxMode, seedMode, onSelectBox],
   );
 
+  const claheCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [claheReady, setClaheReady] = useState(false);
+
+  useEffect(() => {
+    if (!enhanceContrast || !imageReady || !visible) {
+      setClaheReady(false);
+      return;
+    }
+    const img = imgRef.current;
+    const outCanvas = claheCanvasRef.current;
+    if (!img || !outCanvas || !img.naturalWidth || !img.naturalHeight) {
+      setClaheReady(false);
+      return;
+    }
+    const targetW = Math.min(img.naturalWidth, expanded ? 1280 : 480);
+    const targetH = Math.max(1, Math.round((targetW * img.naturalHeight) / img.naturalWidth));
+    outCanvas.width = targetW;
+    outCanvas.height = targetH;
+    const ctx = outCanvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) {
+      setClaheReady(false);
+      return;
+    }
+    try {
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const imageData = ctx.getImageData(0, 0, targetW, targetH);
+      applyToneAndClaheToRgba(imageData.data, targetW, targetH, {
+        brightness: 1.05,
+        contrast: 1.1,
+        gamma: 1.1,
+        invert: false,
+        clahe: { enabled: true, clipLimit: 2.5, tilesX: 8, tilesY: 8 },
+      });
+      ctx.putImageData(imageData, 0, 0);
+      setClaheReady(true);
+    } catch {
+      setClaheReady(false);
+    }
+  }, [displayUrl, enhanceContrast, expanded, imageReady, visible]);
+
   return (
     <figure
       className={`${CAMERA_ITEM} ${fitToPanel ? "min-w-0 w-full" : expanded ? CAMERA_ITEM_EXPANDED : ""}`}
@@ -1082,12 +1123,21 @@ export function CameraProjectionView({
               : expanded
                 ? CAMERA_IMG_EXPANDED
                 : CAMERA_IMG_THUMBNAIL
-          } ${enhanceContrast ? "contrast-125 brightness-110 saturate-110" : ""} ${imageReady ? "" : "opacity-0"}`}
+          } ${enhanceContrast && !claheReady ? "contrast-125 brightness-110 saturate-110" : ""} ${imageReady && !(enhanceContrast && claheReady) ? "" : "opacity-0"}`}
           loading="eager"
           decoding="async"
           onLoad={handleImgLoad}
           onError={() => setFailedImageUrl(displayUrl ?? null)}
         />
+        {enhanceContrast && (
+          <canvas
+            ref={claheCanvasRef}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 size-full ${
+              fitToPanel || expanded ? "object-contain" : "object-cover"
+            } ${claheReady && imageReady ? "" : "opacity-0"}`}
+          />
+        )}
         {!imageReady && (imageFailed || showLoadingBadge) && (
           <span className={CAMERA_LOADING} role="status">
             {imageFailed ? (imageUrl ? "相机图像加载失败" : "当前帧无图像") : "加载相机…"}

@@ -8,7 +8,6 @@
     )
     0 0 / 16px 16px;
   cursor: var(--image-stage-cursor, default);
-  filter: var(--image-stage-filter, none);
 }
 
 .emptyState {

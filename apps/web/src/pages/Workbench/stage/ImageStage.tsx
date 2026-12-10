@@ -72,6 +72,11 @@ import { useCanvasContextMenuTarget } from "./useCanvasContextMenuTarget";
 import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/rasterMaskRender";
 import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
 import { KonvaImageTileLayer } from "./KonvaImageTileLayer";
+import {
+  attachIsolatedKonvaLayerEnhancer,
+  resolveMediaEnhanceFullParams,
+  useMediaEnhanceAdvanced,
+} from "./shared/mediaImageEnhancer";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -333,6 +338,12 @@ export function ImageStage({
   );
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
+  const bgLayerRef = useRef<Konva.Layer>(null);
+  const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
+  const mediaEnhanceParams = useMemo(
+    () => resolveMediaEnhanceFullParams(workbenchConfig.image.cssImageFilter, mediaEnhanceAdvanced),
+    [mediaEnhanceAdvanced, workbenchConfig.image.cssImageFilter],
+  );
   const vpRef = useRef(vp);
   vpRef.current = vp;
   const userBoxesRef = useRef(userBoxes);
@@ -841,12 +852,12 @@ export function ImageStage({
     const el = containerRef.current;
     if (!el) return;
     el.style.setProperty("--image-stage-cursor", containerCursor);
-    if (workbenchConfig.image.cssImageFilter) {
-      el.style.setProperty("--image-stage-filter", workbenchConfig.image.cssImageFilter);
-    } else {
-      el.style.removeProperty("--image-stage-filter");
-    }
-  }, [containerCursor, workbenchConfig.image.cssImageFilter]);
+  }, [containerCursor]);
+
+  useEffect(() => {
+    if (resolvedImageSource?.kind === "pyramid") return;
+    return attachIsolatedKonvaLayerEnhancer(bgLayerRef.current, mediaEnhanceParams);
+  }, [displayImage, mediaEnhanceParams, resolvedImageSource?.kind]);
 
   const maskOperationPreviewBuffer = useMemo(() => {
     const preview = maskEditor?.operationPreview;
@@ -1232,9 +1243,10 @@ export function ImageStage({
               scheduler={imageTiles.scheduler}
               revision={imageTiles.revision}
               imageSmoothingEnabled={workbenchConfig.image.smoothImage}
+              mediaEnhance={mediaEnhanceParams}
             />
           ) : (
-            <Layer name="bg" listening={false}>
+            <Layer ref={bgLayerRef} name="bg" listening={false}>
               {displayImage && (
                 <KonvaImage
                   image={displayImage}

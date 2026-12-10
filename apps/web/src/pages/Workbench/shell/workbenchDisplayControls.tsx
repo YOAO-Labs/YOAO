@@ -53,6 +53,12 @@ import {
   parseCssImageFilter,
   serializeCssImageFilter,
 } from "./workbenchDisplayControls.helpers";
+import {
+  resetMediaEnhanceAdvanced,
+  setMediaEnhanceGamma,
+  updateMediaEnhanceClahe,
+  useMediaEnhanceAdvanced,
+} from "../stage/shared/mediaImageEnhancer";
 
 const CTL_BTN =
   "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center justify-center gap-(--sc-ctrl-gap-xs) rounded-sm px-(--sc-ctrl-px-xs-icon) text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45";
@@ -260,7 +266,11 @@ export function MediaEnhanceDisplayControl({
 }) {
   const locked = lockedFields.includes("cssImageFilter");
   const parsed = parseCssImageFilter(image.cssImageFilter);
-  const active = image.cssImageFilter.trim().length > 0;
+  const advanced = useMediaEnhanceAdvanced();
+  const active =
+    image.cssImageFilter.trim().length > 0 ||
+    Math.abs(advanced.gamma - 1) >= 0.01 ||
+    advanced.clahe.enabled;
 
   const applyParams = (
     patch: Partial<{ brightness: number; contrast: number; invert: boolean }>,
@@ -273,9 +283,24 @@ export function MediaEnhanceDisplayControl({
     onConfigChange({ image: { cssImageFilter: next } });
   };
 
+  const resetAll = () => {
+    onConfigChange({ image: { cssImageFilter: "" } });
+    resetMediaEnhanceAdvanced();
+  };
+
   if (inPopover) {
     return (
       <div className="flex items-center gap-1">
+        <button
+          type="button"
+          disabled={locked}
+          aria-pressed={advanced.clahe.enabled}
+          title={locked ? "由项目渲染配置锁定" : "开关局部对比度增强 (CLAHE)"}
+          onClick={() => updateMediaEnhanceClahe({ enabled: !advanced.clahe.enabled })}
+          className={cn(POPOVER_ROW_BTN, advanced.clahe.enabled && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          CLAHE
+        </button>
         <button
           type="button"
           disabled={locked}
@@ -289,7 +314,7 @@ export function MediaEnhanceDisplayControl({
         <button
           type="button"
           disabled={locked || !active}
-          onClick={() => onConfigChange({ image: { cssImageFilter: "" } })}
+          onClick={resetAll}
           className={POPOVER_ROW_BTN}
         >
           重置
@@ -304,23 +329,23 @@ export function MediaEnhanceDisplayControl({
         type="button"
         disabled={locked}
         className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
-        title={locked ? "画面滤镜由项目渲染配置锁定" : "画面增强（亮度 / 对比度 / 反色）"}
+        title={
+          locked
+            ? "画面滤镜由项目渲染配置锁定"
+            : "画面增强（仅作用于图像，亮度 / 对比度 / Gamma / CLAHE / 反色）"
+        }
         aria-label="画面滤镜"
         data-testid="viewport-ctl-media-enhance"
       >
         <Contrast className="size-3.5" />
-        <span>滤镜</span>
+        <span>{advanced.clahe.enabled ? "CLAHE" : "滤镜"}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-foreground">画面增强滤镜</span>
+            <span className="text-xs font-medium text-foreground">画面增强（隔离图层）</span>
             {active && (
-              <button
-                type="button"
-                onClick={() => onConfigChange({ image: { cssImageFilter: "" } })}
-                className={CTL_BTN}
-              >
+              <button type="button" onClick={resetAll} className={CTL_BTN}>
                 <RotateCcw className="size-3" />
                 <span>重置</span>
               </button>
@@ -328,13 +353,19 @@ export function MediaEnhanceDisplayControl({
           </div>
           <div className="grid grid-cols-4 gap-1">
             {MEDIA_ENHANCE_PRESETS.map((preset) => {
-              const selected = image.cssImageFilter.trim() === preset.filter;
+              const selected =
+                image.cssImageFilter.trim() === preset.filter &&
+                !advanced.clahe.enabled &&
+                Math.abs(advanced.gamma - 1) < 0.01;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => onConfigChange({ image: { cssImageFilter: preset.filter } })}
+                  onClick={() => {
+                    onConfigChange({ image: { cssImageFilter: preset.filter } });
+                    if (preset.id === "default") resetMediaEnhanceAdvanced();
+                  }}
                   className={cn(POPOVER_ROW_BTN, "px-1", selected && POPOVER_ROW_BTN_ACTIVE)}
                 >
                   {preset.label}
@@ -378,6 +409,79 @@ export function MediaEnhanceDisplayControl({
               className="h-1.5 w-full accent-foreground"
             />
           </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="flex items-center justify-between text-muted-foreground">
+              <span>Gamma</span>
+              <span className="font-sans tabular-nums text-foreground">
+                {advanced.gamma.toFixed(2)}
+              </span>
+            </span>
+            <input
+              type="range"
+              aria-label="Gamma"
+              min={0.4}
+              max={2.5}
+              step={0.05}
+              value={advanced.gamma}
+              onChange={(e) => setMediaEnhanceGamma(Number(e.target.value))}
+              className="h-1.5 w-full accent-foreground"
+            />
+          </label>
+          <div className="flex flex-col gap-2 border-t border-border pt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-foreground">CLAHE 局部对比度</span>
+              <button
+                type="button"
+                aria-pressed={advanced.clahe.enabled}
+                onClick={() => updateMediaEnhanceClahe({ enabled: !advanced.clahe.enabled })}
+                className={cn(POPOVER_ROW_BTN, advanced.clahe.enabled && POPOVER_ROW_BTN_ACTIVE)}
+              >
+                {advanced.clahe.enabled ? "已开启" : "已关闭"}
+              </button>
+            </div>
+            {advanced.clahe.enabled && (
+              <>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="flex items-center justify-between text-muted-foreground">
+                    <span>裁剪上限</span>
+                    <span className="font-sans tabular-nums text-foreground">
+                      {advanced.clahe.clipLimit.toFixed(1)}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="CLAHE 裁剪上限"
+                    min={1}
+                    max={6}
+                    step={0.5}
+                    value={advanced.clahe.clipLimit}
+                    onChange={(e) => updateMediaEnhanceClahe({ clipLimit: Number(e.target.value) })}
+                    className="h-1.5 w-full accent-foreground"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-muted-foreground">网格分块</span>
+                  <div className="flex items-center gap-1">
+                    {([4, 8, 12] as const).map((grid) => (
+                      <button
+                        key={grid}
+                        type="button"
+                        aria-pressed={advanced.clahe.tilesX === grid}
+                        onClick={() => updateMediaEnhanceClahe({ tilesX: grid, tilesY: grid })}
+                        className={cn(
+                          POPOVER_ROW_BTN,
+                          "px-1.5",
+                          advanced.clahe.tilesX === grid && POPOVER_ROW_BTN_ACTIVE,
+                        )}
+                      >
+                        {grid}×{grid}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
           <div className="flex items-center justify-between border-t border-border pt-2">
             <span className="text-xs text-foreground">反色显示</span>
             <button

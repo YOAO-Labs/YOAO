@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef } from "react";
 import { Layer, Shape } from "react-konva";
 import type Konva from "konva";
 import type { ImageTileScheduler } from "./imageTileScheduler";
+import {
+  attachIsolatedKonvaLayerEnhancer,
+  type MediaEnhanceFullParams,
+} from "./shared/mediaImageEnhancer";
 
 interface KonvaImageTileLayerProps {
   overviewImage?: CanvasImageSource | null;
@@ -10,6 +14,7 @@ interface KonvaImageTileLayerProps {
   scheduler: ImageTileScheduler | null;
   revision: number;
   imageSmoothingEnabled: boolean;
+  mediaEnhance?: MediaEnhanceFullParams;
 }
 
 export function KonvaImageTileLayer({
@@ -19,6 +24,7 @@ export function KonvaImageTileLayer({
   scheduler,
   imageSmoothingEnabled,
   revision,
+  mediaEnhance,
 }: KonvaImageTileLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
   const drawTiles = useCallback<NonNullable<Konva.ShapeConfig["sceneFunc"]>>(
@@ -58,6 +64,11 @@ export function KonvaImageTileLayer({
     const frame = schedule(() => layerRef.current?.batchDraw());
     return () => cancel(frame);
   }, [drawTiles, revision]);
+
+  useEffect(() => {
+    if (!mediaEnhance) return;
+    return attachIsolatedKonvaLayerEnhancer(layerRef.current, mediaEnhance);
+  }, [mediaEnhance]);
 
   return (
     <Layer ref={layerRef} name="image-tiles" listening={false}>

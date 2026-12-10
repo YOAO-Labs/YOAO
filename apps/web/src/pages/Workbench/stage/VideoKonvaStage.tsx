@@ -78,6 +78,10 @@ import {
   useFocusSelectionBehavior,
   useObjectColorMode,
 } from "../state/objectColorModeStore";
+import {
+  resolveMediaEnhanceFullParams,
+  useMediaEnhanceAdvanced,
+} from "./shared/mediaImageEnhancer";
 import { Minimap } from "./Minimap";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
@@ -891,6 +895,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const objectColorState = useObjectColorMode();
     const focusSelectionBehavior = useFocusSelectionBehavior();
+    const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
+    const mediaEnhanceParams = useMemo(
+      () =>
+        resolveMediaEnhanceFullParams(workbenchImage?.cssImageFilter ?? "", mediaEnhanceAdvanced),
+      [mediaEnhanceAdvanced, workbenchImage?.cssImageFilter],
+    );
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -2920,6 +2930,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               isPlaybackActive={isPlaybackActive}
               smoothing={workbenchImage?.smoothImage ?? true}
               mediaFilter={workbenchImage?.cssImageFilter?.trim() || ""}
+              mediaEnhance={mediaEnhanceParams}
             />
             <VideoKonvaTracksLayer
               entries={frameViews.entries}

@@ -15,7 +15,7 @@ export interface MediaEnhancePreset {
 
 export const MEDIA_ENHANCE_PRESETS: readonly MediaEnhancePreset[] = [
   { id: "default", label: "默认", filter: "" },
-  { id: "bright", label: "提亮暗部", filter: "brightness(1.3) contrast(1.15)" },
+  { id: "bright", label: "提亮", filter: "brightness(1.3) contrast(1.15)" },
   { id: "contrast", label: "高对比", filter: "contrast(1.4)" },
   { id: "invert", label: "反色", filter: "invert(1)" },
 ];
