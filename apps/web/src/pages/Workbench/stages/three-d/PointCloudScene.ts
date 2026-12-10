@@ -7,6 +7,19 @@ import { boxLocalClipPlanes, createUnitHeadingGeometry } from "./geometry/box3d"
 import { isPointInPolygon, type ScreenPoint } from "./geometry/pointInPolygon";
 import { SpatialPointGrid } from "./geometry/spatialGrid";
 import { framePerspectiveBox } from "./geometry/viewFraming";
+import {
+  computeAxisGizmoRect,
+  computeFlyDisplacement,
+  computeOrthoFrustum,
+  computeOrthoPointSizePixels,
+  getAxisViewSpec,
+  isBoxInCameraFrustum,
+  orthoHalfHeightFromPerspective,
+  perspectiveDistanceFromOrtho,
+  pickAxisGizmoView,
+  type FlyKeyState,
+  type StandardAxisView,
+} from "./geometry/viewNavigation";
 import { clampVicinityMargin, FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
 import { computePointCloudModeColors, type PointCloudColorMode } from "./geometry/pointcloudFrame";
@@ -139,6 +152,8 @@ export interface PointCloudViewState {
   target: [number, number, number];
   up: [number, number, number];
   mode: "orbit" | "bev";
+  orthoHalfHeight?: number;
+  orthoZoom?: number;
 }
 
 export interface PointCloudLoadOptions {
@@ -160,7 +175,10 @@ export class PointCloudScene {
   private renderer: PointCloudRenderer;
   private readonly rendererStatus: PointCloudRendererStatus;
   private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
+  private perspectiveCamera: THREE.PerspectiveCamera;
+  private orthoCamera: THREE.OrthographicCamera;
+  private projectionMode: "perspective" | "ortho" = "perspective";
+  private orthoHalfHeight = 15;
   private controls: OrbitControls;
   private points: THREE.Object3D | null = null;
   private pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null =
@@ -247,7 +265,10 @@ export class PointCloudScene {
   private pointSize = 0.06;
   private decimateThreshold = DEFAULT_DECIMATE_THRESHOLD;
   private orbitMode: PointCloudViewState["mode"] = "orbit";
+  private lockedOrbitTarget: [number, number, number] | null = null;
   private onViewChange: ((view: PointCloudViewState) => void) | null = null;
+  private allowPitchRollGizmo = false;
+  private transformMode: TransformMode = "translate";
 
   private readonly transform: TransformControls;
   private onTransformChange: ((id: string, psr: BoxPsr, commit: boolean) => void) | null = null;
@@ -322,11 +343,24 @@ export class PointCloudScene {
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(60, w / h || 1, 0.1, 5000);
-    this.camera.position.set(0, -20, 12);
-    this.camera.up.set(0, 0, 1);
+    const aspect = w / h || 1;
+    this.perspectiveCamera = new THREE.PerspectiveCamera(60, aspect, 0.1, 5000);
+    this.perspectiveCamera.position.set(0, -20, 12);
+    this.perspectiveCamera.up.set(0, 0, 1);
 
-    this.controls = new OrbitControls(this.camera, container);
+    const orthoFrustum = computeOrthoFrustum(this.orthoHalfHeight, aspect);
+    this.orthoCamera = new THREE.OrthographicCamera(
+      orthoFrustum.left,
+      orthoFrustum.right,
+      orthoFrustum.top,
+      orthoFrustum.bottom,
+      0.1,
+      5000,
+    );
+    this.orthoCamera.position.set(0, 0, 25);
+    this.orthoCamera.up.set(0, 1, 0);
+
+    this.controls = new OrbitControls(this.perspectiveCamera, container);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.1;
     this.setOrbitMouseMode("orbit");
@@ -356,7 +390,7 @@ export class PointCloudScene {
     this.scene.add(this.neighborLayer);
     this.initAxisGizmo();
 
-    this.transform = new TransformControls(this.camera, container);
+    this.transform = new TransformControls(this.perspectiveCamera, container);
     this.transform.setSpace("local");
     this.transform.addEventListener("objectChange", () => {
       this.invalidateMain("transform-object");
@@ -380,6 +414,58 @@ export class PointCloudScene {
 
     this.renderScheduler = new PointCloudRenderScheduler(this.renderFrame);
     this.invalidateAll("scene-init");
+  }
+
+  private get camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    return this.projectionMode === "ortho" ? this.orthoCamera : this.perspectiveCamera;
+  }
+
+  private set camera(next: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
+    if (next instanceof THREE.OrthographicCamera) {
+      this.orthoCamera = next;
+      this.projectionMode = "ortho";
+    } else {
+      this.perspectiveCamera = next;
+      this.projectionMode = "perspective";
+    }
+  }
+
+  private syncCameraProjectionAspect(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    const aspect = width / height;
+    if (this.perspectiveCamera.aspect !== aspect) {
+      this.perspectiveCamera.aspect = aspect;
+      this.perspectiveCamera.updateProjectionMatrix();
+    }
+    const frustum = computeOrthoFrustum(this.orthoHalfHeight, aspect);
+    if (
+      this.orthoCamera.left !== frustum.left ||
+      this.orthoCamera.right !== frustum.right ||
+      this.orthoCamera.top !== frustum.top ||
+      this.orthoCamera.bottom !== frustum.bottom
+    ) {
+      this.orthoCamera.left = frustum.left;
+      this.orthoCamera.right = frustum.right;
+      this.orthoCamera.top = frustum.top;
+      this.orthoCamera.bottom = frustum.bottom;
+      this.orthoCamera.updateProjectionMatrix();
+    }
+  }
+
+  private setProjectionMode(next: "perspective" | "ortho"): void {
+    if (this.projectionMode === next) return;
+    const prev = this.camera;
+    this.projectionMode = next;
+    const targetCam = this.camera;
+    targetCam.position.copy(prev.position);
+    targetCam.up.copy(prev.up);
+    targetCam.near = prev.near;
+    targetCam.far = prev.far;
+    const { clientWidth: w, clientHeight: h } = this.container;
+    this.syncCameraProjectionAspect(w || 1, h || 1);
+    targetCam.updateProjectionMatrix();
+    this.controls.object = targetCam;
+    this.transform.camera = targetCam;
   }
 
   getRendererStatus(): PointCloudRendererStatus {
@@ -442,9 +528,16 @@ export class PointCloudScene {
           mainRegions,
         );
         if (scissors.length > 0) {
-          this.camera.aspect = mainRect.width / mainRect.height;
-          this.camera.updateProjectionMatrix();
-          const pointSize = (this.pointSize * mainRect.height) / canvasRect.height;
+          this.syncCameraProjectionAspect(mainRect.width, mainRect.height);
+          const pointSize =
+            this.projectionMode === "ortho"
+              ? computeOrthoPointSizePixels(
+                  this.pointSize,
+                  (this.orthoCamera.top - this.orthoCamera.bottom) /
+                    Math.max(this.orthoCamera.zoom, 0.05),
+                  mainRect.height,
+                )
+              : (this.pointSize * mainRect.height) / canvasRect.height;
           if (this.webGpuPointLayer) this.webGpuPointLayer.setPointSize(pointSize);
           else if (this.points) {
             ((this.points as THREE.Points).material as THREE.PointsMaterial).size = pointSize;
@@ -505,6 +598,7 @@ export class PointCloudScene {
       { label: "Y", dir: new THREE.Vector3(0, 1, 0), color: 0x39e98a },
       { label: "Z", dir: new THREE.Vector3(0, 0, 1), color: 0x44a6ff },
     ];
+    const negGeom = new THREE.SphereGeometry(0.13, 12, 12);
     for (const axis of axes) {
       const arrow = new THREE.ArrowHelper(
         axis.dir,
@@ -518,6 +612,17 @@ export class PointCloudScene {
       const label = this.createAxisLabel(axis.label, axis.color);
       label.position.copy(axis.dir).multiplyScalar(1.48);
       this.axisGroup.add(label);
+      const negCap = new THREE.Mesh(
+        negGeom,
+        new THREE.MeshBasicMaterial({
+          color: axis.color,
+          transparent: true,
+          opacity: 0.42,
+          depthTest: false,
+        }),
+      );
+      negCap.position.copy(axis.dir).multiplyScalar(-1.05);
+      this.axisGroup.add(negCap);
     }
     const ringPoints = Array.from({ length: 49 }, (_, i) => {
       const t = ((i % 48) / 48) * Math.PI * 2;
@@ -571,9 +676,7 @@ export class PointCloudScene {
     if (!this.axisGizmoVisible) return;
     const { width: w, height: h } = mainRect;
     if (!w || !h) return;
-    const size = Math.min(128, Math.max(96, Math.floor(Math.min(w, h) * 0.18)));
-    const margin = 14;
-    const bottomMargin = 54;
+    const rect = computeAxisGizmoRect(mainRect);
     const offset = new THREE.Vector3().copy(this.camera.position).sub(this.controls.target);
     if (offset.lengthSq() < 1e-6) offset.set(2, -3, 2);
     this.axisCamera.position.copy(offset.normalize().multiplyScalar(5));
@@ -582,12 +685,6 @@ export class PointCloudScene {
     this.axisCamera.updateProjectionMatrix();
 
     const r = this.renderer;
-    const rect = {
-      left: mainRect.left + margin,
-      top: mainRect.top + h - bottomMargin - size,
-      width: size,
-      height: size,
-    };
     const scissors = clientRectToRendererScissors(
       rect,
       canvasRect,
@@ -628,7 +725,12 @@ export class PointCloudScene {
       Math.abs(obj.scale.z),
       0.5,
     );
-    const dist = this.camera.position.distanceTo(obj.position);
+    const dist =
+      this.projectionMode === "ortho"
+        ? (this.orthoCamera.top - this.orthoCamera.bottom) /
+          Math.max(this.orthoCamera.zoom, 0.05) /
+          (2 * Math.tan((this.perspectiveCamera.fov * Math.PI) / 360))
+        : this.perspectiveCamera.position.distanceTo(obj.position);
     const size = THREE.MathUtils.clamp(
       (maxDim / Math.max(dist, 0.001)) * 4.8,
       TRANSFORM_SIZE_MIN,
@@ -767,14 +869,16 @@ export class PointCloudScene {
     const c = this.viewCenter;
     const r = this.viewRadius;
     const f = this.forward;
+    this.setProjectionMode("perspective");
     this.controls.target.copy(c);
-    this.camera.up.set(0, 0, 1);
-    this.camera.position.set(c.x - f.x * r * 2.2, c.y - f.y * r * 2.2, c.z + r * 1.2);
-    this.camera.near = Math.max(r / 100, 0.1);
-    this.camera.far = r * 50;
-    this.camera.updateProjectionMatrix();
+    this.perspectiveCamera.up.set(0, 0, 1);
+    this.perspectiveCamera.position.set(c.x - f.x * r * 2.2, c.y - f.y * r * 2.2, c.z + r * 1.2);
+    this.perspectiveCamera.near = Math.max(r / 100, 0.1);
+    this.perspectiveCamera.far = r * 50;
+    this.perspectiveCamera.updateProjectionMatrix();
     this.setOrbitMouseMode("orbit");
     this.controls.update();
+    this.invalidateMain("frame-view");
   }
 
   setViewForward(x: number, y: number) {
@@ -787,16 +891,232 @@ export class PointCloudScene {
   }
 
   bevView() {
-    const c = this.viewCenter;
+    const c = this.lockedOrbitTarget
+      ? new THREE.Vector3(...this.lockedOrbitTarget)
+      : this.viewCenter.clone();
     const r = this.viewRadius;
+    const { clientWidth: w, clientHeight: h } = this.container;
+    this.orthoHalfHeight = Math.max(r * 1.15, 2);
+    this.orthoCamera.zoom = 1;
+    this.setProjectionMode("ortho");
     this.controls.target.copy(c);
-    this.camera.up.copy(this.forward);
-    this.camera.position.set(c.x, c.y, c.z + r * 2.5);
-    this.camera.near = Math.max(r / 100, 0.1);
-    this.camera.far = r * 50;
-    this.camera.updateProjectionMatrix();
+    this.orthoCamera.up.copy(this.forward);
+    this.orthoCamera.position.set(c.x, c.y, c.z + r * 2.5);
+    this.orthoCamera.near = 0.1;
+    this.orthoCamera.far = Math.max(r * 50, 200);
+    this.syncCameraProjectionAspect(w || 1, h || 1);
     this.setOrbitMouseMode("bev");
     this.controls.update();
+    this.invalidateMain("bev-view");
+  }
+
+  toggleBevView() {
+    if (this.orbitMode === "bev" && this.projectionMode === "ortho") {
+      const target = this.controls.target.clone();
+      const dist = perspectiveDistanceFromOrtho(
+        this.orthoHalfHeight,
+        this.orthoCamera.zoom,
+        this.perspectiveCamera.fov,
+      );
+      const f = this.forward;
+      this.setProjectionMode("perspective");
+      this.controls.target.copy(target);
+      this.perspectiveCamera.up.set(0, 0, 1);
+      this.perspectiveCamera.position.set(
+        target.x - f.x * dist * 0.82,
+        target.y - f.y * dist * 0.82,
+        target.z + dist * 0.58,
+      );
+      this.perspectiveCamera.near = Math.max(this.viewRadius / 100, 0.1);
+      this.perspectiveCamera.far = Math.max(this.viewRadius * 50, dist * 10);
+      this.perspectiveCamera.updateProjectionMatrix();
+      this.setOrbitMouseMode("orbit");
+      this.controls.update();
+      this.invalidateMain("perspective-view");
+      return;
+    }
+    this.bevView();
+  }
+
+  setStandardView(view: StandardAxisView) {
+    const spec = getAxisViewSpec(view);
+    const target = this.lockedOrbitTarget
+      ? new THREE.Vector3(...this.lockedOrbitTarget)
+      : this.controls.target.clone();
+    const currentDist = Math.max(
+      this.projectionMode === "ortho"
+        ? perspectiveDistanceFromOrtho(
+            this.orthoHalfHeight,
+            this.orthoCamera.zoom,
+            this.perspectiveCamera.fov,
+          )
+        : this.perspectiveCamera.position.distanceTo(target),
+      2,
+    );
+    if (view === "+z") {
+      this.orthoHalfHeight = orthoHalfHeightFromPerspective(
+        currentDist,
+        this.perspectiveCamera.fov,
+      );
+      this.orthoCamera.zoom = 1;
+      this.setProjectionMode("ortho");
+      this.controls.target.copy(target);
+      this.orthoCamera.up.copy(this.forward);
+      this.orthoCamera.position.set(
+        target.x,
+        target.y,
+        target.z + Math.max(this.viewRadius * 2.5, currentDist),
+      );
+      this.orthoCamera.near = 0.1;
+      this.orthoCamera.far = Math.max(this.viewRadius * 50, currentDist * 10);
+      this.syncCameraProjectionAspect(
+        this.container.clientWidth || 1,
+        this.container.clientHeight || 1,
+      );
+      this.setOrbitMouseMode("bev");
+      this.controls.update();
+      this.invalidateMain("axis-view");
+      return;
+    }
+    this.setProjectionMode("perspective");
+    this.controls.target.copy(target);
+    this.perspectiveCamera.up.set(spec.up[0], spec.up[1], spec.up[2]);
+    this.perspectiveCamera.position.set(
+      target.x + spec.direction[0] * currentDist,
+      target.y + spec.direction[1] * currentDist,
+      target.z + spec.direction[2] * currentDist,
+    );
+    this.perspectiveCamera.near = Math.max(this.viewRadius / 100, 0.1);
+    this.perspectiveCamera.far = Math.max(this.viewRadius * 50, currentDist * 10);
+    this.perspectiveCamera.updateProjectionMatrix();
+    this.setOrbitMouseMode("orbit");
+    this.controls.update();
+    this.invalidateMain("axis-view");
+  }
+
+  hitTestAxisGizmo(clientX: number, clientY: number): StandardAxisView | null {
+    if (!this.axisGizmoVisible) return null;
+    const mainRect = this.container.getBoundingClientRect();
+    if (!mainRect.width || !mainRect.height) return null;
+    const offset = new THREE.Vector3().copy(this.camera.position).sub(this.controls.target);
+    if (offset.lengthSq() < 1e-6) offset.set(2, -3, 2);
+    this.axisCamera.position.copy(offset.normalize().multiplyScalar(5));
+    this.axisCamera.up.copy(this.camera.up);
+    this.axisCamera.lookAt(0, 0, 0);
+    this.axisCamera.updateProjectionMatrix();
+    const gizmoRect = computeAxisGizmoRect(mainRect);
+    return pickAxisGizmoView(clientX, clientY, gizmoRect, this.axisCamera);
+  }
+
+  setLockedOrbitTarget(center: [number, number, number] | null) {
+    if (!center) {
+      this.lockedOrbitTarget = null;
+      this.controls.enablePan = true;
+      return;
+    }
+    const prevTarget = this.controls.target.clone();
+    this.lockedOrbitTarget = [center[0], center[1], center[2]];
+    const dx = center[0] - prevTarget.x;
+    const dy = center[1] - prevTarget.y;
+    const dz = center[2] - prevTarget.z;
+    this.controls.target.set(center[0], center[1], center[2]);
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    this.controls.enablePan = false;
+    this.controls.update();
+    this.invalidateMain("lock-orbit-target");
+  }
+
+  setOrbitPivot(center: [number, number, number]) {
+    const prevTarget = this.controls.target.clone();
+    const dx = center[0] - prevTarget.x;
+    const dy = center[1] - prevTarget.y;
+    const dz = center[2] - prevTarget.z;
+    this.controls.target.set(center[0], center[1], center[2]);
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    this.controls.update();
+    this.invalidateMain("orbit-pivot");
+  }
+
+  translateCameraAndTarget(dx: number, dy: number, dz: number) {
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6 && Math.abs(dz) < 1e-6) return;
+    this.controls.target.x += dx;
+    this.controls.target.y += dy;
+    this.controls.target.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    if (this.lockedOrbitTarget) {
+      this.lockedOrbitTarget = [
+        this.controls.target.x,
+        this.controls.target.y,
+        this.controls.target.z,
+      ];
+    }
+    this.controls.update();
+    this.invalidateMain("camera-translate");
+  }
+
+  flyStep(keys: FlyKeyState, dtSeconds: number): boolean {
+    const speed = THREE.MathUtils.clamp(this.viewRadius * 0.45, 5, 28);
+    let forwardVec: [number, number, number];
+    let rightVec: [number, number, number];
+    const upVec: [number, number, number] = [0, 0, 1];
+    if (this.projectionMode === "ortho") {
+      const f = this.orthoCamera.up.clone().normalize();
+      const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 0, 1)).normalize();
+      forwardVec = [f.x, f.y, 0];
+      rightVec = [r.x, r.y, 0];
+    } else {
+      const look = new THREE.Vector3();
+      this.perspectiveCamera.getWorldDirection(look);
+      look.z = 0;
+      if (look.lengthSq() < 1e-6) look.copy(this.forward);
+      look.normalize();
+      const right = new THREE.Vector3().crossVectors(look, new THREE.Vector3(0, 0, 1)).normalize();
+      forwardVec = [look.x, look.y, 0];
+      rightVec = [right.x, right.y, 0];
+    }
+    const [dx, dy, dz] = computeFlyDisplacement(
+      keys,
+      forwardVec,
+      rightVec,
+      upVec,
+      dtSeconds,
+      speed,
+    );
+    if (dx === 0 && dy === 0 && dz === 0) return false;
+    this.translateCameraAndTarget(dx, dy, dz);
+    return true;
+  }
+
+  getVisibleBoxIds(): Set<string> {
+    const visible = new Set<string>();
+    this.camera.updateMatrixWorld(true);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(
+        this.camera.projectionMatrix,
+        this.camera.matrixWorldInverse,
+      ),
+    );
+    const euler = new THREE.Euler();
+    for (const [id, group] of this.boxGroups) {
+      euler.setFromQuaternion(group.quaternion, "XYZ");
+      if (
+        isBoxInCameraFrustum(
+          [group.position.x, group.position.y, group.position.z],
+          [Math.abs(group.scale.x), Math.abs(group.scale.y), Math.abs(group.scale.z)],
+          [euler.x, euler.y, euler.z],
+          frustum,
+        )
+      ) {
+        visible.add(id);
+      }
+    }
+    return visible;
   }
 
   private setOrbitMouseMode(mode: "orbit" | "bev") {
@@ -808,13 +1128,15 @@ export class PointCloudScene {
         RIGHT: THREE.MOUSE.PAN,
       };
       this.controls.enableRotate = false;
+      this.controls.enablePan = this.lockedOrbitTarget === null;
       this.controls.screenSpacePanning = true;
       return;
     }
     this.controls.enableRotate = true;
+    this.controls.enablePan = this.lockedOrbitTarget === null;
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
-      MIDDLE: THREE.MOUSE.DOLLY,
+      MIDDLE: THREE.MOUSE.ROTATE,
       RIGHT: THREE.MOUSE.PAN,
     };
     this.controls.screenSpacePanning = true;
@@ -1345,6 +1667,9 @@ export class PointCloudScene {
       target: this.controls.target.toArray() as [number, number, number],
       up: this.camera.up.toArray() as [number, number, number],
       mode: this.orbitMode,
+      ...(this.projectionMode === "ortho"
+        ? { orthoHalfHeight: this.orthoHalfHeight, orthoZoom: this.orthoCamera.zoom }
+        : {}),
     };
   }
 
@@ -1357,15 +1682,40 @@ export class PointCloudScene {
     this.onViewChange = null;
     this.controls.enableDamping = false;
     this.controls.update();
+    if (view.mode === "bev") {
+      const dist = Math.hypot(
+        view.position[0] - view.target[0],
+        view.position[1] - view.target[1],
+        view.position[2] - view.target[2],
+      );
+      this.orthoHalfHeight =
+        typeof view.orthoHalfHeight === "number" &&
+        Number.isFinite(view.orthoHalfHeight) &&
+        view.orthoHalfHeight > 0
+          ? view.orthoHalfHeight
+          : orthoHalfHeightFromPerspective(dist || this.viewRadius * 2, this.perspectiveCamera.fov);
+      this.orthoCamera.zoom =
+        typeof view.orthoZoom === "number" && Number.isFinite(view.orthoZoom) && view.orthoZoom > 0
+          ? view.orthoZoom
+          : 1;
+      this.setProjectionMode("ortho");
+    } else {
+      this.setProjectionMode("perspective");
+    }
     this.camera.position.fromArray(view.position);
     this.controls.target.fromArray(view.target);
     this.camera.up.fromArray(view.up);
     this.setOrbitMouseMode(view.mode);
+    this.syncCameraProjectionAspect(
+      this.container.clientWidth || 1,
+      this.container.clientHeight || 1,
+    );
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.controls.enableDamping = dampingEnabled;
     this.onViewChange = viewChangeHandler;
     this.onViewChange?.(this.getViewState());
+    this.invalidateMain("apply-view-state");
     return true;
   }
 
@@ -1502,9 +1852,8 @@ export class PointCloudScene {
 
   resize() {
     const { clientWidth: w, clientHeight: h } = this.container;
-    if (w > 0 && h > 0 && this.camera.aspect !== w / h) {
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+    if (w > 0 && h > 0) {
+      this.syncCameraProjectionAspect(w, h);
     }
     const width = this.renderSurface.clientWidth;
     const height = this.renderSurface.clientHeight;
@@ -1919,22 +2268,40 @@ export class PointCloudScene {
   focusBox(id: string): boolean {
     const group = this.boxGroups.get(id);
     if (!group) return false;
+    if (this.projectionMode === "ortho") {
+      const target = group.position.clone();
+      const maxExtent = Math.max(Math.abs(group.scale.x), Math.abs(group.scale.y), 1.5);
+      const desiredHalfHeight = Math.max(maxExtent * 1.6, 2.5);
+      const zoom = THREE.MathUtils.clamp(this.orthoHalfHeight / desiredHalfHeight, 0.25, 40);
+      this.controls.target.copy(target);
+      this.orthoCamera.position.set(
+        target.x,
+        target.y,
+        target.z + Math.max(this.viewRadius * 2.5, 20),
+      );
+      this.orthoCamera.zoom = zoom;
+      this.orthoCamera.updateProjectionMatrix();
+      this.controls.update();
+      this.invalidateMain("focus-box-ortho");
+      return true;
+    }
     const framed = framePerspectiveBox({
       boxCenter: group.position.toArray() as [number, number, number],
       boxSize: [Math.abs(group.scale.x), Math.abs(group.scale.y), Math.abs(group.scale.z)],
-      cameraPosition: this.camera.position.toArray() as [number, number, number],
+      cameraPosition: this.perspectiveCamera.position.toArray() as [number, number, number],
       cameraTarget: this.controls.target.toArray() as [number, number, number],
       fallbackDirection: [-this.forward.x * 2.2, -this.forward.y * 2.2, 1.2],
-      verticalFovDeg: this.camera.fov,
-      aspect: this.camera.aspect,
+      verticalFovDeg: this.perspectiveCamera.fov,
+      aspect: this.perspectiveCamera.aspect,
       fullFrameFar: this.viewRadius * 50,
     });
     this.controls.target.fromArray(framed.target);
-    this.camera.position.fromArray(framed.position);
-    this.camera.near = framed.near;
-    this.camera.far = framed.far;
-    this.camera.updateProjectionMatrix();
+    this.perspectiveCamera.position.fromArray(framed.position);
+    this.perspectiveCamera.near = framed.near;
+    this.perspectiveCamera.far = framed.far;
+    this.perspectiveCamera.updateProjectionMatrix();
     this.controls.update();
+    this.invalidateMain("focus-box");
     return true;
   }
 
@@ -1974,9 +2341,16 @@ export class PointCloudScene {
     this.invalidateMain();
   }
 
+  setAllowPitchRollGizmo(allow: boolean) {
+    if (allow === this.allowPitchRollGizmo) return;
+    this.allowPitchRollGizmo = allow;
+    this.setTransformMode(this.transformMode);
+  }
+
   setTransformMode(mode: TransformMode) {
+    this.transformMode = mode;
     this.transform.setMode(mode);
-    const rotateOnlyZ = mode === "rotate";
+    const rotateOnlyZ = mode === "rotate" && !this.allowPitchRollGizmo;
     this.transform.showX = !rotateOnlyZ;
     this.transform.showY = !rotateOnlyZ;
     this.transform.showZ = true;

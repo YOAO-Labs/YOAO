@@ -222,21 +222,33 @@ const THREE_D_TOOLS: Array<{
   icon: IconName;
   desc: string;
 }> = [
-  { id: "select", hotkey: "V", label: "选择", icon: "move", desc: "拾取 / 选中 3D 框" },
+  {
+    id: "select",
+    hotkey: "V",
+    label: "选择",
+    icon: "move",
+    desc: "点选 3D 框 · G/R/T 平移旋转缩放 · Alt+方向键微调 · Shift+F 翻转朝向",
+  },
   {
     id: "box",
     hotkey: "B",
     label: "连续建框",
     icon: "cube",
-    desc: "点击放置或拖框自动拟合；完成后继续待命",
+    desc: "单击按类别尺寸模板放框 · 拖框自动拟合 · 中键绕框旋转 · 完成后待命",
   },
-  { id: "point-mask", hotkey: "P", label: "分割", icon: "scissors", desc: "框选点云生成 3D 分割" },
+  {
+    id: "point-mask",
+    hotkey: "P",
+    label: "分割",
+    icon: "scissors",
+    desc: "矩形/套索/多边形框选点云生成 3D 分割 · Alt 扣减选区",
+  },
   {
     id: "measure",
     hotkey: "M",
     label: "测量",
     icon: "ruler",
-    desc: "吸附点云测量三维距离、水平距离与高差",
+    desc: "吸附点云测量三维距离、水平距离与高差 · Enter 完成",
   },
 ];
 

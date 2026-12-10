@@ -68,6 +68,27 @@ export function usePlaybackShortcuts({
         return;
       }
 
+      if (event.key === "[" || event.key === "]") {
+        if (selectedObject?.kind === "object" && selectedObject.segments.length > 0) {
+          event.preventDefault();
+          const boundarySet = new Set<number>();
+          for (const seg of selectedObject.segments) {
+            boundarySet.add(seg.from);
+            boundarySet.add(seg.to);
+          }
+          const boundaries = [...boundarySet].sort((a, b) => a - b);
+          const cur = model.frame;
+          const target =
+            event.key === "]"
+              ? boundaries.find((frame) => frame > cur)
+              : [...boundaries].reverse().find((frame) => frame < cur);
+          if (target !== undefined) {
+            model.commands.seek(asFrame(target));
+          }
+        }
+        return;
+      }
+
       if (event.key === "Home") {
         event.preventDefault();
         if (selectedObject?.kind === "object" && selectedObject.keyframes.length > 0) {

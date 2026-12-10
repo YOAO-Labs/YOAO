@@ -10,6 +10,10 @@ import {
   type RefObject,
 } from "react";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
+import {
+  clearViewportVisibleIds,
+  publishViewportVisibleIds,
+} from "../../state/viewportFrustumStore";
 import { resolveThreeDTransformModeKey } from "./ThreeDWorkbench.helpers";
 
 import type { PointcloudCameraState } from "@/api/auth";
@@ -182,6 +186,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   const onGeometryPaintedRef = useRef(onGeometryPainted);
   onGeometryPaintedRef.current = onGeometryPainted;
   const cameraSaveRafRef = useRef<number | null>(null);
+  const frustumPublishRafRef = useRef<number | null>(null);
   const pendingCameraViewRef = useRef<PointCloudViewState | null>(null);
   const suspendCameraSaveRef = useRef(false);
   const loadSequenceRef = useRef(0);
@@ -203,8 +208,20 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     return eqVec(a.position, b.position) && eqVec(a.target, b.target) && eqVec(a.up, b.up);
   };
 
+  const scheduleFrustumPublish = useCallback(() => {
+    if (frustumPublishRafRef.current !== null) return;
+    frustumPublishRafRef.current = window.requestAnimationFrame(() => {
+      frustumPublishRafRef.current = null;
+      const scene = sceneRef.current;
+      if (!scene) return;
+      publishViewportVisibleIds(scene.getVisibleBoxIds());
+    });
+  }, [sceneRef]);
+
   const scheduleCameraViewSave = useCallback(
     (view: PointCloudViewState) => {
+      onViewModeChangeRef.current(view.mode);
+      scheduleFrustumPublish();
       if (suspendCameraSaveRef.current || originalOwner !== originalOwnerKey()) return;
       const loadedContinuityKey = loadedContinuityKeyRef.current;
       if (loadedContinuityKey !== null)
@@ -306,6 +323,11 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         window.cancelAnimationFrame(cameraSaveRafRef.current);
         cameraSaveRafRef.current = null;
       }
+      if (frustumPublishRafRef.current !== null) {
+        window.cancelAnimationFrame(frustumPublishRafRef.current);
+        frustumPublishRafRef.current = null;
+      }
+      clearViewportVisibleIds();
       const loadedContinuityKey = loadedContinuityKeyRef.current;
       const loadedOwner = loadedOwnerRef.current;
       if (
@@ -491,7 +513,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
 
   useEffect(() => {
     sceneRef.current?.setBoxes(boxes);
-  }, [boxes, rendererReadyVersion, sceneRef]);
+    scheduleFrustumPublish();
+  }, [boxes, rendererReadyVersion, sceneRef, scheduleFrustumPublish]);
 
   useEffect(() => {
     sceneRef.current?.setMeasurementPaths(measurementPaths);

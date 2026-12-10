@@ -1376,6 +1376,104 @@ export function ReviewDiffModeControl({
   );
 }
 
+export function ThreeDFollowObjectDisplayControl({
+  lockCameraOnObject,
+  followObject,
+  hasSelection,
+  onToggleLockCamera,
+  onToggleFollowObject,
+  inPopover,
+}: {
+  lockCameraOnObject: boolean;
+  followObject: boolean;
+  hasSelection: boolean;
+  onToggleLockCamera: () => void;
+  onToggleFollowObject: () => void;
+  inPopover: boolean;
+}) {
+  const active = lockCameraOnObject || followObject;
+  const triggerLabel =
+    lockCameraOnObject && followObject
+      ? "锁+跟"
+      : lockCameraOnObject
+        ? "锁对象"
+        : followObject
+          ? "跟对象"
+          : "跟随";
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={lockCameraOnObject}
+          onClick={onToggleLockCamera}
+          className={cn(POPOVER_ROW_BTN, lockCameraOnObject && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          锁对象
+        </button>
+        <button
+          type="button"
+          aria-pressed={followObject}
+          onClick={onToggleFollowObject}
+          className={cn(POPOVER_ROW_BTN, followObject && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          跨帧跟随
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title="围绕选中对象旋转与跨帧/播放跟随"
+        aria-label="锁定与跟随对象"
+        data-testid="viewport-ctl-follow-object"
+      >
+        <Crosshair className="size-3.5" />
+        <span>{triggerLabel}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-foreground">锁定视角中心到对象</div>
+              <div className="text-xs text-muted-foreground">
+                {hasSelection ? "绕当前选中框旋转与缩放" : "选中 3D 框后自动生效"}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-pressed={lockCameraOnObject}
+              onClick={onToggleLockCamera}
+              className={cn(POPOVER_ROW_BTN, lockCameraOnObject && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {lockCameraOnObject ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-foreground">跨帧与播放跟随对象</div>
+              <div className="text-xs text-muted-foreground">切帧或播放时随选中轨迹平移视角</div>
+            </div>
+            <button
+              type="button"
+              aria-pressed={followObject}
+              onClick={onToggleFollowObject}
+              className={cn(POPOVER_ROW_BTN, followObject && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {followObject ? "已开启" : "已关闭"}
+            </button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function ThreeDViewTrailingControls({
   viewMode,
   onBevView,
@@ -1396,6 +1494,7 @@ export function ThreeDViewTrailingControls({
         type="button"
         onClick={onBevView}
         aria-pressed={viewMode === "bev"}
+        title={viewMode === "bev" ? "退出正交俯视，返回透视视角" : "切换正交俯视 (BEV · Numpad 7)"}
         className={cn(CTL_BTN, "px-2", viewMode === "bev" && CTL_BTN_ACTIVE)}
       >
         俯视

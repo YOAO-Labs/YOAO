@@ -76,6 +76,8 @@ export interface UseScenePlaybackDockModelOptions {
   mediaAdapter: SceneMediaAdapter;
   visibleWindow?: TimelineWindow | null;
   emitNavigationTrace?: boolean;
+  playObjectLoop?: boolean;
+  onPlayObjectLoopChange?: (loop: boolean) => void;
 }
 
 export interface ScenePlaybackDockResult {
@@ -88,6 +90,7 @@ export interface ScenePlaybackDockResult {
   sceneEnd: number;
   frameCount: number;
   selectedTrack: string | null;
+  selectedTrackRange: { start: number; end: number } | null;
 }
 
 export function useScenePlaybackDockModel({
@@ -108,6 +111,8 @@ export function useScenePlaybackDockModel({
   mediaAdapter,
   visibleWindow = null,
   emitNavigationTrace = false,
+  playObjectLoop = false,
+  onPlayObjectLoopChange,
 }: UseScenePlaybackDockModelOptions): ScenePlaybackDockResult {
   const queryClient = useQueryClient();
   const [range, setRange] = useState<{ startFrame: number; endFrame: number }>({
@@ -417,8 +422,53 @@ export function useScenePlaybackDockModel({
     [fetchFrames, frameByIndex, sceneEnd, sceneStart],
   );
 
+  const selectedTrackRange = useMemo<{ start: number; end: number } | null>(() => {
+    if (!selectedTrack) return null;
+    const matched = data?.tracks?.find((t) => t.track_id === selectedTrack);
+    if (matched && matched.spans && matched.spans.length > 0) {
+      let start = Infinity;
+      let end = -Infinity;
+      for (const span of matched.spans) {
+        if (span.start_frame < start) start = span.start_frame;
+        if (span.end_frame > end) end = span.end_frame;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+        return { start: Math.max(sceneStart, start), end: Math.min(sceneEnd, end) };
+      }
+    }
+    const presentFrames = (data?.frames ?? [])
+      .filter((frame) => frame.selected_track_present)
+      .map((frame) => frame.frame_index);
+    if (presentFrames.length > 0) {
+      return {
+        start: Math.max(sceneStart, Math.min(...presentFrames)),
+        end: Math.min(sceneEnd, Math.max(...presentFrames)),
+      };
+    }
+    return null;
+  }, [data?.frames, data?.tracks, sceneEnd, sceneStart, selectedTrack]);
+
   const resolveNext = useCallback(
     async ({ restart, signal }: { taskId: string; restart: boolean; signal: AbortSignal }) => {
+      if (playObjectLoop && selectedTrackRange) {
+        const cur = currentFrame ?? selectedTrackRange.start;
+        const targetStart =
+          restart || cur < selectedTrackRange.start || cur >= selectedTrackRange.end
+            ? selectedTrackRange.start
+            : cur + 1;
+        const candidate = await resolveAccessible(targetStart, 1, signal);
+        const frame =
+          candidate && candidate.frame_index <= selectedTrackRange.end
+            ? candidate
+            : await resolveAccessible(selectedTrackRange.start, 1, signal);
+        return frame?.task_id
+          ? {
+              taskId: frame.task_id,
+              annotationId: frame.selected_track?.annotation_id ?? null,
+              frameIndex: frame.frame_index,
+            }
+          : null;
+      }
       const frame = await resolveAccessible(
         restart ? sceneStart : (currentFrame ?? sceneStart) + 1,
         1,
@@ -432,7 +482,7 @@ export function useScenePlaybackDockModel({
           }
         : null;
     },
-    [currentFrame, resolveAccessible, sceneStart],
+    [currentFrame, playObjectLoop, resolveAccessible, sceneStart, selectedTrackRange],
   );
 
   const isNextBuffered = useCallback(
@@ -485,8 +535,9 @@ export function useScenePlaybackDockModel({
     if (!playbackActive) {
       setFollowedTrackId(null);
       onPlaybackTrackChange?.(null);
+      if (playObjectLoop) onPlayObjectLoopChange?.(false);
     }
-  }, [onPlaybackTrackChange, playbackActive]);
+  }, [onPlayObjectLoopChange, onPlaybackTrackChange, playObjectLoop, playbackActive]);
 
   const activeFrameReady = useWorkbenchPrimaryReady(taskId);
 
@@ -791,7 +842,13 @@ export function useScenePlaybackDockModel({
         rate,
         largeFrameStep: 10,
         bufferedRanges,
-        loop: null,
+        loop:
+          playObjectLoop && selectedTrackRange
+            ? {
+                from: asFrame(Math.max(0, selectedTrackRange.start - sceneStart)),
+                to: asFrame(Math.min(frameCount - 1, selectedTrackRange.end - sceneStart)),
+              }
+            : null,
         lanes,
         commands: {
           play: () => {
@@ -848,9 +905,11 @@ export function useScenePlaybackDockModel({
     playback,
     playbackActive,
     playbackBlockedReason,
+    playObjectLoop,
     query,
     rate,
     sceneStart,
+    selectedTrackRange,
     taskId,
     trackId,
   ]);
@@ -865,5 +924,6 @@ export function useScenePlaybackDockModel({
     sceneEnd,
     frameCount,
     selectedTrack,
+    selectedTrackRange,
   };
 }

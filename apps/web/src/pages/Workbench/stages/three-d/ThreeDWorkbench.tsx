@@ -52,6 +52,7 @@ import {
   ReviewDiffModeControl,
   ThreeDCameraPanelsDisplayControl,
   ThreeDCuboidHelpersDisplayControl,
+  ThreeDFollowObjectDisplayControl,
   ThreeDGridAxisDisplayControl,
   ThreeDViewTrailingControls,
   ThreeDZSliceGroundDisplayControl,
@@ -114,6 +115,17 @@ import {
   type TriView,
 } from "./geometry/triview";
 import { flipBoxHeading, psrToCorners } from "./geometry/box3d";
+import {
+  readProjectClassSizeOverrides,
+  resolveClassBox3DSize,
+  writeProjectClassSizeOverride,
+  type Box3DSizeTuple,
+} from "./geometry/box3dTemplates";
+import {
+  computeBoxNudge,
+  resolveNumpadStandardView,
+  type FlyKeyState,
+} from "./geometry/viewNavigation";
 import {
   syncStableSceneTrackNumbers,
   type SceneTrackOrderEntry,
@@ -559,6 +571,31 @@ export function ThreeDWorkbench({
   const drawingSelection = placing || pointMasking;
   const boxPlaceClass =
     activeClass && boxClasses.includes(activeClass) ? activeClass : (boxClasses[0] ?? null);
+  const [classSizeOverrides, setClassSizeOverrides] = useState<Record<string, Box3DSizeTuple>>(() =>
+    readProjectClassSizeOverrides(resolvedProjectId),
+  );
+  useEffect(() => {
+    setClassSizeOverrides(readProjectClassSizeOverrides(resolvedProjectId));
+  }, [resolvedProjectId]);
+  const activeClassBoxSize = useMemo(
+    () => resolveClassBox3DSize(boxPlaceClass, defaultBoxSize, classSizeOverrides),
+    [boxPlaceClass, classSizeOverrides, defaultBoxSize],
+  );
+  const handleChangeActiveClassBoxSize = useCallback(
+    (size: Box3DSizeTuple) => {
+      if (!boxPlaceClass) return;
+      setClassSizeOverrides(writeProjectClassSizeOverride(resolvedProjectId, boxPlaceClass, size));
+    },
+    [boxPlaceClass, resolvedProjectId],
+  );
+  const handleResetActiveClassBoxSize = useCallback(() => {
+    if (!boxPlaceClass) return;
+    setClassSizeOverrides(writeProjectClassSizeOverride(resolvedProjectId, boxPlaceClass, null));
+  }, [boxPlaceClass, resolvedProjectId]);
+  const [allowPitchRollGizmo, setAllowPitchRollGizmo] = useState(false);
+  const [lockCameraOnObject, setLockCameraOnObject] = useState(false);
+  const [followObject, setFollowObject] = useState(false);
+  const [playObjectLoop, setPlayObjectLoop] = useState(false);
   const pointMaskPlaceClass =
     activeClass && pointMaskClasses.includes(activeClass)
       ? activeClass
@@ -1072,6 +1109,27 @@ export function ThreeDWorkbench({
     sceneRef.current?.setElevationFilter(elevationFilter);
   }, [elevationFilter, rendererStatus, stats]);
 
+  useEffect(() => {
+    sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);
+  }, [allowPitchRollGizmo, rendererStatus]);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (lockCameraOnObject && selectedBox) {
+      scene.setLockedOrbitTarget(selectedBox.center);
+    } else {
+      scene.setLockedOrbitTarget(null);
+    }
+  }, [
+    lockCameraOnObject,
+    selectedBox?.center[0],
+    selectedBox?.center[1],
+    selectedBox?.center[2],
+    selectedBox?.id,
+    rendererStatus,
+  ]);
+
   const handleSelectPointColorMode = useCallback(
     (mode: PointCloudColorMode) => {
       if (mode === "camera_rgb") {
@@ -1562,6 +1620,189 @@ export function ThreeDWorkbench({
     handleFlipHeading,
   ]);
 
+  const nudgeSessionRef = useRef<{
+    id: string;
+    beforeGeometry: AnnotationPayload["geometry"] | null;
+    psr: Psr;
+    timer: number | null;
+  } | null>(null);
+
+  const flushPendingNudge = useCallback(() => {
+    const session = nudgeSessionRef.current;
+    if (!session) return;
+    if (session.timer !== null) window.clearTimeout(session.timer);
+    nudgeSessionRef.current = null;
+    setDraftPsr(null);
+    const geometry = boxGeometryFromPsr(
+      session.psr,
+      geometryConvention(selectedAnn?.geometry, axisConvention),
+    );
+    updateAnnotationWithHistory(
+      session.id,
+      session.beforeGeometry ? { geometry: session.beforeGeometry } : {},
+      { geometry },
+    );
+  }, [axisConvention, selectedAnn?.geometry, updateAnnotationWithHistory]);
+
+  useEffect(() => {
+    return () => flushPendingNudge();
+  }, [flushPendingNudge, selectedId, taskId]);
+
+  useEffect(() => {
+    if (!selectedId || !selectedBox || !selectedPsrEditable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isWorkbenchInteractionBlocked(e)) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const basePsr: Psr =
+        nudgeSessionRef.current && nudgeSessionRef.current.id === selectedId
+          ? nudgeSessionRef.current.psr
+          : {
+              center: [...selectedBox.center],
+              size: [...selectedBox.size],
+              rotation: [...selectedBox.rotation],
+            };
+      const nextPsr = computeBoxNudge(basePsr, e.key, e.shiftKey);
+      if (!nextPsr) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const existing = nudgeSessionRef.current;
+      if (existing && existing.id !== selectedId) {
+        flushPendingNudge();
+      }
+      const prevSession = nudgeSessionRef.current;
+      if (prevSession?.timer != null) window.clearTimeout(prevSession.timer);
+      const beforeGeometry =
+        prevSession?.beforeGeometry ??
+        (selectedAnn?.geometry?.type === "box_3d" ? selectedAnn.geometry : null);
+      const timer = window.setTimeout(() => {
+        flushPendingNudge();
+      }, 350);
+      nudgeSessionRef.current = { id: selectedId, beforeGeometry, psr: nextPsr, timer };
+      setDraftPsr({ id: selectedId, psr: nextPsr, source: "gizmo" });
+      setForm(psrToForm(nextPsr));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [flushPendingNudge, selectedAnn?.geometry, selectedBox, selectedId, selectedPsrEditable]);
+
+  const rightMouseHeldRef = useRef(false);
+  useEffect(() => {
+    const keys: FlyKeyState = {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      boost: false,
+    };
+    let rafId: number | null = null;
+    let lastTs = 0;
+
+    const hasActiveFlyKey = () =>
+      keys.forward || keys.backward || keys.left || keys.right || keys.up || keys.down;
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTs = 0;
+    };
+
+    const tick = (ts: number) => {
+      rafId = null;
+      if (!hasActiveFlyKey()) {
+        lastTs = 0;
+        return;
+      }
+      const dt = lastTs > 0 ? Math.min(0.05, (ts - lastTs) / 1000) : 1 / 60;
+      lastTs = ts;
+      sceneRef.current?.flyStep(keys, dt);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (rafId === null && hasActiveFlyKey()) {
+        lastTs = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const resetKeys = () => {
+      keys.forward = false;
+      keys.backward = false;
+      keys.left = false;
+      keys.right = false;
+      keys.up = false;
+      keys.down = false;
+      keys.boost = false;
+      rightMouseHeldRef.current = false;
+      stopLoop();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 2) rightMouseHeldRef.current = true;
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 2) rightMouseHeldRef.current = false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isWorkbenchInteractionBlocked(e)) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+
+      const numpadView = resolveNumpadStandardView(e.code, e.ctrlKey || e.metaKey);
+      if (numpadView) {
+        e.preventDefault();
+        sceneRef.current?.setStandardView(numpadView);
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      keys.boost = e.shiftKey;
+      const k = e.key.toLowerCase();
+      if (k === "w") keys.forward = true;
+      else if (k === "s") keys.backward = true;
+      else if (k === "a") keys.left = true;
+      else if (k === "d") keys.right = true;
+      else if (k === "e") keys.up = true;
+      else if (k === "q" && (!selectedPsrEditable || rightMouseHeldRef.current)) keys.down = true;
+      else return;
+      ensureLoop();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.boost = e.shiftKey;
+      const k = e.key.toLowerCase();
+      if (k === "w") keys.forward = false;
+      else if (k === "s") keys.backward = false;
+      else if (k === "a") keys.left = false;
+      else if (k === "d") keys.right = false;
+      else if (k === "e") keys.up = false;
+      else if (k === "q") keys.down = false;
+      if (!hasActiveFlyKey()) stopLoop();
+    };
+
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", resetKeys);
+    return () => {
+      resetKeys();
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", resetKeys);
+    };
+  }, [selectedPsrEditable]);
+
   useEffect(() => {
     if (readOnly || (selectedIds.length === 0 && !selectedId)) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1638,7 +1879,7 @@ export function ThreeDWorkbench({
         setBoxCreationIssue("未找到可放置位置，请换个位置重试");
         return;
       }
-      const [l, w, h] = defaultBoxSize;
+      const [l, w, h] = activeClassBoxSize;
       const geometry = boxGeometryFromPsr(
         {
           center: [ground[0], ground[1], ground[2] + h / 2],
@@ -1655,7 +1896,7 @@ export function ThreeDWorkbench({
       };
       submitBoxCreation(payload);
     },
-    [axisConvention, boxPlaceClass, defaultBoxSize, submitBoxCreation],
+    [activeClassBoxSize, axisConvention, boxPlaceClass, submitBoxCreation],
   );
 
   const handleBoxSelect = useCallback(
@@ -1697,7 +1938,7 @@ export function ThreeDWorkbench({
           ray.origin[1] + ray.direction[1] * SEED_FALLBACK_RANGE_M,
           ray.origin[2] + ray.direction[2] * SEED_FALLBACK_RANGE_M,
         ];
-        psr = { center, size: defaultBoxSize, rotation: [0, 0, 0] };
+        psr = { center, size: activeClassBoxSize, rotation: [0, 0, 0] };
         pushToast({ msg: "视锥内缺少足够连续的点云回波，已按默认尺寸放置，请微调", kind: "" });
       }
       const geometry = boxGeometryFromPsr(psr, axisConvention);
@@ -1709,7 +1950,7 @@ export function ThreeDWorkbench({
       };
       submitBoxCreation(payload);
     },
-    [boxPlaceClass, axisConvention, defaultBoxSize, pushToast, submitBoxCreation],
+    [activeClassBoxSize, boxPlaceClass, axisConvention, pushToast, submitBoxCreation],
   );
 
   const applyPointMaskSelection = useCallback(
@@ -1878,14 +2119,23 @@ export function ThreeDWorkbench({
   const handleViewportMouseDown = (e: React.MouseEvent) => {
     if (e.target !== viewportRef.current && !(e.target instanceof HTMLCanvasElement)) return;
     pointerDownRef.current = { x: e.clientX, y: e.clientY };
+    if (e.button === 1) {
+      if (selectedBox) {
+        sceneRef.current?.setOrbitPivot(selectedBox.center);
+      }
+      return;
+    }
+    if (e.button === 0 && sceneRef.current?.hitTestAxisGizmo(e.clientX, e.clientY)) {
+      return;
+    }
     if (e.button === 0 && e.detail === 1 && threeDTool === "select") {
       selectionBeforeDoubleClickRef.current = [...selectedIds];
     }
-    if (placing && boxCreationSaving) {
+    if (e.button === 0 && placing && boxCreationSaving) {
       e.preventDefault();
       return;
     }
-    if (placing || pointMaskDragMode) {
+    if (e.button === 0 && (placing || pointMaskDragMode)) {
       if (placing) setBoxCreationIssue(null);
       sceneRef.current?.setBoxSelecting(true);
       boxSelectStartRef.current = { x: e.clientX, y: e.clientY };
@@ -2014,6 +2264,18 @@ export function ThreeDWorkbench({
   };
 
   const handleViewportClick = (e: React.MouseEvent) => {
+    const downCheck = pointerDownRef.current;
+    if (
+      !downCheck ||
+      Math.hypot(e.clientX - downCheck.x, e.clientY - downCheck.y) <= DRAG_CLICK_TOL
+    ) {
+      const axisView = sceneRef.current?.hitTestAxisGizmo(e.clientX, e.clientY);
+      if (axisView) {
+        pointerDownRef.current = null;
+        sceneRef.current?.setStandardView(axisView);
+        return;
+      }
+    }
     if (playbackActive) {
       const down = pointerDownRef.current;
       pointerDownRef.current = null;
@@ -2177,8 +2439,8 @@ export function ThreeDWorkbench({
     setPointCloudViewMode("orbit");
   }, []);
   const handleBevView = useCallback(() => {
-    sceneRef.current?.bevView();
-    setPointCloudViewMode("bev");
+    sceneRef.current?.toggleBevView();
+    setPointCloudViewMode(sceneRef.current?.getViewState().mode ?? "bev");
   }, []);
 
   const cameras = useMemo(() => {
@@ -2571,6 +2833,52 @@ export function ThreeDWorkbench({
 
   const [playbackTrackId, setPlaybackTrackId] = useState<string | null>(null);
   const selectedTrackId = selectedAnn?.is_hidden ? null : (selectedAnn?.track_id ?? null);
+  const lastFollowedTargetRef = useRef<{
+    trackKey: string;
+    taskId: string | null;
+    center: [number, number, number];
+  } | null>(null);
+  useEffect(() => {
+    if (!followObject && !playObjectLoop) {
+      lastFollowedTargetRef.current = null;
+      return;
+    }
+    const activeTrackKey = playbackTrackId ?? selectedTrackId;
+    const targetBox =
+      (activeTrackKey != null
+        ? boxes.find((b) => {
+            const ann = annotations?.find((a) => a.id === b.id);
+            return ann?.track_id === activeTrackKey;
+          })
+        : null) ?? selectedBox;
+    if (!targetBox) return;
+    const trackKey = activeTrackKey ?? targetBox.id;
+    const prev = lastFollowedTargetRef.current;
+    const scene = sceneRef.current;
+    if (scene && prev && prev.trackKey === trackKey && prev.taskId !== effectiveTaskId) {
+      scene.translateCameraAndTarget(
+        targetBox.center[0] - prev.center[0],
+        targetBox.center[1] - prev.center[1],
+        targetBox.center[2] - prev.center[2],
+      );
+    } else if (scene && (!prev || prev.trackKey !== trackKey)) {
+      scene.setOrbitPivot(targetBox.center);
+    }
+    lastFollowedTargetRef.current = {
+      trackKey,
+      taskId: effectiveTaskId,
+      center: [...targetBox.center],
+    };
+  }, [
+    annotations,
+    boxes,
+    effectiveTaskId,
+    followObject,
+    playObjectLoop,
+    playbackTrackId,
+    selectedBox,
+    selectedTrackId,
+  ]);
   useEffect(() => {
     if (!playbackActive || !playbackTrackId || !annotationsQuery.isSuccess) return;
     const member = annotations?.find((annotation) => annotation.track_id === playbackTrackId);
@@ -2933,6 +3241,17 @@ export function ThreeDWorkbench({
               inPopover={inPopover}
             />
           );
+        case "followObject":
+          return (
+            <ThreeDFollowObjectDisplayControl
+              lockCameraOnObject={lockCameraOnObject}
+              followObject={followObject}
+              hasSelection={Boolean(selectedBox)}
+              onToggleLockCamera={() => setLockCameraOnObject((prev) => !prev)}
+              onToggleFollowObject={() => setFollowObject((prev) => !prev)}
+              inPopover={inPopover}
+            />
+          );
         case "cameraPanels":
           return (
             <ThreeDCameraPanelsDisplayControl
@@ -2963,10 +3282,13 @@ export function ThreeDWorkbench({
       effectivePointColorMode,
       elevationBounds,
       elevationFilter,
+      followObject,
       handleElevationFilterChange,
       handleResetElevationFilter,
       handleSelectPointColorMode,
+      lockCameraOnObject,
       onWorkbenchConfigChange,
+      selectedBox,
       showEdgeDimensions,
       showHeadingIndicator,
       stats?.hasIntensity,
@@ -3072,6 +3394,8 @@ export function ThreeDWorkbench({
           readOnly={readOnly}
           transformMode={transformMode}
           onSetTransformMode={handleSetTransformMode}
+          allowPitchRollGizmo={allowPitchRollGizmo}
+          onToggleAllowPitchRollGizmo={() => setAllowPitchRollGizmo((prev) => !prev)}
           hasSelectedBox={Boolean(selectedBox)}
           selectedBoxEditable={selectedPsrEditable}
           selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
@@ -3081,6 +3405,9 @@ export function ThreeDWorkbench({
           onFitYaw={handleFitYaw}
           onFlipHeading={handleFlipHeading}
           activeClass={activeClass}
+          activeClassBoxSize={activeClassBoxSize}
+          onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
+          onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
           onExitTool={() => onSetThreeDTool("select")}
           pointMaskSelectMode={pointMaskSelectMode}
           canPlacePointMask={canPlacePointMask}
@@ -3473,6 +3800,8 @@ export function ThreeDWorkbench({
         dockPreference={playbackDock}
         onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
         onSceneTracksChange={setSceneTracks}
+        playObjectLoop={playObjectLoop}
+        onPlayObjectLoopChange={setPlayObjectLoop}
       />
     </div>
   );

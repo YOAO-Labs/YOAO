@@ -19,6 +19,7 @@ export type ViewportDisplayControlId =
   | "cuboidHelpers"
   | "neighborOverlay"
   | "threeDGridAxis"
+  | "followObject"
   | "cameraPanels"
   | "threeDView"
   | "zoomFit"
@@ -159,6 +160,14 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     priority: 64,
   },
   {
+    id: "followObject",
+    label: "锁定与跟随对象",
+    group: "navigation",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 82,
+  },
+  {
     id: "cameraPanels",
     label: "多相机视图",
     group: "navigation",
@@ -216,7 +225,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 3;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 4;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -227,6 +236,7 @@ export interface ViewportDisplayPinMigration {
 export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigration[] = [
   { version: 2, surface: "3d", addDefaultPins: ["cuboidHelpers"] },
   { version: 3, surface: "3d", addDefaultPins: ["zSliceGround"] },
+  { version: 4, surface: "3d", addDefaultPins: ["followObject"] },
 ];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;

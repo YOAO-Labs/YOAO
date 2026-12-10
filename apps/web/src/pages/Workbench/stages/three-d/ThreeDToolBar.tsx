@@ -37,6 +37,8 @@ export interface ThreeDToolBarProps {
   readOnly: boolean;
   transformMode: ThreeDTransformMode;
   onSetTransformMode: (mode: ThreeDTransformMode) => void;
+  allowPitchRollGizmo?: boolean;
+  onToggleAllowPitchRollGizmo?: () => void;
   hasSelectedBox: boolean;
   selectedBoxEditable: boolean;
   selectedBoxLabel?: string | null;
@@ -46,6 +48,9 @@ export interface ThreeDToolBarProps {
   onFitYaw: () => void;
   onFlipHeading: () => void;
   activeClass: string;
+  activeClassBoxSize?: readonly [number, number, number];
+  onChangeActiveClassBoxSize?: (size: [number, number, number]) => void;
+  onResetActiveClassBoxSize?: () => void;
   onExitTool: () => void;
   pointMaskSelectMode: ThreeDPointMaskSelectMode;
   canPlacePointMask: boolean;
@@ -77,6 +82,8 @@ export function ThreeDToolBar({
   readOnly,
   transformMode,
   onSetTransformMode,
+  allowPitchRollGizmo = false,
+  onToggleAllowPitchRollGizmo,
   hasSelectedBox,
   selectedBoxEditable,
   selectedBoxLabel,
@@ -86,6 +93,9 @@ export function ThreeDToolBar({
   onFitYaw,
   onFlipHeading,
   activeClass,
+  activeClassBoxSize,
+  onChangeActiveClassBoxSize,
+  onResetActiveClassBoxSize,
   onExitTool,
   pointMaskSelectMode,
   canPlacePointMask,
@@ -177,18 +187,31 @@ export function ThreeDToolBar({
               onClose={close}
             />
             <ToolPanelSection title="Gizmo 变换模式" first>
-              <SegmentedControl
-                value={transformMode}
-                disabled={!canTransform}
-                aria-label="3D 变换模式"
-                onValueChange={(next) => {
-                  if (next !== null) onSetTransformMode(next);
-                }}
-              >
-                <SegmentedControlItem value="translate">平移 G</SegmentedControlItem>
-                <SegmentedControlItem value="rotate">旋转 R</SegmentedControlItem>
-                <SegmentedControlItem value="scale">缩放 T</SegmentedControlItem>
-              </SegmentedControl>
+              <div className="flex flex-col gap-2">
+                <SegmentedControl
+                  value={transformMode}
+                  disabled={!canTransform}
+                  aria-label="3D 变换模式"
+                  onValueChange={(next) => {
+                    if (next !== null) onSetTransformMode(next);
+                  }}
+                >
+                  <SegmentedControlItem value="translate">平移 G</SegmentedControlItem>
+                  <SegmentedControlItem value="rotate">旋转 R</SegmentedControlItem>
+                  <SegmentedControlItem value="scale">缩放 T</SegmentedControlItem>
+                </SegmentedControl>
+                {onToggleAllowPitchRollGizmo && (
+                  <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>旋转解锁俯仰 / 翻滚轴</span>
+                    <input
+                      type="checkbox"
+                      checked={allowPitchRollGizmo}
+                      onChange={onToggleAllowPitchRollGizmo}
+                      className="size-3.5 accent-primary"
+                    />
+                  </label>
+                )}
+              </div>
             </ToolPanelSection>
             <ToolPanelSection title="一键贴合">
               <div className="flex flex-wrap gap-1.5">
@@ -241,7 +264,7 @@ export function ThreeDToolBar({
                 </Button>
               </div>
             </ToolPanelSection>
-            <ToolPanelFooter hint="双击框聚焦 · G/R/T 切模式 · Q 贴合 · Shift+F 翻转" />
+            <ToolPanelFooter hint="双击框聚焦 · G/R/T 切模式 · Alt+方向键微调 · Shift+F 翻转" />
           </div>
         )}
       </ContextToolbar>
@@ -281,14 +304,66 @@ export function ThreeDToolBar({
             <ToolPanelHeader
               icon={<StaticToolIcon id="3d-box" group="threed" size={16} />}
               title="3D 连续建框"
-              subtitle="单击按默认尺寸落框 · 拖拽框选点云自动拟合"
+              subtitle="单击按当前类别模板落框 · 拖拽框选点云自动拟合"
               hotkey="B"
               badge={activeClass || "待命"}
               badgeTone="info"
               closeAriaLabel="收起 3D 连续建框设置"
               onClose={close}
             />
-            <ToolPanelFooter hint="放置后保持待命 · V / Esc 返回选择">
+            {activeClass && activeClassBoxSize && onChangeActiveClassBoxSize && (
+              <ToolPanelSection title={`${activeClass} 默认尺寸 (m)`} first>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { label: "长 L", idx: 0 },
+                      { label: "宽 W", idx: 1 },
+                      { label: "高 H", idx: 2 },
+                    ] as const
+                  ).map(({ label, idx }) => (
+                    <label
+                      key={label}
+                      className="flex flex-col gap-0.5 text-xs text-muted-foreground"
+                    >
+                      <span>{label}</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={30}
+                        step={0.1}
+                        aria-label={`${activeClass} 默认${label}`}
+                        value={Number(activeClassBoxSize[idx].toFixed(2))}
+                        onChange={(event) => {
+                          const parsed = Number.parseFloat(event.target.value);
+                          if (!Number.isFinite(parsed) || parsed <= 0) return;
+                          const next: [number, number, number] = [
+                            activeClassBoxSize[0],
+                            activeClassBoxSize[1],
+                            activeClassBoxSize[2],
+                          ];
+                          next[idx] = parsed;
+                          onChangeActiveClassBoxSize(next);
+                        }}
+                        className="h-(--sc-ctrl-h-xs) w-full rounded-sm border border-border bg-background px-1.5 font-sans text-xs tabular-nums text-foreground"
+                      />
+                    </label>
+                  ))}
+                </div>
+                {onResetActiveClassBoxSize && (
+                  <div className="mt-1.5 flex justify-end">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={onResetActiveClassBoxSize}
+                    >
+                      恢复预设
+                    </Button>
+                  </div>
+                )}
+              </ToolPanelSection>
+            )}
+            <ToolPanelFooter hint="中键绕框旋转 · WASD+QE 漫游 · Esc 返回选择">
               <Button type="button" size="xs" variant="outline" onClick={onExitTool}>
                 退出建框
               </Button>

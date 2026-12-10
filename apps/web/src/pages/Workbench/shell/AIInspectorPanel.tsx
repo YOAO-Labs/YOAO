@@ -5,7 +5,7 @@ import { FilterGroup } from "@/components/filters/FilterControls";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpDown } from "lucide-react";
+import { ArrowUpDown, ScanEye } from "lucide-react";
 import {
   blur as motionBlur,
   ReducedMotionConfig,
@@ -43,6 +43,7 @@ import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import type { WorkbenchAiRequestPresentation } from "../state/useWorkbenchAiRequest";
 import type { VideoSelectionCommand } from "../state/videoSelectionCommand";
+import { useViewportVisibleIds } from "../state/viewportFrustumStore";
 import { isWorkbenchInputFocused } from "../state/useWorkbenchHotkeys";
 import {
   PREDICTION_SOURCE_FILTERS,
@@ -1263,6 +1264,8 @@ function BoxesList({
   const [classFilters, setClassFilters] = useState<string[]>([]);
   const [extraClasses, setExtraClasses] = useState<readonly string[]>([]);
   const [sortMode, setSortMode] = useState<InspectorSortMode>("default");
+  const [onScreenOnly, setOnScreenOnly] = useState(false);
+  const viewportVisibleIds = useViewportVisibleIds();
 
   const registerExtraClasses = useCallback((next: readonly string[]) => {
     setExtraClasses((prev) => {
@@ -1333,6 +1336,9 @@ function BoxesList({
 
   const filteredUserBoxes = useMemo(() => {
     let list = filterBoxesByFrame(userBoxes, currentFrameIndex, frameFilter);
+    if (onScreenOnly && viewportVisibleIds !== null) {
+      list = list.filter((b) => viewportVisibleIds.has(b.id) || selSet.has(b.id));
+    }
     if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
     if (trimmedQuery) list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery));
     if (sortMode === "class-asc") {
@@ -1341,7 +1347,17 @@ function BoxesList({
       );
     }
     return list;
-  }, [classFilterSet, currentFrameIndex, frameFilter, sortMode, trimmedQuery, userBoxes]);
+  }, [
+    classFilterSet,
+    currentFrameIndex,
+    frameFilter,
+    onScreenOnly,
+    selSet,
+    sortMode,
+    trimmedQuery,
+    userBoxes,
+    viewportVisibleIds,
+  ]);
 
   const orderedUserBoxes = useMemo(() => {
     const userIdSet = new Set(filteredUserBoxes.map((b) => b.id));
@@ -1549,6 +1565,23 @@ function BoxesList({
           >
             <ArrowUpDown className="size-3.5" aria-hidden="true" />
           </button>
+          {viewportVisibleIds !== null && (
+            <button
+              type="button"
+              data-testid="inspector-on-screen-toggle"
+              aria-label="仅显示视野内对象"
+              aria-pressed={onScreenOnly}
+              title={onScreenOnly ? "显示全部 3D 对象" : "仅显示当前 3D 视锥视野内的对象"}
+              onClick={() => setOnScreenOnly((prev) => !prev)}
+              className={cn(
+                "inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1 rounded-sm border border-transparent px-1.5 text-xs leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                onScreenOnly && "border-border bg-selected text-foreground",
+              )}
+            >
+              <ScanEye className="size-3.5" aria-hidden="true" />
+              <span>视野内</span>
+            </button>
+          )}
         </div>
 
         {showTopFrameBar && (

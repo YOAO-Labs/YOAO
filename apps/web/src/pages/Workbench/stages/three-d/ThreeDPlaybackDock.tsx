@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { Layers, ShieldAlert } from "lucide-react";
+import { Layers, Repeat, ShieldAlert } from "lucide-react";
 
 import type { PlaybackDockPreference } from "@/api/auth";
 import type { SceneTrackOrderEntry } from "./geometry/sceneTrackNumbers";
@@ -51,6 +51,8 @@ export interface ThreeDPlaybackDockProps {
   dockPreference?: PlaybackDockPreference;
   onDockPreferenceChange?: (next: PlaybackDockPreference) => void;
   onSceneTracksChange?: (tracks: readonly SceneTrackOrderEntry[] | null) => void;
+  playObjectLoop?: boolean;
+  onPlayObjectLoopChange?: (loop: boolean) => void;
 }
 
 export function ThreeDPlaybackDock({
@@ -81,6 +83,8 @@ export function ThreeDPlaybackDock({
   dockPreference,
   onDockPreferenceChange,
   onSceneTracksChange,
+  playObjectLoop = false,
+  onPlayObjectLoopChange,
 }: ThreeDPlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -119,6 +123,8 @@ export function ThreeDPlaybackDock({
     mediaAdapter,
     visibleWindow,
     emitNavigationTrace: true,
+    playObjectLoop,
+    onPlayObjectLoopChange,
   });
 
   useEffect(() => {
@@ -151,6 +157,49 @@ export function ThreeDPlaybackDock({
         testId="three-d-scene-timeline"
         trailing={
           <div className="flex items-center gap-1">
+            {scene.source.kind === "ready" &&
+              scene.selectedTrack &&
+              scene.selectedTrackRange &&
+              scene.selectedTrackRange.end > scene.selectedTrackRange.start &&
+              onPlayObjectLoopChange && (
+                <Tooltip
+                  name={
+                    playObjectLoop && playbackActive
+                      ? "停止循环播放目标"
+                      : `循环播放当前目标（帧 ${scene.selectedTrackRange.start}–${scene.selectedTrackRange.end}，自动视角跟随）`
+                  }
+                  side="top"
+                >
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={playObjectLoop && playbackActive ? "secondary" : "ghost"}
+                    aria-pressed={playObjectLoop && playbackActive}
+                    aria-label="循环播放目标"
+                    data-testid="scene-play-object"
+                    disabled={
+                      !playbackActive &&
+                      (scene.source.model.playBlockedReason !== null ||
+                        scene.source.model.error?.stopsPlayback === true)
+                    }
+                    onClick={() => {
+                      if (scene.source?.kind !== "ready") return;
+                      if (playObjectLoop && playbackActive) {
+                        scene.source.model.commands.pause();
+                        onPlayObjectLoopChange(false);
+                        return;
+                      }
+                      onPlayObjectLoopChange(true);
+                      if (!playbackActive) {
+                        scene.source.model.commands.play();
+                      }
+                    }}
+                  >
+                    <Repeat aria-hidden="true" className="size-3.5" />
+                    <span className="hidden @min-[480px]:inline">播目标</span>
+                  </Button>
+                </Tooltip>
+              )}
             {onOpenQuality && (
               <Tooltip name={qualityLabel} side="top">
                 <Button
