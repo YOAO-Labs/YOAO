@@ -6,6 +6,7 @@ import type {
 } from "@/types";
 import type { DiffMode } from "../modes/types";
 import { classColor, getTrackColor } from "./colors";
+import { seededObjectColor, type ObjectColorModeState } from "../state/objectColorModeStore";
 import {
   deriveTrackNumber,
   isVideoBbox,
@@ -107,6 +108,20 @@ export interface DeriveVideoFrameViewsInput {
   referenceConfig?: VideoReferenceConfig;
   pendingDraft?: { geom: VideoStageGeom; className: string } | null;
   samplingStep?: number;
+  objectColorState?: ObjectColorModeState;
+}
+
+function resolveVideoItemColor(
+  objectId: string,
+  className: string,
+  trackId: string | undefined,
+  trackColorOverrides: Record<string, string> | undefined,
+  objectColorState: ObjectColorModeState | undefined,
+): string {
+  if (objectColorState?.mode === "random") {
+    return seededObjectColor(trackId ?? objectId, objectColorState.seed);
+  }
+  return trackId ? getTrackColor(trackId, className, trackColorOverrides) : classColor(className);
 }
 
 const EMPTY_SET = new Set<string>();
@@ -168,6 +183,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
     referenceConfig = DEFAULT_REFERENCE_CONFIG,
     pendingDraft,
     samplingStep = 1,
+    objectColorState,
   } = input;
 
   const selectedSet = new Set(selectedIds ?? (selectedId ? [selectedId] : []));
@@ -201,6 +217,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
           trackNumbers,
           trackColorOverrides,
           trackContent,
+          objectColorState,
         ),
       );
     } else if (isVideoPolygon(ann) && ann.geometry.frame_index === frameIndex) {
@@ -215,6 +232,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, points: ann.geometry.points, holes: ann.geometry.holes });
     } else if (isVideoPolyline(ann) && ann.geometry.frame_index === frameIndex) {
@@ -229,6 +247,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, points: ann.geometry.points, open: true });
     } else if (isVideoRotatedBbox(ann) && ann.geometry.frame_index === frameIndex) {
@@ -244,6 +263,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, points: corners, rotatedBbox: ann.geometry });
     } else if (isVideoKeypoint(ann) && ann.geometry.frame_index === frameIndex) {
@@ -259,6 +279,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, keypoints: ann.geometry.points });
     } else if (isVideoTrack(ann) && !hiddenTrackIds.has(ann.geometry.track_id)) {
@@ -276,6 +297,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
           trackNumbers,
           trackColorOverrides,
           trackContent,
+          objectColorState,
         ),
       );
     } else if (isVideoPolygonTrack(ann) && !hiddenTrackIds.has(ann.geometry.track_id)) {
@@ -292,6 +314,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, points: resolved.points });
     } else if (isVideoPolylineTrack(ann) && !hiddenTrackIds.has(ann.geometry.track_id)) {
@@ -308,6 +331,7 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         trackNumbers,
         trackColorOverrides,
         trackContent,
+        objectColorState,
       );
       entries.push({ ...entry, points: resolved.points, open: true });
     }
@@ -323,7 +347,13 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
     .map((ann) => ({
       key: annotationRenderKey(ann),
       id: ann.id,
-      color: getTrackColor(ann.geometry.track_id, ann.class_name, trackColorOverrides),
+      color: resolveVideoItemColor(
+        ann.id,
+        ann.class_name,
+        ann.geometry.track_id,
+        trackColorOverrides,
+        objectColorState,
+      ),
       selected: selectedSet.has(ann.id),
       points: getTrackPreviewPoints(ann),
     }));
@@ -352,10 +382,12 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
       ghost = {
         id: selectedTrack.id,
         geom: reference.bbox,
-        color: getTrackColor(
-          selectedTrack.geometry.track_id,
+        color: resolveVideoItemColor(
+          selectedTrack.id,
           selectedTrack.class_name,
+          selectedTrack.geometry.track_id,
           trackColorOverrides,
+          objectColorState,
         ),
         labelText: `${num !== undefined ? `#${num} · ` : ""}${selectedTrack.class_name} · ${refLabel}`,
         uncertainty: reference.uncertainty,
@@ -384,10 +416,12 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
           geom: boundsOfPoints(reference.points),
           points: reference.points,
           open: isVideoPolylineTrack(selectedPointsTrack),
-          color: getTrackColor(
-            selectedPointsTrack.geometry.track_id,
+          color: resolveVideoItemColor(
+            selectedPointsTrack.id,
             selectedPointsTrack.class_name,
+            selectedPointsTrack.geometry.track_id,
             trackColorOverrides,
+            objectColorState,
           ),
           labelText: `${num !== undefined ? `#${num} · ` : ""}${selectedPointsTrack.class_name} · 参考 F${reference.originFrame}`,
         };
@@ -417,7 +451,13 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
       carryOverGhosts.push({
         id: ann.id,
         geom: reference.bbox,
-        color: getTrackColor(tid, ann.class_name, trackColorOverrides),
+        color: resolveVideoItemColor(
+          ann.id,
+          ann.class_name,
+          tid,
+          trackColorOverrides,
+          objectColorState,
+        ),
         labelText: `${num !== undefined ? `#${num} · ` : ""}${ann.class_name}`,
       });
     }
@@ -437,7 +477,13 @@ export function deriveVideoFrameViews(input: DeriveVideoFrameViewsInput): VideoF
         geom: boundsOfPoints(reference.points),
         points: reference.points,
         open: isVideoPolylineTrack(ann),
-        color: getTrackColor(tid, ann.class_name, trackColorOverrides),
+        color: resolveVideoItemColor(
+          ann.id,
+          ann.class_name,
+          tid,
+          trackColorOverrides,
+          objectColorState,
+        ),
         labelText: `${num !== undefined ? `#${num} · ` : ""}${ann.class_name}`,
       });
     }
@@ -513,10 +559,15 @@ function buildEntryView(
   trackNumbers: ReadonlyMap<string, number>,
   trackColorOverrides: Record<string, string> | undefined,
   trackContent: AnnotationVisualConfig["labelContent"]["track"],
+  objectColorState?: ObjectColorModeState,
 ): VideoEntryView {
-  const color = trackId
-    ? getTrackColor(trackId, ann.class_name, trackColorOverrides)
-    : classColor(ann.class_name);
+  const color = resolveVideoItemColor(
+    ann.id,
+    ann.class_name,
+    trackId,
+    trackColorOverrides,
+    objectColorState,
+  );
   const trackNumber = trackNumbers.get(ann.id);
   const renderKey = annotationRenderKey(ann);
   const stateSuffix = source === "interpolated" ? "插值" : occluded ? "遮挡" : undefined;

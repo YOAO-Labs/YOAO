@@ -44,7 +44,7 @@ import type {
   VideoTrackPolygonGeometry,
   VideoTrackPolylineGeometry,
 } from "@/types";
-import type { WorkbenchCommonPreferences } from "@/api/auth";
+import type { WorkbenchCommonPreferences, WorkbenchImagePreferences } from "@/api/auth";
 import type { AnnotationFeedback } from "@/api/feedbacks";
 import { useElementSize, useViewportTransform } from "../state/useViewportTransform";
 import type { Viewport } from "../state/useViewportTransform";
@@ -59,15 +59,25 @@ import {
   FillOpacityDisplayControl,
   FocusSelectionDisplayControl,
   LabelOverlayDisplayControl,
+  MediaEnhanceDisplayControl,
   MinimapDisplayControl,
+  ObjectColorModeDisplayControl,
+  PixelSamplingDisplayControl,
   ReviewDiffModeControl,
   StrokeWidthDisplayControl,
+  VideoTrajectoryDisplayControl,
 } from "../shell/workbenchDisplayControls";
 import {
   fitZoomPresetViewport,
+  stepFillOpacity,
   zoomViewportAroundCenter,
 } from "../shell/workbenchDisplayControls.helpers";
-import type { WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
+import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
+import {
+  resolveObjectColorForCanvas,
+  useFocusSelectionBehavior,
+  useObjectColorMode,
+} from "../state/objectColorModeStore";
 import { Minimap } from "./Minimap";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
@@ -328,6 +338,8 @@ interface VideoKonvaStageProps {
   onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
   userId?: string | null;
   workbenchCommon?: WorkbenchCommonPreferences;
+  workbenchImage?: WorkbenchImagePreferences;
+  lockedFields?: readonly LockableField[];
   onWorkbenchConfigChange?: (patch: WorkbenchConfigPatch) => void;
 }
 
@@ -430,6 +442,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onPlaybackDockChange,
       userId,
       workbenchCommon,
+      workbenchImage,
+      lockedFields = [],
       onWorkbenchConfigChange,
     },
     ref,
@@ -875,6 +889,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [onUpdate],
     );
 
+    const objectColorState = useObjectColorMode();
+    const focusSelectionBehavior = useFocusSelectionBehavior();
+    const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
       () =>
@@ -891,12 +908,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           referenceConfig,
           pendingDraft,
           samplingStep,
+          objectColorState,
         }),
       [
         effectiveAnnotations,
         frameIndex,
         hiddenTrackIds,
         lockedTrackIds,
+        objectColorState,
         pendingDraft,
         referenceConfig,
         reviewDisplayMode,
@@ -928,14 +947,25 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const maskColorForAnnotation = useCallback(
       (annotation: AnnotationResponse) => {
         if (annotation.geometry.type === "video_mask") {
-          return colorToHex(classColor(annotation.class_name));
+          return resolveObjectColorForCanvas(
+            annotation.id,
+            annotation.class_name,
+            objectColorState,
+          );
         }
         if (annotation.geometry.type !== "video_track_mask") return "#a855f7";
+        if (objectColorState.mode === "random") {
+          return resolveObjectColorForCanvas(
+            annotation.geometry.track_id,
+            annotation.class_name,
+            objectColorState,
+          );
+        }
         return colorToHex(
           getTrackColor(annotation.geometry.track_id, annotation.class_name, trackColorOverrides),
         );
       },
-      [trackColorOverrides],
+      [objectColorState, trackColorOverrides],
     );
     const maskColorForPrediction = useCallback(
       (prediction: AiBox) => colorToHex(classColor(prediction.cls)),
@@ -1142,7 +1172,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         const cy = (geom.y + geom.h / 2) * size.h;
         const objMaxDimPx = Math.max(geom.w * size.w, geom.h * size.h, 1);
         let scale = cur.scale;
-        if (objMaxDimPx * scale < 48) scale = clampScale(140 / objMaxDimPx);
+        if (focusSelectionBehavior === "zoom" && objMaxDimPx * scale < 48) {
+          scale = clampScale(140 / objMaxDimPx);
+        }
         const margin = 48;
         const screenCx = cx * scale + cur.tx;
         const screenCy = cy * scale + cur.ty;
@@ -1151,7 +1183,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           screenCx > viewportSize.w - margin ||
           screenCy < margin ||
           screenCy > viewportSize.h - margin;
-        if (!outOfView && scale === cur.scale) return;
+        if (focusSelectionBehavior !== "center" && !outOfView && scale === cur.scale) return;
         setViewport({
           scale,
           tx: viewportSize.w / 2 - cx * scale,
@@ -1160,6 +1192,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       },
       [
         committedMaskRecords,
+        focusSelectionBehavior,
         frameAiBoxes,
         frameViews.carryOverGhosts,
         frameViews.entries,
@@ -2031,6 +2064,23 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           e.clientY > rect.bottom
         )
           return;
+        if (
+          e.shiftKey &&
+          !(e.ctrlKey || e.metaKey) &&
+          !e.altKey &&
+          workbenchCommon &&
+          onWorkbenchConfigChange
+        ) {
+          const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+          if (delta !== 0) {
+            e.preventDefault();
+            const nextOpacity = stepFillOpacity(workbenchCommon.fillOpacity, delta);
+            if (nextOpacity !== workbenchCommon.fillOpacity) {
+              onWorkbenchConfigChange({ common: { fillOpacity: nextOpacity } });
+            }
+            return;
+          }
+        }
         const point = clientToVideoNorm(e.clientX, e.clientY, rect, vpRef.current, size);
         const inFrame = !!point && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
         if (
@@ -2052,7 +2102,16 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       };
       window.addEventListener("wheel", onWheel, { capture: true, passive: false });
       return () => window.removeEventListener("wheel", onWheel, { capture: true });
-    }, [maskCompareActive, maskEditor, maskToolActive, size, vpRef, zoomAt]);
+    }, [
+      maskCompareActive,
+      maskEditor,
+      maskToolActive,
+      onWorkbenchConfigChange,
+      size,
+      vpRef,
+      workbenchCommon,
+      zoomAt,
+    ]);
 
     useEffect(() => {
       const isInputFocused = (el: EventTarget | null) =>
@@ -2571,6 +2630,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 inPopover={inPopover}
               />
             );
+          case "objectColorMode":
+            return <ObjectColorModeDisplayControl inPopover={inPopover} />;
           case "labelOverlay":
             if (!workbenchCommon || !onWorkbenchConfigChange) return null;
             return (
@@ -2580,16 +2641,48 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 inPopover={inPopover}
               />
             );
+          case "videoTrajectory":
+            return (
+              <VideoTrajectoryDisplayControl
+                showTrajectory={showTrackTrajectories}
+                onToggleTrajectory={() => setShowTrackTrajectories((prev) => !prev)}
+                inPopover={inPopover}
+              />
+            );
+          case "mediaEnhance":
+            if (!workbenchImage || !onWorkbenchConfigChange) return null;
+            return (
+              <MediaEnhanceDisplayControl
+                image={workbenchImage}
+                lockedFields={lockedFields}
+                onConfigChange={onWorkbenchConfigChange}
+                inPopover={inPopover}
+              />
+            );
+          case "pixelSampling":
+            if (!workbenchImage || !onWorkbenchConfigChange) return null;
+            return (
+              <PixelSamplingDisplayControl
+                smoothImage={workbenchImage.smoothImage}
+                lockedFields={lockedFields}
+                onToggle={() =>
+                  onWorkbenchConfigChange({
+                    image: { smoothImage: !workbenchImage.smoothImage },
+                  })
+                }
+              />
+            );
           case "focusSelection":
             if (!workbenchCommon || !onWorkbenchConfigChange) return null;
             return (
               <FocusSelectionDisplayControl
                 enabled={workbenchCommon.focusSelectionEnabled}
-                onToggle={() =>
+                onSetEnabled={(enabled) =>
                   onWorkbenchConfigChange({
-                    common: { focusSelectionEnabled: !workbenchCommon.focusSelectionEnabled },
+                    common: { focusSelectionEnabled: enabled },
                   })
                 }
+                inPopover={inPopover}
               />
             );
           case "minimap":
@@ -2603,7 +2696,14 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             return null;
         }
       },
-      [onWorkbenchConfigChange, showMinimap, workbenchCommon],
+      [
+        lockedFields,
+        onWorkbenchConfigChange,
+        showMinimap,
+        showTrackTrajectories,
+        workbenchCommon,
+        workbenchImage,
+      ],
     );
 
     useEffect(() => {
@@ -2783,7 +2883,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             crossOrigin="anonymous"
             preload="auto"
             playsInline
-            className={`${styles.videoPlane}${!isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}`}
+            className={`${styles.videoPlane}${!isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}${workbenchImage?.smoothImage === false ? ` ${styles.videoPlanePixelated}` : ""}`}
             // eslint-disable-next-line no-restricted-syntax -- GPU-composited video plane tracks viewport affine transform without 2D canvas blits.
             style={
               {
@@ -2792,6 +2892,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 "--video-tx": `${vp.tx}px`,
                 "--video-ty": `${vp.ty}px`,
                 "--video-scale": vp.scale,
+                "--video-filter": workbenchImage?.cssImageFilter?.trim() || "none",
               } as CSSProperties
             }
           />
@@ -2817,11 +2918,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               size={size}
               viewport={viewportSize}
               isPlaybackActive={isPlaybackActive}
+              smoothing={workbenchImage?.smoothImage ?? true}
+              mediaFilter={workbenchImage?.cssImageFilter?.trim() || ""}
             />
             <VideoKonvaTracksLayer
               entries={frameViews.entries}
               hiddenEntryId={polyEditPreview?.id ?? null}
-              previews={frameViews.previews}
+              previews={showTrackTrajectories ? frameViews.previews : EMPTY_ENTRIES}
               ghost={frameViews.ghost}
               carryOverGhosts={frameViews.carryOverGhosts}
               size={size}

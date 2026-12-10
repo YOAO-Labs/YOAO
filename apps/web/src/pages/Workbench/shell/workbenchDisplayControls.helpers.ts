@@ -122,3 +122,8 @@ export function fitZoomPresetViewport(
     ty: (vpSize.h - mediaSize.h * scale) / 2,
   };
 }
+
+export function stepFillOpacity(current: number, deltaY: number): number {
+  const step = deltaY < 0 ? 0.05 : -0.05;
+  return Number(clamp(current + step, 0, 0.8).toFixed(2));
+}

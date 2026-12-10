@@ -7,6 +7,7 @@ export type ViewportDisplayGroup = "annotation" | "overlay" | "media" | "navigat
 export type ViewportDisplayControlId =
   | "fillOpacity"
   | "strokeWidth"
+  | "objectColorMode"
   | "labelOverlay"
   | "focusSelection"
   | "mediaEnhance"
@@ -63,6 +64,14 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     surfaces: ["image", "video"],
     defaultPinned: { image: true, video: false },
     priority: 70,
+  },
+  {
+    id: "objectColorMode",
+    label: "对象着色",
+    group: "annotation",
+    surfaces: ["image", "video", "3d"],
+    defaultPinned: { image: true, video: true, "3d": false },
+    priority: 82,
   },
   {
     id: "pointSize",
@@ -132,16 +141,16 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "mediaEnhance",
     label: "画面滤镜",
     group: "media",
-    surfaces: ["image"],
-    defaultPinned: { image: true },
+    surfaces: ["image", "video"],
+    defaultPinned: { image: true, video: false },
     priority: 74,
   },
   {
     id: "pixelSampling",
     label: "像素平滑",
     group: "media",
-    surfaces: ["image"],
-    defaultPinned: { image: true },
+    surfaces: ["image", "video"],
+    defaultPinned: { image: true, video: false },
     priority: 66,
   },
   {
@@ -234,7 +243,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 5;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 6;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -247,6 +256,8 @@ export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigrati
   { version: 3, surface: "3d", addDefaultPins: ["zSliceGround"] },
   { version: 4, surface: "3d", addDefaultPins: ["followObject"] },
   { version: 5, surface: "3d", addDefaultPins: ["aoiBox"] },
+  { version: 6, surface: "image", addDefaultPins: ["objectColorMode"] },
+  { version: 6, surface: "video", addDefaultPins: ["objectColorMode"] },
 ];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;

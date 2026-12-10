@@ -46,6 +46,11 @@
   object-fit: fill;
   pointer-events: none;
   will-change: transform;
+  filter: var(--video-filter, none);
+}
+
+.videoPlanePixelated {
+  image-rendering: pixelated;
 }
 
 .videoPlaneHidden {

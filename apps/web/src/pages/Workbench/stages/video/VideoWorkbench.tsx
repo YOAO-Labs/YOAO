@@ -249,7 +249,11 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     ref,
   ) {
     const userId = useAuthStore((state) => state.user?.id ?? null);
-    const { config: workbenchConfig, setFields: onWorkbenchConfigChange } = useWorkbenchConfig();
+    const {
+      config: workbenchConfig,
+      setFields: onWorkbenchConfigChange,
+      lockedFields,
+    } = useWorkbenchConfig();
     const workbenchVideo = workbenchConfig.video;
     const confirmedManifest = useRef<TaskVideoManifestResponse>(undefined);
     const currentManifest = incomingManifest?.task_id === taskId ? incomingManifest : undefined;
@@ -401,6 +405,8 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           onPlaybackDockChange={onPlaybackDockChange}
           userId={userId}
           workbenchCommon={workbenchConfig.common}
+          workbenchImage={workbenchConfig.image}
+          lockedFields={lockedFields}
           onWorkbenchConfigChange={onWorkbenchConfigChange}
         />
       </Suspense>

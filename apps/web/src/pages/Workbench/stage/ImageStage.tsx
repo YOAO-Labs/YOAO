@@ -18,6 +18,7 @@ import type { PendingDrawing, Tool } from "../state/useWorkbenchState";
 import type { AiBox } from "../state/transforms";
 import { useElementSize, type Viewport } from "../state/useViewportTransform";
 import { classColorForCanvas, hexToRgb } from "./colors";
+import { stepFillOpacity } from "../shell/workbenchDisplayControls.helpers";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { TOOL_REGISTRY, type PolygonDraftHandle, type KeypointDraftHandle } from "./tools";
 import { usePolygonAutoPoints } from "./usePolygonAutoPoints";
@@ -319,7 +320,8 @@ export function ImageStage({
   const hasEditablePrimarySelection = !!primarySelectedBox && !primarySelectedBox.is_locked;
   const userLayerListening =
     (selectActive || (!continuousCreation && hasEditablePrimarySelection)) && !readOnly;
-  const { config: workbenchConfig } = useWorkbenchConfig(projectRenderingConfig);
+  const { config: workbenchConfig, setFields: onWorkbenchConfigChange } =
+    useWorkbenchConfig(projectRenderingConfig);
   useWorkbenchPerf(workbenchConfig.common.longTaskSampleRate);
   const annotationVisual = useMemo(
     () => resolveAnnotationVisual(workbenchConfig.common),
@@ -589,6 +591,17 @@ export function ImageStage({
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey && !(e.ctrlKey || e.metaKey) && !e.altKey) {
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (delta !== 0) {
+          e.preventDefault();
+          const nextOpacity = stepFillOpacity(workbenchConfig.common.fillOpacity, delta);
+          if (nextOpacity !== workbenchConfig.common.fillOpacity) {
+            onWorkbenchConfigChange({ common: { fillOpacity: nextOpacity } });
+          }
+          return;
+        }
+      }
       const imagePoint = toImg(e.clientX, e.clientY);
       if (
         !maskCompareActive &&
@@ -621,10 +634,12 @@ export function ImageStage({
   }, [
     imageScaleRange,
     maskCompareActive,
+    onWorkbenchConfigChange,
     setVp,
     maskEditor,
     toImg,
     tool,
+    workbenchConfig.common.fillOpacity,
     workbenchConfig.image.zoomStepFactor,
   ]);
 

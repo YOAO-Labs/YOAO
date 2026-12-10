@@ -15,6 +15,7 @@ import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegist
 import {
   LabelOverlayDisplayControl,
   NeighborOverlayDisplayControl,
+  ObjectColorModeDisplayControl,
   PointColorDisplayControl,
   PointSizeDisplayControl,
   ThreeDAoiBoxDisplayControl,
@@ -208,6 +209,8 @@ export function useThreeDDisplayControls({
   const renderDisplayControl = useCallback(
     (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
       switch (controlId) {
+        case "objectColorMode":
+          return <ObjectColorModeDisplayControl inPopover={inPopover} />;
         case "pointSize":
           return (
             <PointSizeDisplayControl

@@ -6,6 +6,7 @@ import { ImagePlaybackDock } from "./ImagePlaybackDock";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import type { CommentCanvasDrawing } from "@/api/comments";
 import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
+import { useFocusSelectionBehavior } from "../../state/objectColorModeStore";
 import { clampScale, fitAwareScaleRange } from "../../stage/shared/viewport/zoom";
 import { CanvasToolbar } from "../../stage/CanvasToolbar";
 import { ViewportDisplayHeader, ViewportZoomControl } from "../../shell/ViewportDisplayHeader";
@@ -17,6 +18,7 @@ import {
   MediaEnhanceDisplayControl,
   MinimapDisplayControl,
   NeighborOverlayDisplayControl,
+  ObjectColorModeDisplayControl,
   PixelSamplingDisplayControl,
   ReviewDiffModeControl,
   SnapGridDisplayControl,
@@ -308,6 +310,7 @@ export function ImageWorkbench({
   } = useWorkbenchConfig(projectRenderingConfig);
   const [showMinimap, setShowMinimap] = useState(true);
   const focusSelectionEnabled = workbenchConfig.common.focusSelectionEnabled;
+  const focusSelectionBehavior = useFocusSelectionBehavior();
   const handleZoomIn = useCallback(() => {
     setVp((cur) =>
       zoomViewportAroundCenter(cur, clampScale(cur.scale * 1.2, imageScaleRange), stageGeom.vpSize),
@@ -349,6 +352,8 @@ export function ImageWorkbench({
               inPopover={inPopover}
             />
           );
+        case "objectColorMode":
+          return <ObjectColorModeDisplayControl inPopover={inPopover} />;
         case "labelOverlay":
           return (
             <LabelOverlayDisplayControl
@@ -402,11 +407,12 @@ export function ImageWorkbench({
           return (
             <FocusSelectionDisplayControl
               enabled={workbenchConfig.common.focusSelectionEnabled}
-              onToggle={() =>
+              onSetEnabled={(enabled) =>
                 onWorkbenchConfigChange({
-                  common: { focusSelectionEnabled: !workbenchConfig.common.focusSelectionEnabled },
+                  common: { focusSelectionEnabled: enabled },
                 })
               }
+              inPopover={inPopover}
             />
           );
         case "minimap":
@@ -468,7 +474,9 @@ export function ImageWorkbench({
     const objMaxDimPx = Math.max(bounds.w * imgW, bounds.h * imgH, 1);
     setViewport((cur) => {
       let scale = cur.scale;
-      if (objMaxDimPx * scale < 48) scale = clampScale(140 / objMaxDimPx);
+      if (focusSelectionBehavior === "zoom" && objMaxDimPx * scale < 48) {
+        scale = clampScale(140 / objMaxDimPx);
+      }
       const margin = 48;
       const screenCx = cx * scale + cur.tx;
       const screenCy = cy * scale + cur.ty;
@@ -477,10 +485,10 @@ export function ImageWorkbench({
         screenCx > vpSize.w - margin ||
         screenCy < margin ||
         screenCy > vpSize.h - margin;
-      if (!outOfView && scale === cur.scale) return cur;
+      if (focusSelectionBehavior !== "center" && !outOfView && scale === cur.scale) return cur;
       return { scale, tx: vpSize.w / 2 - cx * scale, ty: vpSize.h / 2 - cy * scale };
     });
-  }, [focusSelectionEnabled, selectedId, selectedRasterMaskFocusRevision]);
+  }, [focusSelectionBehavior, focusSelectionEnabled, selectedId, selectedRasterMaskFocusRevision]);
 
   return (
     <div ref={stageRootRef} className="flex size-full min-h-0 flex-col">

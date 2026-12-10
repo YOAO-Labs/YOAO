@@ -56,6 +56,7 @@ export interface UseThreeDNavigationParams {
     before: AnnotationUpdatePayload,
     after: AnnotationUpdatePayload,
   ) => void;
+  onToggleTriView?: () => void;
 }
 
 export function useThreeDNavigation({
@@ -76,6 +77,7 @@ export function useThreeDNavigation({
   setDraftPsr,
   setForm,
   updateAnnotationWithHistory,
+  onToggleTriView,
 }: UseThreeDNavigationParams) {
   const [allowPitchRollGizmo, setAllowPitchRollGizmo] = useState(false);
   const [lockCameraOnObject, setLockCameraOnObject] = useState(false);
@@ -118,15 +120,21 @@ export function useThreeDNavigation({
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key.toLowerCase() !== "a") return;
+      const key = e.key.toLowerCase();
+      if (key !== "a" && key !== "v") return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      e.preventDefault();
-      handleToggleAoi();
+      if (key === "a") {
+        e.preventDefault();
+        handleToggleAoi();
+      } else if (key === "v" && onToggleTriView) {
+        e.preventDefault();
+        onToggleTriView();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleToggleAoi]);
+  }, [handleToggleAoi, onToggleTriView]);
 
   useEffect(() => {
     sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);

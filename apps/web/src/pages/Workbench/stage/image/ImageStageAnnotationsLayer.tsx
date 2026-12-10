@@ -4,7 +4,8 @@ import type Konva from "konva";
 import type { Annotation, Keypoint, KeypointSchema, RotatedBboxGeometry } from "@/types";
 import type { AiBox } from "../../state/transforms";
 import { buildLabelText, resolveAnnotationVisual, shouldShowLabel } from "../annotationVisual";
-import { classColorForCanvas, displayClassName } from "../colors";
+import { displayClassName } from "../colors";
+import { resolveObjectColorForCanvas, useObjectColorMode } from "../../state/objectColorModeStore";
 import { shouldRenderImageAnnotationShape } from "../ImageStage.helpers";
 import {
   KonvaBox,
@@ -99,6 +100,7 @@ export function ImageStageAnnotationsLayer({
   onCommitPolygonGeometry,
   onCommitKeypointGeometry,
 }: ImageStageAnnotationsLayerProps) {
+  const objectColorState = useObjectColorMode();
   return (
     <>
       <ContentLayer
@@ -110,7 +112,7 @@ export function ImageStageAnnotationsLayer({
         {displayedPredictionMaskRecords.map((record) => {
           const candidate = aiBoxes.find((box) => box.id === record.id);
           if (!candidate) return null;
-          const color = classColorForCanvas(candidate.cls);
+          const color = resolveObjectColorForCanvas(candidate.id, candidate.cls, objectColorState);
           return (
             <RasterMaskVisual
               key={record.cacheKey}
@@ -139,7 +141,11 @@ export function ImageStageAnnotationsLayer({
         })}
         {displayedRasterMaskRecords.map((record) => {
           const annotation = visibleUserBoxById.get(record.id);
-          const color = classColorForCanvas(annotation?.cls ?? "mask");
+          const color = resolveObjectColorForCanvas(
+            record.id,
+            annotation?.cls ?? "mask",
+            objectColorState,
+          );
           return (
             <RasterMaskVisual
               key={record.cacheKey}

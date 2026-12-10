@@ -80,4 +80,12 @@ describe("viewportDisplayRegistry", () => {
     const visible = selectVisibleControlIds(controls, allPinned, 3);
     expect(visible).toEqual(["pointSize", "pointColor", "threeDView"]);
   });
+
+  it("exposes objectColorMode across all surfaces and media/pixel controls on video", () => {
+    expect(controlsForSurface("image").some((c) => c.id === "objectColorMode")).toBe(true);
+    expect(controlsForSurface("video").some((c) => c.id === "objectColorMode")).toBe(true);
+    expect(controlsForSurface("3d").some((c) => c.id === "objectColorMode")).toBe(true);
+    expect(controlsForSurface("video").some((c) => c.id === "mediaEnhance")).toBe(true);
+    expect(controlsForSurface("video").some((c) => c.id === "pixelSampling")).toBe(true);
+  });
 });

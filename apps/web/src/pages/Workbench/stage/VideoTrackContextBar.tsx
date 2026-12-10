@@ -81,17 +81,22 @@ export function VideoTrackContextBar({
   const nextFrame = context?.nextFrame ?? null;
   const writableActions = track && !track.locked && !track.readOnly ? actions : [];
 
+  const hasSecondaryContent = Boolean(trackerReview || (track && stickyHint));
+
   return (
     <div
       id="video-track-context-bar"
       data-testid="video-track-context-bar"
-      className="relative z-local-5 flex min-h-16 min-w-0 shrink-0 border-b border-border bg-card"
+      className={cn(
+        "relative z-local-5 flex min-w-0 shrink-0 border-b border-border bg-background",
+        hasSecondaryContent ? "min-h-12" : "min-h-(--sc-ctrl-h-sm)",
+      )}
     >
       <div
         data-workbench-track-context
         role="group"
         aria-label="当前视频轨迹"
-        className="flex w-full min-w-0 flex-col justify-center gap-1.5 px-2.5 py-1.5 text-xs text-foreground"
+        className="flex w-full min-w-0 flex-col justify-center gap-1 px-2.5 py-1 text-xs text-foreground"
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
@@ -109,14 +114,14 @@ export function VideoTrackContextBar({
                 <svg className="size-2 shrink-0" aria-hidden="true" viewBox="0 0 10 10">
                   <circle cx="5" cy="5" r="5" fill={track.color} />
                 </svg>
-                <span className="min-w-0 break-all text-sm font-medium">{track.className}</span>
+                <span className="min-w-0 break-all text-xs font-medium">{track.className}</span>
               </span>
               <span className="break-all text-muted-foreground">{track.shortId}</span>
               <span
                 data-testid="video-track-context-state"
                 data-state={state}
                 className={cn(
-                  "whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-medium",
+                  "whitespace-nowrap rounded bg-muted px-1.5 py-0.5 leading-none font-medium",
                   STATE_CLASSES[state],
                 )}
               >
@@ -153,7 +158,7 @@ export function VideoTrackContextBar({
               )}
             </>
           ) : (
-            <span className="text-sm text-muted-foreground">选择轨迹查看当前帧状态</span>
+            <span className="text-xs text-muted-foreground">选择轨迹查看当前帧状态</span>
           )}
           {track && (
             <div className="flex flex-wrap items-center gap-1">
@@ -195,6 +200,19 @@ export function VideoTrackContextBar({
                   {action.label}
                   {action.shortcut && <kbd className={KEY_CLASS}>{action.shortcut}</kbd>}
                 </Button>
+              ))}
+            </div>
+          )}
+          {shortcuts.length > 0 && (
+            <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              {shortcuts.slice(0, 5).map((shortcut) => (
+                <span
+                  key={`${shortcut.key}:${shortcut.label}`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <kbd className={KEY_CLASS}>{shortcut.key}</kbd>
+                  <span>{shortcut.label}</span>
+                </span>
               ))}
             </div>
           )}
@@ -240,18 +258,9 @@ export function VideoTrackContextBar({
             )}
           </div>
         )}
-        {(shortcuts.length > 0 || (track && stickyHint)) && (
+        {track && stickyHint && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-            {shortcuts.slice(0, 5).map((shortcut) => (
-              <span
-                key={`${shortcut.key}:${shortcut.label}`}
-                className="inline-flex items-center gap-1"
-              >
-                <kbd className={KEY_CLASS}>{shortcut.key}</kbd>
-                <span>{shortcut.label}</span>
-              </span>
-            ))}
-            {track && stickyHint && <VideoStickyTrackHint {...stickyHint} inline />}
+            <VideoStickyTrackHint {...stickyHint} inline />
           </div>
         )}
       </div>

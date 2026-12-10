@@ -11,7 +11,9 @@ import {
   Mountain,
   Palette,
   RotateCcw,
+  Route,
   Scan,
+  Shuffle,
   Sparkles,
   Tag,
 } from "lucide-react";
@@ -29,6 +31,22 @@ import type { PointCloudColorMode } from "../stages/three-d/geometry/pointcloudF
 import type { AoiBoxState } from "../stages/three-d/geometry/aoiBox";
 import type { PointCloudElevationFilter } from "../stages/three-d/PointCloudScene";
 import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
+import {
+  reshuffleObjectColorSeed,
+  resolveEffectiveFocusSelectionMode,
+  setFocusSelectionBehavior,
+  setObjectColorMode,
+  toggleOrReshuffleObjectColorMode,
+  useFocusSelectionBehavior,
+  useObjectColorMode,
+  type EffectiveFocusSelectionMode,
+} from "../state/objectColorModeStore";
+import {
+  readVideoReferenceSetting,
+  useVideoReferenceConfig,
+  writeVideoReferenceSetting,
+  type VideoReferenceSetting,
+} from "../stage/videoReferencePredict";
 import { ViewportHeaderScrubControl, ViewportHeaderToggle } from "./ViewportDisplayHeader";
 import {
   MEDIA_ENHANCE_PRESETS,
@@ -408,24 +426,278 @@ export function PixelSamplingDisplayControl({
   );
 }
 
+const FOCUS_MODE_OPTIONS: ReadonlyArray<{
+  value: EffectiveFocusSelectionMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "off", label: "不跟随", shortLabel: "聚焦" },
+  { value: "center", label: "居中定位", shortLabel: "居中" },
+  { value: "zoom", label: "缩放聚焦", shortLabel: "缩放" },
+];
+
+const VIDEO_REFERENCE_OPTIONS: ReadonlyArray<{
+  value: VideoReferenceSetting;
+  label: string;
+}> = [
+  { value: "off", label: "关闭" },
+  { value: "linear", label: "线性" },
+  { value: "kalman-stable", label: "稳态卡尔曼" },
+  { value: "kalman-agile", label: "敏捷卡尔曼" },
+];
+
+export function ObjectColorModeDisplayControl({ inPopover }: { inPopover: boolean }) {
+  const { mode, seed } = useObjectColorMode();
+  const isRandom = mode === "random";
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1" role="group" aria-label="对象着色模式">
+        <button
+          type="button"
+          aria-pressed={!isRandom}
+          onClick={() => setObjectColorMode("class")}
+          className={cn(POPOVER_ROW_BTN, !isRandom && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          类别色
+        </button>
+        <button
+          type="button"
+          aria-pressed={isRandom}
+          onClick={() => setObjectColorMode("random")}
+          className={cn(POPOVER_ROW_BTN, isRandom && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          随机色
+        </button>
+        <button
+          type="button"
+          title="重新生成随机配色"
+          aria-label="重排随机色"
+          onClick={reshuffleObjectColorSeed}
+          className={POPOVER_ROW_BTN}
+        >
+          <Shuffle className="size-3" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, isRandom && CTL_BTN_ACTIVE)}
+        title={
+          isRandom
+            ? `当前：按对象随机配色（种子 #${seed}，Shift+H 切换 / 重排）`
+            : "当前：按类别配色（点击切换按对象随机色，快捷键 Shift+H）"
+        }
+        aria-label="对象着色模式"
+        data-testid="viewport-ctl-object-color-mode"
+      >
+        {isRandom ? <Shuffle className="size-3.5" /> : <Palette className="size-3.5" />}
+        <span>{isRandom ? "随机色" : "类别色"}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-56 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">对象着色</span>
+            {isRandom && (
+              <span className="font-sans text-xs tabular-nums text-muted-foreground">#{seed}</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1" role="group" aria-label="对象着色模式">
+            <button
+              type="button"
+              aria-pressed={!isRandom}
+              onClick={() => setObjectColorMode("class")}
+              className={cn(POPOVER_ROW_BTN, !isRandom && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              按类别配色
+            </button>
+            <button
+              type="button"
+              aria-pressed={isRandom}
+              onClick={toggleOrReshuffleObjectColorMode}
+              className={cn(POPOVER_ROW_BTN, isRandom && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {isRandom ? "重排随机色" : "按对象随机"}
+            </button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            同一轨迹跨帧保持一致随机色，按 Shift+H 可快速切换或重排。
+          </p>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function FocusSelectionDisplayControl({
   enabled,
   onToggle,
+  onSetEnabled,
+  inPopover = false,
 }: {
   enabled: boolean;
-  onToggle: () => void;
+  onToggle?: () => void;
+  onSetEnabled?: (enabled: boolean) => void;
+  inPopover?: boolean;
 }) {
+  const behavior = useFocusSelectionBehavior();
+  const effective = resolveEffectiveFocusSelectionMode(enabled, behavior);
+  const activeOption =
+    FOCUS_MODE_OPTIONS.find((item) => item.value === effective) ?? FOCUS_MODE_OPTIONS[0];
+
+  const applyMode = (next: EffectiveFocusSelectionMode) => {
+    if (next === "off") {
+      if (onSetEnabled) onSetEnabled(false);
+      else if (enabled) onToggle?.();
+      return;
+    }
+    setFocusSelectionBehavior(next);
+    if (onSetEnabled) onSetEnabled(true);
+    else if (!enabled) onToggle?.();
+  };
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1" role="group" aria-label="选中对象相机行为">
+        {FOCUS_MODE_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={effective === opt.value}
+            onClick={() => applyMode(opt.value)}
+            className={cn(POPOVER_ROW_BTN, effective === opt.value && POPOVER_ROW_BTN_ACTIVE)}
+          >
+            {opt.value === "off" ? "关闭" : opt.shortLabel}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <ViewportHeaderToggle
-      active={enabled}
-      onClick={onToggle}
-      ariaLabel="选中自动聚焦"
-      title={enabled ? "已开启选中对象自动居中聚焦" : "开启选中对象自动居中聚焦"}
-      testId="viewport-ctl-focus-selection"
-    >
-      <Crosshair className="size-3.5" />
-      <span>聚焦</span>
-    </ViewportHeaderToggle>
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, effective !== "off" && CTL_BTN_ACTIVE)}
+        aria-label="选中自动聚焦"
+        title={`选中对象视口行为：${activeOption.label}`}
+        data-testid="viewport-ctl-focus-selection"
+      >
+        <Crosshair className="size-3.5" />
+        <span>{activeOption.shortLabel}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-60 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-medium text-foreground">选中对象视口行为</span>
+          <div className="grid grid-cols-3 gap-1" role="group" aria-label="选中对象视口行为">
+            {FOCUS_MODE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={effective === opt.value}
+                onClick={() => applyMode(opt.value)}
+                className={cn(POPOVER_ROW_BTN, effective === opt.value && POPOVER_ROW_BTN_ACTIVE)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            居中仅平移视口保持缩放；缩放聚焦会对极小目标自动放大。
+          </p>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function VideoTrajectoryDisplayControl({
+  showTrajectory,
+  onToggleTrajectory,
+  inPopover,
+}: {
+  showTrajectory: boolean;
+  onToggleTrajectory: () => void;
+  inPopover: boolean;
+}) {
+  const refConfig = useVideoReferenceConfig();
+  const refSetting = readVideoReferenceSetting();
+  const active = showTrajectory || refConfig.mode !== "off";
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={showTrajectory}
+          onClick={onToggleTrajectory}
+          className={cn(POPOVER_ROW_BTN, showTrajectory && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          路径
+        </button>
+        <button
+          type="button"
+          aria-pressed={refConfig.mode !== "off"}
+          onClick={() => writeVideoReferenceSetting(refConfig.mode === "off" ? "linear" : "off")}
+          className={cn(POPOVER_ROW_BTN, refConfig.mode !== "off" && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          预测
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        aria-label="参考预测与轨迹"
+        title="切换轨迹路径显示与运动参考预测"
+        data-testid="viewport-ctl-video-trajectory"
+      >
+        <Route className="size-3.5" />
+        <span>轨迹</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-60 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">显示轨迹运动路径</span>
+            <button
+              type="button"
+              aria-pressed={showTrajectory}
+              onClick={onToggleTrajectory}
+              className={cn(POPOVER_ROW_BTN, showTrajectory && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {showTrajectory ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+            <span className="text-xs font-medium text-foreground">参考预测模型</span>
+            <div className="grid grid-cols-2 gap-1" role="group" aria-label="参考预测模型">
+              {VIDEO_REFERENCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={refSetting === opt.value}
+                  onClick={() => writeVideoReferenceSetting(opt.value)}
+                  className={cn(
+                    POPOVER_ROW_BTN,
+                    refSetting === opt.value && POPOVER_ROW_BTN_ACTIVE,
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

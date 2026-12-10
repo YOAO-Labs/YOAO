@@ -2,20 +2,29 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_WORKBENCH_PREFERENCES } from "@/api/auth";
 import {
+  FocusSelectionDisplayControl,
   LabelOverlayDisplayControl,
   MediaEnhanceDisplayControl,
+  ObjectColorModeDisplayControl,
   PixelSamplingDisplayControl,
   PointColorDisplayControl,
   ThreeDCuboidHelpersDisplayControl,
   ThreeDZSliceGroundDisplayControl,
   ThreeDViewTrailingControls,
+  VideoTrajectoryDisplayControl,
 } from "./workbenchDisplayControls";
 import {
   fitZoomPresetViewport,
   parseCssImageFilter,
   serializeCssImageFilter,
+  stepFillOpacity,
   zoomViewportAroundCenter,
 } from "./workbenchDisplayControls.helpers";
+import {
+  getFocusSelectionBehavior,
+  getObjectColorModeState,
+  resetObjectColorModeCacheForTests,
+} from "../state/objectColorModeStore";
 
 describe("workbenchDisplayControls.helpers", () => {
   it("parses and serializes cssImageFilter cleanly", () => {
@@ -51,6 +60,13 @@ describe("workbenchDisplayControls.helpers", () => {
 
     const preset = fitZoomPresetViewport(1, { w: 800, h: 600 }, { w: 400, h: 200 });
     expect(preset).toEqual({ scale: 1, tx: 200, ty: 200 });
+  });
+
+  it("steps and clamps fill opacity on Shift+Wheel", () => {
+    expect(stepFillOpacity(0.1, -120)).toBe(0.15);
+    expect(stepFillOpacity(0.1, 120)).toBe(0.05);
+    expect(stepFillOpacity(0.8, -120)).toBe(0.8);
+    expect(stepFillOpacity(0, 120)).toBe(0);
   });
 });
 
@@ -193,5 +209,51 @@ describe("workbenchDisplayControls components", () => {
     expect(onChange).toHaveBeenCalledWith({ hideGround: true });
     fireEvent.click(closedButtons[1]);
     expect(onChange).toHaveBeenCalledWith({ zSliceEnabled: true });
+  });
+
+  it("switches object color mode and reshuffles random seed", () => {
+    window.localStorage.clear();
+    resetObjectColorModeCacheForTests();
+    render(<ObjectColorModeDisplayControl inPopover={false} />);
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-object-color-mode"));
+    fireEvent.click(screen.getByRole("button", { name: "按对象随机" }));
+    expect(getObjectColorModeState()).toEqual({ mode: "random", seed: 1 });
+
+    fireEvent.click(screen.getByRole("button", { name: "重排随机色" }));
+    expect(getObjectColorModeState()).toEqual({ mode: "random", seed: 2 });
+
+    fireEvent.click(screen.getByRole("button", { name: "按类别配色" }));
+    expect(getObjectColorModeState()).toEqual({ mode: "class", seed: 2 });
+  });
+
+  it("selects 3-way focus behavior and toggles video trajectory display", () => {
+    window.localStorage.clear();
+    resetObjectColorModeCacheForTests();
+    const onSetEnabled = vi.fn();
+    const onToggleTrajectory = vi.fn();
+    render(
+      <>
+        <FocusSelectionDisplayControl
+          enabled={false}
+          onSetEnabled={onSetEnabled}
+          inPopover={false}
+        />
+        <VideoTrajectoryDisplayControl
+          showTrajectory={true}
+          onToggleTrajectory={onToggleTrajectory}
+          inPopover={false}
+        />
+      </>,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-focus-selection"));
+    fireEvent.click(screen.getByRole("button", { name: "居中定位" }));
+    expect(getFocusSelectionBehavior()).toBe("center");
+    expect(onSetEnabled).toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-video-trajectory"));
+    fireEvent.click(screen.getByRole("button", { name: "已开启" }));
+    expect(onToggleTrajectory).toHaveBeenCalledTimes(1);
   });
 });

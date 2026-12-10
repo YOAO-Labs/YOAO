@@ -11,6 +11,8 @@ import { ChevronDown, Minus, Pin, PinOff, Plus, RotateCcw, SlidersHorizontal } f
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
 import { cn } from "@/lib/utils";
+import { isWorkbenchInteractionBlocked } from "../state/workbenchInteractionGuards";
+import { toggleOrReshuffleObjectColorMode } from "../state/objectColorModeStore";
 import {
   VIEWPORT_DISPLAY_GROUP_META,
   controlsForSurface,
@@ -65,6 +67,26 @@ export function ViewportDisplayHeader({
   useEffect(() => {
     setPins(loadViewportDisplayPins(userId, surface));
   }, [userId, surface]);
+
+  useEffect(() => {
+    if (surface === "camera-subview") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isWorkbenchInteractionBlocked(e)) return;
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() !== "h") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      toggleOrReshuffleObjectColorMode();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [surface]);
 
   useLayoutEffect(() => {
     const el = barRef.current;

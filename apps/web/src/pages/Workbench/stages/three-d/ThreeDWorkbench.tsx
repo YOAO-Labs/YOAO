@@ -48,7 +48,11 @@ import {
   ThreeDViewTrailingControls,
 } from "../../shell/workbenchDisplayControls";
 import type { DiffMode } from "../../modes/types";
-import { classColorForCanvas, displayClassName } from "@/pages/Workbench/stage/colors";
+import { displayClassName } from "@/pages/Workbench/stage/colors";
+import {
+  resolveObjectColorForCanvas,
+  useObjectColorMode,
+} from "@/pages/Workbench/state/objectColorModeStore";
 import { buildTrackLabelText, shouldShowLabel } from "@/pages/Workbench/stage/annotationVisual";
 import type { ThreeDTool } from "@/pages/Workbench/state/useWorkbenchState";
 import type {
@@ -305,6 +309,7 @@ export function ThreeDWorkbench({
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ThreeDWorkbenchProps) {
+  const objectColorState = useObjectColorMode();
   const stageRootRef = useRef<HTMLDivElement>(null);
   const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
     taskId: string;
@@ -745,7 +750,7 @@ export function ThreeDWorkbench({
         rotation: dp
           ? [dp.rotation[0], dp.rotation[1], dp.rotation[2]]
           : (g.rotation as [number, number, number]),
-        color: classColorForCanvas(a.class_name),
+        color: resolveObjectColorForCanvas(a.track_id ?? a.id, a.class_name, objectColorState),
         selected,
         label,
       });
@@ -753,6 +758,7 @@ export function ThreeDWorkbench({
     return list;
   }, [
     annotations,
+    objectColorState,
     sceneTracks,
     trackSceneKey,
     selectedIdSet,
@@ -2705,6 +2711,7 @@ export function ThreeDWorkbench({
     setDraftPsr,
     setForm,
     updateAnnotationWithHistory,
+    onToggleTriView: dockLayout ? () => dockLayout.commands.toggle("tri-view") : undefined,
   });
   const {
     showHeadingIndicator,

@@ -12,7 +12,10 @@ import { useNeighborAnnotations } from "@/hooks/useNeighborAnnotations";
 import { useNeighborPointClouds } from "@/hooks/useNeighborPointClouds";
 import { useSceneTrajectory } from "@/hooks/useSceneTrajectory";
 import type { useAnnotations } from "@/hooks/useTasks";
-import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
+import {
+  resolveObjectColorForCanvas,
+  useObjectColorMode,
+} from "@/pages/Workbench/state/objectColorModeStore";
 import type { PointCloudScene, ReferenceBox, SceneBox } from "./PointCloudScene";
 import { IDENTITY_MATRIX } from "./ThreeDWorkbench.helpers";
 import type { LidarAxisConvention } from "./geometry/axisConvention";
@@ -53,6 +56,7 @@ export function useThreeDNeighborAlignment({
   setNeighborCulledCount,
   setNeighborMovedCount,
 }: UseThreeDNeighborAlignmentParams) {
+  const objectColorState = useObjectColorMode();
   const neighborsFetchK = Math.max(overlayK, pointOverlayK);
   const neighborsActive = neighborsFetchK > 0;
   const { data: neighborsData } = useFrameNeighbors(
@@ -124,7 +128,7 @@ export function useThreeDNeighborAlignment({
           center,
           size: g.size.map((v) => Math.abs(v)) as [number, number, number],
           rotation,
-          color: classColorForCanvas(a.class_name),
+          color: resolveObjectColorForCanvas(a.track_id ?? a.id, a.class_name, objectColorState),
           dim,
         });
       }
@@ -133,6 +137,7 @@ export function useThreeDNeighborAlignment({
   }, [
     overlayK,
     overlayScope,
+    objectColorState,
     selectedTrackId,
     neighborTaskIds,
     neighborAnnsByTask,

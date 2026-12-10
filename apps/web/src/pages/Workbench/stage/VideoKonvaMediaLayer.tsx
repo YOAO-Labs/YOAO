@@ -16,6 +16,7 @@ interface VideoKonvaMediaLayerProps {
   viewport: { w: number; h: number };
   isPlaybackActive: boolean;
   smoothing?: boolean;
+  mediaFilter?: string;
   useGpuVideoPlane?: boolean;
 }
 
@@ -44,6 +45,7 @@ function VideoKonvaMediaLayerComponent({
   viewport,
   isPlaybackActive,
   smoothing = true,
+  mediaFilter = "",
   useGpuVideoPlane = true,
 }: VideoKonvaMediaLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
@@ -51,6 +53,15 @@ function VideoKonvaMediaLayerComponent({
 
   const renderOnCanvas = !isPlaybackActive && (Boolean(bitmap) || !useGpuVideoPlane);
   const imageSource = renderOnCanvas ? pickMediaImageSource(false, videoEl, bitmap) : undefined;
+
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    const canvasEl = layer.getCanvas?.()._canvas;
+    if (canvasEl) {
+      canvasEl.style.filter = mediaFilter || "";
+    }
+  }, [mediaFilter, renderOnCanvas]);
 
   useEffect(() => {
     if (isPlaybackActive) return;

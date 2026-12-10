@@ -5,7 +5,8 @@ import { useMemo } from "react";
 import { predictionSourceLabel, type AiBox } from "../state/transforms";
 import type { ResizeDirection } from "./ResizeHandles";
 import type { ClassesConfig } from "@/api/projects";
-import { classColorForCanvas, displayClassName, hexToRgba } from "./colors";
+import { displayClassName, hexToRgba } from "./colors";
+import { resolveObjectColorForCanvas, useObjectColorMode } from "../state/objectColorModeStore";
 import { buildVertexIndex } from "./iou-index";
 import type { Pt } from "./polygonGeom";
 import { simplifyPolygon } from "./shared/geometry/simplify";
@@ -107,7 +108,8 @@ export function KonvaBox({
   onMoveStart,
   onResizeStart,
 }: KonvaBoxProps) {
-  const color = classColorForCanvas(b.cls, colorConfig);
+  const objectColorState = useObjectColorMode();
+  const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
   const sw = screenToWorld(strokeWidthFor(selected, visual), scale);
   const handleSize = screenToWorld(BOX_HANDLE_SCREEN_PX, scale);
   const labelFontSize = visual.labelFontSize / scale;
@@ -249,7 +251,8 @@ export function KonvaPolygon({
   holes,
   multiPolygon,
 }: KonvaPolygonProps) {
-  const color = classColorForCanvas(b.cls, colorConfig);
+  const objectColorState = useObjectColorMode();
+  const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
   const sw = screenToWorld(strokeWidthFor(selected, visual), scale);
   const labelFontSize = visual.labelFontSize / scale;
   const labelText = shapeLabelText(b, isAi, visual.labelContent);
@@ -465,7 +468,8 @@ export function KonvaRotatedBox({
   onRotateStart,
   onResizeStart,
 }: KonvaRotatedBoxProps) {
-  const color = classColorForCanvas(b.cls, colorConfig);
+  const objectColorState = useObjectColorMode();
+  const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
   const sw = screenToWorld(strokeWidthFor(selected, visual), scale);
   const handleSize = screenToWorld(BOX_HANDLE_SCREEN_PX, scale);
   const labelFontSize = visual.labelFontSize / scale;
@@ -637,7 +641,8 @@ export function KonvaPolyline({
   onEdgeMouseDown,
   onBodyMouseDown,
 }: KonvaPolylineProps) {
-  const color = classColorForCanvas(b.cls, colorConfig);
+  const objectColorState = useObjectColorMode();
+  const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
   const sw = screenToWorld(strokeWidthFor(selected, visual), scale);
   const labelFontSize = visual.labelFontSize / scale;
   const labelText = shapeLabelText(b, isAi, visual.labelContent);
@@ -810,7 +815,8 @@ export function KonvaKeypoint({
   onNodeMouseDown,
   onToggleVisibility,
 }: KonvaKeypointProps) {
-  const color = classColorForCanvas(b.cls, colorConfig);
+  const objectColorState = useObjectColorMode();
+  const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
   const kps: Keypoint[] = b.keypoints ?? [];
   const r = (selected ? 5 : 4) / scale;
   const sw = screenToWorld(strokeWidthFor(selected, visual), scale);
