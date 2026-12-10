@@ -89,11 +89,16 @@ export function useVideoToolCommands(options: Options) {
   const active = useRef(true);
   const confirmationRef = useRef<((discard: boolean) => void) | null>(null);
   const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const confirmationOpenRef = useRef(false);
+  confirmationOpenRef.current = confirmationOpen;
 
   const settleConfirmation = useCallback((discard: boolean) => {
     const resolve = confirmationRef.current;
     confirmationRef.current = null;
-    setConfirmationOpen(false);
+    if (confirmationOpenRef.current || resolve) {
+      confirmationOpenRef.current = false;
+      setConfirmationOpen(false);
+    }
     resolve?.(discard);
   }, []);
 

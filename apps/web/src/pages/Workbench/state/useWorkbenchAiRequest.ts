@@ -62,7 +62,7 @@ const SLOW_LOOKUP_INTERVAL_MS = 5000;
 const LOOKUP_DIAGNOSTIC_AFTER = 5;
 const PAGE_SIZE = 200;
 const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
-const idle = (): WorkbenchAiRequestPresentation => ({
+const IDLE_PRESENTATION: WorkbenchAiRequestPresentation = Object.freeze({
   status: "idle",
   summary: null,
   progressPct: null,
@@ -71,6 +71,7 @@ const idle = (): WorkbenchAiRequestPresentation => ({
   cancelling: false,
   canRetry: false,
 });
+const idle = (): WorkbenchAiRequestPresentation => IDLE_PRESENTATION;
 
 function freezeSummary(summary: WorkbenchAiRequestSummary): WorkbenchAiRequestSummary {
   const copy = structuredClone(summary);
@@ -149,6 +150,7 @@ export function useWorkbenchAiRequest({
     presentation: WorkbenchAiRequestPresentation;
     jobId: string | null;
   }>({ scopeKey, presentation: idle(), jobId: null });
+  const viewActiveRef = useRef(false);
 
   const owns = useCallback(
     (owner: RequestOwner) =>
@@ -158,6 +160,7 @@ export function useWorkbenchAiRequest({
   const publish = useCallback(
     (owner: RequestOwner) => {
       if (!owns(owner)) return;
+      viewActiveRef.current = true;
       setView({
         scopeKey: owner.scopeKey,
         presentation: presentationOf(owner),
@@ -170,7 +173,10 @@ export function useWorkbenchAiRequest({
   useLayoutEffect(() => {
     mountedRef.current = true;
     scopeRef.current = scopeKey;
-    setView({ scopeKey, presentation: idle(), jobId: null });
+    if (viewActiveRef.current) {
+      viewActiveRef.current = false;
+      setView({ scopeKey, presentation: idle(), jobId: null });
+    }
     return () => {
       mountedRef.current = false;
       const previous = ownerRef.current;

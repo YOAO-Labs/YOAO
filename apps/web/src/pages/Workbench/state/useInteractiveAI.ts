@@ -281,6 +281,10 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     inferencePhaseReducer,
     INITIAL_INFERENCE_PHASE,
   );
+  const promptSessionRef = useRef(promptSession);
+  promptSessionRef.current = promptSession;
+  const inferencePhaseRef = useRef(inferencePhase);
+  inferencePhaseRef.current = inferencePhase;
   const lastFailedRequestRef = useRef<{
     context: Record<string, unknown>;
     source: PendingCandidate["source"];
@@ -380,7 +384,9 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
         cache.delete(activeCacheKeyRef.current);
       }
       activeCacheKeyRef.current = null;
-      if (resetPhase) dispatchInference({ type: "RESET" });
+      if (resetPhase && (inferencePhaseRef.current.kind !== "idle" || abortRef.current !== null)) {
+        dispatchInference({ type: "RESET" });
+      }
     },
     [cache],
   );
@@ -801,9 +807,15 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
   const warmedRef = useRef<string | null>(null);
 
   const cancel = useCallback(() => {
+    const shouldResetPrompt =
+      promptSessionRef.current.kind !== "empty" ||
+      pointSessionRef.current.length > 0 ||
+      scribbleSessionRef.current.length > 0 ||
+      exemplarSessionRef.current.length > 0 ||
+      activeRefinementFamilyRef.current !== null;
     resetRefinementSession();
     resetExemplarSession();
-    dispatchPrompt({ type: "RESET" });
+    if (shouldResetPrompt) dispatchPrompt({ type: "RESET" });
     retireCandidates(false);
     cache.clearAll();
     cancelPendingTimers();
@@ -848,7 +860,6 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
 
   useEffect(() => {
     warmedRef.current = null;
-    cancel();
     return () => {
       cancel();
     };
