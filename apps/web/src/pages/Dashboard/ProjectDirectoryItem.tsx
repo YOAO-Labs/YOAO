@@ -143,12 +143,12 @@ export function ProjectDirectoryActions({
           className={buttonVariants({
             variant: "ghost",
             size: "sm",
-            className: "px-1 text-xs has-[>svg]:px-1",
+            className: "text-xs",
           })}
           aria-label={`打开工作台：${project.name}`}
         >
           <Icon name="target" size={13} aria-hidden="true" />
-          打开工作台
+          <span>打开工作台</span>
         </Link>
       )}
       <ProjectActionsMenu
