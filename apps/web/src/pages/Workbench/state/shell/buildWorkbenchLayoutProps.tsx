@@ -478,7 +478,7 @@ export function buildWorkbenchLayoutProps(
               ? "ruler"
               : "cube"
           : TOOL_REGISTRY[s.tool].icon,
-      activeClass: s.activeClass,
+      activeClass: continuousCreation ? continuousCreation.className : s.activeClass,
       recentClasses,
       tasks,
       isTaskListLoading,
@@ -501,29 +501,12 @@ export function buildWorkbenchLayoutProps(
       widthMin: SIDEBAR_MIN_PX,
       widthMax: SIDEBAR_MAX_PX,
       widthResetTo: SIDEBAR_RESET_PX,
-      classPickable: stageKind === "3d" && !isLocked,
-      onPickClass: s.setActiveClass,
-      bboxCreation:
-        stageKind === "image" && s.tool === "box"
-          ? {
-              mode: s.bboxCreationMode,
-              onChange: s.setBboxCreationMode,
-              disabled: isLockedForActions,
-            }
-          : undefined,
-      continuousCreation:
-        stageKind === "image"
-          ? {
-              enabled: !!continuousCreation,
-              toolUnitId: continuousCreation?.toolUnitId ?? toolView.toolUnitId,
-              units: selectionAndContinuous.continuousUnits,
-              activeClass: continuousCreation?.className ?? "",
-              onEnabledChange: selectionAndContinuous.setContinuousEnabled,
-              onSelectUnit: selectionAndContinuous.selectContinuousUnit,
-              onPickClass: selectionAndContinuous.pickContinuousClass,
-              readOnly: !selectionAndContinuous.continuousCreationAllowed,
-            }
-          : undefined,
+      classPickable:
+        (stageKind === "3d" && !isLocked) ||
+        (Boolean(continuousCreation) && selectionAndContinuous.continuousCreationAllowed),
+      onPickClass: continuousCreation
+        ? selectionAndContinuous.pickContinuousClass
+        : s.setActiveClass,
     },
     toolDock: {
       tool: s.tool,
@@ -642,7 +625,7 @@ export function buildWorkbenchLayoutProps(
         maskCompareStore: maskQcReview.store,
         taskId: taskId ?? null,
         readOnly: isLockedForActions || (!!continuousCreation && !continuousCreation.className),
-        activeClass: s.activeClass,
+        activeClass: continuousCreation ? continuousCreation.className : s.activeClass,
         selectedId: s.selectedId,
         selectedIds: s.selectedIds,
         annotations: visibleAnnotationsData,
@@ -700,7 +683,9 @@ export function buildWorkbenchLayoutProps(
             annotationsData={annotationsData}
             videoFrameIndex={s.videoFrameIndex}
             continuousCreation={continuousCreation}
+            continuousCreationAllowed={selectionAndContinuous.continuousCreationAllowed}
             setContinuousEnabled={selectionAndContinuous.setContinuousEnabled}
+            onPickContinuousClass={selectionAndContinuous.pickContinuousClass}
             maskToolActive={interactiveAi.maskToolActive}
             maskEditor={maskEditor}
             hasPendingMaskDraft={hasPendingMaskDraft}
@@ -1045,7 +1030,7 @@ export function buildWorkbenchLayoutProps(
     statusBar: {
       userBoxesCount: userBoxes.length,
       aiBoxesCount: imageActions.aiBoxes.length,
-      activeClass: s.activeClass,
+      activeClass: continuousCreation ? continuousCreation.className : s.activeClass,
       imageWidth,
       imageHeight,
       cursorStore,

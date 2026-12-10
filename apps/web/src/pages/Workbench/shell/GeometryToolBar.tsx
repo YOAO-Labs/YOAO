@@ -33,8 +33,11 @@ export interface GeometryToolBarProps {
   bboxCreationMode: BboxCreationMode;
   onSetBboxCreationMode: (mode: BboxCreationMode) => void;
   continuousEnabled: boolean;
+  continuousAllowed?: boolean;
   continuousClassName?: string;
+  continuousClasses?: readonly string[];
   onSetContinuousEnabled?: (enabled: boolean) => void;
+  onPickContinuousClass?: (cls: string) => void;
   config: WorkbenchPreferences;
   onUpdateConfig: (patch: WorkbenchConfigPatch) => void;
   lockedFields?: ReadonlySet<LockableField>;
@@ -138,8 +141,11 @@ export function GeometryToolBar({
   bboxCreationMode,
   onSetBboxCreationMode,
   continuousEnabled,
+  continuousAllowed = true,
   continuousClassName,
+  continuousClasses = [],
   onSetContinuousEnabled,
+  onPickContinuousClass,
   config,
   onUpdateConfig,
   lockedFields,
@@ -154,7 +160,8 @@ export function GeometryToolBar({
   if (!meta) return null;
 
   const isTrackTool = Boolean(isVideo && VIDEO_TOOL_META[videoTool]?.isTrack);
-  const canContinuous = !isVideo && !readOnly && tool !== "select" && !!onSetContinuousEnabled;
+  const canContinuous =
+    !isVideo && !readOnly && continuousAllowed && tool !== "select" && !!onSetContinuousEnabled;
   const controlPointsLocked = Boolean(lockedFields?.has("controlPointsSize"));
   const iconGroup = isTrackTool ? "track" : "draw";
 
@@ -267,6 +274,7 @@ export function GeometryToolBar({
                 value={bboxCreationMode}
                 disabled={readOnly}
                 aria-label="画框起点"
+                data-testid="bbox-creation-mode"
                 onValueChange={(next) => {
                   if (next !== null) onSetBboxCreationMode(next);
                 }}
@@ -285,7 +293,31 @@ export function GeometryToolBar({
                 checked={continuousEnabled}
                 onCheckedChange={(next) => onSetContinuousEnabled?.(next)}
                 disabled={readOnly}
+                testId="continuous-creation-toggle"
               />
+              {continuousEnabled && continuousClasses.length > 0 && onPickContinuousClass && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-muted-foreground">连续创建类别</span>
+                  <select
+                    aria-label="连续创建类别"
+                    value={continuousClassName ?? ""}
+                    disabled={readOnly}
+                    onChange={(event) => onPickContinuousClass(event.target.value)}
+                    className={TOOLBAR_SELECT_CLASS}
+                  >
+                    {!continuousClassName && (
+                      <option value="" disabled hidden>
+                        请选择类别
+                      </option>
+                    )}
+                    {continuousClasses.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </ToolPanelSection>
           )}
 
