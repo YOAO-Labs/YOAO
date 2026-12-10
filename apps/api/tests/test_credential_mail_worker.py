@@ -6,9 +6,9 @@ from uuid import uuid4
 from cryptography.fernet import Fernet
 import pytest
 
-from app.modules.identity.invitation_crypto import encrypt_mail_token
 from app.modules.identity.mail_contract import MailDeliveryPolicy
 from app.modules.identity.mail_v2_contract import InvitationMailV2Lease
+from app.modules.identity.recovery_crypto import mail_encryption_id, token_hash
 from app.modules.identity_runtime.mail_worker import MailExecutor
 from app.modules.mail_transport import (
     MailDeliveryResult,
@@ -22,7 +22,11 @@ from app.modules.mail_transport import (
 async def test_invitation_retries_ambiguous_delivery_with_the_same_link_and_message_id():
     key = Fernet.generate_key().decode("ascii")
     proof = "邀请-proof"
-    digest, ciphertext, key_id = encrypt_mail_token(proof, key)
+    digest = token_hash(proof)
+    ciphertext = (
+        Fernet(key.encode("ascii")).encrypt(proof.encode("utf-8")).decode("ascii")
+    )
+    key_id = mail_encryption_id(key)
     now = datetime.now(UTC)
     lease = InvitationMailV2Lease(
         id=uuid4(),
