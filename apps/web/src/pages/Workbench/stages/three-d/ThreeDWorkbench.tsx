@@ -74,7 +74,10 @@ import { usePointCloudScene } from "./usePointCloudScene";
 import { ContextMenu } from "@/components/ui/ContextMenu";
 import { Icon } from "@/components/ui/Icon";
 import { openCanvasMenuFromKey, useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
-import { resolveWorkbenchToolCursor } from "../../stage/workbenchToolCursor";
+import {
+  WORKBENCH_CROSSHAIR_CURSOR,
+  WORKBENCH_SELECT_CURSOR,
+} from "../../stage/workbenchToolCursor";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
 import {
   buildThreeDBoxContextMenuItems,
@@ -2617,18 +2620,14 @@ export function ThreeDWorkbench({
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    if ((drawingSelection || measuring) && !(boxCreationSaving && placing)) {
-      const cursorTool =
-        threeDTool === "box"
-          ? "3d-box"
-          : threeDTool === "point-mask"
-            ? "3d-point-mask"
-            : "3d-measure";
-      el.style.cursor = resolveWorkbenchToolCursor(cursorTool);
-    } else {
+    if (boxCreationSaving && placing) {
       el.style.cursor = "";
+    } else if (drawingSelection || measuring) {
+      el.style.cursor = WORKBENCH_CROSSHAIR_CURSOR;
+    } else {
+      el.style.cursor = WORKBENCH_SELECT_CURSOR;
     }
-  }, [drawingSelection, measuring, boxCreationSaving, placing, threeDTool]);
+  }, [drawingSelection, measuring, boxCreationSaving, placing]);
 
   return (
     <div

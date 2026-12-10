@@ -14,6 +14,10 @@
   cursor: var(--video-stage-cursor, crosshair);
 }
 
+.toolSelect {
+  cursor: var(--video-stage-cursor, default);
+}
+
 .toolGrab {
   cursor: grab;
 }
