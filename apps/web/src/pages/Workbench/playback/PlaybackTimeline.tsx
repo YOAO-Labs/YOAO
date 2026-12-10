@@ -174,13 +174,11 @@ export function PlaybackTimeline({
   const x = (frame: number) => (span > 0 ? ((frame - win.from) / span) * trackWidth : 0);
   const cell = span > 0 ? trackWidth / span : trackWidth;
   const playheadRef = useElementStyle<HTMLSpanElement>(
-    useMemo(
-      () =>
-        ({
-          "--playhead-x": `${span > 0 ? ((model.frame - win.from) / span) * trackWidth : 0}px`,
-        }) as CSSProperties,
-      [model.frame, win.from, span, trackWidth],
-    ),
+    useMemo(() => {
+      const rawX = span > 0 ? ((model.frame - win.from) / span) * trackWidth : 0;
+      const clampedX = Math.min(Math.max(0, rawX), Math.max(0, trackWidth - 1));
+      return { "--playhead-x": `${clampedX}px` } as CSSProperties;
+    }, [model.frame, win.from, span, trackWidth]),
   );
 
   const lanes = [...model.lanes].sort((a, b) => LANE_ORDER[a.kind] - LANE_ORDER[b.kind]);
@@ -478,7 +476,7 @@ export function PlaybackTimeline({
       <TabsContent value={tabs.active} className="flex min-h-0 flex-col">
         <div
           ref={scrollRef}
-          className="relative min-h-0 flex-1 overflow-y-auto border-t border-border"
+          className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto border-t border-border"
         >
           <div className="sticky top-0 z-base flex h-6 border-b border-border bg-card">
             <span className="w-28 shrink-0 px-(--sc-pad-box-x) text-xs leading-6 text-muted-foreground">
@@ -507,7 +505,7 @@ export function PlaybackTimeline({
                 </div>
               )}
             </div>
-            <div ref={tracksRef} className="relative min-w-0 flex-1 cursor-pointer">
+            <div ref={tracksRef} className="relative min-w-0 flex-1 cursor-pointer overflow-hidden">
               {trackWidth > 0 && (
                 <>
                   {rows.map((row) => (
@@ -557,8 +555,14 @@ function useElementWidth(ref: RefObject<HTMLElement | null>, remountKey: unknown
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    setWidth(element.clientWidth);
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const update = (next: number) => {
+      const rounded = Math.floor(next);
+      setWidth((current) => (current === rounded ? current : rounded));
+    };
+    update(element.clientWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) update(entry.contentRect.width);
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref, remountKey]);

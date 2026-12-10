@@ -326,6 +326,8 @@ export function useVideoPlaybackController({
     },
     [controlledFrameIndex, onFrameIndexChange],
   );
+  const setFrameIndexRef = useRef(setFrameIndex);
+  setFrameIndexRef.current = setFrameIndex;
 
   const performanceConfig = useMemo(
     () => resolveWorkbenchPerformanceTier(performanceTier),
@@ -343,6 +345,8 @@ export function useVideoPlaybackController({
       ),
     [frameTimetable, manifest?.metadata, manifest?.metadata_generation_id],
   );
+  const timebaseRef = useRef(timebase);
+  timebaseRef.current = timebase;
   const fps = timebase.fps;
   const frameCount = timebase.frameCount;
   const maxFrame = Math.max(0, frameCount - 1);
@@ -1237,6 +1241,12 @@ export function useVideoPlaybackController({
     const onEnded = () => {
       setIsPlaying(false);
       setJogPlayback(pausedJogPlaybackRef.current);
+      if (video.ended) {
+        const endedFrame = timeToFrame(video.currentTime, timebaseRef.current);
+        if (frameIndexRef.current !== endedFrame) {
+          setFrameIndexRef.current(endedFrame);
+        }
+      }
     };
     const onError = () => {
       setIsPlaying(false);

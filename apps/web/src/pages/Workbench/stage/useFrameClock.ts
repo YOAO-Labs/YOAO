@@ -271,6 +271,7 @@ export function useFrameClock({
         resolve,
       };
       pendingSeekRef.current = pending;
+      lastEmittedFrameRef.current = target;
       patchDiagnostics({ seekCount: diagnosticsRef.current.seekCount + 1 });
       latest.onFrameChange(target);
       const video = videoRef.current;
@@ -352,6 +353,7 @@ export function useFrameClock({
     cancelPendingSeek();
     setIsSeeking(false);
     nativeFrameRef.current = null;
+    lastEmittedFrameRef.current = null;
     setNativeFrame(null);
     return () => {
       cancelPendingSeek(false);
@@ -367,11 +369,15 @@ export function useFrameClock({
     let disposed = false;
     let frameHandle: number | null = null;
     const frameVideo = video as VideoWithFrameCallback;
+    const hasRvfc = typeof frameVideo.requestVideoFrameCallback === "function";
     const onSeeked = () => updateFrameFromTime(video.currentTime, "seeked", video, epoch);
-    const onTimeUpdate = () => updateFrameFromTime(video.currentTime, "timeupdate", video, epoch);
+    const onTimeUpdate = () => {
+      if (hasRvfc && latestRef.current.isPlaying && !video.ended) return;
+      updateFrameFromTime(video.currentTime, "timeupdate", video, epoch);
+    };
     video.addEventListener("seeked", onSeeked);
     video.addEventListener("timeupdate", onTimeUpdate);
-    if (typeof frameVideo.requestVideoFrameCallback === "function") {
+    if (hasRvfc) {
       const tick: VideoFrameCallback = (_now, metadata) => {
         if (disposed || identityRef.current.epoch !== epoch) return;
         updateFrameFromTime(metadata.mediaTime, "rvfc", video, epoch);
@@ -395,6 +401,14 @@ export function useFrameClock({
       activePending &&
       activePending.ownerEpoch === ownerEpoch &&
       activePending.frameIndex === frameIndex
+    ) {
+      return;
+    }
+    const maxFrame = Math.max(0, timebase.frameCount - 1);
+    if (
+      video.ended &&
+      frameIndex === maxFrame &&
+      timeToFrame(video.currentTime, timebase) === frameIndex
     ) {
       return;
     }
