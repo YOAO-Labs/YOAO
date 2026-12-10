@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from yoao_assets_images.contract import ClaimedNativePyramidRetirement
+from yoao_media_images.contract import ClaimedNativePyramidRetirement
 
 from app.modules.assets_cleanup.contract import ImageGarbageClaim
 from app.modules.assets_cleanup.worker import CleanupDataPort, run_cleanup_round

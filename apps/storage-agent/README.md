@@ -11,8 +11,8 @@ Agent 不监听入站端口，不加载 API 配置、数据库／Redis 连接、
 ```sh
 python3 -m venv /opt/aap-storage-agent
 /opt/aap-storage-agent/bin/pip install \
-  ./apps/_shared/filesystem_read \
-  ./apps/_shared/site_agent_contract \
+  ./packages/filesystem-read \
+  ./packages/site-agent-contract \
   ./apps/storage-agent
 ```
 
@@ -85,10 +85,9 @@ python3 -m venv /opt/aap-storage-agent
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 \
-PYTHONPATH=apps/storage-agent:apps/_shared/filesystem_read/src:apps/_shared/site_agent_contract/src \
+PYTHONPATH=apps/storage-agent:packages/filesystem-read/src:packages/site-agent-contract/src \
 apps/api/.venv/bin/python -m pytest \
-  apps/_shared/filesystem_read/tests \
-  apps/_shared/site_agent_contract/tests \
+  packages/site-agent-contract/tests \
   apps/storage-agent/tests -p no:cacheprovider
 ```
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import text
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import storage_access
 from app.services.content_snapshot import ContentError

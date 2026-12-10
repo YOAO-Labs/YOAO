@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from yoao_assets_mask_content.gc_client import MaskGcClient
-from yoao_assets_mask_content.gc_storage import S3MaskGcStore
+from yoao_mask_store.gc_client import MaskGcClient
+from yoao_mask_store.gc_storage import S3MaskGcStore
 
 from app.config import settings
 

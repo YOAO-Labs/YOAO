@@ -42,7 +42,7 @@ from collections.abc import Awaitable, Callable
 import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_assets_media.contract import InternalSourceRequest
+from yoao_media.contract import InternalSourceRequest
 
 from app.db.models.annotation import Annotation
 from app.db.models.project import Project

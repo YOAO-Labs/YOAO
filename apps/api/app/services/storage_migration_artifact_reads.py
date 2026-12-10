@@ -15,7 +15,7 @@ import uuid
 
 from sqlalchemy import text
 
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import (
     export_execution_context,

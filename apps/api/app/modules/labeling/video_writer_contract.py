@@ -25,8 +25,8 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_assets_mask_content.contract import MASK_PREFIX, MaskReference
-from yoao_assets_video_inputs.tracker import (
+from yoao_mask_store.contract import MASK_PREFIX, MaskReference
+from yoao_media_video_inputs.tracker import (
     TrackerExecutionSpec,
     TrackerVideoInputEvidence,
 )

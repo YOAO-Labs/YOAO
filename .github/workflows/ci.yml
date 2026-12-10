@@ -635,10 +635,10 @@ jobs:
         run: pip install uv
       - name: Run storage agent and portable contracts
         env:
-          PYTHONPATH: apps/storage-agent:apps/_shared/filesystem_read/src:apps/_shared/site_agent_contract/src
+          PYTHONPATH: apps/storage-agent:packages/filesystem-read/src:packages/site-agent-contract/src
         run: >-
           uv run --no-project --with pytest pytest -q --import-mode=importlib
-          apps/_shared/filesystem_read/tests apps/_shared/site_agent_contract/tests
+          packages/site-agent-contract/tests
           apps/storage-agent/tests --junitxml=storage-agent-test-results.xml
       - name: Upload storage agent results
         if: ${{ !cancelled() }}
@@ -722,7 +722,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/uv
-          key: ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('packages/python-sdk/uv.lock', 'packages/python-sdk/pyproject.toml', 'apps/_shared/*/uv.lock', 'apps/_shared/*/pyproject.toml', 'scripts/test-suites.json', 'scripts/run-ml-cpu-tests.sh') }}
+          key: ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('packages/*/uv.lock', 'packages/*/pyproject.toml', 'scripts/test-suites.json', 'scripts/run-ml-cpu-tests.sh') }}
           restore-keys: |
             ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-
       - name: Run suite

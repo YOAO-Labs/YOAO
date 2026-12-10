@@ -30,7 +30,7 @@ from typing import Any
 from datetime import datetime, timezone
 import uuid
 
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     ImageBackfillSelection,
     ImageSourceSelector,
     ReadImageGenerationRequest,

@@ -29,7 +29,7 @@
 
 - [模块部署与解耦台账](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment)：区分源码实现、消费者迁移、独立运行、历史环境采用及插件资格。
 - 原后端业务模块解耦计划（已退役并移除，现行架构口径见 [ADR-0211](../adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md)）。
-- [Inference 运行边界](../../apps/inference/README.md)、[Assets Source 运行边界](../../apps/assets-source/README.md)。
+- [Inference 运行边界](../../apps/inference/README.md)、[Storage Gateway 运行边界](../../apps/storage-gateway/README.md)。
 - [在线学习架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets)、[存储位置与连接器](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections)。
 - [API 静态装配](../../apps/api/app/api/v1/router.py)、[Celery 静态装配](../../apps/api/app/workers/celery_app.py)。
 - [格式适配器契约](../../apps/api/app/services/mask_formats/contracts.py)、[格式目录装配](../../apps/api/app/services/mask_formats/catalog.py)、[训练器插件运行器](../../apps/training-executor/training_executor/plugin_runner.py)。

@@ -673,8 +673,8 @@ class AnnotationService:
         accepted_input_sha256 = None
         accepted_video_input = None
         if "accepted_input" in meta_extra:
-            from yoao_assets_inputs import contract as accepted_inputs_contract
-            from yoao_assets_inputs.contract import InputFailure
+            from yoao_media_inputs import contract as accepted_inputs_contract
+            from yoao_media_inputs.contract import InputFailure
 
             raw_input = meta_extra.get("accepted_input")
             try:
@@ -741,8 +741,8 @@ class AnnotationService:
             accepted_input_sha256 = sha256
             write_scope = replace(write_scope, accepted_input_id=accepted_input_id)
         if "accepted_video_input" in meta_extra:
-            from yoao_assets_video_inputs import execution as video_execution
-            from yoao_assets_video_inputs.evidence import (
+            from yoao_media_video_inputs import execution as video_execution
+            from yoao_media_video_inputs.evidence import (
                 VideoEvidenceFailure,
                 VideoInputEvidence,
                 parse_prediction_evidence,
@@ -1065,7 +1065,7 @@ class AnnotationService:
                     sha256=accepted_input_sha256,
                 )
         if accepted_video_input is not None:
-            from yoao_assets_video_inputs.evidence import VideoEvidenceFailure
+            from yoao_media_video_inputs.evidence import VideoEvidenceFailure
             from app.services.accepted_video_inputs import (
                 attach_annotation_video_input_source,
             )

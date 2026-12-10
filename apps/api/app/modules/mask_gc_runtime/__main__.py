@@ -50,7 +50,7 @@ async def _poll(data, storage, *, worker_id, run_lock, poll_seconds):
 async def _serve(config, *, once: bool) -> None:
     import asyncpg
 
-    from yoao_assets_mask_content.gc_client import MaskGcClient
+    from yoao_mask_store.gc_client import MaskGcClient
     from app.services.mask_gc_core.coordinator import run_cycle
 
     from .api import create_app

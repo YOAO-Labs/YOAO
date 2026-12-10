@@ -383,7 +383,7 @@ class ExportService:
         return video_source_contract(project, task, item, metadata, scope)
 
     async def _video_source(self, dataset_item_id: uuid.UUID):
-        from yoao_assets_media.contract import InternalSourceRequest
+        from yoao_media.contract import InternalSourceRequest
 
         from app.services.assets_media import media_gateway
 

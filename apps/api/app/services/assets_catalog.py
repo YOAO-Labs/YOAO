@@ -37,10 +37,10 @@ from app.modules.assets_catalog.associations_contract import (
     ProjectDatasetsResult,
     decode_associations_reply,
 )
-from yoao_assets_images.contract import ReadImageSourceRequest
-from yoao_assets_images.transport import ImageSourceReference
-from yoao_assets_media.contract import MediaFailure, ReadSourceRequest
-from yoao_assets_media.transport import SourceReference
+from yoao_media_images.contract import ReadImageSourceRequest
+from yoao_media_images.transport import ImageSourceReference
+from yoao_media.contract import MediaFailure, ReadSourceRequest
+from yoao_media.transport import SourceReference
 
 from app.services.assets_media import browser_media_url, media_gateway
 from app.services.image_source_references import image_source_references

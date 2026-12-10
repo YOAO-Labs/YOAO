@@ -356,7 +356,7 @@ async def seed(
         )
         for ds_id, disp, data_type in ds_rows.all():
             if data_type == "image":
-                from yoao_assets_images.contract import ImageBackfillSelection
+                from yoao_media_images.contract import ImageBackfillSelection
                 from app.services.assets_images import image_policy
                 from scripts.image_media_backfill import accept_image_backfill
 
@@ -475,7 +475,7 @@ async def _seed_online_training_profile(*, cache_dir, asset_dir, offline) -> Non
                     f"  {'add ' if created else 'keep'}  {PROJECT_DISPLAY_ID} "
                     f"task={task} baseline=ready version={version.id} images=8 split=4/4"
                 )
-        from yoao_assets_images.contract import ImageBackfillSelection
+        from yoao_media_images.contract import ImageBackfillSelection
         from app.services.assets_images import image_policy
         from scripts.image_media_backfill import accept_image_backfill
 

@@ -39,8 +39,8 @@ from yoao_inference.gpu.contracts import (
     GPUArbiterErrorCode,
     gpu_arbiter_failure_record,
 )
-from yoao_assets_video_inputs import tracker as tracker_inputs
-from yoao_assets_video_inputs.tracker import TrackerFailure
+from yoao_media_video_inputs import tracker as tracker_inputs
+from yoao_media_video_inputs.tracker import TrackerFailure
 from app.config import settings
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task

@@ -395,7 +395,7 @@ def _remove_native_scope(target, owner, receipts, checkpoint):
 
 
 async def _retire_native_outputs(control, control_url, cleanup_file):
-    from yoao_assets_media_runtime.fixture_native_outputs import load_target_file
+    from yoao_media_runtime.fixture_native_outputs import load_target_file
 
     target = load_target_file(
         cleanup_file,
@@ -465,7 +465,7 @@ async def retire_dataset(db, run_id, dataset_id, control_url, *, native_cleanup_
         "pyramid_output": image_pyramid_objects.retire_fixture,
         "video_output": video_derivative_objects.retire_fixture,
     }
-    from yoao_assets_media_runtime.fixture_native_outputs import load_target_file
+    from yoao_media_runtime.fixture_native_outputs import load_target_file
 
     cleanup = load_target_file(
         native_cleanup_file,

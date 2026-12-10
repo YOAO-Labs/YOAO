@@ -37,7 +37,7 @@ from tests.native_signer_support import (
     READER_TOKEN_SETTING,
     WRITER_TOKEN_SETTING,
 )
-from yoao_assets_images.native_storage_contract import (
+from yoao_media_images.native_storage_contract import (
     NATIVE_RETIREMENT_REFERENCES_PATH,
     NATIVE_WRITE_REFERENCE_PATH,
 )

@@ -55,7 +55,7 @@ def plan_video_task_segments(
     plans: tuple[VideoFrameTaskPlan, ...], chunk_size: int
 ) -> tuple[list[dict], int]:
     """Chunk frozen selected ordinals without consulting mutable video metadata."""
-    from yoao_assets_video_inputs import values as video_values
+    from yoao_media_video_inputs import values as video_values
 
     size = min(max(1, int(chunk_size)), video_values.PAGE_SIZE)
     segments = []
@@ -423,7 +423,7 @@ def _write_scope_matches_video_source(write_scope, plan) -> bool:
 
 
 async def _read_video_time_entries(gateway, plan, *, actor_id, ordinals):
-    from yoao_assets_video_inputs import values as video_values
+    from yoao_media_video_inputs import values as video_values
 
     if not ordinals or any(type(value) is not int or value < 1 for value in ordinals):
         raise ValueError("frame segment contains invalid selected ordinals")
@@ -580,9 +580,9 @@ async def _run_segment(
         capture_labeling_write_scope,
     )
     from app.services.labeling_write_guard import lock_labeling_write
-    from yoao_assets_video_inputs import evidence as video_evidence
-    from yoao_assets_video_inputs import execution as video_execution
-    from yoao_assets_video_inputs.execution import VideoInputFailure
+    from yoao_media_video_inputs import evidence as video_evidence
+    from yoao_media_video_inputs import execution as video_execution
+    from yoao_media_video_inputs.execution import VideoInputFailure
 
     task_id = segment["task_id"]
     input_id = segment["input_id"]

@@ -405,7 +405,7 @@ async def import_nuscenes(
     flush 到调用方事务。返回 {"dataset_id", "scenes": [{"name", "frames"}...],
     "total_items"}。
     """
-    from yoao_assets_source.operator_contract import (
+    from yoao_storage_gateway.operator_contract import (
         EnsureOperatorNuScenesDatasetRequest,
         NuScenesDatasetSpec,
         OperatorDimensions,

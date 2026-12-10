@@ -5,7 +5,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from yoao_assets_mask_content.contract import MaskContentFailure
+from yoao_mask_store.contract import MaskContentFailure
 from app.modules.workspace.configuration_policy import ConfigurationPolicyError
 from app.config import settings
 from app.api.v1.router import api_router
@@ -70,7 +70,7 @@ if settings.sentry_dsn:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from yoao_assets_media_runtime.additional_original import (
+    from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
 

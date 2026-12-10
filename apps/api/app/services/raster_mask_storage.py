@@ -25,7 +25,7 @@ from app.modules.labeling.mask_edit_contract import (
     ReserveRasterMaskUpload,
 )
 
-from yoao_assets_mask_content.contract import (
+from yoao_mask_store.contract import (
     GetRequest,
     MaskContentFailure,
     MaskReference,

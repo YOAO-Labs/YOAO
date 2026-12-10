@@ -122,7 +122,7 @@ def _restore_request(value: dict) -> ApplyPredictionResultRequest:
             value[key] = uuid.UUID(value[key])
     value["write_scope"] = restore_write_scope(value["write_scope"])
     if value["accepted_video_input"] is not None:
-        from yoao_assets_video_inputs.evidence import (
+        from yoao_media_video_inputs.evidence import (
             VideoInputEvidence,
             parse_prediction_evidence,
         )

@@ -15,9 +15,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from yoao_assets_media import contract as c
-from yoao_assets_media.client import MediaClient
-from yoao_assets_media_runtime.database import validate_native_result
+from yoao_media import contract as c
+from yoao_media.client import MediaClient
+from yoao_media_runtime.database import validate_native_result
 from app.config import settings
 from app.services.assets_executor_db import executor_sessions
 
@@ -68,7 +68,7 @@ class SqlAlchemyMediaDatabase:
             ):
                 if not self.source_connection_pinned:
                     raise c.MediaFailure("storage_unavailable")
-                from yoao_assets_media_runtime.fixture_native_outputs import (
+                from yoao_media_runtime.fixture_native_outputs import (
                     claim_admission,
                     scan_admission,
                     source_admission,
@@ -155,8 +155,8 @@ class _IndependentMediaDatabase:
 
 
 def media_storage(*, control: bool = False):
-    from yoao_assets_media_runtime.storage import S3MediaStorage
-    from yoao_assets_media_runtime.additional_original import (
+    from yoao_media_runtime.storage import S3MediaStorage
+    from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
 
@@ -223,8 +223,8 @@ async def _wake(job_id: UUID | None, generation: int):
 
 def _executor(*, session_factory=None):
     from app.services.media_probe import configured_probe_client
-    from yoao_assets_media_runtime.config import MediaExecutionSettings
-    from yoao_assets_media_runtime.worker import MediaExecutor
+    from yoao_media_runtime.config import MediaExecutionSettings
+    from yoao_media_runtime.worker import MediaExecutor
 
     return MediaExecutor(
         _IndependentMediaDatabase(session_factory),
@@ -422,7 +422,7 @@ def media_gateway(
             timeout_seconds=settings.assets_media_timeout_seconds,
         )
     else:
-        from yoao_assets_media_runtime.control import MediaControl
+        from yoao_media_runtime.control import MediaControl
 
         if caller_transaction:
             if db is None:
@@ -480,7 +480,7 @@ async def maintain_video_media():
 
 
 def media_http_error(exc: c.MediaFailure) -> HTTPException:
-    from yoao_assets_media_runtime.api import error_status
+    from yoao_media_runtime.api import error_status
 
     messages = {
         "source_missing": "Video not found",

@@ -2,7 +2,7 @@ services:
   assets-source:
     build:
       context: .
-      dockerfile: apps/assets-source/Dockerfile
+      dockerfile: apps/storage-gateway/Dockerfile
     environment:
       ASSETS_SOURCE_DATABASE_URL_FILE: /run/secrets/assets_source_database_url
       ASSETS_SOURCE_TOKEN_FILE: /run/secrets/assets_source_token

@@ -47,6 +47,7 @@
 
 ### Changed
 
+- 后端独立模块目录与包命名收敛：`apps/assets-media`、`apps/assets-mask-content`、`apps/assets-source` 分别更名为 `apps/media`（`yoao-media`）、`apps/mask-store`（`yoao-mask-store`）、`apps/storage-gateway`（`yoao-storage-gateway`）并同步更新 Python 导入命名空间与 Dockerfile 构建路径；共享基础包与插件依赖清单由 `apps/_shared` 合并至 `packages/`；非生产 Go 实验切片迁至 `experiments/audit-summary`。既有线协议（`aap-assets-*/v1`）、PostgreSQL schema 与部署环境变量保持不变。
 - 中英混排与跨平台字体对齐优化：引入自托管分片可变中文字体 `@fontsource-variable/noto-sans-sc`（剔除重复拉丁分片并在构建期统一注入与 `Geist Variable` 对齐的 `size-adjust` / `ascent-override` / `descent-override` 度量校准），同时为本地系统回退字体补充按 `400 / 500 / 600` 字重拆分的校准别名以消除加载切换抖动；统一共享 `Badge`、手写胶囊与 `<kbd>` 按键帽为 `leading-none` 基线，清理全站未定义 `mono` 类名与落入 `font-mono` 的中文文案，并在样式校验脚本中固化对应防回归规则。
 - 项目设置全部面板统一为平坦分区与标准控件交互：基本信息、类别与属性、工作台规范与视频采样统一采用显式保存栏与离开提醒，负责人转移与删除项目收拢至「基本信息」页内（兼容旧 `?section=owner`/`danger` 链接）；类别与对象属性统一为支持分区折叠与弹窗新增/编辑的列表视图，并在停用工具时原地置灰保留配置；数据集关联支持搜索与无限加载，批次列表新增搜索筛选、溢出菜单与看板单点流转并在操作历史中补充批量通过与批量驳回记录，开工准备支持手动刷新与暂停自动刷新，标注指引删图增加引用提示与二次确认。
 - 标注和质检队列可搜索批次、按标注类别查找任务。批次卡显示分段进度和返工反馈；审核员可以直接处理单项或勾选多项，并在同一个弹窗内选择退回原因和填写说明。

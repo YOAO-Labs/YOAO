@@ -2298,7 +2298,7 @@ async def _prepare_fixture_image_pyramid(
     """Keep the fixture admission until the real image owner completes this pyramid."""
     from app.db.models.fixture_run import FixtureNativeMediaWorkIntent
     from app.services.assets_images import image_gateway, image_policy
-    from yoao_assets_images.contract import (
+    from yoao_media_images.contract import (
         ImageSourceSelector,
         PyramidWorkSpec,
         ReadImageSourceRequest,
@@ -4928,7 +4928,7 @@ async def seed_tracker_review(
 
 
 async def _stage_tracker_review_fixture(db, captured, source_ids, source_versions):
-    from yoao_assets_video_inputs.tracker import TrackerFailure
+    from yoao_media_video_inputs.tracker import TrackerFailure
     from app.modules.labeling.video_control_contract import StartWorkerJob
     from app.modules.labeling.preannotation_results.contract import json_bytes
     from app.modules.labeling.preannotation_results.video_execution_planner import (
@@ -5649,7 +5649,7 @@ async def prepare_raster_images(
         FixtureRunResource,
     )
     from app.services.assets_images import image_gateway, image_policy
-    from yoao_assets_images.contract import (
+    from yoao_media_images.contract import (
         ImageSourceSelector,
         PrepareImageMediaRequest,
         ReadImageSourceRequest,

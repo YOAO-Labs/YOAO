@@ -2,7 +2,7 @@ services:
   assets-import:
     build:
       context: .
-      dockerfile: apps/assets-source/Dockerfile.import
+      dockerfile: apps/storage-gateway/Dockerfile.import
     environment:
       ASSETS_IMPORT_DATABASE_URL_FILE: /run/secrets/assets_import_database_url
       ASSETS_IMPORT_VERIFY_TOKEN_FILE: /run/secrets/assets_import_verify_token
@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
-      test: [CMD, python, -m, yoao_assets_source_import, --healthcheck]
+      test: [CMD, python, -m, yoao_storage_gateway_import, --healthcheck]
       interval: 30s
       timeout: 10s
       start_period: 30s

@@ -2,10 +2,10 @@ FROM python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145
 RUN python -m pip install --no-cache-dir uv==0.11.29
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never
 WORKDIR /src/apps/inference
-COPY apps/_shared/owner_data /src/apps/_shared/owner_data
+COPY packages/owner-data /src/packages/owner-data
 COPY packages/python-sdk /src/packages/python-sdk
-COPY apps/_shared/workspace_contract /src/apps/_shared/workspace_contract
-COPY apps/assets-mask-content /src/apps/assets-mask-content
+COPY packages/workspace-contract /src/packages/workspace-contract
+COPY apps/mask-store /src/apps/mask-store
 COPY apps/inference/pyproject.toml apps/inference/uv.lock ./
 RUN uv sync --frozen --no-dev --extra runtime --no-install-project
 COPY apps/inference/src ./src

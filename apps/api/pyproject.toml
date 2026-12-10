@@ -8,9 +8,9 @@ dependencies = [
     "yoao-workspace-contract",
     "yoao-inference",
     "yoao-sdk[protocol]",
-    "yoao-assets-media[client,runtime]",
-    "yoao-assets-mask-content[client,storage]",
-    "yoao-assets-source",
+    "yoao-media[client,runtime]",
+    "yoao-mask-store[client,storage]",
+    "yoao-storage-gateway",
     "yoao-media-probe[client]",
     "yoao-filesystem-read",
     "yoao-site-agent-contract",
@@ -45,17 +45,17 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-yoao-owner-data = { path = "../_shared/owner_data", editable = true }
+yoao-owner-data = { path = "../../packages/owner-data", editable = true }
 yoao-inference = { path = "../inference", editable = true }
 yoao-sdk = { path = "../../packages/python-sdk", editable = true }
-yoao-assets-media = { path = "../assets-media", editable = true }
-yoao-assets-mask-content = { path = "../assets-mask-content", editable = true }
-yoao-assets-source = { path = "../assets-source", editable = true }
-yoao-audit-contract = { path = "../_shared/audit_contract", editable = true }
+yoao-media = { path = "../media", editable = true }
+yoao-mask-store = { path = "../mask-store", editable = true }
+yoao-storage-gateway = { path = "../storage-gateway", editable = true }
+yoao-audit-contract = { path = "../../packages/audit-contract", editable = true }
 yoao-media-probe = { path = "../media-probe", editable = true }
-yoao-filesystem-read = { path = "../_shared/filesystem_read", editable = true }
-yoao-site-agent-contract = { path = "../_shared/site_agent_contract", editable = true }
-yoao-workspace-contract = { path = "../_shared/workspace_contract", editable = true }
+yoao-filesystem-read = { path = "../../packages/filesystem-read", editable = true }
+yoao-site-agent-contract = { path = "../../packages/site-agent-contract", editable = true }
+yoao-workspace-contract = { path = "../../packages/workspace-contract", editable = true }
 
 [project.optional-dependencies]
 test = [

@@ -18,7 +18,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yoao_audit_contract import ProjectDeletionAuditContext
-from yoao_assets_source.connections_contract import (
+from yoao_storage_gateway.connections_contract import (
     CreateConnectionRequest,
     DeleteConnectionRequest,
     ReadConnectionRequest,
@@ -227,7 +227,7 @@ async def update_connection(
     if api_key_id:
         import uuid as _uuid
 
-        from yoao_assets_source.connections_contract import (
+        from yoao_storage_gateway.connections_contract import (
             ConnectionAuthorityProof,
         )
         from app.services.identity_account_lock_data import (

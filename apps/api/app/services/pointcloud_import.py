@@ -7,7 +7,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_source.frame_layout import (
+from yoao_storage_gateway.frame_layout import (
     PreparedDatasetItem,
     PreparedPointCloudFrame,
     group_frames,

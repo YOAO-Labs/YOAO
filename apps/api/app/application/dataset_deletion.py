@@ -37,8 +37,8 @@ from app.db.models.task_lock import AnnotationDraft, TaskLock
 from app.db.models.user import User
 from app.db.models.video_tracker_job import VideoTrackerJob
 from app.services.assets_source import AssetsSourceGateway
-from yoao_assets_source.contract import SourceDeletionRequest
-from yoao_assets_source.deletion_contract import DatasetSourceDeletionReceipt
+from yoao_storage_gateway.contract import SourceDeletionRequest
+from yoao_storage_gateway.deletion_contract import DatasetSourceDeletionReceipt
 from yoao_audit_contract import ProjectDeletionAuditContext
 from yoao_workspace_contract.access import (
     ProjectAccessPolicyFailure,

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from tempfile import SpooledTemporaryFile
 from typing import Literal
-from yoao_assets_media.contract import (
+from yoao_media.contract import (
     MediaFailure,
     MetadataSpec,
     RequestWorkRequest,
@@ -25,21 +25,21 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_source.contract import (
+from yoao_storage_gateway.contract import (
     SourceDeletionRequest,
     UploadCompleteRequest,
     UploadInitRequest,
 )
-from yoao_assets_source.import_contract import ImportLimits
-from yoao_assets_source.ingest_contract import (
+from yoao_storage_gateway.import_contract import ImportLimits
+from yoao_storage_gateway.ingest_contract import (
     IngestAuthority,
     IngestCommand,
     IngestReceipt,
     ZIP_MAX_BYTES,
 )
-from yoao_assets_source.connectors.base import SourcePathError
-from yoao_assets_source.connectors.host_guard import ConnectorHostDenied
-from yoao_assets_source.connectors.registry import (
+from yoao_storage_gateway.connectors.base import SourcePathError
+from yoao_storage_gateway.connectors.host_guard import ConnectorHostDenied
+from yoao_storage_gateway.connectors.registry import (
     target_host as connector_target_host,
     validate_source_path as validate_connector_source_path,
 )

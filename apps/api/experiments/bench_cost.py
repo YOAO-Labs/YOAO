@@ -22,7 +22,7 @@ import pydantic
 
 API_DIR = Path(__file__).resolve().parents[1]
 ROOT = Path(__file__).resolve().parents[3]
-GO_DIR = ROOT / "apps/audit-summary"
+GO_DIR = ROOT / "experiments/audit-summary"
 sys.path.insert(0, str(API_DIR))
 
 from app.services.audit_summary import build_monthly_summary  # noqa: E402

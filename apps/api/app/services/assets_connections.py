@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_source.connections_contract import (
+from yoao_storage_gateway.connections_contract import (
     CONNECTION_NATIVE_ARGUMENTS,
     CONNECTION_NATIVE_OPERATIONS,
     CONNECTION_NATIVE_SIGNATURES,
@@ -37,7 +37,7 @@ from yoao_assets_source.connections_contract import (
     decode_connection_reply,
     require_connection_scope,
 )
-from yoao_assets_source.saved_io import SavedIOError, valid_token
+from yoao_storage_gateway.saved_io import SavedIOError, valid_token
 from app.config import assets_source_scoped_token, settings
 
 _RESULT = TypeVar("_RESULT", bound=BaseModel)
@@ -237,7 +237,7 @@ class AssetsConnectionsGateway:
         self.db = db
 
     def _workflow(self):
-        from yoao_assets_source.connections_workflow import (
+        from yoao_storage_gateway.connections_workflow import (
             ConnectionsOptions,
             ConnectionsWorkflow,
         )

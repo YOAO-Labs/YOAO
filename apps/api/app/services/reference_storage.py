@@ -11,13 +11,13 @@ from app.config import settings
 from app.services import filesystem_storage as fs, storage_access
 from app.services.saved_io import saved_io_client
 from app.services.storage_registry_data import get_connection
-from yoao_assets_source.reference_protocol import (
+from yoao_storage_gateway.reference_protocol import (
     ReferenceError,
     qualified_sftp_root,
     s3_anchor,
     sftp_anchor,
 )
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 _PREPARE = text(
     "SELECT yoao_assets_v1.prepare_reference_io("

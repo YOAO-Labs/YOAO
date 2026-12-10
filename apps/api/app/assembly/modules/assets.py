@@ -26,9 +26,9 @@ def _celery_image_executor(settings: Any) -> bool:
 MANIFEST = BuiltinModuleManifest(
     module_id="assets",
     owner_packages=(
-        "yoao-assets-media",
-        "yoao-assets-mask-content",
-        "yoao-assets-source",
+        "yoao-media",
+        "yoao-mask-store",
+        "yoao-storage-gateway",
         "yoao-media-probe",
         "yoao-filesystem-read",
         "yoao-site-agent-contract",

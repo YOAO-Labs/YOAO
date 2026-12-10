@@ -212,8 +212,8 @@ class AssetsSpatialGateway:
         from app.modules.assets_catalog.spatial_workflow import (
             CalibrationSourceOwnershipError,
         )
-        from yoao_assets_images.contract import OriginalRead
-        from yoao_assets_images_runtime.original_read import admitted_original
+        from yoao_media_images.contract import OriginalRead
+        from yoao_media_images_runtime.original_read import admitted_original
         from app.services import storage_access
         from app.services.assets_images import image_storage
 

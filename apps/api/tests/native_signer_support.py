@@ -173,8 +173,8 @@ def start_native_signer(tmp_path: Path) -> NativeSigner:
         "PATH": os.environ.get("PATH", ""),
         "PYTHONPATH": os.pathsep.join(
             (
-                str(ROOT / "apps/assets-source/src"),
-                str(ROOT / "apps/assets-media/src"),
+                str(ROOT / "apps/storage-gateway/src"),
+                str(ROOT / "apps/media/src"),
             )
         ),
         "TMPDIR": str(tmp_path),
@@ -219,7 +219,7 @@ def start_native_signer(tmp_path: Path) -> NativeSigner:
     log_path = tmp_path / "native-source-signer.log"
     stream = log_path.open("wb")
     process = subprocess.Popen(
-        [sys.executable, "-m", "yoao_assets_source_runtime"],
+        [sys.executable, "-m", "yoao_storage_gateway_runtime"],
         cwd=ROOT,
         env=environment,
         stdin=subprocess.DEVNULL,

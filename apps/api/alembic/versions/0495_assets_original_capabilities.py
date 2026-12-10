@@ -11,7 +11,7 @@ branch_labels = depends_on = None
 
 
 def upgrade() -> None:
-    source = files("yoao_assets_source").joinpath("0495_original_capabilities.sql")
+    source = files("yoao_storage_gateway").joinpath("0495_original_capabilities.sql")
     for statement in source.read_text(encoding="utf-8").split("-- aap-statement-break"):
         if statement.strip():
             op.execute(

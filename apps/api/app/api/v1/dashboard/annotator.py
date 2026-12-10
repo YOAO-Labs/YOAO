@@ -22,7 +22,7 @@ from app.deps import (
 )
 from app.db.models.project_member import ProjectMember
 from app.services.directory_policy import legacy_cover_facts
-from yoao_assets_media.contract import ReadSourceRequest
+from yoao_media.contract import ReadSourceRequest
 from app.services.labeling_discussion_relations import task_event_facts
 from app.db.enums import UserRole, TaskStatus, ProjectRole
 from app.schemas.dashboard import (

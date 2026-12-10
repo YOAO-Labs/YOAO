@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "packages/python-sdk"
-SHARED = ROOT / "apps/_shared"
+PACKAGES = ROOT / "packages"
 REPOSITORY_ONLY = ("tests/test_openapi_contract.py",)
 
 
@@ -137,7 +137,7 @@ assert result.returncode == 1 and json.loads(result.stderr)['kind'] == 'dependen
             "--find-links",
             ROOT / ".artifacts/python/plugin-sdk",
             "--requirements",
-            SHARED / "requirements-plugin-runtime.txt",
+            PACKAGES / "requirements-plugin-runtime.txt",
         )
         run("uv", "pip", "check", "--python", python)
         run(python.parent / "yoao", "--version")

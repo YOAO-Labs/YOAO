@@ -21,8 +21,8 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_assets_mask_content.contract import validate_object_key
-from yoao_assets_mask_content.gc_contract import (
+from yoao_mask_store.contract import validate_object_key
+from yoao_mask_store.gc_contract import (
     DeleteOperationStatus,
     GcCursor,
     GcScanPage,

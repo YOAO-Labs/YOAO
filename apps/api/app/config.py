@@ -11,8 +11,11 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import make_url
-from yoao_assets_source.reference_protocol import SftpReferenceRoot, validate_sftp_roots
-from yoao_assets_source.saved_io import READ_WRITE_SCOPES, SavedIOError, valid_token
+from yoao_storage_gateway.reference_protocol import (
+    SftpReferenceRoot,
+    validate_sftp_roots,
+)
+from yoao_storage_gateway.saved_io import READ_WRITE_SCOPES, SavedIOError, valid_token
 
 from yoao_inference.gpu.settings import (
     GPUArbiterMode,

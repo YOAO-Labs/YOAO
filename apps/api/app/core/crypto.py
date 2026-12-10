@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from yoao_assets_source.connectors.crypto import (
+from yoao_storage_gateway.connectors.crypto import (
     ConnectorCryptoError as PortableConnectorCryptoError,
     ConnectorCryptoNotConfigured as PortableConnectorCryptoNotConfigured,
     decrypt_secret as _decrypt_secret,

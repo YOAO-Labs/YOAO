@@ -7,7 +7,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from botocore.exceptions import ClientError
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import storage_access, storage_registry_data
 from app.services.saved_io import saved_io_client

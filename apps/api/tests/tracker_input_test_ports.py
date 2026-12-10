@@ -22,7 +22,7 @@ from app.services.video_tracking.adapters import (
     TrackerPropagationResult,
     _response_digest,
 )
-from yoao_assets_video_inputs import tracker as t
+from yoao_media_video_inputs import tracker as t
 from app.db.models.annotation import Annotation
 from app.db.models.dataset import DatasetItem
 from app.db.models.task import Task
@@ -733,7 +733,7 @@ def create_tracker_input_owner_fakes(db_session, monkeypatch):
         def _execution_snapshot(execution):
             import hashlib
 
-            from yoao_assets_video_inputs.tracker import (
+            from yoao_media_video_inputs.tracker import (
                 TrackerCorrectionMaskSnapshot,
                 TrackerExecutionSpec,
                 TrackerSourceAnnotationSnapshot,

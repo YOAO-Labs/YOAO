@@ -15,8 +15,8 @@ from pydantic import (
     model_validator,
 )
 
-from yoao_assets_images.contract import IMAGE_GARBAGE_BATCH_LIMIT
-from yoao_assets_source.deletion_contract import CleanupBucket
+from yoao_media_images.contract import IMAGE_GARBAGE_BATCH_LIMIT
+from yoao_storage_gateway.deletion_contract import CleanupBucket
 
 _IMAGE_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 IMAGE_GARBAGE_PREFIX_PATTERN = (

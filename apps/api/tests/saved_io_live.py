@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet
 import httpx
 from sqlalchemy.engine import make_url
-from yoao_assets_source.saved_io import TOKEN_SETTINGS
+from yoao_storage_gateway.saved_io import TOKEN_SETTINGS
 
 from app.config import settings
 from tests.m2b_business_stack import _port, _spawn, _wait_http
@@ -74,7 +74,7 @@ def real_source(
             processes,
             directory,
             log_name,
-            [sys.executable, "-m", "yoao_assets_source_runtime"],
+            [sys.executable, "-m", "yoao_storage_gateway_runtime"],
             {
                 "PATH": os.defpath,
                 "PYTHONDONTWRITEBYTECODE": "1",

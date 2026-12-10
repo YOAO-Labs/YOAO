@@ -11,9 +11,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_inputs import contract as c
-from yoao_assets_inputs.client import InputClient
-from yoao_assets_inputs_runtime.database import validate_native_result
+from yoao_media_inputs import contract as c
+from yoao_media_inputs.client import InputClient
+from yoao_media_inputs_runtime.database import validate_native_result
 from app.config import settings
 from app.services.assets_executor_db import executor_sessions
 
@@ -150,10 +150,10 @@ class InputGateway:
 @asynccontextmanager
 async def input_gateway(*, session_factory=None):
     local_execution = settings.assets_image_executor == "celery"
-    from yoao_assets_images_runtime.control import ImageControl
-    from yoao_assets_inputs_runtime.control import InputControl
-    from yoao_assets_inputs_runtime.storage import S3InputStorage
-    from yoao_assets_inputs_runtime.worker import InputExecutor
+    from yoao_media_images_runtime.control import ImageControl
+    from yoao_media_inputs_runtime.control import InputControl
+    from yoao_media_inputs_runtime.storage import S3InputStorage
+    from yoao_media_inputs_runtime.worker import InputExecutor
     from app.services.assets_images import (
         _IndependentImageDatabase,
         image_policy,

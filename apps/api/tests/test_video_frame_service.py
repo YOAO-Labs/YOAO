@@ -34,7 +34,7 @@ from tests.video_derivative_fixtures import (
 )
 from tests.factory import build_tool_bindings
 from app.services.assets_media import SqlAlchemyMediaDatabase
-from yoao_assets_media.contract import ReadSourceRequest, WorkStatusRequest
+from yoao_media.contract import ReadSourceRequest, WorkStatusRequest
 from app.services.video_frame_service import (
     build_context_from_dataset_item,
     list_chunks,

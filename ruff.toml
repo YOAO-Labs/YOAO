@@ -13,7 +13,7 @@ extend-select = ["PT014"]
 
 [per-file-target-version]
 "apps/api/**" = "py311"
-"apps/assets-media/**" = "py311"
-"apps/assets-source/**" = "py311"
+"apps/media/**" = "py311"
+"apps/storage-gateway/**" = "py311"
 "packages/python-sdk/**" = "py311"
 "scripts/*.py" = "py311"

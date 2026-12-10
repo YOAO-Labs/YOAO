@@ -340,8 +340,8 @@ def test_changed_head_get_identity_is_rejected_and_stream_closed(monkeypatch):
 async def test_scanned_aliases_are_used_by_scene_frame_grouping_and_export(
     db_session, super_admin, monkeypatch
 ):
-    from yoao_assets_source.frame_layout import PreparedDatasetItem
-    from yoao_assets_source.scene_layout import _split_into_scene_groups
+    from yoao_storage_gateway.frame_layout import PreparedDatasetItem
+    from yoao_storage_gateway.scene_layout import _split_into_scene_groups
     from app.services.pointcloud_import import group_frames
     from app.services.exporting.packaging import relative_path_from_file_path
 

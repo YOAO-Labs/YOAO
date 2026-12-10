@@ -777,8 +777,8 @@ class LocalResources:
             asyncio.run(self.owned_runtime_role(action, purpose=purpose))
 
     async def prepare_assets_worker_roles(self) -> None:
-        from yoao_assets_images_runtime.health import check_connection as check_image
-        from yoao_assets_media_runtime.health import (
+        from yoao_media_images_runtime.health import check_connection as check_image
+        from yoao_media_runtime.health import (
             check_worker_connection as check_video,
         )
 
@@ -1391,8 +1391,8 @@ class LocalResources:
         from cryptography.fernet import Fernet
         from sqlalchemy import select
         from sqlalchemy.ext.asyncio import async_sessionmaker
-        from yoao_assets_source.connectors.crypto import decrypt_secret
-        from yoao_assets_source.connectors.host_guard import (
+        from yoao_storage_gateway.connectors.crypto import decrypt_secret
+        from yoao_storage_gateway.connectors.host_guard import (
             assert_host_allowed,
             normalize_allowlist,
         )

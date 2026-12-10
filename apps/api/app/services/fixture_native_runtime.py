@@ -752,7 +752,7 @@ class FixtureNativeRuntime:
             raise
 
     async def _start_children(self, run_id, run, resources, identity, profiles):
-        from yoao_assets_media_runtime import fixture_output_capabilities
+        from yoao_media_runtime import fixture_output_capabilities
 
         listener, observed = await _settled_thread(
             _reserve_proxy, resources, identity, run_id, run["listener"]
@@ -808,8 +808,8 @@ class FixtureNativeRuntime:
                 _require(time.monotonic() < deadline, "fixture_native_proxy_not_ready")
                 await asyncio.sleep(0.1)
         for kind, module in (
-            ("image-worker", "yoao_assets_images_runtime.worker"),
-            ("media-worker", "yoao_assets_media_runtime.worker"),
+            ("image-worker", "yoao_media_images_runtime.worker"),
+            ("media-worker", "yoao_media_runtime.worker"),
         ):
             environment = _base_environment(self.environment)
             environment.update(profiles[kind])

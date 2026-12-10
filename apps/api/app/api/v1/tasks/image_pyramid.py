@@ -6,13 +6,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     ImageFailure,
     PrepareOwnedPyramidRequest,
     RetryOwnedPyramidRequest,
     http_error_status,
 )
-from yoao_assets_images.transport import ImageOverviewRequest, ImageTileRequest
+from yoao_media_images.transport import ImageOverviewRequest, ImageTileRequest
 
 from app.api.v1.tasks._shared import (
     _load_task_or_404,

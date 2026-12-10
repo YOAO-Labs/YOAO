@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     ClaimNativePyramidRetirementRequest,
     ClaimedNativePyramidRetirement,
     CompleteNativePyramidRetirementPageRequest,
@@ -25,8 +25,8 @@ from yoao_assets_images.contract import (
     NativePyramidRetirementPage,
     PrepareNativePyramidRetirementPageRequest,
 )
-from yoao_assets_images.native_storage_client import NativePyramidStorageClient
-from yoao_assets_images.native_storage_contract import (
+from yoao_media_images.native_storage_client import NativePyramidStorageClient
+from yoao_media_images.native_storage_contract import (
     NativePyramidRetirementIoRequest,
     NativePyramidRetirementPrefixIoRequest,
     NativePyramidSignedMember,

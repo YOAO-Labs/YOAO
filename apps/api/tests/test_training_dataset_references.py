@@ -687,7 +687,7 @@ async def test_real_s3_reference_source_enters_training_freeze(
     from app.db.models.dataset_source import DatasetScanEntry
     from app.db.models.storage_connection import StorageConnection
     from app.schemas.dataset_source import DatasetSourceCreate
-    from yoao_assets_source.connectors import host_guard
+    from yoao_storage_gateway.connectors import host_guard
     from app.services import connector_guard, dataset_scans, storage_location
     from app.application.dataset_reference_registration import register_entry
     from tests import live_provider_guard
@@ -758,7 +758,7 @@ async def test_real_s3_reference_source_enters_training_freeze(
             )
             originals[name] = written.get("VersionId")
         from tests.reference_provider_fixture import use_provider
-        from yoao_assets_source_runtime import reference_readers as backend
+        from yoao_storage_gateway_runtime import reference_readers as backend
 
         location = await storage_location.register_connection(db, connection)
         await db.commit()

@@ -16,7 +16,7 @@ _SQL = Path(__file__).resolve().parents[1] / "sql"
 def upgrade() -> None:
     for resource in (
         files("yoao_inference.sql").joinpath("0489_inference_prediction_runtime.sql"),
-        files("yoao_assets_media.sql").joinpath("0489_prediction_input_leases.sql"),
+        files("yoao_media.sql").joinpath("0489_prediction_input_leases.sql"),
         _SQL / "0489_prediction_retry_pipeline_failure.sql",
     ):
         source = resource.read_text(encoding="utf-8")

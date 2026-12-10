@@ -27,7 +27,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
-from yoao_assets_source.operator_contract import (
+from yoao_storage_gateway.operator_contract import (
     OPERATOR_BATCH_SIZE,
     CreateOperatorImageDatasetRequest,
     OperatorSourceEntry,

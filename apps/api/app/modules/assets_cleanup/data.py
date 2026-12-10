@@ -8,7 +8,7 @@ from uuid import UUID
 import asyncpg
 from pydantic import ValidationError
 
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     IMAGE_GARBAGE_BATCH_LIMIT,
     REPLY_BYTES,
     ClaimNativePyramidRetirementRequest,

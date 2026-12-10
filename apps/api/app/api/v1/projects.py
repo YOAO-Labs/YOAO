@@ -155,7 +155,7 @@ def _frame_pipeline_supported(execution_unit, pipeline_stages) -> bool:
 
 
 def _build_video_input_selection(body, task_ids, *, max_frames: int):
-    from yoao_assets_video_inputs import authority, values
+    from yoao_media_video_inputs import authority, values
 
     return authority.VideoSelection(
         batch_id=body.batch_id,
@@ -172,7 +172,7 @@ def _build_video_input_selection(body, task_ids, *, max_frames: int):
 
 
 def _restore_video_input_selection(body, task_ids, payload):
-    from yoao_assets_video_inputs import authority, execution
+    from yoao_media_video_inputs import authority, execution
 
     raw_selection = (
         payload.get("accepted_video_selection") if isinstance(payload, dict) else None
@@ -198,7 +198,7 @@ def _restore_video_input_selection(body, task_ids, payload):
 
 
 def _video_manifest_payload_matches(payload, job_id, selection) -> bool:
-    from yoao_assets_video_inputs import values
+    from yoao_media_video_inputs import values
 
     task_ids = (
         [str(task_id) for task_id in selection.task_ids]
@@ -243,8 +243,8 @@ async def _capture_video_input_manifest(
     capture_factory: VideoInputManifestCaptureFactory,
     replay: bool,
 ):
-    from yoao_assets_video_inputs import execution as video_contract
-    from yoao_assets_video_inputs import values
+    from yoao_media_video_inputs import execution as video_contract
+    from yoao_media_video_inputs import values
 
     payload = job.payload or {}
     selection_payload = selection.model_dump(mode="json")
@@ -2092,7 +2092,7 @@ async def trigger_preannotation(
         if not uses_input_manifest:
             return
 
-        from yoao_assets_input_manifests import contract as manifests
+        from yoao_media_input_manifests import contract as manifests
 
         selection = manifests.ManifestSelection(
             batch_id=body.batch_id,
@@ -2172,8 +2172,8 @@ async def trigger_preannotation(
         if not uses_video_manifest:
             return
 
-        from yoao_assets_video_inputs import execution as video_contract
-        from yoao_assets_video_inputs import values as video_values
+        from yoao_media_video_inputs import execution as video_contract
+        from yoao_media_video_inputs import values as video_values
 
         try:
             video_selection = (
@@ -2432,8 +2432,8 @@ async def trigger_preannotation(
                 raise HTTPException(status_code=409, detail="冻结输入身份与作业不匹配")
             accepted_input_task_id = None
     if accepted_input_task_id is not None:
-        from yoao_assets_inputs import contract as accepted_inputs_contract
-        from yoao_assets_inputs.contract import InputFailure
+        from yoao_media_inputs import contract as accepted_inputs_contract
+        from yoao_media_inputs.contract import InputFailure
 
         job_id = precreated_job.id
         task_key = str(accepted_input_task_id)

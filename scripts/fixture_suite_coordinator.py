@@ -570,8 +570,8 @@ async def prepare_worktree_store(
 ):
     """Prepare owned physical storage and child-only connector configuration."""
     from cryptography.fernet import Fernet
-    from yoao_assets_source.connectors.crypto import decrypt_secret
-    from yoao_assets_source.connectors.host_guard import (
+    from yoao_storage_gateway.connectors.crypto import decrypt_secret
+    from yoao_storage_gateway.connectors.host_guard import (
         assert_host_allowed,
         normalize_allowlist,
     )

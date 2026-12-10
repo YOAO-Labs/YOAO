@@ -13,8 +13,8 @@ from typing import Any, Protocol
 
 from PIL import Image
 
-from yoao_assets_mask_content.codec import validate_reference_for_rle
-from yoao_assets_mask_content.contract import MASK_PREFIX
+from yoao_mask_store.codec import validate_reference_for_rle
+from yoao_mask_store.contract import MASK_PREFIX
 from yoao_inference_contract.execution import (
     ExecutionProvenance,
     FrozenModelOperation,

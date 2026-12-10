@@ -18,9 +18,9 @@ from app.config import settings
 async def executor_sessions(lane: Literal["image", "video"]):
     name = f"ASSETS_CELERY_{lane.upper()}_DATABASE_URL"
     if lane == "image":
-        from yoao_assets_images_runtime.health import check_connection
+        from yoao_media_images_runtime.health import check_connection
     else:
-        from yoao_assets_media_runtime.health import (
+        from yoao_media_runtime.health import (
             check_worker_connection as check_connection,
         )
 

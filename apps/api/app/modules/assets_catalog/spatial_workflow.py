@@ -16,12 +16,12 @@ from pathlib import PurePosixPath
 from typing import Any, Protocol, TypeVar
 from uuid import UUID, uuid5
 
-from yoao_assets_source.frame_layout import (
+from yoao_storage_gateway.frame_layout import (
     PreparedDatasetItem,
     group_frames,
     source_ingest_logical_path,
 )
-from yoao_assets_source.scene_layout import (
+from yoao_storage_gateway.scene_layout import (
     IngestScenePlan,
     SceneLayoutInput,
     plan_scenes,

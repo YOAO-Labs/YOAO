@@ -8,7 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from . import contract as c
-from yoao_assets_mask_content import gc_contract as byte
+from yoao_mask_store import gc_contract as byte
 
 
 class NativeMaskGcData(Protocol):

@@ -26,7 +26,7 @@ from app.services.mask_formats.image_codecs import (
     rasterize_normalized_polygon,
 )
 from app.services.mask_formats.image_export import indexed_overlap_summary
-from yoao_assets_source.archive import ArchiveLimits, SafeZipArchive
+from yoao_storage_gateway.archive import ArchiveLimits, SafeZipArchive
 from app.services.raster_mask_storage import build_rle_reference
 from app.utils.raster_mask_rle import coco_rle_area, validate_coco_rle
 

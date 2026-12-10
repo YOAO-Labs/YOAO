@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     AcceptedImageWork,
     ImageBackfillSelection,
     ImageBackfillSpec,

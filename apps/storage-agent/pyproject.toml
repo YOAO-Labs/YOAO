@@ -16,9 +16,9 @@ yoao-storage-agent = "storage_agent.__main__:main"
 include = ["storage_agent*"]
 
 [tool.uv.sources]
-yoao-filesystem-read = { path = "../_shared/filesystem_read", editable = true }
-yoao-site-agent-contract = { path = "../_shared/site_agent_contract", editable = true }
+yoao-filesystem-read = { path = "../../packages/filesystem-read", editable = true }
+yoao-site-agent-contract = { path = "../../packages/site-agent-contract", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "../_shared/filesystem_read/src", "../_shared/site_agent_contract/src"]
+pythonpath = [".", "../../packages/filesystem-read/src", "../../packages/site-agent-contract/src"]

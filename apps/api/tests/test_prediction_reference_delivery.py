@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import select
 from starlette.requests import Request
 
-from yoao_assets_input_manifests.contract import ManifestPageRequest
+from yoao_media_input_manifests.contract import ManifestPageRequest
 
 from app.application.preannotation_contract import BatchPredictionRequest
 from app.application.preannotation_execution import run_preannotation

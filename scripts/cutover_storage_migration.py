@@ -138,7 +138,7 @@ def target_native_proof(journal, adapter, config):
 
 
 async def probe_targets(session, context):
-    from yoao_assets_source.saved_io import SavedIOClient, SavedIOError
+    from yoao_storage_gateway.saved_io import SavedIOClient, SavedIOError
 
     from app.services import storage_access
     from app.services.storage_migration_inventory import PURPOSES

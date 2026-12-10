@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from yoao_assets_mask_content.gc_contract import GcScanPage
+from yoao_mask_store.gc_contract import GcScanPage
 from app.services.mask_gc_core import contract as c
 from app.modules.mask_gc_runtime.api import create_app
 
@@ -214,7 +214,7 @@ async def test_operator_preserves_annotation_and_recovers_lost_delete_receipt(
     from uuid import uuid4
 
     from sqlalchemy import text
-    from yoao_assets_mask_content import gc_contract as byte
+    from yoao_mask_store import gc_contract as byte
 
     from app.db.models.annotation import Annotation
     from app.services.mask_gc import SqlAlchemyMaskGcDatabase, begin_mask_content_write

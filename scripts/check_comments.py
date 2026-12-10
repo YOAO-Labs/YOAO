@@ -28,7 +28,8 @@ REGULAR = {b"100644", b"100755"}
 METADATA = re.compile(rb"^# /// script\r?\n(?:#(?: [^\n]*|\r?)\n)*?# ///\r?$", re.M)
 FROZEN = re.compile(
     r"^apps/(?:api/alembic/(?:sql|versions)/|.+/sql/\d{4}[_-]"
-    r"|assets-source/src/yoao_assets_source/0453_import_original_verification\.sql$)"
+    r"|(?:assets-source/src/yoao_assets_source|storage-gateway/src/yoao_storage_gateway)"
+    r"/0453_import_original_verification\.sql$)"
 )
 LICENSE = re.compile(
     rb"(?:^|\n)\s*(?://+|/\*+!?|\*|\#|--|<!--)\s*"

@@ -118,8 +118,8 @@ def _control_profiles():
 
 def _source_profiles():
     """Exact read-only and saved-I/O function profiles for Assets Source."""
-    from yoao_assets_source_runtime.database import EXPECTED_ASSET_SOURCE_FUNCTIONS
-    from yoao_assets_source_runtime.saved_io import _registry
+    from yoao_storage_gateway_runtime.database import EXPECTED_ASSET_SOURCE_FUNCTIONS
+    from yoao_storage_gateway_runtime.saved_io import _registry
 
     saved_io_functions = tuple(sorted(_registry().signatures.values()))
     saved_io_schemas = tuple(
@@ -1325,8 +1325,8 @@ async def _serve(payload):
 
     source = payload["assets_source"]
     import uvicorn
-    from yoao_assets_source_runtime.api import create_app as create_source_app
-    from yoao_assets_source_runtime.config import load_config as load_source_config
+    from yoao_storage_gateway_runtime.api import create_app as create_source_app
+    from yoao_storage_gateway_runtime.config import load_config as load_source_config
 
     source_env = {
         "ASSETS_SOURCE_HOST": "127.0.0.1",

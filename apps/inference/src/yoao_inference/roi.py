@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 
-from yoao_assets_mask_content.codec import validate_coco_rle, validate_reference_for_rle
+from yoao_mask_store.codec import validate_coco_rle, validate_reference_for_rle
 
 
 @dataclass

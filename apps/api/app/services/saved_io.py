@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from yoao_assets_source.saved_io import (
+from yoao_storage_gateway.saved_io import (
     READ_WRITE_SCOPES,
     SavedIOClient,
     SavedIOError,

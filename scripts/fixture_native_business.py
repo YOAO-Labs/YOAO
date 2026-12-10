@@ -194,10 +194,10 @@ def _verify_account(scope):
 
 
 def _signatures():
-    from yoao_assets_images_runtime.health import _expected_signatures
-    from yoao_assets_media.contract import OPERATIONS as media
-    from yoao_assets_video_inputs.execution import OPERATIONS as video
-    from yoao_assets_video_inputs.tracker import TRACKER_OPERATIONS as tracker
+    from yoao_media_images_runtime.health import _expected_signatures
+    from yoao_media.contract import OPERATIONS as media
+    from yoao_media_video_inputs.execution import OPERATIONS as video
+    from yoao_media_video_inputs.tracker import TRACKER_OPERATIONS as tracker
 
     media_worker = {
         "yoao_assets_v1." + name + "(" + ", ".join(op.sql_types) + ")"
@@ -486,8 +486,8 @@ def _same_scope(scope, current):
 
 async def _role_health(url, kind):
     import asyncpg
-    from yoao_assets_images_runtime.health import check_capabilities as image_health
-    from yoao_assets_media_runtime.health import check_capabilities as media_health
+    from yoao_media_images_runtime.health import check_capabilities as image_health
+    from yoao_media_runtime.health import check_capabilities as media_health
 
     pool = await asyncpg.create_pool(
         dsn=url.set(drivername="postgresql").render_as_string(hide_password=False),
@@ -653,7 +653,7 @@ async def _prepare(
     import fcntl
     from fixture_store import reader_credentials, verified_store
     from verify_storage_candidates import Owner, private_write
-    from yoao_assets_media_runtime.additional_original import (
+    from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
 

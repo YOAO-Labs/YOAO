@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from yoao_assets_source.upload_contract import validate_relative_file_name
+from yoao_storage_gateway.upload_contract import validate_relative_file_name
 
 from app.modules.assets_catalog.spatial_values import LidarAxisConvention
 

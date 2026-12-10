@@ -145,8 +145,8 @@ def _serve_child(app, listener_fd, stopped_fd):
 
 
 def _control_child(listener_fd, stopped_fd):
-    from yoao_assets_media_runtime.__main__ import configured_app
-    from yoao_assets_media_runtime.control_config import load_control_config
+    from yoao_media_runtime.__main__ import configured_app
+    from yoao_media_runtime.control_config import load_control_config
 
     _serve_child(configured_app(load_control_config()), listener_fd, stopped_fd)
 

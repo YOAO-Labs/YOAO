@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from yoao_assets_images.contract import (
+from yoao_media_images.contract import (
     IMAGE_GARBAGE_BATCH_LIMIT,
     ClaimNativePyramidRetirementRequest,
     ClaimedNativePyramidRetirement,

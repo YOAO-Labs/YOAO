@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_source.ingest_contract import (
+from yoao_storage_gateway.ingest_contract import (
     INGEST_DELIVERY_SCHEMA,
     IngestDeliveryAcknowledged,
     IngestDeliveryLease,

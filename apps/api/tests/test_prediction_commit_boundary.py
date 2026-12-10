@@ -17,11 +17,11 @@ import httpx
 import pytest
 from sqlalchemy import func, select, text
 
-from yoao_assets_images.contract import ObjectIdentity
-from yoao_assets_images_runtime.storage import S3ImageStorage
-from yoao_assets_input_manifests import contract as manifests
-from yoao_assets_inputs import contract as inputs
-from yoao_assets_inputs_runtime.storage import S3InputStorage
+from yoao_media_images.contract import ObjectIdentity
+from yoao_media_images_runtime.storage import S3ImageStorage
+from yoao_media_input_manifests import contract as manifests
+from yoao_media_inputs import contract as inputs
+from yoao_media_inputs_runtime.storage import S3InputStorage
 from app.api.v1.async_jobs import cancel_async_job
 from app.config import settings
 from app.db.models.annotation import Annotation
@@ -87,7 +87,7 @@ async def _case_login(world, prefix, signatures):
 
 @pytest.fixture
 async def image_executor_logins(managed_worker_world, monkeypatch):
-    from yoao_assets_images_runtime.health import _expected_signatures
+    from yoao_media_images_runtime.health import _expected_signatures
     from app.modules.labeling.preannotation_results import contract, retry_contract
 
     image = _expected_signatures("worker")
@@ -957,7 +957,7 @@ async def test_partial_completion_rejects_foreign_candidate_ids(
 async def test_frame_fanout_preserves_its_existing_reset_contract(
     managed_worker_world, frame_publication_login, monkeypatch, mode
 ):
-    from yoao_assets_video_inputs_runtime.storage import VideoSourceStorage
+    from yoao_media_video_inputs_runtime.storage import VideoSourceStorage
     from app.application.preannotation_contract import BatchPredictionRequest
     from app.application.preannotation_execution import run_preannotation
     from app.workers.frame_preannotate import JobsFramePreannotationDispatcher

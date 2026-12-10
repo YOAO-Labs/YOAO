@@ -6,8 +6,8 @@ from uuid import UUID
 
 from app.db.models.dataset_source import DatasetScanEntry, DatasetScanRun, DatasetSource
 from app.services import content_snapshot, reference_storage, storage_access
-from yoao_assets_source.reference_protocol import ReferenceError
-from yoao_assets_source_runtime.reference_readers import S3Reader, probe
+from yoao_storage_gateway.reference_protocol import ReferenceError
+from yoao_storage_gateway_runtime.reference_readers import S3Reader, probe
 
 
 @contextmanager

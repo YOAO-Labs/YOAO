@@ -54,7 +54,7 @@ def _credentials(owner):
 
 async def image_role(backend, owner, action):
     """Manage only the recorded function-only LOGIN and its exact OID."""
-    from yoao_assets_images_runtime.health import _expected_signatures
+    from yoao_media_images_runtime.health import _expected_signatures
 
     credentials = _credentials(owner)
     role = credentials["database_role"]
@@ -391,7 +391,7 @@ def _worker_main():
     """Run the installed worker with its explicit native lifecycle descriptors."""
     import pyvips
 
-    from yoao_assets_images_runtime import worker
+    from yoao_media_images_runtime import worker
 
     pyvips.version(0)
     ready_fd = os.environ.pop("RASTER_IMAGES_READY_FD")

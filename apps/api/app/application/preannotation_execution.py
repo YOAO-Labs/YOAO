@@ -108,7 +108,7 @@ class _PreparedAcceptedInput:
     local_path: Path
 
     async def verify_source(self):
-        from yoao_assets_inputs.contract import InputRequest
+        from yoao_media_inputs.contract import InputRequest
 
         record = await self.gateway.verify_source(
             InputRequest(
@@ -124,7 +124,7 @@ class _PreparedAcceptedInput:
             or record.sha256 != self.reference.input.sha256
             or record.byte_size != self.reference.input.byte_size
         ):
-            from yoao_assets_inputs.contract import InputFailure
+            from yoao_media_inputs.contract import InputFailure
 
             raise InputFailure("input_corrupt")
         return record
@@ -174,9 +174,9 @@ def _video_input_task_source_matches(task, binding) -> bool:
 
 async def _verified_video_manifest_plan(gateway, member, *, actor_id):
     """Verify a retained source and its complete selected timebase before writes."""
-    from yoao_assets_video_inputs import execution as video_execution
-    from yoao_assets_video_inputs import values as video_values
-    from yoao_assets_video_inputs.execution import VideoInputFailure
+    from yoao_media_video_inputs import execution as video_execution
+    from yoao_media_video_inputs import values as video_values
+    from yoao_media_video_inputs.execution import VideoInputFailure
 
     record = member.input
     if (
@@ -251,8 +251,8 @@ async def _verified_video_manifest_plan(gateway, member, *, actor_id):
 
 
 async def _accepted_video_members(prepared: _PreparedAcceptedVideoManifest):
-    from yoao_assets_video_inputs import execution as video_execution
-    from yoao_assets_video_inputs.execution import VideoInputFailure
+    from yoao_media_video_inputs import execution as video_execution
+    from yoao_media_video_inputs.execution import VideoInputFailure
 
     members = []
     cursor = 0
@@ -331,7 +331,7 @@ async def _prepare_accepted_input_manifest(
     request: BatchPredictionRequest, SessionLocal
 ):
     """Validate the durable selection and seal it before the existing Job claim."""
-    from yoao_assets_input_manifests import contract as c
+    from yoao_media_input_manifests import contract as c
     from app.db.models.async_job import AsyncJobStatus
     from app.services import jobs_lifecycle_data as async_job_svc
 
@@ -517,9 +517,9 @@ async def _prepare_accepted_video_manifest(
     request: BatchPredictionRequest, SessionLocal
 ):
     """Validate and seal the retained video selection before any overwrite."""
-    from yoao_assets_video_inputs import authority as authority_contract
-    from yoao_assets_video_inputs import execution as execution_contract
-    from yoao_assets_video_inputs.execution import VideoInputFailure
+    from yoao_media_video_inputs import authority as authority_contract
+    from yoao_media_video_inputs import execution as execution_contract
+    from yoao_media_video_inputs.execution import VideoInputFailure
     from app.db.models.async_job import AsyncJobStatus
     from app.services import jobs_lifecycle_data as async_job_svc
 
@@ -671,7 +671,7 @@ async def _prepare_accepted_video_manifest(
 @asynccontextmanager
 async def _prepare_manifest_member(manifest: _PreparedAcceptedManifest, member):
     """Materialize one sealed member at a time, retaining its original Input ID."""
-    from yoao_assets_inputs import contract as c
+    from yoao_media_inputs import contract as c
 
     input_record = member.input
     input_metadata = None
@@ -756,7 +756,7 @@ async def _prepare_manifest_member(manifest: _PreparedAcceptedManifest, member):
 
 
 async def _verify_accepted_input_source(prepared: _PreparedAcceptedInput) -> None:
-    from yoao_assets_inputs.contract import InputFailure
+    from yoao_media_inputs.contract import InputFailure
 
     for attempt in range(_WRITE_ATTEMPTS):
         try:
@@ -841,7 +841,7 @@ def _canonical_input_id_map(value, task_id: uuid.UUID) -> dict[str, str]:
 @asynccontextmanager
 async def _prepare_accepted_input(request: BatchPredictionRequest, SessionLocal):
     """Check durable identity and readiness before any job claim or overwrite."""
-    from yoao_assets_inputs import contract as c
+    from yoao_media_inputs import contract as c
     from app.db.models.async_job import AsyncJobStatus
     from app.services.labeling_core_read_relations import get_core_row, task_row
     from app.services import jobs_lifecycle_data as async_job_svc
@@ -1483,7 +1483,7 @@ async def _execute_preannotation(
             ):
                 return
             if accepted_input_manifest_protocol is not None and not resuming_results:
-                from yoao_assets_input_manifests.contract import MANIFEST_SCHEMA
+                from yoao_media_input_manifests.contract import MANIFEST_SCHEMA
 
                 manifest_payload = precreated_job.payload or {}
                 if (
@@ -2734,7 +2734,7 @@ async def _execute_preannotation(
                     yield ordinal - 1, selected_task, None, None
                 return
 
-            from yoao_assets_input_manifests.contract import ManifestPageRequest
+            from yoao_media_input_manifests.contract import ManifestPageRequest
 
             remaining_authority_ids = (
                 set(authority_task_ids) if reference_job is not None else None

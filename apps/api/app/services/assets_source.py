@@ -15,7 +15,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yoao_assets_source.contract import (
+from yoao_storage_gateway.contract import (
     SourceDeletionRequest,
     SourceFailure,
     UploadCompleteRequest,
@@ -23,21 +23,21 @@ from yoao_assets_source.contract import (
     UploadInitResult,
     UploadOutcome,
 )
-from yoao_assets_source.deletion_contract import DatasetSourceDeletionReceipt
-from yoao_assets_source.legacy_upload_contract import (
+from yoao_storage_gateway.deletion_contract import DatasetSourceDeletionReceipt
+from yoao_storage_gateway.legacy_upload_contract import (
     LegacyUploadCompletion,
     LegacyUploadLockRequest,
     LegacyUploadState,
     decode_legacy_upload_reply,
 )
-from yoao_assets_source.ingest_contract import (
+from yoao_storage_gateway.ingest_contract import (
     IngestCommand,
     IngestFailure,
     IngestReceipt,
     require_ingest_scope,
 )
-from yoao_assets_source.upload_contract import DatasetUploadFailure
-from yoao_assets_source_runtime.image_admission import ImageAdmission
+from yoao_storage_gateway.upload_contract import DatasetUploadFailure
+from yoao_storage_gateway_runtime.image_admission import ImageAdmission
 from app.db.models.dataset import Dataset, DatasetItem, ProjectDataset, Scene
 from app.db.models.project import Project
 from app.db.models.task_batch import TaskBatch
@@ -241,7 +241,7 @@ def _managed_client(storage: StorageService):
 
 class _LocalStoragePort:
     def __init__(self, storage: StorageService) -> None:
-        from yoao_assets_source_runtime.managed_storage import ManagedStorage
+        from yoao_storage_gateway_runtime.managed_storage import ManagedStorage
 
         self._storage = storage
         self._managed = ManagedStorage(_managed_client(storage), timeout_seconds=60)
@@ -321,7 +321,7 @@ class _LocalStoragePort:
         on_writing=None,
         on_written=None,
     ):
-        from yoao_assets_source_runtime.ingest_storage_errors import (
+        from yoao_storage_gateway_runtime.ingest_storage_errors import (
             ManagedStorageError,
         )
 
@@ -346,7 +346,7 @@ class _LocalStoragePort:
     async def verify_managed_original(
         self, target, *, sha256: str, size_bytes: int, image: bool = False
     ):
-        from yoao_assets_source_runtime.ingest_storage_errors import (
+        from yoao_storage_gateway_runtime.ingest_storage_errors import (
             ManagedStorageError,
         )
 
@@ -580,7 +580,7 @@ class AssetsSourceGateway:
         return result
 
     def _local_workflow(self):
-        from yoao_assets_source_runtime.workflow import UploadWorkflow
+        from yoao_storage_gateway_runtime.workflow import UploadWorkflow
 
         return UploadWorkflow(
             upload_data=DatasetUploadData(self._db),
@@ -594,9 +594,9 @@ class AssetsSourceGateway:
         )
 
     def _local_ingest_workflow(self):
-        from yoao_assets_source_runtime.ingest_storage import IngestStorage
-        from yoao_assets_source_runtime.ingest_workflow import IngestWorkflow
-        from yoao_assets_source_runtime.managed_storage import ManagedStorage
+        from yoao_storage_gateway_runtime.ingest_storage import IngestStorage
+        from yoao_storage_gateway_runtime.ingest_workflow import IngestWorkflow
+        from yoao_storage_gateway_runtime.managed_storage import ManagedStorage
 
         from app.services.assets_source_ingest import DatasetSourceIngestData
 

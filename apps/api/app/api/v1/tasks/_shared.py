@@ -13,8 +13,8 @@ from app.core.cursor import (
     parse_cursor_int,
     parse_cursor_uuid,
 )
-from yoao_assets_media.contract import MediaFailure, ReadSourceRequest
-from yoao_assets_images.contract import (
+from yoao_media.contract import MediaFailure, ReadSourceRequest
+from yoao_media_images.contract import (
     BATCH_SIZE,
     ImageFailure,
     ImageSourceSelector,

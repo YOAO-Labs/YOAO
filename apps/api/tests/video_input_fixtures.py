@@ -14,8 +14,8 @@ from app.db.models.task import Task
 from app.db.models.user import User
 from app.db.models.video_tracker_job import VideoTrackerJob
 from sqlalchemy import text
-from yoao_assets_video_inputs import execution as c
-from yoao_assets_video_inputs import values as v
+from yoao_media_video_inputs import execution as c
+from yoao_media_video_inputs import values as v
 
 from tests.factory import create_project
 

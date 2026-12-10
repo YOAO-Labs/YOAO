@@ -446,10 +446,10 @@ async def owner_generation_read(
 
     The owner revalidates the actor, source snapshot/source generation, object
     identity, width/height and the publication lease record.  It raises
-    `yoao_assets_images.contract.ImageFailure` instead of guessing, so callers
+    `yoao_media_images.contract.ImageFailure` instead of guessing, so callers
     must never translate a refusal into source drift.
     """
-    from yoao_assets_images.contract import ReadImageGenerationRequest
+    from yoao_media_images.contract import ReadImageGenerationRequest
 
     from app.services.assets_images import image_gateway
 
@@ -480,7 +480,7 @@ async def owner_generation_reference(
     permit, verifies the manifest/overview receipts and publishes finite URLs.
     The API never resolves target credentials or signs saved members itself.
     """
-    from yoao_assets_images.transport import ImageGenerationReferenceRequest
+    from yoao_media_images.transport import ImageGenerationReferenceRequest
 
     from app.services.assets_images import image_gateway
 
@@ -508,7 +508,7 @@ async def owner_asset_references(
     profile_version: str | None = None,
 ):
     """Read exact saved Native tiles through one owner-scoped read permit."""
-    from yoao_assets_images.transport import ImageAssetReferencesRequest
+    from yoao_media_images.transport import ImageAssetReferencesRequest
 
     from app.services.assets_images import image_gateway
 

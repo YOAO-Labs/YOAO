@@ -97,7 +97,7 @@ VIDEO_TOTALS_BATCH_ITEMS = 100_000
 async def _read_video_media_totals(
     db: AsyncSession, item_ids: list[UUID]
 ) -> tuple[int, int]:
-    from yoao_assets_media.contract import MediaFailure, VideoTotalsRequest
+    from yoao_media.contract import MediaFailure, VideoTotalsRequest
 
     from app.services.assets_media import media_gateway, media_http_error
 

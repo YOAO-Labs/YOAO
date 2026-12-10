@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, true
-from yoao_assets_media.contract import ReadSourceRequest
+from yoao_media.contract import ReadSourceRequest
 from app.core.cursor import (
     CursorSortField,
     InvalidCursorError,

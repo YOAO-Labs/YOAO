@@ -439,7 +439,7 @@ class Cutover(OriginalReads):
                 "--volume",
                 str(ROOT / "apps/api") + ":/app:ro",
                 "--volume",
-                str(ROOT / "apps/_shared") + ":/_shared:ro",
+                str(ROOT / "packages") + ":/packages:ro",
                 "--volume",
                 str(ROOT / "packages/python-sdk/src") + ":/python-sdk/src:ro",
                 "--entrypoint",

@@ -16,7 +16,7 @@ _SCHEMA_ARTIFACTS = (
 
 def upgrade() -> None:
     source = (
-        files("yoao_assets_source")
+        files("yoao_storage_gateway")
         .joinpath("0453_import_original_verification.sql")
         .read_text(encoding="utf-8")
     )

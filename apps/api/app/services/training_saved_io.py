@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from botocore.exceptions import ClientError
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import storage_access
 from app.services.saved_io import saved_io_client

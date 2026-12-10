@@ -35,7 +35,7 @@ test("a new owner test root cannot silently escape CI ownership", () => {
 test("platform roots retain owners without collecting independent plugin repositories or vendor tests", () => {
   withRoots(
     [
-      "apps/_shared/task_contract/tests",
+      "packages/task-contract/tests",
       "plugins/custom-plugin/tests",
       "packages/sdk/tests",
       "apps/api/experiments/tests",
@@ -43,15 +43,15 @@ test("platform roots retain owners without collecting independent plugin reposit
     ],
     (root) => {
       const inventory = auditTestRoots(root, {
-        ml_cpu: [{ paths: ["apps/_shared/task_contract/"] }],
+        ml_cpu: [{ paths: ["packages/task-contract/"] }],
         owner_contracts: [],
         other_test_roots: [{ paths: ["packages/sdk/tests", "apps/api/experiments/tests"] }],
       });
       assert.deepEqual(inventory.unmapped, []);
       assert.deepEqual(inventory.discovered, [
-        "apps/_shared/task_contract/tests",
         "apps/api/experiments/tests",
         "packages/sdk/tests",
+        "packages/task-contract/tests",
       ]);
     },
   );
@@ -59,7 +59,7 @@ test("platform roots retain owners without collecting independent plugin reposit
 
 test("retired roots containing only bytecode do not reappear as active suites", () => {
   withRoots(["apps/jobs/tests"], (root) => {
-    const retired = join(root, "apps/_shared/retired/tests/__pycache__");
+    const retired = join(root, "packages/retired/tests/__pycache__");
     mkdirSync(retired, { recursive: true });
     writeFileSync(join(retired, "test_old.cpython-312.pyc"), "");
     const inventory = auditTestRoots(root, {
@@ -85,8 +85,8 @@ test("the owner matrix retains every suite and gives it a unique short ID", () =
     registry.owner_contracts,
   );
   const names = new Map(include.map(({ directory, id }) => [directory, id]));
-  assert.equal(names.get("apps/assets-media"), "assets-media");
-  assert.equal(names.get("apps/_shared/audit_contract"), "audit-contract");
+  assert.equal(names.get("apps/media"), "media");
+  assert.equal(names.get("packages/audit-contract"), "audit-contract");
   assert.equal(new Set(names.values()).size, include.length);
   for (const id of names.values()) assert.match(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 });

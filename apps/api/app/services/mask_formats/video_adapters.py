@@ -26,7 +26,7 @@ from app.services.mask_formats.image_codecs import (
     normalize_coco_segmentation_rle,
     rasterize_coco_polygons,
 )
-from yoao_assets_source.archive import ArchiveLimits, SafeZipArchive
+from yoao_storage_gateway.archive import ArchiveLimits, SafeZipArchive
 from app.services.raster_mask_storage import build_rle_reference, load_coco_rle
 from app.services.video_tracks import resolve_track_at_frame
 from app.services.exporting.video_scope import (

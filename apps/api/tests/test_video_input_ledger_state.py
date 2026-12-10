@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parents[3]
 SQL = ROOT / "apps/api/alembic/sql"
-VECTOR = ROOT / "apps/assets-media/tests/fixtures/video-input-manifest-vector.json"
+VECTOR = ROOT / "apps/media/tests/fixtures/video-input-manifest-vector.json"
 pytestmark = pytest.mark.asyncio
 
 

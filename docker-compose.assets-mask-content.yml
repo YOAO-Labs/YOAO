@@ -1,7 +1,7 @@
 x-mask-content-runtime: &mask-content-runtime
   build:
     context: .
-    dockerfile: apps/assets-mask-content/Dockerfile
+    dockerfile: apps/mask-store/Dockerfile
   extra_hosts:
     - host.docker.internal:host-gateway
   expose:

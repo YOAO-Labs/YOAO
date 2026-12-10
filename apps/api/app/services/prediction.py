@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import make_transient_to_detached
 from sqlalchemy.orm.attributes import set_committed_value
 
-from yoao_assets_video_inputs.evidence import VideoInputEvidence
+from yoao_media_video_inputs.evidence import VideoInputEvidence
 
 from app.db.enums import UserRole
 from app.services.project_access import get_workspace_project

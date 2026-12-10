@@ -31,9 +31,9 @@ from app.application.dataset_reference_registration import register_entry
 from app.services.dataset_references import reference_snapshot
 from app.services.filesystem_storage import FilesystemStorageError
 from tests.reference_provider_fixture import use_provider
-from yoao_assets_source.connectors import s3_socket
-from yoao_assets_source.connectors.host_guard import ConnectorHostDenied
-from yoao_assets_source_runtime import reference_readers as backend
+from yoao_storage_gateway.connectors import s3_socket
+from yoao_storage_gateway.connectors.host_guard import ConnectorHostDenied
+from yoao_storage_gateway_runtime import reference_readers as backend
 from tests.test_dataset_registration import start, drain, begin_confirmed
 
 

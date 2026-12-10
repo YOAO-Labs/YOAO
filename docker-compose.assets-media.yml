@@ -3,7 +3,7 @@ services:
     profiles: [assets-media-control]
     build:
       context: .
-      dockerfile: apps/assets-media/Dockerfile
+      dockerfile: apps/media/Dockerfile
       target: control
     environment:
       ASSETS_MEDIA_CONTROL_DATABASE_URL_FILE: /run/secrets/media_control_database_url
@@ -78,7 +78,7 @@ services:
     profiles: [assets-video-executor]
     build:
       context: .
-      dockerfile: apps/assets-media/Dockerfile
+      dockerfile: apps/media/Dockerfile
       target: worker
     environment:
       ASSETS_VIDEO_EXECUTOR: ${ASSETS_VIDEO_EXECUTOR:-celery}
@@ -116,7 +116,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     healthcheck:
-      test: [CMD, python, -m, yoao_assets_media_runtime.worker, --healthcheck]
+      test: [CMD, python, -m, yoao_media_runtime.worker, --healthcheck]
       interval: 30s
       timeout: 10s
       start_period: 30s
@@ -126,7 +126,7 @@ services:
     profiles: [assets-image-executor]
     build:
       context: .
-      dockerfile: apps/assets-media/Dockerfile
+      dockerfile: apps/media/Dockerfile
       target: image-worker
     environment:
       ASSETS_IMAGE_EXECUTOR: ${ASSETS_IMAGE_EXECUTOR:-celery}
@@ -160,7 +160,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 120s
     healthcheck:
-      test: [CMD, python, -m, yoao_assets_images_runtime.worker, --healthcheck]
+      test: [CMD, python, -m, yoao_media_images_runtime.worker, --healthcheck]
       interval: 30s
       timeout: 10s
       retries: 3

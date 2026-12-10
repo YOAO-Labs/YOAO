@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
 )
 
-from yoao_assets_images import contract as c
-from yoao_assets_images.policy import ImagePolicy
+from yoao_media_images import contract as c
+from yoao_media_images.policy import ImagePolicy
 from app.config import settings
 from app.services.assets_executor_db import executor_sessions
 
@@ -67,7 +67,7 @@ class SqlAlchemyImageDatabase:
         self.source_connection_pinned = source_connection_pinned
 
     async def call(self, operation: str, request: BaseModel) -> BaseModel:
-        from yoao_assets_images_runtime.database import validate_native_result
+        from yoao_media_images_runtime.database import validate_native_result
 
         definition = c.OPERATIONS.get(operation)
         if definition is None or type(request) is not definition.request:
@@ -101,7 +101,7 @@ class SqlAlchemyImageDatabase:
             ):
                 if not self.source_connection_pinned:
                     raise c.ImageFailure("storage_unavailable")
-                from yoao_assets_media_runtime.fixture_native_outputs import (
+                from yoao_media_runtime.fixture_native_outputs import (
                     claim_admission,
                     scan_admission,
                     source_admission,
@@ -199,8 +199,8 @@ class _IndependentImageDatabase:
 
 
 def _native_storage_client(prefix: str):
-    from yoao_assets_images.native_storage_client import NativePyramidStorageClient
-    from yoao_assets_images_runtime.config import load_native_storage_config
+    from yoao_media_images.native_storage_client import NativePyramidStorageClient
+    from yoao_media_images_runtime.config import load_native_storage_config
 
     environment = {}
     for suffix in ("URL", "TOKEN", "TOKEN_FILE"):
@@ -215,11 +215,11 @@ def _native_storage_client(prefix: str):
 
 
 def image_storage(*, control: bool = False, native_writer: bool = False):
-    from yoao_assets_images_runtime.config import ImageStorageConfig
-    from yoao_assets_media_runtime.additional_original import (
+    from yoao_media_images_runtime.config import ImageStorageConfig
+    from yoao_media_runtime.additional_original import (
         load_additional_original_config,
     )
-    from yoao_assets_images_runtime.storage import S3ImageStorage
+    from yoao_media_images_runtime.storage import S3ImageStorage
 
     scheme = "https" if settings.minio_use_ssl else "http"
     endpoint = f"{scheme}://{settings.minio_endpoint}"
@@ -295,7 +295,7 @@ def image_gateway(db: AsyncSession | None = None, *, caller_transaction: bool = 
             SqlAlchemyImageDatabase(db, commit=False), caller_transaction=True
         )
     if settings.assets_media_url:
-        from yoao_assets_images.client import ImageClient
+        from yoao_media_images.client import ImageClient
 
         provider = ImageClient(
             settings.assets_media_url,
@@ -303,7 +303,7 @@ def image_gateway(db: AsyncSession | None = None, *, caller_transaction: bool = 
             timeout_seconds=settings.assets_media_timeout_seconds,
         )
     else:
-        from yoao_assets_images_runtime.control import ImageControl
+        from yoao_media_images_runtime.control import ImageControl
 
         bind = getattr(db, "bind", None)
         if isinstance(bind, AsyncConnection):
@@ -324,7 +324,7 @@ def image_gateway(db: AsyncSession | None = None, *, caller_transaction: bool = 
 
 
 def image_executor(*, session_factory=None):
-    from yoao_assets_images_runtime.worker import ImageExecutor
+    from yoao_media_images_runtime.worker import ImageExecutor
 
     return ImageExecutor(
         _IndependentImageDatabase(session_factory),

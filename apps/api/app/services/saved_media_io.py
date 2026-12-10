@@ -12,7 +12,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from yoao_assets_source.saved_io import SavedIOError
+from yoao_storage_gateway.saved_io import SavedIOError
 
 from app.services import storage_access
 from app.services.content_snapshot import ContentError
@@ -180,7 +180,7 @@ class OriginalWrite:
 
     @staticmethod
     def _failure(exc):
-        from yoao_assets_source.managed_original import WriterError
+        from yoao_storage_gateway.managed_original import WriterError
 
         return WriterError(
             exc.code,
@@ -235,7 +235,7 @@ class OriginalWrite:
 
 @contextmanager
 def _sized_stream(stream, maximum, timeout):
-    from yoao_assets_source.managed_original import WriterError
+    from yoao_storage_gateway.managed_original import WriterError
 
     if type(stream) is bytes:
         if len(stream) > maximum:

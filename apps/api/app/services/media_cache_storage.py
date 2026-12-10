@@ -292,7 +292,7 @@ async def target_for_ref(db, ref, *, require_enabled=True):
                 or ref["binding_generation"] != binding["binding_generation"]
             ):
                 _reject()
-            from yoao_assets_media_runtime.fixture_native_outputs import load_target
+            from yoao_media_runtime.fixture_native_outputs import load_target
 
             from app.services.saved_media_io import scoped_fixture_target
 

@@ -15,10 +15,10 @@ jobs:
           submodules: recursive
       - uses: actions/setup-go@v5
         with:
-          go-version-file: apps/audit-summary/go.mod
+          go-version-file: experiments/audit-summary/go.mod
           cache: false
       - name: Go experiment tests and vet
-        working-directory: apps/audit-summary
+        working-directory: experiments/audit-summary
         run: |
           go test -race ./...
           go vet ./...

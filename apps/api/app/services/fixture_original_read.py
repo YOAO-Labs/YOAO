@@ -5,14 +5,14 @@ from dataclasses import replace
 from functools import partial
 
 from sqlalchemy import text
-from yoao_assets_media import contract as media
-from yoao_assets_media_runtime.additional_original import (
+from yoao_media import contract as media
+from yoao_media_runtime.additional_original import (
     AdditionalOriginalTarget,
     load_additional_original_config,
     physical_identity,
 )
-from yoao_assets_media_runtime.api import error_status
-from yoao_assets_media_runtime.original_read import original_permit
+from yoao_media_runtime.api import error_status
+from yoao_media_runtime.original_read import original_permit
 
 from app.services import storage_access
 from app.services.assets_media import media_gateway

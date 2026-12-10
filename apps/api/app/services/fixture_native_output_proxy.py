@@ -20,9 +20,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.responses import StreamingResponse
 
 from app.services.original_playback_response import select_range
-from yoao_assets_media_runtime import fixture_output_capabilities
-from yoao_assets_media_runtime.fixture_native_outputs import load_target
-from yoao_assets_media_runtime.storage import _run_blocking
+from yoao_media_runtime import fixture_output_capabilities
+from yoao_media_runtime.fixture_native_outputs import load_target
+from yoao_media_runtime.storage import _run_blocking
 
 _CHUNK_BYTES = 256 * 1024
 _SHA = re.compile(r"[0-9a-f]{64}")

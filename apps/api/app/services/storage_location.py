@@ -105,7 +105,7 @@ def location_out(location, actor, connection, maintenance):
     )
     if location.kind == "sftp" and connection is not None:
         from app.services.reference_storage import sftp_location_anchor
-        from yoao_assets_source.reference_protocol import ReferenceError
+        from yoao_storage_gateway.reference_protocol import ReferenceError
 
         try:
             sftp_location_anchor(connection.config)
