@@ -57,40 +57,35 @@ export function ContextToolbar({
   const summaryRef = useRef<HTMLButtonElement>(null);
   const summaryContentRef = useRef<HTMLSpanElement>(null);
   const [compactWidth, setCompactWidth] = useState<number>();
-  const hiddenBySiblingPanel =
-    rail !== null && rail.activePanelId !== null && rail.activePanelId !== id;
+  const railSetQuick = rail?.setActiveQuickId;
+  const railSetPanel = rail?.setActivePanelId;
+  const railActiveQuickId = rail?.activeQuickId ?? null;
+  const railActivePanelId = rail?.activePanelId ?? null;
+  const hiddenBySiblingPanel = railActivePanelId !== null && railActivePanelId !== id;
 
   useEffect(() => {
-    if (!rail) return;
-    if (rail.activeQuickId !== null && rail.activeQuickId !== id && quickOpen) {
+    if (railActiveQuickId !== null && railActiveQuickId !== id && quickOpen) {
       setQuickOpen(false);
     }
-    if (rail.activePanelId !== null && rail.activePanelId !== id && open) {
+    if (railActivePanelId !== null && railActivePanelId !== id && open) {
       setPanelState("closed");
       setQuickOpen(false);
     }
-  }, [rail, id, quickOpen, open]);
+  }, [railActiveQuickId, railActivePanelId, id, quickOpen, open]);
 
   useEffect(() => {
     return () => {
-      if (!rail) return;
-      if (rail.activeQuickId === id) rail.setActiveQuickId(null);
-      if (rail.activePanelId === id) rail.setActivePanelId(null);
+      railSetQuick?.((cur) => (cur === id ? null : cur));
+      railSetPanel?.((cur) => (cur === id ? null : cur));
     };
-  }, [rail, id]);
+  }, [railSetQuick, railSetPanel, id]);
 
   const setQuick = useCallback(
-    (next: boolean | ((prev: boolean) => boolean)) => {
-      setQuickOpen((prev) => {
-        const resolved = typeof next === "function" ? next(prev) : next;
-        if (rail) {
-          if (resolved) rail.setActiveQuickId(id);
-          else if (rail.activeQuickId === id) rail.setActiveQuickId(null);
-        }
-        return resolved;
-      });
+    (next: boolean) => {
+      setQuickOpen(next);
+      railSetQuick?.((cur) => (next ? id : cur === id ? null : cur));
     },
-    [rail, id],
+    [railSetQuick, id],
   );
 
   useLayoutEffect(() => {
@@ -143,15 +138,11 @@ export function ContextToolbar({
     if (next) {
       sourceRef.current = capsuleRef.current?.getBoundingClientRect() ?? null;
       returnFocus.current = false;
-      if (rail) {
-        rail.setActivePanelId(id);
-        rail.setActiveQuickId(null);
-      }
+      railSetPanel?.(id);
+      railSetQuick?.((cur) => (cur === id ? null : cur));
     } else {
       returnFocus.current = restoreFocus;
-      if (rail && rail.activePanelId === id) {
-        rail.setActivePanelId(null);
-      }
+      railSetPanel?.((cur) => (cur === id ? null : cur));
     }
     prepareMotion(next, compactWidth);
     setPanelState(next ? "open" : "closed");
@@ -216,7 +207,7 @@ export function ContextToolbar({
               aria-expanded={quickOpen}
               title={summaryTitle}
               className="flex h-full w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-full px-3 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              onClick={() => setQuick((prev) => !prev)}
+              onClick={() => setQuick(!quickOpen)}
             >
               <span
                 ref={summaryContentRef}
