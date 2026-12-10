@@ -21,6 +21,13 @@ export const VIEW_AXES: Record<TriView, { u: 0 | 1 | 2; v: 0 | 1 | 2; normal: 0 
 export const MIN_SIZE = 0.05;
 
 export const FRAME_MARGIN = 0.6;
+export const VICINITY_MARGIN_MIN = 0.2;
+export const VICINITY_MARGIN_MAX = 6;
+
+export function clampVicinityMargin(margin: number): number {
+  if (!Number.isFinite(margin)) return FRAME_MARGIN;
+  return Number(Math.min(VICINITY_MARGIN_MAX, Math.max(VICINITY_MARGIN_MIN, margin)).toFixed(2));
+}
 
 export const TRI_ZOOM_DEFAULT = 1;
 export const TRI_ZOOM_STEP = 1.12;
@@ -119,6 +126,39 @@ export function dragHandle(psr: Psr, view: TriView, handle: Handle, dU: number, 
     case "sw":
       return dragCorner(psr, u, -1, dU, v, -1, dV);
   }
+}
+
+export function dragBody(psr: Psr, view: TriView, dU: number, dV: number): Psr {
+  const { u, v } = VIEW_AXES[view];
+  const axisU = boxAxisWorldDir(psr.rotation, u);
+  const axisV = boxAxisWorldDir(psr.rotation, v);
+  const nextCenter = new THREE.Vector3(psr.center[0], psr.center[1], psr.center[2])
+    .addScaledVector(axisU, dU)
+    .addScaledVector(axisV, dV);
+  return {
+    center: toVec3(nextCenter),
+    size: psr.size,
+    rotation: psr.rotation,
+  };
+}
+
+export function isPointInProjectedQuad(
+  px: number,
+  py: number,
+  quad: readonly [number, number][],
+): boolean {
+  if (quad.length !== 4) return false;
+  let positive = 0;
+  let negative = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const [x1, y1] = quad[i];
+    const [x2, y2] = quad[(i + 1) % 4];
+    const cross = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+    if (cross > 1e-6) positive += 1;
+    else if (cross < -1e-6) negative += 1;
+    if (positive > 0 && negative > 0) return false;
+  }
+  return positive > 0 || negative > 0;
 }
 
 export function dragRotation(psr: Psr, view: TriView, deltaTheta: number): Psr {

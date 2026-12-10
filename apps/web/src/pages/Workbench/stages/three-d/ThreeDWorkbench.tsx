@@ -51,6 +51,7 @@ import {
   PointSizeDisplayControl,
   ReviewDiffModeControl,
   ThreeDCameraPanelsDisplayControl,
+  ThreeDCuboidHelpersDisplayControl,
   ThreeDGridAxisDisplayControl,
   ThreeDViewTrailingControls,
 } from "../../shell/workbenchDisplayControls";
@@ -103,8 +104,19 @@ import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
-import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
-import { psrToCorners } from "./geometry/box3d";
+import {
+  FRAME_MARGIN,
+  TRI_ZOOM_DEFAULT,
+  clampTriZoom,
+  clampVicinityMargin,
+  type Psr,
+  type TriView,
+} from "./geometry/triview";
+import { flipBoxHeading, psrToCorners } from "./geometry/box3d";
+import {
+  syncStableSceneTrackNumbers,
+  type SceneTrackOrderEntry,
+} from "./geometry/sceneTrackNumbers";
 import { cameraAnchor, type Anchor } from "./geometry/cameraAnchor";
 import {
   adjustColors,
@@ -632,6 +644,16 @@ export function ThreeDWorkbench({
     setPointMaskCursor(null);
   }, [pointMasking]);
 
+  const [sceneTracks, setSceneTracks] = useState<readonly SceneTrackOrderEntry[] | null>(null);
+  const trackRegistryRef = useRef<{ sceneKey: string; map: Map<string, number> }>({
+    sceneKey: "",
+    map: new Map(),
+  });
+  const [showHeadingIndicator, setShowHeadingIndicator] = useState(true);
+  const [showEdgeDimensions, setShowEdgeDimensions] = useState(true);
+  const [vicinityMargin, setVicinityMargin] = useState(FRAME_MARGIN);
+  const [applyVicinityInMainView, setApplyVicinityInMainView] = useState(false);
+
   const [form, setForm] = useState<Record<PsrField, string> | null>(null);
 
   const [draftPsr, setDraftPsr] = useState<{
@@ -640,20 +662,22 @@ export function ThreeDWorkbench({
     source: "gizmo" | "triview";
   } | null>(null);
   const sceneDraftPsr = draftPsr?.source === "triview" ? draftPsr : null;
+  const trackSceneKey = displayManifest?.scene_id ?? manifest?.scene_id ?? taskId ?? "";
 
   const sceneBoxes = useMemo<SceneBox[]>(() => {
     const trackContent = workbenchCommon.labelContent.track;
     const labelVisibility = workbenchCommon.labelVisibility;
-    const trackNumbers = new Map<string, number>();
-    Array.from(
-      new Set(
-        (annotations ?? [])
-          .filter((a) => !a.is_hidden && a.geometry?.type === "box_3d" && a.track_id)
-          .map((a) => a.track_id as string),
-      ),
-    )
-      .sort((x, y) => x.localeCompare(y))
-      .forEach((tid, i) => trackNumbers.set(tid, i + 1));
+    if (trackRegistryRef.current.sceneKey !== trackSceneKey) {
+      trackRegistryRef.current = { sceneKey: trackSceneKey, map: new Map() };
+    }
+    const frameTrackIds = (annotations ?? [])
+      .filter((a) => !a.is_hidden && a.geometry?.type === "box_3d" && a.track_id)
+      .map((a) => a.track_id as string);
+    const trackNumbers = syncStableSceneTrackNumbers(
+      trackRegistryRef.current.map,
+      sceneTracks,
+      frameTrackIds,
+    );
 
     const list: SceneBox[] = [];
     for (const a of annotations ?? []) {
@@ -696,6 +720,8 @@ export function ThreeDWorkbench({
     return list;
   }, [
     annotations,
+    sceneTracks,
+    trackSceneKey,
     selectedIdSet,
     sceneDraftPsr,
     workbenchCommon.labelContent.track,
@@ -999,6 +1025,30 @@ export function ThreeDWorkbench({
     onGeometryPainted: handleGeometryPainted,
     onTransformModeChange: setTransformMode,
   });
+
+  useEffect(() => {
+    sceneRef.current?.setShowHeadingIndicator(showHeadingIndicator);
+  }, [showHeadingIndicator, rendererStatus]);
+
+  useEffect(() => {
+    sceneRef.current?.setShowEdgeDimensions(showEdgeDimensions);
+  }, [showEdgeDimensions, rendererStatus]);
+
+  useEffect(() => {
+    sceneRef.current?.setTriViewVicinityMargin(vicinityMargin);
+  }, [vicinityMargin, rendererStatus]);
+
+  useEffect(() => {
+    const clipTarget =
+      applyVicinityInMainView && selectedBox
+        ? {
+            center: selectedBox.center,
+            size: selectedBox.size,
+            rotation: selectedBox.rotation,
+          }
+        : null;
+    sceneRef.current?.setMainVicinityClip(clipTarget, vicinityMargin);
+  }, [applyVicinityInMainView, selectedBox, vicinityMargin, rendererStatus]);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
   useEffect(() => {
@@ -1333,6 +1383,32 @@ export function ThreeDWorkbench({
     );
   }, [selectedId, selectedBox, selectedAnn?.geometry, axisConvention, updateAnnotationWithHistory]);
 
+  const handleFlipHeading = useCallback(() => {
+    if (!selectedId || !selectedBox || !selectedPsrEditable) return;
+    const nextPsr: Psr = {
+      center: selectedBox.center,
+      size: selectedBox.size,
+      rotation: flipBoxHeading(selectedBox.rotation),
+    };
+    setForm(psrToForm(nextPsr));
+    const geometry = boxGeometryFromPsr(
+      nextPsr,
+      geometryConvention(selectedAnn?.geometry, axisConvention),
+    );
+    updateAnnotationWithHistory(
+      selectedId,
+      selectedAnn?.geometry?.type === "box_3d" ? { geometry: selectedAnn.geometry } : {},
+      { geometry },
+    );
+  }, [
+    selectedId,
+    selectedBox,
+    selectedPsrEditable,
+    selectedAnn?.geometry,
+    axisConvention,
+    updateAnnotationWithHistory,
+  ]);
+
   const applyFit = useCallback(
     (transform: (positions: Float32Array, psr: Psr) => Psr) => {
       if (!selectedId || !selectedBox || !selectedPsrEditable) return;
@@ -1373,10 +1449,16 @@ export function ThreeDWorkbench({
     if (!selectedId || !selectedPsrEditable) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
-      if (e.key !== "q" && e.key !== "Q") return;
       if (e.ctrlKey || e.metaKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const key = e.key.toLowerCase();
+      if (key === "f" && e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        handleFlipHeading();
+        return;
+      }
+      if (key !== "q") return;
       e.preventDefault();
       if (e.shiftKey) handleFitSize();
       else if (e.altKey) handleFitBottom();
@@ -1384,7 +1466,14 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedPsrEditable, handleFitSize, handleFitBottom, handleFitDefault]);
+  }, [
+    selectedId,
+    selectedPsrEditable,
+    handleFitSize,
+    handleFitBottom,
+    handleFitDefault,
+    handleFlipHeading,
+  ]);
 
   useEffect(() => {
     if (readOnly || (selectedIds.length === 0 && !selectedId)) return;
@@ -1962,6 +2051,7 @@ export function ThreeDWorkbench({
             anchor: { left: contextMenu.x, top: contextMenu.y },
           }),
         onChangeClass: () => setClassPickerAnchor({ left: contextMenu.x, top: contextMenu.y }),
+        onFlipHeading: handleFlipHeading,
         onToggleLock: handleToggleLock,
         onToggleHidden: handleToggleHidden,
         onCopy: copySelected,
@@ -1989,6 +2079,7 @@ export function ThreeDWorkbench({
     onCrossFramePropagateBatch,
     handleToggleLock,
     handleToggleHidden,
+    handleFlipHeading,
     copySelected,
     pasteClipboard,
     handleDeleteSelected,
@@ -2707,6 +2798,20 @@ export function ThreeDWorkbench({
               inPopover={inPopover}
             />
           );
+        case "cuboidHelpers":
+          return (
+            <ThreeDCuboidHelpersDisplayControl
+              showHeadingIndicator={showHeadingIndicator}
+              showEdgeDimensions={showEdgeDimensions}
+              vicinityMargin={vicinityMargin}
+              applyVicinityInMainView={applyVicinityInMainView}
+              onToggleHeading={() => setShowHeadingIndicator((prev) => !prev)}
+              onToggleEdgeDimensions={() => setShowEdgeDimensions((prev) => !prev)}
+              onVicinityMarginChange={(margin) => setVicinityMargin(clampVicinityMargin(margin))}
+              onToggleApplyVicinityInMainView={() => setApplyVicinityInMainView((prev) => !prev)}
+              inPopover={inPopover}
+            />
+          );
         case "neighborOverlay":
           return (
             <NeighborOverlayDisplayControl
@@ -2747,10 +2852,14 @@ export function ThreeDWorkbench({
       }
     },
     [
+      applyVicinityInMainView,
       cameraPresentation,
       cameras.length,
       dockLayout,
       onWorkbenchConfigChange,
+      showEdgeDimensions,
+      showHeadingIndicator,
+      vicinityMargin,
       workbenchCommon,
       workbenchPointcloud,
     ],
@@ -2858,6 +2967,7 @@ export function ThreeDWorkbench({
           onFitSize={handleFitSize}
           onFitBottom={handleFitBottom}
           onFitYaw={handleFitYaw}
+          onFlipHeading={handleFlipHeading}
           activeClass={activeClass}
           onExitTool={() => onSetThreeDTool("select")}
           pointMaskSelectMode={pointMaskSelectMode}
@@ -3069,6 +3179,7 @@ export function ThreeDWorkbench({
           onFitSize={handleFitSize}
           onFitBottom={handleFitBottom}
           onFitYaw={handleFitYaw}
+          onFlipHeading={handleFlipHeading}
           onResetRotation={handleResetRotation}
           onFieldChange={handleField}
           onFieldBlur={handleFieldBlur}
@@ -3086,6 +3197,9 @@ export function ThreeDWorkbench({
                 layoutKey={dockLayout.layoutKey}
                 getVisibleRegions={dockLayout.getVisibleRegions}
                 zoomByView={triZoomByView}
+                vicinityMargin={vicinityMargin}
+                showHeadingIndicator={showHeadingIndicator}
+                showEdgeDimensions={showEdgeDimensions}
                 onZoomChange={handleTriZoomChange}
                 onEditPsr={handleEditPsr}
               />
@@ -3236,6 +3350,7 @@ export function ThreeDWorkbench({
         enlargedCameraOverlay={enlargedRole !== null}
         dockPreference={playbackDock}
         onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
+        onSceneTracksChange={setSceneTracks}
       />
     </div>
   );

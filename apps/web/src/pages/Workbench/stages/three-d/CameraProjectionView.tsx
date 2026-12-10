@@ -7,7 +7,7 @@ import type { SensorCalibration } from "@/types";
 import { useCameraOriginalImage } from "./useCameraOriginalImage";
 import { extractOriginalContentId } from "./pointCloudTiming";
 
-import { psrToCorners } from "./geometry/box3d";
+import { BOX_FRONT_FACE_DIAGONALS, BOX_FRONT_FACE_EDGES, psrToCorners } from "./geometry/box3d";
 import { BOX_EDGES, projectPoints, unprojectPixelAtDepth } from "./geometry/projection";
 import { normalizeRect, type SeedRect } from "./geometry/frustum";
 import { buildDepthRaster, sampleDepth, type DepthRaster } from "./geometry/depthmap";
@@ -444,6 +444,26 @@ export function CameraProjectionView({
       ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.8);
       ctx.beginPath();
       for (const [i, j] of BOX_EDGES) {
+        if (!visible[i] || !visible[j]) continue;
+        ctx.moveTo(disp[i][0], disp[i][1]);
+        ctx.lineTo(disp[j][0], disp[j][1]);
+      }
+      ctx.stroke();
+
+      ctx.lineWidth = hl ? 3 : 1.8;
+      ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.9);
+      ctx.beginPath();
+      for (const [i, j] of BOX_FRONT_FACE_EDGES) {
+        if (!visible[i] || !visible[j]) continue;
+        ctx.moveTo(disp[i][0], disp[i][1]);
+        ctx.lineTo(disp[j][0], disp[j][1]);
+      }
+      ctx.stroke();
+
+      ctx.lineWidth = hl ? 1.5 : 1;
+      ctx.strokeStyle = hexToRgba(b.color, hl ? 0.8 : 0.45);
+      ctx.beginPath();
+      for (const [i, j] of BOX_FRONT_FACE_DIAGONALS) {
         if (!visible[i] || !visible[j]) continue;
         ctx.moveTo(disp[i][0], disp[i][1]);
         ctx.lineTo(disp[j][0], disp[j][1]);

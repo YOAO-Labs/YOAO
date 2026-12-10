@@ -6,6 +6,8 @@ import {
   boxAxisWorldDir,
   worldToBox,
   boxLocalClipPlanes,
+  flipBoxHeading,
+  createUnitHeadingGeometry,
 } from "./box3d";
 
 function sortedTuples(pts: THREE.Vector3[]): number[][] {
@@ -163,5 +165,33 @@ describe("boxLocalClipPlanes", () => {
     const loose = boxLocalClipPlanes(center, size, rotation, 0.5);
     expect(tight.some((p) => p.distanceToPoint(pt) < 0)).toBe(true);
     expect(loose.every((p) => p.distanceToPoint(pt) >= -1e-9)).toBe(true);
+  });
+});
+
+describe("flipBoxHeading and createUnitHeadingGeometry", () => {
+  it("reverses local +X heading while keeping local +Z unchanged", () => {
+    const rot: [number, number, number] = [0.1, -0.2, 0.7];
+    const flipped = flipBoxHeading(rot);
+    const xBefore = boxAxisWorldDir(rot, 0);
+    const xAfter = boxAxisWorldDir(flipped, 0);
+    const zBefore = boxAxisWorldDir(rot, 2);
+    const zAfter = boxAxisWorldDir(flipped, 2);
+    expect(xBefore.dot(xAfter)).toBeCloseTo(-1);
+    expect(zBefore.dot(zAfter)).toBeCloseTo(1);
+
+    const restored = flipBoxHeading(flipped);
+    expect(boxAxisWorldDir(restored, 0).dot(xBefore)).toBeCloseTo(1);
+  });
+
+  it("builds heading geometry with front-face cross and +X arrow tip", () => {
+    const geom = createUnitHeadingGeometry();
+    const pos = geom.getAttribute("position") as THREE.BufferAttribute;
+    expect(pos.count).toBe(10);
+    let maxX = -Infinity;
+    for (let i = 0; i < pos.count; i += 1) {
+      maxX = Math.max(maxX, pos.getX(i));
+    }
+    expect(maxX).toBeCloseTo(0.74);
+    geom.dispose();
   });
 });

@@ -228,7 +228,7 @@ export function isReadOnlyBlockedThreeDKey(
   }
   return (
     ["b", "p", "g", "r", "t", "q", "l", "h", "enter", "delete", "backspace"].includes(key) ||
-    (event.shiftKey && (key === "arrowleft" || key === "arrowright"))
+    (event.shiftKey && (key === "arrowleft" || key === "arrowright" || key === "f"))
   );
 }
 

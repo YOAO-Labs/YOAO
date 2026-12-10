@@ -99,11 +99,21 @@ describe("buildThreeDBoxContextMenuItems", () => {
     expect(map.paste.disabled).toBe(true);
   });
 
-  it("只读时延续/改类别/删除禁用", () => {
-    const map = byId(buildThreeDBoxContextMenuItems({ ...boxArgs, readOnly: true }));
+  it("只读时延续/改类别/翻转/删除禁用", () => {
+    const map = byId(
+      buildThreeDBoxContextMenuItems({ ...boxArgs, readOnly: true, onFlipHeading: noop }),
+    );
     expect(map["propagate-next"].disabled).toBe(true);
     expect(map.class.disabled).toBe(true);
+    expect(map["flip-heading"].disabled).toBe(true);
     expect(map.delete.disabled).toBe(true);
+  });
+
+  it("提供 onFlipHeading 时暴露翻转朝向 180°", () => {
+    const map = byId(buildThreeDBoxContextMenuItems({ ...boxArgs, onFlipHeading: noop }));
+    expect(map["flip-heading"].label).toBe("翻转朝向 180°");
+    expect(map["flip-heading"].kbd).toBe("Shift+F");
+    expect(map["flip-heading"].disabled).toBe(false);
   });
 });
 

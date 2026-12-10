@@ -2,6 +2,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  FlipHorizontal2,
   Lasso,
   Maximize2,
   Move,
@@ -43,6 +44,7 @@ export interface ThreeDToolBarProps {
   onFitSize: () => void;
   onFitBottom: () => void;
   onFitYaw: () => void;
+  onFlipHeading: () => void;
   activeClass: string;
   onExitTool: () => void;
   pointMaskSelectMode: ThreeDPointMaskSelectMode;
@@ -82,6 +84,7 @@ export function ThreeDToolBar({
   onFitSize,
   onFitBottom,
   onFitYaw,
+  onFlipHeading,
   activeClass,
   onExitTool,
   pointMaskSelectMode,
@@ -130,6 +133,14 @@ export function ThreeDToolBar({
         icon: <Sparkles className="size-3.5" />,
         disabled: !canTransform,
         onSelect: onFitSizeAndBottom,
+      },
+      {
+        id: "flip-heading",
+        label: "翻转朝向 180° (Shift+F)",
+        shortLabel: "翻转 180°",
+        icon: <FlipHorizontal2 className="size-3.5" />,
+        disabled: !canTransform,
+        onSelect: onFlipHeading,
       },
     ];
 
@@ -218,9 +229,19 @@ export function ThreeDToolBar({
                 >
                   朝向拟合（实验）
                 </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!canTransform}
+                  title="将当前 3D 框朝向翻转 180°"
+                  onClick={onFlipHeading}
+                >
+                  翻转 180° (Shift+F)
+                </Button>
               </div>
             </ToolPanelSection>
-            <ToolPanelFooter hint="双击框聚焦 · G/R/T 切模式 · Q 贴合" />
+            <ToolPanelFooter hint="双击框聚焦 · G/R/T 切模式 · Q 贴合 · Shift+F 翻转" />
           </div>
         )}
       </ContextToolbar>

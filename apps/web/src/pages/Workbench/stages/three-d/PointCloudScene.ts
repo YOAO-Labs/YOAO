@@ -3,10 +3,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 
 import type { LidarAxisConvention } from "./geometry/axisConvention";
+import { boxLocalClipPlanes, createUnitHeadingGeometry } from "./geometry/box3d";
 import { isPointInPolygon, type ScreenPoint } from "./geometry/pointInPolygon";
 import { SpatialPointGrid } from "./geometry/spatialGrid";
 import { framePerspectiveBox } from "./geometry/viewFraming";
-import { FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
+import { clampVicinityMargin, FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
 import {
   clientRectToCanvasClipPath,
@@ -184,10 +185,17 @@ export class PointCloudScene {
   private boxSignature = "";
   private readonly unitEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
   private readonly unitBox = new THREE.BoxGeometry(1, 1, 1);
+  private readonly unitHeading = createUnitHeadingGeometry();
   private readonly raycaster = new THREE.Raycaster();
+  private showHeadingIndicator = true;
+  private showEdgeDimensions = true;
+  private triViewVicinityMargin = FRAME_MARGIN;
+  private mainVicinityClip: { box: Psr; margin: number } | null = null;
+  private lastSelectedBox: BoxPsr | null = null;
 
   private labelLayer = new THREE.Group();
   private boxLabels = new Map<string, THREE.Sprite>();
+  private dimensionLabels: THREE.Sprite[] = [];
 
   private referenceLayer = new THREE.Group();
   private referenceBoxes: THREE.LineSegments[] = [];
@@ -671,6 +679,7 @@ export class PointCloudScene {
         pointSize: this.pointSize,
         sizeAttenuation: true,
         selection: true,
+        clipping: true,
       });
       pointObject = webGpuLayer.object;
       pointRaycastObject = new THREE.Points(
@@ -707,6 +716,7 @@ export class PointCloudScene {
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
     if (!reusedWebGpuLayer) this.scene.add(this.points);
+    this.applyMainVicinityClip();
     this.syncTriViewGeometry();
     this.prewarmTriView();
     this.invalidateTri();
@@ -950,6 +960,63 @@ export class PointCloudScene {
     this.invalidateTri();
   }
 
+  setTriViewVicinityMargin(margin: number): void {
+    const next = clampVicinityMargin(margin);
+    if (next === this.triViewVicinityMargin) return;
+    this.triViewVicinityMargin = next;
+    this.triViewPass.setVicinityMargin(next);
+    this.syncTriViewGeometry();
+    this.invalidateTri("tri-vicinity");
+  }
+
+  setMainVicinityClip(box: Psr | null, margin: number): void {
+    const clamped = clampVicinityMargin(margin);
+    const prev = this.mainVicinityClip;
+    if (!box && !prev) return;
+    if (
+      box &&
+      prev &&
+      prev.margin === clamped &&
+      prev.box.center.every((v, i) => v === box.center[i]) &&
+      prev.box.size.every((v, i) => v === box.size[i]) &&
+      prev.box.rotation.every((v, i) => v === box.rotation[i])
+    ) {
+      return;
+    }
+    this.mainVicinityClip = box ? { box, margin: clamped } : null;
+    this.applyMainVicinityClip();
+    this.invalidateMain("main-vicinity");
+  }
+
+  setShowHeadingIndicator(visible: boolean): void {
+    if (visible === this.showHeadingIndicator) return;
+    this.showHeadingIndicator = visible;
+    for (const group of this.boxGroups.values()) {
+      const heading = group.children[2];
+      if (heading) heading.visible = visible;
+    }
+    this.invalidateMain("heading-indicator");
+  }
+
+  setShowEdgeDimensions(visible: boolean): void {
+    if (visible === this.showEdgeDimensions) return;
+    this.showEdgeDimensions = visible;
+    this.syncDimensionLabels(this.lastSelectedBox);
+    this.invalidateMain("edge-dimensions");
+  }
+
+  private applyMainVicinityClip(): void {
+    const clip = this.mainVicinityClip;
+    const planes = clip
+      ? boxLocalClipPlanes(clip.box.center, clip.box.size, clip.box.rotation, clip.margin)
+      : [];
+    if (this.webGpuPointLayer) {
+      this.webGpuPointLayer.setClippingPlanes(planes);
+    } else if (this.points instanceof THREE.Points) {
+      (this.points.material as THREE.PointsMaterial).clippingPlanes = planes;
+    }
+  }
+
   private getSpatialGrid(): SpatialPointGrid | null {
     if (this.spatialGrid) return this.spatialGrid;
     const geom = this.pointGeometry;
@@ -978,7 +1045,8 @@ export class PointCloudScene {
       this.triViewPass.setGeometry(geom);
       return;
     }
-    const halfDiag = Math.hypot(box.size[0], box.size[1], box.size[2]) * 0.5 + FRAME_MARGIN + 0.5;
+    const halfDiag =
+      Math.hypot(box.size[0], box.size[1], box.size[2]) * 0.5 + this.triViewVicinityMargin + 0.5;
     const extracted = grid.extractAabbPoints(
       box.center[0] - halfDiag,
       box.center[0] + halfDiag,
@@ -1407,7 +1475,42 @@ export class PointCloudScene {
       this.updateBoxGroup(group, b);
     }
     this.syncBoxLabels(boxes, next);
+    const selected = boxes.find((b) => b.selected) ?? null;
+    this.lastSelectedBox = selected
+      ? { center: selected.center, size: selected.size, rotation: selected.rotation }
+      : null;
+    this.syncDimensionLabels(this.lastSelectedBox);
     this.invalidateMain("boxes");
+  }
+
+  private syncDimensionLabels(box: BoxPsr | null) {
+    if (!box || !this.showEdgeDimensions) {
+      for (const sprite of this.dimensionLabels) sprite.visible = false;
+      return;
+    }
+    const euler = new THREE.Euler(box.rotation[0], box.rotation[1], box.rotation[2], "XYZ");
+    const center = new THREE.Vector3(box.center[0], box.center[1], box.center[2]);
+    const [l, w, h] = box.size;
+    const entries: Array<{ text: string; offset: THREE.Vector3 }> = [
+      { text: `L ${l.toFixed(2)}m`, offset: new THREE.Vector3(0, -w / 2 - 0.16, -h / 2) },
+      { text: `W ${w.toFixed(2)}m`, offset: new THREE.Vector3(-l / 2 - 0.16, 0, -h / 2) },
+      { text: `H ${h.toFixed(2)}m`, offset: new THREE.Vector3(-l / 2 - 0.16, -w / 2 - 0.16, 0) },
+    ];
+    while (this.dimensionLabels.length < entries.length) {
+      const sprite = this.createLabelSprite("", 0.34);
+      this.dimensionLabels.push(sprite);
+      this.labelLayer.add(sprite);
+    }
+    for (let i = 0; i < entries.length; i += 1) {
+      const sprite = this.dimensionLabels[i];
+      const entry = entries[i];
+      if (sprite.userData.text !== entry.text) {
+        this.drawLabelTexture(sprite, entry.text, 0.34);
+      }
+      const pos = entry.offset.applyEuler(euler).add(center);
+      sprite.position.copy(pos);
+      sprite.visible = true;
+    }
   }
 
   private syncBoxLabels(boxes: SceneBox[], next: Set<string>) {
@@ -1435,16 +1538,16 @@ export class PointCloudScene {
     }
   }
 
-  private createLabelSprite(text: string): THREE.Sprite {
+  private createLabelSprite(text: string, worldH = 0.55): THREE.Sprite {
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false }),
     );
     sprite.renderOrder = 4;
-    this.drawLabelTexture(sprite, text);
+    if (text) this.drawLabelTexture(sprite, text, worldH);
     return sprite;
   }
 
-  private drawLabelTexture(sprite: THREE.Sprite, text: string) {
+  private drawLabelTexture(sprite: THREE.Sprite, text: string, worldH = 0.55) {
     const fontPx = 44;
     const padX = 18;
     const padY = 12;
@@ -1471,7 +1574,6 @@ export class PointCloudScene {
     mat.map?.dispose();
     mat.map = texture;
     mat.needsUpdate = true;
-    const worldH = 0.55;
     sprite.scale.set(worldH * (canvas.width / canvas.height), worldH, 1);
     sprite.userData.text = text;
   }
@@ -1596,8 +1698,15 @@ export class PointCloudScene {
       new THREE.LineBasicMaterial({ transparent: true, depthTest: false }),
     );
     edges.renderOrder = 3;
+    const heading = new THREE.LineSegments(
+      this.unitHeading,
+      new THREE.LineBasicMaterial({ transparent: true, opacity: 0.95, depthTest: false }),
+    );
+    heading.renderOrder = 3;
+    heading.visible = this.showHeadingIndicator;
     group.add(fill);
     group.add(edges);
+    group.add(heading);
     return group;
   }
 
@@ -1609,11 +1718,18 @@ export class PointCloudScene {
     group.scale.set(b.size[0], b.size[1], b.size[2]);
     const fill = group.children[0] as THREE.Mesh;
     const edges = group.children[1] as THREE.LineSegments;
+    const heading = group.children[2] as THREE.LineSegments | undefined;
     const fillMat = fill.material as THREE.MeshBasicMaterial;
     const edgeMat = edges.material as THREE.LineBasicMaterial;
     fillMat.color.set(b.color);
     fillMat.opacity = b.selected ? 0.2 : 0.06;
     edgeMat.color.set(b.selected ? SELECTED_EDGE_COLOR : b.color);
+    if (heading) {
+      (heading.material as THREE.LineBasicMaterial).color.set(
+        b.selected ? SELECTED_EDGE_COLOR : b.color,
+      );
+      heading.visible = this.showHeadingIndicator;
+    }
   }
 
   private disposeBoxGroup(group: THREE.Group) {
@@ -1789,19 +1905,22 @@ export class PointCloudScene {
     if (!obj || typeof id !== "string" || !this.onTransformChange) return;
     const e = new THREE.Euler().setFromQuaternion(obj.quaternion, "XYZ");
     const s = obj.scale;
-    this.onTransformChange(
-      id,
-      {
-        center: [obj.position.x, obj.position.y, obj.position.z],
-        size: [
-          Math.max(Math.abs(s.x), 0.05),
-          Math.max(Math.abs(s.y), 0.05),
-          Math.max(Math.abs(s.z), 0.05),
-        ],
-        rotation: [e.x, e.y, e.z],
-      },
-      commit,
-    );
+    const psr: BoxPsr = {
+      center: [obj.position.x, obj.position.y, obj.position.z],
+      size: [
+        Math.max(Math.abs(s.x), 0.05),
+        Math.max(Math.abs(s.y), 0.05),
+        Math.max(Math.abs(s.z), 0.05),
+      ],
+      rotation: [e.x, e.y, e.z],
+    };
+    this.lastSelectedBox = psr;
+    this.syncDimensionLabels(psr);
+    if (this.mainVicinityClip) {
+      this.mainVicinityClip = { box: psr, margin: this.mainVicinityClip.margin };
+      this.applyMainVicinityClip();
+    }
+    this.onTransformChange(id, psr, commit);
   }
 
   dispose() {
@@ -1838,6 +1957,11 @@ export class PointCloudScene {
       this.disposeLabelSprite(sprite);
     }
     this.boxLabels.clear();
+    for (const sprite of this.dimensionLabels) {
+      this.labelLayer.remove(sprite);
+      this.disposeLabelSprite(sprite);
+    }
+    this.dimensionLabels = [];
     for (const seg of this.referenceBoxes) {
       this.referenceLayer.remove(seg);
       (seg.material as THREE.Material).dispose();
@@ -1848,6 +1972,7 @@ export class PointCloudScene {
     this.neighborPoints = [];
     this.unitEdges.dispose();
     this.unitBox.dispose();
+    this.unitHeading.dispose();
     this.qualityGroundGrid.geometry.dispose();
     const qualityGroundMaterial = this.qualityGroundGrid.material;
     if (Array.isArray(qualityGroundMaterial)) {

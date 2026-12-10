@@ -79,6 +79,7 @@ export interface ThreeDPsrEditPanelProps {
   onFitSize: () => void;
   onFitBottom: () => void;
   onFitYaw: () => void;
+  onFlipHeading: () => void;
   onResetRotation: () => void;
   onFieldChange: (field: PsrField, value: string) => void;
   onFieldBlur: (field: PsrField) => void;
@@ -117,6 +118,7 @@ export function ThreeDPsrEditPanel({
   onFitSize,
   onFitBottom,
   onFitYaw,
+  onFlipHeading,
   onResetRotation,
   onFieldChange,
   onFieldBlur,
@@ -255,14 +257,24 @@ export function ThreeDPsrEditPanel({
                     <div className={EDIT_GROUP_LABEL_ROW}>
                       <span className={EDIT_GROUP_LABEL}>{g.label}</span>
                       {g.reset && selectedPsrEditable && (
-                        <button
-                          type="button"
-                          className={RESET_BTN}
-                          onClick={onResetRotation}
-                          title="把偏航/俯仰/翻滚全部归零"
-                        >
-                          归零
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            className={RESET_BTN}
+                            onClick={onFlipHeading}
+                            title="将朝向翻转 180° (Shift+F)"
+                          >
+                            翻转 180°
+                          </button>
+                          <button
+                            type="button"
+                            className={RESET_BTN}
+                            onClick={onResetRotation}
+                            title="把偏航/俯仰/翻滚全部归零"
+                          >
+                            归零
+                          </button>
+                        </div>
                       )}
                     </div>
                     <div className={EDIT_ROW}>

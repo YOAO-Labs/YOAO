@@ -728,6 +728,14 @@ export const FIXED_SHORTCUTS: FixedShortcutDef[] = [
     applies: "3D；已选中框",
   },
   {
+    id: "fixed.threed.flipHeading",
+    label: "翻转选中 3D 框朝向 180°",
+    domain: "threed",
+    bindings: [K.shift("f")],
+    when: "any",
+    applies: "3D；已选中框",
+  },
+  {
     id: "fixed.threed.propagate",
     label: "跨帧延续选中框",
     domain: "threed",

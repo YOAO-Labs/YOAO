@@ -8,8 +8,10 @@ import {
   FRAME_MARGIN,
   TRI_ZOOM_DEFAULT,
   stepTriZoom,
+  dragBody,
   dragHandle,
   dragRotation,
+  isPointInProjectedQuad,
   type TriView,
   type Handle,
   type Psr,
@@ -37,13 +39,17 @@ interface TriOrthoViewProps {
   frozen: Psr | null;
   editable: boolean;
   zoom: number;
+  vicinityMargin?: number;
+  showHeadingIndicator?: boolean;
+  showEdgeDimensions?: boolean;
   onZoomChange: (zoom: number) => void;
   onDragStart: (startPsr: Psr) => void;
   onDragMove: (psr: Psr) => void;
   onDragEnd: (psr: Psr) => void;
+  onDragCancel?: () => void;
 }
 
-type Grab = Handle | "rot";
+type Grab = Handle | "rot" | "body";
 
 const HANDLE_TOL = 9;
 const ROT_TOL = 10;
@@ -84,6 +90,37 @@ function formatSignedDeg(rad: number, whole = false) {
   return `${deg >= 0 ? "+" : "-"}${text}°`;
 }
 
+const VIEW_DIM_LABELS: Record<TriView, { uLabel: string; vLabel: string }> = {
+  top: { uLabel: "L", vLabel: "W" },
+  side: { uLabel: "L", vLabel: "H" },
+  front: { uLabel: "W", vLabel: "H" },
+};
+
+function drawDimPill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  cssW: number,
+  cssH: number,
+) {
+  ctx.save();
+  ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  const textW = ctx.measureText(text).width;
+  const padX = 4;
+  const boxW = textW + padX * 2;
+  const boxH = 15;
+  const clampedX = Math.max(boxW / 2 + 4, Math.min(cssW - boxW / 2 - 4, x));
+  const clampedY = Math.max(boxH / 2 + 4, Math.min(cssH - boxH / 2 - 4, y));
+  ctx.fillStyle = "rgba(0, 0, 0, 0.68)";
+  ctx.fillRect(clampedX - boxW / 2, clampedY - boxH / 2, boxW, boxH);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, clampedX, clampedY + 0.5);
+  ctx.restore();
+}
+
 function projectBox(
   view: TriView,
   selected: TriSelected,
@@ -91,9 +128,10 @@ function projectBox(
   cssW: number,
   cssH: number,
   zoom: number,
+  vicinityMargin: number,
 ) {
   const { u, v } = VIEW_AXES[view];
-  const { halfW } = frameOrtho(ref.size, view, cssW / cssH, FRAME_MARGIN, zoom);
+  const { halfW } = frameOrtho(ref.size, view, cssW / cssH, vicinityMargin, zoom);
   const s = cssW / 2 / halfW;
   const refU = boxAxisWorldDir(ref.rotation, u);
   const refV = boxAxisWorldDir(ref.rotation, v);
@@ -152,6 +190,7 @@ function hitTest(px: number, py: number, proj: ReturnType<typeof projectBox>): G
     const [hx, hy] = proj.handlePts[h];
     if (Math.abs(px - hx) <= HANDLE_TOL && Math.abs(py - hy) <= HANDLE_TOL) return h;
   }
+  if (isPointInProjectedQuad(px, py, proj.corners)) return "body";
   return null;
 }
 
@@ -161,10 +200,14 @@ export function TriOrthoView({
   frozen,
   editable,
   zoom,
+  vicinityMargin = FRAME_MARGIN,
+  showHeadingIndicator = true,
+  showEdgeDimensions = true,
   onZoomChange,
   onDragStart,
   onDragMove,
   onDragEnd,
+  onDragCancel,
 }: TriOrthoViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [angleHud, setAngleHud] = useState<{ label: string; value: string } | null>(null);
@@ -176,6 +219,15 @@ export function TriOrthoView({
         s0: number;
         startX: number;
         startY: number;
+        last: Psr;
+      }
+    | {
+        kind: "body";
+        startPsr: Psr;
+        s0: number;
+        startX: number;
+        startY: number;
+        moved: boolean;
         last: Psr;
       }
     | {
@@ -214,7 +266,7 @@ export function TriOrthoView({
     if (!selected) return;
 
     const ref = frozen ?? selected;
-    const proj = projectBox(view, selected, ref, cssW, cssH, zoom);
+    const proj = projectBox(view, selected, ref, cssW, cssH, zoom, vicinityMargin);
     const [a, b, c, d] = proj.corners;
     ctx.strokeStyle = selected.color;
     ctx.lineWidth = 1.5;
@@ -225,6 +277,79 @@ export function TriOrthoView({
     ctx.lineTo(d[0], d[1]);
     ctx.closePath();
     ctx.stroke();
+
+    if (showHeadingIndicator) {
+      ctx.save();
+      ctx.strokeStyle = selected.color;
+      if (view === "front") {
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(c[0], c[1]);
+        ctx.moveTo(b[0], b[1]);
+        ctx.lineTo(d[0], d[1]);
+        ctx.stroke();
+      } else {
+        ctx.lineWidth = 2.75;
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(d[0], d[1]);
+        ctx.stroke();
+
+        const eMid = proj.handlePts.e;
+        const ux = eMid[0] - proj.center[0];
+        const uy = eMid[1] - proj.center[1];
+        const uLen = Math.hypot(ux, uy) || 1;
+        const nx = ux / uLen;
+        const ny = uy / uLen;
+        const px = -ny;
+        const py = nx;
+        const tipX = eMid[0] + nx * 13;
+        const tipY = eMid[1] + ny * 13;
+        const baseX = eMid[0] + nx * 7;
+        const baseY = eMid[1] + ny * 7;
+        ctx.lineWidth = 1.75;
+        ctx.beginPath();
+        ctx.moveTo(eMid[0], eMid[1]);
+        ctx.lineTo(tipX, tipY);
+        ctx.moveTo(baseX + px * 4.5, baseY + py * 4.5);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(baseX - px * 4.5, baseY - py * 4.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (showEdgeDimensions) {
+      const { u, v } = VIEW_AXES[view];
+      const labels = VIEW_DIM_LABELS[view];
+      const sMid = proj.handlePts.s;
+      const wMid = proj.handlePts.w;
+      const sx = sMid[0] - proj.center[0];
+      const sy = sMid[1] - proj.center[1];
+      const sLen = Math.hypot(sx, sy) || 1;
+      drawDimPill(
+        ctx,
+        `${labels.uLabel} ${selected.size[u].toFixed(2)}m`,
+        sMid[0] + (sx / sLen) * 16,
+        sMid[1] + (sy / sLen) * 16,
+        cssW,
+        cssH,
+      );
+      const wx = wMid[0] - proj.center[0];
+      const wy = wMid[1] - proj.center[1];
+      const wLen = Math.hypot(wx, wy) || 1;
+      drawDimPill(
+        ctx,
+        `${labels.vLabel} ${selected.size[v].toFixed(2)}m`,
+        wMid[0] + (wx / wLen) * 24,
+        wMid[1] + (wy / wLen) * 24,
+        cssW,
+        cssH,
+      );
+    }
 
     if (!editable) return;
     ctx.fillStyle = selected.color;
@@ -239,7 +364,16 @@ export function TriOrthoView({
     ctx.beginPath();
     ctx.arc(proj.rotKnob[0], proj.rotKnob[1], KNOB_R, 0, Math.PI * 2);
     ctx.fill();
-  }, [view, selected, frozen, editable, zoom]);
+  }, [
+    view,
+    selected,
+    frozen,
+    editable,
+    zoom,
+    vicinityMargin,
+    showHeadingIndicator,
+    showEdgeDimensions,
+  ]);
 
   useEffect(() => {
     draw();
@@ -258,20 +392,24 @@ export function TriOrthoView({
     selected,
     editable,
     zoom,
+    vicinityMargin,
     onZoomChange,
     onDragStart,
     onDragMove,
     onDragEnd,
+    onDragCancel,
   });
   propsRef.current = {
     view,
     selected,
     editable,
     zoom,
+    vicinityMargin,
     onZoomChange,
     onDragStart,
     onDragMove,
     onDragEnd,
+    onDragCancel,
   };
   const wheelDeltaRef = useRef({ value: 0, sign: 0 });
 
@@ -288,6 +426,12 @@ export function TriOrthoView({
         const dU = (e.clientX - dr.startX) / dr.s0;
         const dV = -(e.clientY - dr.startY) / dr.s0;
         psr = dragHandle(dr.startPsr, view, dr.handle, dU, dV);
+      } else if (dr.kind === "body") {
+        const dx = e.clientX - dr.startX;
+        const dy = e.clientY - dr.startY;
+        if (!dr.moved && Math.hypot(dx, dy) < 2) return;
+        dr.moved = true;
+        psr = dragBody(dr.startPsr, view, dx / dr.s0, -dy / dr.s0);
       } else {
         const ang = Math.atan2(-(e.clientY - dr.cyC), e.clientX - dr.cxC);
         let delta = dr.sign * shortestAngleDelta(ang, dr.startAng);
@@ -303,18 +447,31 @@ export function TriOrthoView({
       if (!dr) return;
       dragRef.current = null;
       setAngleHud(null);
+      canvas.style.cursor = "default";
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (dr.kind === "body" && !dr.moved) {
+        propsRef.current.onDragCancel?.();
+        return;
+      }
       propsRef.current.onDragEnd(dr.last);
     };
 
     const onDown = (e: MouseEvent) => {
-      const { view, selected, editable, zoom, onDragStart } = propsRef.current;
+      const { view, selected, editable, zoom, vicinityMargin, onDragStart } = propsRef.current;
       if (!selected) return;
       canvas.focus({ preventScroll: true });
       if (!editable) return;
       const rect = canvas.getBoundingClientRect();
-      const proj = projectBox(view, selected, selected, rect.width, rect.height, zoom);
+      const proj = projectBox(
+        view,
+        selected,
+        selected,
+        rect.width,
+        rect.height,
+        zoom,
+        vicinityMargin,
+      );
       const grab = hitTest(e.clientX - rect.left, e.clientY - rect.top, proj);
       if (!grab) return;
       e.preventDefault();
@@ -337,6 +494,18 @@ export function TriOrthoView({
           last: startPsr,
         };
         setAngleHud({ label: ANGLE_LABEL[view], value: "+0.00°" });
+      } else if (grab === "body") {
+        dragRef.current = {
+          kind: "body",
+          startPsr,
+          s0: proj.s,
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+          last: startPsr,
+        };
+        canvas.style.cursor = "grabbing";
+        setAngleHud(null);
       } else {
         dragRef.current = {
           kind: "resize",
@@ -355,12 +524,21 @@ export function TriOrthoView({
     };
 
     const onHover = (e: MouseEvent) => {
-      const { view, selected, editable, zoom } = propsRef.current;
+      const { view, selected, editable, zoom, vicinityMargin } = propsRef.current;
       if (dragRef.current || !editable || !selected) return;
       const rect = canvas.getBoundingClientRect();
-      const proj = projectBox(view, selected, selected, rect.width, rect.height, zoom);
+      const proj = projectBox(
+        view,
+        selected,
+        selected,
+        rect.width,
+        rect.height,
+        zoom,
+        vicinityMargin,
+      );
       const grab = hitTest(e.clientX - rect.left, e.clientY - rect.top, proj);
-      canvas.style.cursor = grab === "rot" ? "grab" : grab ? CURSOR[grab] : "default";
+      canvas.style.cursor =
+        grab === "rot" ? "grab" : grab === "body" ? "move" : grab ? CURSOR[grab] : "default";
     };
 
     const onWheel = (e: WheelEvent) => {

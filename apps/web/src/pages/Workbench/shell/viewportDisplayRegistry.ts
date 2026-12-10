@@ -15,6 +15,7 @@ export type ViewportDisplayControlId =
   | "videoTrajectory"
   | "pointSize"
   | "pointColor"
+  | "cuboidHelpers"
   | "neighborOverlay"
   | "threeDGridAxis"
   | "cameraPanels"
@@ -83,6 +84,14 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     surfaces: ["image", "video", "3d"],
     defaultPinned: { image: true, video: true, "3d": true },
     priority: 88,
+  },
+  {
+    id: "cuboidHelpers",
+    label: "框体辅助与裁切",
+    group: "overlay",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 86,
   },
   {
     id: "neighborOverlay",
@@ -198,7 +207,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 1;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 2;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -206,7 +215,9 @@ export interface ViewportDisplayPinMigration {
   readonly addDefaultPins: readonly ViewportDisplayControlId[];
 }
 
-export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigration[] = [];
+export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigration[] = [
+  { version: 2, surface: "3d", addDefaultPins: ["cuboidHelpers"] },
+];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;
 

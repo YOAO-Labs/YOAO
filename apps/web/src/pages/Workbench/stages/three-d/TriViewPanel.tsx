@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { PointCloudScene } from "./PointCloudScene";
 import type { PointCloudVisibleRegions } from "./PointCloudTriViewPass";
 import { TriOrthoView, type TriSelected } from "./TriOrthoView";
-import type { TriView, Psr } from "./geometry/triview";
+import { FRAME_MARGIN, type TriView, type Psr } from "./geometry/triview";
 
 const TRI_PANEL = "relative flex-1 flex min-h-0 flex-col gap-0 bg-transparent p-0";
 const TRI_ROW = "relative flex-1 min-h-0 border border-border overflow-hidden";
@@ -49,6 +49,9 @@ interface TriViewPanelProps {
   getVisibleRegions?: PointCloudVisibleRegions;
   active?: boolean;
   zoomByView: Record<TriView, number>;
+  vicinityMargin?: number;
+  showHeadingIndicator?: boolean;
+  showEdgeDimensions?: boolean;
   onZoomChange: (view: TriView, zoom: number) => void;
   onEditPsr: (psr: Psr, commit: boolean) => void;
 }
@@ -90,6 +93,9 @@ export function TriViewPanel({
   getVisibleRegions,
   active = true,
   zoomByView,
+  vicinityMargin = FRAME_MARGIN,
+  showHeadingIndicator = true,
+  showEdgeDimensions = true,
   onZoomChange,
   onEditPsr,
 }: TriViewPanelProps) {
@@ -152,6 +158,10 @@ export function TriViewPanel({
   }, [scene, zoomByView]);
 
   useEffect(() => {
+    scene?.setTriViewVicinityMargin(vicinityMargin);
+  }, [scene, vicinityMargin]);
+
+  useEffect(() => {
     if (!scene) return;
     scene.setTriViewBox(
       selected
@@ -173,6 +183,7 @@ export function TriViewPanel({
 
   const handleDragStart = useCallback((startPsr: Psr) => setFrozen(startPsr), []);
   const handleDragMove = useCallback((psr: Psr) => onEditPsr(psr, false), [onEditPsr]);
+  const handleDragCancel = useCallback(() => setFrozen(null), []);
   const handleDragEnd = useCallback(
     (psr: Psr) => {
       onEditPsr(psr, true);
@@ -197,10 +208,14 @@ export function TriViewPanel({
             frozen={frozen}
             editable={editable}
             zoom={zoomByView[view]}
+            vicinityMargin={vicinityMargin}
+            showHeadingIndicator={showHeadingIndicator}
+            showEdgeDimensions={showEdgeDimensions}
             onZoomChange={(zoom) => onZoomChange(view, zoom)}
             onDragStart={handleDragStart}
             onDragMove={handleDragMove}
             onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
           />
           <TriAxisGlyph view={view} />
           <figcaption className={TRI_CAPTION}>

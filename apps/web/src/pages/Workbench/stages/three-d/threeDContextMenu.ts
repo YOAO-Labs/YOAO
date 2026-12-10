@@ -12,6 +12,7 @@ export interface ThreeDBoxContextMenuArgs {
   onPropagateToFrame: () => void;
   onInterpolate: () => void;
   onChangeClass: () => void;
+  onFlipHeading?: () => void;
   onToggleLock: () => void;
   onToggleHidden: () => void;
   onCopy: () => void;
@@ -63,6 +64,17 @@ export function buildThreeDBoxContextMenuItems(a: ThreeDBoxContextMenuArgs): Dro
       disabled: mutationDisabled,
       onSelect: a.onChangeClass,
     },
+    ...(a.onFlipHeading
+      ? [
+          {
+            id: "flip-heading",
+            label: "翻转朝向 180°",
+            kbd: "Shift+F",
+            disabled: mutationDisabled,
+            onSelect: a.onFlipHeading,
+          },
+        ]
+      : []),
     {
       id: "lock",
       label: a.locked ? "解锁" : "锁定",

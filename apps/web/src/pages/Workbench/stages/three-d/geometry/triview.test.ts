@@ -9,12 +9,15 @@ import {
   TRI_ZOOM_MAX,
   TRI_ZOOM_MIN,
   clampTriZoom,
+  clampVicinityMargin,
   frameOrtho,
   stepTriZoom,
+  dragBody,
   dragEdge,
   dragCorner,
   dragHandle,
   dragRotation,
+  isPointInProjectedQuad,
   type Psr,
 } from "./triview";
 
@@ -186,5 +189,42 @@ describe("dragRotation · 三轴 yaw/pitch/roll", () => {
     const xBefore = boxAxisWorldDir(start.rotation, 0);
     const xAfter = boxAxisWorldDir(r.rotation, 0);
     expect(xAfter.angleTo(xBefore)).toBeCloseTo(dTheta);
+  });
+});
+
+describe("dragBody, isPointInProjectedQuad, and clampVicinityMargin", () => {
+  it("translates center along ortho view axes without altering size or rotation", () => {
+    const rotated: Psr = { center: [1, 2, 3], size: [4, 2, 1.5], rotation: [0, 0, Math.PI / 2] };
+    const movedTop = dragBody(rotated, "top", 1.5, -0.5);
+    expect(movedTop.size).toEqual(rotated.size);
+    expect(movedTop.rotation).toEqual(rotated.rotation);
+    expect(movedTop.center[0]).toBeCloseTo(1.5);
+    expect(movedTop.center[1]).toBeCloseTo(3.5);
+    expect(movedTop.center[2]).toBeCloseTo(3);
+
+    const movedSide = dragBody(base, "side", 2, -1);
+    expect(movedSide.center).toEqual([2, 0, -1]);
+
+    const movedFront = dragBody(base, "front", 0.5, 1.25);
+    expect(movedFront.center).toEqual([0, 0.5, 1.25]);
+  });
+
+  it("tests point inclusion inside convex projected quad", () => {
+    const quad: [number, number][] = [
+      [100, 10],
+      [20, 10],
+      [20, 90],
+      [100, 90],
+    ];
+    expect(isPointInProjectedQuad(60, 50, quad)).toBe(true);
+    expect(isPointInProjectedQuad(10, 50, quad)).toBe(false);
+    expect(isPointInProjectedQuad(60, 110, quad)).toBe(false);
+  });
+
+  it("clamps vicinity margin within bounds", () => {
+    expect(clampVicinityMargin(0.01)).toBe(0.2);
+    expect(clampVicinityMargin(12)).toBe(6);
+    expect(clampVicinityMargin(2.5)).toBe(2.5);
+    expect(clampVicinityMargin(Number.NaN)).toBe(FRAME_MARGIN);
   });
 });

@@ -1,5 +1,6 @@
 import {
   Axis3d,
+  Box,
   Camera,
   Contrast,
   Crosshair,
@@ -761,6 +762,135 @@ export function NeighborOverlayDisplayControl({
               </div>
             </>
           )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ThreeDCuboidHelpersDisplayControl({
+  showHeadingIndicator,
+  showEdgeDimensions,
+  vicinityMargin,
+  applyVicinityInMainView,
+  onToggleHeading,
+  onToggleEdgeDimensions,
+  onVicinityMarginChange,
+  onToggleApplyVicinityInMainView,
+  inPopover,
+}: {
+  showHeadingIndicator: boolean;
+  showEdgeDimensions: boolean;
+  vicinityMargin: number;
+  applyVicinityInMainView: boolean;
+  onToggleHeading: () => void;
+  onToggleEdgeDimensions: () => void;
+  onVicinityMarginChange: (margin: number) => void;
+  onToggleApplyVicinityInMainView: () => void;
+  inPopover: boolean;
+}) {
+  const active = showHeadingIndicator || showEdgeDimensions || applyVicinityInMainView;
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={showHeadingIndicator}
+          onClick={onToggleHeading}
+          className={cn(POPOVER_ROW_BTN, showHeadingIndicator && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          朝向
+        </button>
+        <button
+          type="button"
+          aria-pressed={showEdgeDimensions}
+          onClick={onToggleEdgeDimensions}
+          className={cn(POPOVER_ROW_BTN, showEdgeDimensions && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          尺寸
+        </button>
+        <button
+          type="button"
+          aria-pressed={applyVicinityInMainView}
+          onClick={onToggleApplyVicinityInMainView}
+          className={cn(POPOVER_ROW_BTN, applyVicinityInMainView && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          裁切
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title={`框体辅助：朝向 / 尺寸 / 周边裁切 (${vicinityMargin.toFixed(1)}m)`}
+        aria-label="框体辅助与裁切"
+        data-testid="viewport-ctl-cuboid-helpers"
+      >
+        <Box className="size-3.5" />
+        <span className="font-sans tabular-nums">
+          {applyVicinityInMainView ? `裁切 ${vicinityMargin.toFixed(1)}m` : "框体"}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">显示朝向指示 (+X)</span>
+            <button
+              type="button"
+              aria-pressed={showHeadingIndicator}
+              onClick={onToggleHeading}
+              className={cn(POPOVER_ROW_BTN, showHeadingIndicator && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {showHeadingIndicator ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-foreground">显示实时边长 (L/W/H)</span>
+            <button
+              type="button"
+              aria-pressed={showEdgeDimensions}
+              onClick={onToggleEdgeDimensions}
+              className={cn(POPOVER_ROW_BTN, showEdgeDimensions && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {showEdgeDimensions ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="flex items-center justify-between text-muted-foreground">
+                <span>框体周边范围</span>
+                <span className="font-sans tabular-nums text-foreground">
+                  ±{vicinityMargin.toFixed(1)}m
+                </span>
+              </span>
+              <input
+                type="range"
+                aria-label="框体周边范围"
+                min={0.2}
+                max={6}
+                step={0.1}
+                value={vicinityMargin}
+                onChange={(e) => onVicinityMarginChange(Number(e.target.value))}
+                className="h-1.5 w-full accent-foreground"
+              />
+            </label>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-foreground">同步裁切 3D 主视口</span>
+              <button
+                type="button"
+                aria-pressed={applyVicinityInMainView}
+                onClick={onToggleApplyVicinityInMainView}
+                className={cn(POPOVER_ROW_BTN, applyVicinityInMainView && POPOVER_ROW_BTN_ACTIVE)}
+              >
+                {applyVicinityInMainView ? "已开启" : "已关闭"}
+              </button>
+            </div>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

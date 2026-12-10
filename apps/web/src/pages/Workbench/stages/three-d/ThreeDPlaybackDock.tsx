@@ -1,7 +1,8 @@
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Layers, ShieldAlert } from "lucide-react";
 
 import type { PlaybackDockPreference } from "@/api/auth";
+import type { SceneTrackOrderEntry } from "./geometry/sceneTrackNumbers";
 import { Button } from "@/components/shadcn/ui/button";
 import { Tooltip } from "@/components/ui/Tooltip";
 
@@ -49,6 +50,7 @@ export interface ThreeDPlaybackDockProps {
   enlargedCameraOverlay?: boolean;
   dockPreference?: PlaybackDockPreference;
   onDockPreferenceChange?: (next: PlaybackDockPreference) => void;
+  onSceneTracksChange?: (tracks: readonly SceneTrackOrderEntry[] | null) => void;
 }
 
 export function ThreeDPlaybackDock({
@@ -78,6 +80,7 @@ export function ThreeDPlaybackDock({
   enlargedCameraOverlay = false,
   dockPreference,
   onDockPreferenceChange,
+  onSceneTracksChange,
 }: ThreeDPlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -117,6 +120,10 @@ export function ThreeDPlaybackDock({
     visibleWindow,
     emitNavigationTrace: true,
   });
+
+  useEffect(() => {
+    onSceneTracksChange?.(scene.sceneTracks);
+  }, [onSceneTracksChange, scene.sceneTracks]);
 
   usePlaybackShortcuts({
     model: scene.source?.kind === "ready" ? scene.source.model : null,

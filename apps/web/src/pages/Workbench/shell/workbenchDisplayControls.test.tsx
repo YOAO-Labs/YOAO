@@ -6,6 +6,7 @@ import {
   MediaEnhanceDisplayControl,
   PixelSamplingDisplayControl,
   PointColorDisplayControl,
+  ThreeDCuboidHelpersDisplayControl,
   ThreeDViewTrailingControls,
 } from "./workbenchDisplayControls";
 import {
@@ -143,5 +144,32 @@ describe("workbenchDisplayControls components", () => {
     fireEvent.click(screen.getByRole("button", { name: "重置视角" }));
     expect(onBevView).toHaveBeenCalledTimes(1);
     expect(onResetView).toHaveBeenCalledTimes(1);
+  });
+
+  it("controls heading, dimensions, vicinity margin, and main-view clipping in ThreeDCuboidHelpersDisplayControl", () => {
+    const onToggleHeading = vi.fn();
+    const onToggleEdgeDimensions = vi.fn();
+    const onVicinityMarginChange = vi.fn();
+    const onToggleApplyVicinityInMainView = vi.fn();
+    render(
+      <ThreeDCuboidHelpersDisplayControl
+        showHeadingIndicator={true}
+        showEdgeDimensions={true}
+        vicinityMargin={1.2}
+        applyVicinityInMainView={false}
+        onToggleHeading={onToggleHeading}
+        onToggleEdgeDimensions={onToggleEdgeDimensions}
+        onVicinityMarginChange={onVicinityMarginChange}
+        onToggleApplyVicinityInMainView={onToggleApplyVicinityInMainView}
+        inPopover={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-cuboid-helpers"));
+    fireEvent.change(screen.getByLabelText("框体周边范围"), { target: { value: "2.5" } });
+    expect(onVicinityMarginChange).toHaveBeenCalledWith(2.5);
+
+    fireEvent.click(screen.getByRole("button", { name: "已关闭" }));
+    expect(onToggleApplyVicinityInMainView).toHaveBeenCalledTimes(1);
   });
 });

@@ -21,6 +21,43 @@ const UNIT_CUBE_CORNERS: ReadonlyArray<Vec3> = [
   [-0.5, 0.5, 0.5],
 ];
 
+export const BOX_FRONT_FACE_INDICES = [1, 2, 6, 5] as const;
+
+export const BOX_FRONT_FACE_EDGES: ReadonlyArray<readonly [number, number]> = [
+  [1, 2],
+  [2, 6],
+  [6, 5],
+  [5, 1],
+];
+
+export const BOX_FRONT_FACE_DIAGONALS: ReadonlyArray<readonly [number, number]> = [
+  [1, 6],
+  [2, 5],
+];
+
+function cleanZero(value: number): number {
+  return Math.abs(value) < 1e-9 ? 0 : value;
+}
+
+export function flipBoxHeading(rotation: Vec3): [number, number, number] {
+  const qOld = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(rotation[0], rotation[1], rotation[2], "XYZ"),
+  );
+  const qFlip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);
+  const euler = new THREE.Euler().setFromQuaternion(qOld.multiply(qFlip), "XYZ");
+  return [cleanZero(euler.x), cleanZero(euler.y), cleanZero(euler.z)];
+}
+
+export function createUnitHeadingGeometry(): THREE.BufferGeometry {
+  const positions = new Float32Array([
+    0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.5, 0.5, -0.5, 0.5, -0.5, 0.5, 0.5, 0, 0, 0.74, 0, 0, 0.64,
+    0.12, 0, 0.74, 0, 0, 0.64, -0.12, 0, 0.74, 0, 0,
+  ]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  return geometry;
+}
+
 export function psrToCorners(center: Vec3, size: Vec3, rotation: Vec3): THREE.Vector3[] {
   const m = boxToMatrix4(center, size, rotation);
   return UNIT_CUBE_CORNERS.map((c) => new THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(m));

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { SceneTimelineFrameSummary } from "@/api/generated";
 import { tasksApi } from "@/api/tasks";
+import type { SceneTrackOrderEntry } from "../stages/three-d/geometry/sceneTrackNumbers";
 import { SCENE_TIMELINE_QUERY_KEY, useSceneTimeline } from "@/hooks/useSceneTimeline";
 import type { TaskStatus } from "@/types";
 import {
@@ -81,6 +82,7 @@ export interface ScenePlaybackDockResult {
   source: PlaybackDockSource | null;
   sceneId: string | null;
   sceneName: string | null;
+  sceneTracks: readonly SceneTrackOrderEntry[] | null;
   currentFrame: number | null;
   sceneStart: number;
   sceneEnd: number;
@@ -857,6 +859,7 @@ export function useScenePlaybackDockModel({
     source,
     sceneId: data?.scene_id ?? null,
     sceneName: data?.scene_name ?? null,
+    sceneTracks: data?.tracks ?? null,
     currentFrame,
     sceneStart,
     sceneEnd,

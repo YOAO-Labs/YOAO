@@ -755,6 +755,14 @@ export const HOTKEYS: HotkeyDef[] = [
     applies: "相机放大浮层打开时",
     note: "Esc 关闭浮层",
   },
+  {
+    id: "threed.box.flipHeading",
+    keys: ["Shift", "F"],
+    desc: "3D：翻转选中框朝向 180°",
+    category: "selection",
+    stages: ["threed"],
+    applies: "选中未锁定 3D 框时",
+  },
 
   {
     id: "image.tool.aiCycle",

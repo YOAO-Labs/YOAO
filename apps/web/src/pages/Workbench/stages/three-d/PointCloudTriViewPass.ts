@@ -4,6 +4,7 @@ import type { ColorAdjust } from "./geometry/colorize";
 import { boxAxisWorldDir, boxLocalClipPlanes } from "./geometry/box3d";
 import {
   clampTriZoom,
+  clampVicinityMargin,
   frameOrtho,
   FRAME_MARGIN,
   TRI_ZOOM_DEFAULT,
@@ -216,6 +217,7 @@ export class PointCloudTriViewPass {
     side: TRI_ZOOM_DEFAULT,
     front: TRI_ZOOM_DEFAULT,
   };
+  private vicinityMargin = FRAME_MARGIN;
   private worldPointSize = 0.06;
   private active = false;
   private visible = true;
@@ -286,7 +288,12 @@ export class PointCloudTriViewPass {
     const compileBox = this.box ?? TRI_VIEW_PREWARM_BOX;
     if (usesPlaceholderBox) {
       this.webGpuPointLayer?.setClippingPlanes(
-        boxLocalClipPlanes(compileBox.center, compileBox.size, compileBox.rotation, FRAME_MARGIN),
+        boxLocalClipPlanes(
+          compileBox.center,
+          compileBox.size,
+          compileBox.rotation,
+          this.vicinityMargin,
+        ),
       );
     }
     this.updateCamera("top", 1, compileBox);
@@ -340,6 +347,14 @@ export class PointCloudTriViewPass {
       return false;
     }
     this.zoomByView = next;
+    return true;
+  }
+
+  setVicinityMargin(margin: number): boolean {
+    const next = clampVicinityMargin(margin);
+    if (next === this.vicinityMargin) return false;
+    this.vicinityMargin = next;
+    this.applyClippingPlanes();
     return true;
   }
 
@@ -419,7 +434,7 @@ export class PointCloudTriViewPass {
         cameraBox.size,
         rect.view,
         aspect,
-        FRAME_MARGIN,
+        this.vicinityMargin,
         this.zoomByView[rect.view],
       );
       const cssPixelsPerMeter = rect.width / 2 / halfW;
@@ -448,7 +463,7 @@ export class PointCloudTriViewPass {
 
   private applyClippingPlanes(): void {
     const planes = this.box
-      ? boxLocalClipPlanes(this.box.center, this.box.size, this.box.rotation, FRAME_MARGIN)
+      ? boxLocalClipPlanes(this.box.center, this.box.size, this.box.rotation, this.vicinityMargin)
       : [];
     if (this.material) this.material.clippingPlanes = planes;
     this.webGpuPointLayer?.setClippingPlanes(planes);
@@ -463,7 +478,7 @@ export class PointCloudTriViewPass {
     const vDirection = boxAxisWorldDir(box.rotation, v);
     const normalDirection = uDirection.clone().cross(vDirection).normalize();
     const center = new THREE.Vector3(box.center[0], box.center[1], box.center[2]);
-    const distance = box.size[normal] / 2 + FRAME_MARGIN + 10;
+    const distance = box.size[normal] / 2 + this.vicinityMargin + 10;
     camera.position.copy(center).addScaledVector(normalDirection, distance);
     camera.up.copy(vDirection);
     camera.lookAt(center);
@@ -471,7 +486,7 @@ export class PointCloudTriViewPass {
       box.size,
       view,
       aspect,
-      FRAME_MARGIN,
+      this.vicinityMargin,
       this.zoomByView[view],
     );
     camera.left = -halfW;
