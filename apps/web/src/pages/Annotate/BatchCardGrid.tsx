@@ -1,12 +1,8 @@
+import { useMemo } from "react";
+import type { MyBatchItem } from "@/api/dashboard";
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
-import { useMemo } from "react";
-import type { CSSProperties } from "react";
-import { Badge } from "@/components/ui/Badge";
-import { Thumbnail } from "@/components/Thumbnail";
-import { useElementStyle } from "@/components/ui/useElementStyle";
-import type { MyBatchItem } from "@/api/dashboard";
-import styles from "@/pages/shared/BatchCardGrid.module.css";
+import { BatchCard } from "@/pages/shared/BatchCard";
 
 interface Props {
   batches: MyBatchItem[];
@@ -14,21 +10,10 @@ interface Props {
 }
 
 interface Group {
-  project_id: string;
   project_name: string;
   items: MyBatchItem[];
   remaining: number;
 }
-
-const STATUS: Record<
-  string,
-  { label: string; variant: "accent" | "warning" | "danger" | "outline" }
-> = {
-  active: { label: "未开始", variant: "outline" },
-  annotating: { label: "标注中", variant: "accent" },
-  reviewing: { label: "审核中", variant: "warning" },
-  rejected: { label: "已驳回", variant: "danger" },
-};
 
 const STATUS_ORDER: Record<string, number> = {
   annotating: 0,
@@ -37,43 +22,12 @@ const STATUS_ORDER: Record<string, number> = {
   reviewing: 3,
 };
 
-function ProgressRow({
-  label,
-  count,
-  total,
-  pct,
-  color,
-}: {
-  label: string;
-  count: number;
-  total: number;
-  pct: number;
-  color: string;
-}) {
-  const ref = useElementStyle<HTMLDivElement>({
-    "--progress-pct": `${Math.min(100, pct)}%`,
-    "--progress-color": color,
-  } as CSSProperties);
-  return (
-    <div className={styles.progressRow}>
-      <span className={styles.progressLabel}>{label}</span>
-      <div className={styles.track}>
-        <div ref={ref} className={styles.fill} />
-      </div>
-      <span className={`mono ${styles.progressValue}`}>
-        {count}/{total}
-      </span>
-    </div>
-  );
-}
-
 export function BatchCardGrid({ batches, onSelect }: Props) {
-  const groups = useMemo<Group[]>(() => {
+  const orderedBatches = useMemo(() => {
     const m = new Map<string, Group>();
     for (const b of batches) {
-      const remaining = Math.max(0, b.total_tasks - b.completed_tasks);
+      const remaining = Math.max(0, b.total_tasks - b.review_tasks - b.completed_tasks);
       const g = m.get(b.project_id) ?? {
-        project_id: b.project_id,
         project_name: b.project_name,
         items: [],
         remaining: 0,
@@ -92,76 +46,21 @@ export function BatchCardGrid({ batches, onSelect }: Props) {
         return a.batch_display_id.localeCompare(b.batch_display_id);
       });
     }
-    return arr;
+    return arr.flatMap((group) => group.items);
   }, [batches]);
 
-  const orderedBatches = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   return (
     <section aria-label="标注批次列表" className={listStyles.pane}>
       <VirtualGridViewport
         items={orderedBatches}
         getItemKey={(b) => b.batch_id}
         minColumnWidth={300}
-        gap={12}
-        estimateRowHeight={290}
+        estimateRowHeight={340}
         ariaLabel="标注批次卡片"
-        className={`${styles.root} ${listStyles.viewport} p-4`}
-        renderItem={(b) => {
-          const total = b.total_tasks;
-          const startedDone = (b.in_progress_tasks ?? 0) + b.review_tasks + b.completed_tasks;
-          const reviewDone = b.review_tasks + b.completed_tasks;
-          const approvedDone = b.completed_tasks;
-          const pctOf = (n: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
-          const s = STATUS[b.status] ?? { label: b.status, variant: "outline" as const };
-          return (
-            <button
-              type="button"
-              className={`${styles.card} h-full w-full`}
-              onClick={() => onSelect(b)}
-            >
-              <div className={styles.cover}>
-                <Thumbnail
-                  src={b.thumbnail_url ?? undefined}
-                  blurhash={b.cover_blurhash ?? undefined}
-                  fillContainer
-                />
-              </div>
-              <div className={styles.body}>
-                <div className={styles.cardTop}>
-                  <span className={`mono ${styles.cardId}`}>{b.batch_display_id}</span>
-                  <Badge variant={s.variant} dot className="ms-auto">
-                    {s.label}
-                  </Badge>
-                </div>
-                <div className={styles.cardName}>{b.batch_name}</div>
-                <div className="truncate text-xs text-muted-foreground">{b.project_name}</div>
-                <div className={styles.progress}>
-                  <ProgressRow
-                    label="已开始"
-                    count={startedDone}
-                    total={total}
-                    pct={pctOf(startedDone)}
-                    color="var(--sc-chart-1)"
-                  />
-                  <ProgressRow
-                    label="已送审"
-                    count={reviewDone}
-                    total={total}
-                    pct={pctOf(reviewDone)}
-                    color="var(--sc-status-caution)"
-                  />
-                  <ProgressRow
-                    label="已通过"
-                    count={approvedDone}
-                    total={total}
-                    pct={pctOf(approvedDone)}
-                    color="var(--sc-status-positive)"
-                  />
-                </div>
-              </div>
-            </button>
-          );
-        }}
+        className={listStyles.viewport}
+        renderItem={(batch) => (
+          <BatchCard area="annotate" batch={batch} onSelect={() => onSelect(batch)} />
+        )}
       />
     </section>
   );
