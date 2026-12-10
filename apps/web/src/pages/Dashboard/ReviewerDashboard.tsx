@@ -347,7 +347,7 @@ export function ReviewerDashboard() {
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">{b.batch_name}</div>
                     <div className={ROW_META}>
-                      <span className="mono">{b.batch_display_id}</span>
+                      <span className="font-mono">{b.batch_display_id}</span>
                       <span> · {b.project_name}</span>
                       <span> · 共 {b.total_tasks} 任务</span>
                       {b.review_tasks > 0 && <span> · {b.review_tasks} 待审</span>}
@@ -459,7 +459,7 @@ function RecentReviewRow({ item, to }: { item: RecentReviewItem; to: string }) {
     >
       <div>
         <div className={ROW_TITLE_LINE}>
-          <span className={`mono ${TASK_ID}`}>{item.task_display_id}</span>
+          <span className={`font-mono ${TASK_ID}`}>{item.task_display_id}</span>
           <span className={FILE_NAME}>{item.file_name}</span>
         </div>
         <div className={ROW_META}>{item.project_name}</div>
@@ -492,7 +492,7 @@ function ReviewTaskRow({
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 md:grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
       <div>
         <div className={ROW_TITLE_LINE}>
-          <span className={`mono ${TASK_ID}`}>{task.task_display_id}</span>
+          <span className={`font-mono ${TASK_ID}`}>{task.task_display_id}</span>
           <span className={FILE_NAME}>{task.file_name}</span>
         </div>
         <div className={ROW_META}>

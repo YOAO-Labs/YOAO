@@ -346,7 +346,7 @@ export function InviteUserModal({ open, onClose }: Props) {
             {projectId && <Badge variant="outline">{PROJECT_ROLE_LABELS[projectRole]}</Badge>}
             {groupName && <Badge variant="outline">{groupName}</Badge>}
             {result.project_name && <Badge variant="outline">项目：{result.project_name}</Badge>}
-            <span className={`mono ${styles.expiresAt}`}>
+            <span className={`tabular-nums ${styles.expiresAt}`}>
               过期：{new Date(result.expires_at).toLocaleString("zh-CN")}
             </span>
           </div>

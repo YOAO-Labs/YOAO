@@ -300,11 +300,11 @@ export function TrainingQueuePanel({
                         aria-valuetext={`${progress.epoch} / ${progress.total} 轮`}
                       >
                         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-                          <span className="font-mono tabular-nums">
+                          <span className="tabular-nums">
                             {progress.epoch}{" "}
                             <span className="text-muted-foreground">/ {progress.total} 轮</span>
                           </span>
-                          <span className="font-mono tabular-nums text-muted-foreground">
+                          <span className="tabular-nums text-muted-foreground">
                             {Math.round(progress.percent)}%
                           </span>
                         </div>

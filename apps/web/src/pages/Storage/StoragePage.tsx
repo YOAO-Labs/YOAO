@@ -190,7 +190,7 @@ function VideoAssetFailuresPanel() {
                 </td>
                 <td className={tdClass}>
                   <div>{asset.project_name ?? "—"}</div>
-                  <div className="mono mt-0.5 text-xs text-muted-foreground">
+                  <div className="font-mono mt-0.5 text-xs text-muted-foreground">
                     {asset.task_display_id ?? "—"}
                   </div>
                 </td>

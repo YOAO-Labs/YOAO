@@ -69,7 +69,7 @@ export function ProtocolCapabilityListTable({
                   <td className="min-w-[200px]">
                     <div className="flex min-w-0 items-center gap-2">
                       <Badge variant={taskVariant(task.id)}>{task.label}</Badge>
-                      <span className="mono text-xs text-muted-foreground">{task.id}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{task.id}</span>
                     </div>
                     <div className="mt-1.5 max-w-[320px] text-xs leading-normal text-muted-foreground">
                       {task.summary}

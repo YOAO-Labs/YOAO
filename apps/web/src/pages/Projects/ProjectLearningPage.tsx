@@ -1098,7 +1098,9 @@ function ProjectLearningContent({
             {project.data?.name ?? "项目训练"}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-mono">{project.data?.display_id ?? "项目训练"}</span>
+            <span className={project.data?.display_id ? "font-mono" : undefined}>
+              {project.data?.display_id ?? "项目训练"}
+            </span>
             <span aria-hidden="true">/</span>
             <span>数据、实验与模型发布</span>
           </p>

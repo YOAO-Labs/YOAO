@@ -2466,8 +2466,10 @@ function TrainingCreateContent({
                   <p className="font-medium">
                     {change.label} <code className="text-muted-foreground">{change.key}</code>
                   </p>
-                  <p className="mt-1 break-all font-mono text-muted-foreground">
-                    {trainingValueLabel(change.old)} → {trainingValueLabel(change.next)}
+                  <p className="mt-1 break-all text-muted-foreground">
+                    <span className="font-mono">
+                      {trainingValueLabel(change.old)} → {trainingValueLabel(change.next)}
+                    </span>
                     {change.reset ? "（恢复默认）" : ""}
                   </p>
                 </div>

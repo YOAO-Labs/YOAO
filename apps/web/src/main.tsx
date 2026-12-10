@@ -13,6 +13,7 @@ import { bindSettingsHistoryGuard } from "./hooks/useUnsavedSettingsGuard";
 import { bootstrapWorkbenchRoute } from "./utils/workbenchBootstrap";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/noto-sans-sc";
 import "./styles/shadcn.css";
 
 initThemeFromStorage();

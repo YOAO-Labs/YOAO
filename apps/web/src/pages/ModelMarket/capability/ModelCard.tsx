@@ -25,7 +25,7 @@ import {
 import { WarmButton } from "./WarmButton";
 
 const VARIANT_PILL_BASE =
-  "inline-flex items-center rounded-full border px-2 py-px text-xs leading-[1.6]";
+  "inline-flex items-center rounded-full border px-2 py-1 text-xs leading-none";
 
 export function ModelCard({
   item,
@@ -171,28 +171,20 @@ export function ModelCard({
       {detailOpen && (
         <div className="flex flex-col gap-2">
           <Row label="推理框架">
-            {infra ? (
-              <Badge className="font-mono">{infraLabel(infra)}</Badge>
-            ) : (
-              <Badge className="font-mono">—</Badge>
-            )}
+            {infra ? <Badge>{infraLabel(infra)}</Badge> : <Badge>—</Badge>}
           </Row>
           {m.model_family && (
             <Row label="模型族">
-              <span className="mono rounded-full border border-border px-2 py-px text-xs text-muted-foreground">
+              <span className="inline-flex items-center rounded-full border border-border px-2 py-1 font-mono text-xs leading-none text-muted-foreground">
                 {m.model_family}
               </span>
             </Row>
           )}
           <Row label="可接受输入">
             {(m.supported_inputs?.length ?? 0) > 0 ? (
-              m.supported_inputs!.map((i) => (
-                <Badge key={i} className="font-mono">
-                  {inputLabel(i)}
-                </Badge>
-              ))
+              m.supported_inputs!.map((i) => <Badge key={i}>{inputLabel(i)}</Badge>)
             ) : (
-              <Badge className="font-mono">整图</Badge>
+              <Badge>整图</Badge>
             )}
           </Row>
 
@@ -204,20 +196,12 @@ export function ModelCard({
                 </Badge>
               ))
             ) : (
-              <Badge className="font-mono">—</Badge>
+              <Badge>—</Badge>
             )}
           </Row>
 
           <Row label="输出属性">
-            {attrs.length > 0 ? (
-              attrs.map((a) => (
-                <Badge key={a} className="font-mono">
-                  {a}
-                </Badge>
-              ))
-            ) : (
-              <Badge className="font-mono">—</Badge>
-            )}
+            {attrs.length > 0 ? attrs.map((a) => <Badge key={a}>{a}</Badge>) : <Badge>—</Badge>}
           </Row>
 
           {resourceEntries.length > 0 && (
@@ -253,7 +237,7 @@ export function ModelCard({
                           }
                           title={v.note ?? undefined}
                         >
-                          <span className="mono">{v.label ?? v.value}</span>
+                          <span>{v.label ?? v.value}</span>
                           {metaBits.length > 0 && (
                             <span className="text-muted-foreground"> · {metaBits.join(" · ")}</span>
                           )}

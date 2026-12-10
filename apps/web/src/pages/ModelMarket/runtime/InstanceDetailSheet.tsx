@@ -72,12 +72,12 @@ export function InstanceDetailSheet({
         <SheetHeader className="border-b border-border">
           <div className="flex items-center gap-2">
             <SheetTitle className="text-sm">{member.name}</SheetTitle>
-            <Badge variant="outline" className="mono">
+            <Badge variant="outline" className="font-mono">
               {member.traffic_state}
             </Badge>
             <CopyValueButton value={member.registry_id} kind="id" label="复制实例 ID" />
           </div>
-          <SheetDescription className="mono break-all text-xs">
+          <SheetDescription className="font-mono break-all text-xs">
             {backend?.url ?? observe?.url ?? "—"}
           </SheetDescription>
         </SheetHeader>
@@ -246,7 +246,13 @@ function GpuClaimBlock({ backend }: { backend: GlobalBackendItem }): ReactNode {
       <SectionTitle>GPU claim</SectionTitle>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge variant={variant}>GPU claim {status}</Badge>
-        <span className="mono text-muted-foreground">{backend.gpu_resource_id ?? "无声明"}</span>
+        <span
+          className={
+            backend.gpu_resource_id ? "font-mono text-muted-foreground" : "text-muted-foreground"
+          }
+        >
+          {backend.gpu_resource_id ?? "无声明"}
+        </span>
         {backend.gpu_resource_id && (
           <>
             <span className="text-muted-foreground">
@@ -305,7 +311,7 @@ function RuntimeMetricsBlock({
     0;
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-      {modelVersion && <span className="mono">{modelVersion}</span>}
+      {modelVersion && <span className="font-mono">{modelVersion}</span>}
       {gpuInfo?.memory_used_mb != null && gpuInfo?.memory_total_mb != null && (
         <span title="卡号 · 整卡已用/总显存 · 本容器自用（torch 保留）">
           GPU{gpuInfo.device_index ?? 0} {gpuInfo.memory_used_mb}/{gpuInfo.memory_total_mb} MB
@@ -406,13 +412,13 @@ function ResidencyDetail({
         <span>gate {residency.lifecycleGate ?? "—"}</span>
         <span>generation {residency.generation ?? "—"}</span>
         {residency.identityResourceId && (
-          <span className="mono">identity {residency.identityResourceId}</span>
+          <span className="font-mono">identity {residency.identityResourceId}</span>
         )}
       </div>
       {residency.pools.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {residency.pools.map((p) => (
-            <span key={p.id} className="mono">
+            <span key={p.id} className="font-mono">
               {p.id}:{" "}
               {p.resident === true && trusted
                 ? "GPU"
@@ -461,7 +467,7 @@ function RawFieldsBlock({
   return (
     <ScrollArea
       as="pre"
-      className="mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground"
+      className="font-mono max-h-48 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground"
     >
       {JSON.stringify(raw, null, 2)}
     </ScrollArea>

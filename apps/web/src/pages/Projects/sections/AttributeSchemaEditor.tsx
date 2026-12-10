@@ -149,7 +149,9 @@ export function AttributeSchemaEditor({
                       {displayName}
                     </button>
                   </div>
-                  <div className="ps-6 font-mono text-xs text-muted-foreground sm:ps-0">
+                  <div
+                    className={`ps-6 text-xs text-muted-foreground sm:ps-0${field.key ? " font-mono" : ""}`}
+                  >
                     {field.key || "（未填标识）"}
                   </div>
                 </div>

@@ -32,7 +32,7 @@ export function Step7Success({
       </div>
       <div className={styles.successTitle}>{project.name}</div>
       <div className={styles.successMeta}>
-        <span className="mono">{project.display_id}</span> · {project.type_label}
+        <span className="font-mono">{project.display_id}</span> · {project.type_label}
       </div>
       <div className={styles.successSummary}>
         已关联 {summary.datasets} 个数据集 · 已添加 {summary.members} 位成员

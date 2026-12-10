@@ -732,7 +732,9 @@ function PersonDrawer({
                       >
                         <Badge variant="outline">{t.action}</Badge>
                         {t.task_display_id && (
-                          <span className="mono text-xs text-foreground">{t.task_display_id}</span>
+                          <span className="font-mono text-xs text-foreground">
+                            {t.task_display_id}
+                          </span>
                         )}
                         <span className="ml-auto text-xs text-muted-foreground">
                           {t.at ? new Date(t.at).toLocaleString("zh-CN") : "—"}
@@ -828,7 +830,7 @@ function DrillTaskList({
         >
           {(t) => (
             <div className="flex items-center justify-between px-2 py-1 text-xs">
-              <span className="mono">{t.display_id}</span>
+              <span className="font-mono">{t.display_id}</span>
               <span className="text-muted-foreground">{t.status}</span>
             </div>
           )}

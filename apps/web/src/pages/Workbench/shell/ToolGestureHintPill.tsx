@@ -263,7 +263,7 @@ export function ToolGestureHintPill({
         <Icon name={meta.icon} size={11} className="text-foreground shrink-0" />
         <span>{meta.label}</span>
         {meta.hotkey && (
-          <kbd className="rounded bg-background px-1 py-px font-mono text-muted-foreground shadow-2xs">
+          <kbd className="inline-flex items-center rounded bg-background px-1 py-0.5 font-mono leading-none text-muted-foreground shadow-2xs">
             {meta.hotkey}
           </kbd>
         )}

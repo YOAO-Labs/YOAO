@@ -3,11 +3,11 @@ import type { ClassesConfig } from "@/api/projects";
 import { classColor } from "../stage/colors";
 
 const RECENT_BUTTON_CLASS =
-  "flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-full border border-border bg-background px-2 py-1 text-left text-sm text-foreground";
+  "flex max-w-full cursor-pointer appearance-none items-center gap-1 rounded-full border border-border bg-background px-2 py-1 text-left text-sm leading-none text-foreground";
 const CLASS_ROW_BASE =
   "flex min-h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 rounded-sm border border-transparent px-2 py-1 text-sm";
 const SHORTCUT_CLASS =
-  "inline-block shrink-0 rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs text-muted-foreground";
+  "inline-flex shrink-0 items-center rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground";
 
 interface ClassPaletteProps {
   classes: string[];

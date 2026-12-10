@@ -156,7 +156,7 @@ export default function VideoKeyframesPropagateDialogContent({
             onChange={(e) => setCount(Math.max(1, Math.floor(Number(e.target.value) || 0)))}
             className="rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
           />
-          <span className={cn("mono", "text-xs text-muted-foreground")}>
+          <span className="tabular-nums text-xs text-muted-foreground">
             {grid > 1 ? (
               <>
                 G{Math.round(frameIndex / grid)} → G{Math.round(target / grid)} (F

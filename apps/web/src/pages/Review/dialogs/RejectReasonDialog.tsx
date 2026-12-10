@@ -147,7 +147,7 @@ export default function RejectReasonDialog({
                 {REJECT_REASON_TYPE_LABELS[type]}
                 <kbd
                   aria-hidden="true"
-                  className="font-sans text-xs tabular-nums text-muted-foreground"
+                  className="font-sans text-xs leading-none tabular-nums text-muted-foreground"
                 >
                   {index + 1}
                 </kbd>

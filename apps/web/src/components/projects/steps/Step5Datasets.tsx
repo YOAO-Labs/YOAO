@@ -159,7 +159,7 @@ export function Step5Datasets({
                 <span className={styles.choiceBody}>
                   <div className={styles.choiceTitle}>{d.name}</div>
                   <div className={styles.choiceMeta}>
-                    <span className="mono">{d.display_id}</span> · {d.file_count} 个文件 ·{" "}
+                    <span className="font-mono">{d.display_id}</span> · {d.file_count} 个文件 ·{" "}
                     {d.data_type}
                     {d.has_scenes ? " · 时序" : ""}
                   </div>

@@ -49,7 +49,7 @@ function ServiceDetails({ service, uncertain }: { service: Service; uncertain: b
       <dl className="health-facts text-sm">
         <div>
           <dt>端点</dt>
-          <dd className="font-mono">{r.url_host ?? "未上报"}</dd>
+          <dd className={r.url_host ? "font-mono" : undefined}>{r.url_host ?? "未上报"}</dd>
         </div>
         <div>
           <dt>模型</dt>

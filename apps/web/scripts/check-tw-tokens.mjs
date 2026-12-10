@@ -60,7 +60,7 @@ function extractClassNameChunks(text) {
         if (text[j] === "\\") j++;
         j++;
       }
-      chunks.push({ value: text.slice(i + 1, j), index: i + 1 });
+      chunks.push({ value: text.slice(i + 1, j), index: i + 1, isLiteral: true });
       re.lastIndex = j + 1;
     } else if (ch === "{") {
       let depth = 0;
@@ -73,7 +73,7 @@ function extractClassNameChunks(text) {
           if (depth === 0) break;
         }
       }
-      chunks.push({ value: text.slice(i + 1, j), index: i + 1 });
+      chunks.push({ value: text.slice(i + 1, j), index: i + 1, isLiteral: false });
       re.lastIndex = j + 1;
     }
   }
@@ -116,6 +116,11 @@ const CSS_FONT_SIZE_RE = new RegExp(
 );
 const DISALLOWED_FONT_WEIGHT_RE =
   /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?font-(?:thin|extralight|light|bold|extrabold|black)!?)(?=$|[\s"'`])/g;
+const UNDEFINED_MONO_CLASS_RE = /(?:^|\s)((?:[^\s]+:)*!?mono!?)(?=$|\s)/g;
+const STATIC_FONT_MONO_TAG_RE =
+  /<([a-zA-Z][\w.-]*)\b[^>]*\bclassName\s*=\s*"([^"]*\bfont-mono\b[^"]*)"[^>]*>([^<]*)</g;
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+const PILL_RELAXED_LEADING_RE = /(?:^|\s)(leading-(?:relaxed|normal|loose|\[[^\]]+\]))(?=$|\s)/;
 const RAW_Z_INDEX_RE =
   /(?:^|[\s"'`])((?:[^\s"'`]+:)*!?z-(?:\[[0-9]+\]|[1-9][0-9]*)!?)(?=$|[\s"'`])/g;
 const SHADCN_CSS = "src/styles/shadcn.css";
@@ -128,7 +133,17 @@ const CSS_OVERSIZED_PADDING_RE =
   /^\s*padding\s*:([^;{}]*\b(?:2[4-9]|[3-9]\d|\d{3,})px\b[^;{}]*);/gm;
 const STRING_LITERAL_RE = /"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`/g;
 
-function checkChunk(value) {
+function extractStringLiterals(expr) {
+  const literals = [];
+  for (const match of expr.matchAll(STRING_LITERAL_RE)) {
+    const raw = match[1] ?? match[2] ?? match[3] ?? "";
+    const cleaned = raw.replace(/\$\{[^}]*\}/g, " ");
+    literals.push(cleaned);
+  }
+  return literals;
+}
+
+function checkChunk(value, isLiteral) {
   const issues = [];
 
   if (BARE_COLOR_RE.test(value)) {
@@ -158,6 +173,16 @@ function checkChunk(value) {
       kind: "font-weight",
       detail: `${match[1]} 超出字重规范，请使用 font-normal / font-medium / font-semibold (400/500/600)`,
     });
+  }
+
+  const classTexts = isLiteral ? [value] : extractStringLiterals(value);
+  for (const text of classTexts) {
+    for (const match of text.matchAll(UNDEFINED_MONO_CLASS_RE)) {
+      issues.push({
+        kind: "undefined-mono-class",
+        detail: `${match[1]} 不是已定义的样式类，请改用 font-mono（纯 ASCII）或 tabular-nums（数值/中文混排）`,
+      });
+    }
   }
 
   return issues;
@@ -257,6 +282,45 @@ function checkSpacingRules(text, file) {
           "单行控件同时使用 text-sm 与 py-1.5/py-2 且未设 h-(--sc-ctrl-h-*) 或 leading-none，会导致正文行高撑高控件",
       });
     }
+
+    const isCompactPill =
+      /(?:^|\s)rounded-full(?=$|\s)/.test(value) &&
+      /(?:^|\s)(?:inline-flex|flex)(?=$|\s)/.test(value) &&
+      /(?:^|\s)text-(?:2xs|xs|sm)(?=$|\s)/.test(value) &&
+      !/(?:^|\s)(?:flex-col|flex-wrap|whitespace-normal)(?=$|\s)/.test(value);
+    if (isCompactPill) {
+      const relaxed = value.match(PILL_RELAXED_LEADING_RE);
+      const hasFixedOrNone = /(?:^|\s)(?:leading-none|(?:min-)?h-\S+|size-\S+)(?=$|\s)/.test(value);
+      const hasCompactPad = /(?:^|\s)py-(?:px|0\.5|1)(?=$|\s)/.test(value);
+      if (relaxed) {
+        findings.push({
+          file,
+          line: lineOf(text, match.index),
+          kind: "pill-line-height",
+          detail: `单行胶囊使用了 ${relaxed[1]}，请改为 leading-none 或显式高度以对齐中英基线`,
+        });
+      } else if (hasCompactPad && !hasFixedOrNone) {
+        findings.push({
+          file,
+          line: lineOf(text, match.index),
+          kind: "pill-line-height",
+          detail: "单行胶囊未设 leading-none 或显式高度 h-*，会继承正文行高导致中英混排偏移",
+        });
+      }
+    }
+  }
+
+  for (const match of text.matchAll(STATIC_FONT_MONO_TAG_RE)) {
+    const body = match[3] ?? "";
+    if (CJK_CHAR_RE.test(body)) {
+      findings.push({
+        file,
+        line: lineOf(text, match.index),
+        kind: "cjk-in-mono",
+        detail:
+          "font-mono 仅用于纯 ASCII，含中文文案请改用 font-sans tabular-nums 或按条件挂 font-mono",
+      });
+    }
   }
 
   return findings;
@@ -310,8 +374,8 @@ function main() {
     findings.push(...checkTypography(text, filePath));
     findings.push(...checkSpacingRules(text, filePath));
     if (!file.endsWith(".tsx")) continue;
-    for (const { value, index } of extractClassNameChunks(text)) {
-      const issues = checkChunk(value);
+    for (const { value, index, isLiteral } of extractClassNameChunks(text)) {
+      const issues = checkChunk(value, isLiteral);
       for (const issue of issues) {
         findings.push({
           file: filePath,
@@ -357,6 +421,9 @@ function main() {
     "legacy-css-token": "CSS 引用了旧 --color-* token",
     "container-padding": "容器内边距超出 --sc-pad-* 分层规范",
     "control-line-height": "单行控件叠加正文行高与 py-* 导致高度虚胖",
+    "pill-line-height": "单行胶囊/徽章行高不规范导致中英混排偏移",
+    "undefined-mono-class": "使用了未定义的裸 mono 类名",
+    "cjk-in-mono": "中文文本直接落入 font-mono",
   };
 
   printWarnings(warnings);
@@ -370,6 +437,9 @@ function main() {
     "legacy-css-token",
     "container-padding",
     "control-line-height",
+    "pill-line-height",
+    "undefined-mono-class",
+    "cjk-in-mono",
   ]) {
     const list = byKind[kind];
     if (!list?.length) continue;

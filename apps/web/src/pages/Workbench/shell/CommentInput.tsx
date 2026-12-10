@@ -1025,9 +1025,9 @@ export function CommentInput({
           className="inline-flex select-none items-center gap-1.5 self-start rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
         >
           <Icon name="film" size={12} />
-          <span className="mono">F{effectiveAnchor.frameIndex}</span>
+          <span className="font-mono">F{effectiveAnchor.frameIndex}</span>
           {effectiveAnchor.trackId && (
-            <span className="mono">{effectiveAnchor.trackId.slice(0, 8)}</span>
+            <span className="font-mono">{effectiveAnchor.trackId.slice(0, 8)}</span>
           )}
           {effectiveAnchor.source && <span>{sourceLabel(effectiveAnchor.source)}</span>}
         </div>

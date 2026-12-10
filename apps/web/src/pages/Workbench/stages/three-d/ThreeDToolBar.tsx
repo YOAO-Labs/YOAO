@@ -411,15 +411,15 @@ export function ThreeDToolBar({
           {measurementDraftSummary && (
             <ToolNoticeBanner tone="info">
               三维总长{" "}
-              <span className="font-mono font-medium tabular-nums">
+              <span className="font-medium tabular-nums">
                 {measurementDraftSummary.distance3d.toFixed(2)} m
               </span>{" "}
               · 水平{" "}
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 {measurementDraftSummary.horizontalDistance.toFixed(2)} m
               </span>{" "}
               · 高差{" "}
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 {measurementDraftSummary.elevationChange >= 0 ? "+" : ""}
                 {measurementDraftSummary.elevationChange.toFixed(2)} m
               </span>
@@ -432,12 +432,12 @@ export function ThreeDToolBar({
                   const summary = summarizeMeasurement(item.anchors);
                   return (
                     <div key={item.id} className="flex items-center gap-2 py-1.5 text-xs">
-                      <span className="font-mono text-muted-foreground">#{idx + 1}</span>
-                      <span className="font-mono tabular-nums text-foreground">
+                      <span className="tabular-nums text-muted-foreground">#{idx + 1}</span>
+                      <span className="tabular-nums text-foreground">
                         {summary ? `${summary.distance3d.toFixed(2)} m` : "--"}
                       </span>
                       {summary && (
-                        <span className="font-mono tabular-nums text-muted-foreground">
+                        <span className="tabular-nums text-muted-foreground">
                           水平 {summary.horizontalDistance.toFixed(2)} m · ΔZ{" "}
                           {summary.elevationChange >= 0 ? "+" : ""}
                           {summary.elevationChange.toFixed(2)} m

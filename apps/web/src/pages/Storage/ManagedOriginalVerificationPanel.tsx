@@ -432,7 +432,9 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
                         </div>
                         <div className="min-w-0">
                           <dt className={hint}>本次 SHA-256</dt>
-                          <dd className="mt-1 break-all font-mono">
+                          <dd
+                            className={item.observed_sha256 ? "mt-1 break-all font-mono" : "mt-1"}
+                          >
                             {item.observed_sha256 ?? "未取得完整摘要"}
                           </dd>
                         </div>

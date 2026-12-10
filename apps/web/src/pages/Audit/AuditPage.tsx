@@ -639,7 +639,7 @@ export function AuditPage() {
                         className={styles.focusButton}
                       >
                         {it.target_type}
-                        <span className={`mono ${styles.targetId}`}>
+                        <span className={`font-mono ${styles.targetId}`}>
                           {it.target_id.length > 24 ? it.target_id.slice(0, 8) + "…" : it.target_id}
                         </span>
                       </button>
@@ -719,7 +719,11 @@ export function AuditPage() {
               )}
             </div>
             <KV label="时间" value={new Date(detail.created_at).toLocaleString("zh-CN")} />
-            <KV label="操作人" value={detail.actor_email ?? "匿名"} mono />
+            <KV
+              label="操作人"
+              value={detail.actor_email ?? "匿名"}
+              mono={Boolean(detail.actor_email)}
+            />
             <KV label="动作" value={`${auditActionLabel(detail.action)} (${detail.action})`} />
             <KV
               label="对象"
@@ -1006,7 +1010,7 @@ function KV({ label, value, mono }: { label: string; value: string; mono?: boole
   return (
     <div className={styles.kvRow}>
       <div className={styles.kvLabel}>{label}</div>
-      <div className={mono ? `mono ${styles.kvValue}` : styles.kvValue}>{value}</div>
+      <div className={mono ? `font-mono ${styles.kvValue}` : styles.kvValue}>{value}</div>
     </div>
   );
 }

@@ -542,7 +542,7 @@ export function GlobalBackendFormModal({ open, backend, onClose }: Props) {
               </p>
               <p className="mt-1">
                 部署指定的服务地址：
-                <span className="font-mono">
+                <span className={managedUrl ? "font-mono" : undefined}>
                   {managedUrl ||
                     (hintsQ.isPending ? "读取中" : hintsQ.isError ? "读取失败" : "未配置")}
                 </span>

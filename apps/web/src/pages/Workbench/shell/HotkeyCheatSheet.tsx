@@ -38,7 +38,7 @@ import {
 } from "./workbenchDialogClasses";
 
 const KBD_CLASS =
-  "whitespace-nowrap rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-px font-mono text-xs text-foreground";
+  "inline-flex items-center whitespace-nowrap rounded-[3px] border border-b-2 border-border bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-foreground";
 const ROW_CLASS = "flex items-start justify-between gap-3 border-b border-border py-2 text-sm";
 const PRIMARY_STACK_CLASS = "flex min-h-12 min-w-0 flex-col gap-1";
 const PRIMARY_LINE_CLASS =
@@ -119,7 +119,7 @@ function BindingCell({ bindings, disabled }: BindingCellProps) {
   if (disabled) {
     return (
       <span className="inline-flex items-center">
-        <kbd className={`${KBD_CLASS} text-muted-foreground`}>已停用</kbd>
+        <kbd className={`${KBD_CLASS} font-sans text-muted-foreground`}>已停用</kbd>
       </span>
     );
   }
@@ -418,7 +418,7 @@ export function HotkeyCheatSheet({
             <span
               key={s}
               data-hotkey-stage={s}
-              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-px text-xs ${STAGE_CHIP_CLASS[s]}`}
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs leading-none ${STAGE_CHIP_CLASS[s]}`}
             >
               <span aria-hidden="true" className="size-1 rounded-full bg-current" />
               {HOTKEY_STAGE_LABEL[s]}
@@ -433,12 +433,12 @@ export function HotkeyCheatSheet({
           <span className={PRIMARY_LINE_CLASS}>
             <HighlightText text={h.desc} query={query} />
             {state?.customized && (
-              <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-medium text-foreground">
+              <span className="inline-flex items-center rounded-full bg-secondary px-1.5 py-0.5 text-xs leading-none font-medium text-foreground">
                 已自定义
               </span>
             )}
             {disabled && (
-              <span className="rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
+              <span className="inline-flex items-center rounded-full bg-muted px-1.5 py-0.5 text-xs leading-none text-muted-foreground">
                 已停用
               </span>
             )}
@@ -452,7 +452,7 @@ export function HotkeyCheatSheet({
             )}
             {state && state.conflictsWith.length > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-px text-sm text-status-danger"
+                className="inline-flex items-center gap-0.5 rounded-full bg-status-danger-soft px-1.5 py-0.5 text-sm leading-none text-status-danger"
                 title="与其他命令争用同一按键，已暂停执行；请在面板中修正"
               >
                 <AlertTriangle aria-hidden="true" className="size-3" />

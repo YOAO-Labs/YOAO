@@ -126,7 +126,9 @@ function UserSummary({ user }: { user: UserResponse }) {
             <span>{user.name}</span>
             <Badge variant={isActive ? "success" : "warning"}>{isActive ? "启用" : "已停用"}</Badge>
           </div>
-          <div className="mono mt-0.5 truncate text-xs text-muted-foreground">{user.email}</div>
+          <div className="font-mono mt-0.5 truncate text-xs text-muted-foreground">
+            {user.email}
+          </div>
         </div>
         {!isActive && disabledKind && (
           <Badge
@@ -202,7 +204,7 @@ function ProjectCard({
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <div className="text-sm font-semibold">{project.project_name}</div>
-          <div className="mono mt-0.5 text-xs text-muted-foreground">{project.project_id}</div>
+          <div className="font-mono mt-0.5 text-xs text-muted-foreground">{project.project_id}</div>
         </div>
         {project.blockers.length > 0 && (
           <Badge variant="warning">{project.blockers.length} 项阻塞</Badge>
@@ -307,7 +309,7 @@ function ApiKeysSummary({ preview }: { preview: OffboardingPreview }) {
             <div key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
               <Icon name="key" size={12} className="text-muted-foreground" />
               <span className="font-medium">{key.name}</span>
-              <span className="mono text-muted-foreground">{key.key_prefix}</span>
+              <span className="font-mono text-muted-foreground">{key.key_prefix}</span>
               <span className="ml-auto text-xs text-muted-foreground">
                 {key.revoked_at
                   ? `已吊销 ${formatDateTime(key.revoked_at)}`

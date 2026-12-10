@@ -181,7 +181,7 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between">
           <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
-          <span className="mono text-foreground text-xs workbench:text-sm">
+          <span className="tabular-nums text-foreground text-xs workbench:text-sm">
             {isInt ? v : Number(v).toFixed(2)}
           </span>
         </div>

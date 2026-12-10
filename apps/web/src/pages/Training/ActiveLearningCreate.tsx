@@ -583,7 +583,7 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
             个独立候选；排除／去重 {checkedPreview.omitted.length} 张。{armLabel.active}与
             {armLabel.random_control}各建议 {input.batch_size} 张。
           </p>
-          <p className="break-all font-mono text-xs text-muted-foreground">
+          <p className="break-all text-xs text-muted-foreground">
             预览摘要{" "}
             <CopyValueButton value={checkedPreview.preview_digest} label="复制选样预览摘要" />
           </p>

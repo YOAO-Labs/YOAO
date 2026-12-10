@@ -35,7 +35,7 @@ import { VideoKeyframeControls } from "./VideoKeyframeControls";
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
 
 const FRAME_CHIP_BASE =
-  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium tabular-nums whitespace-nowrap";
+  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-0.5 text-xs leading-none font-medium tabular-nums whitespace-nowrap";
 const FRAME_CHIP_DEFAULT_CLASS = `${FRAME_CHIP_BASE} bg-secondary text-secondary-foreground`;
 const FRAME_CHIP_DANGER_CLASS = `${FRAME_CHIP_BASE} bg-status-danger-soft text-status-danger`;
 
@@ -330,7 +330,9 @@ export function VideoTrackCardContent({
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>轨迹整体</span>
           <div className={HEADER_ACTIONS_CLASS}>
-            <span className={cn("mono", SECTION_COUNT_CLASS)}>{shortTrackId(geom.track_id)}</span>
+            <span className={cn("font-mono", SECTION_COUNT_CLASS)}>
+              {shortTrackId(geom.track_id)}
+            </span>
             <Button
               size="sm"
               className={ICON_BUTTON_CLASS}
@@ -515,7 +517,7 @@ export function VideoTrackCardContent({
       <div className={SECTION_CLASS}>
         <div className={SECTION_HEADER_CLASS}>
           <span className={SECTION_TITLE_CLASS}>关键帧</span>
-          <span className={cn("mono", SECTION_COUNT_CLASS)}>{geom.keyframes.length}</span>
+          <span className={cn("tabular-nums", SECTION_COUNT_CLASS)}>{geom.keyframes.length}</span>
         </div>
         <VideoKeyframeControls
           previousFrame={prevKf}
@@ -540,7 +542,7 @@ export function VideoTrackCardContent({
                 }
                 className={cn(KF_ROW_CLASS, kf.source === "prediction" && KF_PREDICTION_ROW_CLASS)}
               >
-                <span className={cn("mono", KF_FRAME_CLASS)}>F{kf.frame_index}</span>
+                <span className={cn("font-mono", KF_FRAME_CLASS)}>F{kf.frame_index}</span>
                 <span className={cn(KF_STATUS_CLASS, kfOutside && KF_STATUS_ABSENT_CLASS)}>
                   <svg className={KF_STATUS_DOT_CLASS} aria-hidden="true" viewBox="0 0 7 7">
                     <circle

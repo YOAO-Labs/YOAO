@@ -873,8 +873,10 @@ export function DataManagerTaskActionModals({
                       key={item.task_id}
                       className="flex items-start justify-between gap-3 border-b border-border py-2 last:border-b-0"
                     >
-                      <span className="flex shrink-0 items-center gap-1 font-mono">
-                        {item.task_display_id ?? `任务 ${index + 1}`}
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className={item.task_display_id ? "font-mono" : undefined}>
+                          {item.task_display_id ?? `任务 ${index + 1}`}
+                        </span>
                         <CopyValueButton value={item.task_id} kind="id" label="复制分派任务 ID" />
                       </span>
                       <span className="flex flex-col items-end gap-0.5 text-end">

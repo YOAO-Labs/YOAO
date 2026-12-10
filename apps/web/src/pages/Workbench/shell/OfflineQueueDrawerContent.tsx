@@ -341,8 +341,8 @@ export default function OfflineQueueDrawerContent({
                     )}
                   >
                     <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
-                    <span className="mono" title={tid}>
-                      任务 {tid.slice(0, 8)}…
+                    <span title={tid}>
+                      任务 <span className="font-mono">{tid.slice(0, 8)}…</span>
                     </span>
                     {isCurrent && <span className="text-xs text-foreground">当前</span>}
                     <span className="ml-auto text-xs font-normal text-muted-foreground">
@@ -371,7 +371,7 @@ export default function OfflineQueueDrawerContent({
                             >
                               {KIND_LABEL[op.kind]}
                             </span>
-                            <span className="mono text-xs text-muted-foreground">
+                            <span className="tabular-nums text-xs text-muted-foreground">
                               {formatTs(op.ts)}
                             </span>
                             {rc > 0 && (
@@ -386,14 +386,17 @@ export default function OfflineQueueDrawerContent({
                               </span>
                             )}
                             {op.kind === "create" && op.tmpId && (
-                              <span className="mono text-xs text-muted-foreground" title={op.tmpId}>
+                              <span
+                                className="font-mono text-xs text-muted-foreground"
+                                title={op.tmpId}
+                              >
                                 {op.tmpId.slice(0, 12)}…
                               </span>
                             )}
                           </div>
                           {op.kind !== "create" && (
-                            <div className="mono text-xs text-muted-foreground">
-                              标注 {op.annotationId.slice(0, 8)}…
+                            <div className="text-xs text-muted-foreground">
+                              标注 <span className="font-mono">{op.annotationId.slice(0, 8)}…</span>
                             </div>
                           )}
                           <div className="mt-0.5 flex gap-1.5">

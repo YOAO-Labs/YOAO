@@ -20,7 +20,7 @@ import { VideoKeyframeControls } from "./VideoKeyframeControls";
 
 const BODY_CLASS = "flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-3 pt-2.5";
 const FRAME_CHIP_CLASS =
-  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px text-xs font-medium tabular-nums whitespace-nowrap bg-secondary text-secondary-foreground";
+  "inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-0.5 text-xs leading-none font-medium tabular-nums whitespace-nowrap bg-secondary text-secondary-foreground";
 const FRAME_TIME_CLASS = "text-muted-foreground";
 
 export interface VideoPointsTrackCardContentProps {
@@ -139,7 +139,7 @@ export function VideoPointsTrackCardContent({
       <div className="border-t border-border pt-2 text-xs text-muted-foreground">
         {track.keyframes.length} 关键帧
         {firstFrame !== null && lastFrame !== null && (
-          <span className="mono">
+          <span className="font-mono">
             {" "}
             · F{firstFrame}–F{lastFrame}
           </span>

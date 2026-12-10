@@ -265,7 +265,7 @@ function GpuResourceRow({
                 <span>{gpuStatusLabel(resource.status)}</span>
               </Badge>
               {deviceToken ? (
-                <span className="mono text-xs font-medium">{deviceToken}</span>
+                <span className="font-mono text-xs font-medium">{deviceToken}</span>
               ) : (
                 <span className="text-xs text-muted-foreground">未提供设备序号</span>
               )}
@@ -286,7 +286,7 @@ function GpuResourceRow({
         <TableCell>
           <div className="flex w-36 flex-col gap-1">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="mono">{claimed.toLocaleString()} MiB</span>
+              <span className="tabular-nums">{claimed.toLocaleString()} MiB</span>
               <span>{staticPct != null ? `${Math.round(staticPct)}%` : "预算未知"}</span>
             </div>
             {staticPct != null ? (
@@ -309,14 +309,14 @@ function GpuResourceRow({
           {committed != null && runtimePct != null ? (
             <div className="flex w-36 flex-col gap-1">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span className="mono">{committed.toLocaleString()} MiB</span>
+                <span className="tabular-nums">{committed.toLocaleString()} MiB</span>
                 <span>{Math.round(runtimePct)}%</span>
               </div>
               <Progress aria-label="运行时显存预算占用" value={runtimePct} />
             </div>
           ) : committed != null ? (
             <div className="flex flex-col gap-0.5">
-              <span className="mono text-xs">{committed.toLocaleString()} MiB</span>
+              <span className="tabular-nums text-xs">{committed.toLocaleString()} MiB</span>
               <span className="text-xs text-muted-foreground">预算未知，无法计算占用</span>
             </div>
           ) : (

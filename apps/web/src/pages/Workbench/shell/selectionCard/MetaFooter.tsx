@@ -46,9 +46,9 @@ const ROW_VALUE_CLASS = "truncate text-xs text-muted-foreground";
 export function MetaFooter({ id, source, createdAt, updatedAt, zOrder, extra }: MetaFooterProps) {
   const rows: MetaFooterRow[] = [{ label: "ID", value: shortId(id), mono: true }];
   if (source) rows.push({ label: "来源", value: sourceText(source) });
-  if (createdAt) rows.push({ label: "创建", value: formatTime(createdAt), mono: true });
-  if (updatedAt) rows.push({ label: "更新", value: formatTime(updatedAt), mono: true });
-  if (typeof zOrder === "number") rows.push({ label: "层级", value: `${zOrder}`, mono: true });
+  if (createdAt) rows.push({ label: "创建", value: formatTime(createdAt) });
+  if (updatedAt) rows.push({ label: "更新", value: formatTime(updatedAt) });
+  if (typeof zOrder === "number") rows.push({ label: "层级", value: `${zOrder}` });
   if (extra?.length) rows.push(...extra);
 
   return (
@@ -64,7 +64,9 @@ export function MetaFooter({ id, source, createdAt, updatedAt, zOrder, extra }: 
           <div key={r.label} className={ROW_CLASS}>
             <dt className={ROW_LABEL_CLASS}>{r.label}</dt>
             <dd
-              className={r.mono ? `${ROW_VALUE_CLASS} mono` : ROW_VALUE_CLASS}
+              className={
+                r.mono ? `${ROW_VALUE_CLASS} font-mono` : `${ROW_VALUE_CLASS} tabular-nums`
+              }
               title={r.label === "ID" ? id : r.value}
             >
               {r.value}

@@ -256,7 +256,7 @@ export function AttributeForm({
           {f.description && <DescriptionPopover description={f.description} />}
           {f.hotkey && (f.type === "boolean" || f.type === "select") && (
             <span
-              className="mono rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-px text-xs font-semibold text-foreground"
+              className="inline-flex items-center rounded-[3px] border border-b-2 border-strong bg-secondary px-1.5 py-0.5 font-mono text-xs leading-none font-semibold text-foreground"
               title={hotkeyBadgeTitle(f.hotkey)}
             >
               ⌨ {f.hotkey}
@@ -345,7 +345,7 @@ export function AttributeForm({
               data-attribute-key={f.key}
               className="min-w-0 flex-1 accent-primary"
             />
-            <span className="mono min-w-[2.5ch] text-right text-xs text-muted-foreground">
+            <span className="min-w-[2.5ch] text-right text-xs tabular-nums text-muted-foreground">
               {typeof v === "number" ? v : (f.min ?? 0)}
             </span>
           </div>

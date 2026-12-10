@@ -250,7 +250,7 @@ export function AnnotatorDashboard() {
                       {p.name}
                     </div>
                     <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
-                      <span className="mono">{p.display_id}</span>
+                      <span className="font-mono">{p.display_id}</span>
                     </div>
                   </td>
                   <td className="whitespace-nowrap text-xs text-muted-foreground">

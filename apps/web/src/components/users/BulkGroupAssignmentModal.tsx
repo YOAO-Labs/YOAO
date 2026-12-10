@@ -265,7 +265,7 @@ function ResultBody({
             className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs last:border-0"
           >
             <Badge variant={item.ok ? "success" : "danger"}>{item.ok ? "成功" : "失败"}</Badge>
-            <span className="mono flex-1 truncate">{item.user_id}</span>
+            <span className="font-mono flex-1 truncate">{item.user_id}</span>
             {item.error && (
               <span className="text-status-danger">
                 <CopyableError message={item.error} />

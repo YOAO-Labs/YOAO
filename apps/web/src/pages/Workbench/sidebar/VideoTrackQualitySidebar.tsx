@@ -149,7 +149,7 @@ export function VideoTrackQualitySidebar({
     <section className="grid gap-2 border-t border-border pt-3" lang="zh">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-foreground">Track 边界质量</h3>
-        <span className="mono text-xs text-muted-foreground">
+        <span className="tabular-nums text-xs text-muted-foreground">
           {runsQuery.data?.length ?? 0} boundaries
         </span>
       </div>
@@ -174,7 +174,9 @@ export function VideoTrackQualitySidebar({
           <div className="grid grid-cols-4 gap-px overflow-hidden rounded bg-border">
             {summary.map(([label, value]) => (
               <div key={label as string} className="bg-card px-2 py-2 text-center">
-                <div className="mono text-xs font-semibold text-foreground">{metric(value)}</div>
+                <div className="tabular-nums text-xs font-semibold text-foreground">
+                  {metric(value)}
+                </div>
                 <div className="text-sm text-muted-foreground">{label}</div>
               </div>
             ))}
@@ -296,7 +298,7 @@ export function VideoTrackQualitySidebar({
                 <span className="min-w-0 flex-1 truncate" title={issue.code}>
                   {issue.code}
                 </span>
-                <span className="mono shrink-0 text-xs text-foreground">
+                <span className="tabular-nums shrink-0 text-xs text-foreground">
                   {issue.frame_start}-{issue.frame_end}
                 </span>
               </button>
@@ -318,7 +320,7 @@ export function VideoTrackQualitySidebar({
                     <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
                       {row.title ?? row.class_name ?? row.side ?? row.track_id ?? "未命名"}
                     </span>
-                    <span className="mono text-muted-foreground">
+                    <span className="tabular-nums text-muted-foreground">
                       {row.issue_frames} 异常帧
                       {row.matched_frames !== undefined ? ` · ${row.matched_frames} 匹配` : ""}
                       {row.track_count !== undefined ? ` · ${row.track_count} tracks` : ""}

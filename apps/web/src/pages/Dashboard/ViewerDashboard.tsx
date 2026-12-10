@@ -142,13 +142,13 @@ export function ViewerDashboard() {
                   <div className="max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
                     {p.name}
                   </div>
-                  <span className="mono block max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
+                  <span className="font-mono block max-w-[260px] overflow-hidden text-ellipsis whitespace-nowrap text-xs text-muted-foreground">
                     {p.display_id}
                   </span>
                 </td>
                 <td className={`${TABLE_CELL_CLASS} min-w-[180px]`}>
                   <ProgressBar value={pct} />
-                  <span className="mono text-xs text-muted-foreground">{pct}%</span>
+                  <span className="tabular-nums text-xs text-muted-foreground">{pct}%</span>
                 </td>
                 <td className={TABLE_CELL_CLASS}>
                   {p.ai_enabled ? (

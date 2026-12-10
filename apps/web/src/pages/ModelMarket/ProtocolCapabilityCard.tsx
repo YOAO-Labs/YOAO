@@ -32,7 +32,7 @@ export function ProtocolCapabilityCard({
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-w-0 flex-auto items-baseline gap-2">
           <h3 className="m-0 text-sm font-semibold text-foreground">{task.label}</h3>
-          <span className="mono text-xs text-muted-foreground">{task.id}</span>
+          <span className="font-mono text-xs text-muted-foreground">{task.id}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {task.default_modalities.map((m) => (

@@ -730,7 +730,7 @@ function UsersPageContent() {
                             <div className="max-w-[240px] truncate text-sm font-medium">
                               {u.name}
                             </div>
-                            <div className="mono max-w-[240px] truncate text-xs text-muted-foreground">
+                            <div className="font-mono max-w-[240px] truncate text-xs text-muted-foreground">
                               {u.email}
                             </div>
                           </div>
@@ -1059,7 +1059,7 @@ function UsersPageContent() {
               <UserAvatar user={resettingPwd} size="md" />
               <div>
                 <div className="text-sm font-medium">{resettingPwd.name}</div>
-                <div className="mono text-xs text-muted-foreground">{resettingPwd.email}</div>
+                <div className="font-mono text-xs text-muted-foreground">{resettingPwd.email}</div>
               </div>
               <span className="ml-auto">
                 <Badge variant={ROLE_COLORS[resettingPwd.role] || "outline"}>
@@ -1154,7 +1154,7 @@ function UsersPageContent() {
               <UserAvatar user={deleting} size="md" />
               <div>
                 <div className="text-sm font-medium">{deleting.name}</div>
-                <div className="mono text-xs text-muted-foreground">{deleting.email}</div>
+                <div className="font-mono text-xs text-muted-foreground">{deleting.email}</div>
               </div>
               <span className="ml-auto">
                 <Badge variant={ROLE_COLORS[deleting.role] || "outline"}>
@@ -1177,9 +1177,12 @@ function UsersPageContent() {
                     )}
                   </div>
                   {transferStage.sample.length > 0 && (
-                    <div className="mono text-xs text-muted-foreground">
-                      示例：{transferStage.sample.slice(0, 3).join(", ")}
-                      {transferStage.sample.length > 3 && " ..."}
+                    <div className="text-xs text-muted-foreground">
+                      示例：
+                      <span className="font-mono">
+                        {transferStage.sample.slice(0, 3).join(", ")}
+                        {transferStage.sample.length > 3 && " ..."}
+                      </span>
                     </div>
                   )}
                 </div>

@@ -428,7 +428,13 @@ export function ModelDirectoryPanel() {
               </section>
               <dl className="space-y-2 border-t border-border pt-4">
                 <dt className="font-medium">权重摘要</dt>
-                <dd className="break-all font-mono text-muted-foreground">
+                <dd
+                  className={
+                    detail.class_metadata.artifact_sha256
+                      ? "break-all font-mono text-muted-foreground"
+                      : "text-muted-foreground"
+                  }
+                >
                   {detail.class_metadata.artifact_sha256 ?? "尚无已核验权重身份"}
                 </dd>
               </dl>

@@ -227,19 +227,19 @@ export function LoginPage() {
                 测试账号 (密码统一: 123456)
               </div>
               <div>
-                超级管理员：<span className="mono">admin</span>
+                超级管理员：<span className="font-mono">admin</span>
               </div>
               <div className="mt-0.5">
-                项目管理员：<span className="mono">pm</span>
+                项目管理员：<span className="font-mono">pm</span>
               </div>
               <div className="mt-0.5">
-                质检员：<span className="mono">qa</span>
+                质检员：<span className="font-mono">qa</span>
               </div>
               <div className="mt-0.5">
-                标注员：<span className="mono">anno</span>
+                标注员：<span className="font-mono">anno</span>
               </div>
               <div className="mt-0.5">
-                观察者：<span className="mono">viewer</span>
+                观察者：<span className="font-mono">viewer</span>
               </div>
             </div>
           )}

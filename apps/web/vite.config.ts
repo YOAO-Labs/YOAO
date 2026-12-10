@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "path";
+import { cjkFontMetricsPlugin } from "./vite-plugins/cjk-font-metrics";
 import { cspNoncePlugin } from "./vite-plugins/csp-nonce";
 import { releaseNotesPlugin } from "./vite-plugins/release-notes";
 import { workbenchPreloadPlugin } from "./vite-plugins/workbench-preload";
@@ -13,6 +14,7 @@ const minioTarget = process.env.MINIO_PROXY_TARGET || "http://localhost:9000";
 
 const config: Parameters<typeof defineConfig>[0] = {
   plugins: [
+    cjkFontMetricsPlugin(),
     react(),
     tailwindcss(),
     workbenchPreloadPlugin(),

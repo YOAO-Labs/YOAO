@@ -693,12 +693,12 @@ export function MaskToolbar({
               aria-label="受影响 Mask 对象"
             >
               {instancePreviewRows.map((row) => (
-                <span
-                  key={row.annotationId}
-                  className="font-mono text-xs tabular-nums text-muted-foreground"
-                >
-                  {row.annotationId.slice(0, 8)}·v{row.version ?? "?"}
-                  {row.changedPixels === null ? "" : `·${row.changedPixels}px`}·
+                <span key={row.annotationId} className="text-xs tabular-nums text-muted-foreground">
+                  <span className="font-mono">
+                    {row.annotationId.slice(0, 8)}·v{row.version ?? "?"}
+                    {row.changedPixels === null ? "" : `·${row.changedPixels}px`}
+                  </span>
+                  ·
                   {row.status === "delete"
                     ? "删除"
                     : row.status === "unresolved"

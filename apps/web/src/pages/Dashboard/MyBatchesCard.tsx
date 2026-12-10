@@ -313,7 +313,7 @@ export function MyBatchesCard() {
                     </Badge>
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    <span className="mono">{b.batch_display_id}</span>
+                    <span className="font-mono">{b.batch_display_id}</span>
                     <span> · {b.project_name}</span>
                     <span> · 共 {b.total_tasks} 任务</span>
                     {pendingTasks > 0 && <span> · 待标 {pendingTasks}</span>}

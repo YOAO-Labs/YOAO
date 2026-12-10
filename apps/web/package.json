@@ -49,6 +49,7 @@
     "@codemirror/view": "^6.43.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "@fontsource-variable/noto-sans-sc": "^5.3.2",
     "@mdxeditor/editor": "4.2.4",
     "@sentry/react": "^8.45.0",
     "@tailwindcss/vite": "^4.3.1",

@@ -95,7 +95,7 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
     >
       <div className="min-w-0 flex-1">
         <div className="font-medium">{label}</div>
-        <div className="mono text-xs text-muted-foreground">{item.type}</div>
+        <div className="font-mono text-xs text-muted-foreground">{item.type}</div>
         {failure && (
           <div
             role="alert"

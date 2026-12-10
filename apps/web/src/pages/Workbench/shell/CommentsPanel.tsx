@@ -1254,7 +1254,7 @@ export function CommentsPanel({
                       title="跳转到评论锚定的视频帧"
                     >
                       <Icon name="film" size={12} />
-                      <span className="mono">{anchorLabel(annotationData.anchor)}</span>
+                      <span className="font-mono">{anchorLabel(annotationData.anchor)}</span>
                     </button>
                   )}
 

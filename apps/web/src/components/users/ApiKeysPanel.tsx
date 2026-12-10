@@ -368,7 +368,7 @@ export function ApiKeysPanel({ active }: { active: boolean }) {
                   </span>
                 )}
               </td>
-              <td className={`${styles.cell} mono ${styles.keyPrefix}`}>{k.key_prefix}…</td>
+              <td className={`${styles.cell} font-mono ${styles.keyPrefix}`}>{k.key_prefix}…</td>
               <td className={styles.cell}>
                 {k.scopes.length === 0 ? (
                   <span className={styles.subtle}>—</span>

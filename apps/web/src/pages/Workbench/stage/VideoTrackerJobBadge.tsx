@@ -71,12 +71,12 @@ export function VideoTrackerJobBadge({ job, onCancel }: VideoTrackerJobBadgeProp
     <div
       data-testid="video-tracker-job-badge"
       title={job.errorMessage ?? `${job.modelKey} · F${job.fromFrame}-F${job.toFrame}`}
-      className={`inline-flex items-center gap-1.5 border border-border rounded-full px-2 py-0.5 text-xs ${statusMeta.className}`}
+      className={`inline-flex items-center gap-1.5 border border-border rounded-full px-2 py-1 text-xs leading-none ${statusMeta.className}`}
     >
       <Icon name="bot" size={12} />
       <span>{statusMeta.label}</span>
       {job.errorMessage && <CopyableError message={job.errorMessage} iconOnly />}
-      {progressLabel && <span className="mono text-muted-foreground">{progressLabel}</span>}
+      {progressLabel && <span className="tabular-nums text-muted-foreground">{progressLabel}</span>}
       {canCancel && (
         <Button
           size="sm"

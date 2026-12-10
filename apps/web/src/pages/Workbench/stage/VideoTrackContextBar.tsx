@@ -62,7 +62,7 @@ const SOURCE_LABELS: Record<FrameContext["source"], string> = {
 
 const BUTTON_CLASS = "hover:translate-y-0 transition-none";
 const KEY_CLASS =
-  "rounded border border-border bg-muted px-1 font-mono text-xs text-muted-foreground";
+  "inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 font-mono text-xs leading-none text-muted-foreground";
 
 export function VideoTrackContextBar({
   frameIndex,

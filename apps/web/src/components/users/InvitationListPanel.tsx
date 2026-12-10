@@ -414,7 +414,7 @@ export function InvitationListPanel() {
         renderRow={(invitation) => (
           <tr key={invitation.id}>
             <td className={styles.cell}>
-              <span className={`mono ${styles.email}`} title={invitation.email}>
+              <span className={`font-mono ${styles.email}`} title={invitation.email}>
                 {invitation.email}
               </span>
             </td>

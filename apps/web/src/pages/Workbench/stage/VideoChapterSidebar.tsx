@@ -202,7 +202,7 @@ export function VideoChapterSidebar({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-semibold">章节</span>
-          <span className="mono text-xs font-medium text-muted-foreground">
+          <span className="tabular-nums text-xs font-medium text-muted-foreground">
             {sortedChapters.length}
           </span>
         </div>
@@ -287,14 +287,14 @@ export function VideoChapterSidebar({
                   {idx + 1}. {chapter.title}
                   {chapter.source === "sampled" && (
                     <span
-                      className="ml-1.5 px-1.5 py-px rounded-full bg-secondary text-secondary-foreground text-xs font-medium align-middle"
+                      className="ml-1.5 inline-flex items-center rounded-full bg-secondary px-1.5 py-0.5 align-middle text-xs leading-none font-medium text-secondary-foreground"
                       title="由采样网格派生"
                     >
                       采样
                     </span>
                   )}
                 </b>
-                <span className="mono text-muted-foreground text-xs">
+                <span className="tabular-nums text-muted-foreground text-xs">
                   F{chapter.start_frame}–F{chapter.end_frame} ·{" "}
                   {formatChapterDuration(chapter.start_frame, chapter.end_frame, timebase)}
                   {chapter.frame_step != null && ` · 步长 ${chapter.frame_step}`}

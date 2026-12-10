@@ -480,7 +480,7 @@ function OwnerNotificationsShell({
                   >
                     <span>通知</span>
                     {unreadNumber > 0 && (
-                      <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-muted px-1.5 text-xs font-medium leading-4 text-foreground tabular-nums">
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1.5 text-xs leading-none font-medium text-foreground tabular-nums">
                         {unreadNumber > 99 ? "99+" : unreadNumber}
                       </span>
                     )}
@@ -498,7 +498,7 @@ function OwnerNotificationsShell({
                     )}
                     <span>后台任务</span>
                     {jobsFeed.activeJobsCount > 0 && (
-                      <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-status-positive-soft px-1.5 text-xs font-medium leading-4 text-status-positive tabular-nums">
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-positive-soft px-1.5 text-xs leading-none font-medium text-status-positive tabular-nums">
                         {jobsFeed.activeJobsCount > 99 ? "99+" : jobsFeed.activeJobsCount}
                       </span>
                     )}

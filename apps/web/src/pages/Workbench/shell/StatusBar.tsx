@@ -88,7 +88,10 @@ const StatusCursorReadout = memo(function StatusCursorReadout({
     ? `(${Math.round(effective.x * imageWidth)}, ${Math.round(effective.y * imageHeight)})`
     : null;
   return (
-    <span className="mono inline-grid tabular-nums text-foreground" data-testid="status-cursor">
+    <span
+      className="font-mono inline-grid tabular-nums text-foreground"
+      data-testid="status-cursor"
+    >
       <span className="invisible col-start-1 row-start-1" aria-hidden="true">
         ({imageWidth}, {imageHeight})
       </span>
@@ -154,14 +157,17 @@ export function StatusBar({
           <>
             <span className={inlineItem}>
               <Icon name="layers" size={11} /> S{activeVideoSegment.segment_index + 1}
-              <span className="mono font-medium text-foreground">
+              <span className="tabular-nums font-medium text-foreground">
                 {activeVideoSegment.start_frame}-{activeVideoSegment.end_frame}
               </span>
               <span>
                 work {activeVideoSegment.work_start_frame}-{activeVideoSegment.work_end_frame}
               </span>
               {segmentRemainingMs > 0 && (
-                <span data-testid="segment-lease-countdown" className="mono text-status-caution">
+                <span
+                  data-testid="segment-lease-countdown"
+                  className="tabular-nums text-status-caution"
+                >
                   租约 {formatLockTime(segmentRemainingMs)}
                 </span>
               )}
@@ -182,7 +188,7 @@ export function StatusBar({
           <>
             <span className={cn(inlineItem, lockRemainingMs < 60_000 && "text-status-caution")}>
               <Icon name="lock" size={11} /> 锁剩余{" "}
-              <span data-testid="task-lock-countdown" className="mono font-medium tabular-nums">
+              <span data-testid="task-lock-countdown" className="font-medium tabular-nums">
                 {formatLockTime(lockRemainingMs)}
               </span>
             </span>
@@ -301,7 +307,7 @@ export function StatusBar({
         </span>
         <Sep />
         <span>
-          分辨率 <span className="mono text-foreground">{dimText}</span>
+          分辨率 <span className="tabular-nums text-foreground">{dimText}</span>
         </span>
         {Boolean(imageWidth && imageHeight) && (
           <>

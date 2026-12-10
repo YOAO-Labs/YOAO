@@ -373,7 +373,9 @@ export function TrainingPage() {
                     </div>
                     <div>
                       <dt className="text-muted-foreground">执行器</dt>
-                      <dd className="mt-1 break-all font-mono">
+                      <dd
+                        className={catalog.data.executor_id ? "mt-1 break-all font-mono" : "mt-1"}
+                      >
                         {catalog.data.executor_id ?? "尚未连接"}
                       </dd>
                     </div>

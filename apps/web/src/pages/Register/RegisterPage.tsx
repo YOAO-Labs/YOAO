@@ -282,7 +282,7 @@ function InviteRegisterForm({ token }: { token: string }) {
         <h1 className={styles.title}>设置你的账号</h1>
         <p className={styles.description}>
           来自 <strong>{inv.invited_by_name ?? "管理员"}</strong> 的邀请，绑定邮箱{" "}
-          <span className={clsx("mono", styles.inviteEmail)}>{inv.email}</span>
+          <span className={clsx("font-mono", styles.inviteEmail)}>{inv.email}</span>
         </p>
 
         <div className={styles.pillRow}>
@@ -422,7 +422,7 @@ function ExistingAccountInviteForm({ token }: { token: string }) {
         <h1 className={styles.title}>确认加入项目</h1>
         <p className={styles.description}>
           当前登录账号{" "}
-          <span className={clsx("mono", styles.inviteEmail)}>{currentUser?.email}</span>{" "}
+          <span className={clsx("font-mono", styles.inviteEmail)}>{currentUser?.email}</span>{" "}
           {emailMatches
             ? "与邀请邮箱一致。确认后会保留你的全局角色，只新增目标项目成员关系。"
             : `与邀请邮箱 ${inv.email} 不一致。请返回首页退出当前账号，再使用被邀请邮箱登录。`}
@@ -574,7 +574,7 @@ function VerificationSentPanel({ email }: { email: string }) {
       <div className={styles.card}>
         <h1 className={styles.title}>验证邮件已发送</h1>
         <p className={styles.description}>
-          我们已向 <span className={clsx("mono", styles.inviteEmail)}>{email}</span>{" "}
+          我们已向 <span className={clsx("font-mono", styles.inviteEmail)}>{email}</span>{" "}
           发送了一封验证邮件， 请点击邮件中的链接完成验证后再登录。
         </p>
         <button

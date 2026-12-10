@@ -96,7 +96,7 @@ export default function ToolDockMenu({
                 )}
               </span>
               {tool.hotkey && (
-                <kbd className="ml-auto text-xs tracking-widest text-muted-foreground">
+                <kbd className="ml-auto font-mono text-xs leading-none tracking-widest text-muted-foreground">
                   {tool.hotkey}
                 </kbd>
               )}

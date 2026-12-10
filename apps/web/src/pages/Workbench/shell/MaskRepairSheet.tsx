@@ -302,7 +302,7 @@ export function MaskRepairSheet({
                 ))}
               </div>
 
-              <div className="font-mono text-xs text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 计划摘要{" "}
                 <CopyValueButton value={dryRunResult.plan_digest} label="复制修复计划哈希" /> · 收据
                 15 分钟有效

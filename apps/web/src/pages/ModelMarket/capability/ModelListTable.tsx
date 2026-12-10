@@ -72,7 +72,7 @@ export function ModelListTable({ items }: { items: FlatModel[] }) {
                     {row.primaryLabel}
                   </span>
                   <div
-                    className={`${TRUNCATE_CLASS} mono mt-0.5 text-xs text-muted-foreground`}
+                    className={`${TRUNCATE_CLASS} font-mono mt-0.5 text-xs text-muted-foreground`}
                     title={row.primaryId}
                   >
                     {row.primaryId}

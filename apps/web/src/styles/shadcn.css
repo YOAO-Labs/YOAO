@@ -12,6 +12,54 @@
 @custom-variant workbench (&:where([data-density="workbench"] *));
 @custom-variant toggle-on (&:is([aria-checked="true"], [aria-pressed="true"]));
 
+@font-face {
+  font-family: "Geist CJK Fallback";
+  font-style: normal;
+  font-weight: 400;
+  src:
+    local("PingFangSC-Regular"), local("PingFang SC Regular"), local("NotoSansCJKsc-Regular"),
+    local("Noto Sans CJK SC"), local("Microsoft YaHei");
+  size-adjust: 94%;
+  ascent-override: 107.4%;
+  descent-override: 31.9%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2E80-2EFF, U+2F00-2FDF, U+3000-303F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF,
+    U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Geist CJK Fallback";
+  font-style: normal;
+  font-weight: 500;
+  src:
+    local("PingFangSC-Medium"), local("PingFang SC Medium"), local("NotoSansCJKsc-Medium"),
+    local("Noto Sans CJK SC Medium"), local("Microsoft YaHei");
+  size-adjust: 94%;
+  ascent-override: 107.4%;
+  descent-override: 31.9%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2E80-2EFF, U+2F00-2FDF, U+3000-303F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF,
+    U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Geist CJK Fallback";
+  font-style: normal;
+  font-weight: 600;
+  src:
+    local("PingFangSC-Semibold"), local("PingFang SC Semibold"), local("NotoSansCJKsc-Bold"),
+    local("Noto Sans CJK SC Bold"), local("Microsoft YaHei Bold");
+  size-adjust: 94%;
+  ascent-override: 107.4%;
+  descent-override: 31.9%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+2E80-2EFF, U+2F00-2FDF, U+3000-303F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF,
+    U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
 @utility sc-button-optical {
   &:where(:not([data-text-edges~="start"])):has(> svg:where(:first-child)) {
     padding-inline-start: var(--sc-button-icon-padding);
@@ -217,11 +265,13 @@
   --sc-code-fg: #171717;
 
   --sc-font-sans:
-    "Geist Variable", "Geist", "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei",
-    -apple-system, BlinkMacSystemFont, sans-serif;
+    "Geist Variable", "Geist", "Noto Sans SC Variable", "Geist CJK Fallback", "Noto Sans SC",
+    "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont,
+    sans-serif;
   --sc-font-mono:
     "Geist Mono Variable", "Geist Mono", "SF Mono", "JetBrains Mono", Menlo, Consolas,
-    "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", monospace;
+    "Noto Sans SC Variable", "Geist CJK Fallback", "Noto Sans SC", "Noto Sans CJK SC",
+    "PingFang SC", "Microsoft YaHei", monospace;
   --sc-icon-stroke: 1.5;
   --sc-text-xs: 0.75rem;
   --sc-leading-xs: 1.125rem;

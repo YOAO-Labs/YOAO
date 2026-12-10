@@ -385,7 +385,7 @@ export function TaskQueuePanel({
               {rejectedCount > 0 && (
                 <span
                   title={`${rejectedCount} 个任务被退回，需重做`}
-                  className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-1.5 py-px font-sans text-xs font-semibold tabular-nums text-status-danger"
+                  className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-1.5 py-0.5 font-sans text-xs leading-none font-semibold tabular-nums text-status-danger"
                 >
                   <Icon name="warning" size={10} />
                   {rejectedCount} 待重做

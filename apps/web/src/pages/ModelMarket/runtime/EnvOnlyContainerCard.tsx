@@ -85,7 +85,7 @@ export function EnvOnlyContainerCard({ target, onRegister }: EnvOnlyContainerCar
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          {modelVersion && <span className="mono">{modelVersion}</span>}
+          {modelVersion && <span className="font-mono">{modelVersion}</span>}
           {gpuInfo?.memory_used_mb != null && gpuInfo?.memory_total_mb != null && (
             <span title="整卡已用/总显存">
               GPU{gpuInfo.device_index ?? 0} {gpuInfo.memory_used_mb}/{gpuInfo.memory_total_mb} MB

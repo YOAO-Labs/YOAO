@@ -368,7 +368,7 @@ function InstanceRow({
             </Badge>
           </div>
           <span
-            className="mono max-w-full truncate text-xs text-muted-foreground"
+            className="font-mono max-w-full truncate text-xs text-muted-foreground"
             title={backend.url}
           >
             {backend.url}
@@ -404,7 +404,7 @@ function InstanceRow({
           {isSuperAdmin &&
             (claim ? (
               <span
-                className="mono text-xs text-muted-foreground"
+                className="font-mono text-xs text-muted-foreground"
                 title={`${claim.gpu_resource_id} · ${claim.vram_budget_mb} MiB`}
               >
                 GPU {claim.gpu_resource_id}
@@ -835,7 +835,7 @@ function DetailBody({
             <CopyValueButton value={backend.id} kind="id" label="复制实例 ID" />
           </DetailRow>
           <DetailRow label="URL">
-            <span className="mono text-xs">{backend.url}</span>
+            <span className="font-mono text-xs">{backend.url}</span>
           </DetailRow>
           <DetailRow label="状态">
             <Badge variant="outline">{backend.state}</Badge>
@@ -883,7 +883,9 @@ function DetailBody({
         {gpuConfig && (
           <DetailSection title="GPU 仲裁">
             <DetailRow label="资源">
-              <span className="mono text-xs">{backend.gpu_resource_id || "无声明"}</span>
+              <span className={backend.gpu_resource_id ? "font-mono text-xs" : "text-xs"}>
+                {backend.gpu_resource_id || "无声明"}
+              </span>
             </DetailRow>
             <DetailRow label="静态预算">
               <span className="text-xs">
@@ -932,7 +934,7 @@ function DetailBody({
           <DetailSection title="健康自报">
             {backend.health_meta.model_version && (
               <DetailRow label="model_version">
-                <span className="mono text-xs">{backend.health_meta.model_version}</span>
+                <span className="font-mono text-xs">{backend.health_meta.model_version}</span>
               </DetailRow>
             )}
             {backend.health_meta.capabilities && (

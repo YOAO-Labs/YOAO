@@ -450,7 +450,12 @@ function ReadOnly({
     <div>
       <div className={LABEL_CLASS}>{label}</div>
       <div className="flex items-center gap-2">
-        <div className={clsx("min-w-0 flex-1 break-words text-sm text-foreground", mono && "mono")}>
+        <div
+          className={clsx(
+            "min-w-0 flex-1 break-words text-sm text-foreground",
+            mono && "font-mono",
+          )}
+        >
           {value}
         </div>
         {hint}

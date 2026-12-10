@@ -280,12 +280,12 @@ export function Topbar({
 
         <div className="flex min-w-0 flex-auto items-center justify-center gap-1.5 [&>button]:shrink-0 @max-[1000px]:[&>button]:w-7 @max-[1000px]:[&>button]:px-0! @max-[700px]:gap-0.5">
           <div className="flex items-center gap-2.5 min-w-0 @max-[700px]:hidden">
-            <span className="mono font-mono shrink-0 text-sm text-muted-foreground @max-[1400px]:hidden">
+            <span className="font-mono shrink-0 text-sm text-muted-foreground @max-[1400px]:hidden">
               {projectDisplayId}
             </span>
             <span className="shrink-0 w-px h-4 bg-border @max-[1400px]:hidden" />
             <span
-              className="mono font-mono truncate text-sm font-semibold text-foreground"
+              className="font-mono truncate text-sm font-semibold text-foreground"
               title={task?.display_id}
             >
               {task?.display_id ?? "—"}
@@ -461,7 +461,7 @@ export function Topbar({
             <div className="flex items-center @max-[1100px]:hidden">{reviewInfoSlot}</div>
           )}
           {showThr && confThreshold !== undefined && (
-            <span className="pointer-events-none absolute end-0 top-[calc(100%+6px)] z-local-overlay inline-flex items-center gap-1.5 rounded-full border border-status-info/30 bg-status-info-soft px-2.5 py-1 font-sans text-xs font-medium tabular-nums text-status-info shadow-md">
+            <span className="pointer-events-none absolute end-0 top-[calc(100%+6px)] z-local-overlay inline-flex items-center gap-1.5 rounded-full border border-status-info/30 bg-status-info-soft px-2.5 py-1 font-sans text-xs leading-none font-medium tabular-nums text-status-info shadow-md">
               <span className="size-1.5 rounded-full bg-status-info" />
               阈值 {(confThreshold * 100).toFixed(0)}%
             </span>

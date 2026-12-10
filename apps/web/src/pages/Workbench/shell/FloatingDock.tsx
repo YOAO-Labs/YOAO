@@ -39,7 +39,7 @@ export function FloatingDock({
       <DockButton onClick={onZoomOut} title="缩小">
         <Icon name="zoomOut" size={14} />
       </DockButton>
-      <span className="mono min-w-[46px] text-center text-xs font-medium tracking-[0.2px] text-foreground">
+      <span className="min-w-[46px] text-center text-xs font-medium tabular-nums tracking-[0.2px] text-foreground">
         {Math.round(scale * 100)}%
       </span>
       <DockButton onClick={onZoomIn} title="放大">

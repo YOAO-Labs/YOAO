@@ -210,7 +210,7 @@ export function VariantPanel({
                             className="max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap"
                             title={key}
                           >
-                            <span className="mono">{key}</span>
+                            <span className="font-mono">{key}</span>
                           </td>
                           <td className="whitespace-nowrap text-muted-foreground">
                             {ts != null ? `t-${ts.toFixed(0)}s` : "—"}
@@ -243,7 +243,7 @@ export function VariantPanel({
                             className="max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap"
                             title={bucketKey}
                           >
-                            <span className="mono">{bucketKey}</span>
+                            <span className="font-mono">{bucketKey}</span>
                           </td>
                           <td className="whitespace-nowrap">
                             {bucket?.hit_rate != null
@@ -357,8 +357,8 @@ export function VariantPanel({
             <div className="flex flex-col gap-1.5">
               <div className="text-xs font-semibold text-muted-foreground">视频权重</div>
               <div className="flex flex-wrap gap-1.5">
-                <span className="inline-flex items-center rounded-full border border-strong bg-selected px-2 py-px text-xs leading-relaxed text-foreground">
-                  <span className="mono">{videoWeightLabel}</span>
+                <span className="inline-flex items-center rounded-full border border-strong bg-selected px-2 py-1 text-xs leading-none text-foreground">
+                  <span className="font-mono">{videoWeightLabel}</span>
                 </span>
               </div>
             </div>
@@ -385,7 +385,7 @@ export function VariantPanel({
                               className="max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap"
                               title={v}
                             >
-                              <span className="mono">{v}</span>
+                              <span className="font-mono">{v}</span>
                             </td>
                           </tr>
                         ))}
@@ -639,13 +639,13 @@ function GenericVariantDirectory({ groups }: { groups: MLBackendSupportedVariant
             {group.variants!.map((option) => (
               <span
                 key={option.value}
-                className={`inline-flex items-center rounded-full border px-2 py-px text-xs leading-relaxed ${
+                className={`inline-flex items-center rounded-full border px-2 py-1 text-xs leading-none ${
                   option.recommended
                     ? "border-strong bg-secondary text-secondary-foreground"
                     : "border-border bg-card text-muted-foreground"
                 }`}
               >
-                <span className="mono">{option.label ?? option.value}</span>
+                <span>{option.label ?? option.value}</span>
                 {option.vram_gb != null && (
                   <span className="text-muted-foreground"> · {option.vram_gb}GB</span>
                 )}

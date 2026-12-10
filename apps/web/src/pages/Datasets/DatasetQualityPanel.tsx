@@ -724,7 +724,7 @@ export function DatasetQualityPanel({
                   <dl className="space-y-2 text-xs text-muted-foreground">
                     <div>
                       <dt>内容 SHA-256</dt>
-                      <dd className="mt-1 break-all font-mono">
+                      <dd className={form.result.sha256 ? "mt-1 break-all font-mono" : "mt-1"}>
                         {form.result.sha256 ?? "尚无可信身份"}
                       </dd>
                     </div>

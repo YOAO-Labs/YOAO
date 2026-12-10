@@ -682,7 +682,10 @@ function PoolMembersSubRows({
                   权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
                 </span>
                 {m.gpu_resource_id && scope.isSuperAdmin && (
-                  <span className="mono text-xs text-muted-foreground" title={m.gpu_resource_id}>
+                  <span
+                    className="font-mono text-xs text-muted-foreground"
+                    title={m.gpu_resource_id}
+                  >
                     GPU · {m.gpu_resource_id}
                   </span>
                 )}

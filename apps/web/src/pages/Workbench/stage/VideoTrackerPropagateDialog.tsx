@@ -515,7 +515,7 @@ export function VideoTrackerPropagateDialog({
                   {trackingWindow && trackingWindow.total > 1 && (
                     <span
                       data-testid="tracker-progress-window"
-                      className="mono text-xs text-muted-foreground"
+                      className="tabular-nums text-xs text-muted-foreground"
                     >
                       第 {trackingWindow.current}/{trackingWindow.total} 窗
                     </span>
@@ -569,7 +569,7 @@ export function VideoTrackerPropagateDialog({
               <div className="flex min-w-0 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold tracking-tight">{scopeTitle}</h2>
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                  <kbd className="inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground">
                     Ctrl+B
                   </kbd>
                 </div>
@@ -918,7 +918,7 @@ export function VideoTrackerPropagateDialog({
                                     </span>
                                     {isActive && <Badge variant="secondary">当前</Badge>}
                                   </div>
-                                  <span className="mono text-xs text-muted-foreground">
+                                  <span className="tabular-nums text-xs text-muted-foreground">
                                     {frames.length > 0
                                       ? `帧 ${frames.map((frame) => `F${frame}`).join("、")}`
                                       : "等待在画布添加种子"}
@@ -969,7 +969,7 @@ export function VideoTrackerPropagateDialog({
                   <h3 id="tracker-impact-heading" className="text-sm font-medium text-foreground">
                     处理范围
                   </h3>
-                  <span className="mono text-xs font-medium text-foreground">
+                  <span className="tabular-nums text-xs font-medium text-foreground">
                     {grid > 1 ? (
                       <>
                         G{Math.round(range.from / grid)} → G{Math.round(range.to / grid)} (F
