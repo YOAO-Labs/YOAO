@@ -283,6 +283,11 @@
       transition-timing-function: var(--sc-ease-out);
     }
 
+    .sc-dialog-backdrop[data-slot].backdrop-blur-overlay {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
     .sc-dialog-surface,
     .sc-dialog-surface[data-surface-role="palette"],
     .sc-popover-surface:not([data-workbench-context-toolbar]),

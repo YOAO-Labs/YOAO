@@ -72,10 +72,12 @@ export function useProject(id: string) {
   return useQuery(projectOptions(id));
 }
 
-export function useProjectReadiness(id: string | undefined) {
+export function useProjectReadiness(id: string | undefined, options?: { paused?: boolean }) {
+  const paused = Boolean(options?.paused);
   return useQuery({
     queryKey: ["project-readiness", id],
-    refetchInterval: (query) => (query.state.data?.task_creation_active_jobs ? 5_000 : 30_000),
+    refetchInterval: (query) =>
+      paused ? false : query.state.data?.task_creation_active_jobs ? 5_000 : 30_000,
     queryFn: () => projectsApi.getReadiness(id!),
     enabled: Boolean(id),
   });

@@ -1,10 +1,13 @@
-import { useNavigate } from "react-router-dom";
-import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
-import { Icon } from "@/components/ui/Icon";
-import { Button } from "@/components/ui/Button";
-import { useProjectReadiness } from "@/hooks/useProjects";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Check, ChevronRight, Clock, Pause, Play, RefreshCw } from "lucide-react";
 import type { ProjectReadinessSummary, ProjectResponse } from "@/api/projects";
+import { PageSection } from "@/components/layout/PageSection";
+import { Button } from "@/components/shadcn/ui/button";
+import { Badge } from "@/components/ui/Badge";
+import { listStyles } from "@/components/ui/listStyles";
+import { useProjectReadiness } from "@/hooks/useProjects";
+import { PanelQueryState } from "./settingsPrimitives";
 
 type ReadinessItem = {
   id: string;
@@ -27,32 +30,21 @@ function StateBadge({ ready }: { ready: boolean }) {
 }
 
 export function ProjectReadinessSection({ project }: { project: ProjectResponse }) {
-  const navigate = useNavigate();
-  const readinessQuery = useProjectReadiness(project.id);
+  const [paused, setPaused] = useState(false);
+  const readinessQuery = useProjectReadiness(project.id, { paused });
 
   if (readinessQuery.isLoading && !readinessQuery.data) {
-    return (
-      <Card>
-        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-          正在读取开工准备…
-        </div>
-      </Card>
-    );
+    return <PanelQueryState state="loading" loadingText="正在读取开工准备…" />;
   }
 
   if (readinessQuery.isError && !readinessQuery.data) {
     return (
-      <Card>
-        <div role="alert" className="p-5">
-          <div className="text-sm font-semibold text-status-danger">无法读取开工准备</div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            项目数据、建任务作业或成员状态暂时不可用，未就绪项不会被误标为完成。
-          </p>
-          <Button size="sm" className="mt-3" onClick={() => void readinessQuery.refetch()}>
-            重试
-          </Button>
-        </div>
-      </Card>
+      <PanelQueryState
+        state="error"
+        errorTitle="无法读取开工准备"
+        errorDetail="项目数据、建任务作业或成员状态暂时不可用，未就绪项不会被误标为完成。"
+        onRetry={() => void readinessQuery.refetch()}
+      />
     );
   }
 
@@ -63,57 +55,101 @@ export function ProjectReadinessSection({ project }: { project: ProjectResponse 
   const readyCount = readiness.filter((item) => item.ready).length;
 
   return (
-    <Card>
+    <div className="w-full min-w-0 space-y-4">
       {readinessQuery.isError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-xs"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-caution/40 bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-foreground"
         >
           <span>开工准备刷新失败，当前内容已保留。</span>
-          <Button size="sm" variant="ghost" onClick={() => void readinessQuery.refetch()}>
-            重试
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void readinessQuery.refetch()}
+          >
+            <RefreshCw aria-hidden="true" />
+            重试刷新
           </Button>
         </div>
       )}
-      <div className="px-4 py-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">开工准备</h3>
-            <p className="m-0 mt-1 text-xs text-muted-foreground">
-              {readyCount} / {readiness.length} 项已就绪，状态来自当前项目数据
-            </p>
-          </div>
+
+      <PageSection
+        title="准备清单"
+        badge={
           <Badge variant={readyCount === readiness.length ? "success" : "warning"}>
             {readyCount === readiness.length ? "可以开工" : "继续配置"}
           </Badge>
-        </div>
-      </div>
-      <div className="divide-y divide-border">
-        {readiness.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-3 text-left text-inherit hover:bg-muted/50"
-            onClick={() => navigate(`/projects/${project.id}/settings?section=${item.href}`)}
-            data-testid={`readiness-item-${item.id}`}
-          >
-            <span
-              className={`flex size-7 shrink-0 items-center justify-center rounded-full ${item.ready ? "bg-status-positive-soft text-status-positive" : "bg-status-caution-soft text-status-caution"}`}
+        }
+        description={
+          <span className="tabular-nums">
+            {readyCount} / {readiness.length} 项已就绪，状态来自当前项目数据
+            {paused ? " · 已暂停自动刷新" : " · 自动刷新中"}
+          </span>
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPaused((prev) => !prev)}
             >
-              <Icon name={item.ready ? "check" : "clock"} size={14} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2 text-sm font-medium">
-                {item.label}
-                <StateBadge ready={item.ready} />
-              </span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">{item.detail}</span>
-            </span>
-            <Icon name="chevRight" size={13} className="shrink-0 text-muted-foreground" />
-          </button>
-        ))}
-      </div>
-    </Card>
+              {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+              {paused ? "恢复自动刷新" : "暂停自动刷新"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={readinessQuery.isFetching}
+              onClick={() => void readinessQuery.refetch()}
+            >
+              <RefreshCw aria-hidden="true" />
+              {readinessQuery.isFetching ? "刷新中…" : "立即刷新"}
+            </Button>
+          </>
+        }
+      >
+        <div className={listStyles.surface}>
+          <ul className="divide-y divide-border" aria-label="开工准备检查项">
+            {readiness.map((item) => (
+              <li key={item.id}>
+                <Link
+                  to={`/projects/${project.id}/settings?section=${item.href}`}
+                  data-testid={`readiness-item-${item.id}`}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-start text-inherit no-underline transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`flex size-7 shrink-0 items-center justify-center rounded-full ${
+                      item.ready
+                        ? "bg-status-positive-soft text-status-positive"
+                        : "bg-status-caution-soft text-status-caution"
+                    }`}
+                  >
+                    {item.ready ? <Check className="size-3.5" /> : <Clock className="size-3.5" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                      <span>{item.label}</span>
+                      <StateBadge ready={item.ready} />
+                    </span>
+                    <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums wrap-anywhere">
+                      {item.detail}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </PageSection>
+    </div>
   );
 }
 
@@ -153,7 +189,7 @@ function buildReadinessItems(summary: ProjectReadinessSummary): ReadinessItem[] 
       id: "data",
       label: "有效数据",
       detail: hasValidData
-        ? `${summary.linked_dataset_count} 个数据集 · ${summary.dataset_item_count.toLocaleString()} 条数据 · ${summary.task_count.toLocaleString()} 个任务`
+        ? `${summary.linked_dataset_count} 个数据集 · ${summary.dataset_item_count.toLocaleString("zh-CN")} 条数据 · ${summary.task_count.toLocaleString("zh-CN")} 个任务`
         : "尚未关联有效数据，也没有可用的直接上传任务",
       ready: hasValidData,
       href: "datasets",
@@ -166,7 +202,7 @@ function buildReadinessItems(summary: ProjectReadinessSummary): ReadinessItem[] 
         : latestTaskCreationFailed
           ? "最近一次后台建任务失败，请检查作业后重试"
           : taskTarget > 0
-            ? `${taskCreated.toLocaleString()} / ${taskTarget.toLocaleString()} 条任务 · ${Math.round(taskProgress)}%`
+            ? `${taskCreated.toLocaleString("zh-CN")} / ${taskTarget.toLocaleString("zh-CN")} 条任务 · ${Math.round(taskProgress)}%`
             : "有数据后开始创建任务",
       ready: taskCreationReady,
       href: "batches",

@@ -1,13 +1,24 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { listStyles } from "@/components/ui/listStyles";
-import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
-import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
-import { CopyableError } from "@/components/ui/CopyableError";
-import { useMemo, useState, type ComponentProps } from "react";
+import { useId, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
-import { TabsList } from "@/components/shadcn/ui/tabs";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import {
+  Archive,
+  Check,
+  Clock,
+  Ellipsis,
+  Flame,
+  Info,
+  Layers,
+  LayoutGrid,
+  List,
+  Lock,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Unlock,
+  Users,
+  X,
+} from "lucide-react";
 import {
   Slider,
   SliderControl,
@@ -15,94 +26,65 @@ import {
   SliderThumb,
   SliderTrack,
 } from "@ui-sdk/react/slider";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { Badge } from "@/components/ui/Badge";
-import { Modal } from "@/components/ui/Modal";
-import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
-import { ProgressBar } from "@/components/ui/ProgressBar";
-import { useToastStore } from "@/components/ui/Toast";
-import {
-  useBatches,
-  useDeleteBatch,
-  useTransitionBatch,
-  useSubmitBatch,
-  useSplitBatches,
-  useBulkArchiveBatches,
-  useBulkDeleteBatches,
-  useBulkActivateBatches,
-  useUnclassifiedTaskCount,
-  useAdminLockBatch,
-  useAdminUnlockBatch,
-  useBulkApproveBatches,
-  useBulkRejectBatches,
-  useRejectBatch,
-  useResetBatch,
-} from "@/hooks/useBatches";
-import { useBatchEventsSocket } from "@/hooks/useBatchEventsSocket";
-import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
-import { inputDialog } from "@/components/ui/decisionDialog";
+import type { BatchResponse, BulkBatchActionResponse } from "@/api/batches";
+import type { ProjectResponse } from "@/api/projects";
+import { FilterCombobox } from "@/components/filters/FilterCombobox";
+import { FilterPanel } from "@/components/filters/FilterPanel";
+import { FilterTrigger } from "@/components/filters/FilterTrigger";
 import { BatchAssignmentModal } from "@/components/projects/BatchAssignmentModal";
 import { ProjectDistributeBatchesModal } from "@/components/projects/ProjectDistributeBatchesModal";
-import { BulkRejectModal } from "./BulkRejectModal";
-import { BatchesKanbanView } from "./BatchesKanbanView";
-import { BatchAuditLogDrawer } from "./BatchAuditLogDrawer";
-import { UnbatchedTasksModal } from "./UnbatchedTasksModal";
-import type { ProjectResponse } from "@/api/projects";
-import type { BatchResponse, BulkBatchActionResponse } from "@/api/batches";
+import { Button } from "@/components/shadcn/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/shadcn/ui/dropdown-menu";
+import { Input } from "@/components/shadcn/ui/input";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
+import { Badge } from "@/components/ui/Badge";
+import { CopyableError } from "@/components/ui/CopyableError";
+import { Modal } from "@/components/ui/Modal";
+import { ProgressBar } from "@/components/ui/ProgressBar";
+import { SearchInput } from "@/components/ui/SearchInput";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { useToastStore } from "@/components/ui/Toast";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { inputDialog } from "@/components/ui/decisionDialog";
+import { listStyles } from "@/components/ui/listStyles";
+import { useBatchEventsSocket } from "@/hooks/useBatchEventsSocket";
+import {
+  useAdminLockBatch,
+  useAdminUnlockBatch,
+  useBatches,
+  useBulkActivateBatches,
+  useBulkApproveBatches,
+  useBulkArchiveBatches,
+  useBulkDeleteBatches,
+  useBulkRejectBatches,
+  useDeleteBatch,
+  useRejectBatch,
+  useResetBatch,
+  useSplitBatches,
+  useSubmitBatch,
+  useTransitionBatch,
+  useUnclassifiedTaskCount,
+} from "@/hooks/useBatches";
+import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { cn } from "@/lib/utils";
-import styles from "./BatchesSection.module.css";
-
-function BatchActionButton({
-  icon,
-  label,
-  className,
-  ...props
-}: Omit<ComponentProps<typeof Button>, "children"> & {
-  icon: ComponentProps<typeof Icon>["name"];
-  label: string;
-}) {
-  return (
-    <Button
-      {...props}
-      aria-label={label}
-      className={cn(
-        "gap-0 px-[9px] hover:translate-y-0 disabled:pointer-events-auto has-[>svg]:px-[9px] motion-reduce:transition-none",
-        styles.actionButton,
-        className,
-      )}
-    >
-      <Icon name={icon} size={12} />
-      <span className={styles.actionLabel} aria-hidden="true">
-        <span className={styles.actionLabelClip}>
-          <span className="pl-1.5">{label}</span>
-        </span>
-      </span>
-    </Button>
-  );
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  draft: "草稿",
-  active: "激活",
-  pre_annotated: "AI 预标已就绪",
-  annotating: "标注中",
-  reviewing: "审核中",
-  approved: "已通过",
-  rejected: "已退回",
-  archived: "已归档",
-};
-
-const STATUS_VARIANTS: Record<string, "default" | "accent" | "success" | "warning" | "danger"> = {
-  draft: "default",
-  active: "accent",
-  pre_annotated: "accent",
-  annotating: "accent",
-  reviewing: "warning",
-  approved: "success",
-  rejected: "danger",
-  archived: "default",
-};
+import { BatchAuditLogDrawer } from "./BatchAuditLogDrawer";
+import { BatchesKanbanView } from "./BatchesKanbanView";
+import { BulkRejectModal } from "./BulkRejectModal";
+import { UnbatchedTasksModal } from "./UnbatchedTasksModal";
+import {
+  BATCH_STATUS_BADGE_VARIANT,
+  BATCH_STATUS_LABELS,
+  BATCH_STATUS_LIST,
+} from "./batchWorkflow";
+import { FORM_LABEL_CLASS, PanelQueryState } from "./settingsPrimitives";
 
 type BulkActionKind = "archive" | "delete" | "reassign" | "activate" | "approve" | "reject";
 
@@ -129,14 +111,14 @@ const REVERSE_COPY: Record<
   unarchive: {
     title: (b) => `撤销归档 · ${b.display_id}`,
     description:
-      "批次状态会回到「激活」，由调度器在下一次任务操作时自动推进到正确阶段。被分派的标注员 / 审核员会收到通知。",
+      "批次状态会回到「激活」，由调度器在下一次任务操作时自动推进到正确阶段。被分派的标注员与审核员会收到通知。",
     targetStatus: "active",
     success: "已撤销归档",
   },
   reopen_from_approved: {
     title: (b) => `重开审核 · ${b.display_id}`,
     description:
-      "批次会从「已通过」回到「审核中」。原审核元数据（通过时间 / 审核人 / 反馈）会被清空，审核员需重新评估。",
+      "批次会从「已通过」回到「审核中」。原审核元数据（通过时间、审核人、反馈）会被清空，审核员需重新评估。",
     targetStatus: "reviewing",
     success: "已重开审核",
   },
@@ -149,6 +131,8 @@ const REVERSE_COPY: Record<
   },
 };
 
+const statusOptions = BATCH_STATUS_LIST.map(({ id, label }) => ({ value: id, label }));
+
 function hasUnsubmittedTasks(batch: BatchResponse): boolean {
   return batch.total_tasks - batch.review_tasks - batch.completed_tasks - batch.rejected_tasks > 0;
 }
@@ -160,9 +144,10 @@ function canSubmitReview(batch: BatchResponse): boolean {
 }
 
 export function BatchesSection({ project }: { project: ProjectResponse }) {
+  const createIdPrefix = useId();
   const pushToast = useToastStore((s) => s.push);
   useBatchEventsSocket(project.id);
-  const { data: batches = [], isLoading } = useBatches(project.id);
+  const { data: batches = [], isLoading, isError, error, refetch } = useBatches(project.id);
   const deleteBatch = useDeleteBatch(project.id);
   const transitionBatch = useTransitionBatch(project.id);
   const submitBatchReview = useSubmitBatch(project.id);
@@ -180,6 +165,10 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
   const { data: unclassified } = useUnclassifiedTaskCount(project.id);
   const unclassifiedCount = unclassified?.count ?? 0;
 
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+
   const [showCreate, setShowCreate] = useState(false);
   const [priority, setPriority] = useState(50);
   const [nBatches, setNBatches] = useState(3);
@@ -195,6 +184,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
   const [assignTarget, setAssignTarget] = useState<BatchResponse | null>(null);
   const [distributeOpen, setDistributeOpen] = useState(false);
   const [browseUnbatched, setBrowseUnbatched] = useState(false);
+  const [feedbackBatch, setFeedbackBatch] = useState<BatchResponse | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState<BulkActionKind | null>(null);
@@ -204,7 +194,6 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     data: BulkBatchActionResponse;
   } | null>(null);
   const [resultExpanded, setResultExpanded] = useState(false);
-
   const [auditTarget, setAuditTarget] = useState<BatchResponse | null>(null);
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -218,9 +207,26 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     setSearchParams(params, { replace: true });
   };
 
+  const needle = query.trim().toLowerCase();
+  const filtered = useMemo(
+    () =>
+      batches.filter((b) => {
+        if (statusFilter && b.status !== statusFilter) return false;
+        if (!needle) return true;
+        return b.name.toLowerCase().includes(needle) || b.display_id.toLowerCase().includes(needle);
+      }),
+    [batches, needle, statusFilter],
+  );
+
+  const changeFilter = (nextQuery: string, nextStatus: string) => {
+    setQuery(nextQuery);
+    setStatusFilter(nextStatus);
+    setSelectedIds(new Set());
+  };
+
   const selectableBatches = useMemo(
-    () => batches.filter((b) => b.display_id !== "B-DEFAULT"),
-    [batches],
+    () => filtered.filter((b) => b.display_id !== "B-DEFAULT"),
+    [filtered],
   );
   const selectedCount = selectedIds.size;
   const someSelected =
@@ -273,7 +279,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
         handleBulkResult("archive", data);
         setConfirmBulk(null);
       },
-      onError: (e) => pushToast({ msg: "批量归档失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "批量归档失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -283,7 +289,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
         handleBulkResult("delete", data);
         setConfirmBulk(null);
       },
-      onError: (e) => pushToast({ msg: "批量删除失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "批量删除失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -293,7 +299,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
         handleBulkResult("activate", data);
         setConfirmBulk(null);
       },
-      onError: (e) => pushToast({ msg: "批量激活失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "批量激活失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -303,7 +309,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
         handleBulkResult("approve", data);
         setConfirmBulk(null);
       },
-      onError: (e) => pushToast({ msg: "批量通过失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "批量通过失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -315,7 +321,8 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           handleBulkResult("reject", data);
           setConfirmBulk(null);
         },
-        onError: (e) => pushToast({ msg: "批量驳回失败", sub: (e as Error).message }),
+        onError: (e) =>
+          pushToast({ msg: "批量驳回失败", sub: (e as Error).message, kind: "error" }),
       },
     );
   };
@@ -324,10 +331,8 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     adminLock.mutate(
       { batchId: batch.id, reason },
       {
-        onSuccess: () => {
-          pushToast({ msg: `批次 ${batch.display_id} 已锁定`, kind: "success" });
-        },
-        onError: (e) => pushToast({ msg: "锁定失败", sub: (e as Error).message }),
+        onSuccess: () => pushToast({ msg: `批次 ${batch.display_id} 已锁定`, kind: "success" }),
+        onError: (e) => pushToast({ msg: "锁定失败", sub: (e as Error).message, kind: "error" }),
       },
     );
   };
@@ -335,7 +340,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
   const handleAdminUnlock = (batch: BatchResponse) => {
     adminUnlock.mutate(batch.id, {
       onSuccess: () => pushToast({ msg: `批次 ${batch.display_id} 已解锁`, kind: "success" }),
-      onError: (e) => pushToast({ msg: "解锁失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "解锁失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -349,13 +354,13 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     const b = idToBatch.get(item.batch_id);
     const reason =
       item.reason === "requires_force"
-        ? "含进行中成果/已预标，未删除（可单独强制删除）"
+        ? "含进行中成果或已预标，未删除（可单独强制删除）"
         : item.reason;
     return (
       <li key={item.batch_id} className="text-xs text-muted-foreground">
-        <span className="mono">{b?.display_id ?? item.batch_id.slice(0, 8)}</span>
-        {b ? <span className="ml-1.5">· {b.name}</span> : null}
-        <span className="ml-1.5 text-muted-foreground">
+        <span className="font-mono">{b?.display_id ?? item.batch_id.slice(0, 8)}</span>
+        {b ? <span className="ms-1.5">· {b.name}</span> : null}
+        <span className="ms-1.5 text-muted-foreground">
           —{" "}
           {item.reason === "requires_force" ? (
             reason
@@ -380,7 +385,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             kind: "success",
           });
         },
-        onError: (e) => pushToast({ msg: "建包失败", sub: (e as Error).message }),
+        onError: (e) => pushToast({ msg: "建包失败", sub: (e as Error).message, kind: "error" }),
       },
     );
   };
@@ -389,10 +394,9 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     splitBatches.mutate(
       { strategy: "by_scene", name_prefix: "Scene", priority: 50 },
       {
-        onSuccess: (res) => {
-          pushToast({ msg: `已按 scene 建 ${res.length} 个批次`, kind: "success" });
-        },
-        onError: (e) => pushToast({ msg: "建包失败", sub: (e as Error).message }),
+        onSuccess: (res) =>
+          pushToast({ msg: `已按 scene 建 ${res.length} 个批次`, kind: "success" }),
+        onError: (e) => pushToast({ msg: "建包失败", sub: (e as Error).message, kind: "error" }),
       },
     );
   };
@@ -408,18 +412,7 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           });
           setShowCreate(false);
         },
-        onError: (e) => pushToast({ msg: "切分失败", sub: (e as Error).message }),
-      },
-    );
-  };
-
-  const handleTransition = (batch: BatchResponse, target: string) => {
-    transitionBatch.mutate(
-      { batchId: batch.id, targetStatus: target },
-      {
-        onSuccess: () =>
-          pushToast({ msg: `批次状态已更新为 ${STATUS_LABELS[target]}`, kind: "success" }),
-        onError: (e) => pushToast({ msg: "状态转移失败", sub: (e as Error).message }),
+        onError: (e) => pushToast({ msg: "切分失败", sub: (e as Error).message, kind: "error" }),
       },
     );
   };
@@ -429,8 +422,8 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     const feedback = await inputDialog({
       title: `驳回批次 ${batch.display_id}`,
       description:
-        "驳回后批次状态变为「已退回」，已提交质检或已通过的任务回到待标注。已有标注内容和驳回反馈会保留；如已分派标注员，系统会通知该标注员按反馈修改。",
-      label: "驳回原因 / 留言",
+        "驳回后批次状态变为「已退回」，已提交审核或已通过的任务回到待标注。已有标注内容和驳回反馈会保留；如已分派标注员，系统会通知该标注员按反馈修改。",
+      label: "驳回原因与反馈",
       placeholder: "请说明需要标注员重做的具体问题…",
       required: true,
       maxLength: 500,
@@ -453,8 +446,8 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     const reason = await inputDialog({
       title: copy.title(batch),
       description: copy.description,
-      label: "操作原因 · 会写入审计日志",
-      placeholder: "请简要说明操作原因（运维需要 / 误判修正 / …）",
+      label: "操作原因（将写入审计日志）",
+      placeholder: "请简要说明操作原因…",
       required: true,
       maxLength: 500,
       confirmLabel: "确认",
@@ -469,13 +462,45 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     );
   };
 
+  const handleTransition = (batch: BatchResponse, target: string) => {
+    if (target === "rejected") {
+      void handleRejectBatch(batch);
+      return;
+    }
+    if (batch.status === "archived" && target === "active") {
+      void handleReverseTransition(batch, "unarchive");
+      return;
+    }
+    if (batch.status === "approved" && target === "reviewing") {
+      void handleReverseTransition(batch, "reopen_from_approved");
+      return;
+    }
+    if (batch.status === "rejected" && target === "reviewing") {
+      void handleReverseTransition(batch, "reopen_from_rejected");
+      return;
+    }
+
+    transitionBatch.mutate(
+      { batchId: batch.id, targetStatus: target },
+      {
+        onSuccess: () =>
+          pushToast({
+            msg: `批次状态已更新为「${(BATCH_STATUS_LABELS as Record<string, string>)[target] ?? target}」`,
+            kind: "success",
+          }),
+        onError: (e) =>
+          pushToast({ msg: "状态转移失败", sub: (e as Error).message, kind: "error" }),
+      },
+    );
+  };
+
   const handleResetBatch = async (batch: BatchResponse) => {
     if (resetBatch.isPending) return;
     const reason = await inputDialog({
       title: `重置到草稿 · ${batch.display_id}`,
-      description: `批次将从「${STATUS_LABELS[batch.status] ?? batch.status}」重置为「草稿」，批次内 ${batch.total_tasks} 个任务回到待标注。人工标注和批次负责人保留；不再具有项目对应职责的非单独指定任务负责人会被清除。AI 预标结果会清除，已采纳的 AI 标注会停用。任务锁会释放，原审核反馈和审核记录会清空。`,
-      label: "重置原因 · 会写入审计日志",
-      placeholder: "说明为什么要把批次回退到草稿（迁移错误数据 / 整体重做 / …）",
+      description: `批次将从「${(BATCH_STATUS_LABELS as Record<string, string>)[batch.status] ?? batch.status}」重置为「草稿」，批次内 ${batch.total_tasks} 个任务回到待标注。人工标注和批次负责人保留；AI 预标结果与原审核记录会清空。`,
+      label: "重置原因（至少 10 字，写入审计日志）",
+      placeholder: "说明将批次回退到草稿的原因…",
       required: true,
       maxLength: 500,
       tone: "danger",
@@ -497,9 +522,9 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     const reason = await inputDialog({
       title: `锁定批次 ${batch.display_id}`,
       description:
-        "锁定后，自动状态推进将暂停，调度器不再从该批次派发新任务；已有任务和任务锁不会被强制撤销。锁定原因将记录在审计日志中，并通知相关负责人。",
+        "锁定后，自动状态推进将暂停，调度器不再从该批次派发新任务；已有任务和任务锁不会被强制撤销。锁定原因将记录在审计日志中。",
       label: "锁定原因",
-      placeholder: "请说明锁定原因，例如：发现数据质量问题，暂停标注，待确认后解锁…",
+      placeholder: "请说明锁定原因…",
       required: true,
       maxLength: 500,
       tone: "danger",
@@ -513,12 +538,12 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
     submitBatchReview.mutate(batch.id, {
       onSuccess: (result) =>
         pushToast({
-          msg: `已提交 ${result.submitted_tasks} 个任务质检`,
+          msg: `已提交 ${result.submitted_tasks} 个任务审核`,
           sub:
             result.remaining_tasks > 0 ? `仍有 ${result.remaining_tasks} 个任务未送审` : undefined,
           kind: "success",
         }),
-      onError: (e) => pushToast({ msg: "提交质检失败", sub: (e as Error).message }),
+      onError: (e) => pushToast({ msg: "提交审核失败", sub: (e as Error).message, kind: "error" }),
     });
   };
 
@@ -543,158 +568,151 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             });
             return;
           }
-          pushToast({ msg: "删除失败", sub: (e as Error).message });
+          pushToast({ msg: "删除失败", sub: (e as Error).message, kind: "error" });
         },
       },
     );
   };
 
+  const bulkPending =
+    bulkArchive.isPending ||
+    bulkDelete.isPending ||
+    bulkActivate.isPending ||
+    bulkApprove.isPending;
+
   return (
     <>
-      <section className={listStyles.pane}>
+      <div className={listStyles.pane}>
         <div className={listStyles.selectionHost}>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3.5">
-            <h3 className="text-sm font-semibold">批次管理</h3>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Tabs
-                value={view}
-                onValueChange={(next) => setView(next as "list" | "kanban")}
-                activation="manual"
-              >
-                <TabsList aria-label="批次视图">
-                  {(["list", "kanban"] as const).map((v) => (
-                    <TabsTab
-                      key={v}
-                      value={v}
-                      className="h-8 text-xs"
-                      title={v === "list" ? "列表视图" : "看板视图（按状态分列）"}
-                    >
-                      <Icon name={v === "list" ? "list" : "grid"} size={11} />
-                      {v === "list" ? "列表" : "看板"}
-                    </TabsTab>
-                  ))}
-                </TabsList>
-              </Tabs>
+          <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground tabular-nums">
+              共 {batches.length} 个批次
+              {filtered.length !== batches.length && ` · 当前筛选 ${filtered.length} 个`}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
+                type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 onClick={() => setDistributeOpen(true)}
                 disabled={batches.length === 0}
-                title="把项目下所有批次圆周分派给所选成员（一 batch 一标注员 + 一审核员）"
               >
-                <Icon name="users" />
+                <Users aria-hidden="true" />
                 按项目分派批次
               </Button>
               <Button
+                type="button"
                 size="sm"
-                variant="ghost"
                 onClick={project.scene_mode ? handleCreateByScene : () => setShowCreate(true)}
                 disabled={project.scene_mode && splitBatches.isPending}
               >
-                <Icon name="plus" />
+                <Plus aria-hidden="true" />
                 创建批次
               </Button>
             </div>
           </div>
 
-          {isLoading && (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              加载中...
-            </div>
-          )}
-
-          {!isLoading && batches.length === 0 && (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              暂无批次
-            </div>
-          )}
-
           {unclassifiedCount > 0 && (
-            <div className="flex items-center gap-3 border-b border-border bg-status-caution-soft px-4 py-2 text-sm">
-              <Icon name="info" size={14} />
-              <span>
-                本项目有 <strong>{unclassifiedCount}</strong> 个 <strong>未归类任务</strong>
-                （数据集已关联但尚未划分到批次）。
-              </span>
-              {isOwner &&
-                (project.scene_mode ? (
-                  <Button
-                    onClick={handleCreateByScene}
-                    disabled={splitBatches.isPending}
-                    className="ml-auto"
-                    title="按 scene 把未归类任务分包，每个 scene 一个批次"
-                  >
-                    <Icon name="layers" size={12} /> 按 scene 建包
-                  </Button>
-                ) : (
-                  <>
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-lg border border-status-caution/40 bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-sm">
+              <div className="flex min-w-0 items-center gap-2">
+                <Info aria-hidden="true" className="size-4 shrink-0 text-status-caution" />
+                <span className="min-w-0 wrap-anywhere text-foreground">
+                  有 <strong className="tabular-nums">{unclassifiedCount}</strong>{" "}
+                  个未归类任务尚未划分到批次。
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isOwner &&
+                  (project.scene_mode ? (
                     <Button
-                      onClick={handleCreateAll}
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={handleCreateByScene}
                       disabled={splitBatches.isPending}
-                      className="ml-auto"
-                      title="把全部未归类任务分到一个新批次"
                     >
-                      <Icon name="flame" size={12} /> 一键全量建包
+                      <Layers aria-hidden="true" />按 scene 建包
                     </Button>
-                    <Button
-                      onClick={() => setShowCreate(true)}
-                      className="ml-auto"
-                      title="按随机切分把未归类任务拆成 N 个批次"
-                    >
-                      <Icon name="layers" size={12} /> 去分包
-                    </Button>
-                  </>
-                ))}
-              <Button
-                onClick={() => setBrowseUnbatched(true)}
-                className="ml-auto"
-                title="浏览未归类任务列表"
-              >
-                <Icon name="list" size={12} /> 浏览未归类
-              </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={handleCreateAll}
+                        disabled={splitBatches.isPending}
+                      >
+                        <Flame aria-hidden="true" />
+                        一键全量建包
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setShowCreate(true)}
+                      >
+                        <Layers aria-hidden="true" />
+                        去分包
+                      </Button>
+                    </>
+                  ))}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setBrowseUnbatched(true)}
+                >
+                  <List aria-hidden="true" />
+                  浏览未归类
+                </Button>
+              </div>
             </div>
           )}
 
           {bulkResult && (
-            <div className="block border-b border-border bg-muted px-4 py-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span>
+            <div className="mb-3 shrink-0 rounded-lg border border-border bg-muted/50 px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="tabular-nums">
                   上次批量{BULK_LABEL[bulkResult.kind]}：
                   <strong className="text-status-positive">
                     {" "}
                     成功 {bulkResult.data.succeeded.length}
                   </strong>
                   {bulkResult.data.skipped.length > 0 && (
-                    <strong className="ml-2 text-status-caution">
+                    <strong className="ms-2 text-status-caution">
                       跳过 {bulkResult.data.skipped.length}
                     </strong>
                   )}
                   {bulkResult.data.failed.length > 0 && (
-                    <strong className="ml-2 text-status-danger">
+                    <strong className="ms-2 text-status-danger">
                       失败 {bulkResult.data.failed.length}
                     </strong>
                   )}
                 </span>
                 {(bulkResult.data.skipped.length > 0 || bulkResult.data.failed.length > 0) && (
-                  <button
+                  <Button
                     type="button"
+                    size="xs"
+                    variant="link"
                     onClick={() => setResultExpanded((v) => !v)}
-                    className="cursor-pointer appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                    className="h-auto p-0 text-xs"
                   >
                     {resultExpanded ? "收起" : "查看详情"}
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
                   type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="关闭批量结果提示"
                   onClick={() => setBulkResult(null)}
-                  className="ml-auto cursor-pointer appearance-none border-0 bg-transparent text-muted-foreground"
-                  title="关闭"
+                  className="ms-auto text-muted-foreground"
                 >
-                  <Icon name="x" size={12} />
-                </button>
+                  <X aria-hidden="true" />
+                </Button>
               </div>
               {resultExpanded && (
-                <ul className="mt-2 ml-4 list-disc p-0">
+                <ul className="mt-2 ms-4 list-disc space-y-1">
                   {bulkResult.data.skipped.map(renderBulkResultRow)}
                   {bulkResult.data.failed.map(renderBulkResultRow)}
                 </ul>
@@ -702,280 +720,386 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             </div>
           )}
 
-          {!isLoading && batches.length > 0 && view === "kanban" && (
-            <ScrollArea className={listStyles.viewport}>
-              <BatchesKanbanView
-                batches={batches}
-                isOwner={isOwner}
-                onTransition={handleTransition}
-              />
-            </ScrollArea>
-          )}
+          {isLoading && <PanelQueryState state="loading" loadingText="正在加载批次列表…" />}
 
-          {!isLoading && batches.length > 0 && view === "list" && (
-            <VirtualTableViewport
-              items={batches}
-              getItemKey={(b) => b.id}
-              columnCount={isOwner ? 8 : 7}
-              estimateSize={60}
-              tableAriaLabel="批次列表"
-              className={cn(
-                listStyles.viewport,
-                "w-full overflow-x-auto rounded-lg border border-border bg-card",
-                isOwner && listStyles.selectionViewportPadding,
-              )}
-              tableClassName={cn(
-                listStyles.table,
-                "min-w-[1080px] [&_td:last-child]:min-w-[360px] [&_th:last-child]:min-w-[360px]",
-              )}
-              header={
-                <tr className="border-b border-border">
-                  {isOwner && (
-                    <th className="w-7 py-2 pr-0 pl-3">
-                      <SelectionCheckbox
-                        checked={allSelected}
-                        indeterminate={someSelected && !allSelected}
-                        onChange={toggleAll}
-                        aria-label={allSelected ? "取消全选" : "全选"}
-                        title={allSelected ? "取消全选" : "全选"}
-                      />
-                    </th>
-                  )}
-                  {["批次", "状态", "分派", "优先级", "截止日期", "进度", "操作"].map((h) => (
-                    <th
-                      key={h}
-                      className="px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              }
-              renderRow={(b) => (
-                <tr
-                  key={b.id}
-                  data-selected={selectedIds.has(b.id) || undefined}
-                  className="border-b border-border"
-                >
-                  {isOwner && (
-                    <td className="w-7 py-2.5 pr-0 pl-3">
-                      {b.display_id !== "B-DEFAULT" ? (
-                        <SelectionCheckbox
-                          aria-label={`选择批次 ${b.name}`}
-                          checked={selectedIds.has(b.id)}
-                          onChange={() => toggleOne(b.id)}
-                        />
-                      ) : null}
-                    </td>
-                  )}
-                  <td className="px-3 py-2.5 align-middle">
-                    <div
-                      className="max-w-[220px] overflow-hidden font-medium text-ellipsis whitespace-nowrap"
-                      title={b.name}
-                    >
-                      {b.name}
-                    </div>
-                    <div className="mono text-xs whitespace-nowrap text-muted-foreground">
-                      {b.display_id}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 align-middle">
-                    <div className="flex flex-nowrap items-center gap-1">
-                      <Badge variant={STATUS_VARIANTS[b.status] ?? "default"} dot>
-                        {STATUS_LABELS[b.status] ?? b.status}
-                      </Badge>
-                      {b.admin_locked && (
-                        <span title={b.admin_lock_reason ?? "已锁定"}>
-                          <Badge variant="warning">
-                            <Icon name="lock" size={10} /> 已锁定
-                          </Badge>
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 align-middle">
-                    {(() => {
-                      const unassigned = !b.annotator_id && !b.reviewer_id;
-                      const assignees = [b.annotator, b.reviewer].filter(Boolean) as NonNullable<
-                        typeof b.annotator
-                      >[];
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setAssignTarget(b)}
-                          title={unassigned ? "未分派 · 点击设置" : "点击修改分派"}
-                          className={cn(
-                            "inline-flex cursor-pointer items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-1.5 py-0.5 text-xs whitespace-nowrap text-muted-foreground",
-                            unassigned && "border-amber-500 text-status-caution",
-                          )}
-                        >
-                          {unassigned ? (
-                            <>
-                              <Icon name="users" size={11} />
-                              未分派
-                            </>
-                          ) : (
-                            <AssigneeAvatarStack users={assignees} max={2} />
-                          )}
-                        </button>
-                      );
-                    })()}
-                  </td>
-                  <td className="px-3 py-2.5 align-middle">{b.priority}</td>
-                  <td className="px-3 py-2.5 align-middle whitespace-nowrap text-muted-foreground">
-                    {b.deadline ?? "—"}
-                  </td>
-                  <td className="min-w-[140px] px-3 py-2.5 align-middle">
-                    <ProgressBar value={b.progress_pct} />
-                    <div className="mt-0.5 text-xs whitespace-nowrap text-muted-foreground">
-                      <span className="mono">
-                        {b.completed_tasks} / {b.total_tasks}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 align-middle">
-                    <div className="flex flex-nowrap gap-1 whitespace-nowrap">
-                      {b.status === "draft" && (
-                        <BatchActionButton
-                          icon="play"
-                          label="激活"
-                          onClick={() => handleTransition(b, "active")}
-                          disabled={!b.annotator_id || b.total_tasks === 0}
-                          title={
-                            !b.annotator_id
-                              ? "请先分派标注员"
-                              : b.total_tasks === 0
-                                ? "批次内无任务，无法激活"
-                                : "激活"
-                          }
-                        />
-                      )}
-                      {canSubmitReview(b) && (
-                        <BatchActionButton
-                          icon="check"
-                          label="提交质检"
-                          onClick={() => handleSubmitReview(b)}
-                          title={
-                            b.status === "reviewing"
-                              ? "批次审核中但仍有未送审任务，整批补交质检"
-                              : "整批提交质检（项目负责人 / 被分派标注员）"
-                          }
-                        />
-                      )}
-                      {b.status === "reviewing" && (
-                        <>
-                          <BatchActionButton
-                            icon="check"
-                            label="通过"
-                            onClick={() => handleTransition(b, "approved")}
-                            title="批次通过审核（审核员 / 项目负责人）"
-                          />
-                          <BatchActionButton
-                            icon="x"
-                            label="驳回"
-                            variant="danger"
-                            onClick={() => void handleRejectBatch(b)}
-                            title="批次驳回（审核员 / 项目负责人）"
-                          />
-                        </>
-                      )}
-                      {b.status === "rejected" && (
-                        <BatchActionButton
-                          icon="refresh"
-                          label="重新激活"
-                          onClick={() => handleTransition(b, "active")}
-                          title="重新激活"
-                        />
-                      )}
-                      {isOwner && b.status === "rejected" && (
-                        <BatchActionButton
-                          icon="refresh"
-                          label="直接复审"
-                          onClick={() => void handleReverseTransition(b, "reopen_from_rejected")}
-                          title="跳过重标，直接复审"
-                        />
-                      )}
-                      {isOwner && b.status === "approved" && (
-                        <BatchActionButton
-                          icon="refresh"
-                          label="重开审核"
-                          onClick={() => void handleReverseTransition(b, "reopen_from_approved")}
-                          title="重开审核"
-                        />
-                      )}
-                      {isOwner && b.status === "archived" && (
-                        <BatchActionButton
-                          icon="refresh"
-                          label="撤销归档"
-                          onClick={() => void handleReverseTransition(b, "unarchive")}
-                          title="撤销归档"
-                        />
-                      )}
-                      {isOwner && b.status !== "draft" && (
-                        <BatchActionButton
-                          icon="refresh"
-                          label="重置"
-                          onClick={() => void handleResetBatch(b)}
-                          title="重置到草稿"
-                        />
-                      )}
-                      {!["archived", "approved"].includes(b.status) && (
-                        <BatchActionButton
-                          icon="inbox"
-                          label="归档"
-                          onClick={() => handleTransition(b, "archived")}
-                          title="归档"
-                        />
-                      )}
-                      {b.display_id !== "B-DEFAULT" && (
-                        <BatchActionButton
-                          icon="trash"
-                          label="删除"
-                          onClick={() => setConfirmDelete(b)}
-                          title="删除"
-                        />
-                      )}
-                      <BatchActionButton
-                        icon="clock"
-                        label="操作历史"
-                        onClick={() => setAuditTarget(b)}
-                        title="操作历史"
-                      />
-                      {isOwner && !b.admin_locked && (
-                        <BatchActionButton
-                          icon="lock"
-                          label="锁定批次"
-                          onClick={() => void handleAdminLockPrompt(b)}
-                          title="锁定批次（冻结自动推进，阻止新派单）"
-                          className="text-status-caution"
-                        />
-                      )}
-                      {isOwner && b.admin_locked && (
-                        <BatchActionButton
-                          icon="unlock"
-                          label="解锁批次"
-                          onClick={() => handleAdminUnlock(b)}
-                          title="解锁批次"
-                          className="text-status-positive"
-                        />
-                      )}
-                    </div>
-                    {b.status === "rejected" && b.review_feedback && (
-                      <div
-                        className="mt-1.5 max-w-[300px] border-l-2 border-rose-500 bg-status-danger-soft px-2 py-1.5 text-xs text-muted-foreground"
-                        title={b.review_feedback}
-                      >
-                        <strong className="text-status-danger">驳回原因：</strong>
-                        {b.review_feedback.length > 80
-                          ? b.review_feedback.slice(0, 80) + "…"
-                          : b.review_feedback}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              )}
+          {!isLoading && isError && (
+            <PanelQueryState
+              state="error"
+              errorTitle="批次列表加载失败"
+              errorDetail={(error as Error)?.message ?? "请求批次数据时发生错误，请重试。"}
+              onRetry={() => void refetch()}
             />
           )}
+
+          {!isLoading && !isError && batches.length === 0 && (
+            <PanelQueryState
+              state="empty"
+              emptyTitle="暂无批次"
+              emptyDescription="关联数据集后点击「创建批次」即可将未归类任务划分为标注批次。"
+            />
+          )}
+
+          {!isLoading && !isError && batches.length > 0 && (
+            <div className={cn(listStyles.surface, "flex min-h-0 flex-1 flex-col")}>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-(--sc-pad-box-x) py-(--sc-pad-box-y)">
+                <SegmentedControl
+                  aria-label="批次视图"
+                  size="sm"
+                  value={view}
+                  onValueChange={(next) => {
+                    if (next === "list" || next === "kanban") setView(next);
+                  }}
+                >
+                  <SegmentedControlItem value="list">
+                    <List aria-hidden="true" className="size-3.5" />
+                    列表
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="kanban">
+                    <LayoutGrid aria-hidden="true" className="size-3.5" />
+                    看板
+                  </SegmentedControlItem>
+                </SegmentedControl>
+
+                <div className="flex min-w-0 max-w-full flex-auto items-center gap-2 sm:flex-initial">
+                  <SearchInput
+                    ariaLabel="搜索批次"
+                    placeholder="搜索批次名称或编号…"
+                    type="search"
+                    className="min-w-0 shrink"
+                    value={query}
+                    onChange={(text) => changeFilter(text, statusFilter)}
+                  />
+                  <FilterPanel
+                    open={filterOpen}
+                    onOpenChange={setFilterOpen}
+                    trigger={<FilterTrigger count={statusFilter ? 1 : 0} />}
+                    title="筛选批次"
+                    className="w-72"
+                  >
+                    <FilterCombobox
+                      label="批次状态"
+                      options={statusOptions}
+                      value={statusFilter || null}
+                      placeholder="全部状态"
+                      onValueChange={(next) => changeFilter(query, next ?? "")}
+                    />
+                  </FilterPanel>
+                </div>
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className={listStyles.empty}>
+                  <p className="text-sm font-medium text-foreground">没有匹配的批次</p>
+                  <div className="mt-3 flex justify-center">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => changeFilter("", "")}
+                    >
+                      清除筛选
+                    </Button>
+                  </div>
+                </div>
+              ) : view === "kanban" ? (
+                <ScrollArea className={listStyles.viewport}>
+                  <BatchesKanbanView
+                    batches={filtered}
+                    isOwner={isOwner}
+                    onTransition={handleTransition}
+                  />
+                </ScrollArea>
+              ) : (
+                <VirtualTableViewport
+                  key={`${statusFilter}:${needle}`}
+                  items={filtered}
+                  getItemKey={(b) => b.id}
+                  columnCount={isOwner ? 8 : 7}
+                  estimateSize={64}
+                  tableAriaLabel="批次列表"
+                  className={cn(
+                    listStyles.viewport,
+                    isOwner && selectedCount > 0 && listStyles.selectionViewportPadding,
+                  )}
+                  tableClassName={cn(listStyles.table, "min-w-[880px]")}
+                  header={
+                    <tr>
+                      {isOwner && (
+                        <th className="w-9 pe-0 ps-3">
+                          <SelectionCheckbox
+                            checked={allSelected}
+                            indeterminate={someSelected && !allSelected}
+                            onChange={toggleAll}
+                            aria-label={allSelected ? "取消全选匹配批次" : "全选匹配的可操作批次"}
+                          />
+                        </th>
+                      )}
+                      <th>批次</th>
+                      <th>状态</th>
+                      <th>分派</th>
+                      <th className="text-end">优先级</th>
+                      <th>截止日期</th>
+                      <th>进度</th>
+                      <th className="pe-4 text-end">操作</th>
+                    </tr>
+                  }
+                  renderRow={(b) => {
+                    const statusVariant =
+                      (
+                        BATCH_STATUS_BADGE_VARIANT as Record<
+                          string,
+                          "default" | "accent" | "ai" | "warning" | "success" | "danger"
+                        >
+                      )[b.status] ?? "default";
+                    const statusLabel =
+                      (BATCH_STATUS_LABELS as Record<string, string>)[b.status] ?? b.status;
+                    const unassigned = !b.annotator_id && !b.reviewer_id;
+                    const assignees = [b.annotator, b.reviewer].filter(Boolean) as NonNullable<
+                      typeof b.annotator
+                    >[];
+
+                    return (
+                      <tr key={b.id} data-selected={selectedIds.has(b.id) || undefined}>
+                        {isOwner && (
+                          <td className="w-9 pe-0 ps-3">
+                            {b.display_id !== "B-DEFAULT" ? (
+                              <SelectionCheckbox
+                                aria-label={`选择批次 ${b.name}`}
+                                checked={selectedIds.has(b.id)}
+                                onChange={() => toggleOne(b.id)}
+                              />
+                            ) : null}
+                          </td>
+                        )}
+                        <td>
+                          <div className="max-w-[240px] font-medium text-foreground wrap-anywhere">
+                            {b.name}
+                          </div>
+                          <div className="font-mono text-xs text-muted-foreground">
+                            {b.display_id}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge variant={statusVariant} dot>
+                              {statusLabel}
+                            </Badge>
+                            {b.admin_locked && (
+                              <Badge variant="warning" title={b.admin_lock_reason ?? "已锁定"}>
+                                <Lock aria-hidden="true" className="size-3" />
+                                已锁定
+                              </Badge>
+                            )}
+                          </div>
+                          {b.status === "rejected" && b.review_feedback && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="link"
+                              onClick={() => setFeedbackBatch(b)}
+                              className="mt-1 h-auto p-0 text-xs text-status-danger"
+                            >
+                              查看驳回原因
+                            </Button>
+                          )}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => setAssignTarget(b)}
+                            aria-label={
+                              unassigned ? `为 ${b.name} 分派成员` : `修改 ${b.name} 分派`
+                            }
+                            className={cn(
+                              "inline-flex h-(--sc-ctrl-h-xs) cursor-pointer items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring",
+                              unassigned && "border-status-caution text-status-caution",
+                            )}
+                          >
+                            {unassigned ? (
+                              <>
+                                <Users aria-hidden="true" className="size-3" />
+                                未分派
+                              </>
+                            ) : (
+                              <AssigneeAvatarStack users={assignees} max={2} />
+                            )}
+                          </button>
+                        </td>
+                        <td className={listStyles.numericCell}>{b.priority}</td>
+                        <td className="whitespace-nowrap text-muted-foreground tabular-nums">
+                          {b.deadline ?? "—"}
+                        </td>
+                        <td className="min-w-[140px]">
+                          <ProgressBar value={b.progress_pct} />
+                          <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                            {b.completed_tasks} / {b.total_tasks}
+                          </div>
+                        </td>
+                        <td className="pe-4 text-end whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {b.status === "draft" && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => handleTransition(b, "active")}
+                                disabled={!b.annotator_id || b.total_tasks === 0}
+                                title={
+                                  !b.annotator_id
+                                    ? "请先分派标注员"
+                                    : b.total_tasks === 0
+                                      ? "批次内无任务，无法激活"
+                                      : "激活批次"
+                                }
+                              >
+                                <Play aria-hidden="true" />
+                                激活
+                              </Button>
+                            )}
+                            {canSubmitReview(b) && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => handleSubmitReview(b)}
+                              >
+                                <Check aria-hidden="true" />
+                                提交审核
+                              </Button>
+                            )}
+                            {b.status === "reviewing" && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => handleTransition(b, "approved")}
+                              >
+                                <Check aria-hidden="true" />
+                                通过
+                              </Button>
+                            )}
+                            {b.status === "rejected" && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => handleTransition(b, "active")}
+                              >
+                                <RotateCcw aria-hidden="true" />
+                                重新激活
+                              </Button>
+                            )}
+                            {isOwner && b.status === "archived" && (
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => void handleReverseTransition(b, "unarchive")}
+                              >
+                                <RotateCcw aria-hidden="true" />
+                                撤销归档
+                              </Button>
+                            )}
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={`更多操作：${b.name}`}
+                                    className="text-muted-foreground hover:text-foreground"
+                                  >
+                                    <Ellipsis aria-hidden="true" />
+                                  </Button>
+                                }
+                              />
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onClick={() => setAuditTarget(b)}>
+                                  <Clock aria-hidden="true" />
+                                  操作历史
+                                </DropdownMenuItem>
+                                {b.status === "reviewing" && (
+                                  <DropdownMenuItem
+                                    className="text-status-danger"
+                                    onClick={() => void handleRejectBatch(b)}
+                                  >
+                                    <X aria-hidden="true" />
+                                    驳回批次
+                                  </DropdownMenuItem>
+                                )}
+                                {isOwner && b.status === "rejected" && (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      void handleReverseTransition(b, "reopen_from_rejected")
+                                    }
+                                  >
+                                    <RotateCcw aria-hidden="true" />
+                                    直接复审
+                                  </DropdownMenuItem>
+                                )}
+                                {isOwner && b.status === "approved" && (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      void handleReverseTransition(b, "reopen_from_approved")
+                                    }
+                                  >
+                                    <RotateCcw aria-hidden="true" />
+                                    重开审核
+                                  </DropdownMenuItem>
+                                )}
+                                {isOwner && !b.admin_locked && (
+                                  <DropdownMenuItem onClick={() => void handleAdminLockPrompt(b)}>
+                                    <Lock aria-hidden="true" />
+                                    锁定批次
+                                  </DropdownMenuItem>
+                                )}
+                                {isOwner && b.admin_locked && (
+                                  <DropdownMenuItem onClick={() => handleAdminUnlock(b)}>
+                                    <Unlock aria-hidden="true" />
+                                    解锁批次
+                                  </DropdownMenuItem>
+                                )}
+                                {!["archived", "approved"].includes(b.status) && (
+                                  <DropdownMenuItem onClick={() => handleTransition(b, "archived")}>
+                                    <Archive aria-hidden="true" />
+                                    归档
+                                  </DropdownMenuItem>
+                                )}
+                                {isOwner && b.status !== "draft" && (
+                                  <DropdownMenuItem
+                                    className="text-status-danger"
+                                    onClick={() => void handleResetBatch(b)}
+                                  >
+                                    <RotateCcw aria-hidden="true" />
+                                    重置到草稿
+                                  </DropdownMenuItem>
+                                )}
+                                {b.display_id !== "B-DEFAULT" && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      className="text-status-danger"
+                                      onClick={() => setConfirmDelete(b)}
+                                    >
+                                      <Trash2 aria-hidden="true" />
+                                      删除批次
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }}
+                />
+              )}
+            </div>
+          )}
+
           <SelectionBar
             placement="dock"
             count={isOwner && view === "list" ? selectedCount : 0}
@@ -990,87 +1114,137 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
             clearButtonProps={{ title: "取消选择" }}
           >
             <Button
+              type="button"
               size="sm"
+              variant="outline"
               onClick={() => setConfirmBulk("activate")}
-              title="对选中的草稿批次批量激活"
             >
-              <Icon name="play" size={12} /> 激活
+              <Play aria-hidden="true" />
+              激活
             </Button>
             <Button
+              type="button"
               size="sm"
+              variant="outline"
               onClick={() => setConfirmBulk("approve")}
-              title="批量通过审核（仅审核中的批次生效）"
             >
-              <Icon name="check" size={12} /> 通过
+              <Check aria-hidden="true" />
+              通过
             </Button>
             <Button
+              type="button"
               size="sm"
-              variant="danger"
+              variant="destructive"
               onClick={() => setConfirmBulk("reject")}
-              title="批量驳回（仅审核中的批次生效，需填写驳回原因）"
             >
-              <Icon name="x" size={12} /> 驳回
+              <X aria-hidden="true" />
+              驳回
             </Button>
-            <Button size="sm" onClick={() => setReassignOpen(true)} title="批量改派标注员 / 审核员">
-              <Icon name="users" size={12} /> 改派
-            </Button>
-            <Button size="sm" onClick={() => setConfirmBulk("archive")} title="批量归档">
-              <Icon name="inbox" size={12} /> 归档
+            <Button type="button" size="sm" variant="outline" onClick={() => setReassignOpen(true)}>
+              <Users aria-hidden="true" />
+              改派
             </Button>
             <Button
+              type="button"
               size="sm"
-              variant="danger"
-              onClick={() => setConfirmBulk("delete")}
-              title="批量删除"
+              variant="outline"
+              onClick={() => setConfirmBulk("archive")}
             >
-              <Icon name="trash" size={12} /> 删除
+              <Archive aria-hidden="true" />
+              归档
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() => setConfirmBulk("delete")}
+            >
+              <Trash2 aria-hidden="true" />
+              删除
             </Button>
           </SelectionBar>
         </div>
-      </section>
+      </div>
 
-      <Modal open={showCreate} title="创建批次" onClose={() => setShowCreate(false)}>
-        <div className="flex flex-col gap-4 px-1">
-          <label className="flex flex-col gap-1 text-sm">
-            批次数量
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={nBatches}
-              onChange={(e) => setNBatches(Number(e.target.value))}
-              className="h-(--sc-ctrl-h-sm) w-20 appearance-none rounded-sm border border-border bg-background px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground"
-            />
-          </label>
+      <Modal
+        open={showCreate}
+        title="创建批次"
+        onClose={splitBatches.isPending ? () => {} : () => setShowCreate(false)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={splitBatches.isPending}
+              onClick={() => setShowCreate(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCreate}
+              disabled={!namePrefix.trim() || splitBatches.isPending}
+            >
+              {splitBatches.isPending
+                ? "创建中…"
+                : nBatches === 1
+                  ? "创建 1 个批次"
+                  : `切分为 ${nBatches} 个批次`}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <div>
+              <label htmlFor={`${createIdPrefix}-count`} className={FORM_LABEL_CLASS}>
+                批次数量
+              </label>
+              <Input
+                id={`${createIdPrefix}-count`}
+                type="number"
+                min={1}
+                max={100}
+                value={nBatches}
+                onChange={(e) => setNBatches(Math.max(1, Number(e.target.value) || 1))}
+                className="tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${createIdPrefix}-prefix`} className={FORM_LABEL_CLASS}>
+                {nBatches === 1 ? "批次名称" : "名称前缀"}
+              </label>
+              <Input
+                id={`${createIdPrefix}-prefix`}
+                value={namePrefix}
+                onChange={(e) => setNamePrefix(e.target.value)}
+                placeholder={nBatches === 1 ? "例如：第 1 批" : "Batch"}
+              />
+            </div>
+          </div>
+
           {nBatches === 1 && (
-            <p className="m-0 text-xs text-muted-foreground">把全部未归类任务分到一个新批次。</p>
+            <p className="text-xs text-muted-foreground">把全部未归类任务分到一个新批次。</p>
           )}
-          <label className="flex flex-col gap-1 text-sm">
-            {nBatches === 1 ? "批次名称" : "名称前缀"}
-            <input
-              value={namePrefix}
-              onChange={(e) => setNamePrefix(e.target.value)}
-              className="h-(--sc-ctrl-h-sm) appearance-none rounded-sm border border-border bg-background px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground"
-              placeholder={nBatches === 1 ? "例如：第 1 批" : "Batch"}
-            />
-          </label>
-          <SegmentedControl
-            aria-label="切分方式"
-            value={shuffle ? "shuffle" : "sequential"}
-            onValueChange={(next) => setShuffle(next === "shuffle")}
-          >
-            <SegmentedControlItem value="sequential" title="按任务导入顺序切分（不打乱）">
-              顺序切分
-            </SegmentedControlItem>
-            <SegmentedControlItem value="shuffle" title="随机打乱后切分">
-              打乱切分
-            </SegmentedControlItem>
-          </SegmentedControl>
 
-          <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span>优先级</span>
-              <span className="mono text-xs text-muted-foreground">{priority}</span>
+          <div>
+            <span className={FORM_LABEL_CLASS}>切分方式</span>
+            <SegmentedControl
+              aria-label="切分方式"
+              value={shuffle ? "shuffle" : "sequential"}
+              onValueChange={(next) => setShuffle(next === "shuffle")}
+            >
+              <SegmentedControlItem value="sequential">顺序切分</SegmentedControlItem>
+              <SegmentedControlItem value="shuffle">打乱切分</SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="font-medium text-muted-foreground">优先级</span>
+              <span className="font-mono text-foreground tabular-nums">{priority}</span>
             </div>
             <Slider
               min={0}
@@ -1091,56 +1265,111 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
               </SliderControl>
             </Slider>
           </div>
-
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setShowCreate(false)}>取消</Button>
-            <Button variant="primary" onClick={handleCreate} disabled={!namePrefix.trim()}>
-              {nBatches === 1 ? "创建 1 个批次" : `切分为 ${nBatches} 个批次`}
-            </Button>
-          </div>
         </div>
       </Modal>
 
-      <Modal open={!!confirmDelete} title="确认删除" onClose={() => setConfirmDelete(null)}>
-        <div className="text-sm">
-          <p>
-            确定删除批次 <strong>{confirmDelete?.name}</strong>？ 其中的{" "}
-            {confirmDelete?.total_tasks ?? 0} 个任务将变为未归类（可重新分包）。
-          </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setConfirmDelete(null)}>取消</Button>
-            <Button variant="danger" onClick={() => confirmDelete && handleDelete(confirmDelete)}>
-              删除
+      <Modal
+        open={!!confirmDelete}
+        title="确认删除批次"
+        onClose={deleteBatch.isPending ? () => {} : () => setConfirmDelete(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={deleteBatch.isPending}
+              onClick={() => setConfirmDelete(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={deleteBatch.isPending}
+              onClick={() => confirmDelete && handleDelete(confirmDelete)}
+            >
+              {deleteBatch.isPending ? "删除中…" : "确认删除"}
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p className="text-sm text-muted-foreground wrap-anywhere">
+          确定永久删除批次 <strong className="text-foreground">{confirmDelete?.name}</strong>？
+          其中的{" "}
+          <strong className="tabular-nums text-foreground">
+            {confirmDelete?.total_tasks ?? 0}
+          </strong>{" "}
+          个任务将恢复为未归类（可重新分包），此操作不可撤销。
+        </p>
       </Modal>
 
-      <Modal open={!!forceDelete} title="该批次有进行中的成果" onClose={() => setForceDelete(null)}>
-        <div className="text-sm">
-          <p>
-            批次 <strong>{forceDelete?.batch.name}</strong> 将影响{" "}
-            <strong>{forceDelete?.affected ?? 0}</strong> 个任务
+      <Modal
+        open={!!forceDelete}
+        title="该批次有进行中的成果"
+        onClose={deleteBatch.isPending ? () => {} : () => setForceDelete(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={deleteBatch.isPending}
+              onClick={() => setForceDelete(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={deleteBatch.isPending}
+              onClick={() => forceDelete && handleDelete(forceDelete.batch, true)}
+            >
+              {deleteBatch.isPending ? "删除中…" : "确认强制删除"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p className="wrap-anywhere">
+            批次 <strong className="text-foreground">{forceDelete?.batch.name}</strong> 将影响{" "}
+            <strong className="tabular-nums text-foreground">{forceDelete?.affected ?? 0}</strong>{" "}
+            个任务
             {forceDelete?.nonPending || forceDelete?.predicted ? (
               <>
-                （含进行中/已完成成果 {forceDelete?.nonPending ?? 0}、AI 预标成果{" "}
+                （含进行中或已完成成果 {forceDelete?.nonPending ?? 0}、AI 预标成果{" "}
                 {forceDelete?.predicted ?? 0}，可能重叠）
               </>
             ) : null}
-            。强制删除会把这些任务<strong>重置为待标注</strong>并<strong>清除 AI 预标</strong>
-            （人工标注保留）。
+            。强制删除会把这些任务<strong className="text-foreground">重置为待标注</strong>并
+            <strong className="text-foreground">清除 AI 预标</strong>（人工标注保留）。
           </p>
-          <p className="text-xs text-muted-foreground">若只想暂停而不丢进度，可以锁定批次。</p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setForceDelete(null)}>取消</Button>
+          <p className="text-xs">若只想暂停而不丢失进度，请改为锁定批次。</p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!feedbackBatch}
+        title={`驳回原因 · ${feedbackBatch?.display_id ?? ""}`}
+        onClose={() => setFeedbackBatch(null)}
+        footer={
+          <div className="flex justify-end">
             <Button
-              variant="danger"
-              onClick={() => forceDelete && handleDelete(forceDelete.batch, true)}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setFeedbackBatch(null)}
             >
-              强制删除
+              关闭
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
+          {feedbackBatch?.review_feedback}
+        </p>
       </Modal>
 
       {assignTarget && (
@@ -1166,53 +1395,60 @@ export function BatchesSection({ project }: { project: ProjectResponse }) {
           confirmBulk === "approve"
         }
         title={`批量${confirmBulk ? BULK_LABEL[confirmBulk] : ""}`}
-        onClose={() => setConfirmBulk(null)}
-      >
-        <div className="text-sm">
-          {confirmBulk === "archive" && (
-            <p>
-              将把已选 <strong>{selectedCount}</strong>{" "}
-              个批次归档。归档后项目负责人可通过「撤销归档」恢复。
-            </p>
-          )}
-          {confirmBulk === "delete" && (
-            <p className="text-status-danger">
-              将永久删除已选 <strong>{selectedCount}</strong>{" "}
-              个批次。批次内的任务会回归默认批次（无默认批次时变为未归类）。此操作不可撤销。
-            </p>
-          )}
-          {confirmBulk === "activate" && (
-            <p>
-              将激活已选 <strong>{selectedCount}</strong>{" "}
-              个草稿批次。前置条件不满足（未指派标注员或任务为空）的批次会失败但不影响其他。
-            </p>
-          )}
-          {confirmBulk === "approve" && (
-            <p>
-              将把已选 <strong>{selectedCount}</strong>{" "}
-              个批次中的「审核中」批次全部通过。非审核中状态的批次会自动跳过。
-            </p>
-          )}
-          <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setConfirmBulk(null)}>取消</Button>
+        onClose={bulkPending ? () => {} : () => setConfirmBulk(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
             <Button
-              variant={confirmBulk === "delete" ? "danger" : "primary"}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={bulkPending}
+              onClick={() => setConfirmBulk(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={confirmBulk === "delete" ? "destructive" : "default"}
+              disabled={bulkPending}
               onClick={() => {
                 if (confirmBulk === "archive") runBulkArchive();
                 else if (confirmBulk === "delete") runBulkDelete();
                 else if (confirmBulk === "activate") runBulkActivate();
                 else if (confirmBulk === "approve") runBulkApprove();
               }}
-              disabled={
-                bulkArchive.isPending ||
-                bulkDelete.isPending ||
-                bulkActivate.isPending ||
-                bulkApprove.isPending
-              }
             >
-              确认{confirmBulk ? BULK_LABEL[confirmBulk] : ""}
+              {bulkPending ? "处理中…" : `确认${confirmBulk ? BULK_LABEL[confirmBulk] : ""}`}
             </Button>
           </div>
+        }
+      >
+        <div className="text-sm text-muted-foreground">
+          {confirmBulk === "archive" && (
+            <p>
+              将把已选 <strong className="tabular-nums text-foreground">{selectedCount}</strong>{" "}
+              个批次归档。归档后项目负责人可通过「撤销归档」恢复。
+            </p>
+          )}
+          {confirmBulk === "delete" && (
+            <p className="text-status-danger">
+              将永久删除已选 <strong className="tabular-nums">{selectedCount}</strong>{" "}
+              个批次。批次内的任务将恢复为未归类（可重新分包），此操作不可撤销。
+            </p>
+          )}
+          {confirmBulk === "activate" && (
+            <p>
+              将激活已选 <strong className="tabular-nums text-foreground">{selectedCount}</strong>{" "}
+              个草稿批次。未指派标注员或无任务的批次会自动跳过并报告原因。
+            </p>
+          )}
+          {confirmBulk === "approve" && (
+            <p>
+              将把已选 <strong className="tabular-nums text-foreground">{selectedCount}</strong>{" "}
+              个批次中的「审核中」批次全部通过，其他状态的批次会自动跳过。
+            </p>
+          )}
         </div>
       </Modal>
 

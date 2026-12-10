@@ -1,14 +1,16 @@
+import { useMemo, useRef, useState } from "react";
+import type { BatchAuditLogEntry, BatchResponse } from "@/api/batches";
+import { Button } from "@/components/shadcn/ui/button";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { listStyles } from "@/components/ui/listStyles";
+import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
-import { useMemo, useRef, useState } from "react";
-import { Modal } from "@/components/ui/Modal";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { listStyles } from "@/components/ui/listStyles";
 import { useBatchAuditLogsInfinite } from "@/hooks/useBatches";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-import type { BatchResponse, BatchAuditLogEntry } from "@/api/batches";
+import { BATCH_STATUS_LABELS } from "./batchWorkflow";
+import { PanelQueryState, formatDateTimeZh } from "./settingsPrimitives";
 
 const ACTION_LABEL: Record<string, string> = {
   "batch.created": "创建",
@@ -20,6 +22,8 @@ const ACTION_LABEL: Record<string, string> = {
   "batch.bulk_delete": "批量删除",
   "batch.bulk_reassign": "批量改派",
   "batch.bulk_activate": "批量激活",
+  "batch.bulk_approve": "批量通过",
+  "batch.bulk_reject": "批量驳回",
 };
 
 const ROLE_VARIANT: Record<string, "default" | "accent" | "warning" | "success" | "danger"> = {
@@ -31,9 +35,9 @@ const ROLE_VARIANT: Record<string, "default" | "accent" | "warning" | "success" 
 };
 
 const ROLE_LABEL: Record<string, string> = {
-  super_admin: "超管",
-  project_admin: "项目管理",
-  reviewer: "质检员",
+  super_admin: "超级管理员",
+  project_admin: "项目管理员",
+  reviewer: "审核员",
   annotator: "标注员",
   viewer: "只读",
 };
@@ -91,33 +95,34 @@ export function BatchAuditLogDrawer({
       onClose={onClose}
       title={`操作历史 · ${batch.display_id} ${batch.name}`}
       width={680}
+      footer={
+        <div className="flex justify-end">
+          <Button type="button" size="sm" variant="outline" onClick={onClose}>
+            关闭
+          </Button>
+        </div>
+      }
     >
       <div className="min-w-0">
         {isError && !hasLoaded && !isFetchNextPageError && (
-          <div role="alert" className={`${listStyles.empty} flex flex-col items-center gap-2`}>
-            <span>操作记录加载失败，请重试。</span>
-            <Button size="xs" onClick={() => void refetch()}>
-              重新加载
-            </Button>
-          </div>
+          <PanelQueryState
+            state="error"
+            errorTitle="操作记录加载失败"
+            errorDetail="未能拉取该批次的审计记录，请重试。"
+            onRetry={() => void refetch()}
+          />
         )}
-        {isLoading && (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-            加载中…
-          </div>
-        )}
+        {isLoading && <PanelQueryState state="loading" loadingText="正在加载操作历史…" />}
         {!isLoading && !isError && items.length === 0 && (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-            暂无操作记录
-          </div>
+          <PanelQueryState state="empty" emptyTitle="暂无操作记录" />
         )}
         {!isLoading && items.length > 0 && (
           <VirtualListViewport
             items={items}
             getItemKey={(log) => log.id}
-            estimateSize={48}
+            estimateSize={52}
             ariaLabel="批次操作历史"
-            className="max-h-[60vh] pr-1"
+            className="max-h-[60vh] pe-1"
             scrollElementRef={scrollElementRef}
             sentinelRef={sentinelRef}
             onVisibleRangeChange={handleVisibleRange}
@@ -143,7 +148,7 @@ export function BatchAuditLogDrawer({
 
 function Entry({ log }: { log: BatchAuditLogEntry }) {
   const [open, setOpen] = useState(false);
-  const time = log.created_at ? new Date(log.created_at).toLocaleString() : "—";
+  const time = formatDateTimeZh(log.created_at);
   const role = log.actor_role ?? "";
   const actionLabel = ACTION_LABEL[log.action] ?? log.action;
 
@@ -151,46 +156,52 @@ function Entry({ log }: { log: BatchAuditLogEntry }) {
   const before = (detail as { before?: string }).before;
   const after = (detail as { after?: string }).after;
   const reverse = (detail as { reverse?: boolean }).reverse;
-  const reason = (detail as { reason?: string }).reason;
+  const reason =
+    (detail as { reason?: string; feedback?: string }).reason ??
+    (detail as { feedback?: string }).feedback;
+
+  const statusText = (s: string) => (BATCH_STATUS_LABELS as Record<string, string>)[s] ?? s;
 
   return (
     <div className={`${listStyles.row} text-sm`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mono text-xs text-muted-foreground">{time}</span>
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">{time}</span>
         {role && (
           <Badge variant={ROLE_VARIANT[role] ?? "default"} dot>
             {ROLE_LABEL[role] ?? role}
           </Badge>
         )}
-        <span className="text-muted-foreground">{log.actor_email ?? "—"}</span>
-        <span className="font-medium">{actionLabel}</span>
+        <span className="text-muted-foreground wrap-anywhere">{log.actor_email ?? "—"}</span>
+        <span className="font-medium text-foreground">{actionLabel}</span>
         {log.action === "batch.status_changed" && before && after && (
           <span className="text-muted-foreground">
-            {before} → <strong className="text-foreground">{after}</strong>
+            {statusText(before)} → <strong className="text-foreground">{statusText(after)}</strong>
             {reverse && (
-              <span className="ml-1.5 rounded-full bg-status-caution-soft px-1.5 py-px text-xs text-status-caution">
+              <span className="ms-1.5 rounded-full bg-status-caution-soft px-1.5 py-px text-xs text-status-caution">
                 逆向
               </span>
             )}
           </span>
         )}
-        <button
+        <Button
           type="button"
+          size="xs"
+          variant="link"
           onClick={() => setOpen((v) => !v)}
-          className="ml-auto cursor-pointer appearance-none border-0 bg-transparent text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground [font:inherit]"
+          className="ms-auto h-auto p-0 text-xs"
         >
           {open ? "收起" : "详情"}
-        </button>
+        </Button>
       </div>
       {reason && (
-        <div className="mt-1 border-l-2 border-amber-500 bg-amber-500/[0.08] px-2 py-1 text-xs text-muted-foreground">
+        <div className="mt-1.5 border-s-2 border-status-caution bg-status-caution-soft px-2 py-1 text-xs text-foreground wrap-anywhere">
           原因：{reason}
         </div>
       )}
       {open && (
         <ScrollArea
           as="pre"
-          className="mono mt-1.5 overflow-x-auto rounded-sm bg-muted p-2 text-xs text-muted-foreground"
+          className="mt-1.5 overflow-x-auto rounded-sm bg-muted p-2 font-mono text-xs text-muted-foreground"
         >
           {JSON.stringify(detail, null, 2)}
         </ScrollArea>

@@ -1,25 +1,49 @@
-import { useState } from "react";
-import { Button } from "@/components/shadcn/ui/button";
-import { Input } from "@/components/shadcn/ui/input";
-import { ProgressBar } from "@/components/ui/ProgressBar";
-import { useToastStore } from "@/components/ui/Toast";
-import { useUpdateProject } from "@/hooks/useProjects";
-import { useUnsavedWarning } from "@/hooks/useUnsavedWarning";
+import { useId, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type { ProjectResponse } from "@/api/projects";
-import { LABEL_CLASS } from "./formClasses";
+import { PageSection } from "@/components/layout/PageSection";
+import { Input } from "@/components/shadcn/ui/input";
+import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
+import { ProgressBar } from "@/components/ui/ProgressBar";
+import { useUpdateProject } from "@/hooks/useProjects";
+import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
+import { useUnsavedWarning } from "@/hooks/useUnsavedWarning";
+import { cn } from "@/lib/utils";
+import { DangerSection } from "./DangerSection";
+import { OwnerSection } from "./OwnerSection";
+import {
+  FORM_HINT_CLASS,
+  FORM_LABEL_CLASS,
+  SELECT_CONTROL_CLASS,
+  SettingsSaveBar,
+  type SaveBarStatus,
+} from "./settingsPrimitives";
 
 const STATUS_OPTIONS = [
   { value: "in_progress", label: "进行中" },
   { value: "pending_review", label: "待审核" },
   { value: "completed", label: "已完成" },
   { value: "archived", label: "已归档" },
-];
+] as const;
 
-const READONLY_VALUE_CLASS = "text-sm text-foreground";
-const CONTROL_CLASS =
-  "h-(--sc-ctrl-h-md) w-full min-w-0 rounded-md border border-input bg-background px-(--sc-ctrl-px-md-icon) text-sm leading-none";
 const PROGRESS_CHIP_CLASS =
-  "rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground";
+  "rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums";
+
+interface GeneralDraft {
+  name: string;
+  status: string;
+  dueDate: string;
+  nativeMask: boolean;
+}
+
+function toDraft(project: ProjectResponse): GeneralDraft {
+  return {
+    name: project.name,
+    status: project.status,
+    dueDate: project.due_date ?? "",
+    nativeMask: project.raster_mask_native_editing_enabled ?? true,
+  };
+}
 
 function ProgressOverview({ project }: { project: ProjectResponse }) {
   const totalTasks = project.total_tasks ?? 0;
@@ -28,31 +52,34 @@ function ProgressOverview({ project }: { project: ProjectResponse }) {
   const review = project.review_tasks ?? 0;
   const aiCompleted = project.ai_completed_tasks ?? 0;
 
-  const pct = Math.round((project.completed_tasks / denom) * 100);
-  const aiPct = project.ai_enabled ? Math.round((aiCompleted / denom) * 100) : 0;
-  const startedPct = Math.round(((inProgress + review + project.completed_tasks) / denom) * 100);
+  const pct = Math.min(100, Math.round((project.completed_tasks / denom) * 100));
+  const aiPct = project.ai_enabled ? Math.min(pct, Math.round((aiCompleted / denom) * 100)) : 0;
+  const startedPct = Math.min(
+    100,
+    Math.round(((inProgress + review + project.completed_tasks) / denom) * 100),
+  );
 
   const batch = project.batch_summary;
 
   return (
-    <div className="border-t border-border pt-4">
-      <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
-        <p className="font-medium text-muted-foreground">进度概览</p>
-        {totalTasks > 0 && <span className="font-semibold tabular-nums">{pct}%</span>}
-      </div>
+    <PageSection title="进度概览" className="border-t border-border pt-6">
       {totalTasks === 0 ? (
-        <div className={READONLY_VALUE_CLASS}>暂无任务</div>
+        <p className="text-sm text-muted-foreground">暂无任务</p>
       ) : (
-        <div className="flex flex-col gap-2">
-          <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
-          <div className="text-xs tabular-nums text-muted-foreground">
-            {project.completed_tasks.toLocaleString()} / {totalTasks.toLocaleString()} 已完成
+        <div className="max-w-2xl space-y-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+            <span className="tabular-nums text-muted-foreground">
+              {project.completed_tasks.toLocaleString("zh-CN")} /{" "}
+              {totalTasks.toLocaleString("zh-CN")} 已完成
+            </span>
+            <span className="font-semibold text-foreground tabular-nums">{pct}%</span>
           </div>
+          <ProgressBar value={pct} aiValue={aiPct} inProgressValue={startedPct} />
           <div className="flex flex-wrap gap-1.5">
             <span className={PROGRESS_CHIP_CLASS}>{inProgress} 进行中</span>
-            <span className={PROGRESS_CHIP_CLASS}>{review} 待审</span>
+            <span className={PROGRESS_CHIP_CLASS}>{review} 待审核</span>
             {project.ai_enabled && (
-              <span className={`${PROGRESS_CHIP_CLASS} text-status-info`}>
+              <span className={cn(PROGRESS_CHIP_CLASS, "text-status-info")}>
                 {aiCompleted} AI 完成
               </span>
             )}
@@ -60,143 +87,203 @@ function ProgressOverview({ project }: { project: ProjectResponse }) {
           </div>
         </div>
       )}
-    </div>
+    </PageSection>
   );
 }
 
-export function GeneralSection({ project }: { project: ProjectResponse }) {
-  const pushToast = useToastStore((s) => s.push);
+export function GeneralSection({
+  project,
+  canChangeOwner = false,
+}: {
+  project: ProjectResponse;
+  canChangeOwner?: boolean;
+}) {
+  const idPrefix = useId();
   const update = useUpdateProject(project.id);
+  const confirmed = useMemo(() => toDraft(project), [project]);
+  const [draft, setDraft] = useState<GeneralDraft>(() => toDraft(project));
+  const [localError, setLocalError] = useState("");
+  const [didSave, setDidSave] = useState(false);
 
-  const [name, setName] = useState(project.name);
+  const isImageProject = project.data_type === "image" || project.type_key.startsWith("image");
+  const dirty =
+    draft.name.trim() !== confirmed.name ||
+    draft.status !== confirmed.status ||
+    draft.dueDate !== confirmed.dueDate ||
+    (isImageProject && draft.nativeMask !== confirmed.nativeMask);
 
-  useUnsavedWarning(name.trim() !== "" && name.trim() !== project.name);
+  useUnsavedWarning(dirty);
+  useUnsavedSettingsGuard(dirty, "基本信息有未保存修改，确定离开吗？");
 
-  const commitName = () => {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      pushToast({ msg: "项目名称不能为空" });
-      setName(project.name);
-      return;
-    }
-    if (trimmed === project.name) return;
-    setName(trimmed);
-    update.mutate({ name: trimmed });
+  const patch = (changes: Partial<GeneralDraft>) => {
+    setDraft((prev) => ({ ...prev, ...changes }));
+    setLocalError("");
+    setDidSave(false);
+    if (update.isError) update.reset();
   };
 
+  const handleSave = () => {
+    const trimmedName = draft.name.trim();
+    if (!trimmedName) {
+      setLocalError("项目名称不能为空，请输入后再保存。");
+      return;
+    }
+    const payload: Record<string, unknown> = {};
+    if (trimmedName !== confirmed.name) payload.name = trimmedName;
+    if (draft.status !== confirmed.status) payload.status = draft.status;
+    if (draft.dueDate !== confirmed.dueDate) payload.due_date = draft.dueDate || null;
+    if (isImageProject && draft.nativeMask !== confirmed.nativeMask) {
+      payload.raster_mask_native_editing_enabled = draft.nativeMask;
+    }
+    if (Object.keys(payload).length === 0) return;
+
+    setLocalError("");
+    update.mutate(payload, {
+      onSuccess: () => {
+        setDraft((prev) => ({ ...prev, name: trimmedName }));
+        setDidSave(true);
+      },
+    });
+  };
+
+  const handleDiscard = () => {
+    setDraft(confirmed);
+    setLocalError("");
+    setDidSave(false);
+    update.reset();
+  };
+
+  const errorMessage = localError || (update.isError ? update.error.message : undefined);
+  const saveStatus: SaveBarStatus = update.isPending
+    ? "saving"
+    : errorMessage
+      ? "error"
+      : dirty
+        ? "dirty"
+        : didSave
+          ? "saved"
+          : "idle";
+
   return (
-    <div className="max-w-4xl space-y-6 border-t border-border pt-5">
-      <div className="grid max-w-lg grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="min-w-0 sm:col-span-2">
-          <label htmlFor="project-general-name" className={LABEL_CLASS}>
-            项目名称
-          </label>
-          <Input
-            id="project-general-name"
-            aria-describedby="project-general-name-hint"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={commitName}
-            maxLength={60}
-            className="bg-background"
-          />
-          <p id="project-general-name-hint" className="mt-1 text-xs text-muted-foreground">
-            离开输入框后自动保存。
-          </p>
-        </div>
-        <label className="min-w-0">
-          <span className={LABEL_CLASS}>项目状态</span>
-          <select
-            value={project.status}
-            onChange={(e) => update.mutate({ status: e.target.value })}
-            className={CONTROL_CLASS}
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="min-w-0">
-          <span className={LABEL_CLASS}>截止日期</span>
-          <Input
-            type="date"
-            value={project.due_date ?? ""}
-            onChange={(e) => update.mutate({ due_date: e.target.value || null })}
-            className="bg-background tabular-nums"
-          />
-        </label>
-      </div>
-      <dl className="grid max-w-lg grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="min-w-0">
-          <dt className={LABEL_CLASS}>任务类型</dt>
-          <dd className={READONLY_VALUE_CLASS}>
-            {project.type_label}{" "}
-            <span className="font-mono text-xs text-muted-foreground">{project.type_key}</span>
-          </dd>
-        </div>
-        <div>
-          <dt className={LABEL_CLASS}>Scene 模式</dt>
-          <dd className={READONLY_VALUE_CLASS}>
-            {project.scene_mode ? "已开启" : "未开启"}
-            {project.scene_mode && (
-              <span className="ms-2 text-xs text-muted-foreground">
-                按 scene 保持连续帧任务与批次边界
-              </span>
-            )}
-          </dd>
-        </div>
-      </dl>
-      {(project.data_type === "image" || project.type_key.startsWith("image")) && (
-        <div className="flex max-w-lg items-start gap-2.5">
-          <input
-            id="project-general-native-mask"
-            aria-describedby="project-general-native-mask-hint"
-            type="checkbox"
-            className="mt-0.5 size-4 accent-primary"
-            checked={project.raster_mask_native_editing_enabled ?? true}
-            disabled={update.isPending}
-            onChange={(event) =>
-              update.mutate({
-                raster_mask_native_editing_enabled: event.target.checked,
-              })
-            }
-          />
-          <div className="min-w-0">
-            <label
-              htmlFor="project-general-native-mask"
-              className="cursor-pointer text-sm font-medium"
-            >
-              原生 Mask 编辑
+    <div className="w-full min-w-0 space-y-6">
+      <PageSection title="项目配置">
+        <div className="grid max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor={`${idPrefix}-name`} className={FORM_LABEL_CLASS}>
+              项目名称
             </label>
-            <p id="project-general-native-mask-hint" className="mt-1 text-xs text-muted-foreground">
-              允许使用区域工具编辑逐像素 Mask。若部署未启用写入，项目仍为只读。
+            <Input
+              id={`${idPrefix}-name`}
+              aria-describedby={`${idPrefix}-name-hint`}
+              aria-invalid={localError ? true : undefined}
+              value={draft.name}
+              onChange={(e) => patch({ name: e.target.value })}
+              maxLength={60}
+            />
+            <p id={`${idPrefix}-name-hint`} className={FORM_HINT_CLASS}>
+              用于项目列表、工作台导航与导出文件名显示。
             </p>
           </div>
+
+          <div className="min-w-0">
+            <label htmlFor={`${idPrefix}-status`} className={FORM_LABEL_CLASS}>
+              项目状态
+            </label>
+            <div className="relative">
+              <select
+                id={`${idPrefix}-status`}
+                value={draft.status}
+                onChange={(e) => patch({ status: e.target.value })}
+                className={cn(SELECT_CONTROL_CLASS, "cursor-pointer appearance-none pe-8")}
+              >
+                {STATUS_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <label htmlFor={`${idPrefix}-due-date`} className={FORM_LABEL_CLASS}>
+              截止日期
+            </label>
+            <Input
+              id={`${idPrefix}-due-date`}
+              type="date"
+              value={draft.dueDate}
+              onChange={(e) => patch({ dueDate: e.target.value })}
+              className="tabular-nums"
+            />
+          </div>
         </div>
-      )}
+
+        <dl className="mt-5 grid max-w-2xl grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className={FORM_LABEL_CLASS}>任务类型</dt>
+            <dd className="text-sm text-foreground">
+              {project.type_label}{" "}
+              <span className="font-mono text-xs text-muted-foreground">{project.type_key}</span>
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className={FORM_LABEL_CLASS}>Scene 模式</dt>
+            <dd className="text-sm text-foreground">
+              {project.scene_mode ? "已开启" : "未开启"}
+              {project.scene_mode && (
+                <span className="ms-2 text-xs text-muted-foreground">
+                  按 scene 保持连续帧任务与批次边界
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
+
+        {isImageProject && (
+          <div className="mt-5 flex max-w-2xl items-start justify-between gap-4 border-t border-border pt-5">
+            <div className="min-w-0">
+              <label
+                htmlFor={`${idPrefix}-native-mask`}
+                className="block cursor-pointer text-sm font-medium text-foreground"
+              >
+                原生 Mask 编辑
+              </label>
+              <p id={`${idPrefix}-native-mask-hint`} className={FORM_HINT_CLASS}>
+                允许使用区域工具编辑逐像素 Mask。若部署未启用写入，项目仍为只读。
+              </p>
+            </div>
+            <ShadcnSwitch
+              id={`${idPrefix}-native-mask`}
+              aria-describedby={`${idPrefix}-native-mask-hint`}
+              checked={draft.nativeMask}
+              disabled={update.isPending}
+              onCheckedChange={(nativeMask) => patch({ nativeMask })}
+            />
+          </div>
+        )}
+        <SettingsSaveBar
+          status={saveStatus}
+          errorMessage={errorMessage}
+          onSave={handleSave}
+          onRetry={handleSave}
+          onDiscard={handleDiscard}
+        />
+      </PageSection>
+
       <ProgressOverview project={project} />
-      {update.isPending && (
-        <div role="status" className="text-xs text-muted-foreground" data-testid="saving-hint">
-          保存中…
-        </div>
-      )}
-      {update.isError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-status-danger">
-          <span>修改未保存。{update.error.message}</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              update.variables.name !== undefined ? commitName() : update.mutate(update.variables)
-            }
-          >
-            重试保存
-          </Button>
-        </div>
-      )}
+
+      <OwnerSection
+        project={project}
+        canTransfer={canChangeOwner}
+        className="border-t border-border pt-6"
+      />
+
+      <DangerSection project={project} className="border-t border-border pt-6" />
     </div>
   );
 }

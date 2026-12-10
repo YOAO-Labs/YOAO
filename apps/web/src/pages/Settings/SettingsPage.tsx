@@ -36,7 +36,7 @@ import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password"
 import { LogoutButton } from "./LogoutButton";
 import { SystemSettingsSection } from "./SystemSettingsSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
-import { useUnsavedSettingsGuard } from "./useUnsavedSettingsGuard";
+import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
@@ -54,7 +54,7 @@ export function SettingsPage() {
   const { search } = useLocation();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [systemDirty, setSystemDirty] = useState(false);
-  useUnsavedSettingsGuard(systemDirty);
+  useUnsavedSettingsGuard(systemDirty, "系统设置有未保存修改，确定离开吗？");
 
   const { selected } = getSettingsNavigation(role, search);
   const section = selected.key;

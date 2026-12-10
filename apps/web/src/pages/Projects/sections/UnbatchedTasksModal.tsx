@@ -1,11 +1,13 @@
 import { useMemo, useRef } from "react";
-import { listStyles } from "@/components/ui/listStyles";
-import { Modal } from "@/components/ui/Modal";
 import { Thumbnail } from "@/components/Thumbnail";
+import { Button } from "@/components/shadcn/ui/button";
+import { Modal } from "@/components/ui/Modal";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
+import { listStyles } from "@/components/ui/listStyles";
 import { flattenTaskPages, useTaskList } from "@/hooks/useTasks";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { PanelQueryState } from "./settingsPrimitives";
 
 export function UnbatchedTasksModal({
   projectId,
@@ -33,16 +35,31 @@ export function UnbatchedTasksModal({
   });
 
   return (
-    <Modal open onClose={onClose} title={`未归类任务（${count}）`} width={560}>
-      <div className={listStyles.surface}>
-        {query.isLoading && <div className={listStyles.empty}>加载中…</div>}
-        {query.isError && (
-          <div role="alert" className={listStyles.empty}>
-            任务加载失败，请重新打开后重试。
-          </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={`未归类任务（${count}）`}
+      width={560}
+      footer={
+        <div className="flex justify-end">
+          <Button type="button" size="sm" variant="outline" onClick={onClose}>
+            关闭
+          </Button>
+        </div>
+      }
+    >
+      <div className="min-w-0">
+        {query.isLoading && <PanelQueryState state="loading" loadingText="正在加载未归类任务…" />}
+        {!query.isLoading && query.isError && (
+          <PanelQueryState
+            state="error"
+            errorTitle="未归类任务加载失败"
+            errorDetail={(query.error as Error)?.message ?? "请检查网络后重试。"}
+            onRetry={() => void query.refetch()}
+          />
         )}
-        {!query.isLoading && !items.length && (
-          <div className={listStyles.empty}>没有未归类任务。</div>
+        {!query.isLoading && !query.isError && items.length === 0 && (
+          <PanelQueryState state="empty" emptyTitle="没有未归类任务" />
         )}
         {items.length > 0 && (
           <VirtualListViewport
@@ -50,7 +67,7 @@ export function UnbatchedTasksModal({
             getItemKey={(task) => task.id}
             estimateSize={56}
             ariaLabel="未归类任务列表"
-            className="max-h-[60vh]"
+            className="max-h-[60vh] divide-y divide-border"
             scrollElementRef={scrollRef}
             sentinelRef={sentinelRef}
             onVisibleRangeChange={handleVisibleRange}
@@ -75,11 +92,9 @@ export function UnbatchedTasksModal({
                   width={40}
                   height={40}
                 />
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <div className="truncate text-sm text-foreground" title={task.file_name}>
-                    {task.file_name}
-                  </div>
-                  <div className="text-xs tabular-nums text-muted-foreground">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="text-sm text-foreground wrap-anywhere">{task.file_name}</div>
+                  <div className="font-mono text-xs text-muted-foreground tabular-nums">
                     {task.display_id}
                   </div>
                 </div>

@@ -1,131 +1,186 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Radio, RadioGroup } from "@ui-sdk/react/radio";
-import { Card } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { UserAvatar } from "@/components/ui/UserAvatar";
+import type { ProjectResponse } from "@/api/projects";
+import { usersApi } from "@/api/users";
+import { PageSection } from "@/components/layout/PageSection";
+import { Button } from "@/components/shadcn/ui/button";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useTransferProject } from "@/hooks/useProjects";
-import { usersApi } from "@/api/users";
-import type { ProjectResponse } from "@/api/projects";
+import { PanelQueryState, SelectableOptionList } from "./settingsPrimitives";
 
-const CANDIDATE_ITEM_BASE =
-  "flex w-full cursor-pointer appearance-none items-center gap-2.5 border-0 border-b border-border px-3 py-2.5 text-left text-foreground disabled:cursor-not-allowed disabled:opacity-50";
-
-export function OwnerSection({ project }: { project: ProjectResponse }) {
+export function OwnerSection({
+  project,
+  canTransfer = true,
+  className,
+}: {
+  project: ProjectResponse;
+  canTransfer?: boolean;
+  className?: string;
+}) {
   const pushToast = useToastStore((s) => s.push);
   const [modalOpen, setModalOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState("");
   const transfer = useTransferProject(project.id);
 
-  const { data: candidates = [] } = useQuery({
+  const candidatesQuery = useQuery({
     queryKey: ["users", "project_admin"],
     queryFn: () => usersApi.list({ role: "project_admin" }),
     enabled: modalOpen,
   });
+  const candidates = candidatesQuery.data ?? [];
+
+  const closeModal = () => {
+    if (transfer.isPending) return;
+    setModalOpen(false);
+    setSelected(null);
+    setSubmitError("");
+  };
 
   const onConfirm = () => {
-    if (!selected) return;
+    if (!selected) {
+      setSubmitError("请先选择一位新的项目负责人。");
+      return;
+    }
+    setSubmitError("");
     transfer.mutate(selected, {
       onSuccess: () => {
-        pushToast({ msg: "负责人已转移", kind: "success" });
+        pushToast({ msg: "项目负责人已转移", kind: "success" });
         setModalOpen(false);
         setSelected(null);
       },
-      onError: (err) => pushToast({ msg: "转移失败", sub: (err as Error).message }),
+      onError: (err) => setSubmitError((err as Error).message),
     });
   };
 
   return (
     <>
-      <Card>
-        <div className="px-4 py-3.5">
-          <h3 className="text-sm font-semibold">项目负责人</h3>
-        </div>
-        <div className="flex flex-col gap-3.5 p-4">
+      <PageSection
+        title="项目负责人"
+        description={
+          canTransfer
+            ? "负责人转移仅由超级管理员执行，新负责人必须是项目管理员角色。"
+            : "当前项目的负责人信息；如需转移请联系超级管理员。"
+        }
+        className={className}
+      >
+        <div className="max-w-2xl space-y-4">
           <div className="flex items-center gap-3">
             <UserAvatar
               size="md"
               user={{ name: project.owner_name, avatar_ref: project.owner_avatar_ref }}
             />
-            <div>
-              <div className="text-sm font-medium">{project.owner_name ?? "—"}</div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground wrap-anywhere">
+                {project.owner_name ?? "—"}
+              </div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                当前负责人 · 拥有此项目的全部管理权
+                当前负责人 · 拥有此项目的全部管理权限
               </div>
             </div>
           </div>
-          <div className="pt-2.5 text-xs leading-relaxed text-muted-foreground">
-            <strong className="text-foreground">转移规则：</strong>{" "}
-            负责人转移操作仅由超级管理员执行。新负责人必须是项目管理员（project_admin）角色。转移后原负责人将失去对此项目的可见性，除非被指派为成员。
-          </div>
-          <div>
-            <Button variant="primary" onClick={() => setModalOpen(true)}>
-              转移负责人
-            </Button>
-          </div>
+
+          {canTransfer && (
+            <>
+              <p className="border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
+                转移后，原负责人将不再拥有项目设置与成员管理权限；如未作为成员留在项目中，也会失去对此项目的可见性。
+              </p>
+
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setModalOpen(true)}
+                >
+                  转移负责人
+                </Button>
+              </div>
+            </>
+          )}
         </div>
-      </Card>
+      </PageSection>
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={closeModal}
         title="转移项目负责人"
         width={520}
-      >
-        <div className="flex flex-col gap-3">
-          <div className="text-xs text-muted-foreground">
-            选择新的项目负责人（仅 project_admin 可作为目标）
-          </div>
-          <ScrollArea className="max-h-80 overflow-y-auto rounded-md border border-border">
-            {candidates.length === 0 ? (
-              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                暂无可选 project_admin
-              </div>
-            ) : (
-              <RadioGroup
-                aria-label="选择新的项目负责人"
-                value={selected ?? ""}
-                onValueChange={(next) => setSelected(next || null)}
-              >
-                {candidates.map((u) => {
-                  const active = selected === u.id;
-                  const isCurrent = u.id === project.owner_id;
-                  return (
-                    <Radio
-                      key={u.id}
-                      value={u.id}
-                      disabled={isCurrent}
-                      className={`${CANDIDATE_ITEM_BASE} data-disabled:cursor-not-allowed data-disabled:opacity-50 ${active ? "bg-selected" : "bg-transparent"}`}
-                    >
-                      <UserAvatar user={u} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-medium">{u.name}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {u.email}
-                          {isCurrent ? " · 当前负责人" : ""}
-                        </div>
-                      </div>
-                    </Radio>
-                  );
-                })}
-              </RadioGroup>
-            )}
-          </ScrollArea>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setModalOpen(false)}>
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={transfer.isPending}
+              onClick={closeModal}
+            >
               取消
             </Button>
-            <Button
-              variant="primary"
-              disabled={!selected || transfer.isPending}
-              onClick={onConfirm}
-            >
-              {transfer.isPending ? "转移中..." : "确认转移"}
+            <Button type="button" size="sm" disabled={transfer.isPending} onClick={onConfirm}>
+              {transfer.isPending ? "转移中…" : "确认转移"}
             </Button>
           </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            选择新的项目负责人（仅具备项目管理员角色的成员可作为目标）。
+          </p>
+
+          {candidatesQuery.isLoading && (
+            <PanelQueryState state="loading" loadingText="正在加载候选管理员…" />
+          )}
+
+          {!candidatesQuery.isLoading && candidatesQuery.isError && (
+            <PanelQueryState
+              state="error"
+              errorTitle="候选管理员加载失败"
+              errorDetail={(candidatesQuery.error as Error)?.message ?? "请检查网络后重试。"}
+              onRetry={() => void candidatesQuery.refetch()}
+            />
+          )}
+
+          {!candidatesQuery.isLoading && !candidatesQuery.isError && candidates.length === 0 && (
+            <PanelQueryState
+              state="empty"
+              emptyTitle="暂无可选的项目管理员"
+              emptyDescription="请先在系统管理中为目标用户分配项目管理员角色。"
+            />
+          )}
+
+          {!candidatesQuery.isLoading && !candidatesQuery.isError && candidates.length > 0 && (
+            <ScrollArea className="max-h-80 overflow-y-auto overscroll-contain">
+              <SelectableOptionList
+                ariaLabel="选择新的项目负责人"
+                value={selected}
+                disabled={transfer.isPending}
+                onChange={(next) => {
+                  setSelected(next);
+                  setSubmitError("");
+                }}
+                options={candidates.map((u) => {
+                  const isCurrent = u.id === project.owner_id;
+                  return {
+                    id: u.id,
+                    title: u.name,
+                    description: u.email,
+                    disabled: isCurrent,
+                    disabledBadge: isCurrent ? "当前负责人" : undefined,
+                  };
+                })}
+              />
+            </ScrollArea>
+          )}
+
+          {submitError && (
+            <p role="alert" className="text-xs text-status-danger">
+              {submitError}
+            </p>
+          )}
         </div>
       </Modal>
     </>

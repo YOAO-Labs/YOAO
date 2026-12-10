@@ -1,35 +1,34 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { listStyles } from "@/components/ui/listStyles";
-import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useEffect, useId, useMemo, useState } from "react";
-import { Card } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { Modal } from "@/components/ui/Modal";
-import { useToastStore } from "@/components/ui/Toast";
-import {
-  useDatasets,
-  useLinkProject,
-  useUnlinkProject,
-  useProjectDatasets,
-} from "@/hooks/useDatasets";
+import { Plus, Unlink } from "lucide-react";
 import { datasetsApi } from "@/api/datasets";
-import { LinkJobProgress } from "@/components/datasets/LinkJobProgress";
 import type { ProjectResponse } from "@/api/projects";
-
-function cn(...xs: Array<string | false | null | undefined>): string {
-  return xs.filter(Boolean).join(" ");
-}
-
-const TABLE_HEAD_CELL =
-  "whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-muted-foreground";
-const TABLE_CELL = "whitespace-nowrap px-3 py-2.5 align-middle";
+import { LinkJobProgress } from "@/components/datasets/LinkJobProgress";
+import { Button } from "@/components/shadcn/ui/button";
+import { Input } from "@/components/shadcn/ui/input";
+import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { Modal } from "@/components/ui/Modal";
+import { SearchInput } from "@/components/ui/SearchInput";
+import { useToastStore } from "@/components/ui/Toast";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { listStyles } from "@/components/ui/listStyles";
+import {
+  useInfiniteDatasets,
+  useLinkProject,
+  useProjectDatasets,
+  useUnlinkProject,
+} from "@/hooks/useDatasets";
+import { cn } from "@/lib/utils";
+import {
+  FORM_HINT_CLASS,
+  FORM_LABEL_CLASS,
+  PanelQueryState,
+  SelectableOptionList,
+  formatDateTimeZh,
+} from "./settingsPrimitives";
 
 export function DatasetsSection({ project }: { project: ProjectResponse }) {
   const pushToast = useToastStore((s) => s.push);
-  const { data: linked = [], isLoading } = useProjectDatasets(project.id);
-  const { data: allDatasetsRes } = useDatasets();
-  const allDatasets = allDatasetsRes?.items ?? [];
+  const { data: linked = [], isLoading, isError, error, refetch } = useProjectDatasets(project.id);
 
   const [linkOpen, setLinkOpen] = useState(false);
   const [unlinkTarget, setUnlinkTarget] = useState<{
@@ -38,87 +37,102 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
   } | null>(null);
 
   const linkedIds = useMemo(() => new Set(linked.map((d) => d.id)), [linked]);
-  const candidates = allDatasets.filter((d) => !linkedIds.has(d.id));
 
   return (
     <>
-      <Card className={listStyles.pane}>
-        <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5">
-          <h3 className="text-sm font-semibold">关联数据集</h3>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setLinkOpen(true)}
-            disabled={candidates.length === 0}
-          >
-            <Icon name="plus" /> 关联数据集
+      <div className={listStyles.pane}>
+        <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground tabular-nums">
+            已关联 {linked.length} 个数据集
+          </p>
+          <Button type="button" size="sm" onClick={() => setLinkOpen(true)}>
+            <Plus aria-hidden="true" />
+            关联数据集
           </Button>
         </div>
 
-        {isLoading && (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-            加载中...
-          </div>
-        )}
+        {isLoading && <PanelQueryState state="loading" loadingText="正在加载关联数据集…" />}
 
-        {!isLoading && linked.length === 0 && (
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-            尚未关联任何数据集。点击右上角「关联数据集」开始。
-          </div>
-        )}
-
-        {!isLoading && linked.length > 0 && (
-          <VirtualTableViewport
-            items={linked}
-            getItemKey={(d) => d.id}
-            columnCount={6}
-            estimateSize={56}
-            tableAriaLabel="关联数据集"
-            className={listStyles.viewport}
-            tableClassName={cn(listStyles.table, "min-w-[840px]")}
-            header={
-              <tr className="border-b border-border">
-                {["数据集", "类型", "原数据集条目", "本项目任务", "关联时间", "操作"].map((h) => (
-                  <th key={h} className={TABLE_HEAD_CELL}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            }
-            renderRow={(d) => (
-              <tr key={d.id} className="border-b border-border">
-                <td className={TABLE_CELL}>
-                  <div className="max-w-[240px] truncate font-medium" title={d.name}>
-                    {d.name}
-                  </div>
-                  <div className={cn("mono", "whitespace-nowrap text-xs text-muted-foreground")}>
-                    {d.display_id}
-                  </div>
-                </td>
-                <td className={cn(TABLE_CELL, "text-muted-foreground")}>{d.data_type}</td>
-                <td className={TABLE_CELL}>{d.items_count}</td>
-                <td className={TABLE_CELL}>{d.tasks_in_project}</td>
-                <td className={cn(TABLE_CELL, "text-xs text-muted-foreground")}>
-                  {d.linked_at ? new Date(d.linked_at).toLocaleString() : "—"}
-                </td>
-                <td className={cn(TABLE_CELL, "text-right")}>
-                  <Button
-                    onClick={() => setUnlinkTarget({ dataset_id: d.id, name: d.name })}
-                    title="取消关联（会清理对应的任务、标注与空批次）"
-                  >
-                    <Icon name="x" size={12} /> 取消关联
-                  </Button>
-                </td>
-              </tr>
-            )}
+        {!isLoading && isError && (
+          <PanelQueryState
+            state="error"
+            errorTitle="关联数据集加载失败"
+            errorDetail={(error as Error)?.message ?? "请求关联数据集列表失败，请重试。"}
+            onRetry={() => void refetch()}
           />
         )}
-      </Card>
+
+        {!isLoading && !isError && linked.length === 0 && (
+          <PanelQueryState
+            state="empty"
+            emptyTitle="尚未关联数据集"
+            emptyDescription="关联数据集后，条目将作为未归类任务进入项目，可在批次管理中分包。"
+            emptyAction={
+              <Button type="button" size="sm" onClick={() => setLinkOpen(true)}>
+                <Plus aria-hidden="true" />
+                关联数据集
+              </Button>
+            }
+          />
+        )}
+
+        {!isLoading && !isError && linked.length > 0 && (
+          <div className={cn(listStyles.surface, "flex min-h-0 flex-1 flex-col")}>
+            <VirtualTableViewport
+              items={linked}
+              getItemKey={(d) => d.id}
+              columnCount={6}
+              estimateSize={56}
+              tableAriaLabel="关联数据集"
+              className={listStyles.viewport}
+              tableClassName={cn(listStyles.table, "min-w-[780px]")}
+              header={
+                <tr>
+                  <th className="ps-4">数据集</th>
+                  <th>类型</th>
+                  <th className="text-end">原数据集条目</th>
+                  <th className="text-end">本项目任务</th>
+                  <th>关联时间</th>
+                  <th className="pe-4 text-end">操作</th>
+                </tr>
+              }
+              renderRow={(d) => (
+                <tr key={d.id}>
+                  <td className="ps-4">
+                    <div className="max-w-[260px] font-medium text-foreground wrap-anywhere">
+                      {d.name}
+                    </div>
+                    <div className="font-mono text-xs text-muted-foreground">{d.display_id}</div>
+                  </td>
+                  <td className="whitespace-nowrap text-muted-foreground">{d.data_type}</td>
+                  <td className={listStyles.numericCell}>{d.items_count}</td>
+                  <td className={listStyles.numericCell}>{d.tasks_in_project}</td>
+                  <td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {formatDateTimeZh(d.linked_at)}
+                  </td>
+                  <td className="pe-4 text-end whitespace-nowrap">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setUnlinkTarget({ dataset_id: d.id, name: d.name })}
+                      className="text-muted-foreground hover:bg-status-danger-soft hover:text-status-danger"
+                    >
+                      <Unlink aria-hidden="true" />
+                      取消关联
+                    </Button>
+                  </td>
+                </tr>
+              )}
+            />
+          </div>
+        )}
+      </div>
 
       {linkOpen && (
         <LinkDatasetModal
           projectId={project.id}
-          candidates={candidates}
+          linkedIds={linkedIds}
           onClose={() => setLinkOpen(false)}
           onLinked={(name) => pushToast({ msg: `已关联数据集：${name}`, kind: "success" })}
         />
@@ -140,23 +154,60 @@ export function DatasetsSection({ project }: { project: ProjectResponse }) {
 
 function LinkDatasetModal({
   projectId,
-  candidates,
+  linkedIds,
   onClose,
   onLinked,
 }: {
   projectId: string;
-  candidates: { id: string; name: string; display_id: string; data_type: string }[];
+  linkedIds: ReadonlySet<string>;
   onClose: () => void;
   onLinked: (name: string) => void;
 }) {
+  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [linkJobId, setLinkJobId] = useState<string | null>(null);
-  const link = useLinkProject(selected ?? "");
-  const pushToast = useToastStore((s) => s.push);
+  const [submitError, setSubmitError] = useState("");
 
-  const onSubmit = async () => {
-    if (!selected) return;
+  const query = useInfiniteDatasets({
+    search: search.trim() || undefined,
+    limit: 30,
+  });
+
+  const allLoaded = useMemo(() => {
+    const seen = new Set<string>();
+    const out: {
+      id: string;
+      name: string;
+      display_id: string;
+      data_type: string;
+      items_count?: number;
+    }[] = [];
+    for (const page of query.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [query.data?.pages]);
+
+  const candidates = useMemo(
+    () => allLoaded.filter((d) => !linkedIds.has(d.id)),
+    [allLoaded, linkedIds],
+  );
+  const totalCount = query.data?.pages[0]?.total ?? null;
+
+  const link = useLinkProject(selected ?? "");
+  const busy = link.isPending || Boolean(linkJobId);
+
+  const onSubmit = () => {
+    if (!selected) {
+      setSubmitError("请先选择一个要关联的数据集。");
+      return;
+    }
     const ds = candidates.find((c) => c.id === selected);
+    setSubmitError("");
     link.mutate(projectId, {
       onSuccess: (res) => {
         onLinked(ds?.name ?? "数据集");
@@ -166,80 +217,121 @@ function LinkDatasetModal({
           onClose();
         }
       },
-      onError: (e) => pushToast({ msg: "关联失败", sub: (e as Error).message, kind: "error" }),
+      onError: (e) => setSubmitError((e as Error).message),
     });
   };
 
   return (
-    <Modal open onClose={onClose} title="关联数据集" width={520}>
-      <div className="mb-3 text-sm text-muted-foreground">
-        选择一个尚未关联到本项目的数据集。关联后该数据集的全部条目会作为「未归类任务」加入项目，
-        在批次管理顶部点击「去分包」即可划分到批次。
-      </div>
-      {candidates.length === 0 && (
-        <div className="p-4 text-center text-sm text-muted-foreground">
-          暂无可关联的数据集 · 请先在「数据集」页面创建
+    <Modal
+      open
+      onClose={busy ? () => {} : onClose}
+      title="关联数据集"
+      width={560}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button type="button" size="sm" onClick={onSubmit} disabled={busy}>
+            {link.isPending ? "关联中…" : "确认关联"}
+          </Button>
         </div>
-      )}
-      {candidates.length > 0 && (
-        <ScrollArea className="max-h-80 overflow-y-auto rounded-md border border-border bg-muted p-1.5">
-          {candidates.map((d) => {
-            const checked = selected === d.id;
-            return (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setSelected(d.id)}
-                className={cn(
-                  "mb-0.5 flex w-full cursor-pointer appearance-none items-center gap-2.5 rounded-sm border border-transparent bg-transparent px-2.5 py-2 text-left text-foreground [font-family:inherit]",
-                  checked && "border-strong bg-selected",
-                )}
-              >
-                <span
-                  className={cn(
-                    "relative size-3.5 shrink-0 rounded-full border border-border bg-background",
-                    checked && "bg-primary",
-                  )}
-                >
-                  {checked && (
-                    <span className="absolute inset-[3px] rounded-full bg-primary-foreground" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="text-sm font-medium">{d.name}</span>
-                  <span className={cn("mono", "ml-1.5 text-xs text-muted-foreground")}>
-                    {d.display_id}
-                  </span>
-                  <span className="ml-1.5 rounded-full border border-border px-1.5 py-px text-xs text-muted-foreground">
-                    {d.data_type}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </ScrollArea>
-      )}
-      {linkJobId && (
-        <LinkJobProgress
-          jobId={linkJobId}
-          projectId={projectId}
-          onDone={() => {
-            setLinkJobId(null);
-            onClose();
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
+          选择一个尚未关联到本项目的数据集。关联后条目将作为「未归类任务」加入项目，可在批次管理中分包。
+        </p>
+
+        <SearchInput
+          value={search}
+          onChange={(next) => {
+            setSearch(next);
+            setSubmitError("");
           }}
+          placeholder="搜索数据集名称或编号…"
+          aria-label="搜索数据集"
         />
-      )}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={onClose} disabled={!!linkJobId}>
-          取消
-        </Button>
-        <Button
-          variant="primary"
-          onClick={onSubmit}
-          disabled={!selected || link.isPending || !!linkJobId}
-        >
-          {link.isPending ? "关联中…" : "确认关联"}
-        </Button>
+
+        {query.isLoading && <PanelQueryState state="loading" loadingText="正在加载数据集列表…" />}
+
+        {!query.isLoading && query.isError && (
+          <PanelQueryState
+            state="error"
+            errorTitle="数据集列表加载失败"
+            errorDetail={(query.error as Error)?.message ?? "请检查网络后重试。"}
+            onRetry={() => void query.refetch()}
+          />
+        )}
+
+        {!query.isLoading && !query.isError && candidates.length === 0 && (
+          <PanelQueryState
+            state="empty"
+            emptyTitle={search.trim() ? "没有匹配的可关联数据集" : "暂无可关联的数据集"}
+            emptyDescription={
+              search.trim()
+                ? "请尝试更换关键词，或清空搜索条件。"
+                : "所有可用数据集均已关联，或请先在「数据集」页面创建。"
+            }
+          />
+        )}
+
+        {!query.isLoading && !query.isError && candidates.length > 0 && (
+          <>
+            <ScrollArea className="max-h-72 overflow-y-auto overscroll-contain">
+              <SelectableOptionList
+                ariaLabel="可关联数据集列表"
+                value={selected}
+                disabled={busy}
+                onChange={(next) => {
+                  setSelected(next);
+                  setSubmitError("");
+                }}
+                options={candidates.map((d) => ({
+                  id: d.id,
+                  title: d.name,
+                  description: `${d.display_id} · ${d.data_type}`,
+                  meta: d.items_count != null ? `${d.items_count} 条` : undefined,
+                }))}
+              />
+            </ScrollArea>
+
+            {query.hasNextPage && (
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="tabular-nums">
+                  已加载 {allLoaded.length}
+                  {totalCount != null ? ` / ${totalCount}` : ""} 个数据集
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={query.isFetchingNextPage}
+                  onClick={() => void query.fetchNextPage()}
+                >
+                  {query.isFetchingNextPage ? "加载中…" : "加载更多"}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+
+        {linkJobId && (
+          <LinkJobProgress
+            jobId={linkJobId}
+            projectId={projectId}
+            onDone={() => {
+              setLinkJobId(null);
+              onClose();
+            }}
+          />
+        )}
+
+        {submitError && (
+          <p role="alert" className="text-xs text-status-danger">
+            {submitError}
+          </p>
+        )}
       </div>
     </Modal>
   );
@@ -266,6 +358,7 @@ function UnlinkConfirmModal({
   const confirmId = useId();
   const hintId = useId();
   const [confirmText, setConfirmText] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const dangerous = preview.status === "success" && preview.tasks > 0;
   const canSubmit =
     preview.status === "success" && (!dangerous || confirmText.trim() === datasetName);
@@ -282,13 +375,14 @@ function UnlinkConfirmModal({
     datasetsApi
       .previewUnlink(datasetId, projectId)
       .then((r) => {
-        if (!cancelled)
+        if (!cancelled) {
           setPreview({
             status: "success",
             tasks: r.will_delete_tasks,
             annotations: r.will_delete_annotations,
             batches: r.will_delete_batches,
           });
+        }
       })
       .catch(() => {
         if (!cancelled) setPreview({ status: "error" });
@@ -300,6 +394,7 @@ function UnlinkConfirmModal({
 
   const onConfirm = () => {
     if (!canSubmit) return;
+    setSubmitError("");
     unlink.mutate(unlinkRequest, {
       onSuccess: (res) => {
         const parts: string[] = [];
@@ -313,17 +408,43 @@ function UnlinkConfirmModal({
         });
         onDone();
       },
-      onError: (e) => pushToast({ msg: "取消关联失败", sub: (e as Error).message, kind: "error" }),
+      onError: (e) => setSubmitError((e as Error).message),
     });
   };
 
   return (
-    <Modal open onClose={onClose} title="确认取消关联">
-      <div className="text-sm leading-relaxed">
-        <p className="mb-2 mt-0">
+    <Modal
+      open
+      onClose={unlink.isPending ? () => {} : onClose}
+      title="确认取消关联"
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={unlink.isPending}
+            onClick={onClose}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            onClick={onConfirm}
+            disabled={!canSubmit || unlink.isPending}
+          >
+            {unlink.isPending ? "取消关联中…" : "确认取消关联"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3 text-sm leading-relaxed">
+        <p className="text-foreground wrap-anywhere">
           确认取消数据集 <strong>{datasetName}</strong> 与本项目的关联？
         </p>
-        <div className="mb-2 text-muted-foreground">
+        <div className="text-muted-foreground">
           {preview.status === "pending" ? (
             <span role="status">正在统计影响范围…</span>
           ) : preview.status === "error" ? (
@@ -331,47 +452,39 @@ function UnlinkConfirmModal({
               无法统计影响范围，暂不能取消关联。请关闭后重试。
             </span>
           ) : (
-            <>
+            <span className="tabular-nums">
               将删除本项目中由该数据集创建的 <strong>{preview.tasks}</strong> 个任务、
               <strong>{preview.annotations}</strong> 个标注，并清理{" "}
               <strong>{preview.batches}</strong> 个失去全部任务的空批次。此操作不可恢复。
-              数据集、数据集条目和原始上传文件不会被删除。
-            </>
+              数据集本身和原始上传文件不会被删除。
+            </span>
           )}
         </div>
         {dangerous && (
-          <div className="my-2.5">
-            <label htmlFor={confirmId} className="mb-1 block text-sm">
-              数据集名称
+          <div>
+            <label htmlFor={confirmId} className={FORM_LABEL_CLASS}>
+              输入数据集名称以确认
             </label>
-            <input
+            <Input
               id={confirmId}
               type="text"
               value={confirmText}
+              disabled={unlink.isPending}
               onChange={(e) => setConfirmText(e.target.value)}
               placeholder={datasetName}
               aria-describedby={hintId}
               autoFocus
-              className={cn(
-                "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-muted px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground [font-family:inherit]",
-                canSubmit && "border-status-success",
-              )}
             />
-            <p id={hintId} className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              请输入数据集名称 <strong>{datasetName}</strong> 以确认。
+            <p id={hintId} className={cn(FORM_HINT_CLASS, "wrap-anywhere")}>
+              请输入 <strong>{datasetName}</strong> 以确认取消关联。
             </p>
           </div>
         )}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button onClick={onClose}>取消</Button>
-          <Button
-            variant={canSubmit ? "danger" : "default"}
-            onClick={onConfirm}
-            disabled={!canSubmit || unlink.isPending}
-          >
-            {unlink.isPending ? "处理中…" : "确认取消关联"}
-          </Button>
-        </div>
+        {submitError && (
+          <p role="alert" className="text-xs text-status-danger">
+            取消关联失败：{submitError}
+          </p>
+        )}
       </div>
     </Modal>
   );

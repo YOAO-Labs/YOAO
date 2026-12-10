@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AttributeField,
   AttributeSchema,
@@ -26,6 +26,37 @@ export interface UnitBindingState {
 }
 
 export type UnitBindingMap = Partial<Record<ToolUnitId, UnitBindingState>>;
+
+export function applyClassRenameToBindings(
+  map: UnitBindingMap,
+  unitIds: ReadonlySet<string>,
+  from: string,
+  to: string,
+): UnitBindingMap {
+  return Object.fromEntries(
+    Object.entries(map).map(([id, binding]) => {
+      if (!binding) return [id, binding];
+      return [
+        id,
+        {
+          ...binding,
+          classRows: binding.classRows.map((r) => ({
+            ...r,
+            name: unitIds.has(id) && r.name === from ? to : r.name,
+            ...(r.aliasTo && unitIds.has(r.aliasTo.tool_unit_id) && r.aliasTo.class_name === from
+              ? { aliasTo: { ...r.aliasTo, class_name: to } }
+              : {}),
+          })),
+          attributeFields: binding.attributeFields.map((f) =>
+            unitIds.has(id) && Array.isArray(f.applies_to)
+              ? { ...f, applies_to: f.applies_to.map((n) => (n === from ? to : n)) }
+              : f,
+          ),
+        },
+      ];
+    }),
+  ) as UnitBindingMap;
+}
 
 export function buildUnitBindings(project: {
   data_type?: string | null;
@@ -181,18 +212,44 @@ export function unitBindingsToPayload(bindings: UnitBindingMap): ToolBindings {
 }
 
 export function useProjectToolBindings(project: ProjectResponse) {
-  const initial = useMemo(() => buildUnitBindings(project), [project]);
-  const [bindings, setBindings] = useState<UnitBindingMap>(initial);
-  const [activeUnit, setActiveUnit] = useState<ToolUnitId>(() => firstActiveUnit(initial));
+  const serverSnapshot = useMemo(() => buildUnitBindings(project), [project]);
+  const [confirmed, setConfirmed] = useState<UnitBindingMap>(serverSnapshot);
+  const [bindings, setBindings] = useState<UnitBindingMap>(serverSnapshot);
+  const [activeUnit, setActiveUnit] = useState<ToolUnitId>(() => firstActiveUnit(serverSnapshot));
+
+  const projectIdRef = useRef(project.id);
+  const dirty = useMemo(
+    () => bindings !== confirmed && JSON.stringify(bindings) !== JSON.stringify(confirmed),
+    [bindings, confirmed],
+  );
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
 
   useEffect(() => {
-    setBindings(initial);
-    setActiveUnit((cur) => (initial[cur] ? cur : firstActiveUnit(initial)));
-  }, [initial]);
+    const projectChanged = projectIdRef.current !== project.id;
+    projectIdRef.current = project.id;
+    setConfirmed(serverSnapshot);
+    if (projectChanged || !dirtyRef.current) {
+      setBindings(serverSnapshot);
+      setActiveUnit((cur) => (serverSnapshot[cur] ? cur : firstActiveUnit(serverSnapshot)));
+    }
+  }, [project.id, serverSnapshot]);
 
-  const dirty = useMemo(
-    () => bindings !== initial && JSON.stringify(bindings) !== JSON.stringify(initial),
-    [bindings, initial],
+  const discardDraft = useCallback(() => {
+    setBindings(confirmed);
+  }, [confirmed]);
+
+  const markSaved = useCallback((savedMap: UnitBindingMap) => {
+    setConfirmed(savedMap);
+    setBindings(savedMap);
+  }, []);
+
+  const applyConfirmedRename = useCallback(
+    (unitIds: ReadonlySet<string>, from: string, to: string) => {
+      setConfirmed((prev) => applyClassRenameToBindings(prev, unitIds, from, to));
+      setBindings((prev) => applyClassRenameToBindings(prev, unitIds, from, to));
+    },
+    [],
   );
 
   return {
@@ -201,7 +258,10 @@ export function useProjectToolBindings(project: ProjectResponse) {
     activeUnit,
     setActiveUnit,
     dirty,
-    initial,
+    initial: confirmed,
+    discardDraft,
+    markSaved,
+    applyConfirmedRename,
   };
 }
 

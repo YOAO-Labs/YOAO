@@ -1,4 +1,4 @@
-import { Activity, ClipboardCheck, Database, Target } from "lucide-react";
+import { Activity, ClipboardCheck, TableProperties, Target } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
@@ -13,8 +13,6 @@ import { useProject } from "@/hooks/useProjects";
 import type { ProjectStatus } from "@/types";
 import { GeneralSection } from "./sections/GeneralSection";
 import { MembersSection } from "./sections/MembersSection";
-import { OwnerSection } from "./sections/OwnerSection";
-import { DangerSection } from "./sections/DangerSection";
 import { BatchesSection } from "./sections/BatchesSection";
 import { ClassesSection } from "./sections/ClassesSection";
 import { DatasetsSection } from "./sections/DatasetsSection";
@@ -66,7 +64,11 @@ export function ProjectSettingsPage() {
   }
   if (error || !project || !selected) return <Navigate to="/unauthorized" replace />;
 
-  const listSection = section === "batches" || section === "members" || section === "datasets";
+  const listSection =
+    section === "batches" ||
+    section === "members" ||
+    section === "datasets" ||
+    section === "ml-backends";
   const [workbench] = projectWorkbenchEntries(project, capabilities, location);
   const WorkbenchIcon = workbench?.role === "reviewer" ? ClipboardCheck : Target;
   const statusLabel = PROJECT_STATUS_LABELS[project.status as ProjectStatus];
@@ -106,41 +108,47 @@ export function ProjectSettingsPage() {
             {selected.label}
           </h1>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {superAdmin && (
-            <Link
-              to={`/audit?target_type=project&target_id=${project.id}`}
-              title="查看该项目的完整审计时间线"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              <Activity aria-hidden="true" />
-              <span>审计追溯</span>
-            </Link>
-          )}
-          {hasCapability("project.read") && (
-            <Link
-              to={`/projects/${project.id}/data-manager`}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              <Database aria-hidden="true" />
-              <span>Data Manager</span>
-            </Link>
-          )}
-          {workbench && (
-            <Link to={workbench.to} className={buttonVariants({ size: "sm" })}>
-              <WorkbenchIcon aria-hidden="true" />
-              <span>{workbench.label}</span>
-            </Link>
-          )}
-        </div>
+        {section === "general" && (
+          <div className="flex flex-wrap gap-2">
+            {superAdmin && (
+              <Link
+                to={`/audit?target_type=project&target_id=${project.id}`}
+                title="查看该项目的完整审计时间线"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                <Activity aria-hidden="true" />
+                <span>审计追溯</span>
+              </Link>
+            )}
+            {hasCapability("project.read") && (
+              <Link
+                to={`/projects/${project.id}/data-manager`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                <TableProperties aria-hidden="true" />
+                <span>Data Manager</span>
+              </Link>
+            )}
+            {workbench && (
+              <Link to={workbench.to} className={buttonVariants({ size: "sm" })}>
+                <WorkbenchIcon aria-hidden="true" />
+                <span>{workbench.label}</span>
+              </Link>
+            )}
+          </div>
+        )}
       </header>
 
       <section
         key={`${project.id}:${section}`}
         aria-labelledby="project-settings-heading"
-        className={listSection ? listStyles.pane : "min-w-0"}
+        className={
+          listSection
+            ? `${listStyles.pane} border-t border-border pt-5`
+            : "min-w-0 border-t border-border pt-5"
+        }
       >
-        {section === "general" && <GeneralSection project={project} />}
+        {section === "general" && <GeneralSection project={project} canChangeOwner={superAdmin} />}
         {section === "readiness" && <ProjectReadinessSection project={project} />}
         {section === "classes" && <ClassesSection project={project} />}
         {section === "members" && <MembersSection project={project} />}
@@ -150,8 +158,6 @@ export function ProjectSettingsPage() {
         {section === "rendering" && <RenderingConfigSection project={project} />}
         {section === "video-sampling" && <VideoSamplingSection project={project} />}
         {section === "annotation-guide" && <AnnotationGuideSection project={project} />}
-        {section === "owner" && <OwnerSection project={project} />}
-        {section === "danger" && <DangerSection project={project} />}
       </section>
     </>
   );

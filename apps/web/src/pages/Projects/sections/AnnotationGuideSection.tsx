@@ -1,7 +1,10 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { PageSection } from "@/components/layout/PageSection";
+import { Button } from "@/components/shadcn/ui/button";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { useUpdateProject } from "@/hooks/useProjects";
@@ -10,7 +13,6 @@ import { useGuideAssets } from "@/hooks/useGuideAssets";
 import { ANNOTATION_GUIDE_STARTER } from "@/components/markdown/markdownGuideStarter";
 import type { GuideAssetEntry, ProjectResponse, ProjectUpdatePayload } from "@/api/projects";
 
-const DESCRIPTION_CLASS = "m-0 text-xs leading-relaxed text-muted-foreground";
 const PLACEHOLDER_CLASS =
   "rounded-md border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground";
 const AUTO_SAVE_DELAY_MS = 1000;
@@ -169,6 +171,9 @@ function AnnotationGuideProjectBody({
   const [assets, setAssets] = useState<GuideAssetEntry[]>(initialAssets);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(startingStatus);
   const [saveError, setSaveError] = useState<string | null>(startingError);
+  const [deleteTarget, setDeleteTarget] = useState<GuideAssetEntry | null>(null);
+  const [deletingAsset, setDeletingAsset] = useState(false);
+  const [deleteAssetError, setDeleteAssetError] = useState("");
   const [ownerGeneration] = useState(() => claimGuideOwner(ownerKey));
 
   const draftRef = useRef(startingMarkdown);
@@ -570,16 +575,21 @@ function AnnotationGuideProjectBody({
   );
 
   const handleDeleteAsset = useCallback(
-    async (key: string) => {
+    async (asset: GuideAssetEntry) => {
       const epoch = projectEpochRef.current;
+      setDeletingAsset(true);
+      setDeleteAssetError("");
       try {
-        await deleteAsset(key);
+        await deleteAsset(asset.key);
         if (!ownerActiveRef.current || !isCurrent() || epoch !== projectEpochRef.current) return;
-        setAssets((previous) => previous.filter((asset) => asset.key !== key));
+        setAssets((previous) => previous.filter((item) => item.key !== asset.key));
+        setDeleteTarget(null);
         pushToast({ msg: "已删除指引图片", kind: "success" });
       } catch (error: unknown) {
         if (!ownerActiveRef.current || !isCurrent() || epoch !== projectEpochRef.current) return;
-        pushToast({ msg: getSaveErrorMessage(error), kind: "warning" });
+        setDeleteAssetError(getSaveErrorMessage(error));
+      } finally {
+        setDeletingAsset(false);
       }
     },
     [deleteAsset, isCurrent, pushToast],
@@ -591,100 +601,177 @@ function AnnotationGuideProjectBody({
   }, [handleDraftChange]);
 
   const saveButtonLabel = saveStatus === "failed" ? "重试保存" : "保存";
+  const deleteTargetReferenced = deleteTarget ? draft.includes(deleteTarget.key) : false;
 
   return (
-    <section>
-      <div className="px-4 py-3.5">
-        <h3 className="text-sm font-semibold">标注指引</h3>
-        <p className="m-0 mt-1 text-xs text-muted-foreground">
-          支持可视化 Markdown、源码和 GFM 表格；拖拽或粘贴图片会上传到当前项目资源。
-          标注员可通过工作台顶栏的「标注指引」按钮打开阅读窗口。 停止输入后自动保存，也可手动保存。
-        </p>
-      </div>
-      <div className="flex flex-col gap-3 p-4">
-        <Suspense fallback={<div className={PLACEHOLDER_CLASS}>编辑器加载中…</div>}>
-          <MarkdownEditor
-            key={project.id}
-            value={draft}
-            onChange={handleDraftChange}
-            onUploadImage={handleUpload}
-            onBlur={handleAutoSave}
-            documentId={project.id}
-            label="标注指引编辑器"
-            variant="document"
-            resolveImage={resolveImage}
-            imageScope={imageScope}
-            placeholder="输入类别定义、易混淆边界和典型反例…"
-          />
-        </Suspense>
+    <div className="w-full min-w-0 space-y-6">
+      <PageSection
+        title="指引正文"
+        description="支持可视化 Markdown、源码和 GFM 表格；拖拽或粘贴图片会自动上传到当前项目资源。停止输入后自动保存，也可手动保存。"
+      >
+        <div className="space-y-3">
+          <div className="[&_.ProseMirror]:max-w-[72ch]">
+            <Suspense fallback={<div className={PLACEHOLDER_CLASS}>编辑器加载中…</div>}>
+              <MarkdownEditor
+                key={project.id}
+                value={draft}
+                onChange={handleDraftChange}
+                onUploadImage={handleUpload}
+                onBlur={handleAutoSave}
+                documentId={project.id}
+                label="标注指引编辑器"
+                variant="document"
+                resolveImage={resolveImage}
+                imageScope={imageScope}
+                placeholder="输入类别定义、易混淆边界和典型反例…"
+              />
+            </Suspense>
+          </div>
 
-        {!draft.trim() && (
-          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <span className="text-xs text-muted-foreground">
-              从类别定义、边界规则和复核清单开始。
+          {!draft.trim() && (
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                从类别定义、边界规则和复核清单开始。
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleStarter}
+                data-testid="guide-starter"
+              >
+                插入指引模板
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+            <span
+              className="text-xs text-muted-foreground"
+              role="status"
+              aria-live="polite"
+              data-testid="guide-save-status"
+            >
+              {saveStatus === "saving" ? (
+                "保存中…"
+              ) : saveStatus === "pending" ? (
+                "等待自动保存…"
+              ) : saveStatus === "failed" ? (
+                <CopyableError message={`保存失败：${saveError ?? "请重试"}`} />
+              ) : (
+                "已保存"
+              )}
             </span>
-            <Button size="sm" variant="ghost" onClick={handleStarter} data-testid="guide-starter">
-              插入指引模板
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleExplicitSave}
+              disabled={saveStatus === "saving"}
+              data-testid="guide-save"
+            >
+              {saveButtonLabel}
             </Button>
           </div>
-        )}
-
-        {assets.length > 0 && (
-          <>
-            <p className={DESCRIPTION_CLASS}>已上传图片资源</p>
-            <ScrollArea
-              as="ul"
-              className="m-0 max-h-[200px] list-none overflow-auto rounded-md border border-border p-0"
-              data-testid="guide-asset-list"
-            >
-              {assets.map((asset) => (
-                <li
-                  className="flex items-center gap-2 border-b border-border px-2.5 py-1.5 text-xs last:border-b-0"
-                  key={asset.key}
-                >
-                  <span title={asset.key}>{asset.original_name}</span>
-                  <span className="text-muted-foreground">{(asset.size / 1024).toFixed(1)} KB</span>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteAsset(asset.key)}
-                    className="ml-auto cursor-pointer appearance-none rounded-sm border border-border bg-transparent px-2 py-0.5 text-xs text-status-danger"
-                  >
-                    删除
-                  </button>
-                </li>
-              ))}
-            </ScrollArea>
-          </>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span
-            className="text-xs text-muted-foreground"
-            role="status"
-            aria-live="polite"
-            data-testid="guide-save-status"
-          >
-            {saveStatus === "saving" ? (
-              "保存中…"
-            ) : saveStatus === "pending" ? (
-              "等待自动保存"
-            ) : saveStatus === "failed" ? (
-              <CopyableError message={`保存失败：${saveError ?? "请重试"}`} />
-            ) : (
-              "已保存"
-            )}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={handleExplicitSave}
-            disabled={saveStatus === "saving"}
-            data-testid="guide-save"
-          >
-            {saveButtonLabel}
-          </Button>
         </div>
-      </div>
-    </section>
+      </PageSection>
+
+      {assets.length > 0 && (
+        <PageSection
+          title="已上传图片资源"
+          description="删除图片前请确认指引正文中不再引用，以免出现断图。"
+          className="border-t border-border pt-6"
+        >
+          <ScrollArea
+            as="ul"
+            className="max-h-[240px] divide-y divide-border overflow-auto overscroll-contain rounded-xl border border-border bg-card"
+            data-testid="guide-asset-list"
+          >
+            {assets.map((asset) => (
+              <li
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                key={asset.key}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-foreground wrap-anywhere">
+                    {asset.original_name}
+                  </div>
+                  <div className="font-mono text-muted-foreground tabular-nums">
+                    {(asset.size / 1024).toFixed(1)} KB
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`删除图片 ${asset.original_name}`}
+                  onClick={() => {
+                    setDeleteAssetError("");
+                    setDeleteTarget(asset);
+                  }}
+                  className="shrink-0 text-muted-foreground hover:bg-status-danger-soft hover:text-status-danger"
+                >
+                  <Trash2 aria-hidden="true" />
+                  删除
+                </Button>
+              </li>
+            ))}
+          </ScrollArea>
+        </PageSection>
+      )}
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={deletingAsset ? () => {} : () => setDeleteTarget(null)}
+        title="确认删除指引图片"
+        width={440}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={deletingAsset}
+              onClick={() => setDeleteTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={deletingAsset}
+              onClick={() => deleteTarget && void handleDeleteAsset(deleteTarget)}
+            >
+              {deletingAsset ? "删除中…" : "确认删除"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p className="wrap-anywhere">
+            确定删除图片资源{" "}
+            <strong className="text-foreground">{deleteTarget?.original_name}</strong>（
+            <span className="tabular-nums">
+              {deleteTarget ? (deleteTarget.size / 1024).toFixed(1) : "0"} KB
+            </span>
+            ）？此操作不可恢复。
+          </p>
+          {deleteTargetReferenced && (
+            <p
+              role="alert"
+              className="rounded-md border border-status-caution/40 bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution"
+            >
+              当前标注指引正文中仍引用了此图片，删除后文档中的对应图片将无法显示。
+            </p>
+          )}
+          {deleteAssetError && (
+            <p role="alert" className="text-xs text-status-danger">
+              删除失败：{deleteAssetError}
+            </p>
+          )}
+        </div>
+      </Modal>
+    </div>
   );
 }

@@ -10,25 +10,31 @@ export function bindSettingsHistoryGuard() {
   return () => window.removeEventListener("popstate", onPopState);
 }
 
-export function useUnsavedSettingsGuard(dirty: boolean): (proceed: () => void) => void {
+export function useUnsavedSettingsGuard(
+  dirty: boolean,
+  title = "当前页面有未保存修改，确定离开吗？",
+): (proceed: () => void) => void {
   const navigation = useContext(UNSAFE_NavigationContext);
   const pendingRef = useRef(false);
 
-  const confirmLeaveAndRun = useCallback((proceed: () => void) => {
-    if (pendingRef.current) return;
-    pendingRef.current = true;
-    void confirmDialog({
-      title: "系统设置有未保存修改，确定离开吗？",
-      confirmLabel: "离开",
-      cancelLabel: "留在本页",
-    })
-      .then((leave) => {
-        if (leave) proceed();
+  const confirmLeaveAndRun = useCallback(
+    (proceed: () => void) => {
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+      void confirmDialog({
+        title,
+        confirmLabel: "离开",
+        cancelLabel: "留在本页",
       })
-      .finally(() => {
-        pendingRef.current = false;
-      });
-  }, []);
+        .then((leave) => {
+          if (leave) proceed();
+        })
+        .finally(() => {
+          pendingRef.current = false;
+        });
+    },
+    [title],
+  );
 
   useEffect(() => {
     if (!dirty || !navigation) return;

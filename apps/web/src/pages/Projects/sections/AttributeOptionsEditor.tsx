@@ -1,11 +1,10 @@
-import { useState, type KeyboardEvent } from "react";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
+import { useId, useState, type KeyboardEvent } from "react";
+import { Check, List, Tag, X } from "lucide-react";
 import type { AttributeFieldOption } from "@/api/projects";
-import { LABEL_CLASS } from "./formClasses";
-
-const CONTROL_CLASS =
-  "box-border h-(--sc-ctrl-h-sm) w-full appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-0 text-sm leading-none text-foreground outline-none [font-family:inherit]";
+import { Button } from "@/components/shadcn/ui/button";
+import { Input } from "@/components/shadcn/ui/input";
+import { Textarea } from "@/components/shadcn/ui/textarea";
+import { cn } from "@/lib/utils";
 
 export function parseOptionToken(raw: string): AttributeFieldOption | null {
   const s = raw.trim();
@@ -57,6 +56,7 @@ interface Props {
 }
 
 export function AttributeOptionsEditor({ value, onChange }: Props) {
+  const idPrefix = useId();
   const [bulkText, setBulkText] = useState<string | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [addText, setAddText] = useState("");
@@ -85,31 +85,33 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
 
     return (
       <div>
-        <div className="mb-1.5 flex items-center justify-between">
-          <label className={`${LABEL_CLASS} mb-0`}>选项（每行一个，格式 value:label）</label>
-          <Button size="xs" variant="ghost" onClick={() => setBulkText(null)}>
-            <Icon name="tag" size={11} />
-            返回 chip
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label htmlFor={`${idPrefix}-bulk`} className="text-xs font-medium text-muted-foreground">
+            选项列表（每行一项，格式：值:显示名）
+          </label>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setBulkText(null)}>
+            <Tag aria-hidden="true" />
+            返回标签视图
           </Button>
         </div>
-        <textarea
+        <Textarea
+          id={`${idPrefix}-bulk`}
           value={bulkText}
           onChange={(e) => {
             setBulkText(e.target.value);
             onChange(parseOptionLines(e.target.value));
           }}
-          rows={Math.min(Math.max(parsed.length + 1, 3), 14)}
+          rows={Math.min(Math.max(parsed.length + 1, 3), 12)}
           placeholder={"car:小车\ntruck:卡车"}
-          aria-label="批量编辑选项"
-          className="box-border w-full resize-y appearance-none rounded-sm border border-border bg-muted px-(--sc-ctrl-px-sm) py-1.5 font-mono text-xs leading-relaxed text-foreground outline-none"
+          className="font-mono text-xs"
         />
-        <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{parsed.length} 个选项</span>
+        <div className="mt-1.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+          <span>共 {parsed.length} 个有效选项</span>
           {invalid > 0 && (
-            <span className="text-status-danger">{invalid} 行缺少 value，已忽略</span>
+            <span className="text-status-danger">{invalid} 行缺少选项值，已忽略</span>
           )}
           {dropped > 0 && (
-            <span className="text-status-danger">{dropped} 行 value 重复，已忽略</span>
+            <span className="text-status-danger">{dropped} 行选项值重复，已忽略</span>
           )}
         </div>
       </div>
@@ -118,9 +120,12 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
 
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <label className={`${LABEL_CLASS} mb-0`}>选项</label>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label htmlFor={`${idPrefix}-add`} className="text-xs font-medium text-muted-foreground">
+          枚举选项（{value.length}）
+        </label>
         <Button
+          type="button"
           size="xs"
           variant="ghost"
           onClick={() => {
@@ -128,7 +133,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
             setBulkText(serializeOptionLines(value));
           }}
         >
-          <Icon name="list" size={11} />
+          <List aria-hidden="true" />
           批量编辑
         </Button>
       </div>
@@ -138,7 +143,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
           {value.map((o, i) =>
             editingIndex === i ? (
               <InlineOptionEdit
-                key={i}
+                key={`${o.value}-${i}`}
                 option={o}
                 onCancel={() => setEditingIndex(null)}
                 onCommit={(next) => {
@@ -148,7 +153,7 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
               />
             ) : (
               <OptionChip
-                key={i}
+                key={`${o.value}-${i}`}
                 option={o}
                 duplicate={dup.has(o.value)}
                 onEdit={() => setEditingIndex(i)}
@@ -159,26 +164,33 @@ export function AttributeOptionsEditor({ value, onChange }: Props) {
         </div>
       )}
 
-      <input
-        value={addText}
-        onChange={(e) => setAddText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commitAdd();
-          } else if (e.key === "Backspace" && addText === "" && value.length > 0) {
-            e.preventDefault();
-            removeAt(value.length - 1);
-          }
-        }}
-        onBlur={commitAdd}
-        placeholder="添加选项，回车确认（car:小车），可粘贴逗号分隔的多个"
-        aria-label="添加选项"
-        className={`${CONTROL_CLASS} border-dashed bg-transparent`}
-      />
+      <div className="flex items-center gap-2">
+        <Input
+          id={`${idPrefix}-add`}
+          value={addText}
+          onChange={(e) => setAddText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              commitAdd();
+            } else if (e.key === "Backspace" && addText === "" && value.length > 0) {
+              e.preventDefault();
+              removeAt(value.length - 1);
+            }
+          }}
+          onBlur={commitAdd}
+          placeholder="输入 值:显示名（如 car:小车），回车添加，支持逗号分隔"
+          className="h-(--sc-ctrl-h-sm) flex-1"
+        />
+        <Button type="button" size="sm" variant="outline" onClick={commitAdd}>
+          添加
+        </Button>
+      </div>
 
       {dup.size > 0 && (
-        <div className="mt-1 text-xs text-status-danger">value 重复：{[...dup].join("、")}</div>
+        <p role="alert" className="mt-1.5 text-xs text-status-danger">
+          选项值重复：{[...dup].join("、")}
+        </p>
       )}
     </div>
   );
@@ -197,30 +209,31 @@ function OptionChip({
 }) {
   return (
     <span
-      className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-xs ${
+      className={cn(
+        "inline-flex h-(--sc-ctrl-h-xs) items-center gap-1 rounded-md border ps-2 pe-1 text-xs",
         duplicate
-          ? "border-status-danger/60 bg-status-danger-soft text-status-danger"
-          : "border-border bg-card text-foreground"
-      }`}
+          ? "border-destructive/60 bg-status-danger-soft text-status-danger"
+          : "border-border bg-card text-foreground",
+      )}
     >
       <button
         type="button"
         onClick={onEdit}
-        title={`编辑「${option.label}」(value=${option.value})`}
-        className="inline-flex items-center gap-1.5"
+        aria-label={`编辑选项 ${option.label}`}
+        className="inline-flex items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
       >
-        {option.label}
+        <span>{option.label}</span>
         {option.value !== option.label && (
-          <code className="text-xs text-muted-foreground">{option.value}</code>
+          <code className="font-mono text-xs text-muted-foreground">{option.value}</code>
         )}
       </button>
       <button
         type="button"
         onClick={onRemove}
-        title={`删除「${option.label}」`}
-        className="text-muted-foreground hover:text-foreground"
+        aria-label={`删除选项 ${option.label}`}
+        className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground hover:text-status-danger focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <Icon name="x" size={10} />
+        <X aria-hidden="true" className="size-3" />
       </button>
     </span>
   );
@@ -249,33 +262,34 @@ function InlineOptionEdit({
   };
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-primary/60 bg-card p-1">
-      <input
+    <span className="inline-flex items-center gap-1 rounded-md border border-foreground bg-card p-1">
+      <Input
         autoFocus
         value={draft.value}
         onChange={(e) => setDraft({ ...draft, value: e.target.value })}
         onKeyDown={onKeyDown}
-        placeholder="value"
-        aria-label="选项 value"
-        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground outline-none"
+        placeholder="选项值"
+        aria-label="选项值"
+        className="h-6 w-24 px-1.5 font-mono text-xs"
       />
-      <input
+      <Input
         value={draft.label}
         onChange={(e) => setDraft({ ...draft, label: e.target.value })}
         onKeyDown={onKeyDown}
         placeholder="显示名"
         aria-label="选项显示名"
-        className="w-24 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-xs text-foreground outline-none"
+        className="h-6 w-24 px-1.5 text-xs"
       />
-      <button
+      <Button
         type="button"
+        size="icon-xs"
+        variant="ghost"
         onClick={commit}
         disabled={!valid}
-        title="确认"
-        className="text-muted-foreground hover:text-foreground disabled:opacity-40"
+        aria-label="确认选项"
       >
-        <Icon name="check" size={11} />
-      </button>
+        <Check aria-hidden="true" />
+      </Button>
     </span>
   );
 }

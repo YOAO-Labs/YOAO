@@ -13,25 +13,27 @@ const SETTINGS_SECTIONS = [
   { key: "rendering", label: "工作台规范" },
   { key: "video-sampling", label: "视频采样" },
   { key: "annotation-guide", label: "标注指引" },
-  { key: "owner", label: "负责人" },
-  { key: "danger", label: "危险操作" },
 ] as const;
 
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function getProjectSettingsNavigation(
   project: ProjectResponse,
-  canChangeOwner: boolean,
+  _canChangeOwner: boolean,
   search: string,
 ) {
   const sections = SETTINGS_SECTIONS.filter(({ key }) => {
-    if (key === "owner") return canChangeOwner;
     if (key === "video-sampling") return project.data_type === "video";
     if (key === "annotation-guide") return ANNOTATION_GUIDE_UI_ENABLED;
     return true;
   });
   const requested = new URLSearchParams(search).get("section");
-  const key = requested === "attributes" ? "classes" : requested;
+  const key =
+    requested === "attributes"
+      ? "classes"
+      : requested === "owner" || requested === "danger"
+        ? "general"
+        : requested;
   return {
     sections,
     selected: sections.find((section) => section.key === key) ?? SETTINGS_SECTIONS[0],

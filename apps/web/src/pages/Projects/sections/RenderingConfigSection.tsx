@@ -1,38 +1,72 @@
-import { useState } from "react";
-import { Card } from "@/components/ui/Card";
-import { useToastStore } from "@/components/ui/Toast";
+import { useMemo, useState } from "react";
+import type { ProjectRenderingConfig, ProjectResponse } from "@/api/projects";
+import { PageSection } from "@/components/layout/PageSection";
 import { useUpdateProject } from "@/hooks/useProjects";
-import type { ProjectResponse, ProjectRenderingConfig } from "@/api/projects";
+import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
+import { useUnsavedWarning } from "@/hooks/useUnsavedWarning";
 import { RenderingConfigEditor } from "./RenderingConfigEditor";
+import { SettingsSaveBar, type SaveBarStatus } from "./settingsPrimitives";
 
 export function RenderingConfigSection({ project }: { project: ProjectResponse }) {
-  const pushToast = useToastStore((s) => s.push);
   const update = useUpdateProject(project.id);
-  const [draft, setDraft] = useState<ProjectRenderingConfig>(project.rendering_config ?? {});
+  const confirmed = useMemo<ProjectRenderingConfig>(
+    () => project.rendering_config ?? {},
+    [project.rendering_config],
+  );
+  const [draft, setDraft] = useState<ProjectRenderingConfig>(confirmed);
+  const [didSave, setDidSave] = useState(false);
 
-  const onChange = (next: ProjectRenderingConfig) => {
+  const dirty = JSON.stringify(draft) !== JSON.stringify(confirmed);
+  useUnsavedWarning(dirty);
+  useUnsavedSettingsGuard(dirty, "工作台规范有未保存修改，确定离开吗？");
+
+  const handleChange = (next: ProjectRenderingConfig) => {
     setDraft(next);
+    setDidSave(false);
+    if (update.isError) update.reset();
+  };
+
+  const handleSave = () => {
     update.mutate(
-      { rendering_config: next },
+      { rendering_config: draft },
       {
-        onError: () => pushToast({ msg: "保存失败", kind: "warning" }),
+        onSuccess: () => setDidSave(true),
       },
     );
   };
 
+  const handleDiscard = () => {
+    setDraft(confirmed);
+    setDidSave(false);
+    update.reset();
+  };
+
+  const saveStatus: SaveBarStatus = update.isPending
+    ? "saving"
+    : update.isError
+      ? "error"
+      : dirty
+        ? "dirty"
+        : didSave
+          ? "saved"
+          : "idle";
+
   return (
-    <Card>
-      <div className="px-4 py-3.5">
-        <h3 className="text-sm font-semibold">工作台规范（项目级覆盖）</h3>
-        <p className="m-0 mt-1 text-xs text-muted-foreground">
-          项目级覆盖优先于成员的个人「标注偏好」，也可锁定 3D 新框尺寸、关键帧复制策略和 AI
-          追踪默认模型。
-        </p>
-      </div>
-      <div className="p-4">
-        <RenderingConfigEditor value={draft} onChange={onChange} disabled={update.isPending} />
-        {update.isPending && <div className="mt-3 text-xs text-muted-foreground">保存中…</div>}
-      </div>
-    </Card>
+    <div className="w-full min-w-0">
+      <PageSection
+        title="工作台规范（项目级覆盖）"
+        description="项目级覆盖优先于成员的个人「标注偏好」，也可锁定 3D 新框尺寸、关键帧复制策略和 AI 追踪默认模型。"
+      >
+        <RenderingConfigEditor value={draft} onChange={handleChange} disabled={update.isPending} />
+      </PageSection>
+
+      <SettingsSaveBar
+        status={saveStatus}
+        errorMessage={update.isError ? update.error.message : undefined}
+        onSave={handleSave}
+        onRetry={handleSave}
+        onDiscard={handleDiscard}
+      />
+    </div>
   );
 }

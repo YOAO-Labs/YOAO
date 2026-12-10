@@ -1,5 +1,6 @@
 import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
+import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { TOOL_UNIT_GROUPS, type ProjectDataType, type ToolUnitId } from "@/constants/toolUnits";
 import type { UnitBindingMap } from "./useProjectToolBindings";
@@ -28,31 +29,30 @@ export function ToolUnitTabs({
       onValueChange={(next) => onSelect(next as ToolUnitId)}
       activation="manual"
     >
-      <TabsList className="mb-3 flex-wrap" aria-label="工具单位">
+      <TabsList aria-label="工具单位">
         {visible.map((g) => {
           const ub = bindings[g.id];
           const enabled = !!ub?.enabled;
           const label = toolUnitLabel(g.id, g.label, dataType);
+          const count = ub?.classRows.length ?? 0;
           return (
-            <div key={g.id} className="inline-flex items-center gap-1">
+            <div key={g.id} className="inline-flex shrink-0 items-center gap-1">
               {allowToggle && onToggle && (
                 <input
                   type="checkbox"
                   checked={enabled}
                   onChange={(e) => onToggle(g.id, e.target.checked)}
-                  className="mx-0.5 ml-1 cursor-pointer accent-primary"
+                  className="mx-0.5 ms-1 cursor-pointer accent-primary"
                   aria-label={enabled ? `禁用 ${label}` : `启用 ${label}`}
                   title={enabled ? "点击禁用此工具单位" : "点击启用此工具单位"}
                 />
               )}
-              <TabsTab value={g.id} className={enabled ? undefined : "opacity-50"}>
-                <Icon name={g.icon} size={12} />
+              <TabsTab value={g.id} className="gap-1.5">
+                <Icon name={g.icon} size={13} aria-hidden="true" />
                 <span>{label}</span>
-                {ub && ub.classRows.length > 0 && (
-                  <span className="rounded-full bg-muted px-1.5 py-px text-xs text-muted-foreground">
-                    {ub.classRows.length}
-                  </span>
-                )}
+                <Badge variant={enabled ? "outline" : "default"} className="tabular-nums">
+                  {enabled ? count : "未启用"}
+                </Badge>
               </TabsTab>
             </div>
           );

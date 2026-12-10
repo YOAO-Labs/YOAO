@@ -9,7 +9,7 @@ import { initThemeFromStorage } from "./hooks/useTheme";
 import { mountOverlayScrollbars } from "./lib/overlayScrollbars";
 import { bindAuthQueryCache } from "./stores/authQueryCache";
 import { bindAuthStorage } from "./stores/authStore";
-import { bindSettingsHistoryGuard } from "./pages/Settings/useUnsavedSettingsGuard";
+import { bindSettingsHistoryGuard } from "./hooks/useUnsavedSettingsGuard";
 import { bootstrapWorkbenchRoute } from "./utils/workbenchBootstrap";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";

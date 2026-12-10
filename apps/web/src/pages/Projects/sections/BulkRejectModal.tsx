@@ -1,11 +1,10 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Button } from "@/components/shadcn/ui/button";
+import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
+import { FORM_HINT_CLASS, FORM_LABEL_CLASS } from "./settingsPrimitives";
 
 const FEEDBACK_MAX = 500;
-
-const TEXTAREA_BASE =
-  "min-h-[100px] resize-y appearance-none rounded-sm border border-border bg-background px-2.5 py-2 text-sm text-foreground [font:inherit]";
 
 export function BulkRejectModal({
   count,
@@ -18,43 +17,85 @@ export function BulkRejectModal({
   onSubmit: (feedback: string) => void;
   pending: boolean;
 }) {
+  const inputId = useId();
+  const hintId = useId();
   const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
   const trimmed = feedback.trim();
   const tooLong = trimmed.length > FEEDBACK_MAX;
-  const canSubmit = trimmed.length > 0 && !tooLong && !pending;
+
+  const handleConfirm = () => {
+    if (!trimmed) {
+      setError("请填写驳回原因后再确认。");
+      return;
+    }
+    if (tooLong) {
+      setError(`驳回原因超出 ${FEEDBACK_MAX} 字上限，请精简后再提交。`);
+      return;
+    }
+    setError("");
+    onSubmit(trimmed);
+  };
 
   return (
-    <Modal open title={`批量驳回 ${count} 个批次`} onClose={onClose}>
-      <div className="flex flex-col gap-3 text-sm">
-        <p className="m-0 text-muted-foreground">
-          所选「审核中」批次将全部变为「已退回」，已提交质检 /
-          已通过的任务回退到待标注，标注内容保留。同一条反馈留言将发送给各批次的被分派标注员。
-        </p>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">
-            驳回原因 / 留言（必填，{trimmed.length}/{FEEDBACK_MAX}）
-          </span>
-          <textarea
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-            placeholder="请说明需要标注员重做的具体问题…"
-            rows={5}
-            className={`${TEXTAREA_BASE} ${tooLong ? "border-rose-500" : ""}`}
-            autoFocus
-          />
-          {tooLong && (
-            <span className="text-xs text-status-danger">超出 {FEEDBACK_MAX} 字上限</span>
-          )}
-        </label>
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>取消</Button>
+    <Modal
+      open
+      title={`批量驳回 ${count} 个批次`}
+      onClose={pending ? () => {} : onClose}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={pending} onClick={onClose}>
+            取消
+          </Button>
           <Button
-            variant="danger"
-            onClick={() => canSubmit && onSubmit(trimmed)}
-            disabled={!canSubmit}
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={pending}
+            onClick={handleConfirm}
           >
             {pending ? "驳回中…" : `确认驳回 ${count} 个批次`}
           </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          所选「审核中」批次将变为「已退回」，已提交审核或已通过的任务回退到待标注，已有标注保留。同一条反馈将发送给各批次的被分派标注员。
+        </p>
+        <div>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label htmlFor={inputId} className={`${FORM_LABEL_CLASS} mb-0`}>
+              驳回原因与反馈（必填）
+            </label>
+            <span
+              className={`text-xs tabular-nums ${tooLong ? "text-status-danger" : "text-muted-foreground"}`}
+            >
+              {trimmed.length}/{FEEDBACK_MAX}
+            </span>
+          </div>
+          <Textarea
+            id={inputId}
+            aria-describedby={hintId}
+            aria-invalid={tooLong || Boolean(error) ? true : undefined}
+            value={feedback}
+            disabled={pending}
+            onChange={(e) => {
+              setFeedback(e.target.value);
+              if (error) setError("");
+            }}
+            placeholder="请说明需要标注员重做的具体问题…"
+            rows={5}
+            autoFocus
+          />
+          <p id={hintId} className={FORM_HINT_CLASS}>
+            请具体指出漏标、错标或边界问题，方便标注员快速修正。
+          </p>
+          {(error || tooLong) && (
+            <p role="alert" className="mt-1.5 text-xs text-status-danger">
+              {error || `超出 ${FEEDBACK_MAX} 字上限`}
+            </p>
+          )}
         </div>
       </div>
     </Modal>

@@ -1058,6 +1058,8 @@ async def list_batch_audit_logs(
         AuditAction.BULK_BATCH_DELETE.value,
         AuditAction.BULK_BATCH_REASSIGN.value,
         AuditAction.BULK_BATCH_ACTIVATE.value,
+        AuditAction.BULK_BATCH_APPROVE.value,
+        AuditAction.BULK_BATCH_REJECT.value,
     )
     direct = (audit_event.target_type == "batch") & (
         audit_event.target_id == str(batch_id)
