@@ -209,6 +209,7 @@ export function ContextToolbar({
           } as CSSProperties
         }
         className={cn(
+          "cursor-default",
           rail
             ? canvasPointerActive
               ? "pointer-events-none relative h-9 shrink-0 max-w-full"
