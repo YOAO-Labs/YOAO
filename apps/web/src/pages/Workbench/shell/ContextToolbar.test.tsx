@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ContextToolbar } from "./ContextToolbar";
 import { ContextToolbarRail } from "./workbenchToolbarChrome";
 
-function renderToolbar(onAction = vi.fn()) {
+function renderToolbar(onAction = vi.fn(), onPanelAction = vi.fn()) {
   return render(
     <div>
       <div data-testid="stage-canvas" />
@@ -22,7 +22,13 @@ function renderToolbar(onAction = vi.fn()) {
             },
           ]}
         >
-          {() => <div>高级设置</div>}
+          {() => (
+            <div>
+              <button type="button" onClick={onPanelAction}>
+                面板设置项
+              </button>
+            </div>
+          )}
         </ContextToolbar>
       </ContextToolbarRail>
     </div>,
@@ -65,5 +71,24 @@ describe("ContextToolbar canvas priority", () => {
 
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(document.activeElement).not.toBe(actionButton);
+  });
+
+  it("allows clicking controls inside the expanded L3 panel without closing or losing priority", async () => {
+    const onPanelAction = vi.fn();
+    renderToolbar(vi.fn(), onPanelAction);
+
+    fireEvent.click(screen.getByTestId("geometry-settings-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "更多 矩形 工具" }));
+
+    const panel = await screen.findByTestId("geometry-toolbar");
+    const panelButton = await screen.findByRole("button", { name: "面板设置项" });
+
+    fireEvent.pointerDown(panelButton);
+    fireEvent.mouseDown(panelButton);
+    fireEvent.click(panelButton);
+
+    expect(onPanelAction).toHaveBeenCalledTimes(1);
+    expect(panel.getAttribute("aria-hidden")).toBeNull();
+    expect(panel.className).toContain("pointer-events-auto");
   });
 });
