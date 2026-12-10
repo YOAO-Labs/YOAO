@@ -6,14 +6,14 @@ import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { SelectionCheckbox } from "@/components/ui/SelectionBar";
+import { SelectionBar, SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { useToastStore } from "@/components/ui/Toast";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useMyBatches } from "@/hooks/useDashboard";
+import { cn } from "@/lib/utils";
 import { ApiError } from "@/api/client";
 import { batchesApi } from "@/api/batches";
 import type { MyBatchItem } from "@/api/dashboard";
@@ -81,19 +81,19 @@ function ProgressTriple({
   total: number;
 }) {
   const ROWS: { label: string; pct: number; count: number; bar: string }[] = [
-    { label: "标注中", pct: startedPct, count: startedCount, bar: "bg-chart-1" },
-    { label: "送审", pct: reviewPct, count: reviewCount, bar: "bg-amber-500" },
-    { label: "通过", pct: approvedPct, count: approvedCount, bar: "bg-emerald-500" },
+    { label: "标注中", pct: startedPct, count: startedCount, bar: "bg-status-info" },
+    { label: "送审", pct: reviewPct, count: reviewCount, bar: "bg-status-caution" },
+    { label: "通过", pct: approvedPct, count: approvedCount, bar: "bg-status-positive" },
   ];
   return (
     <div className="mt-1.5 grid max-w-[420px] gap-1">
       {ROWS.map((r) => (
         <div key={r.label} className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="flex-[0_0_36px]">{r.label}</span>
-          <div className="h-1 flex-1 overflow-hidden rounded-sm bg-muted">
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
             <ProgressFill pct={r.pct} barClass={r.bar} />
           </div>
-          <span className="mono flex-[0_0_80px] text-right text-muted-foreground">
+          <span className="flex-[0_0_80px] text-end font-sans tabular-nums text-muted-foreground">
             {r.count}/{total} · {r.pct}%
           </span>
         </div>
@@ -162,55 +162,7 @@ export function MyBatchesCard() {
     return a.batch_display_id.localeCompare(b.batch_display_id);
   });
 
-  if (initialPaused) {
-    return (
-      <div className="mt-4">
-        <Card>
-          <div className="border-b border-border px-4 py-3.5">
-            <h3 className="m-0 text-sm font-semibold">我的批次</h3>
-          </div>
-          <QueryPausedState resource="分派批次" compact />
-        </Card>
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className="mt-4">
-        <Card>
-          <div className="border-b border-border px-4 py-3.5">
-            <h3 className="m-0 text-sm font-semibold">我的批次</h3>
-          </div>
-          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-            加载中...
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  if (batchesQuery.isError && !hasBatchData) {
-    return (
-      <div className="mt-4">
-        <Card>
-          <div className="border-b border-border px-4 py-3.5">
-            <h3 className="m-0 text-sm font-semibold">我的批次</h3>
-          </div>
-          <div role="alert" className="p-4 text-sm">
-            <div className="text-status-danger">
-              <CopyableError message={batchesErrorMessage(batchesQuery.error)} />
-            </div>
-            <Button size="sm" className="mt-3" onClick={() => void batchesQuery.refetch()}>
-              重新加载
-            </Button>
-          </div>
-        </Card>
-      </div>
-    );
-  }
-
-  if (batches.length === 0 && !batchesQuery.isError) return null;
+  if (hasBatchData && batches.length === 0 && !batchesQuery.isError) return null;
 
   const submittable = sorted.filter(canBatchSubmit);
   const selectedSubmittable = submittable.filter((b) => selectedIds.has(b.batch_id));
@@ -274,54 +226,47 @@ export function MyBatchesCard() {
   };
 
   return (
-    <div className="mt-4">
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
-          <h3 className="m-0 text-sm font-semibold">
-            我的批次
-            <span className="ml-2 text-xs">
-              <Badge>{batches.length}</Badge>
-            </span>
-          </h3>
-          {submittable.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs tabular-nums text-muted-foreground">
-                已选 {selectedSubmittable.length} / {submittable.length} 可提交
-              </span>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={selectedSubmittable.length === 0 || bulkSubmitting}
-                onClick={handleBulkSubmit}
-                title="批量将选中批次提交质检"
-              >
-                <Icon name="check" size={11} />
-                批量提交质检
-              </Button>
-            </div>
-          )}
-        </div>
-        {refreshPaused && <QueryPausedNotice resource="分派批次" />}
-        {batchesQuery.isError && hasBatchData && (
-          <div
-            role="alert"
-            className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 border-l-2 border-status-caution px-3 py-2 text-xs"
-          >
-            <span className="text-muted-foreground">
-              <strong className="mr-1 text-status-caution">批次更新失败</strong>
-              <CopyableError message={batchesErrorMessage(batchesQuery.error)} /> 当前内容已保留。
-            </span>
-            <Button size="sm" onClick={() => void batchesQuery.refetch()}>
-              重新加载
-            </Button>
-          </div>
+    <section className="mt-4" aria-labelledby="my-batches-title">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-3">
+        <h3 id="my-batches-title" className="flex items-center gap-2 text-sm font-semibold">
+          我的批次
+          {hasBatchData && <Badge className="tabular-nums">{batches.length}</Badge>}
+        </h3>
+        {submittable.length > 0 && (
+          <span className="text-xs text-muted-foreground">可提交 {submittable.length} 个批次</span>
         )}
+      </header>
+      {initialPaused && <QueryPausedState resource="分派批次" compact />}
+      {isLoading && <div className={listStyles.empty}>加载中...</div>}
+      {batchesQuery.isError && (
+        <div
+          role="alert"
+          className={cn(
+            "mt-3 flex flex-wrap items-center justify-between gap-2 border-s-2 px-3 py-2 text-sm",
+            hasBatchData ? "border-status-caution" : "border-status-danger",
+          )}
+        >
+          <span className="text-muted-foreground">
+            {hasBatchData && <strong className="me-1 text-status-caution">批次更新失败</strong>}
+            <CopyableError message={batchesErrorMessage(batchesQuery.error)} />
+            {hasBatchData && " 当前内容已保留。"}
+          </span>
+          <Button size="sm" onClick={() => void batchesQuery.refetch()}>
+            重新加载
+          </Button>
+        </div>
+      )}
+      {refreshPaused && <QueryPausedNotice resource="分派批次" />}
+      <div className={listStyles.selectionHost}>
         <VirtualListViewport
           items={sorted}
           getItemKey={(b) => b.batch_id}
           estimateSize={120}
           ariaLabel="我的批次"
-          className="max-h-[min(60dvh,32rem)]"
+          className={cn(
+            "max-h-[min(60dvh,32rem)] flex-auto",
+            selectedSubmittable.length > 0 && listStyles.selectionViewportPadding,
+          )}
           listClassName="m-0 list-none px-0 py-2"
         >
           {(b) => {
@@ -339,7 +284,7 @@ export function MyBatchesCard() {
 
             const canSelect = canBatchSubmit(b);
             const submittableCount = unsubmittedTasks(b);
-            const isSelected = selectedIds.has(b.batch_id);
+            const isSelected = canSelect && selectedIds.has(b.batch_id);
             return (
               <div
                 data-selected={isSelected || undefined}
@@ -348,6 +293,7 @@ export function MyBatchesCard() {
                 {canSelect && (
                   <SelectionCheckbox
                     checked={isSelected}
+                    disabled={bulkSubmitting}
                     aria-label={`选择 ${b.batch_name}`}
                     onChange={() => toggleSelected(b.batch_id)}
                     title="选中以批量提交质检"
@@ -391,7 +337,7 @@ export function MyBatchesCard() {
                   )}
                   {b.status === "rejected" && b.review_feedback && (
                     <div
-                      className="mt-1.5 max-w-[600px] border-l-2 border-rose-500 bg-status-danger-soft px-2 py-1 text-xs text-muted-foreground"
+                      className="mt-1.5 max-w-[600px] border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-muted-foreground"
                       title={b.review_feedback}
                     >
                       <strong className="text-status-danger">驳回原因：</strong>
@@ -409,7 +355,7 @@ export function MyBatchesCard() {
                     title={`仍有 ${submittableCount} 个任务未送审；确认后整批提交`}
                     onClick={() => void confirmBatchSubmit(b, submittableCount)}
                   >
-                    <Icon name="check" size={11} />
+                    <Icon name="check" />
                     提交质检
                   </Button>
                 )}
@@ -417,7 +363,25 @@ export function MyBatchesCard() {
             );
           }}
         </VirtualListViewport>
-      </Card>
-    </div>
+        <SelectionBar
+          placement="dock"
+          count={selectedSubmittable.length}
+          label={`已选 ${selectedSubmittable.length} 个批次`}
+          ariaLabel="批次批量操作"
+          onClear={() => setSelectedIds(new Set())}
+          clearDisabled={bulkSubmitting}
+        >
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={bulkSubmitting || submittingId !== null}
+            onClick={handleBulkSubmit}
+          >
+            <Icon name="check" />
+            批量提交质检
+          </Button>
+        </SelectionBar>
+      </div>
+    </section>
   );
 }

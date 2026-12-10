@@ -3,12 +3,11 @@ import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { SectionDivider } from "@/components/ui/SectionDivider";
 import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useToastStore } from "@/components/ui/Toast";
 import { useReviewerStats, useMyRecentReviews } from "@/hooks/useDashboard";
 import { useApproveTask, useRejectTask } from "@/hooks/useTasks";
@@ -24,14 +23,13 @@ import {
   QueryPausedState,
 } from "@/pages/shared/QueryState";
 
-const CARD_TITLE = "m-0 text-sm font-semibold";
-const CARD_HEADER_PLAIN = "border-b border-border px-4 py-3.5";
-const TITLE_BADGE = "ml-2 [&_span]:text-xs";
+const SECTION_TITLE = "flex items-center gap-2 text-sm font-semibold";
+const SECTION_HEADER = "border-b border-border py-3";
 const ROW_META = "mt-0.5 text-xs text-muted-foreground";
-const ROW_TITLE_LINE = "flex items-center gap-2";
+const ROW_TITLE_LINE = "flex min-w-0 flex-wrap items-baseline gap-x-2";
 const TASK_ID = "text-xs font-semibold text-foreground";
-const FILE_NAME = "text-sm";
-const ROW_DATE = "text-xs text-muted-foreground max-md:hidden";
+const FILE_NAME = "min-w-0 truncate text-sm";
+const ROW_DATE = "text-xs text-muted-foreground max-lg:hidden";
 
 function queryErrorMessage(error: unknown, resource: string): string {
   if (error instanceof ApiError && error.status === 403) {
@@ -56,7 +54,7 @@ function QueryErrorState({
   onRetry: () => void;
 }) {
   return (
-    <div role="alert" className="border-l-2 border-status-danger px-4 py-2">
+    <div role="alert" className="border-s-2 border-status-danger px-4 py-2">
       <h2 className="text-heading font-semibold">无法加载{resource}</h2>
       <p className="mb-4 mt-2 text-sm text-muted-foreground">
         <CopyableError message={queryErrorMessage(error, resource)} />
@@ -78,10 +76,10 @@ function RefreshNotice({
   return (
     <div
       role="alert"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-l-2 border-status-caution px-3 py-2"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 border-s-2 border-status-caution px-3 py-2"
     >
       <p className="m-0 text-sm">
-        <strong className="mr-2 text-status-caution">{resource}更新失败</strong>
+        <strong className="me-2 text-status-caution">{resource}更新失败</strong>
         <span className="text-muted-foreground">
           <CopyableError message={queryErrorMessage(error, resource)} /> 当前内容已保留。
         </span>
@@ -97,6 +95,7 @@ export function ReviewerDashboard() {
   const statsQuery = useReviewerStats();
   const stats = statsQuery.data;
   const reviewingBatches = stats?.reviewing_batches ?? [];
+  const firstReviewBatch = reviewingBatches[0];
   const hasStatsData = statsQuery.data !== undefined;
   const statsLoading = statsQuery.isLoading && !hasStatsData;
   const statsInitialPaused = isInitialQueryPaused(statsQuery, hasStatsData);
@@ -171,22 +170,22 @@ export function ReviewerDashboard() {
           onRetry={() => void statsQuery.refetch()}
         />
       )}
-      {(stats.pending_tasks.length > 0 || (stats.reviewing_batches?.length ?? 0) > 0) && (
+      {(stats.pending_tasks.length > 0 || reviewingBatches.length > 0) && (
         <section className="mb-4" aria-labelledby="review-priorities-title">
-          <div className={CARD_HEADER_PLAIN}>
-            <h2 id="review-priorities-title" className={CARD_TITLE}>
+          <div className={SECTION_HEADER}>
+            <h2 id="review-priorities-title" className={SECTION_TITLE}>
               优先处理
             </h2>
             <p className="m-0 mt-1 text-xs text-muted-foreground">
               入口直接定位到当前待复核或返修重提任务
             </p>
           </div>
-          <div className="flex flex-wrap gap-2 p-3">
+          <div className="grid divide-y divide-border">
             {stats.pending_tasks.slice(0, 3).map((task) => (
               <button
                 key={task.task_id}
                 type="button"
-                className="flex min-w-[230px] flex-1 cursor-pointer items-center gap-3 rounded-md border border-border bg-card px-3 py-2.5 text-left hover:bg-muted"
+                className="flex min-w-0 items-center gap-3 px-3 py-2.5 text-start hover:bg-muted/40"
                 onClick={() =>
                   navigate(
                     buildReviewWorkbenchUrl(task.project_id, {
@@ -198,7 +197,7 @@ export function ReviewerDashboard() {
               >
                 <Icon
                   name={task.is_rework ? "refresh" : "flag"}
-                  size={15}
+                  size={16}
                   className="text-foreground"
                 />
                 <span className="min-w-0 flex-1">
@@ -207,17 +206,23 @@ export function ReviewerDashboard() {
                     {task.is_rework ? "返修重提" : "首次复核"} · {task.project_name}
                   </span>
                 </span>
-                <Icon name="chevRight" size={13} className="text-muted-foreground" />
+                <Icon
+                  name="chevRight"
+                  size={14}
+                  className="text-muted-foreground rtl:-scale-x-100"
+                />
               </button>
             ))}
-            {stats.pending_tasks.length === 0 && stats.reviewing_batches?.[0] && (
+            {stats.pending_tasks.length === 0 && firstReviewBatch && (
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => {
-                  const batch = stats.reviewing_batches![0];
-                  navigate(`/review?project=${batch.project_id}&batch=${batch.batch_id}`);
-                }}
+                className="my-2 justify-self-start"
+                onClick={() =>
+                  navigate(
+                    `/review?project=${firstReviewBatch.project_id}&batch=${firstReviewBatch.batch_id}`,
+                  )
+                }
               >
                 打开审核批次
               </Button>
@@ -278,16 +283,12 @@ export function ReviewerDashboard() {
         />
       </StatStrip>
 
-      <div className="h-4" />
-
-      <Card>
-        <div className="flex items-center justify-between border-b border-border px-4 py-3.5 max-md:flex-col max-md:items-start max-md:gap-2.5">
-          <h3 className={CARD_TITLE}>
+      <section className="mt-4" aria-labelledby="review-tasks-title">
+        <div className={SECTION_HEADER}>
+          <h3 id="review-tasks-title" className={SECTION_TITLE}>
             待审核任务
             {stats.pending_tasks.length > 0 && (
-              <span className={TITLE_BADGE}>
-                <Badge variant="warning">{stats.pending_tasks.length}</Badge>
-              </span>
+              <Badge className="tabular-nums">{stats.pending_tasks.length}</Badge>
             )}
           </h3>
         </div>
@@ -317,136 +318,126 @@ export function ReviewerDashboard() {
             ))}
           </div>
         )}
-      </Card>
+      </section>
 
-      {(stats.reviewing_batches?.length ?? 0) > 0 && (
-        <div className="mt-4">
-          <Card>
-            <div className={CARD_HEADER_PLAIN}>
-              <h3 className={CARD_TITLE}>
-                审核中批次
-                <span className={TITLE_BADGE}>
-                  <Badge variant="warning">{stats.reviewing_batches!.length}</Badge>
-                </span>
-              </h3>
-            </div>
-            <VirtualListViewport
-              items={reviewingBatches}
-              getItemKey={(b) => b.batch_id}
-              estimateSize={84}
-              ariaLabel="审核中批次"
-              className="max-h-[min(60dvh,32rem)]"
-              listClassName="py-2"
-            >
-              {(b) => {
-                const remaining = Math.max(0, b.total_tasks - b.completed_tasks - b.review_tasks);
-                const reviewPct = b.total_tasks
-                  ? Math.round((b.completed_tasks / b.total_tasks) * 100)
-                  : 0;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/review?project=${b.project_id}&batch=${b.batch_id}`)}
-                    className={`flex w-full cursor-pointer appearance-none items-center justify-between gap-3 border-0 bg-transparent text-left [font:inherit] text-inherit ${listStyles.row}`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium">{b.batch_name}</div>
-                      <div className={ROW_META}>
-                        <span className="mono">{b.batch_display_id}</span>
-                        <span> · {b.project_name}</span>
-                        <span> · 共 {b.total_tasks} 任务</span>
-                        {b.review_tasks > 0 && <span> · {b.review_tasks} 待审</span>}
-                        {remaining > 0 && <span> · {remaining} 未交</span>}
-                      </div>
-                      {b.annotator && (
-                        <div className="mt-1.5">
-                          <AssigneeAvatarStack users={[b.annotator]} label="标注员" max={1} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-[0_0_auto] items-center gap-2">
-                      <span className="mono text-xs text-muted-foreground">{reviewPct}%</span>
-                      <Icon name="chevron-right" size={14} />
-                    </div>
-                  </button>
-                );
-              }}
-            </VirtualListViewport>
-          </Card>
-        </div>
-      )}
-
-      <div className="mt-4">
-        <Card>
-          <div className={CARD_HEADER_PLAIN}>
-            <h3 className={CARD_TITLE}>
-              我的最近审核记录
-              {recentReviews.length > 0 && !recentReviewsInitialError && (
-                <span className={TITLE_BADGE}>
-                  <Badge variant="outline">{recentReviews.length}</Badge>
-                </span>
-              )}
+      {reviewingBatches.length > 0 && (
+        <section className="mt-4" aria-labelledby="review-batches-title">
+          <div className={SECTION_HEADER}>
+            <h3 id="review-batches-title" className={SECTION_TITLE}>
+              审核中批次
+              <Badge className="tabular-nums">{reviewingBatches.length}</Badge>
             </h3>
           </div>
-          {recentReviewsQuery.isError && hasRecentReviewsData && (
-            <div className="px-4 pt-3">
-              <RefreshNotice
-                resource="最近审核记录"
-                error={recentReviewsQuery.error}
-                onRetry={() => void recentReviewsQuery.refetch()}
+          <VirtualListViewport
+            items={reviewingBatches}
+            getItemKey={(b) => b.batch_id}
+            estimateSize={84}
+            ariaLabel="审核中批次"
+            className="max-h-[min(60dvh,32rem)]"
+            listClassName="py-2"
+          >
+            {(b) => {
+              const remaining = Math.max(0, b.total_tasks - b.completed_tasks - b.review_tasks);
+              const reviewPct = b.total_tasks
+                ? Math.round((b.completed_tasks / b.total_tasks) * 100)
+                : 0;
+              return (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/review?project=${b.project_id}&batch=${b.batch_id}`)}
+                  className={`flex w-full cursor-pointer appearance-none items-center justify-between gap-3 border-0 bg-transparent text-start [font:inherit] text-inherit ${listStyles.row}`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">{b.batch_name}</div>
+                    <div className={ROW_META}>
+                      <span className="mono">{b.batch_display_id}</span>
+                      <span> · {b.project_name}</span>
+                      <span> · 共 {b.total_tasks} 任务</span>
+                      {b.review_tasks > 0 && <span> · {b.review_tasks} 待审</span>}
+                      {remaining > 0 && <span> · {remaining} 未交</span>}
+                    </div>
+                    {b.annotator && (
+                      <div className="mt-1.5">
+                        <AssigneeAvatarStack users={[b.annotator]} label="标注员" max={1} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-[0_0_auto] items-center gap-2">
+                    <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                      {reviewPct}%
+                    </span>
+                    <Icon name="chevRight" size={14} className="rtl:-scale-x-100" />
+                  </div>
+                </button>
+              );
+            }}
+          </VirtualListViewport>
+        </section>
+      )}
+
+      <section className="mt-4" aria-labelledby="recent-reviews-title">
+        <div className={SECTION_HEADER}>
+          <h3 id="recent-reviews-title" className={SECTION_TITLE}>
+            我的最近审核记录
+            {recentReviews.length > 0 && !recentReviewsInitialError && (
+              <Badge className="tabular-nums">{recentReviews.length}</Badge>
+            )}
+          </h3>
+        </div>
+        {recentReviewsQuery.isError && hasRecentReviewsData && (
+          <div className="px-4 pt-3">
+            <RefreshNotice
+              resource="最近审核记录"
+              error={recentReviewsQuery.error}
+              onRetry={() => void recentReviewsQuery.refetch()}
+            />
+          </div>
+        )}
+        {recentReviewsRefreshPaused && (
+          <div className="px-4 pt-3">
+            <QueryPausedNotice resource="最近审核记录" />
+          </div>
+        )}
+        {recentReviewsLoading ? (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            加载中...
+          </div>
+        ) : recentReviewsInitialPaused ? (
+          <div className="p-4">
+            <QueryPausedState resource="最近审核记录" compact />
+          </div>
+        ) : recentReviewsInitialError ? (
+          <div className="p-4">
+            <QueryErrorState
+              resource="最近审核记录"
+              error={recentReviewsQuery.error}
+              onRetry={() => void recentReviewsQuery.refetch()}
+            />
+          </div>
+        ) : recentReviews.length === 0 ? (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+            暂无审核记录
+          </div>
+        ) : (
+          <div>
+            {recentReviews.map((r) => (
+              <RecentReviewRow
+                key={r.task_id}
+                item={r}
+                to={buildReviewWorkbenchUrl(r.project_id, {
+                  taskId: r.task_id,
+                  returnTo: currentWorkbenchReturnTo(location),
+                })}
               />
-            </div>
-          )}
-          {recentReviewsRefreshPaused && (
-            <div className="px-4 pt-3">
-              <QueryPausedNotice resource="最近审核记录" />
-            </div>
-          )}
-          {recentReviewsLoading ? (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              加载中...
-            </div>
-          ) : recentReviewsInitialPaused ? (
-            <div className="p-4">
-              <QueryPausedState resource="最近审核记录" compact />
-            </div>
-          ) : recentReviewsInitialError ? (
-            <div className="p-4">
-              <QueryErrorState
-                resource="最近审核记录"
-                error={recentReviewsQuery.error}
-                onRetry={() => void recentReviewsQuery.refetch()}
-              />
-            </div>
-          ) : recentReviews.length === 0 ? (
-            <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              暂无审核记录
-            </div>
-          ) : (
-            <div>
-              {recentReviews.map((r) => (
-                <RecentReviewRow
-                  key={r.task_id}
-                  item={r}
-                  onClick={() =>
-                    navigate(
-                      buildReviewWorkbenchUrl(r.project_id, {
-                        taskId: r.task_id,
-                        returnTo: currentWorkbenchReturnTo(location),
-                      }),
-                    )
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
+            ))}
+          </div>
+        )}
+      </section>
     </>
   );
 }
 
-function RecentReviewRow({ item, onClick }: { item: RecentReviewItem; onClick: () => void }) {
+function RecentReviewRow({ item, to }: { item: RecentReviewItem; to: string }) {
   const reviewedAt = item.reviewed_at ? new Date(item.reviewed_at).toLocaleString("zh-CN") : "—";
   const statusBadge =
     item.status === "completed" ? (
@@ -465,25 +456,23 @@ function RecentReviewRow({ item, onClick }: { item: RecentReviewItem; onClick: (
       <Badge variant="outline">{item.status}</Badge>
     );
   return (
-    <div
-      onClick={onClick}
-      className="grid cursor-pointer grid-cols-[minmax(0,1fr)_200px_100px_160px] items-center gap-3 border-b border-border px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto]"
+    <Link
+      to={to}
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 py-2.5 text-inherit no-underline hover:bg-muted/40 lg:grid-cols-[minmax(0,1fr)_12rem_6rem_auto]"
     >
       <div>
         <div className={ROW_TITLE_LINE}>
           <span className={`mono ${TASK_ID}`}>{item.task_display_id}</span>
           <span className={FILE_NAME}>{item.file_name}</span>
         </div>
-        <div className={ROW_META}>
-          <Badge variant="outline">{item.project_name}</Badge>
-        </div>
+        <div className={ROW_META}>{item.project_name}</div>
       </div>
       <div className={ROW_DATE}>审于 {reviewedAt}</div>
       <div>{statusBadge}</div>
-      <div className="text-right max-md:hidden">
-        <Icon name="chevRight" size={12} />
+      <div className="text-end max-lg:hidden">
+        <Icon name="chevRight" size={14} className="rtl:-scale-x-100" />
       </div>
-    </div>
+    </Link>
   );
 }
 
@@ -501,18 +490,19 @@ function ReviewTaskRow({
   const updated = task.updated_at ? new Date(task.updated_at).toLocaleDateString("zh-CN") : "—";
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_140px_100px_160px] items-center gap-3 border-b border-border px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto]">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 md:grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
       <div>
         <div className={ROW_TITLE_LINE}>
           <span className={`mono ${TASK_ID}`}>{task.task_display_id}</span>
           <span className={FILE_NAME}>{task.file_name}</span>
         </div>
         <div className={ROW_META}>
-          <Badge variant="outline" className="mr-1.5">
-            {task.project_name}
-          </Badge>
-          {task.total_annotations} 个标注 · {task.total_predictions} 个预测
-          {task.is_rework && <span className="ml-2 text-status-danger">返修重提</span>}
+          {task.project_name} · {task.total_annotations} 个标注 · {task.total_predictions} 个预测
+          {task.is_rework && (
+            <Badge variant="danger" className="ms-2">
+              返修重提
+            </Badge>
+          )}
         </div>
       </div>
       <div className={ROW_DATE}>更新 {updated}</div>
@@ -521,17 +511,17 @@ function ReviewTaskRow({
           待审核
         </Badge>
       </div>
-      <div className="flex justify-end gap-1.5">
+      <div className="flex justify-end gap-1.5 max-md:col-span-full">
         <Button size="sm" onClick={onOpen}>
-          <Icon name="target" size={11} />
+          <Icon name="target" />
           打开
         </Button>
         <Button variant="primary" size="sm" onClick={() => onApprove(task.task_id)}>
-          <Icon name="check" size={11} />
+          <Icon name="check" />
           通过
         </Button>
         <Button variant="danger" size="sm" onClick={() => onReject(task.task_id)}>
-          <Icon name="x" size={11} />
+          <Icon name="x" />
           退回
         </Button>
       </div>
