@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import type { SensorCalibration } from "@/types";
 import { psrToCorners } from "./box3d";
-import { projectPoints, unprojectPixelAtDepth, BOX_EDGES } from "./projection";
+import {
+  BOX_EDGES,
+  cameraPoseFromCalibration,
+  projectPoints,
+  unprojectPixelAtDepth,
+} from "./projection";
 
 function refMatmul(m: number[], x: number[], vl: number): number[] {
   const ret: number[] = [];
@@ -243,5 +248,17 @@ describe("BOX_EDGES", () => {
       [2, 6],
       [3, 7],
     ]);
+  });
+});
+
+describe("cameraPoseFromCalibration", () => {
+  it("computes camera world position and forward target projecting near the principal point", () => {
+    const pose = cameraPoseFromCalibration(FRONT_CALIB, 10);
+    expect(pose).not.toBeNull();
+    const projected = projectPoints([pose!.target], FRONT_CALIB);
+    expect(projected.visible[0]).toBe(true);
+    expect(projected.depths[0]).toBeCloseTo(10, 4);
+    expect(projected.pixels[0][0]).toBeCloseTo(FRONT_CALIB.intrinsic[2], 3);
+    expect(projected.pixels[0][1]).toBeCloseTo(FRONT_CALIB.intrinsic[5], 3);
   });
 });

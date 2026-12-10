@@ -49,6 +49,8 @@ interface CameraProjectionViewProps {
   bestForSelected?: boolean;
   pointPositions?: Float32Array | null;
   showDepth?: boolean;
+  pointDensity?: number;
+  enhanceContrast?: boolean;
   seedMode?: boolean;
   interactionDisabled?: boolean;
   onSeedBox?: (rect: SeedRect, calibration: SensorCalibration) => void;
@@ -194,6 +196,8 @@ export function CameraProjectionView({
   bestForSelected = false,
   pointPositions = null,
   showDepth = false,
+  pointDensity = 0,
+  enhanceContrast = false,
   seedMode = false,
   interactionDisabled = false,
   onSeedBox,
@@ -376,6 +380,60 @@ export function CameraProjectionView({
         const t = (d - raster.minDepth) / span;
         ctx.fillStyle = `hsl(${240 * t}, 90%, 55%)`;
         ctx.fillRect(raster.u[c] * sx - 1, raster.v[c] * sy - 1, 2, 2);
+      }
+    } else if (calibration && pointDensity > 0 && pointPositions && pointPositions.length >= 3) {
+      const totalPts = Math.floor(pointPositions.length / 3);
+      const maxOverlayPts = 10_000;
+      const densityFactor = Math.min(1, Math.max(0.05, pointDensity / 100));
+      const desiredPts = Math.min(maxOverlayPts, Math.max(1, Math.round(totalPts * densityFactor)));
+      const step = Math.max(1, Math.floor(totalPts / desiredPts));
+      const { extrinsic, intrinsic, rect } = calibration;
+      const e0 = extrinsic[0],
+        e1 = extrinsic[1],
+        e2 = extrinsic[2],
+        e3 = extrinsic[3],
+        e4 = extrinsic[4],
+        e5 = extrinsic[5],
+        e6 = extrinsic[6],
+        e7 = extrinsic[7],
+        e8 = extrinsic[8],
+        e9 = extrinsic[9],
+        e10 = extrinsic[10],
+        e11 = extrinsic[11];
+      const k0 = intrinsic[0],
+        k1 = intrinsic[1],
+        k2 = intrinsic[2],
+        k3 = intrinsic[3],
+        k4 = intrinsic[4],
+        k5 = intrinsic[5],
+        k6 = intrinsic[6],
+        k7 = intrinsic[7],
+        k8 = intrinsic[8];
+      const dotSize = expanded ? 2 : 1.5;
+      for (let i = 0; i < totalPts; i += step) {
+        const i3 = i * 3;
+        const x = pointPositions[i3];
+        const y = pointPositions[i3 + 1];
+        const z = pointPositions[i3 + 2];
+        let cx = e0 * x + e1 * y + e2 * z + e3;
+        let cy = e4 * x + e5 * y + e6 * z + e7;
+        let cz = e8 * x + e9 * y + e10 * z + e11;
+        if (rect) {
+          const rx = rect[0] * cx + rect[1] * cy + rect[2] * cz + rect[3];
+          const ry = rect[4] * cx + rect[5] * cy + rect[6] * cz + rect[7];
+          const rz = rect[8] * cx + rect[9] * cy + rect[10] * cz + rect[11];
+          cx = rx;
+          cy = ry;
+          cz = rz;
+        }
+        const w = k6 * cx + k7 * cy + k8 * cz;
+        if (w <= 0.2) continue;
+        const u = ((k0 * cx + k1 * cy + k2 * cz) / w) * sx;
+        const v = ((k3 * cx + k4 * cy + k5 * cz) / w) * sy;
+        if (u < 0 || u > cssW || v < 0 || v > cssH) continue;
+        const t = Math.min(1, w / 50);
+        ctx.fillStyle = `hsl(${220 * (1 - t)}, 90%, 56%)`;
+        ctx.fillRect(u, v, dotSize, dotSize);
       }
     }
 
@@ -564,6 +622,9 @@ export function CameraProjectionView({
     onCancelEditPsr,
     onEditPsr,
     showDepth,
+    pointDensity,
+    pointPositions,
+    expanded,
     raster,
     seedMode,
     manualBbox,
@@ -1021,7 +1082,7 @@ export function CameraProjectionView({
               : expanded
                 ? CAMERA_IMG_EXPANDED
                 : CAMERA_IMG_THUMBNAIL
-          } ${imageReady ? "" : "opacity-0"}`}
+          } ${enhanceContrast ? "contrast-125 brightness-110 saturate-110" : ""} ${imageReady ? "" : "opacity-0"}`}
           loading="eager"
           decoding="async"
           onLoad={handleImgLoad}

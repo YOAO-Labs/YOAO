@@ -4,23 +4,30 @@ import { PCDLoader } from "three/examples/jsm/loaders/PCDLoader.js";
 import { applyConventionToPositions, type LidarAxisConvention } from "./axisConvention";
 import { parsePcdPositionsFast } from "./pcdParser";
 
+export type PointCloudColorMode = "height" | "intensity" | "distance" | "native_rgb" | "camera_rgb";
+
 export interface DecodedPointCloudFrame {
   positions: Float32Array;
   heightColors: Float32Array;
+  intensities: Float32Array | null;
+  nativeRgb: Float32Array | null;
   totalPoints: number;
   renderedPoints: number;
   decimateStride: number;
   viewCenter: [number, number, number];
   viewRadius: number;
   groundZ: number;
+  zMin: number;
+  zMax: number;
 }
 
-const HEIGHT_LUT_SIZE = 256;
+const LUT_SIZE = 256;
+
 const HEIGHT_LUT = (() => {
-  const lut = new Float32Array(HEIGHT_LUT_SIZE * 3);
+  const lut = new Float32Array(LUT_SIZE * 3);
   const color = new THREE.Color();
-  for (let i = 0; i < HEIGHT_LUT_SIZE; i += 1) {
-    const t = i / (HEIGHT_LUT_SIZE - 1);
+  for (let i = 0; i < LUT_SIZE; i += 1) {
+    const t = i / (LUT_SIZE - 1);
     color.setHSL(0.62 - 0.62 * t, 0.85, 0.45 + 0.15 * t);
     lut[i * 3] = color.r;
     lut[i * 3 + 1] = color.g;
@@ -29,22 +36,168 @@ const HEIGHT_LUT = (() => {
   return lut;
 })();
 
+const INTENSITY_LUT = (() => {
+  const lut = new Float32Array(LUT_SIZE * 3);
+  const color = new THREE.Color();
+  for (let i = 0; i < LUT_SIZE; i += 1) {
+    const t = i / (LUT_SIZE - 1);
+    const hue = 0.72 - 0.58 * t;
+    const sat = 0.55 + 0.35 * Math.sin(t * Math.PI);
+    const light = 0.18 + 0.72 * t;
+    color.setHSL(hue, sat, light);
+    lut[i * 3] = color.r;
+    lut[i * 3 + 1] = color.g;
+    lut[i * 3 + 2] = color.b;
+  }
+  return lut;
+})();
+
+const DISTANCE_LUT = (() => {
+  const lut = new Float32Array(LUT_SIZE * 3);
+  const color = new THREE.Color();
+  for (let i = 0; i < LUT_SIZE; i += 1) {
+    const t = i / (LUT_SIZE - 1);
+    color.setHSL(0.55 - 0.52 * t, 0.82, 0.55 - 0.1 * t);
+    lut[i * 3] = color.r;
+    lut[i * 3 + 1] = color.g;
+    lut[i * 3 + 2] = color.b;
+  }
+  return lut;
+})();
+
+const QUANTILE_BINS = 256;
 const GROUND_HISTOGRAM_BINS = 128;
+
+export function computeQuantileRange(
+  readValue: (index: number) => number,
+  count: number,
+  rawMin: number,
+  rawMax: number,
+  lowQuantile = 0.02,
+  highQuantile = 0.98,
+): { lo: number; hi: number } {
+  const span = rawMax - rawMin;
+  if (count < 20 || !Number.isFinite(span) || span <= 1e-6) {
+    return { lo: rawMin, hi: rawMax };
+  }
+  const hist = new Uint32Array(QUANTILE_BINS);
+  const scale = (QUANTILE_BINS - 1) / span;
+  for (let i = 0; i < count; i += 1) {
+    const val = readValue(i);
+    let bin = ((val - rawMin) * scale) | 0;
+    if (bin < 0) bin = 0;
+    else if (bin >= QUANTILE_BINS) bin = QUANTILE_BINS - 1;
+    hist[bin] += 1;
+  }
+  const lowTarget = Math.floor(count * lowQuantile);
+  const highTarget = Math.ceil(count * highQuantile);
+  let acc = 0;
+  let loBin = 0;
+  let hiBin = QUANTILE_BINS - 1;
+  let foundLo = false;
+  for (let b = 0; b < QUANTILE_BINS; b += 1) {
+    acc += hist[b];
+    if (!foundLo && acc >= lowTarget) {
+      loBin = b;
+      foundLo = true;
+    }
+    if (acc >= highTarget) {
+      hiBin = b;
+      break;
+    }
+  }
+  if (hiBin <= loBin) {
+    return { lo: rawMin, hi: rawMax };
+  }
+  return {
+    lo: rawMin + (loBin / (QUANTILE_BINS - 1)) * span,
+    hi: rawMin + (hiBin / (QUANTILE_BINS - 1)) * span,
+  };
+}
+
+function mapScalarToLut(
+  readValue: (index: number) => number,
+  count: number,
+  lo: number,
+  hi: number,
+  lut: Float32Array,
+): Float32Array {
+  const colors = new Float32Array(count * 3);
+  const span = hi - lo;
+  const lutScale = span > 1e-6 ? (LUT_SIZE - 1) / span : 0;
+  for (let i = 0; i < count; i += 1) {
+    const i3 = i * 3;
+    let idx = ((readValue(i) - lo) * lutScale + 0.5) | 0;
+    if (idx < 0) idx = 0;
+    else if (idx >= LUT_SIZE) idx = LUT_SIZE - 1;
+    const l3 = idx * 3;
+    colors[i3] = lut[l3];
+    colors[i3 + 1] = lut[l3 + 1];
+    colors[i3 + 2] = lut[l3 + 2];
+  }
+  return colors;
+}
+
+export function computePointCloudModeColors(
+  mode: Exclude<PointCloudColorMode, "camera_rgb">,
+  frame: {
+    positions: Float32Array;
+    heightColors: Float32Array;
+    intensities: Float32Array | null;
+    nativeRgb: Float32Array | null;
+  },
+): Float32Array | null {
+  const count = Math.floor(frame.positions.length / 3);
+  if (count === 0) return new Float32Array(0);
+  if (mode === "height") return frame.heightColors;
+  if (mode === "native_rgb") return frame.nativeRgb;
+  if (mode === "intensity") {
+    const intensities = frame.intensities;
+    if (!intensities || intensities.length < count) return null;
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const v = intensities[i];
+      if (!Number.isFinite(v)) continue;
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    }
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return null;
+    const { lo, hi } = computeQuantileRange((i) => intensities[i], count, minVal, maxVal);
+    return mapScalarToLut((i) => intensities[i], count, lo, hi, INTENSITY_LUT);
+  }
+
+  let minDist = Infinity;
+  let maxDist = -Infinity;
+  const distances = new Float32Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const i3 = i * 3;
+    const d = Math.hypot(frame.positions[i3], frame.positions[i3 + 1]);
+    distances[i] = d;
+    if (d < minDist) minDist = d;
+    if (d > maxDist) maxDist = d;
+  }
+  const { lo, hi } = computeQuantileRange((i) => distances[i], count, minDist, maxDist);
+  return mapScalarToLut((i) => distances[i], count, lo, hi, DISTANCE_LUT);
+}
 
 function finalizePointCloudMetricsAndColors(positions: Float32Array): {
   heightColors: Float32Array;
   viewCenter: [number, number, number];
   viewRadius: number;
   groundZ: number;
+  zMin: number;
+  zMax: number;
 } {
   const count = Math.floor(positions.length / 3);
-  const colors = new Float32Array(count * 3);
   if (count === 0) {
     return {
-      heightColors: colors,
+      heightColors: new Float32Array(0),
       viewCenter: [0, 0, 0],
       viewRadius: 10,
       groundZ: 0,
+      zMin: -5,
+      zMax: 10,
     };
   }
 
@@ -79,32 +232,20 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
   const sdZ = Math.sqrt(Math.max(szz / count - mz * mz, 0));
   const viewRadius = Math.max(2.5 * Math.max(sdX, sdY, sdZ), 5);
 
+  const { lo: zLo, hi: zHi } = computeQuantileRange((i) => positions[i * 3 + 2], count, zMin, zMax);
+  const heightColors = mapScalarToLut((i) => positions[i * 3 + 2], count, zLo, zHi, HEIGHT_LUT);
+
   const rawSpan = zMax - zMin;
-  const invSpan = rawSpan > 0 ? 1 / rawSpan : 0;
-  const lutScale = (HEIGHT_LUT_SIZE - 1) * invSpan;
-  const binScale = GROUND_HISTOGRAM_BINS * invSpan;
-  const hist = new Uint32Array(GROUND_HISTOGRAM_BINS);
-  const lut = HEIGHT_LUT;
-
-  for (let i = 0; i < count; i += 1) {
-    const i3 = i * 3;
-    const dz = positions[i3 + 2] - zMin;
-    let lutIdx = (dz * lutScale + 0.5) | 0;
-    if (lutIdx < 0) lutIdx = 0;
-    else if (lutIdx >= HEIGHT_LUT_SIZE) lutIdx = HEIGHT_LUT_SIZE - 1;
-    const l3 = lutIdx * 3;
-    colors[i3] = lut[l3];
-    colors[i3 + 1] = lut[l3 + 1];
-    colors[i3 + 2] = lut[l3 + 2];
-
-    let bin = (dz * binScale) | 0;
-    if (bin < 0) bin = 0;
-    else if (bin >= GROUND_HISTOGRAM_BINS) bin = GROUND_HISTOGRAM_BINS - 1;
-    hist[bin] += 1;
-  }
-
   let groundZ = zMin;
   if (rawSpan > 1e-4) {
+    const binScale = GROUND_HISTOGRAM_BINS / rawSpan;
+    const hist = new Uint32Array(GROUND_HISTOGRAM_BINS);
+    for (let i = 0; i < count; i += 1) {
+      let bin = ((positions[i * 3 + 2] - zMin) * binScale) | 0;
+      if (bin < 0) bin = 0;
+      else if (bin >= GROUND_HISTOGRAM_BINS) bin = GROUND_HISTOGRAM_BINS - 1;
+      hist[bin] += 1;
+    }
     let bestBin = 0;
     let bestCount = -1;
     const searchLimit = Math.ceil(GROUND_HISTOGRAM_BINS * 0.45);
@@ -118,10 +259,12 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
   }
 
   return {
-    heightColors: colors,
+    heightColors,
     viewCenter: [mx, my, mz],
     viewRadius,
     groundZ,
+    zMin,
+    zMax,
   };
 }
 
@@ -132,12 +275,16 @@ export function decodePointCloudFrame(
 ): DecodedPointCloudFrame {
   const fast = parsePcdPositionsFast(buffer, decimateThreshold);
   let positions: Float32Array;
+  let intensities: Float32Array | null = null;
+  let nativeRgb: Float32Array | null = null;
   let totalPoints: number;
   let renderedPoints: number;
   let decimateStride: number;
 
   if (fast) {
     positions = fast.positions;
+    intensities = fast.intensities;
+    nativeRgb = fast.nativeRgb;
     totalPoints = fast.totalPoints;
     renderedPoints = fast.renderedPoints;
     decimateStride = fast.decimateStride;
@@ -159,16 +306,20 @@ export function decodePointCloudFrame(
   }
 
   applyConventionToPositions(positions, convention);
-  const { heightColors, viewCenter, viewRadius, groundZ } =
+  const { heightColors, viewCenter, viewRadius, groundZ, zMin, zMax } =
     finalizePointCloudMetricsAndColors(positions);
   return {
     positions,
     heightColors,
+    intensities,
+    nativeRgb,
     totalPoints,
     renderedPoints,
     decimateStride,
     viewCenter,
     viewRadius,
     groundZ,
+    zMin,
+    zMax,
   };
 }

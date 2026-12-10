@@ -1,5 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useEffect, useMemo, useRef } from "react";
+import { Contrast, Crosshair, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -29,6 +30,11 @@ export interface CameraDockPanelProps {
   bestRole?: string | null;
   pointPositions?: Float32Array | null;
   showDepth?: boolean;
+  pointDensity?: number;
+  onCyclePointDensity?: () => void;
+  enhanceContrast?: boolean;
+  onToggleEnhanceContrast?: () => void;
+  onMoveToCameraPose?: (calibration: SensorCalibration) => void;
   onEnlarge?: (role: string) => void;
   visible?: boolean;
   loading?: boolean;
@@ -60,6 +66,11 @@ export function CameraDockPanel({
   bestRole,
   pointPositions,
   showDepth,
+  pointDensity = 0,
+  onCyclePointDensity,
+  enhanceContrast = false,
+  onToggleEnhanceContrast,
+  onMoveToCameraPose,
   onEnlarge,
   visible = true,
   loading = false,
@@ -95,24 +106,92 @@ export function CameraDockPanel({
               <section key={camera.role} className="min-w-0" aria-label={camera.name}>
                 <div className="mb-1 flex h-6 items-center justify-between gap-1">
                   <span className="text-sm text-muted-foreground">{CAMERA_DIRECTIONS[anchor]}</span>
-                  {onEnlarge && (
-                    <Tooltip name={`放大${camera.name}`} side="left">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="w-6 px-0"
-                        aria-label={`放大${camera.name}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onEnlarge(camera.role);
-                        }}
+                  <div className="flex items-center gap-0.5">
+                    {onMoveToCameraPose && camera.calibration && (
+                      <Tooltip name="对齐 3D 主视角到此相机" side="left">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="w-6 px-0"
+                          aria-label={`对齐 ${camera.name} 3D 视角`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onMoveToCameraPose(camera.calibration!);
+                          }}
+                        >
+                          <Crosshair className="size-3.5" />
+                        </Button>
+                      </Tooltip>
+                    )}
+                    {onCyclePointDensity && camera.calibration && (
+                      <Tooltip name={`投影点云密度：${pointDensity}%`} side="left">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          aria-pressed={pointDensity > 0}
+                          className={
+                            pointDensity > 0
+                              ? "h-6 bg-selected px-1.5 font-sans text-xs tabular-nums text-foreground"
+                              : "w-6 px-0"
+                          }
+                          aria-label={`切换投影点云密度（当前 ${pointDensity}%）`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onCyclePointDensity();
+                          }}
+                        >
+                          <Sparkles className="size-3.5" />
+                          {pointDensity > 0 && <span>{pointDensity}%</span>}
+                        </Button>
+                      </Tooltip>
+                    )}
+                    {onToggleEnhanceContrast && (
+                      <Tooltip
+                        name={enhanceContrast ? "关闭对比度增强" : "开启对比度增强"}
+                        side="left"
                       >
-                        <Icon name="zoomIn" size={12} />
-                      </Button>
-                    </Tooltip>
-                  )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          aria-pressed={enhanceContrast}
+                          className={
+                            enhanceContrast ? "w-6 bg-selected px-0 text-foreground" : "w-6 px-0"
+                          }
+                          aria-label={`${camera.name}对比度增强`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleEnhanceContrast();
+                          }}
+                        >
+                          <Contrast className="size-3.5" />
+                        </Button>
+                      </Tooltip>
+                    )}
+                    {onEnlarge && (
+                      <Tooltip name={`放大${camera.name}`} side="left">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="w-6 px-0"
+                          aria-label={`放大${camera.name}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onEnlarge(camera.role);
+                          }}
+                        >
+                          <Icon name="zoomIn" size={12} />
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </div>
                 </div>
                 <CameraProjectionView
                   role={camera.role}
@@ -132,6 +211,8 @@ export function CameraDockPanel({
                   bestForSelected={camera.role === bestRole}
                   pointPositions={pointPositions}
                   showDepth={showDepth}
+                  pointDensity={pointDensity}
+                  enhanceContrast={enhanceContrast}
                   fitToPanel
                   visible={visible}
                 />

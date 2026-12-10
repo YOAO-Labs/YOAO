@@ -1,6 +1,6 @@
 # Unified Viewport Display Header and Two-Tier Workbench Topbar
 
-> Status: in progress (Phase 0–3 primary rollout complete; camera-subview & Phase 4 next)
+> Status: in progress (Phase 0–3 primary rollout & 3D camera sub-viewport controls complete; Phase 4 next)
 > Release milestone: Not yet determined
 
 ## Goal

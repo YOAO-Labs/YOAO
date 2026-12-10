@@ -325,19 +325,24 @@ export function parseContentAddressedQuery(
   return null;
 }
 
-const PCD_IDB_PREFIX = "yoao-parsed-pcd-v1:";
+const PCD_IDB_PREFIX_BASE = "yoao-parsed-pcd-";
+const PCD_IDB_PREFIX = `${PCD_IDB_PREFIX_BASE}v2:`;
 const PCD_IDB_STORE = "frames";
 const MAX_PCD_IDB_ENTRIES = 16;
 
 export interface CachedParsedPointCloudFrame {
   positions: Float32Array;
   heightColors: Float32Array;
+  intensities: Float32Array | null;
+  nativeRgb: Float32Array | null;
   totalPoints: number;
   renderedPoints: number;
   decimateStride: number;
   viewCenter: [number, number, number];
   viewRadius: number;
   groundZ: number;
+  zMin: number;
+  zMax: number;
 }
 
 const pcdDbPromises = new Map<string, Promise<IDBDatabase | null>>();
@@ -401,7 +406,11 @@ export async function readVerifiedParsedPointCloud(
           frame &&
           frame.positions instanceof Float32Array &&
           frame.heightColors instanceof Float32Array &&
-          Number.isFinite(frame.renderedPoints)
+          (frame.intensities === null || frame.intensities instanceof Float32Array) &&
+          (frame.nativeRgb === null || frame.nativeRgb instanceof Float32Array) &&
+          Number.isFinite(frame.renderedPoints) &&
+          Number.isFinite(frame.zMin) &&
+          Number.isFinite(frame.zMax)
         ) {
           resolve(frame);
         } else {
@@ -468,7 +477,7 @@ async function purgeParsedPointCloudDbs(keepUserId: string | null): Promise<void
     if (typeof dbsFn === "function") {
       const list = await dbsFn.call(indexedDB);
       for (const entry of list) {
-        if (entry.name && entry.name.startsWith(PCD_IDB_PREFIX) && entry.name !== keepName) {
+        if (entry.name && entry.name.startsWith(PCD_IDB_PREFIX_BASE) && entry.name !== keepName) {
           indexedDB.deleteDatabase(entry.name);
         }
       }

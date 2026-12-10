@@ -152,3 +152,40 @@ export function unprojectPixelAtDepth(
   if (Math.abs(point.w) <= INVERSE_EPSILON) return null;
   return [point.x / point.w, point.y / point.w, point.z / point.w];
 }
+
+export interface WorldCameraPose {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+}
+
+export function cameraPoseFromCalibration(
+  calibration: SensorCalibration,
+  lookDistance = 12,
+): WorldCameraPose | null {
+  const inverseExtrinsic = invertRowMajor4(calibration.extrinsic);
+  if (!inverseExtrinsic) return null;
+  const inverseRect = calibration.rect ? invertRowMajor4(calibration.rect) : null;
+  if (calibration.rect && !inverseRect) return null;
+
+  const toWorld = (cx: number, cy: number, cz: number): THREE.Vector3 | null => {
+    const p = new THREE.Vector4(cx, cy, cz, 1);
+    if (inverseRect) p.applyMatrix4(inverseRect);
+    p.applyMatrix4(inverseExtrinsic);
+    if (![p.x, p.y, p.z, p.w].every(Number.isFinite) || Math.abs(p.w) <= INVERSE_EPSILON) {
+      return null;
+    }
+    return new THREE.Vector3(p.x / p.w, p.y / p.w, p.z / p.w);
+  };
+
+  const dist = Number.isFinite(lookDistance) && lookDistance > 0 ? lookDistance : 12;
+  const origin = toWorld(0, 0, 0);
+  const ahead = toWorld(0, 0, dist);
+  if (!origin || !ahead) return null;
+
+  return {
+    position: [origin.x, origin.y, origin.z],
+    target: [ahead.x, ahead.y, ahead.z],
+    up: [0, 0, 1],
+  };
+}

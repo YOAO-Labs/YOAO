@@ -167,8 +167,42 @@ function parseAsciiFloat(bytes: Uint8Array, start: number, end: number): number 
   return sign * val;
 }
 
+const RGB_SCRATCH_F32 = new Float32Array(1);
+const RGB_SCRATCH_U32 = new Uint32Array(RGB_SCRATCH_F32.buffer);
+
+function unpackRgbUint32(packed: number, out: Float32Array, dst: number): void {
+  out[dst] = ((packed >>> 16) & 0xff) / 255;
+  out[dst + 1] = ((packed >>> 8) & 0xff) / 255;
+  out[dst + 2] = (packed & 0xff) / 255;
+}
+
+function unpackAsciiRgb(raw: number, type: string, out: Float32Array, dst: number): void {
+  if (type === "F") {
+    RGB_SCRATCH_F32[0] = raw;
+    unpackRgbUint32(RGB_SCRATCH_U32[0], out, dst);
+    return;
+  }
+  unpackRgbUint32(raw >>> 0, out, dst);
+}
+
+function normalizeRgbChannel(raw: number, type: string): number {
+  const scaled = type === "F" && raw <= 1 ? raw : raw / 255;
+  return Math.min(1, Math.max(0, Number.isFinite(scaled) ? scaled : 0));
+}
+
+function findFieldIndex(fields: readonly string[], candidates: readonly string[]): number {
+  const lowered = fields.map((f) => f.toLowerCase());
+  for (const name of candidates) {
+    const idx = lowered.indexOf(name);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
 export interface FastPcdPositionsResult {
   positions: Float32Array;
+  intensities: Float32Array | null;
+  nativeRgb: Float32Array | null;
   totalPoints: number;
   renderedPoints: number;
   decimateStride: number;
@@ -182,17 +216,34 @@ export function parsePcdPositionsFast(
   const header = parsePcdHeader(bytes);
   if (!header) return null;
 
-  const xi = header.fields.indexOf("x");
-  const yi = header.fields.indexOf("y");
-  const zi = header.fields.indexOf("z");
+  const xi = findFieldIndex(header.fields, ["x"]);
+  const yi = findFieldIndex(header.fields, ["y"]);
+  const zi = findFieldIndex(header.fields, ["z"]);
   if (xi < 0 || yi < 0 || zi < 0) return null;
+
+  const ii = findFieldIndex(header.fields, ["intensity", "i"]);
+  const rgbi = findFieldIndex(header.fields, ["rgb", "rgba"]);
+  const ri = rgbi < 0 ? findFieldIndex(header.fields, ["r", "red"]) : -1;
+  const gi = rgbi < 0 ? findFieldIndex(header.fields, ["g", "green"]) : -1;
+  const bi = rgbi < 0 ? findFieldIndex(header.fields, ["b", "blue"]) : -1;
+  const hasSeparateRgb = rgbi < 0 && ri >= 0 && gi >= 0 && bi >= 0;
+  const hasRgb = (rgbi >= 0 && header.sizes[rgbi] === 4) || hasSeparateRgb;
 
   const totalPoints = header.points;
   const stride = totalPoints > decimateThreshold ? Math.ceil(totalPoints / decimateThreshold) : 1;
   const renderedPoints = stride > 1 ? Math.floor(totalPoints / stride) : totalPoints;
   const positions = new Float32Array(renderedPoints * 3);
+  const intensities = ii >= 0 ? new Float32Array(renderedPoints) : null;
+  const nativeRgb = hasRgb ? new Float32Array(renderedPoints * 3) : null;
   if (renderedPoints === 0) {
-    return { positions, totalPoints, renderedPoints, decimateStride: stride };
+    return {
+      positions,
+      intensities,
+      nativeRgb,
+      totalPoints,
+      renderedPoints,
+      decimateStride: stride,
+    };
   }
 
   if (header.dataFormat === "binary") {
@@ -218,6 +269,8 @@ export function parsePcdPositionsFast(
       xType === "F" && yType === "F" && zType === "F" && xSize === 4 && ySize === 4 && zSize === 4;
 
     if (
+      !intensities &&
+      !nativeRgb &&
       allFloat32 &&
       (header.dataOffset & 3) === 0 &&
       (rowStride & 3) === 0 &&
@@ -239,25 +292,69 @@ export function parsePcdPositionsFast(
           positions[dst + 2] = f32[src + fz];
         }
       }
-      return { positions, totalPoints, renderedPoints, decimateStride: stride };
+      return {
+        positions,
+        intensities,
+        nativeRgb,
+        totalPoints,
+        renderedPoints,
+        decimateStride: stride,
+      };
     }
 
     const view = new DataView(buffer, header.dataOffset);
     const stepBytes = rowStride * stride;
-    if (allFloat32) {
-      for (let j = 0, src = 0, dst = 0; j < renderedPoints; j += 1, src += stepBytes, dst += 3) {
+    const iOff = ii >= 0 ? offsets[ii] : -1;
+    const iType = ii >= 0 ? header.types[ii] : "F";
+    const iSize = ii >= 0 ? header.sizes[ii] : 4;
+    const rgbOff = rgbi >= 0 ? offsets[rgbi] : -1;
+    const rOff = hasSeparateRgb ? offsets[ri] : -1;
+    const gOff = hasSeparateRgb ? offsets[gi] : -1;
+    const bOff = hasSeparateRgb ? offsets[bi] : -1;
+    const rType = hasSeparateRgb ? header.types[ri] : "U";
+    const gType = hasSeparateRgb ? header.types[gi] : "U";
+    const bType = hasSeparateRgb ? header.types[bi] : "U";
+    const rSize = hasSeparateRgb ? header.sizes[ri] : 1;
+    const gSize = hasSeparateRgb ? header.sizes[gi] : 1;
+    const bSize = hasSeparateRgb ? header.sizes[bi] : 1;
+
+    for (let j = 0, src = 0, dst = 0; j < renderedPoints; j += 1, src += stepBytes, dst += 3) {
+      if (allFloat32) {
         positions[dst] = view.getFloat32(src + xOff, true);
         positions[dst + 1] = view.getFloat32(src + yOff, true);
         positions[dst + 2] = view.getFloat32(src + zOff, true);
-      }
-    } else {
-      for (let j = 0, src = 0, dst = 0; j < renderedPoints; j += 1, src += stepBytes, dst += 3) {
+      } else {
         positions[dst] = readScalar(view, src + xOff, xType, xSize);
         positions[dst + 1] = readScalar(view, src + yOff, yType, ySize);
         positions[dst + 2] = readScalar(view, src + zOff, zType, zSize);
       }
+      if (intensities) {
+        intensities[j] = readScalar(view, src + iOff, iType, iSize);
+      }
+      if (nativeRgb) {
+        if (rgbOff >= 0) {
+          unpackRgbUint32(view.getUint32(src + rgbOff, true), nativeRgb, dst);
+        } else {
+          nativeRgb[dst] = normalizeRgbChannel(readScalar(view, src + rOff, rType, rSize), rType);
+          nativeRgb[dst + 1] = normalizeRgbChannel(
+            readScalar(view, src + gOff, gType, gSize),
+            gType,
+          );
+          nativeRgb[dst + 2] = normalizeRgbChannel(
+            readScalar(view, src + bOff, bType, bSize),
+            bType,
+          );
+        }
+      }
     }
-    return { positions, totalPoints, renderedPoints, decimateStride: stride };
+    return {
+      positions,
+      intensities,
+      nativeRgb,
+      totalPoints,
+      renderedPoints,
+      decimateStride: stride,
+    };
   }
 
   if (header.dataFormat === "binary_compressed") {
@@ -270,18 +367,17 @@ export function parsePcdPositionsFast(
     const uncompressed = decompressLzf(compressed, uncompressedSize);
     if (!uncompressed) return null;
 
+    const fieldBases = new Array<number>(header.fields.length);
     let fieldBase = 0;
-    let xBase = -1;
-    let yBase = -1;
-    let zBase = -1;
     for (let f = 0; f < header.fields.length; f += 1) {
-      if (f === xi) xBase = fieldBase;
-      if (f === yi) yBase = fieldBase;
-      if (f === zi) zBase = fieldBase;
+      fieldBases[f] = fieldBase;
       fieldBase += header.sizes[f] * header.counts[f] * totalPoints;
     }
-    if (xBase < 0 || yBase < 0 || zBase < 0 || fieldBase > uncompressed.byteLength) return null;
+    if (fieldBase > uncompressed.byteLength) return null;
 
+    const xBase = fieldBases[xi];
+    const yBase = fieldBases[yi];
+    const zBase = fieldBases[zi];
     const xType = header.types[xi];
     const yType = header.types[yi];
     const zType = header.types[zi];
@@ -291,6 +387,11 @@ export function parsePcdPositionsFast(
     const allFloat32 =
       xType === "F" && yType === "F" && zType === "F" && xSize === 4 && ySize === 4 && zSize === 4;
 
+    const view = new DataView(
+      uncompressed.buffer,
+      uncompressed.byteOffset,
+      uncompressed.byteLength,
+    );
     if (allFloat32 && (xBase & 3) === 0 && (yBase & 3) === 0 && (zBase & 3) === 0) {
       const xs = new Float32Array(
         uncompressed.buffer,
@@ -313,21 +414,64 @@ export function parsePcdPositionsFast(
         positions[dst + 1] = ys[i];
         positions[dst + 2] = zs[i];
       }
-      return { positions, totalPoints, renderedPoints, decimateStride: stride };
+    } else {
+      for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
+        const dst = j * 3;
+        positions[dst] = readScalar(view, xBase + i * xSize, xType, xSize);
+        positions[dst + 1] = readScalar(view, yBase + i * ySize, yType, ySize);
+        positions[dst + 2] = readScalar(view, zBase + i * zSize, zType, zSize);
+      }
     }
 
-    const view = new DataView(
-      uncompressed.buffer,
-      uncompressed.byteOffset,
-      uncompressed.byteLength,
-    );
-    for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
-      const dst = j * 3;
-      positions[dst] = readScalar(view, xBase + i * xSize, xType, xSize);
-      positions[dst + 1] = readScalar(view, yBase + i * ySize, yType, ySize);
-      positions[dst + 2] = readScalar(view, zBase + i * zSize, zType, zSize);
+    if (intensities) {
+      const iBase = fieldBases[ii];
+      const iType = header.types[ii];
+      const iSize = header.sizes[ii];
+      for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
+        intensities[j] = readScalar(view, iBase + i * iSize, iType, iSize);
+      }
     }
-    return { positions, totalPoints, renderedPoints, decimateStride: stride };
+    if (nativeRgb) {
+      if (rgbi >= 0) {
+        const rgbBase = fieldBases[rgbi];
+        for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
+          unpackRgbUint32(view.getUint32(rgbBase + i * 4, true), nativeRgb, j * 3);
+        }
+      } else {
+        const rBase = fieldBases[ri];
+        const gBase = fieldBases[gi];
+        const bBase = fieldBases[bi];
+        const rType = header.types[ri];
+        const gType = header.types[gi];
+        const bType = header.types[bi];
+        const rSize = header.sizes[ri];
+        const gSize = header.sizes[gi];
+        const bSize = header.sizes[bi];
+        for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
+          const dst = j * 3;
+          nativeRgb[dst] = normalizeRgbChannel(
+            readScalar(view, rBase + i * rSize, rType, rSize),
+            rType,
+          );
+          nativeRgb[dst + 1] = normalizeRgbChannel(
+            readScalar(view, gBase + i * gSize, gType, gSize),
+            gType,
+          );
+          nativeRgb[dst + 2] = normalizeRgbChannel(
+            readScalar(view, bBase + i * bSize, bType, bSize),
+            bType,
+          );
+        }
+      }
+    }
+    return {
+      positions,
+      intensities,
+      nativeRgb,
+      totalPoints,
+      renderedPoints,
+      decimateStride: stride,
+    };
   }
 
   const colIndices: number[] = [];
@@ -339,12 +483,18 @@ export function parsePcdPositionsFast(
   const xCol = colIndices[xi];
   const yCol = colIndices[yi];
   const zCol = colIndices[zi];
-  const maxNeededCol = Math.max(xCol, yCol, zCol);
+  const iCol = ii >= 0 ? colIndices[ii] : -1;
+  const rgbCol = rgbi >= 0 ? colIndices[rgbi] : -1;
+  const rCol = hasSeparateRgb ? colIndices[ri] : -1;
+  const gCol = hasSeparateRgb ? colIndices[gi] : -1;
+  const bCol = hasSeparateRgb ? colIndices[bi] : -1;
+  const maxNeededCol = Math.max(xCol, yCol, zCol, iCol, rgbCol, rCol, gCol, bCol);
 
   const len = bytes.length;
   let pos = header.dataOffset;
   let pointIdx = 0;
   let dst = 0;
+  let dstPoint = 0;
 
   while (pos < len && dst < renderedPoints * 3) {
     while (pos < len && bytes[pos] <= 32) pos += 1;
@@ -363,6 +513,11 @@ export function parsePcdPositionsFast(
       let px = 0;
       let py = 0;
       let pz = 0;
+      let pIntensity = 0;
+      let pRgb = 0;
+      let pr = 0;
+      let pg = 0;
+      let pb = 0;
       let found = 0;
       while (cursor < lineEnd && col <= maxNeededCol) {
         while (cursor < lineEnd && bytes[cursor] <= 32) cursor += 1;
@@ -378,6 +533,16 @@ export function parsePcdPositionsFast(
         } else if (col === zCol) {
           pz = parseAsciiFloat(bytes, tokStart, cursor);
           found += 1;
+        } else if (col === iCol) {
+          pIntensity = parseAsciiFloat(bytes, tokStart, cursor);
+        } else if (col === rgbCol) {
+          pRgb = parseAsciiFloat(bytes, tokStart, cursor);
+        } else if (col === rCol) {
+          pr = parseAsciiFloat(bytes, tokStart, cursor);
+        } else if (col === gCol) {
+          pg = parseAsciiFloat(bytes, tokStart, cursor);
+        } else if (col === bCol) {
+          pb = parseAsciiFloat(bytes, tokStart, cursor);
         }
         col += 1;
       }
@@ -385,21 +550,36 @@ export function parsePcdPositionsFast(
         positions[dst] = px;
         positions[dst + 1] = py;
         positions[dst + 2] = pz;
+        if (intensities) {
+          intensities[dstPoint] = Number.isFinite(pIntensity) ? pIntensity : 0;
+        }
+        if (nativeRgb) {
+          if (rgbCol >= 0) {
+            unpackAsciiRgb(pRgb, header.types[rgbi], nativeRgb, dst);
+          } else {
+            nativeRgb[dst] = normalizeRgbChannel(pr, header.types[ri]);
+            nativeRgb[dst + 1] = normalizeRgbChannel(pg, header.types[gi]);
+            nativeRgb[dst + 2] = normalizeRgbChannel(pb, header.types[bi]);
+          }
+        }
         dst += 3;
+        dstPoint += 1;
       }
     }
     pointIdx += 1;
     pos = lineEnd + 1;
   }
 
-  const actualRendered = dst / 3;
+  const actualRendered = dstPoint;
   if (actualRendered !== renderedPoints) {
     return {
       positions: positions.subarray(0, dst),
+      intensities: intensities ? intensities.subarray(0, actualRendered) : null,
+      nativeRgb: nativeRgb ? nativeRgb.subarray(0, dst) : null,
       totalPoints: pointIdx,
       renderedPoints: actualRendered,
       decimateStride: stride,
     };
   }
-  return { positions, totalPoints, renderedPoints, decimateStride: stride };
+  return { positions, intensities, nativeRgb, totalPoints, renderedPoints, decimateStride: stride };
 }

@@ -8,6 +8,7 @@ import {
   Grid3x3,
   Layers,
   Map as MapIcon,
+  Mountain,
   Palette,
   RotateCcw,
   Scan,
@@ -24,6 +25,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { DiffMode } from "../modes/types";
+import type { PointCloudColorMode } from "../stages/three-d/geometry/pointcloudFrame";
+import type { PointCloudElevationFilter } from "../stages/three-d/PointCloudScene";
 import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
 import { ViewportHeaderScrubControl, ViewportHeaderToggle } from "./ViewportDisplayHeader";
 import {
@@ -471,33 +474,78 @@ export function SnapGridDisplayControl({
   );
 }
 
+const POINT_COLOR_MODE_OPTIONS: ReadonlyArray<{
+  value: PointCloudColorMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "height", label: "高度 (P2–P98)", shortLabel: "高度" },
+  { value: "intensity", label: "反射强度", shortLabel: "强度" },
+  { value: "distance", label: "径向距离", shortLabel: "距离" },
+  { value: "native_rgb", label: "原生 RGB", shortLabel: "原生 RGB" },
+  { value: "camera_rgb", label: "相机 RGB", shortLabel: "相机 RGB" },
+];
+
 export function PointColorDisplayControl({
   pointcloud,
   hasCameras,
+  hasIntensity = false,
+  hasNativeRgb = false,
+  colorMode,
+  onSelectColorMode,
   onConfigChange,
   inPopover,
 }: {
   pointcloud: WorkbenchPointcloudPreferences;
   hasCameras: boolean;
+  hasIntensity?: boolean;
+  hasNativeRgb?: boolean;
+  colorMode?: PointCloudColorMode;
+  onSelectColorMode?: (mode: PointCloudColorMode) => void;
   onConfigChange: (patch: WorkbenchConfigPatch) => void;
   inPopover: boolean;
 }) {
-  const cameraActive = pointcloud.colorizeWithCamera && hasCameras;
+  const effectiveMode: PointCloudColorMode =
+    colorMode ?? (pointcloud.colorizeWithCamera && hasCameras ? "camera_rgb" : "height");
+  const cameraActive = effectiveMode === "camera_rgb" && hasCameras;
+  const activeOption =
+    POINT_COLOR_MODE_OPTIONS.find((opt) => opt.value === effectiveMode) ??
+    POINT_COLOR_MODE_OPTIONS[0];
+
+  const isModeDisabled = (mode: PointCloudColorMode): boolean => {
+    if (mode === "intensity") return !hasIntensity;
+    if (mode === "native_rgb") return !hasNativeRgb;
+    if (mode === "camera_rgb") return !hasCameras;
+    return false;
+  };
+
+  const selectMode = (mode: PointCloudColorMode) => {
+    if (onSelectColorMode) {
+      onSelectColorMode(mode);
+      return;
+    }
+    onConfigChange({ pointcloud: { colorizeWithCamera: mode === "camera_rgb" } });
+  };
 
   if (inPopover) {
     return (
-      <button
-        type="button"
-        disabled={!hasCameras}
-        aria-pressed={cameraActive}
-        title={hasCameras ? "用标定相机图像给点云采样 RGB" : "当前帧无可用标定相机"}
-        onClick={() =>
-          onConfigChange({ pointcloud: { colorizeWithCamera: !pointcloud.colorizeWithCamera } })
-        }
-        className={cn(POPOVER_ROW_BTN, cameraActive && POPOVER_ROW_BTN_ACTIVE)}
-      >
-        {cameraActive ? "相机 RGB" : "高度着色"}
-      </button>
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {POINT_COLOR_MODE_OPTIONS.map((opt) => {
+          const disabled = isModeDisabled(opt.value);
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              disabled={disabled}
+              aria-pressed={effectiveMode === opt.value}
+              onClick={() => selectMode(opt.value)}
+              className={cn(POPOVER_ROW_BTN, effectiveMode === opt.value && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {opt.shortLabel}
+            </button>
+          );
+        })}
+      </div>
     );
   }
 
@@ -505,36 +553,68 @@ export function PointColorDisplayControl({
     <Popover>
       <PopoverTrigger
         type="button"
-        className={cn(CTL_BTN, cameraActive && CTL_BTN_ACTIVE)}
-        title={cameraActive ? "当前：相机 RGB 上色" : "当前：高度着色（点击配置相机上色）"}
+        className={cn(CTL_BTN, effectiveMode !== "height" && CTL_BTN_ACTIVE)}
+        title={`点云着色模式：${activeOption.label}`}
         aria-label="点云着色"
         data-testid="viewport-ctl-point-color"
       >
         <Palette className="size-3.5" />
-        <span>{cameraActive ? "相机 RGB" : "高度"}</span>
+        <span>{activeOption.shortLabel}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
         <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-foreground">相机 RGB 上色</span>
-            <button
-              type="button"
-              disabled={!hasCameras}
-              aria-pressed={pointcloud.colorizeWithCamera}
-              onClick={() =>
-                onConfigChange({
-                  pointcloud: { colorizeWithCamera: !pointcloud.colorizeWithCamera },
-                })
-              }
-              className={cn(
-                POPOVER_ROW_BTN,
-                pointcloud.colorizeWithCamera && hasCameras && POPOVER_ROW_BTN_ACTIVE,
-              )}
-            >
-              {!hasCameras ? "无相机" : pointcloud.colorizeWithCamera ? "已开启" : "已关闭"}
-            </button>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-foreground">点云着色模式</span>
+            <div className="grid grid-cols-2 gap-1" role="group" aria-label="点云着色模式">
+              {POINT_COLOR_MODE_OPTIONS.map((opt) => {
+                const disabled = isModeDisabled(opt.value);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={effectiveMode === opt.value}
+                    title={
+                      disabled
+                        ? opt.value === "camera_rgb"
+                          ? "当前帧无可用标定相机"
+                          : `当前点云不含 ${opt.shortLabel} 通道`
+                        : opt.label
+                    }
+                    onClick={() => selectMode(opt.value)}
+                    className={cn(
+                      POPOVER_ROW_BTN,
+                      effectiveMode === opt.value && POPOVER_ROW_BTN_ACTIVE,
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          {hasCameras && pointcloud.colorizeWithCamera && (
+          {!onSelectColorMode && (
+            <div className="flex items-center justify-between border-t border-border pt-2">
+              <span className="text-xs font-medium text-foreground">相机 RGB 上色</span>
+              <button
+                type="button"
+                disabled={!hasCameras}
+                aria-pressed={pointcloud.colorizeWithCamera}
+                onClick={() =>
+                  onConfigChange({
+                    pointcloud: { colorizeWithCamera: !pointcloud.colorizeWithCamera },
+                  })
+                }
+                className={cn(
+                  POPOVER_ROW_BTN,
+                  pointcloud.colorizeWithCamera && hasCameras && POPOVER_ROW_BTN_ACTIVE,
+                )}
+              >
+                {!hasCameras ? "无相机" : pointcloud.colorizeWithCamera ? "已开启" : "已关闭"}
+              </button>
+            </div>
+          )}
+          {cameraActive && (
             <>
               <label className="flex flex-col gap-1 text-xs">
                 <span className="flex items-center justify-between text-muted-foreground">
@@ -598,6 +678,184 @@ export function PointColorDisplayControl({
               </label>
             </>
           )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ThreeDZSliceGroundDisplayControl({
+  filter,
+  bounds,
+  onChange,
+  onReset,
+  inPopover,
+}: {
+  filter: PointCloudElevationFilter;
+  bounds: { min: number; max: number };
+  onChange: (patch: Partial<PointCloudElevationFilter>) => void;
+  onReset: () => void;
+  inPopover: boolean;
+}) {
+  const active = filter.hideGround || filter.zSliceEnabled;
+  const minBound = Number.isFinite(bounds.min) ? Math.floor(bounds.min * 10) / 10 : -5;
+  const maxBound = Number.isFinite(bounds.max)
+    ? Math.max(minBound + 0.5, Math.ceil(bounds.max * 10) / 10)
+    : 10;
+
+  if (inPopover) {
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-pressed={filter.hideGround}
+          onClick={() => onChange({ hideGround: !filter.hideGround })}
+          className={cn(POPOVER_ROW_BTN, filter.hideGround && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          隐地面
+        </button>
+        <button
+          type="button"
+          aria-pressed={filter.zSliceEnabled}
+          onClick={() => onChange({ zSliceEnabled: !filter.zSliceEnabled })}
+          className={cn(POPOVER_ROW_BTN, filter.zSliceEnabled && POPOVER_ROW_BTN_ACTIVE)}
+        >
+          Z 切片
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title="高程切片与隐藏地面点"
+        aria-label="高程与去地面"
+        data-testid="viewport-ctl-z-slice-ground"
+      >
+        <Mountain className="size-3.5" />
+        <span>
+          {filter.hideGround && filter.zSliceEnabled
+            ? "隐地+切片"
+            : filter.hideGround
+              ? "隐地面"
+              : filter.zSliceEnabled
+                ? "Z 切片"
+                : "高程"}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">快速隐藏地面</span>
+            <button
+              type="button"
+              aria-pressed={filter.hideGround}
+              onClick={() => onChange({ hideGround: !filter.hideGround })}
+              className={cn(POPOVER_ROW_BTN, filter.hideGround && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {filter.hideGround ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          {filter.hideGround && (
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="flex items-center justify-between text-muted-foreground">
+                <span>离地阈值</span>
+                <span className="font-sans tabular-nums text-foreground">
+                  +{filter.groundOffset.toFixed(2)}m
+                </span>
+              </span>
+              <input
+                type="range"
+                aria-label="离地阈值"
+                min={0.05}
+                max={0.8}
+                step={0.05}
+                value={filter.groundOffset}
+                onChange={(e) => onChange({ groundOffset: Number(e.target.value) })}
+                className="h-1.5 w-full accent-foreground"
+              />
+            </label>
+          )}
+          <div className="flex flex-col gap-2 border-t border-border pt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground">Z 轴高程切片</span>
+              <div className="flex items-center gap-1">
+                {active && (
+                  <button
+                    type="button"
+                    onClick={onReset}
+                    className={CTL_BTN}
+                    title="重置高程与去地面过滤"
+                  >
+                    <RotateCcw className="size-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-pressed={filter.zSliceEnabled}
+                  onClick={() => onChange({ zSliceEnabled: !filter.zSliceEnabled })}
+                  className={cn(POPOVER_ROW_BTN, filter.zSliceEnabled && POPOVER_ROW_BTN_ACTIVE)}
+                >
+                  {filter.zSliceEnabled ? "已开启" : "已关闭"}
+                </button>
+              </div>
+            </div>
+            {filter.zSliceEnabled && (
+              <>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="flex items-center justify-between text-muted-foreground">
+                    <span>最低 Z</span>
+                    <span className="font-sans tabular-nums text-foreground">
+                      {filter.zMin.toFixed(1)}m
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="最低 Z"
+                    min={minBound}
+                    max={maxBound}
+                    step={0.1}
+                    value={Math.max(minBound, Math.min(maxBound, filter.zMin))}
+                    onChange={(e) => {
+                      const nextMin = Number(e.target.value);
+                      onChange({
+                        zMin: nextMin,
+                        ...(nextMin > filter.zMax ? { zMax: nextMin } : {}),
+                      });
+                    }}
+                    className="h-1.5 w-full accent-foreground"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="flex items-center justify-between text-muted-foreground">
+                    <span>最高 Z</span>
+                    <span className="font-sans tabular-nums text-foreground">
+                      {filter.zMax.toFixed(1)}m
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="最高 Z"
+                    min={minBound}
+                    max={maxBound}
+                    step={0.1}
+                    value={Math.max(minBound, Math.min(maxBound, filter.zMax))}
+                    onChange={(e) => {
+                      const nextMax = Number(e.target.value);
+                      onChange({
+                        zMax: nextMax,
+                        ...(nextMax < filter.zMin ? { zMin: nextMax } : {}),
+                      });
+                    }}
+                    className="h-1.5 w-full accent-foreground"
+                  />
+                </label>
+              </>
+            )}
+          </div>
         </div>
       </PopoverContent>
     </Popover>

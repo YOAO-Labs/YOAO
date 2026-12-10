@@ -80,5 +80,66 @@ describe("parsePcdPositionsFast", () => {
     expect(res).not.toBeNull();
     expect(res!.renderedPoints).toBe(3);
     expect(Array.from(res!.positions)).toEqual([-12.5, 0.25, 0, 3.5, -4.5, 1.25, 9, 10, -0.5]);
+    expect(res!.intensities).toBeNull();
+    expect(res!.nativeRgb).toBeNull();
+  });
+
+  it("extracts intensity and packed rgb channels from binary and ascii PCDs", () => {
+    const binHeader = [
+      "VERSION 0.7",
+      "FIELDS x y z intensity rgb",
+      "SIZE 4 4 4 4 4",
+      "TYPE F F F F U",
+      "COUNT 1 1 1 1 1",
+      "WIDTH 2",
+      "HEIGHT 1",
+      "POINTS 2",
+      "DATA binary",
+      "",
+    ].join("\n");
+    const headerBytes = new TextEncoder().encode(binHeader);
+    const binBuf = new ArrayBuffer(headerBytes.byteLength + 2 * 20);
+    new Uint8Array(binBuf, 0, headerBytes.byteLength).set(headerBytes);
+    const view = new DataView(binBuf, headerBytes.byteLength);
+    view.setFloat32(0, 1, true);
+    view.setFloat32(4, 2, true);
+    view.setFloat32(8, 3, true);
+    view.setFloat32(12, 42.5, true);
+    view.setUint32(16, 0x00ff8000, true);
+    view.setFloat32(20, 4, true);
+    view.setFloat32(24, 5, true);
+    view.setFloat32(28, 6, true);
+    view.setFloat32(32, 128, true);
+    view.setUint32(36, 0x000040ff, true);
+
+    const parsedBin = parsePcdPositionsFast(binBuf, 100);
+    expect(parsedBin).not.toBeNull();
+    expect(Array.from(parsedBin!.intensities!)).toEqual([42.5, 128]);
+    expect(parsedBin!.nativeRgb![0]).toBeCloseTo(1);
+    expect(parsedBin!.nativeRgb![1]).toBeCloseTo(128 / 255, 4);
+    expect(parsedBin!.nativeRgb![2]).toBeCloseTo(0);
+    expect(parsedBin!.nativeRgb![5]).toBeCloseTo(1);
+
+    const asciiText = [
+      "VERSION 0.7",
+      "FIELDS x y z intensity rgb",
+      "SIZE 4 4 4 4 4",
+      "TYPE F F F F U",
+      "COUNT 1 1 1 1 1",
+      "WIDTH 2",
+      "HEIGHT 1",
+      "POINTS 2",
+      "DATA ascii",
+      `1 2 3 12.5 ${0x00ff0080}`,
+      `4 5 6 99.0 ${0x0000ff00}`,
+      "",
+    ].join("\n");
+    const parsedAscii = parsePcdPositionsFast(new TextEncoder().encode(asciiText).buffer, 100);
+    expect(parsedAscii).not.toBeNull();
+    expect(Array.from(parsedAscii!.intensities!)).toEqual([12.5, 99]);
+    expect(parsedAscii!.nativeRgb![0]).toBeCloseTo(1);
+    expect(parsedAscii!.nativeRgb![1]).toBeCloseTo(0);
+    expect(parsedAscii!.nativeRgb![2]).toBeCloseTo(128 / 255, 4);
+    expect(parsedAscii!.nativeRgb![4]).toBeCloseTo(1);
   });
 });

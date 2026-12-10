@@ -54,6 +54,7 @@ import {
   ThreeDCuboidHelpersDisplayControl,
   ThreeDGridAxisDisplayControl,
   ThreeDViewTrailingControls,
+  ThreeDZSliceGroundDisplayControl,
 } from "../../shell/workbenchDisplayControls";
 import type { DiffMode } from "../../modes/types";
 import { classColorForCanvas, displayClassName } from "@/pages/Workbench/stage/colors";
@@ -130,7 +131,9 @@ import {
   prepareCameraTextureResources,
   type CameraTextureResources,
 } from "./rendering/cameraTextureResources";
-import { projectPoints } from "./geometry/projection";
+import { cameraPoseFromCalibration, projectPoints } from "./geometry/projection";
+import type { PointCloudColorMode } from "./geometry/pointcloudFrame";
+import type { PointCloudElevationFilter } from "./PointCloudScene";
 import type { ScreenPoint } from "./geometry/pointInPolygon";
 import {
   MAX_MEASUREMENT_ANCHORS,
@@ -653,6 +656,17 @@ export function ThreeDWorkbench({
   const [showEdgeDimensions, setShowEdgeDimensions] = useState(true);
   const [vicinityMargin, setVicinityMargin] = useState(FRAME_MARGIN);
   const [applyVicinityInMainView, setApplyVicinityInMainView] = useState(false);
+  const [baseColorMode, setBaseColorMode] =
+    useState<Exclude<PointCloudColorMode, "camera_rgb">>("height");
+  const [elevationFilter, setElevationFilter] = useState<PointCloudElevationFilter>({
+    hideGround: false,
+    groundOffset: 0.18,
+    zSliceEnabled: false,
+    zMin: -5,
+    zMax: 10,
+  });
+  const [cameraPointDensity, setCameraPointDensity] = useState<0 | 25 | 50 | 100>(0);
+  const [cameraEnhanceContrast, setCameraEnhanceContrast] = useState(false);
 
   const [form, setForm] = useState<Record<PsrField, string> | null>(null);
 
@@ -1049,6 +1063,79 @@ export function ThreeDWorkbench({
         : null;
     sceneRef.current?.setMainVicinityClip(clipTarget, vicinityMargin);
   }, [applyVicinityInMainView, selectedBox, vicinityMargin, rendererStatus]);
+
+  useEffect(() => {
+    sceneRef.current?.setBaseColorMode(baseColorMode);
+  }, [baseColorMode, rendererStatus, stats]);
+
+  useEffect(() => {
+    sceneRef.current?.setElevationFilter(elevationFilter);
+  }, [elevationFilter, rendererStatus, stats]);
+
+  const handleSelectPointColorMode = useCallback(
+    (mode: PointCloudColorMode) => {
+      if (mode === "camera_rgb") {
+        onWorkbenchConfigChange({ pointcloud: { colorizeWithCamera: true } });
+        return;
+      }
+      setBaseColorMode(mode);
+      if (colorizeOn) {
+        onWorkbenchConfigChange({ pointcloud: { colorizeWithCamera: false } });
+      }
+    },
+    [colorizeOn, onWorkbenchConfigChange],
+  );
+
+  const elevationBounds = useMemo(
+    () => ({
+      min: stats?.zMin ?? -5,
+      max: stats?.zMax ?? 10,
+    }),
+    [stats?.zMax, stats?.zMin],
+  );
+
+  const handleElevationFilterChange = useCallback(
+    (patch: Partial<PointCloudElevationFilter>) => {
+      setElevationFilter((prev) => {
+        const activatingSlice = patch.zSliceEnabled === true && !prev.zSliceEnabled;
+        if (activatingSlice && stats?.zMin != null && stats?.zMax != null) {
+          return {
+            ...prev,
+            ...patch,
+            zMin: Number(stats.zMin.toFixed(1)),
+            zMax: Number(stats.zMax.toFixed(1)),
+          };
+        }
+        return { ...prev, ...patch };
+      });
+    },
+    [stats?.zMax, stats?.zMin],
+  );
+
+  const handleResetElevationFilter = useCallback(() => {
+    setElevationFilter({
+      hideGround: false,
+      groundOffset: 0.18,
+      zSliceEnabled: false,
+      zMin: stats?.zMin != null ? Number(stats.zMin.toFixed(1)) : -5,
+      zMax: stats?.zMax != null ? Number(stats.zMax.toFixed(1)) : 10,
+    });
+  }, [stats?.zMax, stats?.zMin]);
+
+  const handleCycleCameraPointDensity = useCallback(() => {
+    setCameraPointDensity((prev) => (prev === 0 ? 25 : prev === 25 ? 50 : prev === 50 ? 100 : 0));
+  }, []);
+
+  const handleToggleCameraEnhanceContrast = useCallback(() => {
+    setCameraEnhanceContrast((prev) => !prev);
+  }, []);
+
+  const handleMoveToCameraPose = useCallback((calibration: SensorCalibration) => {
+    const pose = cameraPoseFromCalibration(calibration);
+    if (!pose) return;
+    const applied = sceneRef.current?.applyViewState({ ...pose, mode: "orbit" });
+    if (applied) setPointCloudViewMode("orbit");
+  }, []);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
   useEffect(() => {
@@ -2768,6 +2855,9 @@ export function ThreeDWorkbench({
     }
   }, [drawingSelection, measuring, boxCreationSaving, placing]);
 
+  const effectivePointColorMode: PointCloudColorMode =
+    colorizeOn && cameras.length > 0 ? "camera_rgb" : baseColorMode;
+
   const renderDisplayControl = useCallback(
     (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
       switch (controlId) {
@@ -2786,7 +2876,21 @@ export function ThreeDWorkbench({
             <PointColorDisplayControl
               pointcloud={workbenchPointcloud}
               hasCameras={cameras.length > 0}
+              hasIntensity={Boolean(stats?.hasIntensity)}
+              hasNativeRgb={Boolean(stats?.hasNativeRgb)}
+              colorMode={effectivePointColorMode}
+              onSelectColorMode={handleSelectPointColorMode}
               onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "zSliceGround":
+          return (
+            <ThreeDZSliceGroundDisplayControl
+              filter={elevationFilter}
+              bounds={elevationBounds}
+              onChange={handleElevationFilterChange}
+              onReset={handleResetElevationFilter}
               inPopover={inPopover}
             />
           );
@@ -2856,9 +2960,17 @@ export function ThreeDWorkbench({
       cameraPresentation,
       cameras.length,
       dockLayout,
+      effectivePointColorMode,
+      elevationBounds,
+      elevationFilter,
+      handleElevationFilterChange,
+      handleResetElevationFilter,
+      handleSelectPointColorMode,
       onWorkbenchConfigChange,
       showEdgeDimensions,
       showHeadingIndicator,
+      stats?.hasIntensity,
+      stats?.hasNativeRgb,
       vicinityMargin,
       workbenchCommon,
       workbenchPointcloud,
@@ -3219,6 +3331,11 @@ export function ThreeDWorkbench({
               bestRole={bestCameraRole}
               pointPositions={pointPositions}
               showDepth={depthOn}
+              pointDensity={cameraPointDensity}
+              onCyclePointDensity={handleCycleCameraPointDensity}
+              enhanceContrast={cameraEnhanceContrast}
+              onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
+              onMoveToCameraPose={handleMoveToCameraPose}
               onEnlarge={setEnlargedRole}
               visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
               loading={isLoading}
@@ -3243,6 +3360,11 @@ export function ThreeDWorkbench({
           bestCameraRole={bestCameraRole}
           pointPositions={pointPositions}
           depthOn={depthOn}
+          cameraPointDensity={cameraPointDensity}
+          onCycleCameraPointDensity={handleCycleCameraPointDensity}
+          cameraEnhanceContrast={cameraEnhanceContrast}
+          onToggleCameraEnhanceContrast={handleToggleCameraEnhanceContrast}
+          onMoveToCameraPose={handleMoveToCameraPose}
           autoCollapseCameras={autoCollapseCameras}
           qualitySafeFloatBounds={qualitySafeFloatBounds}
           cameraPanels={cameraPanels}

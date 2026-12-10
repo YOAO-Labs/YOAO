@@ -7,6 +7,7 @@ import {
   PixelSamplingDisplayControl,
   PointColorDisplayControl,
   ThreeDCuboidHelpersDisplayControl,
+  ThreeDZSliceGroundDisplayControl,
   ThreeDViewTrailingControls,
 } from "./workbenchDisplayControls";
 import {
@@ -171,5 +172,26 @@ describe("workbenchDisplayControls components", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "已关闭" }));
     expect(onToggleApplyVicinityInMainView).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles hide-ground and z-slice in ThreeDZSliceGroundDisplayControl", () => {
+    const onChange = vi.fn();
+    const onReset = vi.fn();
+    render(
+      <ThreeDZSliceGroundDisplayControl
+        filter={{ hideGround: false, groundOffset: 0.18, zSliceEnabled: false, zMin: -2, zMax: 6 }}
+        bounds={{ min: -2, max: 6 }}
+        onChange={onChange}
+        onReset={onReset}
+        inPopover={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("viewport-ctl-z-slice-ground"));
+    const closedButtons = screen.getAllByRole("button", { name: "已关闭" });
+    fireEvent.click(closedButtons[0]);
+    expect(onChange).toHaveBeenCalledWith({ hideGround: true });
+    fireEvent.click(closedButtons[1]);
+    expect(onChange).toHaveBeenCalledWith({ zSliceEnabled: true });
   });
 });

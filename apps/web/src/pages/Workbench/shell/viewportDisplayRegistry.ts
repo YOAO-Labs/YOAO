@@ -15,6 +15,7 @@ export type ViewportDisplayControlId =
   | "videoTrajectory"
   | "pointSize"
   | "pointColor"
+  | "zSliceGround"
   | "cuboidHelpers"
   | "neighborOverlay"
   | "threeDGridAxis"
@@ -76,6 +77,14 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     surfaces: ["3d"],
     defaultPinned: { "3d": true },
     priority: 92,
+  },
+  {
+    id: "zSliceGround",
+    label: "高程与去地面",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 89,
   },
   {
     id: "labelOverlay",
@@ -207,7 +216,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 2;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 3;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -217,6 +226,7 @@ export interface ViewportDisplayPinMigration {
 
 export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigration[] = [
   { version: 2, surface: "3d", addDefaultPins: ["cuboidHelpers"] },
+  { version: 3, surface: "3d", addDefaultPins: ["zSliceGround"] },
 ];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;

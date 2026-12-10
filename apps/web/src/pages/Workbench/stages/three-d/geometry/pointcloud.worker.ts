@@ -43,10 +43,10 @@ ctx.onmessage = (event: MessageEvent<PointcloudWorkerRequest>) => {
         message.convention,
         message.decimateThreshold,
       );
-      ctx.postMessage({ reqId: message.reqId, ok: true, kind: message.kind, frame }, [
-        frame.positions.buffer,
-        frame.heightColors.buffer,
-      ]);
+      const transfer: Transferable[] = [frame.positions.buffer, frame.heightColors.buffer];
+      if (frame.intensities) transfer.push(frame.intensities.buffer);
+      if (frame.nativeRgb) transfer.push(frame.nativeRgb.buffer);
+      ctx.postMessage({ reqId: message.reqId, ok: true, kind: message.kind, frame }, transfer);
       return;
     }
     if (message.kind === "build_depth_rasters") {

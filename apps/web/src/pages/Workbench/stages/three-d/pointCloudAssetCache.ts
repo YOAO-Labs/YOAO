@@ -395,7 +395,11 @@ function frameRequest(
       });
       check(state, privateSignal);
       const frameEntry = state.frames.get(key);
-      const frameBytes = frame.positions.byteLength + frame.heightColors.byteLength;
+      const frameBytes =
+        frame.positions.byteLength +
+        frame.heightColors.byteLength +
+        (frame.intensities?.byteLength ?? 0) +
+        (frame.nativeRgb?.byteLength ?? 0);
       if (frameEntry) frameEntry.bytes = frameBytes;
       const rawBuf = state.buffers.get(url);
       if (rawBuf && rawBuf.ready && rawBuf.consumers === 0 && rawBuf.references === 0) {

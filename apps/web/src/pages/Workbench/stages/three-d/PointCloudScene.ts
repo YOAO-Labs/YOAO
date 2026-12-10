@@ -9,6 +9,7 @@ import { SpatialPointGrid } from "./geometry/spatialGrid";
 import { framePerspectiveBox } from "./geometry/viewFraming";
 import { clampVicinityMargin, FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
+import { computePointCloudModeColors, type PointCloudColorMode } from "./geometry/pointcloudFrame";
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
@@ -76,6 +77,19 @@ export interface PointCloudStats {
   renderedPoints: number;
   decimated: boolean;
   decimateStride: number;
+  hasIntensity?: boolean;
+  hasNativeRgb?: boolean;
+  groundZ?: number;
+  zMin?: number;
+  zMax?: number;
+}
+
+export interface PointCloudElevationFilter {
+  hideGround: boolean;
+  groundOffset: number;
+  zSliceEnabled: boolean;
+  zMin: number;
+  zMax: number;
 }
 
 export interface SceneBox {
@@ -156,6 +170,10 @@ export class PointCloudScene {
   private pointIndexStride = 1;
   private sourcePointCount = 0;
   private renderedPointCount = 0;
+  private heightColors: Float32Array | null = null;
+  private intensities: Float32Array | null = null;
+  private nativeRgb: Float32Array | null = null;
+  private activeBaseColorMode: Exclude<PointCloudColorMode, "camera_rgb"> = "height";
   private baseColors: Float32Array | null = null;
   private usingCustomColors = false;
   private hasPointMaskHighlight = false;
@@ -191,6 +209,13 @@ export class PointCloudScene {
   private showEdgeDimensions = true;
   private triViewVicinityMargin = FRAME_MARGIN;
   private mainVicinityClip: { box: Psr; margin: number } | null = null;
+  private elevationFilter: PointCloudElevationFilter = {
+    hideGround: false,
+    groundOffset: 0.18,
+    zSliceEnabled: false,
+    zMin: -5,
+    zMax: 10,
+  };
   private lastSelectedBox: BoxPsr | null = null;
 
   private labelLayer = new THREE.Group();
@@ -624,13 +649,21 @@ export class PointCloudScene {
     const stride = frame.decimateStride;
     const decimated = stride > 1;
 
-    const stats = {
+    const stats: PointCloudStats = {
       totalPoints: total,
       renderedPoints: rendered,
       decimated,
       decimateStride: stride,
+      hasIntensity: frame.intensities !== null,
+      hasNativeRgb: frame.nativeRgb !== null,
+      groundZ: frame.groundZ,
+      zMin: frame.zMin,
+      zMax: frame.zMax,
     };
     if (options.shouldCommit && !options.shouldCommit()) return stats;
+
+    const initialColors =
+      computePointCloudModeColors(this.activeBaseColorMode, frame) ?? frame.heightColors;
 
     let material: THREE.PointsMaterial | null = null;
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
@@ -641,7 +674,7 @@ export class PointCloudScene {
     if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
       geom = new THREE.BufferGeometry();
       geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geom.setAttribute("color", new THREE.BufferAttribute(frame.heightColors.slice(), 3));
+      geom.setAttribute("color", new THREE.BufferAttribute(initialColors.slice(), 3));
       geom.computeBoundingBox();
       material = new THREE.PointsMaterial({
         size: this.pointSize,
@@ -654,7 +687,7 @@ export class PointCloudScene {
       this.pointGeometry &&
       this.points &&
       this.pointRaycastObject &&
-      this.webGpuPointLayer.updatePointData(positions, frame.heightColors)
+      this.webGpuPointLayer.updatePointData(positions, initialColors)
     ) {
       geom = this.pointGeometry;
       webGpuLayer = this.webGpuPointLayer;
@@ -666,7 +699,7 @@ export class PointCloudScene {
       const positionBuffer = new Float32Array(capacity * 3);
       const colorBuffer = new Float32Array(capacity * 3);
       positionBuffer.set(positions);
-      colorBuffer.set(frame.heightColors);
+      colorBuffer.set(initialColors);
       geom = new THREE.BufferGeometry();
       const positionAttribute = new THREE.BufferAttribute(positionBuffer, 3);
       const colorAttribute = new THREE.BufferAttribute(colorBuffer, 3);
@@ -692,7 +725,10 @@ export class PointCloudScene {
     this.pointIndexStride = stride;
     this.sourcePointCount = total;
     this.renderedPointCount = rendered;
-    this.baseColors = frame.heightColors;
+    this.heightColors = frame.heightColors;
+    this.intensities = frame.intensities;
+    this.nativeRgb = frame.nativeRgb;
+    this.baseColors = initialColors;
     this.usingCustomColors = false;
     this.hasPointMaskHighlight = false;
     this.spatialGrid = null;
@@ -715,14 +751,14 @@ export class PointCloudScene {
     this.points = pointObject;
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
-    if (!reusedWebGpuLayer) this.scene.add(this.points);
-    this.applyMainVicinityClip();
-    this.syncTriViewGeometry();
-    this.prewarmTriView();
-    this.invalidateTri();
     this.viewCenter.fromArray(frame.viewCenter);
     this.viewRadius = frame.viewRadius;
     this.groundZ = frame.groundZ;
+    if (!reusedWebGpuLayer) this.scene.add(this.points);
+    this.applyMainClippingPlanes();
+    this.syncTriViewGeometry();
+    this.prewarmTriView();
+    this.invalidateTri();
     this.frameView();
     return stats;
   }
@@ -984,8 +1020,49 @@ export class PointCloudScene {
       return;
     }
     this.mainVicinityClip = box ? { box, margin: clamped } : null;
-    this.applyMainVicinityClip();
+    this.applyMainClippingPlanes();
     this.invalidateMain("main-vicinity");
+  }
+
+  setElevationFilter(filter: PointCloudElevationFilter): void {
+    const prev = this.elevationFilter;
+    if (
+      prev.hideGround === filter.hideGround &&
+      prev.groundOffset === filter.groundOffset &&
+      prev.zSliceEnabled === filter.zSliceEnabled &&
+      prev.zMin === filter.zMin &&
+      prev.zMax === filter.zMax
+    ) {
+      return;
+    }
+    this.elevationFilter = { ...filter };
+    this.applyMainClippingPlanes();
+    this.invalidateMain("elevation-filter");
+  }
+
+  setBaseColorMode(mode: Exclude<PointCloudColorMode, "camera_rgb">): boolean {
+    this.activeBaseColorMode = mode;
+    const geom = this.pointGeometry;
+    const positions = this.getPointPositions();
+    if (!geom || !positions || !this.heightColors) return false;
+    const nextColors =
+      computePointCloudModeColors(mode, {
+        positions,
+        heightColors: this.heightColors,
+        intensities: this.intensities,
+        nativeRgb: this.nativeRgb,
+      }) ?? this.heightColors;
+    this.baseColors = nextColors;
+    if (this.usingCustomColors) return true;
+    const attr = geom.getAttribute("color") as THREE.BufferAttribute;
+    (attr.array as Float32Array).set(nextColors);
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, nextColors.length);
+    attr.needsUpdate = true;
+    this.syncTriViewGeometry();
+    this.invalidateMain("color-mode");
+    this.invalidateTri("color-mode");
+    return true;
   }
 
   setShowHeadingIndicator(visible: boolean): void {
@@ -1005,11 +1082,24 @@ export class PointCloudScene {
     this.invalidateMain("edge-dimensions");
   }
 
-  private applyMainVicinityClip(): void {
+  private applyMainClippingPlanes(): void {
+    const planes: THREE.Plane[] = [];
     const clip = this.mainVicinityClip;
-    const planes = clip
-      ? boxLocalClipPlanes(clip.box.center, clip.box.size, clip.box.rotation, clip.margin)
-      : [];
+    if (clip) {
+      planes.push(
+        ...boxLocalClipPlanes(clip.box.center, clip.box.size, clip.box.rotation, clip.margin),
+      );
+    }
+    if (this.elevationFilter.hideGround) {
+      const floorZ = this.groundZ + this.elevationFilter.groundOffset;
+      planes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -floorZ));
+    }
+    if (this.elevationFilter.zSliceEnabled) {
+      const lo = Math.min(this.elevationFilter.zMin, this.elevationFilter.zMax);
+      const hi = Math.max(this.elevationFilter.zMin, this.elevationFilter.zMax);
+      planes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -lo));
+      planes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), hi));
+    }
     if (this.webGpuPointLayer) {
       this.webGpuPointLayer.setClippingPlanes(planes);
     } else if (this.points instanceof THREE.Points) {
@@ -1300,6 +1390,9 @@ export class PointCloudScene {
       this.removePoints();
     }
     this.triViewPass.setGeometry(this.pointGeometry);
+    this.heightColors = null;
+    this.intensities = null;
+    this.nativeRgb = null;
     this.baseColors = null;
     this.groundZ = 0;
     this.invalidateMain();
@@ -1311,6 +1404,9 @@ export class PointCloudScene {
     this.setCameraTextureColorization(null);
     this.removePoints();
     this.triViewPass.setGeometry(null);
+    this.heightColors = null;
+    this.intensities = null;
+    this.nativeRgb = null;
     this.baseColors = null;
     this.groundZ = 0;
     this.invalidateMain();
@@ -1918,7 +2014,7 @@ export class PointCloudScene {
     this.syncDimensionLabels(psr);
     if (this.mainVicinityClip) {
       this.mainVicinityClip = { box: psr, margin: this.mainVicinityClip.margin };
-      this.applyMainVicinityClip();
+      this.applyMainClippingPlanes();
     }
     this.onTransformChange(id, psr, commit);
   }

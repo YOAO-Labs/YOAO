@@ -76,6 +76,11 @@ export interface ThreeDCameraOverlayLayerProps {
   bestCameraRole: string | null;
   pointPositions: Float32Array | null;
   depthOn: boolean;
+  cameraPointDensity?: number;
+  onCycleCameraPointDensity?: () => void;
+  cameraEnhanceContrast?: boolean;
+  onToggleCameraEnhanceContrast?: () => void;
+  onMoveToCameraPose?: (calibration: SensorCalibration) => void;
   autoCollapseCameras: boolean;
   qualitySafeFloatBounds: FloatingPanelBounds | null;
   cameraPanels: Record<string, CameraPanelState>;
@@ -133,6 +138,11 @@ export function ThreeDCameraOverlayLayer({
   bestCameraRole,
   pointPositions,
   depthOn,
+  cameraPointDensity = 0,
+  onCycleCameraPointDensity,
+  cameraEnhanceContrast = false,
+  onToggleCameraEnhanceContrast,
+  onMoveToCameraPose,
   autoCollapseCameras,
   qualitySafeFloatBounds,
   cameraPanels,
@@ -193,6 +203,15 @@ export function ThreeDCameraOverlayLayer({
                   bestForSelected={cam.role === bestCameraRole}
                   pointPositions={pointPositions}
                   showDepth={depthOn}
+                  pointDensity={cameraPointDensity}
+                  onCyclePointDensity={onCycleCameraPointDensity}
+                  enhanceContrast={cameraEnhanceContrast}
+                  onToggleEnhanceContrast={onToggleCameraEnhanceContrast}
+                  onMoveToCameraPose={
+                    onMoveToCameraPose && cam.calibration
+                      ? () => onMoveToCameraPose(cam.calibration!)
+                      : undefined
+                  }
                   onEnlarge={() => setEnlargedRole(cam.role)}
                   autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
                   dragBounds={qualitySafeFloatBounds}
@@ -261,6 +280,46 @@ export function ThreeDCameraOverlayLayer({
                           ? `保存失败 · 重试 ${boxPlaceClass}`
                           : `连续种框 · ${boxPlaceClass} · 拖矩形`
                       : "种框 ⊹"}
+                  </button>
+                )}
+                {enlargedCam.calibration && onMoveToCameraPose && (
+                  <button
+                    type="button"
+                    className={CAM_MODAL_SEED}
+                    onClick={() => {
+                      onMoveToCameraPose(enlargedCam.calibration!);
+                      setEnlargedRole(null);
+                    }}
+                  >
+                    对齐 3D 视角
+                  </button>
+                )}
+                {enlargedCam.calibration && onCycleCameraPointDensity && (
+                  <button
+                    type="button"
+                    className={
+                      cameraPointDensity > 0
+                        ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
+                        : CAM_MODAL_SEED
+                    }
+                    aria-pressed={cameraPointDensity > 0}
+                    onClick={onCycleCameraPointDensity}
+                  >
+                    投影点云 {cameraPointDensity}%
+                  </button>
+                )}
+                {onToggleCameraEnhanceContrast && (
+                  <button
+                    type="button"
+                    className={
+                      cameraEnhanceContrast
+                        ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
+                        : CAM_MODAL_SEED
+                    }
+                    aria-pressed={cameraEnhanceContrast}
+                    onClick={onToggleCameraEnhanceContrast}
+                  >
+                    对比度增强
                   </button>
                 )}
                 {enlargedCalibrationSource?.calibration &&
@@ -424,6 +483,8 @@ export function ThreeDCameraOverlayLayer({
                 bestForSelected={enlargedCam.role === bestCameraRole}
                 pointPositions={pointPositions}
                 showDepth={depthOn}
+                pointDensity={cameraPointDensity}
+                enhanceContrast={cameraEnhanceContrast}
                 seedMode={seedMode && !manualBboxMode}
                 interactionDisabled={readOnly || boxCreationSaving || cameraMembers.busy}
                 onSeedBox={onSeedBox}
