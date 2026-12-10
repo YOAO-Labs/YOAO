@@ -1,4 +1,13 @@
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useMemo,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { Lock, X } from "lucide-react";
 import { Button } from "@/components/shadcn/ui/button";
 import { cn } from "@/lib/utils";
@@ -40,8 +49,8 @@ export function StaticToolIcon({
 interface ContextToolbarRailContextValue {
   activeQuickId: string | null;
   activePanelId: string | null;
-  setActiveQuickId: (id: string | null) => void;
-  setActivePanelId: (id: string | null) => void;
+  setActiveQuickId: Dispatch<SetStateAction<string | null>>;
+  setActivePanelId: Dispatch<SetStateAction<string | null>>;
 }
 
 const ContextToolbarRailContext = createContext<ContextToolbarRailContextValue | null>(null);
@@ -67,12 +76,11 @@ export function ContextToolbarRail({
     <ContextToolbarRailContext.Provider value={value}>
       <div
         data-workbench-context-toolbar-rail
-        className={cn(
-          "pointer-events-none absolute left-3 top-3 z-local-5 flex max-w-[calc(100%-1.5rem)] items-start gap-2",
-          className,
-        )}
+        className={cn("pointer-events-none absolute inset-0 z-local-5", className)}
       >
-        {children}
+        <div className="flex max-w-[calc(100%-0.75rem)] items-start gap-2 pl-3 pt-3">
+          {children}
+        </div>
       </div>
     </ContextToolbarRailContext.Provider>
   );
