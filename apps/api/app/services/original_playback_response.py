@@ -6,6 +6,7 @@ one response pin, released after every physical offset read has finished.
 
 import asyncio
 import contextvars
+import io
 import os
 from collections.abc import Awaitable, Callable
 
@@ -77,6 +78,20 @@ class PlaybackResponse(StreamingResponse):
         if self._head:
             return
         offset, remaining = self.selected.start, self.selected.length
+        if isinstance(self.stage.file, io.BytesIO):
+            view = self.stage.file.getbuffer()
+            try:
+                while remaining:
+                    requested = min(CHUNK_BYTES, remaining)
+                    chunk = bytes(view[offset : offset + requested])
+                    if not 0 < len(chunk) <= requested:
+                        raise ContentError("content_mismatch")
+                    offset += len(chunk)
+                    remaining -= len(chunk)
+                    yield chunk
+            finally:
+                view.release()
+            return
         while remaining:
             requested = min(CHUNK_BYTES, remaining)
             context = contextvars.copy_context()
