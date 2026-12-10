@@ -70,6 +70,14 @@
   box-shadow: inset 0 -1px 0 var(--sc-border);
 }
 
+.workspace :global(.dv-tabs-and-actions-container .dv-void-container) {
+  align-self: stretch;
+}
+
+.workspace :global(.dv-resize-container.dv-resize-container-dragging .dv-void-container) {
+  cursor: grabbing;
+}
+
 .workspace :global(.dv-tabs-container) {
   align-items: flex-end;
   gap: 0;
@@ -338,54 +346,44 @@
   pointer-events: none;
 }
 
-.floatDropZone {
+.floatDropPreview {
   position: absolute;
-  top: var(--float-drop-y, 50%);
-  left: var(--float-drop-x, 50%);
-  z-index: var(--sc-z-popover);
+  top: 0;
+  left: 0;
+  z-index: var(--sc-z-overlay-high);
   display: flex;
   flex-direction: column;
+  border: var(--dv-drag-over-border);
+  background: var(--dv-drag-over-background-color);
+  box-shadow: var(--shadow-lg);
+  contain: layout style;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.floatDropPreviewHeader {
+  display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-width: 220px;
-  max-width: min(320px, calc(100% - 48px));
-  min-height: 84px;
-  padding: 14px 20px;
-  border: 1.5px dashed var(--sc-border-strong);
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--sc-popover) 92%, transparent);
+  height: var(--dv-tabs-and-actions-container-height);
+  padding-inline: 10px;
+  border-bottom: 1px solid color-mix(in oklab, var(--sc-primary) 35%, transparent);
+  background: color-mix(in oklab, var(--sc-popover) 92%, var(--sc-primary) 8%);
   color: var(--sc-foreground);
-  box-shadow: var(--sc-shadow-popover);
-  backdrop-filter: blur(var(--sc-overlay-blur));
-  transform: translate(-50%, -50%);
-  transition:
-    border-color var(--sc-duration-swap) var(--sc-ease-color),
-    background-color var(--sc-duration-swap) var(--sc-ease-color),
-    transform var(--sc-duration-swap) var(--sc-ease-out);
-}
-
-.floatDropZone[data-active="true"] {
-  border-style: solid;
-  border-color: var(--sc-primary);
-  background: color-mix(in oklab, var(--sc-popover) 96%, var(--sc-primary) 4%);
-  transform: translate(-50%, -50%) scale(1.02);
-}
-
-.floatDropHint {
-  color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-  line-height: 1.4;
+  font-weight: 500;
+}
+
+.floatDropPreviewTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .workspace :global(.dv-drop-target-container .dv-drop-target-anchor),
-  .workspace :global(.dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection),
-  .floatDropZone {
+  .workspace :global(.dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection) {
     transition: none !important;
-  }
-
-  .floatDropZone[data-active="true"] {
-    transform: translate(-50%, -50%);
   }
 }

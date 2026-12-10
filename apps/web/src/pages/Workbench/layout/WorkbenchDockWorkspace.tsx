@@ -38,7 +38,7 @@ import {
   type WorkbenchNamedPreset,
 } from "../state/useWorkbenchNamedPresets";
 import { useWorkbenchWorkspaceLayout } from "../state/useWorkbenchWorkspaceLayout";
-import { createWorkbenchLayoutExecutor } from "./workbenchLayoutExecutor";
+import { createWorkbenchLayoutExecutor, resolveFloatingPanelRect } from "./workbenchLayoutExecutor";
 import {
   THREE_D_LAYOUT_PRESETS,
   createWorkspacePreset,
@@ -53,7 +53,7 @@ import {
   WorkbenchLayoutSettings,
   type NamedPresetControls,
 } from "./WorkbenchLayoutSettings";
-import type { PanelId, WorkspaceContext } from "./workbenchLayoutSnapshot";
+import type { PanelId, WorkspaceContext, WorkspaceRect } from "./workbenchLayoutSnapshot";
 import {
   PERIPHERAL_PANELS,
   WORKBENCH_PANEL_REGISTRY,
@@ -469,9 +469,16 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const [activePreset, setActivePreset] = useState<ActiveWorkspacePreset>("custom");
   const published = useRef(EMPTY_STATE);
   const [visiblePanels, setVisiblePanels] = useState<PanelId[]>([...PERIPHERAL_PANELS]);
-  const [dragFloatPanelId, setDragFloatPanelId] = useState<PanelId | null>(null);
-  const [floatZoneActive, setFloatZoneActive] = useState(false);
-  const dragFloatRef = useRef<PanelId | null>(null);
+  const [floatPreviewPanelId, setFloatPreviewPanelId] = useState<PanelId | null>(null);
+  const floatPreviewElRef = useRef<HTMLDivElement | null>(null);
+  const floatDragSourceRef = useRef<{
+    panelId: PanelId;
+    size?: { width: number; height: number };
+    hostRect: DOMRect;
+    canvasRect: DOMRect;
+    workspaceBounds: { width: number; height: number };
+  } | null>(null);
+  const floatPreviewRef = useRef<{ panelId: PanelId; rect: WorkspaceRect } | null>(null);
   const restoring = useRef(false);
   const pointerDown = useRef(false);
   const interaction = useRef(false);
@@ -789,6 +796,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     let restoreDragSizes: ReturnType<Executor["preserveGridSizes"]> | undefined;
     let movedPanel: string | undefined;
     let movedGroup: string | undefined;
+    let handledDragOverEvent: Event | null = null;
     const guardDrop = (event: DockviewWillDropEvent | DockviewWillShowOverlayLocationEvent) => {
       const source = event.getData();
       const target = event.group;
@@ -807,6 +815,86 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         (target?.api.location.type === "floating" && event.position !== "center")
       )
         event.preventDefault();
+    };
+    const applyFloatPreviewStyle = (element: HTMLDivElement, rect: WorkspaceRect) => {
+      element.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
+      const nextWidth = `${rect.width}px`;
+      const nextHeight = `${rect.height}px`;
+      if (element.style.width !== nextWidth) element.style.width = nextWidth;
+      if (element.style.height !== nextHeight) element.style.height = nextHeight;
+    };
+    const updateFloatPreview = (next: { panelId: PanelId; rect: WorkspaceRect } | null) => {
+      const previous = floatPreviewRef.current;
+      if (
+        previous === next ||
+        (previous &&
+          next &&
+          previous.panelId === next.panelId &&
+          previous.rect.left === next.rect.left &&
+          previous.rect.top === next.rect.top &&
+          previous.rect.width === next.rect.width &&
+          previous.rect.height === next.rect.height)
+      )
+        return;
+      floatPreviewRef.current = next;
+      if (next && floatPreviewElRef.current) {
+        applyFloatPreviewStyle(floatPreviewElRef.current, next.rect);
+      }
+      const nextPanelId = next?.panelId ?? null;
+      if ((previous?.panelId ?? null) !== nextPanelId) {
+        setFloatPreviewPanelId(nextPanelId);
+      }
+    };
+    const recordFloatDragSource = (
+      panelId: PanelId,
+      group: {
+        api: { location: { type: string }; width: number; height: number };
+        panels: unknown[];
+        element: HTMLElement;
+      },
+    ) => {
+      const spec = WORKBENCH_PANEL_REGISTRY[panelId];
+      if (!spec.capabilities.float && panelId !== "camera-view") {
+        floatDragSourceRef.current = null;
+        return;
+      }
+      const canvasEl = api.groups.find((entry) => entry.id === "canvas")?.element;
+      const hostRect = host.current?.getBoundingClientRect();
+      const canvasRect = canvasEl?.getBoundingClientRect();
+      if (
+        !hostRect ||
+        hostRect.width <= 0 ||
+        hostRect.height <= 0 ||
+        !canvasRect ||
+        canvasRect.width <= 0 ||
+        canvasRect.height <= 0
+      ) {
+        floatDragSourceRef.current = null;
+        return;
+      }
+      const isStandaloneFloat = group.api.location.type === "floating" && group.panels.length === 1;
+      let size: { width: number; height: number } | undefined;
+      if (isStandaloneFloat) {
+        const containerRect = group.element
+          .closest<HTMLElement>(".dv-resize-container")
+          ?.getBoundingClientRect();
+        if (containerRect && containerRect.width > 0 && containerRect.height > 0) {
+          size = {
+            width: Math.round(containerRect.width),
+            height: Math.round(containerRect.height),
+          };
+        } else if (group.api.width > 0 && group.api.height > 0) {
+          size = { width: Math.round(group.api.width), height: Math.round(group.api.height) };
+        }
+      }
+      floatDragSourceRef.current = {
+        panelId,
+        size,
+        hostRect,
+        canvasRect,
+        workspaceBounds: bounds(),
+      };
+      updateFloatPreview(null);
     };
     const subscriptions = [
       api.onWillMutateLayout((event) => {
@@ -835,35 +923,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           return;
         }
         armOverlayPassthrough(event.nativeEvent);
-        const panelId = event.panel.id as PanelId;
-        const spec = WORKBENCH_PANEL_REGISTRY[panelId];
-        const alreadyStandaloneFloat =
-          event.panel.group.api.location.type === "floating" &&
-          event.panel.group.panels.length === 1;
-        if (!alreadyStandaloneFloat && (spec.capabilities.float || panelId === "camera-view")) {
-          const canvasEl = api.groups.find((group) => group.id === "canvas")?.element;
-          const hostRect = host.current?.getBoundingClientRect();
-          const canvasRect = canvasEl?.getBoundingClientRect();
-          if (
-            host.current &&
-            hostRect &&
-            canvasRect &&
-            canvasRect.width > 0 &&
-            canvasRect.height > 0
-          ) {
-            host.current.style.setProperty(
-              "--float-drop-x",
-              `${Math.round(canvasRect.left - hostRect.left + canvasRect.width / 2)}px`,
-            );
-            host.current.style.setProperty(
-              "--float-drop-y",
-              `${Math.round(canvasRect.top - hostRect.top + canvasRect.height / 2)}px`,
-            );
-            dragFloatRef.current = panelId;
-            setDragFloatPanelId(panelId);
-            setFloatZoneActive(false);
-          }
-        }
+        recordFloatDragSource(event.panel.id as PanelId, event.panel.group);
       }),
       api.onWillDragGroup((event) => {
         if (blocked() || event.group.id === "canvas" || event.group.id === "parking") {
@@ -872,39 +932,19 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         }
         armOverlayPassthrough(event.nativeEvent);
         const activeId = event.group.activePanel?.id as PanelId | undefined;
-        const alreadyFloat = event.group.api.location.type === "floating";
-        if (
-          activeId &&
-          !alreadyFloat &&
-          event.group.panels.length === 1 &&
-          (WORKBENCH_PANEL_REGISTRY[activeId].capabilities.float || activeId === "camera-view")
-        ) {
-          const canvasEl = api.groups.find((group) => group.id === "canvas")?.element;
-          const hostRect = host.current?.getBoundingClientRect();
-          const canvasRect = canvasEl?.getBoundingClientRect();
-          if (
-            host.current &&
-            hostRect &&
-            canvasRect &&
-            canvasRect.width > 0 &&
-            canvasRect.height > 0
-          ) {
-            host.current.style.setProperty(
-              "--float-drop-x",
-              `${Math.round(canvasRect.left - hostRect.left + canvasRect.width / 2)}px`,
-            );
-            host.current.style.setProperty(
-              "--float-drop-y",
-              `${Math.round(canvasRect.top - hostRect.top + canvasRect.height / 2)}px`,
-            );
-            dragFloatRef.current = activeId;
-            setDragFloatPanelId(activeId);
-            setFloatZoneActive(false);
-          }
+        if (activeId && event.group.panels.length === 1) {
+          recordFloatDragSource(activeId, event.group);
+        } else {
+          floatDragSourceRef.current = null;
+          updateFloatPreview(null);
         }
       }),
       api.onWillShowOverlay((event) => {
+        const isCanvasCenter = event.group?.id === "canvas" && event.position === "center";
         guardDrop(event);
+        if (isCanvasCenter) return;
+        handledDragOverEvent = event.nativeEvent;
+        updateFloatPreview(null);
         if (event.defaultPrevented) return;
         const horizontal = event.position === "left" || event.position === "right";
         const width = defaultDockWidth(api.width);
@@ -916,6 +956,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           : { type: "pixels", value: 20 };
       }),
       api.onWillDrop((event) => {
+        updateFloatPreview(null);
         guardDrop(event);
         if (!event.defaultPrevented) {
           restoreDragSizes ??= executor.current?.preserveGridSizes();
@@ -928,27 +969,78 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       api.onDidActivePanelChange(persist),
       api.onDidMovePanel(persist),
     ];
-    const release = (event?: Event) => {
-      if (
-        event?.type === "drop" &&
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-workbench-float-dropzone]")
-      )
-        return;
+    const clearDragState = () => {
       restoreDragSizes = undefined;
       movedPanel = movedGroup = undefined;
+      handledDragOverEvent = null;
       pointerDown.current = false;
       setOverlayPassthrough(false);
-      dragFloatRef.current = null;
-      setDragFloatPanelId(null);
-      setFloatZoneActive(false);
+      floatDragSourceRef.current = null;
+      updateFloatPreview(null);
+    };
+    const handleWorkspaceDragOver = (event: DragEvent) => {
+      const dragSource = floatDragSourceRef.current;
+      if (blocked() || !dragSource) {
+        updateFloatPreview(null);
+        return;
+      }
+      if (event === handledDragOverEvent) {
+        updateFloatPreview(null);
+        return;
+      }
+      const { hostRect, canvasRect, workspaceBounds } = dragSource;
+      const insideCanvas =
+        event.clientX >= canvasRect.left &&
+        event.clientX <= canvasRect.right &&
+        event.clientY >= canvasRect.top &&
+        event.clientY <= canvasRect.bottom;
+      if (!insideCanvas) {
+        updateFloatPreview(null);
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      const rect = resolveFloatingPanelRect(dragSource.panelId, workspaceBounds, {
+        pointer: {
+          left: event.clientX - hostRect.left,
+          top: event.clientY - hostRect.top,
+        },
+        size: dragSource.size,
+      });
+      updateFloatPreview({ panelId: dragSource.panelId, rect });
+    };
+    const handleWorkspaceDragLeave = (event: DragEvent) => {
+      if (workspaceHost && !workspaceHost.contains(event.relatedTarget as Node | null)) {
+        updateFloatPreview(null);
+      }
+    };
+    const release = (event?: Event) => {
+      if (event?.type === "drop") {
+        const preview = floatPreviewRef.current;
+        if (preview && !blocked()) {
+          event.preventDefault();
+          event.stopPropagation();
+          clearDragState();
+          if (preview.panelId === "camera-view") {
+            run((engine) => engine.setCameraPresentation("floating"));
+          } else {
+            run((engine) => engine.float(preview.panelId, preview.rect));
+          }
+          return;
+        }
+      }
+      clearDragState();
       persist();
     };
+    workspaceHost?.addEventListener("dragover", handleWorkspaceDragOver);
+    workspaceHost?.addEventListener("dragleave", handleWorkspaceDragLeave);
     window.addEventListener("pointerup", release);
     window.addEventListener("dragend", release);
     window.addEventListener("drop", release, true);
     return () => {
       subscriptions.forEach((subscription) => subscription.dispose());
+      workspaceHost?.removeEventListener("dragover", handleWorkspaceDragOver);
+      workspaceHost?.removeEventListener("dragleave", handleWorkspaceDragLeave);
       window.removeEventListener("pointerup", release);
       window.removeEventListener("dragend", release);
       window.removeEventListener("drop", release, true);
@@ -956,7 +1048,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       setOverlayPassthrough(false);
       if (pendingFrame.current !== null) cancelAnimationFrame(pendingFrame.current);
     };
-  }, [api, persist, dropOverlays]);
+  }, [api, bounds, persist, dropOverlays, run]);
 
   useEffect(() => {
     if (!host.current || !api) return;
@@ -1168,8 +1260,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     [run],
   );
   const floatPanel = useCallback(
-    (id: PanelId, position?: { left: number; top: number }) =>
-      run((engine) => engine.float(id, position)),
+    (id: PanelId, rect?: WorkspaceRect) => run((engine) => engine.float(id, rect)),
     [run],
   );
   const getTabContextMenuItems = useCallback(
@@ -1351,66 +1442,28 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
               dndEdges={dropOverlays.edge}
               dropOverlayModel={dropOverlayModel}
             />
-            {dragFloatPanelId && (
+            {floatPreviewPanelId && (
               <div
-                data-workbench-float-dropzone
-                data-active={floatZoneActive}
-                className={styles.floatDropZone}
-                onDragEnter={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setFloatZoneActive(true);
-                }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  event.dataTransfer.dropEffect = "move";
-                  if (!floatZoneActive) setFloatZoneActive(true);
-                }}
-                onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                    setFloatZoneActive(false);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const panelId = dragFloatRef.current;
-                  dragFloatRef.current = null;
-                  pointerDown.current = false;
-                  host.current?.classList.remove(styles.dragPassthrough);
-                  setDragFloatPanelId(null);
-                  setFloatZoneActive(false);
-                  if (!panelId) return;
-                  if (panelId === "camera-view") {
-                    commands.setCameraPresentation("floating");
-                    return;
+                ref={(node) => {
+                  floatPreviewElRef.current = node;
+                  const current = floatPreviewRef.current;
+                  if (node && current) {
+                    node.style.transform = `translate3d(${current.rect.left}px, ${current.rect.top}px, 0)`;
+                    node.style.width = `${current.rect.width}px`;
+                    node.style.height = `${current.rect.height}px`;
                   }
-                  const hostRect = host.current?.getBoundingClientRect();
-                  const zoneRect = event.currentTarget.getBoundingClientRect();
-                  const dropX =
-                    event.clientX === 0 && event.clientY === 0
-                      ? zoneRect.left + zoneRect.width / 2
-                      : event.clientX;
-                  const dropY =
-                    event.clientX === 0 && event.clientY === 0
-                      ? zoneRect.top + zoneRect.height / 2
-                      : event.clientY;
-                  const position = hostRect
-                    ? {
-                        left: dropX - hostRect.left,
-                        top: dropY - hostRect.top,
-                      }
-                    : undefined;
-                  floatPanel(panelId, position);
                 }}
+                data-workbench-float-preview
+                data-panel-id={floatPreviewPanelId}
+                className={styles.floatDropPreview}
+                aria-hidden="true"
               >
-                <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-                  <Icon name="pictureInPicture2" size={16} />
-                  {floatZoneActive
-                    ? `松开悬浮显示「${workbenchPanelTitle(dragFloatPanelId, context)}」`
-                    : "拖到此处悬浮显示"}
-                </span>
-                <span className={styles.floatDropHint}>拖向画布四周停靠，拖到中央变为悬浮窗口</span>
+                <div className={styles.floatDropPreviewHeader}>
+                  <Icon name="pictureInPicture2" size={14} />
+                  <span className={styles.floatDropPreviewTitle}>
+                    松开悬浮显示「{workbenchPanelTitle(floatPreviewPanelId, context)}」
+                  </span>
+                </div>
               </div>
             )}
           </div>
