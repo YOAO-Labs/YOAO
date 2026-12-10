@@ -54,7 +54,9 @@ export interface WorkbenchStageOverlaysProps {
   annotationsData: AnnotationResponse[] | undefined;
   videoFrameIndex: number;
   continuousCreation: WorkbenchStoreState["continuousCreation"];
+  continuousCreationAllowed?: boolean;
   setContinuousEnabled: (enabled: boolean) => void;
+  onPickContinuousClass?: (cls: string) => void;
   maskToolActive: boolean;
   maskEditor: ReturnType<typeof useMaskEditorSession>;
   hasPendingMaskDraft: boolean;
@@ -183,7 +185,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     annotationsData,
     videoFrameIndex,
     continuousCreation,
+    continuousCreationAllowed = true,
     setContinuousEnabled,
+    onPickContinuousClass,
     maskToolActive,
     maskEditor,
     hasPendingMaskDraft,
@@ -312,8 +316,11 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               bboxCreationMode={bboxCreationMode}
               onSetBboxCreationMode={onSetBboxCreationMode}
               continuousEnabled={Boolean(continuousCreation)}
+              continuousAllowed={continuousCreationAllowed}
               continuousClassName={continuousCreation?.className}
+              continuousClasses={classes}
               onSetContinuousEnabled={stageKind === "image" ? setContinuousEnabled : undefined}
+              onPickContinuousClass={onPickContinuousClass}
               config={workbenchConfig}
               onUpdateConfig={onUpdateWorkbenchConfig}
               lockedFields={lockedFields}
