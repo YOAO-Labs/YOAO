@@ -50,6 +50,7 @@ import {
   PointColorDisplayControl,
   PointSizeDisplayControl,
   ReviewDiffModeControl,
+  ThreeDAoiBoxDisplayControl,
   ThreeDCameraPanelsDisplayControl,
   ThreeDCuboidHelpersDisplayControl,
   ThreeDFollowObjectDisplayControl,
@@ -115,6 +116,16 @@ import {
   type TriView,
 } from "./geometry/triview";
 import { flipBoxHeading, psrToCorners } from "./geometry/box3d";
+import {
+  createAoiBoxAroundSelection,
+  createInitialAoiBox,
+  type AoiBoxState,
+} from "./geometry/aoiBox";
+import {
+  resolvePointMaskDrawConflict,
+  type PointMaskDepthGate,
+  type PointMaskDrawConflictMode,
+} from "./geometry/pointMaskOps";
 import {
   readProjectClassSizeOverrides,
   resolveClassBox3DSize,
@@ -421,9 +432,23 @@ export function ThreeDWorkbench({
     ],
   );
   const depthOn = workbenchPointcloud.showDepthHint;
-  const pointMaskSelectMode = isPointMaskSelectMode(workbenchPointcloud.pointMaskSelectMode)
+  const persistedPointMaskSelectMode = isPointMaskSelectMode(
+    workbenchPointcloud.pointMaskSelectMode,
+  )
     ? workbenchPointcloud.pointMaskSelectMode
     : "rect";
+  const [pointMaskBrushActive, setPointMaskBrushActive] = useState(false);
+  const pointMaskSelectMode = pointMaskBrushActive ? "brush" : persistedPointMaskSelectMode;
+  const [pointMaskDrawMode, setPointMaskDrawMode] =
+    useState<PointMaskDrawConflictMode>("unlabeled_only");
+  const [pointMaskDepthGate, setPointMaskDepthGate] = useState<PointMaskDepthGate>({
+    enabled: false,
+    minDepthM: 1,
+    maxDepthM: 35,
+  });
+  const [pointMaskBrushRadiusPx, setPointMaskBrushRadiusPx] = useState(28);
+  const [regionGrowRadiusM, setRegionGrowRadiusM] = useState(0.45);
+  const [aoiBox, setAoiBox] = useState<AoiBoxState | null>(null);
   const overlayEnabled =
     workbenchCommon.crossFrameOverlayEnabled ?? workbenchCommon.crossFrameOverlayK > 0;
   const overlayFrameK = isCrossFrameOverlayK(workbenchCommon.crossFrameOverlayK)
@@ -596,6 +621,11 @@ export function ThreeDWorkbench({
   const [lockCameraOnObject, setLockCameraOnObject] = useState(false);
   const [followObject, setFollowObject] = useState(false);
   const [playObjectLoop, setPlayObjectLoop] = useState(false);
+  const [jobCenterRequest, setJobCenterRequest] = useState<{
+    id: number;
+    view: "propagate" | "track";
+    trackOperation?: "terminate";
+  } | null>(null);
   const pointMaskPlaceClass =
     activeClass && pointMaskClasses.includes(activeClass)
       ? activeClass
@@ -1108,6 +1138,51 @@ export function ThreeDWorkbench({
   useEffect(() => {
     sceneRef.current?.setElevationFilter(elevationFilter);
   }, [elevationFilter, rendererStatus, stats]);
+
+  useEffect(() => {
+    sceneRef.current?.setAoiBox(aoiBox);
+  }, [aoiBox, rendererStatus, stats]);
+
+  const handleToggleAoi = useCallback(() => {
+    setAoiBox((prev) => {
+      if (prev?.active) return { ...prev, active: false };
+      if (selectedBox) return createAoiBoxAroundSelection(selectedBox);
+      const target = sceneRef.current?.getViewState().target ?? [0, 0, 0];
+      return createInitialAoiBox(target);
+    });
+  }, [selectedBox]);
+
+  const handleChangeAoi = useCallback((patch: Partial<AoiBoxState>) => {
+    setAoiBox((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
+  const handleCenterAoiOnSelection = useCallback(() => {
+    if (!selectedBox) return;
+    setAoiBox((prev) =>
+      prev
+        ? { ...prev, active: true, center: [...selectedBox.center] }
+        : createAoiBoxAroundSelection(selectedBox),
+    );
+  }, [selectedBox]);
+
+  const handleResetAoi = useCallback(() => {
+    const target = selectedBox?.center ?? sceneRef.current?.getViewState().target ?? [0, 0, 0];
+    setAoiBox(createInitialAoiBox(target));
+  }, [selectedBox?.center]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isWorkbenchInteractionBlocked(e)) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "a") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      e.preventDefault();
+      handleToggleAoi();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleToggleAoi]);
 
   useEffect(() => {
     sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);
@@ -1956,28 +2031,73 @@ export function ThreeDWorkbench({
   const applyPointMaskSelection = useCallback(
     (selected: PointMaskSelection | null, subtract: boolean) => {
       if (!writeAllowedRef.current) return;
-      if (!selected) return;
+      if (!selected || selected.pointIndices.length === 0) return;
       const scene = sceneRef.current;
+      const otherMasks = pointMasks.map((ann) => ({
+        id: ann.id,
+        indices:
+          ann.geometry?.type === "point_mask_3d"
+            ? (ann.geometry as PointMaskGeometry).point_indices
+            : [],
+        editable: !ann.is_locked,
+      }));
       if (selectedPointMaskEditable && selectedId && selectedPointMask) {
-        const next = new Set(selectedPointMask.point_indices);
-        if (subtract) {
-          for (const index of selected.pointIndices) next.delete(index);
-        } else {
-          for (const index of selected.pointIndices) next.add(index);
-        }
-        const nextIndices = sortedIndices(next);
+        const resolved = resolvePointMaskDrawConflict({
+          pickedIndices: selected.pointIndices,
+          targetMaskId: selectedId,
+          targetIndices: selectedPointMask.point_indices,
+          otherMasks,
+          mode: pointMaskDrawMode,
+          subtract,
+        });
         const geometry: PointMaskGeometry = {
           ...selectedPointMask,
-          point_indices: nextIndices,
+          point_indices: resolved.nextTargetIndices,
         };
-        scene?.highlightPointMask(nextIndices);
-        updateAnnotationWithHistory(selectedId, { geometry: selectedPointMask }, { geometry });
+        scene?.highlightPointMask(resolved.nextTargetIndices);
+        const commands: Array<{
+          kind: "update";
+          annotationId: string;
+          before: AnnotationUpdatePayload;
+          after: AnnotationUpdatePayload;
+        }> = [
+          {
+            kind: "update",
+            annotationId: selectedId,
+            before: { geometry: selectedPointMask },
+            after: { geometry },
+          },
+        ];
+        for (const other of resolved.updatedOtherMasks) {
+          const otherAnn = pointMasks.find((a) => a.id === other.id);
+          if (!otherAnn || otherAnn.geometry?.type !== "point_mask_3d") continue;
+          const prevGeom = otherAnn.geometry as PointMaskGeometry;
+          commands.push({
+            kind: "update",
+            annotationId: other.id,
+            before: { geometry: prevGeom },
+            after: { geometry: { ...prevGeom, point_indices: other.nextIndices } },
+          });
+        }
+        void history.commit(commands);
         return;
       }
-      if (!pointMaskPlaceClass) return;
+      if (!pointMaskPlaceClass || subtract) return;
+      const resolved = resolvePointMaskDrawConflict({
+        pickedIndices: selected.pointIndices,
+        targetMaskId: null,
+        targetIndices: [],
+        otherMasks,
+        mode: pointMaskDrawMode,
+        subtract: false,
+      });
+      if (resolved.nextTargetIndices.length === 0) {
+        pushToast({ msg: "选区内无符合保护条件的未标注点云", kind: "" });
+        return;
+      }
       const geometry: PointMaskGeometry = {
         type: "point_mask_3d",
-        point_indices: selected.pointIndices,
+        point_indices: resolved.nextTargetIndices,
         convention_at_create: axisConvention,
         decimate_stride: selected.decimateStride,
         source_point_count: selected.sourcePointCount,
@@ -1991,6 +2111,22 @@ export function ThreeDWorkbench({
       createAnnotation.mutate(payload, {
         onSuccess: (created) => {
           history.push({ kind: "create", annotationId: created.id, payload });
+          if (resolved.updatedOtherMasks.length > 0) {
+            const otherCmds = resolved.updatedOtherMasks
+              .map((other) => {
+                const otherAnn = pointMasks.find((a) => a.id === other.id);
+                if (!otherAnn || otherAnn.geometry?.type !== "point_mask_3d") return null;
+                const prevGeom = otherAnn.geometry as PointMaskGeometry;
+                return {
+                  kind: "update" as const,
+                  annotationId: other.id,
+                  before: { geometry: prevGeom },
+                  after: { geometry: { ...prevGeom, point_indices: other.nextIndices } },
+                };
+              })
+              .filter((cmd): cmd is NonNullable<typeof cmd> => cmd !== null);
+            if (otherCmds.length > 0) void history.commit(otherCmds);
+          }
           onSelectBox(created.id);
         },
       });
@@ -2000,13 +2136,15 @@ export function ThreeDWorkbench({
       selectedPointMaskEditable,
       selectedId,
       selectedPointMask,
-      updateAnnotationWithHistory,
+      pointMasks,
+      pointMaskDrawMode,
       pointMaskPlaceClass,
       axisConvention,
       createAnnotation,
       history,
       onSelectBox,
       onSetThreeDTool,
+      pushToast,
     ],
   );
 
@@ -2014,18 +2152,56 @@ export function ThreeDWorkbench({
     (a: ScreenPoint, b: ScreenPoint, subtract: boolean) => {
       const scene = sceneRef.current;
       if (!scene) return;
-      applyPointMaskSelection(scene.selectPointMaskInScreenRect(a.x, a.y, b.x, b.y), subtract);
+      applyPointMaskSelection(
+        scene.selectPointMaskInScreenRect(a.x, a.y, b.x, b.y, pointMaskDepthGate),
+        subtract,
+      );
     },
-    [applyPointMaskSelection],
+    [applyPointMaskSelection, pointMaskDepthGate],
   );
 
   const handlePointMaskPolygonSelect = useCallback(
     (polygon: readonly ScreenPoint[], subtract: boolean) => {
       const scene = sceneRef.current;
       if (!scene || polygon.length < 3) return;
-      applyPointMaskSelection(scene.selectPointMaskInScreenPolygon(polygon), subtract);
+      applyPointMaskSelection(
+        scene.selectPointMaskInScreenPolygon(polygon, pointMaskDepthGate),
+        subtract,
+      );
     },
-    [applyPointMaskSelection],
+    [applyPointMaskSelection, pointMaskDepthGate],
+  );
+
+  const brushAccumulatorRef = useRef<{
+    indices: Set<number>;
+    decimateStride: number;
+    sourcePointCount: number;
+    subtract: boolean;
+  } | null>(null);
+
+  const sampleBrushStroke = useCallback(
+    (clientX: number, clientY: number) => {
+      const scene = sceneRef.current;
+      const acc = brushAccumulatorRef.current;
+      if (!scene || !acc) return;
+      const res = scene.selectPointMaskInScreenDisc(
+        clientX,
+        clientY,
+        pointMaskBrushRadiusPx,
+        pointMaskDepthGate,
+      );
+      if (!res) return;
+      acc.decimateStride = res.decimateStride;
+      acc.sourcePointCount = res.sourcePointCount;
+      for (const idx of res.pointIndices) acc.indices.add(idx);
+      const preview = new Set(selectedPointMask?.point_indices ?? []);
+      for (const idx of acc.indices) {
+        if (acc.subtract) preview.delete(idx);
+        else preview.add(idx);
+      }
+      scene.highlightPointMask(sortedIndices(preview));
+    },
+    [pointMaskBrushRadiusPx, pointMaskDepthGate, selectedPointMask?.point_indices],
   );
 
   const finishPointMaskPolygon = useCallback(
@@ -2139,8 +2315,18 @@ export function ThreeDWorkbench({
       if (placing) setBoxCreationIssue(null);
       sceneRef.current?.setBoxSelecting(true);
       boxSelectStartRef.current = { x: e.clientX, y: e.clientY };
-      lassoPointsRef.current =
-        pointMaskSelectMode === "lasso" ? [{ x: e.clientX, y: e.clientY }] : [];
+      if (pointMasking && pointMaskSelectMode === "brush") {
+        brushAccumulatorRef.current = {
+          indices: new Set<number>(),
+          decimateStride: 1,
+          sourcePointCount: stats?.totalPoints ?? 0,
+          subtract: e.altKey,
+        };
+        sampleBrushStroke(e.clientX, e.clientY);
+      } else {
+        lassoPointsRef.current =
+          pointMaskSelectMode === "lasso" ? [{ x: e.clientX, y: e.clientY }] : [];
+      }
       setIsBoxSelecting(true);
     }
   };
@@ -2152,6 +2338,11 @@ export function ThreeDWorkbench({
       const wrap = viewportRef.current;
       if (!start || !wrap) return;
       const r = wrap.getBoundingClientRect();
+      if (pointMasking && pointMaskSelectMode === "brush") {
+        setPointMaskCursor({ x: e.clientX - r.left, y: e.clientY - r.top });
+        sampleBrushStroke(e.clientX, e.clientY);
+        return;
+      }
       if (pointMasking && pointMaskSelectMode === "lasso") {
         const points = lassoPointsRef.current;
         const last = points[points.length - 1] ?? start;
@@ -2176,6 +2367,21 @@ export function ThreeDWorkbench({
       setPreviewRect(null);
       setPreviewPath([]);
       if (!start) return;
+      if (pointMasking && pointMaskSelectMode === "brush") {
+        const acc = brushAccumulatorRef.current;
+        brushAccumulatorRef.current = null;
+        if (acc && acc.indices.size > 0) {
+          applyPointMaskSelection(
+            {
+              pointIndices: sortedIndices(acc.indices),
+              decimateStride: acc.decimateStride,
+              sourcePointCount: acc.sourcePointCount,
+            },
+            acc.subtract,
+          );
+        }
+        return;
+      }
       const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
       if (dist <= DRAG_CLICK_TOL) {
         if (placing) handlePlace(e.clientX, e.clientY);
@@ -2196,6 +2402,8 @@ export function ThreeDWorkbench({
       setPreviewRect(null);
       setPreviewPath([]);
       lassoPointsRef.current = [];
+      brushAccumulatorRef.current = null;
+      sceneRef.current?.highlightPointMask(selectedPointMask?.point_indices ?? null);
     };
     const onCancelKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
@@ -2224,10 +2432,18 @@ export function ThreeDWorkbench({
     handleBoxSelect,
     handlePointMaskRectSelect,
     handlePointMaskPolygonSelect,
+    sampleBrushStroke,
+    applyPointMaskSelection,
+    selectedPointMask?.point_indices,
   ]);
 
   const handleViewportMouseMove = (e: React.MouseEvent) => {
-    if (!pointMaskPolygonMode || pointMaskPolygonPoints.length === 0) return;
+    if (
+      (!pointMaskPolygonMode || pointMaskPolygonPoints.length === 0) &&
+      !(pointMasking && pointMaskSelectMode === "brush")
+    ) {
+      return;
+    }
     const r = viewportRef.current?.getBoundingClientRect();
     if (!r) return;
     setPointMaskCursor({ x: e.clientX - r.left, y: e.clientY - r.top });
@@ -2237,6 +2453,18 @@ export function ThreeDWorkbench({
     if (pointMaskPolygonMode) {
       e.preventDefault();
       finishPointMaskPolygon(e.altKey);
+      return;
+    }
+    if (pointMasking) {
+      e.preventDefault();
+      const grown = sceneRef.current?.regionGrowPointMaskAt(e.clientX, e.clientY, {
+        radiusM: regionGrowRadiusM,
+      });
+      if (grown) {
+        applyPointMaskSelection(grown, e.altKey);
+      } else {
+        pushToast({ msg: "未命中可生长的非地面点云", kind: "" });
+      }
       return;
     }
     const scene = sceneRef.current;
@@ -2399,6 +2627,12 @@ export function ThreeDWorkbench({
             mode: "interpolate",
             anchor: { left: contextMenu.x, top: contextMenu.y },
           }),
+        onRemoveAfterFrame: () =>
+          setJobCenterRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            view: "track",
+            trackOperation: "terminate",
+          })),
         onChangeClass: () => setClassPickerAnchor({ left: contextMenu.x, top: contextMenu.y }),
         onFlipHeading: handleFlipHeading,
         onToggleLock: handleToggleLock,
@@ -3202,6 +3436,18 @@ export function ThreeDWorkbench({
               inPopover={inPopover}
             />
           );
+        case "aoiBox":
+          return (
+            <ThreeDAoiBoxDisplayControl
+              aoi={aoiBox}
+              hasSelection={Boolean(selectedBox)}
+              onToggleAoi={handleToggleAoi}
+              onChangeAoi={handleChangeAoi}
+              onCenterOnSelection={handleCenterAoiOnSelection}
+              onResetAoi={handleResetAoi}
+              inPopover={inPopover}
+            />
+          );
         case "labelOverlay":
           return (
             <LabelOverlayDisplayControl
@@ -3275,6 +3521,7 @@ export function ThreeDWorkbench({
       }
     },
     [
+      aoiBox,
       applyVicinityInMainView,
       cameraPresentation,
       cameras.length,
@@ -3283,9 +3530,13 @@ export function ThreeDWorkbench({
       elevationBounds,
       elevationFilter,
       followObject,
+      handleCenterAoiOnSelection,
+      handleChangeAoi,
       handleElevationFilterChange,
+      handleResetAoi,
       handleResetElevationFilter,
       handleSelectPointColorMode,
+      handleToggleAoi,
       lockCameraOnObject,
       onWorkbenchConfigChange,
       selectedBox,
@@ -3389,6 +3640,17 @@ export function ThreeDWorkbench({
             );
           })()}
 
+        {pointMasking && pointMaskSelectMode === "brush" && pointMaskCursor && (
+          <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
+            <circle
+              className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:1.5] [stroke-dasharray:4_3]"
+              cx={pointMaskCursor.x}
+              cy={pointMaskCursor.y}
+              r={pointMaskBrushRadiusPx}
+            />
+          </svg>
+        )}
+
         <ThreeDToolBar
           tool={threeDTool}
           readOnly={readOnly}
@@ -3412,8 +3674,23 @@ export function ThreeDWorkbench({
           pointMaskSelectMode={pointMaskSelectMode}
           canPlacePointMask={canPlacePointMask}
           onSetPointMaskSelectMode={(next) => {
-            onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
+            if (next === "brush") {
+              setPointMaskBrushActive(true);
+            } else {
+              setPointMaskBrushActive(false);
+              onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
+            }
           }}
+          pointMaskDrawMode={pointMaskDrawMode}
+          onSetPointMaskDrawMode={setPointMaskDrawMode}
+          pointMaskDepthGate={pointMaskDepthGate}
+          onChangePointMaskDepthGate={(patch) =>
+            setPointMaskDepthGate((prev) => ({ ...prev, ...patch }))
+          }
+          pointMaskBrushRadiusPx={pointMaskBrushRadiusPx}
+          onChangePointMaskBrushRadiusPx={setPointMaskBrushRadiusPx}
+          regionGrowRadiusM={regionGrowRadiusM}
+          onChangeRegionGrowRadiusM={setRegionGrowRadiusM}
           measurementDraftCount={measurementDraft.length}
           measurementDraftSummary={measurementDraftSummary}
           completedMeasurements={completedMeasurements}
@@ -3802,6 +4079,7 @@ export function ThreeDWorkbench({
         onSceneTracksChange={setSceneTracks}
         playObjectLoop={playObjectLoop}
         onPlayObjectLoopChange={setPlayObjectLoop}
+        jobCenterRequest={jobCenterRequest}
       />
     </div>
   );

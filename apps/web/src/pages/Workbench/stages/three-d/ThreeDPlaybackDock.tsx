@@ -20,6 +20,7 @@ import { usePlaybackShortcuts } from "../../playback/usePlaybackShortcuts";
 import { useScenePlaybackDockModel } from "../../playback/useScenePlaybackDockModel";
 import type { TimelineWindow } from "../../stage/timelineCoords";
 import { CrossFrameJobCenter } from "./CrossFrameJobCenter";
+import type { TrackPanelOperation } from "./TrackOperationsPanel";
 import { usePointCloudSceneMediaAdapter } from "./usePointCloudSceneMediaAdapter";
 import type { ScenePlaybackFrameState, ScenePlaybackTarget } from "./useScenePlayback";
 
@@ -53,6 +54,11 @@ export interface ThreeDPlaybackDockProps {
   onSceneTracksChange?: (tracks: readonly SceneTrackOrderEntry[] | null) => void;
   playObjectLoop?: boolean;
   onPlayObjectLoopChange?: (loop: boolean) => void;
+  jobCenterRequest?: {
+    id: number;
+    view: "propagate" | "track";
+    trackOperation?: TrackPanelOperation;
+  } | null;
 }
 
 export function ThreeDPlaybackDock({
@@ -85,6 +91,7 @@ export function ThreeDPlaybackDock({
   onSceneTracksChange,
   playObjectLoop = false,
   onPlayObjectLoopChange,
+  jobCenterRequest = null,
 }: ThreeDPlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -98,6 +105,19 @@ export function ThreeDPlaybackDock({
   const [tabs, setTabs] = useState<TimelineTabs>(OVERVIEW_ONLY);
   const [visibleWindow, setVisibleWindow] = useState<TimelineWindow | null>(null);
   const [jobCenterOpen, setJobCenterOpen] = useState(false);
+  const [jobCenterInitialView, setJobCenterInitialView] = useState<"propagate" | "track">(
+    "propagate",
+  );
+  const [jobCenterTrackOp, setJobCenterTrackOp] = useState<TrackPanelOperation | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    if (!jobCenterRequest) return;
+    setJobCenterInitialView(jobCenterRequest.view);
+    setJobCenterTrackOp(jobCenterRequest.trackOperation);
+    setJobCenterOpen(true);
+  }, [jobCenterRequest]);
 
   const mediaAdapter = usePointCloudSceneMediaAdapter({
     prefetchDepthRasters,
@@ -225,7 +245,11 @@ export function ThreeDPlaybackDock({
                 variant="ghost"
                 aria-label="跨帧任务"
                 data-testid="scene-cross-frame-job-center"
-                onClick={() => setJobCenterOpen(true)}
+                onClick={() => {
+                  setJobCenterInitialView("propagate");
+                  setJobCenterTrackOp(undefined);
+                  setJobCenterOpen(true);
+                }}
               >
                 <Layers aria-hidden="true" className="size-3.5" />
                 <span className="hidden @min-[480px]:inline">跨帧任务</span>
@@ -246,6 +270,8 @@ export function ThreeDPlaybackDock({
           selectedTrackId={scene.selectedTrack}
           boxCount={boxCount}
           readOnly={readOnly || playbackActive}
+          initialView={jobCenterInitialView}
+          initialTrackOperation={jobCenterTrackOp}
         />
       )}
     </>

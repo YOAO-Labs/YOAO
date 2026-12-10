@@ -26,6 +26,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { cn } from "@/lib/utils";
 import type { DiffMode } from "../modes/types";
 import type { PointCloudColorMode } from "../stages/three-d/geometry/pointcloudFrame";
+import type { AoiBoxState } from "../stages/three-d/geometry/aoiBox";
 import type { PointCloudElevationFilter } from "../stages/three-d/PointCloudScene";
 import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
 import { ViewportHeaderScrubControl, ViewportHeaderToggle } from "./ViewportDisplayHeader";
@@ -1373,6 +1374,140 @@ export function ReviewDiffModeControl({
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
+  );
+}
+
+export function ThreeDAoiBoxDisplayControl({
+  aoi,
+  hasSelection,
+  onToggleAoi,
+  onChangeAoi,
+  onCenterOnSelection,
+  onResetAoi,
+  inPopover,
+}: {
+  aoi: AoiBoxState | null;
+  hasSelection: boolean;
+  onToggleAoi: () => void;
+  onChangeAoi: (patch: Partial<AoiBoxState>) => void;
+  onCenterOnSelection: () => void;
+  onResetAoi: () => void;
+  inPopover: boolean;
+}) {
+  const active = Boolean(aoi?.active);
+
+  if (inPopover) {
+    return (
+      <button
+        type="button"
+        aria-pressed={active}
+        onClick={onToggleAoi}
+        className={cn(POPOVER_ROW_BTN, active && POPOVER_ROW_BTN_ACTIVE)}
+      >
+        {active ? "AOI 开启" : "开启 AOI"}
+      </button>
+    );
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        type="button"
+        className={cn(CTL_BTN, active && CTL_BTN_ACTIVE)}
+        title="工作区裁剪框 AOI (Alt+A)"
+        aria-label="工作区裁剪 AOI"
+        data-testid="viewport-ctl-aoi-box"
+      >
+        <Scan className="size-3.5" />
+        <span>AOI</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-foreground">工作区裁剪框 (Alt+A)</span>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={onToggleAoi}
+              className={cn(POPOVER_ROW_BTN, active && POPOVER_ROW_BTN_ACTIVE)}
+            >
+              {active ? "已开启" : "已关闭"}
+            </button>
+          </div>
+          {aoi && active && (
+            <>
+              <div className="flex items-center justify-between border-t border-border pt-2">
+                <span className="text-xs text-muted-foreground">隐藏区域外点云</span>
+                <button
+                  type="button"
+                  aria-pressed={aoi.hideSurroundings}
+                  onClick={() => onChangeAoi({ hideSurroundings: !aoi.hideSurroundings })}
+                  className={cn(POPOVER_ROW_BTN, aoi.hideSurroundings && POPOVER_ROW_BTN_ACTIVE)}
+                >
+                  {aoi.hideSurroundings ? "隐藏" : "显示"}
+                </button>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">其他工具保留边框</span>
+                <button
+                  type="button"
+                  aria-pressed={aoi.keepOutline}
+                  onClick={() => onChangeAoi({ keepOutline: !aoi.keepOutline })}
+                  className={cn(POPOVER_ROW_BTN, aoi.keepOutline && POPOVER_ROW_BTN_ACTIVE)}
+                >
+                  {aoi.keepOutline ? "保留" : "隐藏"}
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+                {(
+                  [
+                    { label: "X 范围", idx: 0, max: 80 },
+                    { label: "Y 范围", idx: 1, max: 80 },
+                    { label: "Z 高度", idx: 2, max: 30 },
+                  ] as const
+                ).map(({ label, idx, max }) => (
+                  <div key={label} className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">{label}</span>
+                      <span className="font-sans tabular-nums text-foreground">
+                        {aoi.size[idx].toFixed(1)} m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={max}
+                      step={0.5}
+                      aria-label={`AOI ${label}`}
+                      value={aoi.size[idx]}
+                      onChange={(event) => {
+                        const nextSize: [number, number, number] = [...aoi.size];
+                        nextSize[idx] = Number.parseFloat(event.target.value);
+                        onChangeAoi({ size: nextSize });
+                      }}
+                      className="w-full cursor-pointer accent-primary"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-1.5 border-t border-border pt-2">
+                <button
+                  type="button"
+                  disabled={!hasSelection}
+                  onClick={onCenterOnSelection}
+                  className={POPOVER_ROW_BTN}
+                >
+                  居中到选中框
+                </button>
+                <button type="button" onClick={onResetAoi} className={POPOVER_ROW_BTN}>
+                  重置
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

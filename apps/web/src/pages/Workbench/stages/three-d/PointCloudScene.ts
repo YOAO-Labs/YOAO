@@ -4,7 +4,9 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 
 import type { LidarAxisConvention } from "./geometry/axisConvention";
 import { boxLocalClipPlanes, createUnitHeadingGeometry } from "./geometry/box3d";
+import { aoiBoxClipPlanes, isPointInsideAoi, type AoiBoxState } from "./geometry/aoiBox";
 import { isPointInPolygon, type ScreenPoint } from "./geometry/pointInPolygon";
+import { euclideanRegionGrow, type PointMaskDepthGate } from "./geometry/pointMaskOps";
 import { SpatialPointGrid } from "./geometry/spatialGrid";
 import { framePerspectiveBox } from "./geometry/viewFraming";
 import {
@@ -234,6 +236,8 @@ export class PointCloudScene {
     zMin: -5,
     zMax: 10,
   };
+  private aoiBox: AoiBoxState | null = null;
+  private readonly aoiOutline: THREE.LineSegments;
   private lastSelectedBox: BoxPsr | null = null;
 
   private labelLayer = new THREE.Group();
@@ -382,6 +386,19 @@ export class PointCloudScene {
     this.qualityGroundGrid.rotation.x = Math.PI / 2;
     this.qualityGroundGrid.visible = false;
     this.scene.add(this.qualityGroundGrid);
+
+    this.aoiOutline = new THREE.LineSegments(
+      this.unitEdges,
+      new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+        depthTest: false,
+      }),
+    );
+    this.aoiOutline.visible = false;
+    this.aoiOutline.renderOrder = 35;
+    this.scene.add(this.aoiOutline);
 
     this.scene.add(this.boxLayer);
     this.scene.add(this.labelLayer);
@@ -1147,6 +1164,7 @@ export class PointCloudScene {
     y0: number,
     x1: number,
     y1: number,
+    depthGate?: PointMaskDepthGate | null,
   ): { positions: Float32Array; indices: number[] } | null {
     const rect = this.container.getBoundingClientRect();
     const toNdcX = (cx: number) => ((cx - rect.left) / rect.width) * 2 - 1;
@@ -1155,11 +1173,12 @@ export class PointCloudScene {
     const nx1 = Math.max(toNdcX(x0), toNdcX(x1));
     const ny0 = Math.min(toNdcY(y0), toNdcY(y1));
     const ny1 = Math.max(toNdcY(y0), toNdcY(y1));
-    return this.collectProjectedPoints(nx0, nx1, ny0, ny1, null);
+    return this.collectProjectedPoints(nx0, nx1, ny0, ny1, null, depthGate);
   }
 
   private collectPointsInScreenPolygon(
     polygon: readonly ScreenPoint[],
+    depthGate?: PointMaskDepthGate | null,
   ): { positions: Float32Array; indices: number[] } | null {
     const positions = this.getPointPositions();
     if (!positions) return null;
@@ -1180,9 +1199,59 @@ export class PointCloudScene {
       if (y > maxY) maxY = y;
       return { x, y };
     });
-    return this.collectProjectedPoints(minX, maxX, minY, maxY, (ndcX, ndcY) =>
-      isPointInPolygon({ x: ndcX, y: ndcY }, ndcPolygon),
+    return this.collectProjectedPoints(
+      minX,
+      maxX,
+      minY,
+      maxY,
+      (ndcX, ndcY) => isPointInPolygon({ x: ndcX, y: ndcY }, ndcPolygon),
+      depthGate,
     );
+  }
+
+  private collectPointsInScreenDisc(
+    clientX: number,
+    clientY: number,
+    radiusPx: number,
+    depthGate?: PointMaskDepthGate | null,
+  ): { positions: Float32Array; indices: number[] } | null {
+    const rect = this.container.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const safeRadius = Math.max(4, radiusPx);
+    const cx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const cy = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const rx = (safeRadius / rect.width) * 2;
+    const ry = (safeRadius / rect.height) * 2;
+    const invRx = rx > 1e-6 ? 1 / rx : 0;
+    const invRy = ry > 1e-6 ? 1 / ry : 0;
+    return this.collectProjectedPoints(
+      cx - rx,
+      cx + rx,
+      cy - ry,
+      cy + ry,
+      (ndcX, ndcY) => {
+        const dx = (ndcX - cx) * invRx;
+        const dy = (ndcY - cy) * invRy;
+        return dx * dx + dy * dy <= 1;
+      },
+      depthGate,
+    );
+  }
+
+  private isPointSelectable(x: number, y: number, z: number): boolean {
+    const filter = this.elevationFilter;
+    if (filter?.hideGround && z < this.groundZ + filter.groundOffset) {
+      return false;
+    }
+    if (filter?.zSliceEnabled) {
+      const lo = Math.min(filter.zMin, filter.zMax);
+      const hi = Math.max(filter.zMin, filter.zMax);
+      if (z < lo || z > hi) return false;
+    }
+    if (!isPointInsideAoi(x, y, z, this.aoiBox ?? null)) {
+      return false;
+    }
+    return true;
   }
 
   private collectProjectedPoints(
@@ -1191,6 +1260,7 @@ export class PointCloudScene {
     minNdcY: number,
     maxNdcY: number,
     containsNdc: ((ndcX: number, ndcY: number) => boolean) | null,
+    depthGate?: PointMaskDepthGate | null,
   ): { positions: Float32Array; indices: number[] } | null {
     const positions = this.getPointPositions();
     if (!positions) return null;
@@ -1212,6 +1282,12 @@ export class PointCloudScene {
       m31 = e[7],
       m32 = e[11],
       m33 = e[15];
+    const gateActive = Boolean(depthGate?.enabled);
+    const gateMin = gateActive ? Math.min(depthGate!.minDepthM, depthGate!.maxDepthM) : 0;
+    const gateMax = gateActive ? Math.max(depthGate!.minDepthM, depthGate!.maxDepthM) : Infinity;
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
     const out: number[] = [];
     const indices: number[] = [];
     const n = Math.floor(positions.length / 3);
@@ -1220,6 +1296,11 @@ export class PointCloudScene {
       const px = positions[i3];
       const py = positions[i3 + 1];
       const pz = positions[i3 + 2];
+      if (!this.isPointSelectable(px, py, pz)) continue;
+      if (gateActive) {
+        const dist = Math.hypot(px - camX, py - camY, pz - camZ);
+        if (dist < gateMin || dist > gateMax) continue;
+      }
       const w = m30 * px + m31 * py + m32 * pz + m33;
       if (w <= 0) continue;
       const invW = 1 / w;
@@ -1244,8 +1325,9 @@ export class PointCloudScene {
     y0: number,
     x1: number,
     y1: number,
+    depthGate?: PointMaskDepthGate | null,
   ): PointMaskSelection | null {
-    const selected = this.collectPointsInScreenRect(x0, y0, x1, y1);
+    const selected = this.collectPointsInScreenRect(x0, y0, x1, y1, depthGate);
     if (!selected) return null;
     return {
       pointIndices: selected.indices,
@@ -1254,11 +1336,57 @@ export class PointCloudScene {
     };
   }
 
-  selectPointMaskInScreenPolygon(polygon: readonly ScreenPoint[]): PointMaskSelection | null {
-    const selected = this.collectPointsInScreenPolygon(polygon);
+  selectPointMaskInScreenPolygon(
+    polygon: readonly ScreenPoint[],
+    depthGate?: PointMaskDepthGate | null,
+  ): PointMaskSelection | null {
+    const selected = this.collectPointsInScreenPolygon(polygon, depthGate);
     if (!selected) return null;
     return {
       pointIndices: selected.indices,
+      decimateStride: this.pointIndexStride,
+      sourcePointCount: this.sourcePointCount,
+    };
+  }
+
+  selectPointMaskInScreenDisc(
+    clientX: number,
+    clientY: number,
+    radiusPx: number,
+    depthGate?: PointMaskDepthGate | null,
+  ): PointMaskSelection | null {
+    const selected = this.collectPointsInScreenDisc(clientX, clientY, radiusPx, depthGate);
+    if (!selected) return null;
+    return {
+      pointIndices: selected.indices,
+      decimateStride: this.pointIndexStride,
+      sourcePointCount: this.sourcePointCount,
+    };
+  }
+
+  regionGrowPointMaskAt(
+    clientX: number,
+    clientY: number,
+    options: { radiusM?: number; excludeGround?: boolean } = {},
+  ): PointMaskSelection | null {
+    const positions = this.getPointPositions();
+    if (!positions) return null;
+    const hit = this.pickPoint(clientX, clientY);
+    if (!hit) return null;
+    const renderedIdx = Math.floor(hit.pointIndex / Math.max(1, this.pointIndexStride));
+    const minZ =
+      options.excludeGround !== false
+        ? this.groundZ + Math.max(0.15, this.elevationFilter.groundOffset)
+        : null;
+    const indices = euclideanRegionGrow(positions, renderedIdx, this.getSpatialGrid(), {
+      radiusM: options.radiusM ?? 0.45,
+      minZ,
+      pointIndexStride: this.pointIndexStride,
+      isPointAllowed: (x, y, z) => this.isPointSelectable(x, y, z),
+    });
+    if (indices.length === 0) return null;
+    return {
+      pointIndices: indices,
       decimateStride: this.pointIndexStride,
       sourcePointCount: this.sourcePointCount,
     };
@@ -1362,6 +1490,19 @@ export class PointCloudScene {
     this.invalidateMain("elevation-filter");
   }
 
+  setAoiBox(aoi: AoiBoxState | null): void {
+    this.aoiBox = aoi ? { ...aoi, center: [...aoi.center], size: [...aoi.size] } : null;
+    if (aoi && aoi.active && aoi.keepOutline) {
+      this.aoiOutline.visible = true;
+      this.aoiOutline.position.set(aoi.center[0], aoi.center[1], aoi.center[2]);
+      this.aoiOutline.scale.set(aoi.size[0], aoi.size[1], aoi.size[2]);
+    } else {
+      this.aoiOutline.visible = false;
+    }
+    this.applyMainClippingPlanes();
+    this.invalidateMain("aoi-box");
+  }
+
   setBaseColorMode(mode: Exclude<PointCloudColorMode, "camera_rgb">): boolean {
     this.activeBaseColorMode = mode;
     const geom = this.pointGeometry;
@@ -1421,6 +1562,9 @@ export class PointCloudScene {
       const hi = Math.max(this.elevationFilter.zMin, this.elevationFilter.zMax);
       planes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -lo));
       planes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), hi));
+    }
+    if (this.aoiBox) {
+      planes.push(...aoiBoxClipPlanes(this.aoiBox));
     }
     if (this.webGpuPointLayer) {
       this.webGpuPointLayer.setClippingPlanes(planes);
@@ -2443,6 +2587,7 @@ export class PointCloudScene {
     this.unitEdges.dispose();
     this.unitBox.dispose();
     this.unitHeading.dispose();
+    (this.aoiOutline.material as THREE.Material).dispose();
     this.qualityGroundGrid.geometry.dispose();
     const qualityGroundMaterial = this.qualityGroundGrid.material;
     if (Array.isArray(qualityGroundMaterial)) {

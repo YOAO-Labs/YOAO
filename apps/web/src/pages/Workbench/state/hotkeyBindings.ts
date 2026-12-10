@@ -761,6 +761,14 @@ export const FIXED_SHORTCUTS: FixedShortcutDef[] = [
     applies: "3D 主视口（Shift 加速；选中框时按住右键+Q 下移）",
   },
   {
+    id: "fixed.threed.aoi",
+    label: "开关工作区裁剪框 AOI（Alt+A）",
+    domain: "threed",
+    bindings: [K.alt("a")],
+    when: "any",
+    applies: "3D 主视口",
+  },
+  {
     id: "fixed.threed.trackBoundary",
     label: "跳转选中轨迹区间边界（[ / ]）",
     domain: "threed",

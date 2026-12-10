@@ -1,5 +1,6 @@
 import {
   Check,
+  Circle,
   Eye,
   EyeOff,
   FlipHorizontal2,
@@ -28,9 +29,10 @@ import {
   type MeasurementPath,
   type MeasurementSummary,
 } from "./geometry/measurement";
+import type { PointMaskDepthGate, PointMaskDrawConflictMode } from "./geometry/pointMaskOps";
 
 export type ThreeDTransformMode = "translate" | "rotate" | "scale";
-export type ThreeDPointMaskSelectMode = "rect" | "lasso" | "polygon";
+export type ThreeDPointMaskSelectMode = "rect" | "lasso" | "polygon" | "brush";
 
 export interface ThreeDToolBarProps {
   tool: ThreeDTool;
@@ -55,6 +57,14 @@ export interface ThreeDToolBarProps {
   pointMaskSelectMode: ThreeDPointMaskSelectMode;
   canPlacePointMask: boolean;
   onSetPointMaskSelectMode: (mode: ThreeDPointMaskSelectMode) => void;
+  pointMaskDrawMode?: PointMaskDrawConflictMode;
+  onSetPointMaskDrawMode?: (mode: PointMaskDrawConflictMode) => void;
+  pointMaskDepthGate?: PointMaskDepthGate;
+  onChangePointMaskDepthGate?: (patch: Partial<PointMaskDepthGate>) => void;
+  pointMaskBrushRadiusPx?: number;
+  onChangePointMaskBrushRadiusPx?: (radiusPx: number) => void;
+  regionGrowRadiusM?: number;
+  onChangeRegionGrowRadiusM?: (radiusM: number) => void;
   measurementDraftCount: number;
   measurementDraftSummary: MeasurementSummary | null;
   completedMeasurements: readonly MeasurementPath[];
@@ -75,6 +85,7 @@ const SELECT_MODE_LABEL: Record<ThreeDPointMaskSelectMode, string> = {
   rect: "矩形",
   lasso: "套索",
   polygon: "多边形",
+  brush: "3D 笔刷",
 };
 
 export function ThreeDToolBar({
@@ -100,6 +111,14 @@ export function ThreeDToolBar({
   pointMaskSelectMode,
   canPlacePointMask,
   onSetPointMaskSelectMode,
+  pointMaskDrawMode = "unlabeled_only",
+  onSetPointMaskDrawMode,
+  pointMaskDepthGate,
+  onChangePointMaskDepthGate,
+  pointMaskBrushRadiusPx = 28,
+  onChangePointMaskBrushRadiusPx,
+  regionGrowRadiusM = 0.45,
+  onChangeRegionGrowRadiusM,
   measurementDraftCount,
   measurementDraftSummary,
   completedMeasurements,
@@ -414,6 +433,14 @@ export function ThreeDToolBar({
             disabled: !canPlacePointMask,
             onSelect: () => onSetPointMaskSelectMode("polygon"),
           },
+          {
+            id: "brush",
+            label: "3D 笔刷选点",
+            icon: <Circle className="size-3.5" />,
+            active: pointMaskSelectMode === "brush",
+            disabled: !canPlacePointMask,
+            onSelect: () => onSetPointMaskSelectMode("brush"),
+          },
         ]}
       >
         {(close) => (
@@ -421,6 +448,7 @@ export function ThreeDToolBar({
             <ToolPanelHeader
               icon={<StaticToolIcon id="3d-point-mask" group="threed" size={16} />}
               title="3D 点云分割"
+              subtitle="双击点云自动欧氏聚类生长"
               hotkey="P"
               closeAriaLabel="收起 3D 点云分割设置"
               onClose={close}
@@ -437,14 +465,130 @@ export function ThreeDToolBar({
                 <SegmentedControlItem value="rect">矩形</SegmentedControlItem>
                 <SegmentedControlItem value="lasso">套索</SegmentedControlItem>
                 <SegmentedControlItem value="polygon">多边形</SegmentedControlItem>
+                <SegmentedControlItem value="brush">笔刷</SegmentedControlItem>
               </SegmentedControl>
+              {pointMaskSelectMode === "brush" && onChangePointMaskBrushRadiusPx && (
+                <div className="mt-2 flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">笔刷半径</span>
+                    <span className="font-sans tabular-nums text-foreground">
+                      {pointMaskBrushRadiusPx} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={80}
+                    step={2}
+                    aria-label="3D 笔刷半径"
+                    value={pointMaskBrushRadiusPx}
+                    onChange={(event) =>
+                      onChangePointMaskBrushRadiusPx(Number.parseInt(event.target.value, 10))
+                    }
+                    className="w-full cursor-pointer accent-primary"
+                  />
+                </div>
+              )}
             </ToolPanelSection>
+            {onSetPointMaskDrawMode && (
+              <ToolPanelSection title="冲突保护">
+                <SegmentedControl
+                  value={pointMaskDrawMode}
+                  aria-label="点云分割冲突保护"
+                  onValueChange={(next) => {
+                    if (next !== null) onSetPointMaskDrawMode(next);
+                  }}
+                >
+                  <SegmentedControlItem value="unlabeled_only">仅未标</SegmentedControlItem>
+                  <SegmentedControlItem value="overwrite">覆盖</SegmentedControlItem>
+                  <SegmentedControlItem value="overlay">叠加</SegmentedControlItem>
+                </SegmentedControl>
+              </ToolPanelSection>
+            )}
+            {pointMaskDepthGate && onChangePointMaskDepthGate && (
+              <ToolPanelSection title="深度分层门控">
+                <div className="flex flex-col gap-2">
+                  <label className="flex cursor-pointer items-center justify-between text-xs text-muted-foreground">
+                    <span>仅选取相机深度区间内点云</span>
+                    <input
+                      type="checkbox"
+                      checked={pointMaskDepthGate.enabled}
+                      onChange={() =>
+                        onChangePointMaskDepthGate({ enabled: !pointMaskDepthGate.enabled })
+                      }
+                      className="size-3.5 accent-primary"
+                    />
+                  </label>
+                  {pointMaskDepthGate.enabled && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+                        <span>近端 (m)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          step={1}
+                          aria-label="深度门控近端"
+                          value={pointMaskDepthGate.minDepthM}
+                          onChange={(event) => {
+                            const value = Number.parseFloat(event.target.value);
+                            if (Number.isFinite(value) && value >= 0) {
+                              onChangePointMaskDepthGate({ minDepthM: value });
+                            }
+                          }}
+                          className="h-(--sc-ctrl-h-xs) w-full rounded-sm border border-border bg-background px-1.5 font-sans text-xs tabular-nums text-foreground"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+                        <span>远端 (m)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={300}
+                          step={1}
+                          aria-label="深度门控远端"
+                          value={pointMaskDepthGate.maxDepthM}
+                          onChange={(event) => {
+                            const value = Number.parseFloat(event.target.value);
+                            if (Number.isFinite(value) && value > 0) {
+                              onChangePointMaskDepthGate({ maxDepthM: value });
+                            }
+                          }}
+                          className="h-(--sc-ctrl-h-xs) w-full rounded-sm border border-border bg-background px-1.5 font-sans text-xs tabular-nums text-foreground"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </ToolPanelSection>
+            )}
+            {onChangeRegionGrowRadiusM && (
+              <ToolPanelSection title="双击聚类生长半径">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    aria-label="聚类生长半径"
+                    value={regionGrowRadiusM}
+                    onChange={(event) =>
+                      onChangeRegionGrowRadiusM(Number.parseFloat(event.target.value))
+                    }
+                    className="min-w-0 flex-1 cursor-pointer accent-primary"
+                  />
+                  <span className="shrink-0 font-sans tabular-nums text-foreground">
+                    {regionGrowRadiusM.toFixed(2)} m
+                  </span>
+                </div>
+              </ToolPanelSection>
+            )}
             {!canPlacePointMask && (
               <ToolNoticeBanner tone="caution">
                 当前项目未启用 point_mask_3d 类别，无法创建 3D 分割。
               </ToolNoticeBanner>
             )}
-            <ToolPanelFooter hint="选中已有分割时默认添加点，按住 Alt 减去点 · Esc 取消圈选" />
+            <ToolPanelFooter hint="Alt 减点 · 双击点云自动聚类生长 · Esc 取消" />
           </div>
         )}
       </ContextToolbar>

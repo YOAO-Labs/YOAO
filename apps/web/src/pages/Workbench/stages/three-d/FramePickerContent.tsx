@@ -1,6 +1,8 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Popover, PopoverContent, PopoverTitle } from "@ui-sdk/react/popover";
+import { tasksApi } from "@/api/tasks";
 import { useFrameNeighbors } from "@/hooks/useFrameNeighbors";
 import { Button } from "@/components/ui/Button";
 import { useCameraOriginalImage } from "./useCameraOriginalImage";
@@ -66,18 +68,38 @@ export default function FramePickerContent({
   const suggested = frameIndex != null ? Math.min(frameIndex + 5, maxFrame ?? frameIndex + 5) : 0;
   const [raw, setRaw] = useState(String(suggested));
   const target = raw === "" ? null : Number(raw);
-  const targetValid = target != null && Number.isInteger(target);
-  const reachable = targetValid && target !== frameIndex && taskByFrame.has(target);
+  const targetValid =
+    target != null &&
+    Number.isInteger(target) &&
+    target >= 0 &&
+    (maxFrame == null || target <= maxFrame);
+  const localTaskId = targetValid ? (taskByFrame.get(target) ?? null) : null;
+  const needsRemoteLookup = targetValid && target !== frameIndex && localTaskId === null;
+  const remoteFrameQuery = useQuery({
+    queryKey: ["frame-picker-resolve", taskId, target],
+    queryFn: ({ signal }) => tasksApi.getSceneTimeline(taskId, target!, target!, null, { signal }),
+    enabled: needsRemoteLookup,
+    staleTime: 60_000,
+  });
+  const resolvedTaskId = useMemo(() => {
+    if (localTaskId) return localTaskId;
+    if (!needsRemoteLookup || !remoteFrameQuery.data?.frames) return null;
+    const match = remoteFrameQuery.data.frames.find(
+      (frame) => frame.frame_index === target && frame.state === "available" && frame.task_id,
+    );
+    return match?.task_id ?? null;
+  }, [localTaskId, needsRemoteLookup, remoteFrameQuery.data?.frames, target]);
+  const reachable = targetValid && target !== frameIndex && resolvedTaskId !== null;
 
   const pointAnchor = useMemo(() => ({ x: anchor.left, y: anchor.top }), [anchor.left, anchor.top]);
 
   const stepTo = (frame: number) => {
-    if (maxFrame == null) return;
-    setRaw(String(Math.min(maxFrame, Math.max(0, frame))));
+    const clamped = maxFrame != null ? Math.min(maxFrame, Math.max(0, frame)) : Math.max(0, frame);
+    setRaw(String(clamped));
   };
 
   const confirm = () => {
-    if (!targetValid) {
+    if (target == null || !Number.isInteger(target)) {
       pushToast({ msg: "请填写目标帧号", kind: "" });
       return;
     }
@@ -85,16 +107,19 @@ export default function FramePickerContent({
       pushToast({ msg: "目标帧不能是当前帧", kind: "" });
       return;
     }
-    if (maxFrame != null && (target < 0 || target > maxFrame)) {
-      pushToast({ msg: `目标帧超出范围 (0–${maxFrame})`, kind: "" });
+    if (target < 0 || (maxFrame != null && target > maxFrame)) {
+      pushToast({ msg: `目标帧超出范围 (0–${maxFrame ?? "?"})`, kind: "" });
       return;
     }
-    const tid = taskByFrame.get(target);
-    if (!tid) {
-      pushToast({ msg: "目标帧超出 ±20 帧反查范围, 请先跳到更近的帧分段操作", kind: "warning" });
+    if (needsRemoteLookup && remoteFrameQuery.isFetching) {
+      pushToast({ msg: "正在定位目标帧，请稍候…", kind: "" });
       return;
     }
-    onConfirm({ targetTaskId: tid, targetFrame: target });
+    if (!resolvedTaskId) {
+      pushToast({ msg: `第 ${target} 帧缺失或不可访问`, kind: "warning" });
+      return;
+    }
+    onConfirm({ targetTaskId: resolvedTaskId, targetFrame: target });
   };
 
   return (
@@ -150,6 +175,22 @@ export default function FramePickerContent({
             type="button"
             className={CHIP}
             disabled={frameIndex == null}
+            onClick={() => stepTo(0)}
+          >
+            首帧
+          </button>
+          <button
+            type="button"
+            className={CHIP}
+            disabled={frameIndex == null}
+            onClick={() => frameIndex != null && stepTo(frameIndex - 10)}
+          >
+            -10
+          </button>
+          <button
+            type="button"
+            className={CHIP}
+            disabled={frameIndex == null}
             onClick={() => frameIndex != null && stepTo(frameIndex + 5)}
           >
             +5
@@ -168,7 +209,7 @@ export default function FramePickerContent({
             disabled={maxFrame == null}
             onClick={() => maxFrame != null && stepTo(maxFrame)}
           >
-            到末帧
+            末帧
           </button>
         </div>
         <label className={LABEL}>
@@ -186,14 +227,20 @@ export default function FramePickerContent({
           />
         </label>
         <div className={FEEDBACK}>
-          {!targetValid ? (
-            <span className={HINT}>输入或步进选择目标帧</span>
+          {target == null || !Number.isInteger(target) ? (
+            <span className={HINT}>输入或步进选择场景内任意目标帧</span>
+          ) : target === frameIndex ? (
+            <span className={WARN}>目标帧不能与当前帧相同</span>
+          ) : !targetValid ? (
+            <span className={WARN}>目标帧超出场景范围 (0–{maxFrame ?? "?"})</span>
+          ) : needsRemoteLookup && remoteFrameQuery.isFetching ? (
+            <span className={HINT}>正在定位第 {target} 帧…</span>
           ) : reachable ? (
             <span className={OK}>
               → 第 {target} / {sceneTotalFrames} 帧 · 可达
             </span>
           ) : (
-            <span className={WARN}>第 {target} 帧不可达(同帧或超 ±20 反查范围)</span>
+            <span className={WARN}>第 {target} 帧缺失或不可访问</span>
           )}
         </div>
         <div className={ACTIONS}>

@@ -287,4 +287,54 @@ export class SpatialPointGrid {
       count,
     };
   }
+
+  forEachPointInSphere(
+    centerX: number,
+    centerY: number,
+    centerZ: number,
+    radius: number,
+    positions: Float32Array,
+    visit: (index: number) => boolean | void,
+  ): void {
+    if (this.pointCount === 0 || radius <= 0) return;
+    const maxIdx = GRID_DIM - 1;
+    const cx0 = Math.max(
+      0,
+      Math.min(maxIdx, Math.floor((centerX - radius - this.minX) * this.invCellW)),
+    );
+    const cx1 = Math.max(
+      0,
+      Math.min(maxIdx, Math.floor((centerX + radius - this.minX) * this.invCellW)),
+    );
+    const cy0 = Math.max(
+      0,
+      Math.min(maxIdx, Math.floor((centerY - radius - this.minY) * this.invCellH)),
+    );
+    const cy1 = Math.max(
+      0,
+      Math.min(maxIdx, Math.floor((centerY + radius - this.minY) * this.invCellH)),
+    );
+    const minZ = centerZ - radius;
+    const maxZ = centerZ + radius;
+    const radiusSq = radius * radius;
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      const rowBase = cy * GRID_DIM;
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        const cell = rowBase + cx;
+        if (this.cellMaxZ[cell] < minZ || this.cellMinZ[cell] > maxZ) continue;
+        const start = this.cellOffsets[cell];
+        const end = this.cellOffsets[cell + 1];
+        for (let p = start; p < end; p += 1) {
+          const pi = this.cellIndices[p];
+          const i3 = pi * 3;
+          const dx = positions[i3] - centerX;
+          const dy = positions[i3 + 1] - centerY;
+          const dz = positions[i3 + 2] - centerZ;
+          if (dx * dx + dy * dy + dz * dz <= radiusSq) {
+            if (visit(pi) === false) return;
+          }
+        }
+      }
+    }
+  }
 }

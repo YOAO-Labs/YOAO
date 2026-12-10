@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/Button";
 import { useToastStore } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 
+export type TrackPanelOperation = "split" | "merge" | "mark_absent" | "resume" | "terminate";
+
 interface TrackOperationsPanelProps {
   taskId: string;
   currentFrame: number;
@@ -22,10 +24,11 @@ interface TrackOperationsPanelProps {
   selectedTrackId: string | null;
   selectedAnnotationId: string | null;
   readOnly: boolean;
+  initialOperation?: TrackPanelOperation;
   onCompleted?: () => void;
 }
 
-type Operation = "split" | "merge" | "mark_absent" | "resume" | "terminate";
+type Operation = TrackPanelOperation;
 
 const OPERATION_LABEL: Record<Operation, string> = {
   split: "拆分",
@@ -64,11 +67,19 @@ export function TrackOperationsPanel({
   selectedTrackId,
   selectedAnnotationId,
   readOnly,
+  initialOperation,
   onCompleted,
 }: TrackOperationsPanelProps) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
-  const [operation, setOperation] = useState<Operation>("split");
+  const [operation, setOperation] = useState<Operation>(initialOperation ?? "split");
+
+  useEffect(() => {
+    if (initialOperation) {
+      setOperation(initialOperation);
+      setPreview(null);
+    }
+  }, [initialOperation]);
   const [secondaryTrackId, setSecondaryTrackId] = useState("");
   const [resumeFrame, setResumeFrame] = useState(() => Math.min(sceneEndFrame, currentFrame + 1));
   const [resumeAfterAbsence, setResumeAfterAbsence] = useState(() => currentFrame < sceneEndFrame);

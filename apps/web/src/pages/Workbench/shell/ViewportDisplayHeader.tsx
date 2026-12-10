@@ -33,7 +33,7 @@ const ICON_BTN_CLASS =
 
 const ACTIVE_BTN_CLASS = "bg-selected text-foreground";
 
-const SLOT_WIDTH_PX = 112;
+const SLOT_WIDTH_PX = 84;
 
 export interface ViewportDisplayHeaderProps {
   surface: ViewportDisplaySurface;

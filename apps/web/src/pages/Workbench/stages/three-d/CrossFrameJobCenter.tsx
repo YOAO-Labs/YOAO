@@ -5,13 +5,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 const LazyCrossFrameViewTabs = lazy(() => import("./CrossFrameViewTabs"));
 
 import { asyncJobsApi, type AsyncJob, type CrossFrameJobCreate } from "@/api/asyncJobs";
+import { tasksApi } from "@/api/tasks";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { LazyModal as Modal } from "@/components/ui/LazyModal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
 
-import { TrackOperationsPanel } from "./TrackOperationsPanel";
+import { TrackOperationsPanel, type TrackPanelOperation } from "./TrackOperationsPanel";
 
 interface CrossFrameJobCenterProps {
   open: boolean;
@@ -24,6 +25,8 @@ interface CrossFrameJobCenterProps {
   selectedTrackId: string | null;
   boxCount: number;
   readOnly: boolean;
+  initialView?: "propagate" | "track";
+  initialTrackOperation?: TrackPanelOperation;
 }
 
 type Scope = "selected" | "all";
@@ -78,22 +81,28 @@ export function CrossFrameJobCenter({
   selectedTrackId,
   boxCount,
   readOnly,
+  initialView,
+  initialTrackOperation,
 }: CrossFrameJobCenterProps) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
   const defaultDirection: Direction = currentFrame < sceneEndFrame ? "forward" : "backward";
   const [scope, setScope] = useState<Scope>(selectedAnnotationIds.length > 0 ? "selected" : "all");
-  const [view, setView] = useState<CenterView>("propagate");
+  const [view, setView] = useState<CenterView>(initialView ?? "propagate");
   const [direction, setDirection] = useState<Direction>(defaultDirection);
   const [targetEnd, setTargetEnd] = useState(() =>
     defaultDirection === "forward"
       ? Math.min(sceneEndFrame, currentFrame + 10)
       : Math.max(sceneStartFrame, currentFrame - 10),
   );
+  const [interpTargetFrame, setInterpTargetFrame] = useState(() =>
+    Math.min(sceneEndFrame, currentFrame + 5),
+  );
   const observedTerminalRef = useRef(new Set<string>());
 
   useEffect(() => {
     if (!open) return;
+    if (initialView) setView(initialView);
     const nextDirection: Direction = currentFrame < sceneEndFrame ? "forward" : "backward";
     setDirection(nextDirection);
     setTargetEnd(
@@ -101,8 +110,20 @@ export function CrossFrameJobCenter({
         ? Math.min(sceneEndFrame, currentFrame + 10)
         : Math.max(sceneStartFrame, currentFrame - 10),
     );
+    setInterpTargetFrame(
+      nextDirection === "forward"
+        ? Math.min(sceneEndFrame, currentFrame + 5)
+        : Math.max(sceneStartFrame, currentFrame - 5),
+    );
     setScope(selectedAnnotationIds.length > 0 ? "selected" : "all");
-  }, [currentFrame, open, sceneEndFrame, sceneStartFrame, selectedAnnotationIds.length]);
+  }, [
+    currentFrame,
+    initialView,
+    open,
+    sceneEndFrame,
+    sceneStartFrame,
+    selectedAnnotationIds.length,
+  ]);
 
   const jobsQuery = useQuery({
     queryKey: ["async-jobs", "point-cloud-cross-frame", taskId],
@@ -146,6 +167,36 @@ export function CrossFrameJobCenter({
       pushToast({ msg: "失败帧已重新入队", kind: "success" });
     },
     onError: () => pushToast({ msg: "失败帧重试失败", kind: "error" }),
+  });
+  const interpolateMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedTrackId) throw new Error("未选中轨迹");
+      const timeline = await tasksApi.getSceneTimeline(
+        taskId,
+        interpTargetFrame,
+        interpTargetFrame,
+      );
+      const match = timeline.frames?.find(
+        (frame) =>
+          frame.frame_index === interpTargetFrame && frame.state === "available" && frame.task_id,
+      );
+      if (!match?.task_id) throw new Error(`第 ${interpTargetFrame} 帧不可访问`);
+      return tasksApi.interpolateRange(taskId, selectedTrackId, match.task_id);
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["annotations"] });
+      queryClient.invalidateQueries({ queryKey: ["scene-timeline"] });
+      pushToast({
+        msg: `区间插值完成：生成 ${res.annotations.length} 帧${res.skipped_frames.length > 0 ? `，跳过 ${res.skipped_frames.length} 帧` : ""}`,
+        kind: "success",
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        msg: err instanceof Error ? err.message : "区间插值失败",
+        kind: "error",
+      });
+    },
   });
 
   const range = useMemo(() => {
@@ -285,6 +336,44 @@ export function CrossFrameJobCenter({
             <Button variant="primary" size="sm" disabled={!canStart} onClick={start}>
               {createMutation.isPending ? "提交中…" : "启动任务"}
             </Button>
+
+            {selectedTrackId && (
+              <div className="space-y-2 border-t border-border pt-4">
+                <div className="text-sm font-semibold text-foreground">当前轨迹批量插值</div>
+                <p className="text-xs text-muted-foreground">
+                  在当前帧 F{currentFrame} 与目标关键帧之间自动插值补全中间帧。
+                </p>
+                <div className="flex items-end gap-2">
+                  <label className="min-w-0 flex-1 space-y-1 text-xs text-muted-foreground">
+                    目标关键帧
+                    <input
+                      aria-label="插值目标帧"
+                      type="number"
+                      min={sceneStartFrame}
+                      max={sceneEndFrame}
+                      value={interpTargetFrame}
+                      onChange={(event) => setInterpTargetFrame(Number(event.target.value))}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                    />
+                  </label>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={
+                      readOnly ||
+                      interpolateMutation.isPending ||
+                      !Number.isInteger(interpTargetFrame) ||
+                      interpTargetFrame === currentFrame ||
+                      interpTargetFrame < sceneStartFrame ||
+                      interpTargetFrame > sceneEndFrame
+                    }
+                    onClick={() => interpolateMutation.mutate()}
+                  >
+                    {interpolateMutation.isPending ? "插值中…" : "执行插值"}
+                  </Button>
+                </div>
+              </div>
+            )}
           </section>
 
           <section
@@ -367,6 +456,7 @@ export function CrossFrameJobCenter({
           selectedTrackId={selectedTrackId}
           selectedAnnotationId={selectedAnnotationIds[0] ?? null}
           readOnly={readOnly}
+          initialOperation={initialTrackOperation}
         />
       )}
     </Modal>

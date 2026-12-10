@@ -16,6 +16,7 @@ export type ViewportDisplayControlId =
   | "pointSize"
   | "pointColor"
   | "zSliceGround"
+  | "aoiBox"
   | "cuboidHelpers"
   | "neighborOverlay"
   | "threeDGridAxis"
@@ -86,6 +87,14 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     surfaces: ["3d"],
     defaultPinned: { "3d": true },
     priority: 89,
+  },
+  {
+    id: "aoiBox",
+    label: "工作区裁剪 (AOI)",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 74,
   },
   {
     id: "labelOverlay",
@@ -225,7 +234,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 4;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 5;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -237,6 +246,7 @@ export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigrati
   { version: 2, surface: "3d", addDefaultPins: ["cuboidHelpers"] },
   { version: 3, surface: "3d", addDefaultPins: ["zSliceGround"] },
   { version: 4, surface: "3d", addDefaultPins: ["followObject"] },
+  { version: 5, surface: "3d", addDefaultPins: ["aoiBox"] },
 ];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;

@@ -11,6 +11,7 @@ export interface ThreeDBoxContextMenuArgs {
   onPropagatePrev: () => void;
   onPropagateToFrame: () => void;
   onInterpolate: () => void;
+  onRemoveAfterFrame?: () => void;
   onChangeClass: () => void;
   onFlipHeading?: () => void;
   onToggleLock: () => void;
@@ -52,6 +53,16 @@ export function buildThreeDBoxContextMenuItems(a: ThreeDBoxContextMenuArgs): Dro
         disabled: a.readOnly || !a.canInterpolate,
         onSelect: a.onInterpolate,
       },
+      ...(a.onRemoveAfterFrame
+        ? [
+            {
+              id: "remove-after-frame",
+              label: "终止轨迹（删后续帧）…",
+              disabled: a.readOnly || !a.canInterpolate,
+              onSelect: a.onRemoveAfterFrame,
+            },
+          ]
+        : []),
       { id: "propagate-divider", divider: true, label: "" },
     );
   }
