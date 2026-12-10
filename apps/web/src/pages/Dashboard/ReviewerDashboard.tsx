@@ -10,8 +10,9 @@ import { AssigneeAvatarStack } from "@/components/ui/AssigneeAvatarStack";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useToastStore } from "@/components/ui/Toast";
 import { useReviewerStats, useMyRecentReviews } from "@/hooks/useDashboard";
-import { useApproveTask, useRejectTask } from "@/hooks/useTasks";
-import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useSessionGuard } from "@/hooks/useSessionGuard";
+import { useQueueDecision } from "@/pages/Review/useQueueDecision";
 import { ApiError } from "@/api/client";
 import type { ReviewTaskItem, RecentReviewItem } from "@/api/dashboard";
 import { buildReviewWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -111,31 +112,26 @@ export function ReviewerDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
   const pushToast = useToastStore((s) => s.push);
-  const qc = useQueryClient();
-  const approveMut = useApproveTask();
-  const rejectMut = useRejectTask();
-
-  const handleApprove = (taskId: string) => {
-    approveMut.mutate(taskId, {
-      onSuccess: () => {
-        pushToast({ msg: "任务已通过审核", kind: "success" });
-        qc.invalidateQueries({ queryKey: ["dashboard", "reviewer"] });
-      },
-    });
-  };
-
-  const handleReject = async (taskId: string) => {
-    const payload = await promptRejectReason({ count: 1 });
-    if (!payload) return;
-    rejectMut.mutate(
-      { taskId, ...payload },
-      {
-        onSuccess: () => {
-          pushToast({ msg: "任务已退回标注员", kind: "success" });
-          qc.invalidateQueries({ queryKey: ["dashboard", "reviewer"] });
-        },
-      },
-    );
+  const submitDecision = useQueueDecision();
+  const captureSession = useSessionGuard();
+  const [deciding, setDeciding] = useState(false);
+  const decide = async (id: string, kind: "approve" | "reject") => {
+    if (deciding) return;
+    const current = captureSession();
+    setDeciding(true);
+    try {
+      const rejection = kind === "reject" ? await promptRejectReason({ count: 1 }) : null;
+      if (!current() || (kind === "reject" && !rejection)) return;
+      const { firstError } = await submitDecision([id], rejection, current);
+      if (current())
+        pushToast(
+          firstError
+            ? { msg: "审核失败", sub: firstError, kind: "error" }
+            : { msg: kind === "approve" ? "任务已通过审核" : "任务已退回标注员", kind: "success" },
+        );
+    } finally {
+      setDeciding(false);
+    }
   };
 
   if (statsInitialPaused) {
@@ -304,8 +300,9 @@ export function ReviewerDashboard() {
               <ReviewTaskRow
                 key={task.task_id}
                 task={task}
-                onApprove={handleApprove}
-                onReject={handleReject}
+                deciding={deciding}
+                onApprove={(id) => void decide(id, "approve")}
+                onReject={(id) => void decide(id, "reject")}
                 onOpen={() =>
                   navigate(
                     buildReviewWorkbenchUrl(task.project_id, {
@@ -478,11 +475,13 @@ function RecentReviewRow({ item, to }: { item: RecentReviewItem; to: string }) {
 
 function ReviewTaskRow({
   task,
+  deciding,
   onApprove,
   onReject,
   onOpen,
 }: {
   task: ReviewTaskItem;
+  deciding: boolean;
   onApprove: (id: string) => void;
   onReject: (id: string) => void;
   onOpen: () => void;
@@ -516,11 +515,21 @@ function ReviewTaskRow({
           <Icon name="target" />
           打开
         </Button>
-        <Button variant="primary" size="sm" onClick={() => onApprove(task.task_id)}>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={deciding}
+          onClick={() => onApprove(task.task_id)}
+        >
           <Icon name="check" />
           通过
         </Button>
-        <Button variant="danger" size="sm" onClick={() => onReject(task.task_id)}>
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={deciding}
+          onClick={() => onReject(task.task_id)}
+        >
           <Icon name="x" />
           退回
         </Button>

@@ -202,7 +202,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-32 max-w-full shrink-0 rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="h-7 w-32 min-w-16 max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>

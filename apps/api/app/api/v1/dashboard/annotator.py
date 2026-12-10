@@ -543,17 +543,17 @@ async def my_batches(
     rows = page.items
 
     batch_ids = [b.id for b, _, _ in rows]
-    in_progress_map: dict = {}
+    status_counts: dict[tuple[uuid.UUID, str], int] = {}
     if batch_ids:
-        ip_rows = await db.execute(
-            select(task_row.batch_id, func.count())
+        counts = await db.execute(
+            select(task_row.batch_id, task_row.status, func.count())
             .where(
                 task_row.batch_id.in_(batch_ids),
-                task_row.status == "in_progress",
+                task_row.status.in_(("in_progress", "rejected")),
             )
-            .group_by(task_row.batch_id)
+            .group_by(task_row.batch_id, task_row.status)
         )
-        in_progress_map = {row[0]: row[1] for row in ip_rows.all()}
+        status_counts = {(batch, status): count for batch, status, count in counts}
 
     cover_map: dict = {}
     video_cover_requests: list[ReadSourceRequest] = []
@@ -621,7 +621,6 @@ async def my_batches(
     for b, pname, pid in rows:
         per_proj = briefs_by_project.get(b.project_id, {})
         reviewer = per_proj.get(str(b.reviewer_id)) if b.reviewer_id else None
-        in_progress_tasks = in_progress_map.get(b.id, 0)
         cover = cover_map.get(b.id)
         thumbnail_url: str | None = None
         cover_blurhash: str | None = None
@@ -657,9 +656,9 @@ async def my_batches(
                 total_tasks=b.total_tasks,
                 completed_tasks=b.completed_tasks,
                 review_tasks=b.review_tasks,
-                in_progress_tasks=in_progress_tasks,
+                in_progress_tasks=status_counts.get((b.id, "in_progress"), 0),
                 approved_tasks=b.approved_tasks,
-                rejected_tasks=b.rejected_tasks,
+                rejected_tasks=status_counts.get((b.id, "rejected"), 0),
                 progress_pct=round(
                     (b.completed_tasks / b.total_tasks * 100) if b.total_tasks else 0.0,
                     1,

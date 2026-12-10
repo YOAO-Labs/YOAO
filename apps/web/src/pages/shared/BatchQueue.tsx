@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/api/client";
 import type { MyBatchItem } from "@/api/dashboard";
 import { Thumbnail } from "@/components/Thumbnail";
@@ -24,8 +24,17 @@ export function BatchQueueLayout({
   children: ReactNode;
 }) {
   const compact = useMediaQuery(NARROW_WORKBENCH_QUERY);
+  const container = useRef<HTMLDivElement>(null);
+  const [twoColumns, setTwoColumns] = useState(false);
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setTwoColumns(entry.contentRect.width >= 768));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <div className="@container/queue flex min-h-0 flex-1 flex-col">
+    <div ref={container} className="flex min-h-0 flex-1 flex-col">
       {compact && (
         <p className="mb-3 flex shrink-0 items-start gap-2 text-sm text-muted-foreground">
           <Icon name="monitor" className="mt-0.5" />
@@ -34,28 +43,45 @@ export function BatchQueueLayout({
       )}
       <div
         className={cn(
-          "grid min-h-min flex-1 grid-cols-1 gap-4 @min-[48rem]/queue:min-h-0 @min-[48rem]/queue:grid-rows-[minmax(0,1fr)]",
-          sidebar && "@min-[48rem]/queue:grid-cols-[15rem_minmax(0,1fr)]",
+          "min-h-0 flex-1 gap-4",
+          twoColumns ? "grid grid-rows-[minmax(0,1fr)]" : "flex flex-col",
+          twoColumns && sidebar && "grid-cols-[15rem_minmax(0,1fr)]",
         )}
       >
         {sidebar && (
           <ScrollArea
             as="aside"
             aria-label="项目与批次"
-            className="min-w-0 border-b border-border pb-2 @min-[48rem]/queue:overflow-auto @min-[48rem]/queue:overscroll-contain @min-[48rem]/queue:border-b-0 @min-[48rem]/queue:border-e @min-[48rem]/queue:pe-3"
+            className={cn(
+              "min-w-0 border-border",
+              twoColumns
+                ? "overflow-auto overscroll-contain border-e pe-3"
+                : "max-h-[40dvh] shrink-0 overflow-auto overscroll-contain border-b pb-2",
+            )}
           >
-            <details className="group/batches" open={!compact}>
-              <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between rounded-sm px-3 text-sm font-semibold hover:bg-accent [&::-webkit-details-marker]:hidden">
-                项目与批次
-                <Icon name="chevRight" size={14} className="group-open/batches:rotate-90" />
-              </summary>
-              {sidebar}
-            </details>
+            {!twoColumns ? (
+              <details className="group/batches">
+                <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between rounded-sm px-3 text-sm font-semibold hover:bg-accent [&::-webkit-details-marker]:hidden">
+                  项目与批次
+                  <Icon
+                    name="chevRight"
+                    size={14}
+                    className="rtl:-scale-x-100 group-open/batches:rotate-90"
+                  />
+                </summary>
+                {sidebar}
+              </details>
+            ) : (
+              <>
+                <h2 className="flex min-h-8 items-center px-3 text-sm font-semibold">项目与批次</h2>
+                {sidebar}
+              </>
+            )}
           </ScrollArea>
         )}
         <ScrollArea
           as="section"
-          className={cn(listStyles.pane, "@container/tasks @min-[48rem]/queue:overflow-auto")}
+          className={cn(listStyles.pane, "@container/tasks overflow-auto overscroll-contain")}
         >
           <NarrowQueueContext.Provider value={compact}>{children}</NarrowQueueContext.Provider>
         </ScrollArea>
@@ -75,7 +101,7 @@ export function BatchQueueOpenCanvas({
   if (narrow) return null;
   return (
     <Button type="button" size="sm" variant="primary" onClick={onOpen} disabled={disabled}>
-      <Icon name="target" size={12} />
+      <Icon name="target" size={14} />
       打开画布
     </Button>
   );
@@ -176,12 +202,14 @@ export function BatchQueueTaskRow({
   status,
   selection,
   preview,
+  actions,
   onOpen,
 }: {
   task: TaskResponse;
   status: ReactNode;
   selection?: { checked: boolean; onToggle: () => void };
   preview?: ReactNode;
+  actions?: ReactNode;
   onOpen: () => void;
 }) {
   const narrow = useContext(NarrowQueueContext);
@@ -190,7 +218,7 @@ export function BatchQueueTaskRow({
       data-selected={selection?.checked || undefined}
       className={cn(
         listStyles.row,
-        "flex items-start gap-2 motion-reduce:transition-none sm:gap-3",
+        "group flex h-16 items-center gap-2 py-0 motion-reduce:transition-none sm:gap-3",
       )}
     >
       {selection && (
@@ -202,36 +230,36 @@ export function BatchQueueTaskRow({
           />
         </label>
       )}
-      <div className="shrink-0">
-        <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
-      </div>
-      <div className="grid min-w-0 flex-1 gap-2 @min-[38rem]/tasks:grid-cols-[minmax(0,1fr)_minmax(7rem,auto)] @min-[38rem]/tasks:items-center">
-        <div
-          className={cn("min-w-0", !narrow && "cursor-pointer")}
-          onClick={narrow ? undefined : onOpen}
-        >
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-mono text-xs font-semibold wrap-anywhere">{task.display_id}</span>
-            <span className="text-sm wrap-anywhere">{task.file_name}</span>
-          </div>
-          <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-            {task.total_annotations} 个标注 · {task.total_predictions} 个预测
-          </p>
-          {preview}
+      <button
+        type="button"
+        disabled={narrow}
+        aria-label={`打开 ${task.display_id} ${task.file_name}`}
+        onClick={narrow ? undefined : onOpen}
+        className={cn(
+          "flex h-full min-w-0 flex-1 appearance-none items-center gap-2 border-0 bg-transparent p-0 text-start [font:inherit] text-inherit focus-visible:outline-offset-[-2px] sm:gap-3",
+          narrow ? "cursor-default" : "cursor-pointer",
+        )}
+      >
+        <div className="shrink-0">
+          <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={40} height={40} />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">{status}</div>
-      </div>
-      {!narrow && (
-        <Button
-          type="button"
-          size="sm"
-          aria-label={`打开 ${task.display_id} ${task.file_name}`}
-          className="px-2 hover:translate-y-0 motion-reduce:transition-none"
-          onClick={onOpen}
-        >
-          打开
-        </Button>
-      )}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="shrink-0 font-mono text-xs font-semibold">{task.display_id}</span>
+            <span className="min-w-0 flex-1 truncate text-sm" title={task.file_name}>
+              {task.file_name}
+            </span>
+          </div>
+          <div className="mt-1 flex h-5 min-w-0 items-center gap-2 overflow-hidden">
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {task.total_annotations} 个标注 · {task.total_predictions} 个预测
+            </span>
+            {preview}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">{status}</div>
+      </button>
+      {actions}
     </div>
   );
 }

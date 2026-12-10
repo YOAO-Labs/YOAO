@@ -6,6 +6,7 @@ import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { QueueSearch, matchesBatch } from "@/pages/shared/QueueSearch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
@@ -48,6 +49,14 @@ const STATUS_BADGE: Record<
   reviewing: { label: "审核中", variant: "warning" },
   rejected: { label: "已驳回", variant: "danger" },
 };
+
+const filters = {
+  all: "全部",
+  in_progress: "标注中",
+  rejected: "待重做",
+  review: "待审核",
+  completed: "已通过",
+} as const;
 
 function TaskRow({ task, onOpen }: { task: TaskResponse; onOpen: () => void }) {
   const isLocked = task.status === "review" || task.status === "completed";
@@ -103,13 +112,31 @@ export function AnnotatePage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedBatchId = searchParams.get("batch") ?? "";
-  const rejectedOnly = searchParams.get("status") === "rejected";
+  const filter = searchParams.get("status") ?? "all";
+  const status = Object.keys(filters).includes(filter) ? filter : "all";
+  const className = searchParams.get("class")?.trim() ?? "";
+  const batchSearch = searchParams.get("batchSearch") ?? "";
 
   const batchesQuery = useMyBatches();
   const batches = useMemo(() => batchesQuery.data ?? [], [batchesQuery.data]);
   const visibleBatches = useMemo(
-    () => (rejectedOnly ? batches.filter((batch) => batch.rejected_tasks > 0) : batches),
-    [batches, rejectedOnly],
+    () =>
+      batches.filter((batch) => {
+        if (batchSearch && !matchesBatch(batch, batchSearch)) return false;
+        switch (status) {
+          case "in_progress":
+            return (batch.in_progress_tasks ?? 0) > 0;
+          case "review":
+            return batch.review_tasks > 0;
+          case "completed":
+            return batch.completed_tasks > 0;
+          case "rejected":
+            return batch.rejected_tasks > 0;
+          default:
+            return true;
+        }
+      }),
+    [batches, status, batchSearch],
   );
   const hasBatchData = batchesQuery.data !== undefined;
   const batchesLoading = batchesQuery.isLoading && !hasBatchData;
@@ -125,17 +152,24 @@ export function AnnotatePage() {
   const authOwnerKey = useAuthStore(
     (state) => `${state.user?.id ?? "anonymous"}:${state.token ?? "none"}`,
   );
-  const paginationScope = JSON.stringify([authOwnerKey, projectId, selectedBatchId, rejectedOnly]);
+  const paginationScope = JSON.stringify([
+    authOwnerKey,
+    projectId,
+    selectedBatchId,
+    status,
+    className,
+  ]);
   const taskListParams = useMemo(
     () =>
       selectedBatchId
         ? {
             batch_id: selectedBatchId,
             limit: 50,
-            ...(rejectedOnly ? { status: "rejected" } : {}),
+            ...(status !== "all" ? { status } : {}),
+            ...(className ? { class_name: className } : {}),
           }
         : undefined,
-    [selectedBatchId, rejectedOnly],
+    [selectedBatchId, status, className],
   );
   const taskListQuery = useTaskList(projectId, taskListParams);
   const taskListData = taskListQuery.data;
@@ -198,10 +232,10 @@ export function AnnotatePage() {
     });
   };
 
-  const setRejectedOnly = (enabled: boolean) => {
+  const setStatus = (value: string) => {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
-      if (enabled) next.set("status", "rejected");
+      if (value !== "all") next.set("status", value);
       else next.delete("status");
       return next;
     });
@@ -255,7 +289,7 @@ export function AnnotatePage() {
         sidebar={
           (visibleBatches.length > 0 || !!selectedBatchId) && (
             <AnnotateSidebar
-              batches={visibleBatches}
+              batches={selectedBatch ? batches : visibleBatches}
               selectedBatchId={selectedBatchId}
               onSelect={handleSelectBatch}
             />
@@ -275,7 +309,7 @@ export function AnnotatePage() {
                     title={`仍有 ${unsubmittedTasks} 个任务未送审；确认后整批提交`}
                     onClick={() => void confirmSubmitBatch(selectedBatch, unsubmittedTasks)}
                   >
-                    <Icon name="check" size={12} />
+                    <Icon name="check" size={14} />
                     提交质检
                   </Button>
                 )}
@@ -285,7 +319,7 @@ export function AnnotatePage() {
         )}
 
         {selectedBatch?.status === "rejected" && selectedBatch.review_feedback && (
-          <div className="mb-4 shrink-0 border-s-2 border-status-danger px-3 py-2 text-sm">
+          <div className="mb-4 shrink-0 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-sm">
             <strong className="font-medium text-status-danger">审核员驳回反馈</strong>
             <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
               {selectedBatch.review_feedback}
@@ -317,15 +351,19 @@ export function AnnotatePage() {
 
         <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">{selectedBatch ? "任务列表" : "批次列表"}</h2>
+          <QueueSearch by={selectedBatch ? "class" : "batchSearch"} />
           <SegmentedControl
             aria-label="任务状态筛选"
-            value={rejectedOnly ? "rejected" : "all"}
-            onValueChange={(status) => {
-              if (status !== null) setRejectedOnly(status === "rejected");
+            value={status}
+            onValueChange={(value) => {
+              if (value !== null) setStatus(value);
             }}
           >
-            <SegmentedControlItem value="all">全部任务</SegmentedControlItem>
-            <SegmentedControlItem value="rejected">待重做</SegmentedControlItem>
+            {Object.entries(filters).map(([value, label]) => (
+              <SegmentedControlItem key={value} value={value}>
+                {label}
+              </SegmentedControlItem>
+            ))}
           </SegmentedControl>
         </div>
         {batchesRefreshPaused && <QueryPausedNotice resource="分派批次" />}
@@ -366,10 +404,12 @@ export function AnnotatePage() {
           ) : visibleBatches.length === 0 ? (
             <BatchQueueEmpty
               icon={NAV.annotate.icon}
-              title={rejectedOnly ? "没有待重做任务" : "暂无分派批次"}
+              title={batchSearch || status !== "all" ? "没有符合条件的批次" : "暂无分派批次"}
             >
-              {rejectedOnly ? (
-                <Button type="button" size="sm" onClick={() => setRejectedOnly(false)}>
+              {batchSearch ? (
+                <p>请清除搜索或更换关键词。</p>
+              ) : status !== "all" ? (
+                <Button type="button" size="sm" onClick={() => setStatus("all")}>
                   查看全部批次
                 </Button>
               ) : (
@@ -392,12 +432,16 @@ export function AnnotatePage() {
         ) : tasks.length === 0 ? (
           <BatchQueueEmpty
             icon={NAV.annotate.icon}
-            title={rejectedOnly ? "该批次没有待重做任务" : "该批次暂无任务"}
+            title={className || status !== "all" ? "没有符合条件的任务" : "该批次暂无任务"}
           >
-            {rejectedOnly && (
-              <Button type="button" size="sm" onClick={() => setRejectedOnly(false)}>
-                查看全部任务
-              </Button>
+            {className ? (
+              <p>请搜索完整的标注类别名，或清除搜索。</p>
+            ) : (
+              status !== "all" && (
+                <Button type="button" size="sm" onClick={() => setStatus("all")}>
+                  查看全部任务
+                </Button>
+              )
             )}
           </BatchQueueEmpty>
         ) : (

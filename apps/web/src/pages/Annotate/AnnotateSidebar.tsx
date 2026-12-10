@@ -25,11 +25,15 @@ const STATUS_COLOR: Record<string, "accent" | "warning" | "danger" | "outline"> 
   rejected: "danger",
 };
 
+function pendingAnnotation(batch: MyBatchItem) {
+  return Math.max(0, batch.total_tasks - batch.review_tasks - batch.completed_tasks);
+}
+
 export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
   const groups = useMemo<Group[]>(() => {
     const m = new Map<string, Group>();
     for (const b of batches) {
-      const remaining = Math.max(0, b.total_tasks - b.completed_tasks);
+      const remaining = pendingAnnotation(b);
       const g = m.get(b.project_id) ?? {
         project_id: b.project_id,
         project_name: b.project_name,
@@ -123,16 +127,22 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
             >
               <TreeItemLabel className={styles.projectButton}>
                 <TreeItemIndicator>
-                  <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
+                  <Icon
+                    name={isCollapsed ? "chevRight" : "chevDown"}
+                    className={isCollapsed ? "rtl:-scale-x-100" : undefined}
+                    size={12}
+                  />
                 </TreeItemIndicator>
-                <span className={styles.projectName}>{g.project_name}</span>
+                <span className={styles.projectName} title={g.project_name}>
+                  {g.project_name}
+                </span>
                 {g.remaining > 0 && <Badge>{g.remaining}</Badge>}
               </TreeItemLabel>
 
               <TreeGroup className={styles.batchList}>
                 {g.items.map((b) => {
                   const active = b.batch_id === selectedBatchId;
-                  const remaining = Math.max(0, b.total_tasks - b.completed_tasks);
+                  const remaining = pendingAnnotation(b);
                   const variant = STATUS_COLOR[b.status] ?? "outline";
                   return (
                     <TreeItem
@@ -143,9 +153,12 @@ export function AnnotateSidebar({ batches, selectedBatchId, onSelect }: Props) {
                       <TreeItemLabel
                         className={`${styles.batchButton} ${active ? styles.batchButtonActive : ""}`}
                       >
-                        <div className={styles.batchTitleRow}>
+                        <div
+                          className={styles.batchTitleRow}
+                          title={`${b.batch_name} (${b.batch_display_id})`}
+                        >
                           <span className={styles.batchName}>{b.batch_name}</span>
-                          <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
+                          <span className={styles.batchId}>{b.batch_display_id}</span>
                           <Badge variant={variant}>
                             {b.status === "annotating"
                               ? "标注中"
