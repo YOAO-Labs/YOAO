@@ -1,122 +1,23 @@
-.root {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.projectSection {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.projectHeader {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--sc-text-sm);
-  font-weight: 600;
-  color: var(--sc-muted-foreground);
-}
-
-.projectName {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 12px;
-}
-
 .card {
   display: flex;
-  gap: 12px;
-  padding: 12px;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
   border: 1px solid var(--sc-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--sc-card);
-  font-family: inherit;
   text-align: start;
-  cursor: pointer;
 }
 
-@media (hover: hover) {
-  .card:hover {
-    background: color-mix(in oklab, var(--sc-muted) 40%, var(--sc-card));
-  }
+.card:focus-visible {
+  outline-offset: -3px;
 }
 
 .cover {
   position: relative;
-  width: clamp(3rem, 28%, 5.5rem);
-  flex-shrink: 0;
-}
-
-.body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.cardTop {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.cardId {
-  font-size: var(--sc-text-xs);
-  font-weight: 600;
-  color: var(--sc-foreground);
-  overflow-wrap: anywhere;
-}
-
-.cardName {
-  font-size: var(--sc-text-sm);
-  font-weight: 600;
-  color: var(--sc-foreground);
-  overflow-wrap: anywhere;
-}
-
-.progress {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 2px;
-}
-
-.progressRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--sc-text-xs);
-  color: var(--sc-muted-foreground);
-}
-
-.progressLabel {
-  flex: 0 0 36px;
-}
-
-.track {
-  flex: 1;
-  height: 5px;
-  background: var(--sc-muted);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.fill {
-  width: var(--progress-pct);
-  height: 100%;
-  background: var(--progress-color);
-}
-
-.progressValue {
-  flex: 0 0 auto;
-  text-align: end;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  flex: none;
 }
