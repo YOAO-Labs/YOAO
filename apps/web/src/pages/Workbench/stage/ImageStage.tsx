@@ -1104,7 +1104,6 @@ export function ImageStage({
         onCursorMove(null);
         setSnapIndicator(null);
         updateMaskCursor(null);
-        containerRef.current?.style.setProperty("--image-stage-cursor", "default");
       }}
       onContextMenu={handleContextMenu}
       onPointerDown={(evt) => {
