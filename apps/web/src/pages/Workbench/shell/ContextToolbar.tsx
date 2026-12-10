@@ -57,21 +57,45 @@ export function ContextToolbar({
   const summaryRef = useRef<HTMLButtonElement>(null);
   const summaryContentRef = useRef<HTMLSpanElement>(null);
   const [compactWidth, setCompactWidth] = useState<number>();
+  const [standaloneCanvasPointerActive, setStandaloneCanvasPointerActive] = useState(false);
   const railSetQuick = rail?.setActiveQuickId;
   const railSetPanel = rail?.setActivePanelId;
   const railActiveQuickId = rail?.activeQuickId ?? null;
   const railActivePanelId = rail?.activePanelId ?? null;
+  const canvasPointerActive = rail ? rail.canvasPointerActive : standaloneCanvasPointerActive;
   const hiddenBySiblingPanel = railActivePanelId !== null && railActivePanelId !== id;
 
   useEffect(() => {
-    if (railActiveQuickId !== null && railActiveQuickId !== id && quickOpen) {
+    if (rail) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("[data-workbench-context-capsule], [data-workbench-context-toolbar]")) {
+        return;
+      }
+      setStandaloneCanvasPointerActive(true);
+    };
+    const clear = () => setStandaloneCanvasPointerActive(false);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", clear, true);
+    window.addEventListener("pointercancel", clear, true);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", clear, true);
+      window.removeEventListener("pointercancel", clear, true);
+      window.removeEventListener("blur", clear);
+    };
+  }, [rail]);
+
+  useEffect(() => {
+    if (railActiveQuickId !== id && quickOpen && rail !== null) {
       setQuickOpen(false);
     }
     if (railActivePanelId !== null && railActivePanelId !== id && open) {
       setPanelState("closed");
       setQuickOpen(false);
     }
-  }, [railActiveQuickId, railActivePanelId, id, quickOpen, open]);
+  }, [rail, railActiveQuickId, railActivePanelId, id, quickOpen, open]);
 
   useEffect(() => {
     return () => {
@@ -148,10 +172,31 @@ export function ContextToolbar({
     setPanelState(next ? "open" : "closed");
   }
 
+  const blurInsideCapsule = useCallback(() => {
+    const capsule = capsuleRef.current;
+    const active = capsule?.ownerDocument.activeElement;
+    if (capsule && active instanceof HTMLElement && capsule.contains(active)) {
+      active.blur();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!quickOpen) return;
+    const onPointerDownOutside = (event: PointerEvent) => {
+      const capsule = capsuleRef.current;
+      if (capsule && event.target instanceof Node && capsule.contains(event.target)) return;
+      setQuick(false);
+      blurInsideCapsule();
+    };
+    window.addEventListener("pointerdown", onPointerDownOutside, true);
+    return () => window.removeEventListener("pointerdown", onPointerDownOutside, true);
+  }, [quickOpen, setQuick, blurInsideCapsule]);
+
   return (
     <>
       <div
         ref={capsuleRef}
+        data-workbench-context-capsule
         data-testid={`${id}-tool-capsule`}
         data-workbench-context-quick-tools={quickOpen ? "" : undefined}
         data-expanded={quickOpen}
@@ -165,8 +210,13 @@ export function ContextToolbar({
         }
         className={cn(
           rail
-            ? "pointer-events-auto relative h-9 shrink-0 max-w-full"
-            : "absolute left-3 top-3 z-local-5 h-9 max-w-[calc(100%-1.5rem)]",
+            ? canvasPointerActive
+              ? "pointer-events-none relative h-9 shrink-0 max-w-full"
+              : "pointer-events-auto relative h-9 shrink-0 max-w-full"
+            : cn(
+                "absolute left-3 top-3 z-local-5 h-9 max-w-[calc(100%-1.5rem)] transition-opacity duration-(--sc-duration-swap) motion-reduce:transition-none",
+                canvasPointerActive && "pointer-events-none opacity-55",
+              ),
           styles.capsule,
         )}
         onKeyDown={(event) => {
@@ -175,19 +225,27 @@ export function ContextToolbar({
             event.preventDefault();
             event.stopPropagation();
             if (open) changeOpen(false);
-            else setQuick(false);
+            else {
+              setQuick(false);
+              blurInsideCapsule();
+            }
           }
         }}
         onPointerEnter={(event) => {
-          if (event.pointerType === "mouse" && event.buttons === 0) setQuick(true);
+          if (event.pointerType === "mouse" && event.buttons === 0 && !canvasPointerActive) {
+            setQuick(true);
+          }
         }}
         onPointerLeave={(event) => {
-          if (
-            event.pointerType === "mouse" &&
-            !event.currentTarget.querySelector(":focus-visible")
-          ) {
-            setQuick(false);
-          }
+          if (event.pointerType !== "mouse") return;
+          const active = event.currentTarget.ownerDocument.activeElement;
+          const editingField =
+            active instanceof HTMLSelectElement ||
+            active instanceof HTMLInputElement ||
+            active instanceof HTMLTextAreaElement;
+          if (editingField && event.currentTarget.contains(active)) return;
+          setQuick(false);
+          blurInsideCapsule();
         }}
         onFocusCapture={() => setQuick(true)}
         onBlurCapture={(event) => {
@@ -207,7 +265,13 @@ export function ContextToolbar({
               aria-expanded={quickOpen}
               title={summaryTitle}
               className="flex h-full w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-full px-3 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              onClick={() => setQuick(!quickOpen)}
+              onClick={(event) => {
+                const next = !quickOpen;
+                setQuick(next);
+                if (!next && event.detail > 0) {
+                  event.currentTarget.blur();
+                }
+              }}
             >
               <span
                 ref={summaryContentRef}
@@ -257,7 +321,12 @@ export function ContextToolbar({
                           ? "bg-primary/10 text-primary"
                           : "text-muted-foreground hover:text-foreground",
                       )}
-                      onClick={action.onSelect}
+                      onClick={(event) => {
+                        action.onSelect();
+                        if (event.detail > 0) {
+                          event.currentTarget.blur();
+                        }
+                      }}
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         {action.icon}

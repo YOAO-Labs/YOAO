@@ -74,6 +74,7 @@ import { usePointCloudScene } from "./usePointCloudScene";
 import { ContextMenu } from "@/components/ui/ContextMenu";
 import { Icon } from "@/components/ui/Icon";
 import { openCanvasMenuFromKey, useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
+import { resolveWorkbenchToolCursor } from "../../stage/workbenchToolCursor";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
 import {
   buildThreeDBoxContextMenuItems,
@@ -2612,6 +2613,22 @@ export function ThreeDWorkbench({
                 : enlargedRole || calibrationSheetOpen || framePicker || classPickerAnchor
                   ? "请先关闭编辑面板"
                   : null);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    if ((drawingSelection || measuring) && !(boxCreationSaving && placing)) {
+      const cursorTool =
+        threeDTool === "box"
+          ? "3d-box"
+          : threeDTool === "point-mask"
+            ? "3d-point-mask"
+            : "3d-measure";
+      el.style.cursor = resolveWorkbenchToolCursor(cursorTool);
+    } else {
+      el.style.cursor = "";
+    }
+  }, [drawingSelection, measuring, boxCreationSaving, placing, threeDTool]);
 
   return (
     <div

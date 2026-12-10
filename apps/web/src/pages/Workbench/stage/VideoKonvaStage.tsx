@@ -174,6 +174,7 @@ import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/raste
 import { VideoTrackContextBar, type VideoTrackContextBarProps } from "./VideoTrackContextBar";
 import { VideoStageCommentBadges } from "./VideoStageCommentBadges";
 import type { AiBox } from "../state/transforms";
+import { isWorkbenchCursorToolId, resolveWorkbenchToolCursor } from "./workbenchToolCursor";
 import styles from "./VideoKonvaStage.module.css";
 
 const SAM_PROBE_STROKE = "#a855f7";
@@ -2484,6 +2485,22 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (videoTool === "box" || videoTool === "track" || videoTool === "rotated-box") &&
       (!isVideoToolEnabled || isVideoToolEnabled(videoTool));
     const samProbeTool = isSamProbeTool(videoTool);
+    const videoToolCursor =
+      !issuePinDropArmed && isWorkbenchCursorToolId(videoTool)
+        ? resolveWorkbenchToolCursor(videoTool, {
+            polarity: samPolarity,
+            maskSubtool: maskToolActive ? (maskEditor?.tool ?? null) : null,
+          })
+        : "crosshair";
+
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      el.style.setProperty("--video-stage-cursor", videoToolCursor);
+    }, [videoToolCursor]);
+
+    const videoMaskBrushRing =
+      maskToolActive && (maskEditor?.tool === "brush" || maskEditor?.tool === "erase");
     const cursorClass = issueNavigationPending
       ? "cursor-wait"
       : panning
@@ -2494,7 +2511,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               creationEnabled ||
               pointsDrawEnabled ||
               keypointDrawEnabled ||
-              samProbeTool
+              samProbeTool ||
+              (maskToolActive && !videoMaskBrushRing)
             ? styles.toolCrosshair
             : "";
 
