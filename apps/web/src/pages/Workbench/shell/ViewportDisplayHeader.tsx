@@ -341,6 +341,7 @@ export interface ViewportHeaderScrubControlProps {
   icon?: ReactNode;
   disabled?: boolean;
   inPopover?: boolean;
+  popoverFooter?: ReactNode;
 }
 
 export function ViewportHeaderScrubControl({
@@ -354,8 +355,16 @@ export function ViewportHeaderScrubControl({
   icon,
   disabled = false,
   inPopover = false,
+  popoverFooter,
 }: ViewportHeaderScrubControlProps) {
-  const dragRef = useRef<{ startX: number; startValue: number; moved: boolean } | null>(null);
+  const [open, setOpen] = useState(false);
+  const dragRef = useRef<{
+    startX: number;
+    startValue: number;
+    moved: boolean;
+    pointerId: number;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const clampAndRound = useCallback(
     (raw: number) => {
@@ -388,23 +397,44 @@ export function ViewportHeaderScrubControl({
   }
 
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next && suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          return;
+        }
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         type="button"
         disabled={disabled}
-        title={`${label}（左右拖拽微调，或点击滑动条）`}
+        title={`${label}（左右拖拽微调，或点击打开滑块）`}
         aria-label={label}
         onPointerDown={(e) => {
           if (disabled || e.button !== 0) return;
-          dragRef.current = { startX: e.clientX, startValue: value, moved: false };
-          e.currentTarget.setPointerCapture(e.pointerId);
+          suppressNextClickRef.current = false;
+          dragRef.current = {
+            startX: e.clientX,
+            startValue: value,
+            moved: false,
+            pointerId: e.pointerId,
+          };
         }}
         onPointerMove={(e) => {
           const drag = dragRef.current;
           if (!drag) return;
           const dx = e.clientX - drag.startX;
-          if (!drag.moved && Math.abs(dx) < 4) return;
-          drag.moved = true;
+          if (!drag.moved) {
+            if (Math.abs(dx) < 4) return;
+            drag.moved = true;
+            try {
+              e.currentTarget.setPointerCapture(drag.pointerId);
+            } catch {
+              void 0;
+            }
+          }
           const span = max - min;
           const next = clampAndRound(drag.startValue + (dx / 140) * span);
           if (next !== value) onChange(next);
@@ -413,14 +443,20 @@ export function ViewportHeaderScrubControl({
           const drag = dragRef.current;
           dragRef.current = null;
           if (drag?.moved) {
-            e.preventDefault();
-            e.stopPropagation();
+            suppressNextClickRef.current = true;
+            try {
+              if (e.currentTarget.hasPointerCapture(drag.pointerId)) {
+                e.currentTarget.releasePointerCapture(drag.pointerId);
+              }
+            } catch {
+              void 0;
+            }
           }
         }}
-        onClick={(e) => {
-          if (dragRef.current?.moved) e.preventDefault();
+        onPointerCancel={() => {
+          dragRef.current = null;
         }}
-        className={cn(ICON_BTN_CLASS, "cursor-ew-resize")}
+        className={cn(ICON_BTN_CLASS, "cursor-ew-resize", open && ACTIVE_BTN_CLASS)}
       >
         {icon}
         <span className="font-sans text-xs leading-none tabular-nums">{formatValue(value)}</span>
@@ -444,6 +480,7 @@ export function ViewportHeaderScrubControl({
             onChange={(e) => onChange(clampAndRound(Number(e.target.value)))}
             className="h-1.5 w-full accent-foreground"
           />
+          {popoverFooter}
         </div>
       </PopoverContent>
     </Popover>

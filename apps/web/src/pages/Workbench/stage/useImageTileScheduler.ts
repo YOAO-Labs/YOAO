@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "../state/useViewportTransform";
 import { imageTileDeviceBudget, visibleImageRect, type WorkbenchImageSource } from "./imagePyramid";
 import { ImageTileScheduler, type ImageTileResourceSnapshot } from "./imageTileScheduler";
+import { decodeClientTiffTile } from "./clientTileFallback";
 import {
   clearImageTileDiagnostics,
   publishImageTileDiagnostics,
@@ -66,12 +67,33 @@ export function useImageTileScheduler(
       setRevision((value) => value + 1);
       return;
     }
+    const clientTiffUrl = source.clientFallbackUrl;
     const scheduler = new ImageTileScheduler({
       taskId: source.taskId,
       sourceIdentity: source.identity,
       generation: source.generation,
       manifest: source.manifest,
       budget,
+      ...(clientTiffUrl
+        ? {
+            usePersistentTileCache: false,
+            sign: async (coords) =>
+              new Map(coords.map((c) => [`${c.level}/${c.x}/${c.y}`, `${c.level}/${c.x}/${c.y}`])),
+            fetchBlob: async () => new Blob([]),
+            decodeBlob: async (_blob, geometry, signal) => {
+              const decoded = await decodeClientTiffTile({
+                url: clientTiffUrl,
+                sourceFingerprint: source.manifest.sourceFingerprint,
+                level: geometry.level,
+                x: geometry.x,
+                y: geometry.y,
+                signal,
+              });
+              if (!decoded) throw new Error("client_tiff_tile_decode_failed");
+              return decoded;
+            },
+          }
+        : {}),
       ...(options.resourceCoordinator
         ? { resourceCoordinator: options.resourceCoordinator, resourceOwner: "background" }
         : {}),

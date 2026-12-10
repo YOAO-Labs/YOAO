@@ -12,9 +12,11 @@ import {
   imageTileDeviceBudget,
   parseImagePyramidManifest,
   singleImageFitsDecodedBudget,
+  type ImagePyramidManifestV1,
   type ImagePyramidResponse,
   type WorkbenchImageSource,
 } from "./imagePyramid";
+import { isClientTiffCandidateUrl, probeClientTiffManifest } from "./clientTileFallback";
 
 export const LARGE_IMAGE_TILES_ENABLED =
   import.meta.env.VITE_EXPERIMENTAL_LARGE_IMAGE_TILES !== "false";
@@ -344,7 +346,36 @@ export function useWorkbenchImageSource(
     mediaIdentity ?? task?.dataset_item_id ?? task?.id ?? null,
     opening,
   );
-  const source = needsOriginal
+  const [clientTiffFallback, setClientTiffFallback] = useState<{
+    identity: string;
+    url: string;
+    manifest: ImagePyramidManifestV1;
+  } | null>(null);
+  const tiffFallbackUrl =
+    (selection?.kind === "pyramid-pending" || selection?.kind === "pyramid-failed") &&
+    isClientTiffCandidateUrl(task?.file_url)
+      ? task!.file_url!
+      : null;
+  useEffect(() => {
+    if (!tiffFallbackUrl || !selection) {
+      setClientTiffFallback(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    void probeClientTiffManifest(tiffFallbackUrl, selection.identity, controller.signal).then(
+      (manifest) => {
+        if (cancelled || !manifest) return;
+        setClientTiffFallback({ identity: selection.identity, url: tiffFallbackUrl, manifest });
+      },
+    );
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [selection, tiffFallbackUrl]);
+
+  const baseSource = needsOriginal
     ? original.url && selection?.kind === "single"
       ? {
           ...selection,
@@ -356,6 +387,23 @@ export function useWorkbenchImageSource(
     : selection?.kind === "single" && verified.image
       ? { ...selection, image: verified.image }
       : selection;
+
+  const source: WorkbenchImageSource | null =
+    baseSource &&
+    (baseSource.kind === "pyramid-pending" || baseSource.kind === "pyramid-failed") &&
+    clientTiffFallback &&
+    clientTiffFallback.identity === baseSource.identity
+      ? {
+          kind: "pyramid",
+          taskId: baseSource.taskId,
+          identity: `${baseSource.identity}/client-tiff`,
+          generation: 0,
+          manifest: clientTiffFallback.manifest,
+          thumbnailUrl: baseSource.thumbnailUrl,
+          blurhash: baseSource.blurhash,
+          clientFallbackUrl: clientTiffFallback.url,
+        }
+      : baseSource;
   const refetch = query.refetch;
   const retryContent = verified.retry;
   const retryOriginal = original.retry;

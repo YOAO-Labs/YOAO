@@ -37,6 +37,7 @@ import type {
   SceneBox,
 } from "./PointCloudScene";
 import type { PointCloudRendererStatus } from "./rendering/pointCloudRenderer";
+import { DEFAULT_POINT_BUDGET_CONFIG, type PointBudgetConfig } from "./rendering/autoPointBudget";
 
 export interface UseThreeDDisplayControlsParams {
   sceneRef: MutableRefObject<PointCloudScene | null>;
@@ -102,6 +103,15 @@ export function useThreeDDisplayControls({
   });
   const [cameraPointDensity, setCameraPointDensity] = useState<0 | 25 | 50 | 100>(0);
   const [cameraEnhanceContrast, setCameraEnhanceContrast] = useState(false);
+  const [pointBudget, setPointBudget] = useState<PointBudgetConfig>(DEFAULT_POINT_BUDGET_CONFIG);
+
+  useEffect(() => {
+    sceneRef.current?.setPointBudgetConfig(pointBudget);
+  }, [pointBudget, rendererStatus, sceneRef, stats]);
+
+  const handleChangePointBudget = useCallback((patch: Partial<PointBudgetConfig>) => {
+    setPointBudget((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   useEffect(() => {
     sceneRef.current?.setShowHeadingIndicator(showHeadingIndicator);
@@ -218,6 +228,8 @@ export function useThreeDDisplayControls({
               onChange={(nextSize) =>
                 onWorkbenchConfigChange({ pointcloud: { pointSize: nextSize } })
               }
+              pointBudget={pointBudget}
+              onChangePointBudget={handleChangePointBudget}
               inPopover={inPopover}
             />
           );
@@ -335,6 +347,7 @@ export function useThreeDDisplayControls({
       elevationBounds,
       elevationFilter,
       followObject,
+      handleChangePointBudget,
       handleElevationFilterChange,
       handleResetElevationFilter,
       handleSelectPointColorMode,
@@ -348,6 +361,7 @@ export function useThreeDDisplayControls({
       onToggleFollowObject,
       onToggleLockCamera,
       onWorkbenchConfigChange,
+      pointBudget,
       selectedBox,
       showEdgeDimensions,
       showHeadingIndicator,

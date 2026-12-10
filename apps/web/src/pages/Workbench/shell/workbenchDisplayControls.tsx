@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import type { DiffMode } from "../modes/types";
 import type { PointCloudColorMode } from "../stages/three-d/geometry/pointcloudFrame";
 import type { AoiBoxState } from "../stages/three-d/geometry/aoiBox";
+import type { PointBudgetConfig } from "../stages/three-d/rendering/autoPointBudget";
 import type { PointCloudElevationFilter } from "../stages/three-d/PointCloudScene";
 import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
 import {
@@ -137,15 +138,77 @@ export function StrokeWidthDisplayControl({
   );
 }
 
+const MANUAL_BUDGET_PRESETS: ReadonlyArray<{ label: string; value: number }> = [
+  { label: "25万", value: 250_000 },
+  { label: "50万", value: 500_000 },
+  { label: "100万", value: 1_000_000 },
+  { label: "300万", value: 3_000_000 },
+];
+
 export function PointSizeDisplayControl({
   value,
   onChange,
+  pointBudget,
+  onChangePointBudget,
   inPopover,
 }: {
   value: number;
   onChange: (next: number) => void;
+  pointBudget?: PointBudgetConfig;
+  onChangePointBudget?: (patch: Partial<PointBudgetConfig>) => void;
   inPopover: boolean;
 }) {
+  const budgetFooter =
+    pointBudget && onChangePointBudget ? (
+      <div className="flex flex-col gap-2 border-t border-border pt-2">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium text-foreground">渲染点预算</span>
+          <span className="font-sans tabular-nums text-muted-foreground">
+            {pointBudget.mode === "auto"
+              ? "自动"
+              : `${Math.round(pointBudget.manualBudget / 10_000)}万`}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-1" role="group" aria-label="点预算模式">
+          <button
+            type="button"
+            aria-pressed={pointBudget.mode === "auto"}
+            onClick={() => onChangePointBudget({ mode: "auto" })}
+            className={cn(POPOVER_ROW_BTN, pointBudget.mode === "auto" && POPOVER_ROW_BTN_ACTIVE)}
+          >
+            自动自适应
+          </button>
+          <button
+            type="button"
+            aria-pressed={pointBudget.mode === "manual"}
+            onClick={() => onChangePointBudget({ mode: "manual" })}
+            className={cn(POPOVER_ROW_BTN, pointBudget.mode === "manual" && POPOVER_ROW_BTN_ACTIVE)}
+          >
+            手动上限
+          </button>
+        </div>
+        {pointBudget.mode === "manual" && (
+          <div className="grid grid-cols-4 gap-1">
+            {MANUAL_BUDGET_PRESETS.map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                aria-pressed={pointBudget.manualBudget === preset.value}
+                onClick={() => onChangePointBudget({ mode: "manual", manualBudget: preset.value })}
+                className={cn(
+                  POPOVER_ROW_BTN,
+                  "px-1",
+                  pointBudget.manualBudget === preset.value && POPOVER_ROW_BTN_ACTIVE,
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    ) : undefined;
+
   return (
     <ViewportHeaderScrubControl
       label="点云点大小"
@@ -157,6 +220,7 @@ export function PointSizeDisplayControl({
       onChange={onChange}
       icon={<Sparkles className="size-3.5" />}
       inPopover={inPopover}
+      popoverFooter={budgetFooter}
     />
   );
 }

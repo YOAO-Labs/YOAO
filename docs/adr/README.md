@@ -272,3 +272,4 @@
 - [0205](0205-reviewed-source-selection-changes.md) — 扫描选择规则通过影响预览变更，保留旧业务读取
 - [0206](0206-scoped-native-video-stages.md) — 原生视频通过路径 Cookie 读取有界完整核验暂存
 - [0207](0207-verified-immutable-playback-read-grants.md) — 3D 场景已核验不可变原件的短时播放读取授权
+- [0208](0208-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）

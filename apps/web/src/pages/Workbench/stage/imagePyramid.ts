@@ -108,6 +108,7 @@ export type WorkbenchImageSource =
       overviewUrl?: string;
       thumbnailUrl?: string;
       blurhash?: string;
+      clientFallbackUrl?: string;
     }
   | {
       kind: "pyramid-pending" | "pyramid-failed";

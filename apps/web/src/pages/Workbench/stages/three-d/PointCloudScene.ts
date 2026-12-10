@@ -57,11 +57,15 @@ import {
   PointCloudRenderScheduler,
   resolvePointCloudRenderPlan,
 } from "./rendering/pointCloudRenderScheduler";
+import {
+  AutoPointBudgetController,
+  buildStridedPointIndices,
+  type PointBudgetConfig,
+  type PointBudgetSnapshot,
+} from "./rendering/autoPointBudget";
 
 const DEFAULT_DECIMATE_THRESHOLD = 1_500_000;
 const WEBGPU_MIN_POINT_CAPACITY = 65_536;
-const INTERACTIVE_LOD_THRESHOLD = 800_000;
-const INTERACTIVE_LOD_TARGET_POINTS = 400_000;
 const TRIVIEW_CULL_THRESHOLD = 100_000;
 const POINT_CLOUD_TEST_PROBES_ENABLED = import.meta.env.DEV || import.meta.env.MODE === "e2e";
 
@@ -202,6 +206,8 @@ export class PointCloudScene {
   private triViewLocalGeometry: THREE.BufferGeometry | null = null;
   private triViewLocalCapacity = 0;
   private lodIndexAttribute: THREE.BufferAttribute | null = null;
+  private lodIndexTargetCount = 0;
+  private readonly pointBudgetController = new AutoPointBudgetController();
   private orbitInteracting = false;
   private lodRestoreTimer: number | null = null;
   private renderScheduler!: PointCloudRenderScheduler;
@@ -523,6 +529,7 @@ export class PointCloudScene {
 
   private renderFrame = (dirtyMask: number): boolean => {
     if (this.disposed) return false;
+    const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
     const controlsChanged = this.controls.update();
     const { renderMain, renderTri, mainDirty, triDirty } = resolvePointCloudRenderPlan(
       dirtyMask,
@@ -591,6 +598,13 @@ export class PointCloudScene {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, canvasRect.width, canvasRect.height);
       this.renderer.autoClear = previousAutoClear;
+    }
+    if (mainPasses > 0 && this.orbitInteracting) {
+      const frameMs =
+        typeof performance !== "undefined" ? Math.max(0.1, performance.now() - frameStartMs) : 0;
+      if (this.pointBudgetController.recordFrameDuration(frameMs)) {
+        this.applyPointBudgetDrawCount();
+      }
     }
     if (POINT_CLOUD_TEST_PROBES_ENABLED && mainPasses + triPasses > 0) {
       this.renderSubmitCount += mainPasses + triPasses;
@@ -855,22 +869,13 @@ export class PointCloudScene {
     this.hasPointMaskHighlight = false;
     this.spatialGrid = null;
     this.lodIndexAttribute = null;
-    if (
-      !usesWebGpuNodePipeline(this.rendererStatus.actualBackend) &&
-      rendered > INTERACTIVE_LOD_THRESHOLD
-    ) {
-      const lodCount = INTERACTIVE_LOD_TARGET_POINTS;
-      const indices = new Uint32Array(lodCount);
-      const step = rendered / lodCount;
-      for (let i = 0; i < lodCount; i += 1) {
-        indices[i] = Math.floor(i * step);
-      }
-      this.lodIndexAttribute = new THREE.BufferAttribute(indices, 1);
-    }
+    this.lodIndexTargetCount = 0;
+    this.pointBudgetController.setTotalPoints(rendered);
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
     this.pointRaycastObject = pointRaycastObject;
     this.points = pointObject;
+    this.applyPointBudgetDrawCount();
     this.points.visible = options.visible ?? true;
     this.triViewPass.setVisible(options.visible ?? true);
     this.viewCenter.fromArray(frame.viewCenter);
@@ -1659,6 +1664,42 @@ export class PointCloudScene {
     this.triViewPass.setGeometry(this.triViewLocalGeometry);
   }
 
+  setPointBudgetConfig(config: Partial<PointBudgetConfig>): void {
+    const changed = this.pointBudgetController.setConfig(config);
+    if (changed) {
+      this.applyPointBudgetDrawCount();
+      this.invalidateMain("point-budget-config");
+    }
+  }
+
+  getPointBudgetSnapshot(): PointBudgetSnapshot {
+    return this.pointBudgetController.getSnapshot();
+  }
+
+  private applyPointBudgetDrawCount(): void {
+    const geom = this.pointGeometry;
+    if (!geom || this.renderedPointCount <= 0) return;
+    const targetCount = this.pointBudgetController.getActiveDrawCount();
+    if (usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
+      geom.setDrawRange(0, targetCount);
+      return;
+    }
+    if (targetCount >= this.renderedPointCount) {
+      if (geom.index) geom.setIndex(null);
+      geom.setDrawRange(0, this.renderedPointCount);
+      return;
+    }
+    if (!this.lodIndexAttribute || this.lodIndexTargetCount !== targetCount) {
+      this.lodIndexAttribute = new THREE.BufferAttribute(
+        buildStridedPointIndices(this.renderedPointCount, targetCount),
+        1,
+      );
+      this.lodIndexTargetCount = targetCount;
+    }
+    geom.setIndex(this.lodIndexAttribute);
+    geom.setDrawRange(0, targetCount);
+  }
+
   private setOrbitInteracting(active: boolean): void {
     if (this.lodRestoreTimer !== null) {
       window.clearTimeout(this.lodRestoreTimer);
@@ -1666,12 +1707,8 @@ export class PointCloudScene {
     }
     if (this.orbitInteracting === active) return;
     this.orbitInteracting = active;
-    if (
-      !usesWebGpuNodePipeline(this.rendererStatus.actualBackend) &&
-      this.pointGeometry &&
-      this.lodIndexAttribute
-    ) {
-      this.pointGeometry.setIndex(active ? this.lodIndexAttribute : null);
+    if (this.pointBudgetController.setInteracting(active)) {
+      this.applyPointBudgetDrawCount();
       this.invalidateMain(active ? "orbit-lod-on" : "orbit-lod-off");
     }
   }
