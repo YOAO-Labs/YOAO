@@ -15,14 +15,15 @@ export function ReviewerMiniPanel() {
   const avg = data?.avg_review_seconds ?? null;
 
   return (
-    <div
+    <dl
       data-testid="reviewer-mini-panel"
-      className="grid grid-cols-3 gap-2 border-b border-border bg-card px-3 py-2.5 text-xs"
+      aria-label="今日审核概览"
+      className="inline-flex h-7 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/40 px-2.5 font-sans text-xs tabular-nums"
     >
       <Stat label="今日通过" value={isLoading ? "…" : approved.toString()} accent="success" />
       <Stat label="今日退回" value={isLoading ? "…" : rejected.toString()} accent="danger" />
       <Stat label="平均耗时" value={isLoading ? "…" : formatSeconds(avg)} accent="muted" />
-    </div>
+    </dl>
   );
 }
 
@@ -42,9 +43,9 @@ function Stat({
         ? "text-status-danger"
         : "text-muted-foreground";
   return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className={`mono text-sm font-semibold ${accentClass}`}>{value}</span>
+    <div className="inline-flex items-baseline gap-1">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className={`font-semibold ${accentClass}`}>{value}</dd>
     </div>
   );
 }

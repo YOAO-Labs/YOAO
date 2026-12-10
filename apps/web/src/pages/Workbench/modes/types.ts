@@ -37,21 +37,11 @@ export interface WorkbenchTopbarActions {
   reviewInfoSlot?: ReactNode;
 }
 
-export interface WorkbenchBannerActions {
-  canWithdraw: boolean;
-  isWithdrawing: boolean;
-  isReopening: boolean;
-  isAcceptingRejection: boolean;
-  onWithdraw: () => void;
-  onReopen: () => void;
-  onAcceptRejection: () => void;
-}
-
 export interface WorkbenchModeState {
   isLocked: boolean;
   diffMode?: DiffMode;
   onSetDiffMode?: (mode: DiffMode) => void;
   banners?: ReactNode;
   topbarActions: WorkbenchTopbarActions;
-  bannerActions: WorkbenchBannerActions;
+  acceptRejection?: { pending: boolean; run: () => void };
 }

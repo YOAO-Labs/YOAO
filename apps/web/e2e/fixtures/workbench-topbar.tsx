@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
+import { ReviewerMiniPanel } from "@/pages/Review/ReviewerMiniPanel";
 import { Topbar } from "@/pages/Workbench/shell/Topbar";
 import type { VideoSegment } from "@/api/videoTracker";
 import type { TaskResponse } from "@/types";
@@ -124,6 +125,7 @@ function Fixture() {
         onOpenWorkbenchSettings={noop}
         onSkip={noop}
         mode={reviewMode ? "review" : "annotate"}
+        reviewInfoSlot={reviewMode ? <ReviewerMiniPanel /> : undefined}
         onApprove={reviewMode ? noop : undefined}
         onReject={reviewMode ? noop : undefined}
         videoSegments={segments}

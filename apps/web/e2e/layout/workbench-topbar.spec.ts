@@ -20,7 +20,11 @@ async function expectUniformText(bar: Locator) {
       }
       count += 1;
       const { fontSize, lineHeight } = getComputedStyle(element);
-      if (fontSize !== "13px" || lineHeight !== "18px") {
+      const isMetric = Boolean(element.closest('[data-testid="reviewer-mini-panel"]'));
+      if (
+        fontSize !== (isMetric ? "12px" : "13px") ||
+        lineHeight !== (isMetric ? "16px" : "18px")
+      ) {
         mismatches.push({ label, fontSize, lineHeight });
       }
     }
@@ -49,7 +53,7 @@ async function expectUniformControls(bar: Locator) {
   const result = await bar.evaluate((root) => {
     const elements = new Set<HTMLElement>(
       root.querySelectorAll<HTMLElement>(
-        'button, select, [data-slot="badge"], [data-slot="avatar"]',
+        'button, select, [data-slot="badge"], [data-slot="avatar"], [data-testid="reviewer-mini-panel"]',
       ),
     );
     for (const span of root.querySelectorAll<HTMLSpanElement>("span")) {
@@ -88,7 +92,7 @@ async function expectSingleRowLayout(bar: Locator) {
     const outer = root.getBoundingClientRect();
     const elements = new Set<HTMLElement>(
       root.querySelectorAll<HTMLElement>(
-        'button, select, [data-slot="badge"], [data-slot="avatar"], span[title], span.mono',
+        'button, select, [data-slot="badge"], [data-slot="avatar"], [data-testid="reviewer-mini-panel"], span[title], span.mono',
       ),
     );
     for (const span of root.querySelectorAll<HTMLSpanElement>("span")) {
@@ -172,18 +176,23 @@ test("annotate video topbar keeps uniform text metrics and 28px controls", async
 });
 
 test("review topbar keeps uniform text metrics and 28px controls", async ({ page }) => {
+  await page.route("**/api/v1/dashboard/reviewer/today-mini", (route) =>
+    route.fulfill({ json: { approved_today: 7, rejected_today: 2, avg_review_seconds: 134 } }),
+  );
   await page.goto(`${fixture}?review`);
   const bar = page.getByTestId("workbench-topbar");
 
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 600 });
     await expect(bar).toBeVisible();
+    await expect(bar.getByText("审核模式", { exact: true })).toBeVisible();
     await expect(bar.getByTestId("review-approve")).toBeVisible();
     await expect(bar.getByTestId("review-reject")).toBeVisible();
     await expect(bar.getByText("1 / 1", { exact: true })).toBeVisible();
     await expect(bar.locator('[data-slot="avatar"]')).toBeVisible();
 
     if (width >= 1440) {
+      await expect(bar.getByLabel("今日审核概览").getByText("2m 14s")).toBeVisible();
       await expect(bar.getByText("P-VIDEO-DEV", { exact: true })).toBeVisible();
       await expect(bar.getByText("AI 预标已就绪", { exact: true })).toBeVisible();
     }

@@ -16,7 +16,8 @@ import { Textarea } from "@/components/shadcn/ui/textarea";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 
-import { useDecisionDialogStore, type QueuedDecisionDialog } from "./decisionDialog";
+import { DecisionCommentPresets } from "./DecisionCommentPresets";
+import { useDecisionDialogStore, type DecisionDialogRequest } from "./decisionDialog";
 
 const REQUIRED_INPUT_MESSAGE = "请填写此项";
 
@@ -24,9 +25,14 @@ const DANGER_MEDIA_CLASS = "bg-status-danger-soft text-status-danger";
 const DANGER_ACTION_CLASS =
   "border-status-danger/30 text-status-danger enabled:hover:bg-status-danger-soft";
 
-export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionDialog }) {
-  const { request, settled } = entry;
-  const settle = useDecisionDialogStore((s) => s.settle);
+export default function ActiveDecisionDialog({
+  request,
+  settled,
+}: {
+  request: DecisionDialogRequest;
+  settled: boolean;
+}) {
+  const finish = useDecisionDialogStore((s) => s.settle);
   const dispose = useDecisionDialogStore((s) => s.dispose);
   const [value, setValue] = useState(request.initialValue ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +40,7 @@ export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionD
   const errorId = useId();
 
   const isDanger = request.tone === "danger";
+  const settle = (value: boolean | string | null) => finish(request, value);
   const settleCancel = () => settle(request.kind === "confirm" ? false : null);
 
   const submitInput = (cancel: () => void) => {
@@ -62,7 +69,7 @@ export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionD
         if (reason === "outside-press") settleCancel();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) dispose();
+        if (!open) dispose(request);
       }}
     >
       <AlertDialogContent
@@ -124,31 +131,14 @@ export default function ActiveDecisionDialog({ entry }: { entry: QueuedDecisionD
               ) : null}
             </div>
             {request.presets && request.presets.length > 0 ? (
-              <div className="flex flex-col gap-1.5 pt-0.5" data-testid="decision-dialog-presets">
-                <span className="text-xs font-medium text-muted-foreground workbench:text-xs">
-                  快捷预设标签：
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {request.presets.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className="cursor-pointer appearance-none rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-strong hover:bg-accent hover:text-foreground active:scale-95 workbench:text-sm"
-                      onClick={() => {
-                        setValue((prev) => {
-                          const trimmed = prev.trim();
-                          if (!trimmed) return preset;
-                          if (trimmed.includes(preset)) return prev;
-                          return `${trimmed}；${preset}`;
-                        });
-                        setError(null);
-                      }}
-                    >
-                      + {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <DecisionCommentPresets
+                presets={request.presets}
+                value={value}
+                onChange={(next) => {
+                  setValue(next);
+                  setError(null);
+                }}
+              />
             ) : null}
           </div>
         ) : null}

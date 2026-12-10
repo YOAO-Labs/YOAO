@@ -10,9 +10,9 @@ export function ReviewClaimNotice({
 }) {
   if (!message) return null;
   return (
-    <div className="flex items-center gap-1.5 border-b border-border bg-status-caution-soft px-3.5 py-1.5 text-xs text-status-caution">
-      <Icon name="warning" size={13} />
-      <span role="status" className={retry ? "flex-1 text-sm" : "flex-1"}>
+    <div className="flex items-center gap-1.5 border-b border-border bg-status-caution-soft px-3.5 py-1.5 text-sm text-status-caution">
+      <Icon name="warning" size={14} />
+      <span role="status" className="flex-1">
         {message}
       </span>
       {retry && (

@@ -78,17 +78,31 @@ export interface DecisionDialogRequest {
   resolve: (value: boolean | string | null) => void;
 }
 
-export interface QueuedDecisionDialog {
+export interface DecisionFormProps<T> {
+  open: boolean;
+  onDecide: (value: T | null) => void;
+  onClosed: () => void;
+}
+
+interface FormRequest<T = never> {
+  kind: "form";
+  render: (open: boolean) => ReactNode;
+  resolve: (value: T | null) => void;
+}
+
+type QueueRequest = DecisionDialogRequest | FormRequest;
+
+interface QueuedDecisionDialog {
   uid: number;
-  request: DecisionDialogRequest;
+  request: QueueRequest;
   settled: boolean;
 }
 
 interface DecisionDialogStore {
   queue: QueuedDecisionDialog[];
-  enqueue: (request: DecisionDialogRequest) => void;
-  settle: (value: boolean | string | null) => void;
-  dispose: () => void;
+  enqueue: (request: QueueRequest) => void;
+  settle: <T>(request: { resolve: (value: T) => void }, value: T) => void;
+  dispose: (request: QueueRequest) => void;
   cancelAll: () => void;
 }
 
@@ -98,24 +112,47 @@ export const useDecisionDialogStore = create<DecisionDialogStore>((set, get) => 
   queue: [],
   enqueue: (request) =>
     set((s) => ({ queue: [...s.queue, { uid: ++nextUid, request, settled: false }] })),
-  settle: (value) => {
+  settle: (request, value) => {
     const head = get().queue[0];
-    if (!head || head.settled) return;
+    if (head?.request !== request || head.settled) return;
     set((s) => ({
       queue: s.queue.map((item, index) => (index === 0 ? { ...item, settled: true } : item)),
     }));
-    head.request.resolve(value);
+    request.resolve(value);
   },
-  dispose: () => set((s) => (s.queue[0]?.settled ? { queue: s.queue.slice(1) } : s)),
+  dispose: (request) =>
+    set((s) =>
+      s.queue[0]?.request === request && s.queue[0].settled ? { queue: s.queue.slice(1) } : s,
+    ),
   cancelAll: () =>
     set((s) => {
       for (const item of s.queue) {
         if (item.settled) continue;
-        item.request.resolve(item.request.kind === "confirm" ? false : null);
+        if (item.request.kind === "confirm") item.request.resolve(false);
+        else item.request.resolve(null);
       }
       return { queue: [] };
     }),
 }));
+
+export function formDialog<T>(
+  render: (props: DecisionFormProps<T>) => ReactNode,
+): Promise<T | null> {
+  const { enqueue, settle, dispose } = useDecisionDialogStore.getState();
+  return new Promise<T | null>((resolve) => {
+    const request: FormRequest<T> = {
+      kind: "form",
+      resolve,
+      render: (open) =>
+        render({
+          open,
+          onDecide: (value) => settle(request, value),
+          onClosed: () => dispose(request),
+        }),
+    };
+    enqueue(request);
+  });
+}
 
 export function confirmDialog(options: ConfirmDialogOptions): Promise<boolean> {
   const tone = options.tone ?? "default";

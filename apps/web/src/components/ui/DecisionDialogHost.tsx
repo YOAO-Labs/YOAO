@@ -8,8 +8,12 @@ export function DecisionDialogHost() {
   const head = useDecisionDialogStore((s) => s.queue[0]);
   if (!head) return null;
   return (
-    <Suspense fallback={<DialogOpeningStatus />}>
-      <ActiveDecisionDialog key={head.uid} entry={head} />
+    <Suspense key={head.uid} fallback={<DialogOpeningStatus />}>
+      {head.request.kind === "form" ? (
+        head.request.render(!head.settled)
+      ) : (
+        <ActiveDecisionDialog request={head.request} settled={head.settled} />
+      )}
     </Suspense>
   );
 }

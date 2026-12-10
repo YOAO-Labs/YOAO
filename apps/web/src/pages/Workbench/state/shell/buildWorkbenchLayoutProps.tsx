@@ -7,6 +7,7 @@ import type { MaskQcIssue } from "@/api/maskQc";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { annotationGuideVersion } from "@/utils/annotationGuide";
 import type { WorkbenchWorkspaceCommands } from "../../layout/workbenchPanelRegistry";
+import type { WorkbenchModeState } from "../../modes/types";
 import type { WorkbenchLayout } from "../../shell/WorkbenchLayout";
 import type { WorkbenchCursorStore } from "../workbenchCursorStore";
 import type { SelectedAnnotationCardProps } from "../../shell/SelectedAnnotationCard";
@@ -117,38 +118,7 @@ export interface BuildWorkbenchLayoutPropsParams {
   lockError: string | null;
   lockConflict: ComponentProps<typeof WorkbenchLayout>["banners"]["lockConflict"];
   remainingMs: number | null;
-  modeState: {
-    diffMode?: ComponentProps<typeof WorkbenchLayout>["statusBar"]["diffMode"];
-    onSetDiffMode?: ComponentProps<typeof WorkbenchLayout>["statusBar"]["onSetDiffMode"];
-    banners?: ComponentProps<typeof WorkbenchLayout>["banners"]["modeBanner"];
-    topbarActions: {
-      canWithdraw?: boolean;
-      canReopen?: boolean;
-      isWithdrawing?: boolean;
-      isReopening?: boolean;
-      onWithdraw?: () => void;
-      onReopen?: () => void;
-      isSkipping?: boolean;
-      onSkip?: ComponentProps<typeof WorkbenchLayout>["topbar"]["onSkip"];
-      onApprove?: () => void;
-      onReject?: () => void;
-      isApproving?: boolean;
-      isRejecting?: boolean;
-      reviewInfoSlot?: ReactNode;
-      onSubmit?: () => void;
-      onSmartNextOpen?: () => void;
-      onSmartNextUncertain?: () => void;
-    };
-    bannerActions: {
-      canWithdraw: boolean;
-      isWithdrawing: boolean;
-      isReopening: boolean;
-      isAcceptingRejection: boolean;
-      onWithdraw: () => void;
-      onReopen: () => void;
-      onAcceptRejection: () => void;
-    };
-  };
+  modeState: WorkbenchModeState;
   isLocked: boolean;
   isLockedForActions: boolean;
   scenePlaybackActive: boolean;
@@ -474,7 +444,7 @@ export function buildWorkbenchLayoutProps(
     videoCommentAnchor,
   } = params;
 
-  const { topbarActions, bannerActions } = modeState;
+  const { topbarActions } = modeState;
   const { continuousCreation } = selectionAndContinuous;
   const { seedCollection } = videoDomain;
 
@@ -601,13 +571,7 @@ export function buildWorkbenchLayoutProps(
       lockError,
       lockConflict,
       modeBanner: modeState.banners,
-      canWithdraw: !scenePlaybackActive && bannerActions.canWithdraw,
-      isWithdrawing: bannerActions.isWithdrawing,
-      isReopening: bannerActions.isReopening,
-      isAcceptingRejection: bannerActions.isAcceptingRejection,
-      onWithdraw: bannerActions.onWithdraw,
-      onReopen: bannerActions.onReopen,
-      onAcceptRejection: bannerActions.onAcceptRejection,
+      acceptRejection: modeState.acceptRejection,
     },
     topbar: {
       projectName,
