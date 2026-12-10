@@ -3,6 +3,11 @@ import type { SensorCalibration } from "@/types";
 import type { CameraSample } from "./colorize";
 import type { GpuDepthRaster } from "./depthmap";
 import { decodePointCloudFrame, type DecodedPointCloudFrame } from "./pointcloudFrame";
+import {
+  processNeighborFramesSync,
+  type NeighborProcessRequest,
+  type NeighborProcessResult,
+} from "./neighborProcess";
 import type { LidarAxisConvention } from "./axisConvention";
 
 type WorkerFactory = () => Worker;
@@ -29,6 +34,11 @@ type WorkerRequest =
       kind: "build_depth_rasters";
       positions: Float32Array;
       cameras: Array<{ calib: SensorCalibration; width: number; height: number }>;
+    }
+  | {
+      reqId: number;
+      kind: "process_neighbor_points";
+      request: NeighborProcessRequest;
     };
 
 type WorkerRequestPayload = WorkerRequest extends infer Request
@@ -40,7 +50,8 @@ type WorkerRequestPayload = WorkerRequest extends infer Request
 type WorkerSuccess =
   | { reqId: number; ok: true; kind: "decode_pcd"; frame: DecodedPointCloudFrame }
   | { reqId: number; ok: true; kind: "colorize"; colors: Float32Array }
-  | { reqId: number; ok: true; kind: "build_depth_rasters"; rasters: GpuDepthRaster[] };
+  | { reqId: number; ok: true; kind: "build_depth_rasters"; rasters: GpuDepthRaster[] }
+  | { reqId: number; ok: true; kind: "process_neighbor_points"; result: NeighborProcessResult };
 type WorkerResponse = WorkerSuccess | { reqId: number; ok: false; error: string };
 
 interface PendingRequest {
@@ -210,6 +221,29 @@ export class PointCloudComputeSession {
     return response.rasters;
   }
 
+  async processNeighborPoints(
+    request: NeighborProcessRequest,
+    options: { signal?: AbortSignal; terminateWorkerOnAbort?: boolean } = {},
+  ): Promise<NeighborProcessResult> {
+    const clonedFrames = request.frames.map((frame) => ({
+      ...frame,
+      positions: frame.positions.slice(),
+    }));
+    const transfer: Transferable[] = clonedFrames.map((frame) => frame.positions.buffer);
+    const response = await this.run(
+      {
+        kind: "process_neighbor_points",
+        request: { ...request, frames: clonedFrames },
+      },
+      transfer,
+      options,
+    );
+    if (response.kind !== "process_neighbor_points") {
+      throw new Error("unexpected pointcloud worker response");
+    }
+    return response.result;
+  }
+
   dispose(): void {
     this.failWorker(new DOMException("Point-cloud compute session disposed", "AbortError"));
   }
@@ -219,6 +253,7 @@ let sharedSession: PointCloudComputeSession | null = null;
 let activeDecodeSession: PointCloudComputeSession | null = null;
 let prefetchDecodeSession: PointCloudComputeSession | null = null;
 let colorizeSession: PointCloudComputeSession | null = null;
+let neighborSession: PointCloudComputeSession | null = null;
 let activeDepthSession: PointCloudComputeSession | null = null;
 let prefetchDepthSession: PointCloudComputeSession | null = null;
 let sharedSessionOwners = 0;
@@ -231,6 +266,11 @@ export function getPointCloudComputeSession(): PointCloudComputeSession {
 export function getPointCloudColorizeSession(): PointCloudComputeSession {
   colorizeSession ??= new PointCloudComputeSession();
   return colorizeSession;
+}
+
+export function getPointCloudNeighborSession(): PointCloudComputeSession {
+  neighborSession ??= new PointCloudComputeSession();
+  return neighborSession;
 }
 
 export function getPointCloudDepthSession(
@@ -269,6 +309,7 @@ export function getPointCloudComputeDiagnostics(): {
     activeDecodeSession,
     prefetchDecodeSession,
     colorizeSession,
+    neighborSession,
     activeDepthSession,
     prefetchDepthSession,
   ].filter((session): session is PointCloudComputeSession => session !== null);
@@ -305,6 +346,8 @@ export function retainPointCloudComputeSession(): () => void {
       prefetchDecodeSession = null;
       colorizeSession?.dispose();
       colorizeSession = null;
+      neighborSession?.dispose();
+      neighborSession = null;
       activeDepthSession?.dispose();
       activeDepthSession = null;
       prefetchDepthSession?.dispose();
@@ -335,5 +378,27 @@ export async function decodePointCloudFrameAsync(
     if (options.signal?.aborted) throw error;
     console.warn("[pointcloud-worker] PCD decode fallback to main thread", error);
     return decodePointCloudFrame(buffer, convention, decimateThreshold);
+  }
+}
+
+export async function processNeighborFramesAsync(
+  request: NeighborProcessRequest,
+  options: { signal?: AbortSignal } = {},
+): Promise<NeighborProcessResult> {
+  if (options.signal?.aborted) {
+    throw new DOMException("Point-cloud neighbor processing aborted", "AbortError");
+  }
+  if (typeof Worker === "undefined") {
+    return processNeighborFramesSync(request);
+  }
+  try {
+    return await getPointCloudNeighborSession().processNeighborPoints(request, {
+      signal: options.signal,
+      terminateWorkerOnAbort: false,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    console.warn("[pointcloud-worker] neighbor alignment fallback to main thread", error);
+    return processNeighborFramesSync(request);
   }
 }

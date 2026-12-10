@@ -43,20 +43,9 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useAuthStore } from "@/stores/authStore";
 import { ViewportDisplayHeader } from "../../shell/ViewportDisplayHeader";
-import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegistry";
 import {
-  LabelOverlayDisplayControl,
-  NeighborOverlayDisplayControl,
-  PointColorDisplayControl,
-  PointSizeDisplayControl,
   ReviewDiffModeControl,
-  ThreeDAoiBoxDisplayControl,
-  ThreeDCameraPanelsDisplayControl,
-  ThreeDCuboidHelpersDisplayControl,
-  ThreeDFollowObjectDisplayControl,
-  ThreeDGridAxisDisplayControl,
   ThreeDViewTrailingControls,
-  ThreeDZSliceGroundDisplayControl,
 } from "../../shell/workbenchDisplayControls";
 import type { DiffMode } from "../../modes/types";
 import { classColorForCanvas, displayClassName } from "@/pages/Workbench/stage/colors";
@@ -104,23 +93,13 @@ import TriViewPanel from "./TriViewPanel";
 import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
 import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
+import { useThreeDDisplayControls } from "./useThreeDDisplayControls";
+import { useThreeDNavigation } from "./useThreeDNavigation";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
-import {
-  FRAME_MARGIN,
-  TRI_ZOOM_DEFAULT,
-  clampTriZoom,
-  clampVicinityMargin,
-  type Psr,
-  type TriView,
-} from "./geometry/triview";
+import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
 import { flipBoxHeading, psrToCorners } from "./geometry/box3d";
-import {
-  createAoiBoxAroundSelection,
-  createInitialAoiBox,
-  type AoiBoxState,
-} from "./geometry/aoiBox";
 import {
   resolvePointMaskDrawConflict,
   type PointMaskDepthGate,
@@ -132,11 +111,6 @@ import {
   writeProjectClassSizeOverride,
   type Box3DSizeTuple,
 } from "./geometry/box3dTemplates";
-import {
-  computeBoxNudge,
-  resolveNumpadStandardView,
-  type FlyKeyState,
-} from "./geometry/viewNavigation";
 import {
   syncStableSceneTrackNumbers,
   type SceneTrackOrderEntry,
@@ -154,9 +128,7 @@ import {
   prepareCameraTextureResources,
   type CameraTextureResources,
 } from "./rendering/cameraTextureResources";
-import { cameraPoseFromCalibration, projectPoints } from "./geometry/projection";
-import type { PointCloudColorMode } from "./geometry/pointcloudFrame";
-import type { PointCloudElevationFilter } from "./PointCloudScene";
+import { projectPoints } from "./geometry/projection";
 import type { ScreenPoint } from "./geometry/pointInPolygon";
 import {
   MAX_MEASUREMENT_ANCHORS,
@@ -448,7 +420,6 @@ export function ThreeDWorkbench({
   });
   const [pointMaskBrushRadiusPx, setPointMaskBrushRadiusPx] = useState(28);
   const [regionGrowRadiusM, setRegionGrowRadiusM] = useState(0.45);
-  const [aoiBox, setAoiBox] = useState<AoiBoxState | null>(null);
   const overlayEnabled =
     workbenchCommon.crossFrameOverlayEnabled ?? workbenchCommon.crossFrameOverlayK > 0;
   const overlayFrameK = isCrossFrameOverlayK(workbenchCommon.crossFrameOverlayK)
@@ -617,10 +588,6 @@ export function ThreeDWorkbench({
     if (!boxPlaceClass) return;
     setClassSizeOverrides(writeProjectClassSizeOverride(resolvedProjectId, boxPlaceClass, null));
   }, [boxPlaceClass, resolvedProjectId]);
-  const [allowPitchRollGizmo, setAllowPitchRollGizmo] = useState(false);
-  const [lockCameraOnObject, setLockCameraOnObject] = useState(false);
-  const [followObject, setFollowObject] = useState(false);
-  const [playObjectLoop, setPlayObjectLoop] = useState(false);
   const [jobCenterRequest, setJobCenterRequest] = useState<{
     id: number;
     view: "propagate" | "track";
@@ -719,21 +686,6 @@ export function ThreeDWorkbench({
     sceneKey: "",
     map: new Map(),
   });
-  const [showHeadingIndicator, setShowHeadingIndicator] = useState(true);
-  const [showEdgeDimensions, setShowEdgeDimensions] = useState(true);
-  const [vicinityMargin, setVicinityMargin] = useState(FRAME_MARGIN);
-  const [applyVicinityInMainView, setApplyVicinityInMainView] = useState(false);
-  const [baseColorMode, setBaseColorMode] =
-    useState<Exclude<PointCloudColorMode, "camera_rgb">>("height");
-  const [elevationFilter, setElevationFilter] = useState<PointCloudElevationFilter>({
-    hideGround: false,
-    groundOffset: 0.18,
-    zSliceEnabled: false,
-    zMin: -5,
-    zMax: 10,
-  });
-  const [cameraPointDensity, setCameraPointDensity] = useState<0 | 25 | 50 | 100>(0);
-  const [cameraEnhanceContrast, setCameraEnhanceContrast] = useState(false);
 
   const [form, setForm] = useState<Record<PsrField, string> | null>(null);
 
@@ -1106,169 +1058,6 @@ export function ThreeDWorkbench({
     onGeometryPainted: handleGeometryPainted,
     onTransformModeChange: setTransformMode,
   });
-
-  useEffect(() => {
-    sceneRef.current?.setShowHeadingIndicator(showHeadingIndicator);
-  }, [showHeadingIndicator, rendererStatus]);
-
-  useEffect(() => {
-    sceneRef.current?.setShowEdgeDimensions(showEdgeDimensions);
-  }, [showEdgeDimensions, rendererStatus]);
-
-  useEffect(() => {
-    sceneRef.current?.setTriViewVicinityMargin(vicinityMargin);
-  }, [vicinityMargin, rendererStatus]);
-
-  useEffect(() => {
-    const clipTarget =
-      applyVicinityInMainView && selectedBox
-        ? {
-            center: selectedBox.center,
-            size: selectedBox.size,
-            rotation: selectedBox.rotation,
-          }
-        : null;
-    sceneRef.current?.setMainVicinityClip(clipTarget, vicinityMargin);
-  }, [applyVicinityInMainView, selectedBox, vicinityMargin, rendererStatus]);
-
-  useEffect(() => {
-    sceneRef.current?.setBaseColorMode(baseColorMode);
-  }, [baseColorMode, rendererStatus, stats]);
-
-  useEffect(() => {
-    sceneRef.current?.setElevationFilter(elevationFilter);
-  }, [elevationFilter, rendererStatus, stats]);
-
-  useEffect(() => {
-    sceneRef.current?.setAoiBox(aoiBox);
-  }, [aoiBox, rendererStatus, stats]);
-
-  const handleToggleAoi = useCallback(() => {
-    setAoiBox((prev) => {
-      if (prev?.active) return { ...prev, active: false };
-      if (selectedBox) return createAoiBoxAroundSelection(selectedBox);
-      const target = sceneRef.current?.getViewState().target ?? [0, 0, 0];
-      return createInitialAoiBox(target);
-    });
-  }, [selectedBox]);
-
-  const handleChangeAoi = useCallback((patch: Partial<AoiBoxState>) => {
-    setAoiBox((prev) => (prev ? { ...prev, ...patch } : prev));
-  }, []);
-
-  const handleCenterAoiOnSelection = useCallback(() => {
-    if (!selectedBox) return;
-    setAoiBox((prev) =>
-      prev
-        ? { ...prev, active: true, center: [...selectedBox.center] }
-        : createAoiBoxAroundSelection(selectedBox),
-    );
-  }, [selectedBox]);
-
-  const handleResetAoi = useCallback(() => {
-    const target = selectedBox?.center ?? sceneRef.current?.getViewState().target ?? [0, 0, 0];
-    setAoiBox(createInitialAoiBox(target));
-  }, [selectedBox?.center]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key.toLowerCase() !== "a") return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      e.preventDefault();
-      handleToggleAoi();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [handleToggleAoi]);
-
-  useEffect(() => {
-    sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);
-  }, [allowPitchRollGizmo, rendererStatus]);
-
-  useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    if (lockCameraOnObject && selectedBox) {
-      scene.setLockedOrbitTarget(selectedBox.center);
-    } else {
-      scene.setLockedOrbitTarget(null);
-    }
-  }, [
-    lockCameraOnObject,
-    selectedBox?.center[0],
-    selectedBox?.center[1],
-    selectedBox?.center[2],
-    selectedBox?.id,
-    rendererStatus,
-  ]);
-
-  const handleSelectPointColorMode = useCallback(
-    (mode: PointCloudColorMode) => {
-      if (mode === "camera_rgb") {
-        onWorkbenchConfigChange({ pointcloud: { colorizeWithCamera: true } });
-        return;
-      }
-      setBaseColorMode(mode);
-      if (colorizeOn) {
-        onWorkbenchConfigChange({ pointcloud: { colorizeWithCamera: false } });
-      }
-    },
-    [colorizeOn, onWorkbenchConfigChange],
-  );
-
-  const elevationBounds = useMemo(
-    () => ({
-      min: stats?.zMin ?? -5,
-      max: stats?.zMax ?? 10,
-    }),
-    [stats?.zMax, stats?.zMin],
-  );
-
-  const handleElevationFilterChange = useCallback(
-    (patch: Partial<PointCloudElevationFilter>) => {
-      setElevationFilter((prev) => {
-        const activatingSlice = patch.zSliceEnabled === true && !prev.zSliceEnabled;
-        if (activatingSlice && stats?.zMin != null && stats?.zMax != null) {
-          return {
-            ...prev,
-            ...patch,
-            zMin: Number(stats.zMin.toFixed(1)),
-            zMax: Number(stats.zMax.toFixed(1)),
-          };
-        }
-        return { ...prev, ...patch };
-      });
-    },
-    [stats?.zMax, stats?.zMin],
-  );
-
-  const handleResetElevationFilter = useCallback(() => {
-    setElevationFilter({
-      hideGround: false,
-      groundOffset: 0.18,
-      zSliceEnabled: false,
-      zMin: stats?.zMin != null ? Number(stats.zMin.toFixed(1)) : -5,
-      zMax: stats?.zMax != null ? Number(stats.zMax.toFixed(1)) : 10,
-    });
-  }, [stats?.zMax, stats?.zMin]);
-
-  const handleCycleCameraPointDensity = useCallback(() => {
-    setCameraPointDensity((prev) => (prev === 0 ? 25 : prev === 25 ? 50 : prev === 50 ? 100 : 0));
-  }, []);
-
-  const handleToggleCameraEnhanceContrast = useCallback(() => {
-    setCameraEnhanceContrast((prev) => !prev);
-  }, []);
-
-  const handleMoveToCameraPose = useCallback((calibration: SensorCalibration) => {
-    const pose = cameraPoseFromCalibration(calibration);
-    if (!pose) return;
-    const applied = sceneRef.current?.applyViewState({ ...pose, mode: "orbit" });
-    if (applied) setPointCloudViewMode("orbit");
-  }, []);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
   useEffect(() => {
@@ -1694,189 +1483,6 @@ export function ThreeDWorkbench({
     handleFitDefault,
     handleFlipHeading,
   ]);
-
-  const nudgeSessionRef = useRef<{
-    id: string;
-    beforeGeometry: AnnotationPayload["geometry"] | null;
-    psr: Psr;
-    timer: number | null;
-  } | null>(null);
-
-  const flushPendingNudge = useCallback(() => {
-    const session = nudgeSessionRef.current;
-    if (!session) return;
-    if (session.timer !== null) window.clearTimeout(session.timer);
-    nudgeSessionRef.current = null;
-    setDraftPsr(null);
-    const geometry = boxGeometryFromPsr(
-      session.psr,
-      geometryConvention(selectedAnn?.geometry, axisConvention),
-    );
-    updateAnnotationWithHistory(
-      session.id,
-      session.beforeGeometry ? { geometry: session.beforeGeometry } : {},
-      { geometry },
-    );
-  }, [axisConvention, selectedAnn?.geometry, updateAnnotationWithHistory]);
-
-  useEffect(() => {
-    return () => flushPendingNudge();
-  }, [flushPendingNudge, selectedId, taskId]);
-
-  useEffect(() => {
-    if (!selectedId || !selectedBox || !selectedPsrEditable) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      const basePsr: Psr =
-        nudgeSessionRef.current && nudgeSessionRef.current.id === selectedId
-          ? nudgeSessionRef.current.psr
-          : {
-              center: [...selectedBox.center],
-              size: [...selectedBox.size],
-              rotation: [...selectedBox.rotation],
-            };
-      const nextPsr = computeBoxNudge(basePsr, e.key, e.shiftKey);
-      if (!nextPsr) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const existing = nudgeSessionRef.current;
-      if (existing && existing.id !== selectedId) {
-        flushPendingNudge();
-      }
-      const prevSession = nudgeSessionRef.current;
-      if (prevSession?.timer != null) window.clearTimeout(prevSession.timer);
-      const beforeGeometry =
-        prevSession?.beforeGeometry ??
-        (selectedAnn?.geometry?.type === "box_3d" ? selectedAnn.geometry : null);
-      const timer = window.setTimeout(() => {
-        flushPendingNudge();
-      }, 350);
-      nudgeSessionRef.current = { id: selectedId, beforeGeometry, psr: nextPsr, timer };
-      setDraftPsr({ id: selectedId, psr: nextPsr, source: "gizmo" });
-      setForm(psrToForm(nextPsr));
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [flushPendingNudge, selectedAnn?.geometry, selectedBox, selectedId, selectedPsrEditable]);
-
-  const rightMouseHeldRef = useRef(false);
-  useEffect(() => {
-    const keys: FlyKeyState = {
-      forward: false,
-      backward: false,
-      left: false,
-      right: false,
-      up: false,
-      down: false,
-      boost: false,
-    };
-    let rafId: number | null = null;
-    let lastTs = 0;
-
-    const hasActiveFlyKey = () =>
-      keys.forward || keys.backward || keys.left || keys.right || keys.up || keys.down;
-
-    const stopLoop = () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      lastTs = 0;
-    };
-
-    const tick = (ts: number) => {
-      rafId = null;
-      if (!hasActiveFlyKey()) {
-        lastTs = 0;
-        return;
-      }
-      const dt = lastTs > 0 ? Math.min(0.05, (ts - lastTs) / 1000) : 1 / 60;
-      lastTs = ts;
-      sceneRef.current?.flyStep(keys, dt);
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const ensureLoop = () => {
-      if (rafId === null && hasActiveFlyKey()) {
-        lastTs = 0;
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-
-    const resetKeys = () => {
-      keys.forward = false;
-      keys.backward = false;
-      keys.left = false;
-      keys.right = false;
-      keys.up = false;
-      keys.down = false;
-      keys.boost = false;
-      rightMouseHeldRef.current = false;
-      stopLoop();
-    };
-
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 2) rightMouseHeldRef.current = true;
-    };
-    const onMouseUp = (e: MouseEvent) => {
-      if (e.button === 2) rightMouseHeldRef.current = false;
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-
-      const numpadView = resolveNumpadStandardView(e.code, e.ctrlKey || e.metaKey);
-      if (numpadView) {
-        e.preventDefault();
-        sceneRef.current?.setStandardView(numpadView);
-        return;
-      }
-
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      keys.boost = e.shiftKey;
-      const k = e.key.toLowerCase();
-      if (k === "w") keys.forward = true;
-      else if (k === "s") keys.backward = true;
-      else if (k === "a") keys.left = true;
-      else if (k === "d") keys.right = true;
-      else if (k === "e") keys.up = true;
-      else if (k === "q" && (!selectedPsrEditable || rightMouseHeldRef.current)) keys.down = true;
-      else return;
-      ensureLoop();
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      keys.boost = e.shiftKey;
-      const k = e.key.toLowerCase();
-      if (k === "w") keys.forward = false;
-      else if (k === "s") keys.backward = false;
-      else if (k === "a") keys.left = false;
-      else if (k === "d") keys.right = false;
-      else if (k === "e") keys.up = false;
-      else if (k === "q") keys.down = false;
-      if (!hasActiveFlyKey()) stopLoop();
-    };
-
-    window.addEventListener("mousedown", onMouseDown);
-    window.addEventListener("mouseup", onMouseUp);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", resetKeys);
-    return () => {
-      resetKeys();
-      window.removeEventListener("mousedown", onMouseDown);
-      window.removeEventListener("mouseup", onMouseUp);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", resetKeys);
-    };
-  }, [selectedPsrEditable]);
 
   useEffect(() => {
     if (readOnly || (selectedIds.length === 0 && !selectedId)) return;
@@ -3067,52 +2673,75 @@ export function ThreeDWorkbench({
 
   const [playbackTrackId, setPlaybackTrackId] = useState<string | null>(null);
   const selectedTrackId = selectedAnn?.is_hidden ? null : (selectedAnn?.track_id ?? null);
-  const lastFollowedTargetRef = useRef<{
-    trackKey: string;
-    taskId: string | null;
-    center: [number, number, number];
-  } | null>(null);
-  useEffect(() => {
-    if (!followObject && !playObjectLoop) {
-      lastFollowedTargetRef.current = null;
-      return;
-    }
-    const activeTrackKey = playbackTrackId ?? selectedTrackId;
-    const targetBox =
-      (activeTrackKey != null
-        ? boxes.find((b) => {
-            const ann = annotations?.find((a) => a.id === b.id);
-            return ann?.track_id === activeTrackKey;
-          })
-        : null) ?? selectedBox;
-    if (!targetBox) return;
-    const trackKey = activeTrackKey ?? targetBox.id;
-    const prev = lastFollowedTargetRef.current;
-    const scene = sceneRef.current;
-    if (scene && prev && prev.trackKey === trackKey && prev.taskId !== effectiveTaskId) {
-      scene.translateCameraAndTarget(
-        targetBox.center[0] - prev.center[0],
-        targetBox.center[1] - prev.center[1],
-        targetBox.center[2] - prev.center[2],
-      );
-    } else if (scene && (!prev || prev.trackKey !== trackKey)) {
-      scene.setOrbitPivot(targetBox.center);
-    }
-    lastFollowedTargetRef.current = {
-      trackKey,
-      taskId: effectiveTaskId,
-      center: [...targetBox.center],
-    };
-  }, [
+  const {
+    allowPitchRollGizmo,
+    setAllowPitchRollGizmo,
+    lockCameraOnObject,
+    setLockCameraOnObject,
+    followObject,
+    setFollowObject,
+    playObjectLoop,
+    setPlayObjectLoop,
+    aoiBox,
+    handleToggleAoi,
+    handleChangeAoi,
+    handleCenterAoiOnSelection,
+    handleResetAoi,
+  } = useThreeDNavigation({
+    sceneRef,
+    rendererStatus,
+    stats,
+    taskId,
+    effectiveTaskId,
+    axisConvention,
     annotations,
     boxes,
-    effectiveTaskId,
-    followObject,
-    playObjectLoop,
-    playbackTrackId,
+    selectedId,
     selectedBox,
+    selectedAnn,
+    selectedPsrEditable,
     selectedTrackId,
-  ]);
+    playbackTrackId,
+    setDraftPsr,
+    setForm,
+    updateAnnotationWithHistory,
+  });
+  const {
+    showHeadingIndicator,
+    showEdgeDimensions,
+    vicinityMargin,
+    cameraPointDensity,
+    cameraEnhanceContrast,
+    handleCycleCameraPointDensity,
+    handleToggleCameraEnhanceContrast,
+    handleMoveToCameraPose,
+    renderDisplayControl,
+  } = useThreeDDisplayControls({
+    sceneRef,
+    rendererStatus,
+    stats,
+    selectedBox,
+    colorizeOn,
+    cameraCount: cameras.length,
+    cameraPresentation,
+    layoutDisabled: dockLayout?.disabled,
+    onSetCameraPresentation: dockLayout
+      ? (mode) => dockLayout.commands.setCameraPresentation(mode)
+      : undefined,
+    workbenchCommon,
+    workbenchPointcloud,
+    onWorkbenchConfigChange,
+    setPointCloudViewMode,
+    aoiBox,
+    onToggleAoi: handleToggleAoi,
+    onChangeAoi: handleChangeAoi,
+    onCenterAoiOnSelection: handleCenterAoiOnSelection,
+    onResetAoi: handleResetAoi,
+    lockCameraOnObject,
+    followObject,
+    onToggleLockCamera: () => setLockCameraOnObject((prev) => !prev),
+    onToggleFollowObject: () => setFollowObject((prev) => !prev),
+  });
   useEffect(() => {
     if (!playbackActive || !playbackTrackId || !annotationsQuery.isSuccess) return;
     const member = annotations?.find((annotation) => annotation.track_id === playbackTrackId);
@@ -3396,159 +3025,6 @@ export function ThreeDWorkbench({
       el.style.cursor = WORKBENCH_SELECT_CURSOR;
     }
   }, [drawingSelection, measuring, boxCreationSaving, placing]);
-
-  const effectivePointColorMode: PointCloudColorMode =
-    colorizeOn && cameras.length > 0 ? "camera_rgb" : baseColorMode;
-
-  const renderDisplayControl = useCallback(
-    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
-      switch (controlId) {
-        case "pointSize":
-          return (
-            <PointSizeDisplayControl
-              value={workbenchPointcloud.pointSize}
-              onChange={(nextSize) =>
-                onWorkbenchConfigChange({ pointcloud: { pointSize: nextSize } })
-              }
-              inPopover={inPopover}
-            />
-          );
-        case "pointColor":
-          return (
-            <PointColorDisplayControl
-              pointcloud={workbenchPointcloud}
-              hasCameras={cameras.length > 0}
-              hasIntensity={Boolean(stats?.hasIntensity)}
-              hasNativeRgb={Boolean(stats?.hasNativeRgb)}
-              colorMode={effectivePointColorMode}
-              onSelectColorMode={handleSelectPointColorMode}
-              onConfigChange={onWorkbenchConfigChange}
-              inPopover={inPopover}
-            />
-          );
-        case "zSliceGround":
-          return (
-            <ThreeDZSliceGroundDisplayControl
-              filter={elevationFilter}
-              bounds={elevationBounds}
-              onChange={handleElevationFilterChange}
-              onReset={handleResetElevationFilter}
-              inPopover={inPopover}
-            />
-          );
-        case "aoiBox":
-          return (
-            <ThreeDAoiBoxDisplayControl
-              aoi={aoiBox}
-              hasSelection={Boolean(selectedBox)}
-              onToggleAoi={handleToggleAoi}
-              onChangeAoi={handleChangeAoi}
-              onCenterOnSelection={handleCenterAoiOnSelection}
-              onResetAoi={handleResetAoi}
-              inPopover={inPopover}
-            />
-          );
-        case "labelOverlay":
-          return (
-            <LabelOverlayDisplayControl
-              common={workbenchCommon}
-              onConfigChange={onWorkbenchConfigChange}
-              inPopover={inPopover}
-            />
-          );
-        case "cuboidHelpers":
-          return (
-            <ThreeDCuboidHelpersDisplayControl
-              showHeadingIndicator={showHeadingIndicator}
-              showEdgeDimensions={showEdgeDimensions}
-              vicinityMargin={vicinityMargin}
-              applyVicinityInMainView={applyVicinityInMainView}
-              onToggleHeading={() => setShowHeadingIndicator((prev) => !prev)}
-              onToggleEdgeDimensions={() => setShowEdgeDimensions((prev) => !prev)}
-              onVicinityMarginChange={(margin) => setVicinityMargin(clampVicinityMargin(margin))}
-              onToggleApplyVicinityInMainView={() => setApplyVicinityInMainView((prev) => !prev)}
-              inPopover={inPopover}
-            />
-          );
-        case "neighborOverlay":
-          return (
-            <NeighborOverlayDisplayControl
-              common={workbenchCommon}
-              pointcloud={workbenchPointcloud}
-              onConfigChange={onWorkbenchConfigChange}
-              inPopover={inPopover}
-            />
-          );
-        case "threeDGridAxis":
-          return (
-            <ThreeDGridAxisDisplayControl
-              pointcloud={workbenchPointcloud}
-              onConfigChange={onWorkbenchConfigChange}
-              inPopover={inPopover}
-            />
-          );
-        case "followObject":
-          return (
-            <ThreeDFollowObjectDisplayControl
-              lockCameraOnObject={lockCameraOnObject}
-              followObject={followObject}
-              hasSelection={Boolean(selectedBox)}
-              onToggleLockCamera={() => setLockCameraOnObject((prev) => !prev)}
-              onToggleFollowObject={() => setFollowObject((prev) => !prev)}
-              inPopover={inPopover}
-            />
-          );
-        case "cameraPanels":
-          return (
-            <ThreeDCameraPanelsDisplayControl
-              cameraCount={cameras.length}
-              cameraPresentation={cameraPresentation}
-              showDepthHint={workbenchPointcloud.showDepthHint}
-              layoutDisabled={dockLayout?.disabled}
-              onSetCameraPresentation={
-                dockLayout ? (mode) => dockLayout.commands.setCameraPresentation(mode) : undefined
-              }
-              onToggleDepthHint={() =>
-                onWorkbenchConfigChange({
-                  pointcloud: { showDepthHint: !workbenchPointcloud.showDepthHint },
-                })
-              }
-              inPopover={inPopover}
-            />
-          );
-        default:
-          return null;
-      }
-    },
-    [
-      aoiBox,
-      applyVicinityInMainView,
-      cameraPresentation,
-      cameras.length,
-      dockLayout,
-      effectivePointColorMode,
-      elevationBounds,
-      elevationFilter,
-      followObject,
-      handleCenterAoiOnSelection,
-      handleChangeAoi,
-      handleElevationFilterChange,
-      handleResetAoi,
-      handleResetElevationFilter,
-      handleSelectPointColorMode,
-      handleToggleAoi,
-      lockCameraOnObject,
-      onWorkbenchConfigChange,
-      selectedBox,
-      showEdgeDimensions,
-      showHeadingIndicator,
-      stats?.hasIntensity,
-      stats?.hasNativeRgb,
-      vicinityMargin,
-      workbenchCommon,
-      workbenchPointcloud,
-    ],
-  );
 
   return (
     <div

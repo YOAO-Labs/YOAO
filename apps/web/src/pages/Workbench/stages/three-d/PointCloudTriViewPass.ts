@@ -317,12 +317,14 @@ export class PointCloudTriViewPass {
   setLayout(layout: TriViewClientLayout | null): boolean {
     if (sameLayout(this.layout, layout)) return false;
     this.layout = layout;
+    this.camerasDirty = true;
     return true;
   }
 
   setBox(box: Psr | null): boolean {
     if (samePsr(this.box, box)) return false;
     this.box = box;
+    this.camerasDirty = true;
     this.applyClippingPlanes();
     return true;
   }
@@ -330,6 +332,7 @@ export class PointCloudTriViewPass {
   setCameraRef(cameraRef: Psr | null): boolean {
     if (samePsr(this.cameraRef, cameraRef)) return false;
     this.cameraRef = cameraRef;
+    this.camerasDirty = true;
     return true;
   }
 
@@ -347,6 +350,7 @@ export class PointCloudTriViewPass {
       return false;
     }
     this.zoomByView = next;
+    this.camerasDirty = true;
     return true;
   }
 
@@ -354,6 +358,7 @@ export class PointCloudTriViewPass {
     const next = clampVicinityMargin(margin);
     if (next === this.vicinityMargin) return false;
     this.vicinityMargin = next;
+    this.camerasDirty = true;
     this.applyClippingPlanes();
     return true;
   }
@@ -388,7 +393,10 @@ export class PointCloudTriViewPass {
     return this.active && this.layout ? (this.layout.visibleRegions ?? [this.layout.panel]) : [];
   }
 
-  render(renderer: PointCloudRenderer, canvasRect: ClientRectSnapshot): number {
+  private cachedViewAspects: Record<TriView, number> = { top: 0, side: 0, front: 0 };
+  private camerasDirty = true;
+
+  render(renderer: PointCloudRenderer, canvasRect: ClientRectSnapshot, triDirty = true): number {
     const layout = this.layout;
     const box = this.box;
     if (
@@ -414,6 +422,7 @@ export class PointCloudTriViewPass {
       renderer.setScissor(ps.x, ps.y, ps.width, ps.height);
       renderer.clear(true, true, true);
     }
+    const needsCameraUpdate = triDirty || this.camerasDirty;
     let passCount = 0;
     for (const rect of layout.views) {
       const scissors = clientRectToRendererScissors(
@@ -424,8 +433,11 @@ export class PointCloudTriViewPass {
       );
       if (scissors.length === 0) continue;
       const aspect = rect.width / rect.height;
-      this.updateCamera(rect.view, aspect);
       const camera = this.cameras[rect.view];
+      if (needsCameraUpdate || Math.abs(this.cachedViewAspects[rect.view] - aspect) > 1e-4) {
+        this.updateCamera(rect.view, aspect);
+        this.cachedViewAspects[rect.view] = aspect;
+      }
       const viewport = setClientCameraViewport(camera, rect, canvasRect, this.backend);
       if (!viewport) continue;
       renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
@@ -448,6 +460,7 @@ export class PointCloudTriViewPass {
       }
       camera.clearViewOffset();
     }
+    this.camerasDirty = false;
     renderer.setScissorTest(false);
     return passCount;
   }

@@ -52,6 +52,7 @@
 
 ### Changed
 
+- 3D 点云工作台邻帧点云动态剔除与逐对象对齐计算迁入独立 Worker（支持最新世代取消与零拷贝传输），并将主视口与三视图失效调度拆分为独立脏标记以减少拖拽与旋转时的冗余相机计算。
 - 工作台顶栏统一承载图片、视频与 3D 标注态的撤销/重做与全屏开关，移除画布右下角悬浮工具岛（`FloatingDock`）与 3D 右上角悬浮视角胶囊；审核模式的图层切换（仅最终 / 仅 AI / 叠加）迁至视口显示栏，底部状态栏收敛为纯只读状态信息。
 - 3D 点云工作台变换手柄快捷键调整为 `G`（平移）/ `R`（旋转）/ `T`（缩放），释放 `W/A/S/D/Q/E` 键位空间；连续切帧时保留当前选中的 3D 工具并仅清理未提交草稿。
 - 后端独立模块目录与包命名收敛：`apps/assets-media`、`apps/assets-mask-content`、`apps/assets-source` 分别更名为 `apps/media`（`yoao-media`）、`apps/mask-store`（`yoao-mask-store`）、`apps/storage-gateway`（`yoao-storage-gateway`）并同步更新 Python 导入命名空间与 Dockerfile 构建路径；共享基础包与插件依赖清单由 `apps/_shared` 合并至 `packages/`；非生产 Go 实验切片迁至 `experiments/audit-summary`。既有线协议（`aap-assets-*/v1`）、PostgreSQL schema 与部署环境变量保持不变。

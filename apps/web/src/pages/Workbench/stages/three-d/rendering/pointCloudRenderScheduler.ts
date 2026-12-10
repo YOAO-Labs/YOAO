@@ -5,16 +5,31 @@ export const POINT_CLOUD_RENDER_ALL = POINT_CLOUD_RENDER_MAIN | POINT_CLOUD_REND
 export interface PointCloudRenderPlan {
   renderMain: boolean;
   renderTri: boolean;
+  mainDirty: boolean;
+  triDirty: boolean;
 }
 
 export function resolvePointCloudRenderPlan(
   dirtyMask: number,
   controlsChanged: boolean,
+  options: { partialComposite?: boolean } = {},
 ): PointCloudRenderPlan {
-  const renderMain = dirtyMask !== 0 || controlsChanged;
+  const mainDirty = (dirtyMask & POINT_CLOUD_RENDER_MAIN) !== 0 || controlsChanged;
+  const triDirty = (dirtyMask & POINT_CLOUD_RENDER_TRI) !== 0;
+  if (options.partialComposite) {
+    return {
+      renderMain: mainDirty,
+      renderTri: triDirty,
+      mainDirty,
+      triDirty,
+    };
+  }
+  const anyDirty = mainDirty || triDirty;
   return {
-    renderMain,
-    renderTri: renderMain || (dirtyMask & POINT_CLOUD_RENDER_TRI) !== 0,
+    renderMain: anyDirty,
+    renderTri: anyDirty,
+    mainDirty,
+    triDirty,
   };
 }
 

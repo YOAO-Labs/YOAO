@@ -1,4 +1,12 @@
-import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import * as THREE from "three";
 import { useFrameNeighbors } from "@/hooks/useFrameNeighbors";
 import { useNeighborAnnotations } from "@/hooks/useNeighborAnnotations";
 import { useNeighborPointClouds } from "@/hooks/useNeighborPointClouds";
@@ -8,13 +16,9 @@ import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import type { PointCloudScene, ReferenceBox, SceneBox } from "./PointCloudScene";
 import { IDENTITY_MATRIX } from "./ThreeDWorkbench.helpers";
 import type { LidarAxisConvention } from "./geometry/axisConvention";
-import { cullPointsInBoxes } from "./geometry/cullDynamicPoints";
 import { alignPsrToFrame, frameRelMatrix } from "./geometry/egoAlign";
-import {
-  alignNeighborPointsPerObject,
-  type AlignNeighborBox,
-  type AlignPsr,
-} from "./geometry/perObjectAlign";
+import type { AlignNeighborBox, AlignPsr } from "./geometry/perObjectAlign";
+import { processNeighborFramesAsync } from "./geometry/pointCloudComputeSession";
 
 type TaskAnnotation = NonNullable<ReturnType<typeof useAnnotations>["data"]>[number];
 
@@ -212,9 +216,12 @@ export function useThreeDNeighborAlignment({
     pointOverlayActive,
   );
 
+  const neighborGenRef = useRef(0);
+
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    const generation = ++neighborGenRef.current;
     const curFrame = neighborsData?.frame_index ?? null;
     if (!pointOverlayActive || !poseByFrame || curFrame == null) {
       scene.setNeighborPoints([]);
@@ -225,46 +232,90 @@ export function useThreeDNeighborAlignment({
     const toPose = poseByFrame.get(curFrame);
     type NeighborFrame = {
       positions: Float32Array;
-      matrix: NonNullable<ReturnType<typeof frameRelMatrix>>;
+      matrix: THREE.Matrix4;
       dir: "past" | "future";
       distance: number;
     };
     const cullOn = neighborPointCull === "cull" && boxes.length > 0;
     const alignOn = neighborPointCull === "align" && currentBoxesByTrack.size > 0;
-    let culledTotal = 0;
-    let movedTotal = 0;
-    const frames = neighborPcds
-      .map((pcd): NeighborFrame | null => {
+
+    if (!cullOn && !alignOn) {
+      const frames = neighborPcds
+        .map((pcd): NeighborFrame | null => {
+          const matrix = frameRelMatrix(poseByFrame.get(pcd.frameIndex), toPose);
+          if (!matrix) return null;
+          return {
+            positions: pcd.positions,
+            matrix,
+            dir: pcd.frameIndex >= curFrame ? "future" : "past",
+            distance: Math.abs(pcd.frameIndex - curFrame),
+          };
+        })
+        .filter((f): f is NeighborFrame => f != null);
+      scene.setNeighborPoints(frames);
+      setNeighborCulledCount(0);
+      setNeighborMovedCount(0);
+      return;
+    }
+
+    const requestFrames = neighborPcds
+      .map((pcd) => {
         const matrix = frameRelMatrix(poseByFrame.get(pcd.frameIndex), toPose);
         if (!matrix) return null;
-        let positions = pcd.positions;
-        let renderMatrix = matrix;
-        if (alignOn) {
-          const res = alignNeighborPointsPerObject(
-            positions,
-            matrix,
-            neighborBoxesByTask.get(pcd.taskId) ?? [],
-            currentBoxesByTrack,
-          );
-          positions = res.aligned;
-          movedTotal += res.movedCount;
-          renderMatrix = IDENTITY_MATRIX;
-        } else if (cullOn) {
-          const res = cullPointsInBoxes(positions, matrix, boxes);
-          positions = res.kept;
-          culledTotal += res.culledCount;
-        }
         return {
-          positions,
-          matrix: renderMatrix,
-          dir: pcd.frameIndex >= curFrame ? "future" : "past",
+          positions: pcd.positions,
+          matrixElements: matrix.elements.slice(),
+          dir: (pcd.frameIndex >= curFrame ? "future" : "past") as "past" | "future",
           distance: Math.abs(pcd.frameIndex - curFrame),
+          neighborBoxes: alignOn ? (neighborBoxesByTask.get(pcd.taskId) ?? []) : [],
         };
       })
-      .filter((f): f is NeighborFrame => f != null);
-    scene.setNeighborPoints(frames);
-    setNeighborCulledCount(cullOn ? culledTotal : 0);
-    setNeighborMovedCount(alignOn ? movedTotal : 0);
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    if (requestFrames.length === 0) {
+      scene.setNeighborPoints([]);
+      setNeighborCulledCount(0);
+      setNeighborMovedCount(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    void processNeighborFramesAsync(
+      {
+        mode: alignOn ? "align" : "cull",
+        frames: requestFrames,
+        boxes: cullOn
+          ? boxes.map((box) => ({
+              center: box.center,
+              size: box.size,
+              rotation: box.rotation,
+            }))
+          : [],
+        currentBoxesByTrack: alignOn ? [...currentBoxesByTrack.entries()] : [],
+      },
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (controller.signal.aborted || generation !== neighborGenRef.current) return;
+        const activeScene = sceneRef.current;
+        if (!activeScene) return;
+        const frames: NeighborFrame[] = res.frames.map((frame) => ({
+          positions: frame.positions,
+          matrix: frame.useIdentityMatrix
+            ? IDENTITY_MATRIX
+            : new THREE.Matrix4().fromArray(frame.matrixElements),
+          dir: frame.dir,
+          distance: frame.distance,
+        }));
+        activeScene.setNeighborPoints(frames);
+        setNeighborCulledCount(cullOn ? res.culledTotal : 0);
+        setNeighborMovedCount(alignOn ? res.movedTotal : 0);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      controller.abort();
+    };
   }, [
     pointOverlayActive,
     neighborPcds,

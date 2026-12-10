@@ -524,7 +524,10 @@ export class PointCloudScene {
   private renderFrame = (dirtyMask: number): boolean => {
     if (this.disposed) return false;
     const controlsChanged = this.controls.update();
-    const { renderMain, renderTri } = resolvePointCloudRenderPlan(dirtyMask, controlsChanged);
+    const { renderMain, renderTri, mainDirty, triDirty } = resolvePointCloudRenderPlan(
+      dirtyMask,
+      controlsChanged,
+    );
     const canvasRect = this.renderer.domElement.getBoundingClientRect();
     const mainRect = this.container.getBoundingClientRect();
     const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
@@ -537,7 +540,7 @@ export class PointCloudScene {
       this.renderer.setViewport(0, 0, canvasRect.width, canvasRect.height);
       this.renderer.clear(true, true, true);
       if (renderMain) {
-        this.updateTransformSize();
+        if (mainDirty) this.updateTransformSize();
         const scissors = clientRectToRendererScissors(
           mainRect,
           canvasRect,
@@ -582,7 +585,7 @@ export class PointCloudScene {
           }
         }
       }
-      if (renderTri) triPasses = this.triViewPass.render(this.renderer, canvasRect);
+      if (renderTri) triPasses = this.triViewPass.render(this.renderer, canvasRect, triDirty);
     } finally {
       this.camera.clearViewOffset();
       this.renderer.setScissorTest(false);

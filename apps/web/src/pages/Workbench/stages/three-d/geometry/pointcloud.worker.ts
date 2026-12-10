@@ -3,6 +3,7 @@ import type { SensorCalibration } from "@/types";
 import { colorizePoints, type CameraSample } from "./colorize";
 import { buildDepthRaster, buildGpuDepthRaster } from "./depthmap";
 import { decodePointCloudFrame } from "./pointcloudFrame";
+import { processNeighborFramesSync, type NeighborProcessRequest } from "./neighborProcess";
 import type { LidarAxisConvention } from "./axisConvention";
 
 type PointcloudWorkerRequest =
@@ -25,6 +26,11 @@ type PointcloudWorkerRequest =
       kind: "build_depth_rasters";
       positions: Float32Array;
       cameras: Array<{ calib: SensorCalibration; width: number; height: number }>;
+    }
+  | {
+      reqId: number;
+      kind: "process_neighbor_points";
+      request: NeighborProcessRequest;
     };
 
 type WorkerScope = {
@@ -56,6 +62,19 @@ ctx.onmessage = (event: MessageEvent<PointcloudWorkerRequest>) => {
       ctx.postMessage({ reqId: message.reqId, ok: true, kind: message.kind, rasters }, [
         ...rasters.map((raster) => raster.depth.buffer),
       ]);
+      return;
+    }
+    if (message.kind === "process_neighbor_points") {
+      const result = processNeighborFramesSync(message.request);
+      const transfer: Transferable[] = [];
+      const seen = new Set<ArrayBufferLike>();
+      for (const frame of result.frames) {
+        if (!seen.has(frame.positions.buffer)) {
+          seen.add(frame.positions.buffer);
+          transfer.push(frame.positions.buffer);
+        }
+      }
+      ctx.postMessage({ reqId: message.reqId, ok: true, kind: message.kind, result }, transfer);
       return;
     }
     const rasters = message.samples.map((sample) =>
