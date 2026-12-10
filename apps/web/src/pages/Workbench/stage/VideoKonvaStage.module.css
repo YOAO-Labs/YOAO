@@ -11,7 +11,7 @@
 }
 
 .toolCrosshair {
-  cursor: crosshair;
+  cursor: var(--video-stage-cursor, crosshair);
 }
 
 .toolGrab {

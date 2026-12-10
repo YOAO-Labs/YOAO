@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useMemo,
   useState,
@@ -49,6 +50,7 @@ export function StaticToolIcon({
 interface ContextToolbarRailContextValue {
   activeQuickId: string | null;
   activePanelId: string | null;
+  canvasPointerActive: boolean;
   setActiveQuickId: Dispatch<SetStateAction<string | null>>;
   setActivePanelId: Dispatch<SetStateAction<string | null>>;
 }
@@ -68,17 +70,53 @@ export function ContextToolbarRail({
 }) {
   const [activeQuickId, setActiveQuickId] = useState<string | null>(null);
   const [activePanelId, setActivePanelId] = useState<string | null>(null);
+  const [canvasPointerActive, setCanvasPointerActive] = useState(false);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("[data-workbench-context-capsule], [data-workbench-context-toolbar]")) {
+        return;
+      }
+      setActiveQuickId(null);
+      setCanvasPointerActive(true);
+    };
+    const clearCanvasPointer = () => setCanvasPointerActive(false);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", clearCanvasPointer, true);
+    window.addEventListener("pointercancel", clearCanvasPointer, true);
+    window.addEventListener("blur", clearCanvasPointer);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", clearCanvasPointer, true);
+      window.removeEventListener("pointercancel", clearCanvasPointer, true);
+      window.removeEventListener("blur", clearCanvasPointer);
+    };
+  }, []);
+
   const value = useMemo(
-    () => ({ activeQuickId, activePanelId, setActiveQuickId, setActivePanelId }),
-    [activeQuickId, activePanelId],
+    () => ({
+      activeQuickId,
+      activePanelId,
+      canvasPointerActive,
+      setActiveQuickId,
+      setActivePanelId,
+    }),
+    [activeQuickId, activePanelId, canvasPointerActive],
   );
   return (
     <ContextToolbarRailContext.Provider value={value}>
       <div
         data-workbench-context-toolbar-rail
+        data-canvas-pointer-active={canvasPointerActive ? "true" : undefined}
         className={cn("pointer-events-none absolute inset-0 z-local-5", className)}
       >
-        <div className="flex max-w-[calc(100%-0.75rem)] items-start gap-2 pl-3 pt-3">
+        <div
+          className={cn(
+            "flex max-w-[calc(100%-0.75rem)] items-start gap-2 pl-3 pt-3 transition-opacity duration-(--sc-duration-swap) motion-reduce:transition-none",
+            canvasPointerActive && "pointer-events-none opacity-55",
+          )}
+        >
           {children}
         </div>
       </div>
