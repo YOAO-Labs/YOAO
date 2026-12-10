@@ -1,4 +1,4 @@
-import { openMaskSettings, closeMaskSettings } from "../fixtures/mask-toolbar";
+import { openMaskSettings, openMaskSettingsTab, closeMaskSettings } from "../fixtures/mask-toolbar";
 import { openSelectedMaskEditor } from "../helpers/mask-selection";
 import { json, waitForApiWrite } from "../helpers/api-response";
 import { mergeTests, type APIRequestContext, type Page } from "@playwright/test";
@@ -147,20 +147,24 @@ async function drawLasso(page: Page, points: Array<[number, number]>): Promise<v
   await openMaskSettings(page);
 }
 
-async function openAdvanced(page: Page): Promise<void> {
-  await page.getByTestId("mask-toolbar").getByTitle("Mask 高级工具").click();
+function tabForMaskAction(
+  name: string | RegExp,
+): "基础参数" | "区域与组件" | "形态学" | "派生与合并" {
+  const text = typeof name === "string" ? name : name.source;
+  if (/硬边|邻域/.test(text)) return "基础参数";
+  if (/膨胀|腐蚀|开运算|闭运算|平滑/.test(text)) return "形态学";
+  if (/切割|紧致|合并|非重叠/.test(text)) return "派生与合并";
+  return "区域与组件";
 }
 
 async function chooseAdvanced(page: Page, name: string | RegExp): Promise<void> {
-  await openAdvanced(page);
-  await page.getByRole("button", { name }).click();
-  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
+  await openMaskSettingsTab(page, tabForMaskAction(name));
+  await page.getByTestId("mask-toolbar").getByRole("button", { name }).click();
 }
 
 async function chooseAdvancedRadio(page: Page, name: string): Promise<void> {
-  await openAdvanced(page);
-  await page.getByRole("radio", { name }).click();
-  await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
+  await openMaskSettingsTab(page, tabForMaskAction(name));
+  await page.getByTestId("mask-toolbar").getByRole("radio", { name }).click();
 }
 
 async function applyPreview(page: Page): Promise<void> {
@@ -412,11 +416,10 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     await openMaskSettings(page);
     const toolbar = page.getByTestId("mask-toolbar");
     await expect(toolbar).toContainText("就绪", { timeout: 15_000 });
-    await openAdvanced(page);
-    const joinItem = page.getByRole("button", { name: "合并为副本（保留来源）" });
+    await openMaskSettingsTab(page, "派生与合并");
+    const joinItem = toolbar.getByRole("button", { name: "合并为副本（保留来源）" });
     await expect(joinItem).toBeEnabled();
     await joinItem.click();
-    await expect(page.getByRole("dialog", { name: "Mask 高级工具" })).toHaveCount(0);
     await expect(toolbar).toContainText("2 个来源 → 1 个结果");
     await expect(toolbar).toContainText("保留 2 个来源");
     const joined = waitForApiWrite(
@@ -553,7 +556,8 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     await openMaskSettings(page);
     const toolbar = page.getByTestId("mask-toolbar");
     await expect(toolbar).toContainText("不可编辑：当前标注已锁定", { timeout: 15_000 });
-    await expect(toolbar.getByTitle("Mask 高级工具")).toBeDisabled();
+    await openMaskSettingsTab(page, "基础参数");
+    await expect(toolbar.getByRole("radio", { name: "圆形硬边" })).toBeDisabled();
     await expect(toolbar.getByRole("radio", { name: "套索添加" })).toBeDisabled();
 
     let mutationRequests = 0;

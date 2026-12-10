@@ -17,7 +17,7 @@ export function PolygonBoundaryTraceControls({
     <div
       data-workbench-polygon-trace
       data-testid="polygon-boundary-trace"
-      className="absolute left-3 top-3 z-local-overlay max-w-full rounded border border-border bg-card p-2 text-sm text-foreground shadow-sm"
+      className="absolute left-3 top-14 z-local-overlay max-w-full rounded-2xl border border-border/60 bg-card/95 p-2.5 text-sm text-foreground shadow-sm backdrop-blur-md"
       onKeyDown={(event) => {
         if (event.key === "Escape" && trace) {
           event.preventDefault();

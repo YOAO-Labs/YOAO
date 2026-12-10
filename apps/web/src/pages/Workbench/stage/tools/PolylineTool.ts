@@ -11,11 +11,13 @@ export const PolylineTool: CanvasTool = {
     evt,
     readOnly,
     pendingDrawing,
+    snapPoint,
     polygonDraft,
   }: ToolPointerContext): DragInit | null => {
     if (readOnly || pendingDrawing || !polygonDraft) return null;
     if (evt.button !== 0) return null;
-    polygonDraft.addPoint([pt.x, pt.y]);
+    const snapped = snapPoint ? snapPoint(pt, evt) : pt;
+    polygonDraft.addPoint([snapped.x, snapped.y]);
     return null;
   },
 };

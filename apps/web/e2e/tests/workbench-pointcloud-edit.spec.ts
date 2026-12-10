@@ -1298,7 +1298,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await layoutCommand(page, "点级分割");
     await expect(page.getByTestId("tri-view-renderer-panel")).toBeHidden();
     await expect(page.locator('[data-workbench-panel="tri-view"]')).toHaveCount(1);
-    await expect(page.getByTestId("pointmask-mode-select")).toHaveCount(0);
+    await expect(page.getByTestId("threed-point-mask-tool-capsule")).toHaveCount(0);
 
     const sensorFusionSave = page.waitForRequest(
       (request) => {

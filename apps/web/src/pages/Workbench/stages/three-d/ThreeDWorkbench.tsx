@@ -83,7 +83,7 @@ import { FramePicker, type FramePickerMode } from "./FramePicker";
 import TriViewPanel from "./TriViewPanel";
 import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
-import { ThreeDMeasurementPanel } from "./ThreeDMeasurementPanel";
+import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
@@ -158,9 +158,9 @@ const BOX_SELECT_RECT =
   "absolute left-[var(--rect-l)] top-[var(--rect-t)] w-[var(--rect-w)] h-[var(--rect-h)] z-local-3 pointer-events-none border border-canvas-selection bg-canvas-selection/10 opacity-50";
 const POINT_MASK_PATH_PREVIEW = "absolute inset-0 z-local-3 size-full pointer-events-none";
 const CONTROLS =
-  "absolute top-3 left-3 z-local-4 flex max-w-[calc(100%-24px)] flex-col items-start gap-1.5 pointer-events-none";
+  "absolute top-3 right-3 z-local-4 flex max-w-[calc(100%-24px)] flex-col items-end gap-1.5 pointer-events-none";
 const CONTROL_BAR =
-  "flex h-8 items-center gap-0.5 max-w-full px-0.5 rounded-md bg-card border border-border pointer-events-auto";
+  "flex h-9 items-center gap-1 max-w-full px-1 rounded-full bg-card/95 border border-border/60 shadow-sm backdrop-blur-md pointer-events-auto";
 const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
 const BTN_ACTIVE =
@@ -172,11 +172,11 @@ const STATUS_BAR =
   "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const ERR = "text-sm text-status-danger";
 const MISMATCH_BANNER =
-  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-amber-600 dark:border-amber-400 rounded-md shadow-sm";
+  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-status-caution rounded-md shadow-sm";
 const EDIT_PANEL_SURFACE =
   "w-[210px] flex flex-col gap-1.5 p-2.5 rounded-md bg-card border shadow-sm text-sm text-foreground";
 const EDIT_PANEL_FLOATING =
-  "absolute top-3 right-3 translate-x-[var(--psr-dx)] translate-y-[var(--psr-dy)] border-border";
+  "absolute top-14 right-3 z-local-4 translate-x-[var(--psr-dx)] translate-y-[var(--psr-dy)] border-border";
 const EDIT_PANEL_PET_LINKED =
   "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-strong shadow-md";
 const EDIT_PANEL_DRAGGING = "select-none";
@@ -950,6 +950,12 @@ export function ThreeDWorkbench({
     });
   }, []);
 
+  const [transformMode, setTransformMode] = useState<ThreeDTransformMode>("translate");
+  const handleSetTransformMode = useCallback((mode: ThreeDTransformMode) => {
+    setTransformMode(mode);
+    sceneRef.current?.setTransformMode(mode);
+  }, []);
+
   const {
     stats,
     loadError,
@@ -986,6 +992,7 @@ export function ThreeDWorkbench({
     onTransformPreview: handleTransformPreview,
     onTransformCommit: handleTransformCommit,
     onGeometryPainted: handleGeometryPainted,
+    onTransformModeChange: setTransformMode,
   });
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
@@ -2679,12 +2686,41 @@ export function ThreeDWorkbench({
             );
           })()}
 
+        <ThreeDToolBar
+          tool={threeDTool}
+          readOnly={readOnly}
+          transformMode={transformMode}
+          onSetTransformMode={handleSetTransformMode}
+          hasSelectedBox={Boolean(selectedBox)}
+          selectedBoxEditable={selectedPsrEditable}
+          selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
+          onFitSizeAndBottom={handleFitDefault}
+          onFitSize={handleFitSize}
+          onFitBottom={handleFitBottom}
+          onFitYaw={handleFitYaw}
+          activeClass={activeClass}
+          onExitTool={() => onSetThreeDTool("select")}
+          pointMaskSelectMode={pointMaskSelectMode}
+          canPlacePointMask={canPlacePointMask}
+          onSetPointMaskSelectMode={(next) => {
+            onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
+          }}
+          measurementDraftCount={measurementDraft.length}
+          measurementDraftSummary={measurementDraftSummary}
+          completedMeasurements={completedMeasurements}
+          onCompleteMeasurement={completeMeasurement}
+          onClearMeasurementDraft={() => setMeasurementDraft([])}
+          onClearAllMeasurements={() => setCompletedMeasurements([])}
+          onToggleMeasurementVisible={toggleMeasurementVisible}
+          onDeleteMeasurement={deleteMeasurement}
+        />
+
         <div ref={controlsRef} className={CONTROLS}>
           <div className={CONTROL_BAR}>
             <Button
               type="button"
               size="xs"
-              className="h-7"
+              className="h-7 rounded-full"
               variant={pointCloudViewMode === "bev" ? "primary" : "ghost"}
               onClick={handleBevView}
               aria-pressed={pointCloudViewMode === "bev"}
@@ -2695,7 +2731,7 @@ export function ThreeDWorkbench({
               <Button
                 type="button"
                 size="xs"
-                className="size-7 p-0"
+                className="size-7 rounded-full p-0"
                 variant="ghost"
                 aria-label="重置视角"
                 onClick={handleResetView}
@@ -2703,29 +2739,6 @@ export function ThreeDWorkbench({
                 <Icon name="rotate-ccw" size={14} />
               </Button>
             </Tooltip>
-            {threeDTool === "point-mask" && (
-              <label className={SIZE_CTL}>
-                选点
-                <select
-                  className={SELECT_CTL}
-                  data-testid="pointmask-mode-select"
-                  value={pointMaskSelectMode}
-                  disabled={!canPlacePointMask}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (isPointMaskSelectMode(next)) {
-                      onWorkbenchConfigChange({
-                        pointcloud: { pointMaskSelectMode: next },
-                      });
-                    }
-                  }}
-                >
-                  <option value="rect">矩形</option>
-                  <option value="lasso">套索</option>
-                  <option value="polygon">多边形</option>
-                </select>
-              </label>
-            )}
           </div>
         </div>
 
@@ -2875,8 +2888,10 @@ export function ThreeDWorkbench({
           {completedMeasurements.length > 0 && <span>· {completedMeasurements.length} 条测量</span>}
           {selectedBox && (
             <span>
-              · 选中 {selectedClass ?? ""} 中心 [
-              {selectedBox.center.map((n) => n.toFixed(2)).join(", ")}]
+              · 选中 {selectedClass ?? ""} 中心{" "}
+              <span className="font-mono tabular-nums">
+                [{selectedBox.center.map((n) => n.toFixed(2)).join(", ")}]
+              </span>
             </span>
           )}
           {selectedBox && selectedCameraVis.length > 0 && (
@@ -2885,19 +2900,6 @@ export function ThreeDWorkbench({
             </span>
           )}
         </div>
-
-        {measuring && (
-          <ThreeDMeasurementPanel
-            measurementDraft={measurementDraft}
-            measurementDraftSummary={measurementDraftSummary}
-            completedMeasurements={completedMeasurements}
-            onCompleteMeasurement={completeMeasurement}
-            onClearDraft={() => setMeasurementDraft([])}
-            onClearAll={() => setCompletedMeasurements([])}
-            onToggleVisible={toggleMeasurementVisible}
-            onDeleteMeasurement={deleteMeasurement}
-          />
-        )}
 
         <ThreeDPsrEditPanel
           editPanelRef={editPanelRef}

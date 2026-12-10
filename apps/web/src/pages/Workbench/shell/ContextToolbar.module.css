@@ -2,7 +2,7 @@
   --toolbar-expanded-width: max(160px, calc(var(--toolbar-compact-width, 0px) + 22px));
   width: var(--toolbar-compact-width, max-content);
   transition:
-    width 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    width var(--sc-duration-swap, 160ms) var(--sc-ease-out, cubic-bezier(0.2, 0, 0, 1)),
     opacity 100ms ease 140ms;
 }
 
@@ -24,13 +24,15 @@
 
 .panel[data-motion-ready="true"][data-open] {
   visibility: visible;
-  animation: toolbarExpand 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: toolbarExpand var(--sc-duration-popover, 250ms)
+    var(--sc-ease-out, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 .panel[data-motion-ready="true"][data-closed] {
   visibility: visible;
   pointer-events: none;
-  animation: toolbarCollapse 180ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation: toolbarCollapse var(--sc-duration-exit, 150ms)
+    var(--sc-ease-out, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 @keyframes toolbarExpand {
@@ -73,9 +75,9 @@
   opacity: 0;
   visibility: hidden;
   transition:
-    grid-template-rows 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    grid-template-rows var(--sc-duration-swap, 160ms) var(--sc-ease-out, cubic-bezier(0.2, 0, 0, 1)),
     opacity 120ms ease,
-    visibility 160ms;
+    visibility var(--sc-duration-swap, 160ms);
 }
 
 .quickDisclosureOpen {

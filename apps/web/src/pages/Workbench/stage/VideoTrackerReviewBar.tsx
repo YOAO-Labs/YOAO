@@ -10,6 +10,7 @@ import type {
   TrackerReviewDecisionOutcome,
 } from "@/hooks/useVideoTrackerJobs";
 import { ContextToolbar } from "../shell/ContextToolbar";
+import { ToolPanelHeader, ToolPanelSection } from "../shell/workbenchToolbarChrome";
 import { Button } from "@/components/ui/Button";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 
@@ -205,74 +206,66 @@ export function VideoTrackerReviewBar({
           data-workbench-tracker-review
           data-review-job-id={review.jobId}
           data-testid="video-tracker-review-bar"
-          className="min-w-0"
+          className="flex min-w-0 flex-col gap-3"
         >
-          <div className="flex justify-end">
-            <Button size="xs" variant="ghost" onClick={close}>
-              收起
+          <ToolPanelHeader
+            icon={<Bot className="size-4 text-status-info" />}
+            title={isCorrection ? "Mask 纠错传播候选" : "AI 追踪候选"}
+            subtitle={`已审 ${resolved}/${total}；确认后才写入轨迹。`}
+            badge={`待审 ${jobPending}`}
+            badgeTone="info"
+            closeAriaLabel="收起"
+            onClose={close}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <select
+              aria-label="审阅追踪任务"
+              data-testid="tracker-review-job"
+              value={review.jobId}
+              onChange={(event) => onChooseJob(event.target.value)}
+              className="h-(--sc-ctrl-h-sm) min-w-0 max-w-64 flex-1 rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground"
+            >
+              {jobs.map((job) => (
+                <option key={job.jobId} value={job.jobId}>
+                  {job.label}
+                </option>
+              ))}
+            </select>
+            <Button variant="ghost" size="xs" onClick={onRefresh} disabled={submitting}>
+              <RefreshCw data-icon="inline-start" />
+              刷新
             </Button>
           </div>
-          <div className="flex flex-col gap-3 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-status-info-soft text-status-info">
-                  <Bot className="size-4" />
-                </span>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-semibold tracking-tight">
-                      {isCorrection ? "Mask 纠错传播候选" : "AI 追踪候选"}
-                    </h2>
-                    <select
-                      aria-label="审阅追踪任务"
-                      data-testid="tracker-review-job"
-                      value={review.jobId}
-                      onChange={(event) => onChooseJob(event.target.value)}
-                      className="h-7 min-w-0 max-w-56 rounded-md border border-border bg-background px-2 text-sm text-foreground"
-                    >
-                      {jobs.map((job) => (
-                        <option key={job.jobId} value={job.jobId}>
-                          {job.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    已审 {resolved}/{total}；确认后才写入轨迹。
-                  </p>
-                  <p
-                    data-testid="tracker-review-scope-summary"
-                    data-review-job-id={review.jobId}
-                    className="text-xs text-foreground"
-                  >
-                    {scopeSummary}
-                  </p>
-                  {isCorrection ? (
-                    <p
-                      className="text-xs text-muted-foreground"
-                      data-testid="tracker-review-correction-summary"
-                    >
-                      F{preview.correction_frame} 人工纠错帧 · 窗口 F{preview.from_frame}–F
-                      {preview.to_frame} · {directionLabel(preview.direction)} ·
-                      {preview.seed_mode === "native_mask"
-                        ? " 原生 Mask 起点"
-                        : " 外接框起点（降级）"}
-                      {preview.protect_manual ? " · 保护人工帧" : ""}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              <Button variant="ghost" size="sm" onClick={onRefresh} disabled={submitting}>
-                <RefreshCw data-icon="inline-start" />
-                刷新
-              </Button>
-            </div>
 
-            <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:grid-cols-[1fr_auto]">
+          <p
+            data-testid="tracker-review-scope-summary"
+            data-review-job-id={review.jobId}
+            className="m-0 text-xs tabular-nums text-foreground"
+          >
+            {scopeSummary}
+          </p>
+          {isCorrection ? (
+            <p
+              className="m-0 text-xs tabular-nums text-muted-foreground"
+              data-testid="tracker-review-correction-summary"
+            >
+              F{preview.correction_frame} 人工纠错帧 · 窗口 F{preview.from_frame}–F
+              {preview.to_frame} · {directionLabel(preview.direction)} ·
+              {preview.seed_mode === "native_mask" ? " 原生 Mask 起点" : " 外接框起点（降级）"}
+              {preview.protect_manual ? " · 保护人工帧" : ""}
+            </p>
+          ) : null}
+
+          <ToolPanelSection title="审阅范围">
+            <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
               <fieldset className="flex min-w-0 flex-wrap gap-x-3 gap-y-2">
-                <legend className="mb-2 text-sm font-medium text-muted-foreground">目标</legend>
+                <legend className="mb-1.5 text-xs font-medium text-muted-foreground">目标</legend>
                 {availableInstanceIds.map((instanceId) => (
-                  <label key={instanceId} className="flex items-center gap-1.5 text-sm">
+                  <label
+                    key={instanceId}
+                    className="flex cursor-pointer items-center gap-1.5 text-sm"
+                  >
                     <input
                       type="checkbox"
                       checked={scope.instanceIds.includes(instanceId)}
@@ -290,7 +283,7 @@ export function VideoTrackerReviewBar({
                 ))}
               </fieldset>
               <div className="flex min-w-0 flex-wrap items-end gap-2">
-                <label className="grid gap-1 text-sm text-muted-foreground">
+                <label className="grid gap-1 text-xs text-muted-foreground">
                   起始帧
                   <input
                     type="number"
@@ -302,10 +295,10 @@ export function VideoTrackerReviewBar({
                       if (Number.isFinite(value)) onSetWindow(value, scope.toFrame);
                     }}
                     data-testid="tracker-review-from-frame"
-                    className="h-8 w-20 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                    className="h-(--sc-ctrl-h-sm) w-20 rounded-lg border border-border bg-muted/40 px-2 font-mono text-sm tabular-nums text-foreground"
                   />
                 </label>
-                <label className="grid gap-1 text-sm text-muted-foreground">
+                <label className="grid gap-1 text-xs text-muted-foreground">
                   结束帧
                   <input
                     type="number"
@@ -317,57 +310,59 @@ export function VideoTrackerReviewBar({
                       if (Number.isFinite(value)) onSetWindow(scope.fromFrame, value);
                     }}
                     data-testid="tracker-review-to-frame"
-                    className="h-8 w-20 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                    className="h-(--sc-ctrl-h-sm) w-20 rounded-lg border border-border bg-muted/40 px-2 font-mono text-sm tabular-nums text-foreground"
                   />
                 </label>
               </div>
             </div>
+          </ToolPanelSection>
 
-            <ScrollArea className="flex max-h-16 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto text-xs text-muted-foreground">
-              <span>剩余区间</span>
-              {review.remainingIntervals.map(({ fromFrame, toFrame }) => (
-                <Button
-                  key={`${fromFrame}:${toFrame}`}
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  data-testid={`tracker-review-remaining-${fromFrame}-${toFrame}`}
-                  aria-label={`查看剩余区间 F${fromFrame}–F${toFrame}`}
-                  onClick={() => onSeekFrame(fromFrame)}
-                  className="tabular-nums"
-                >
-                  F{fromFrame}–F{toFrame}
-                </Button>
-              ))}
-              {review.remainingIntervals.length === 0 && <span>暂无剩余候选</span>}
-              {selectedPending === 0 && jobPending > 0 && <span>当前范围暂无待审候选</span>}
-            </ScrollArea>
-
-            {manualCount > 0 ? (
-              <div
-                className="flex items-center gap-2 text-sm text-status-warning"
-                data-testid="tracker-review-manual-warning"
+          <ScrollArea className="flex max-h-16 flex-wrap items-center gap-x-2 gap-y-1 overflow-y-auto overscroll-contain text-xs text-muted-foreground">
+            <span>剩余区间</span>
+            {review.remainingIntervals.map(({ fromFrame, toFrame }) => (
+              <Button
+                key={`${fromFrame}:${toFrame}`}
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid={`tracker-review-remaining-${fromFrame}-${toFrame}`}
+                aria-label={`查看剩余区间 F${fromFrame}–F${toFrame}`}
+                onClick={() => onSeekFrame(fromFrame)}
+                className="tabular-nums"
               >
-                <ShieldAlert className="size-4" />
-                选区包含 {manualCount} 个受保护的人工关键帧，接受时需二次确认后才能覆盖。
-              </div>
-            ) : null}
+                F{fromFrame}–F{toFrame}
+              </Button>
+            ))}
+            {review.remainingIntervals.length === 0 && <span>暂无剩余候选</span>}
+            {selectedPending === 0 && jobPending > 0 && <span>当前范围暂无待审候选</span>}
+          </ScrollArea>
 
-            {isCorrection && preview.fallback_reason ? (
-              <div
-                className="flex items-center gap-2 text-sm text-status-warning"
-                data-testid="tracker-review-fallback-warning"
-              >
-                <ShieldAlert className="size-4" />
-                当前候选已降级为使用外接框作为追踪起点，输出仍为 Mask。原因：
-                {preview.fallback_reason}
-              </div>
-            ) : null}
+          {manualCount > 0 ? (
+            <div
+              className="flex items-center gap-2 rounded-lg bg-status-caution-soft px-2.5 py-1.5 text-xs text-status-caution"
+              data-testid="tracker-review-manual-warning"
+            >
+              <ShieldAlert className="size-3.5 shrink-0" />
+              选区包含 {manualCount} 个受保护的人工关键帧，接受时需二次确认后才能覆盖。
+            </div>
+          ) : null}
 
+          {isCorrection && preview.fallback_reason ? (
+            <div
+              className="flex items-center gap-2 rounded-lg bg-status-caution-soft px-2.5 py-1.5 text-xs text-status-caution"
+              data-testid="tracker-review-fallback-warning"
+            >
+              <ShieldAlert className="size-3.5 shrink-0" />
+              当前候选已降级为使用外接框作为追踪起点，输出仍为 Mask。原因：
+              {preview.fallback_reason}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+            <span className="text-xs text-muted-foreground">
+              窗口外、未选目标和未决候选保持不变。拒绝不会修改已保存标注。
+            </span>
             {actions}
-          </div>
-          <div className="border-t border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-            窗口外、未选目标和未决候选保持不变。拒绝不会修改已保存标注。
           </div>
         </div>
       )}

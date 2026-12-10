@@ -18,7 +18,7 @@ export function PolygonSliceControls({
       data-state="open"
       data-testid="polygon-slice-controls"
       data-slice-preview={session.preview ? JSON.stringify(session.preview) : undefined}
-      className="absolute left-3 top-3 z-local-overlay max-w-sm rounded-md border border-border bg-card p-3 text-sm text-card-foreground shadow-md"
+      className="absolute left-3 top-14 z-local-overlay max-w-sm rounded-2xl border border-border bg-card p-3 text-sm text-card-foreground shadow-lg"
     >
       <div className="mb-2 flex items-center gap-2 font-medium">
         <Icon name="scissors" size={14} />
