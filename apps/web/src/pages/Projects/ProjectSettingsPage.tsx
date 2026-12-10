@@ -114,7 +114,7 @@ export function ProjectSettingsPage() {
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               <Activity aria-hidden="true" />
-              审计追溯
+              <span>审计追溯</span>
             </Link>
           )}
           {hasCapability("project.read") && (
@@ -123,13 +123,13 @@ export function ProjectSettingsPage() {
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               <Database aria-hidden="true" />
-              Data Manager
+              <span>Data Manager</span>
             </Link>
           )}
           {workbench && (
             <Link to={workbench.to} className={buttonVariants({ size: "sm" })}>
               <WorkbenchIcon aria-hidden="true" />
-              {workbench.label}
+              <span>{workbench.label}</span>
             </Link>
           )}
         </div>

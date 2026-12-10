@@ -292,7 +292,7 @@ interface IconProps {
 }
 
 export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
-  { name, size = 16, stroke = 1.6, absoluteStrokeWidth, style, className },
+  { name, size = 16, stroke, absoluteStrokeWidth = true, style, className },
   ref,
 ) {
   const styleRef = useElementStyle(style, ref);
@@ -301,11 +301,13 @@ export const Icon = forwardRef<SVGSVGElement, IconProps>(function Icon(
   return (
     <Cmp
       ref={styleRef}
-      width={size}
-      height={size}
-      strokeWidth={stroke}
-      absoluteStrokeWidth={absoluteStrokeWidth}
-      className={cn("shrink-0", className)}
+      size={size}
+      strokeWidth={stroke ?? "var(--sc-icon-stroke)"}
+      className={cn(
+        "shrink-0",
+        absoluteStrokeWidth && "[&>*]:[vector-effect:non-scaling-stroke]",
+        className,
+      )}
       aria-hidden="true"
     />
   );

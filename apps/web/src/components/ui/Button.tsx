@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-import { buttonVariants } from "@/components/shadcn/ui/button";
+import { buttonTextEdges, buttonVariants } from "@/components/shadcn/ui/button";
 import { cn } from "@/lib/utils";
 
 import { useElementStyle } from "./useElementStyle";
@@ -34,6 +34,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       ref={styleRef}
+      data-text-edges={buttonTextEdges(children)}
       className={cn(
         "appearance-none border-0 border-border bg-transparent",
         buttonVariants({
