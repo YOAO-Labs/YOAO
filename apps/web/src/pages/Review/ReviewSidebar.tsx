@@ -105,9 +105,15 @@ export function ReviewSidebar({ batches, selectedProjectId, selectedBatchId, onS
             >
               <TreeItemLabel className={styles.projectButton}>
                 <TreeItemIndicator>
-                  <Icon name={isCollapsed ? "chevRight" : "chevDown"} size={11} />
+                  <Icon
+                    name={isCollapsed ? "chevRight" : "chevDown"}
+                    className={isCollapsed ? "rtl:-scale-x-100" : undefined}
+                    size={12}
+                  />
                 </TreeItemIndicator>
-                <span className={styles.projectName}>{g.project_name}</span>
+                <span className={styles.projectName} title={g.project_name}>
+                  {g.project_name}
+                </span>
                 {g.pending > 0 && <Badge variant="warning">{g.pending}</Badge>}
               </TreeItemLabel>
 
@@ -124,9 +130,12 @@ export function ReviewSidebar({ batches, selectedProjectId, selectedBatchId, onS
                       <TreeItemLabel
                         className={`${styles.batchButton} ${active ? styles.batchButtonActive : ""}`}
                       >
-                        <div className={styles.batchTitleRow}>
+                        <div
+                          className={styles.batchTitleRow}
+                          title={`${b.batch_name} (${b.batch_display_id})`}
+                        >
                           <span className={styles.batchName}>{b.batch_name}</span>
-                          <span className={`mono ${styles.batchId}`}>{b.batch_display_id}</span>
+                          <span className={styles.batchId}>{b.batch_display_id}</span>
                           {b.review_tasks > 0 && <Badge variant="warning">{b.review_tasks}</Badge>}
                         </div>
                         <div className={styles.batchMeta}>

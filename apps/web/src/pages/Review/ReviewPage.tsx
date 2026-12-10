@@ -6,20 +6,16 @@ import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
-import { FilterGroup } from "@/components/filters/FilterControls";
+import { FilterGroup, FilterSelect } from "@/components/filters/FilterControls";
+import { QueueSearch, matchesBatch } from "@/pages/shared/QueueSearch";
+import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { useToastStore } from "@/components/ui/Toast";
-import {
-  flattenTaskPages,
-  useTaskList,
-  useAnnotations,
-  useApproveTask,
-  useRejectTask,
-} from "@/hooks/useTasks";
+import { flattenTaskPages, useTaskList } from "@/hooks/useTasks";
 import { useReviewerStats } from "@/hooks/useDashboard";
 import type { ReviewingBatchItem } from "@/api/dashboard";
 import { buildReviewWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
@@ -27,7 +23,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useRejectBatch } from "@/hooks/useBatches";
 import { inputDialog } from "@/components/ui/decisionDialog";
 import { promptRejectReason } from "./rejectReasonDialog";
-import type { RejectPayload } from "./rejectReasonTypes";
+import { useQueueDecision } from "./useQueueDecision";
 import { ReviewSidebar } from "./ReviewSidebar";
 import { ReviewBatchCardGrid } from "./ReviewBatchCardGrid";
 import {
@@ -57,32 +53,14 @@ import {
   BatchQueueTaskRow,
 } from "@/pages/shared/BatchQueue";
 
-function AnnotationPreview({ taskId }: { taskId: string }) {
-  const { data: annotations } = useAnnotations(taskId);
-  if (!annotations?.length) return null;
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {annotations.slice(0, 6).map((a) => (
-        <Badge
-          key={a.id}
-          variant={a.parent_prediction_id ? "ai" : "accent"}
-          className="max-w-full whitespace-normal wrap-anywhere"
-        >
-          {a.class_name} {a.confidence ? `${(a.confidence * 100).toFixed(0)}%` : ""}
-        </Badge>
-      ))}
-      {annotations.length > 6 && (
-        <span className="text-xs text-muted-foreground">另有 {annotations.length - 6} 个标注</span>
-      )}
-    </div>
-  );
-}
-
 export function ReviewPage() {
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const captureSession = useSessionGuard();
+  const className = searchParams.get("class")?.trim() ?? "";
+  const batchSearch = searchParams.get("batchSearch") ?? "";
   const queueScope = readReviewQueueParams(searchParams);
   const selectedProjectId = queueScope.project;
   const selectedBatchId = queueScope.batch;
@@ -106,6 +84,14 @@ export function ReviewPage() {
   const projectId = selectedBatch?.project_id || selectedProjectId || undefined;
 
   const assigneeFilter = queueScope.assignee;
+  const assignees = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const batch of sidebarBatches) {
+      if (batch.project_id === projectId && batch.annotator)
+        names.set(batch.annotator.id, batch.annotator.name);
+    }
+    return names;
+  }, [sidebarBatches, projectId]);
   const authOwnerKey = useAuthStore(
     (state) => `${state.user?.id ?? "anonymous"}:${state.token ?? "none"}`,
   );
@@ -114,6 +100,7 @@ export function ReviewPage() {
     projectId,
     selectedBatchId,
     assigneeFilter,
+    className,
   ]);
   const taskListParams = useMemo(
     () => ({
@@ -121,8 +108,9 @@ export function ReviewPage() {
       limit: 50,
       ...(selectedBatchId ? { batch_id: selectedBatchId } : {}),
       ...(assigneeFilter ? { assignee_id: assigneeFilter } : {}),
+      ...(className ? { class_name: className } : {}),
     }),
-    [selectedBatchId, assigneeFilter],
+    [selectedBatchId, assigneeFilter, className],
   );
   const taskListQuery = useTaskList(projectId, taskListParams);
   const taskListData = taskListQuery.data;
@@ -142,7 +130,7 @@ export function ReviewPage() {
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
     itemCount: tasks.length,
-    estimateSize: 88,
+    estimateSize: 64,
     hasNextPage: Boolean(taskListQuery.hasNextPage),
     isFetchingNextPage: taskListQuery.isFetchingNextPage,
     isFetchNextPageError: taskListQuery.isFetchNextPageError,
@@ -155,13 +143,12 @@ export function ReviewPage() {
     enabled: Boolean(projectId && !isLoading),
   });
 
-  const approveMut = useApproveTask();
-  const rejectMut = useRejectTask();
+  const submitDecision = useQueueDecision();
   const rejectBatchMut = useRejectBatch(projectId ?? "");
 
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
-  const queueUrlRef = useRef({ ...queueScope, authOwnerKey });
-  const queueScopeKey = reviewQueueScopeKey(authOwnerKey, queueScope);
+  const queueUrlRef = useRef({ ...queueScope, authOwnerKey, className });
+  const queueScopeKey = JSON.stringify([reviewQueueScopeKey(authOwnerKey, queueScope), className]);
   const queueScopeKeyRef = useRef(queueScopeKey);
   queueScopeKeyRef.current = queueScopeKey;
   const checkedIdsKey = JSON.stringify([...checkedIds].sort());
@@ -171,22 +158,22 @@ export function ReviewPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(queueSearch);
-    const next = { ...readReviewQueueParams(params), authOwnerKey };
+    const next = { ...readReviewQueueParams(params), authOwnerKey, className };
     const previous = queueUrlRef.current;
     queueUrlRef.current = next;
-    if (!reviewQueueIsUnchanged(previous, next)) {
+    if (previous.className !== className || !reviewQueueIsUnchanged(previous, next)) {
       setCheckedIds(new Set());
     }
-  }, [authOwnerKey, queueSearch]);
+  }, [authOwnerKey, queueSearch, className]);
 
   useEffect(() => {
-    const taskIds = new Set(flattenTaskPages(taskListData?.pages).map((task) => task.id));
+    const taskIds = new Set(tasks.map((task) => task.id));
     setCheckedIds((previous) => {
       const next = new Set([...previous].filter((id) => taskIds.has(id)));
       if (next.size === previous.size) return previous;
       return next;
     });
-  }, [taskListData?.pages]);
+  }, [tasks]);
 
   const handleSelectBatch = (b: ReviewingBatchItem | null) => {
     setSearchParams(
@@ -250,55 +237,18 @@ export function ReviewPage() {
       setSearchParams((previous) => setReviewTaskId(previous, id));
     }
   };
-  const runBatchReject = (
-    ids: string[],
-    payload: RejectPayload,
-    actionScopeKey: string,
-    actionSelectionKey: string,
-  ) => {
-    let succeeded = 0;
-    let failed = 0;
-    let pending = ids.length;
-    ids.forEach((id) => {
-      rejectMut.mutate(
-        { taskId: id, ...payload },
-        {
-          onSuccess: () => {
-            succeeded++;
-          },
-          onError: () => {
-            failed++;
-          },
-          onSettled: () => {
-            pending--;
-            if (
-              pending === 0 &&
-              queueScopeKeyRef.current === actionScopeKey &&
-              checkedIdsKeyRef.current === actionSelectionKey
-            ) {
-              pushToast({
-                msg: `已退回 ${succeeded}/${ids.length} 个任务`,
-                sub: failed
-                  ? `${failed} 项失败`
-                  : `类型：${payload.reason_type}${payload.reason ? ` · ${payload.reason}` : ""}`,
-                kind: failed ? "error" : "success",
-              });
-              setCheckedIds(new Set());
-            }
-          },
-        },
-      );
-    });
-  };
 
+  const [taskDecisionPending, setDeciding] = useState(false);
+  const deciding = taskDecisionPending || rejectBatchMut.isPending;
   const handleBatchReject = async () => {
-    if (rejectBatchMut.isPending) return;
+    if (deciding) return;
     const batchId = selectedBatchId;
     const scopeKey = queueScopeKeyRef.current;
+    const isCurrent = captureSession();
     const feedback = await inputDialog({
       title: `驳回批次 ${selectedBatch?.batch_display_id ?? batchId}`,
       description:
-        "驳回后批次状态变为「已退回」，被分派的标注员会收到通知。已提交质检 / 已通过的任务回退到待标注，**已有标注内容会保留**，标注员可在 reviewer 留言指引下继续修改。",
+        "批次退回后，已提交质检或已通过的任务将回到待标注状态。已有标注会保留，标注员会收到你的留言。",
       label: "驳回原因 / 留言",
       placeholder: "请说明需要标注员重做的具体问题…",
       required: true,
@@ -307,7 +257,7 @@ export function ReviewPage() {
       confirmLabel: "确认驳回",
     });
     if (!feedback) return;
-    if (queueScopeKeyRef.current !== scopeKey) return;
+    if (!isCurrent() || queueScopeKeyRef.current !== scopeKey) return;
     rejectBatchMut.mutate(
       { batchId, feedback },
       {
@@ -317,54 +267,41 @@ export function ReviewPage() {
     );
   };
 
-  const handleTasksReject = async () => {
-    const ids = [...checkedIds];
-    if (ids.length === 0) return;
-    const actionScopeKey = queueScopeKeyRef.current;
-    const actionSelectionKey = checkedIdsKeyRef.current;
-    const skipReasonHint =
-      ids.length === 1 ? (tasks.find((t) => t.id === ids[0])?.skip_reason ?? null) : null;
-    const payload = await promptRejectReason({ count: ids.length, skipReasonHint });
-    if (!payload) return;
-    if (
-      queueScopeKeyRef.current !== actionScopeKey ||
-      checkedIdsKeyRef.current !== actionSelectionKey
-    ) {
-      return;
-    }
-    runBatchReject(ids, payload, actionScopeKey, actionSelectionKey);
-  };
-
-  const runBatchApprove = (actionScopeKey: string, actionSelectionKey: string) => {
-    const ids = [...checkedIds];
-    let succeeded = 0;
-    let failed = 0;
-    let pending = ids.length;
-    ids.forEach((id) => {
-      approveMut.mutate(id, {
-        onSuccess: () => {
-          succeeded++;
-        },
-        onError: () => {
-          failed++;
-        },
-        onSettled: () => {
-          pending--;
-          if (
-            pending === 0 &&
-            queueScopeKeyRef.current === actionScopeKey &&
-            checkedIdsKeyRef.current === actionSelectionKey
-          ) {
-            pushToast({
-              msg: `已通过 ${succeeded}/${ids.length} 个任务`,
-              sub: failed ? `${failed} 项失败` : undefined,
-              kind: failed ? "error" : "success",
-            });
-            setCheckedIds(new Set());
-          }
-        },
+  const decide = async (kind: "approve" | "reject", ids: string[]) => {
+    if (deciding || !ids.length) return;
+    const isCurrent = captureSession();
+    const scope = queueScopeKeyRef.current;
+    const selection = checkedIdsKeyRef.current;
+    setDeciding(true);
+    try {
+      const payload =
+        kind === "reject"
+          ? await promptRejectReason({
+              count: ids.length,
+              skipReasonHint:
+                ids.length === 1 ? tasks.find((task) => task.id === ids[0])?.skip_reason : null,
+            })
+          : null;
+      if (
+        (kind === "reject" && !payload) ||
+        !isCurrent() ||
+        queueScopeKeyRef.current !== scope ||
+        checkedIdsKeyRef.current !== selection
+      )
+        return;
+      const ownsQueue = () => isCurrent() && queueScopeKeyRef.current === scope;
+      const { succeeded, firstError } = await submitDecision(ids, payload, ownsQueue);
+      if (!ownsQueue()) return;
+      const failed = ids.length - succeeded.size;
+      pushToast({
+        msg: `已${kind === "approve" ? "通过" : "退回"} ${succeeded.size}/${ids.length} 个任务`,
+        sub: failed ? `${failed} 项失败：${firstError}` : undefined,
+        kind: failed ? "error" : "success",
       });
-    });
+      setCheckedIds((current) => new Set([...current].filter((id) => !succeeded.has(id))));
+    } finally {
+      setDeciding(false);
+    }
   };
 
   const totalTasks = selectedBatch?.total_tasks ?? 0;
@@ -378,6 +315,11 @@ export function ReviewPage() {
     : 0;
 
   const hasQueueSelection = Boolean(selectedBatchId || selectedProjectId || assigneeFilter);
+  const visibleBatches = useMemo(
+    () =>
+      batchSearch ? sidebarBatches.filter((b) => matchesBatch(b, batchSearch)) : sidebarBatches,
+    [sidebarBatches, batchSearch],
+  );
   const showOverview = !hasQueueSelection && sidebarBatches.length > 0;
 
   return (
@@ -410,11 +352,12 @@ export function ReviewPage() {
                   />
                   <Button
                     size="sm"
+                    className="ms-3"
                     variant="danger"
                     onClick={() => void handleBatchReject()}
-                    disabled={rejectBatchMut.isPending}
+                    disabled={deciding}
                   >
-                    <Icon name="x" size={12} />
+                    <Icon name="x" size={14} />
                     整批退回
                   </Button>
                 </>
@@ -477,14 +420,49 @@ export function ReviewPage() {
           />
         )}
 
-        <h2 className="mb-3 shrink-0 text-sm font-semibold">
-          {showOverview || (!hasQueueSelection && !hasReviewerStats) ? "批次列表" : "任务列表"}
-        </h2>
+        <div className="mb-3 flex shrink-0 flex-wrap items-end justify-between gap-2">
+          <h2 className="text-sm font-semibold">{hasQueueSelection ? "任务列表" : "批次列表"}</h2>
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            {projectId && (assignees.size > 0 || assigneeFilter) && (
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                指派标注员
+                <FilterSelect
+                  value={assigneeFilter}
+                  onChange={(event) => {
+                    const next = new URLSearchParams(searchParams);
+                    if (event.target.value) next.set("assignee", event.target.value);
+                    else next.delete("assignee");
+                    setSearchParams(next);
+                  }}
+                >
+                  <option value="">全部标注员</option>
+                  {assigneeFilter && !assignees.has(assigneeFilter) && (
+                    <option value={assigneeFilter}>指定标注员</option>
+                  )}
+                  {[...assignees].map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </FilterSelect>
+              </label>
+            )}
+            {(showOverview || projectId) && (
+              <QueueSearch by={showOverview ? "batchSearch" : "class"} />
+            )}
+          </div>
+        </div>
 
         {reviewerStatsInitialError ||
         reviewerStatsInitialPaused ||
         reviewerStatsLoading ? null : showOverview ? (
-          <ReviewBatchCardGrid batches={sidebarBatches} onSelect={handleSelectBatch} />
+          visibleBatches.length ? (
+            <ReviewBatchCardGrid batches={visibleBatches} onSelect={handleSelectBatch} />
+          ) : (
+            <BatchQueueEmpty icon="search" title="没有匹配的批次">
+              试试其他批次名、编号或项目。
+            </BatchQueueEmpty>
+          )
         ) : isLoading ? (
           <BatchQueueLoading />
         ) : taskListInitialPaused ? (
@@ -498,13 +476,23 @@ export function ReviewPage() {
         ) : tasks.length === 0 ? (
           <BatchQueueEmpty
             icon={NAV.review.icon}
-            title={selectedBatchId ? "该批次暂无待审核任务" : "暂无待审核任务"}
+            title={
+              className || assigneeFilter
+                ? "没有符合筛选条件的任务"
+                : selectedBatchId
+                  ? "该批次暂无待审核任务"
+                  : "暂无待审核任务"
+            }
           >
-            <p className="text-xs text-muted-foreground">任务提交质检后会显示在这里。</p>
+            <p className="text-xs text-muted-foreground">
+              {className || assigneeFilter
+                ? "清除筛选或搜索其他类别。"
+                : "任务提交质检后会显示在这里。"}
+            </p>
           </BatchQueueEmpty>
         ) : (
-          <>
-            <div className={`${listStyles.header} flex min-h-10 items-center`}>
+          <div className={listStyles.selectionHost}>
+            <div className={`${listStyles.header} flex min-h-10 shrink-0 items-center`}>
               <label className="-ms-1 inline-flex min-h-6 cursor-pointer items-center gap-2">
                 <SelectionCheckbox
                   aria-label={`选择已加载任务，共 ${total} 个待审核任务`}
@@ -516,32 +504,12 @@ export function ReviewPage() {
                 <span className="tabular-nums">共 {total} 个待审核任务</span>
               </label>
             </div>
-            <SelectionBar
-              placement="inline"
-              count={checkedIds.size}
-              label={`已选 ${checkedIds.size} 个任务`}
-              ariaLabel="审核任务批量操作"
-              onClear={() => setCheckedIds(new Set())}
-            >
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => runBatchApprove(queueScopeKeyRef.current, checkedIdsKeyRef.current)}
-              >
-                <Icon name="check" size={11} />
-                批量通过 ({checkedIds.size})
-              </Button>
-              <Button variant="danger" size="sm" onClick={() => void handleTasksReject()}>
-                <Icon name="x" size={11} />
-                批量退回 ({checkedIds.size})
-              </Button>
-            </SelectionBar>
             <VirtualListViewport
               items={tasks}
               getItemKey={(task) => task.id}
-              estimateSize={88}
+              estimateSize={64}
               ariaLabel="待审核任务列表"
-              className={listStyles.viewport}
+              className={`${listStyles.viewport} ${listStyles.selectionViewportPadding}`}
               scrollElementRef={listScrollRef}
               sentinelRef={sentinelRef}
               onVisibleRangeChange={handleVisibleRange}
@@ -572,12 +540,72 @@ export function ReviewPage() {
                     checked: checkedIds.has(task.id),
                     onToggle: () => toggleChecked(task.id),
                   }}
-                  preview={<AnnotationPreview taskId={task.id} />}
+                  preview={
+                    <>
+                      {(task.skipped_at || task.skip_reason) && (
+                        <Badge variant="warning" title={task.skip_reason ?? undefined}>
+                          标注员跳过
+                        </Badge>
+                      )}
+                      {task.reopened_count > 0 && <Badge variant="accent">返修重提</Badge>}
+                    </>
+                  }
+                  actions={
+                    <div className="sc-row-reveal-action flex shrink-0 items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={deciding}
+                        aria-label={`通过 ${task.display_id}`}
+                        title="通过"
+                        onClick={() => void decide("approve", [task.id])}
+                      >
+                        <Icon name="check" size={14} />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={deciding}
+                        aria-label={`退回 ${task.display_id}`}
+                        title="退回"
+                        onClick={() => void decide("reject", [task.id])}
+                      >
+                        <Icon name="x" size={14} />
+                      </Button>
+                    </div>
+                  }
                   onOpen={() => openTask(task.id)}
                 />
               )}
             </VirtualListViewport>
-          </>
+            <SelectionBar
+              placement="dock"
+              count={checkedIds.size}
+              label={`已选择 ${checkedIds.size} 个任务`}
+              ariaLabel="审核任务批量操作"
+              onClear={() => setCheckedIds(new Set())}
+              clearLabel="清除选择"
+            >
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={deciding}
+                onClick={() => void decide("approve", [...checkedIds])}
+              >
+                <Icon name="check" size={14} />
+                批量通过 ({checkedIds.size})
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={deciding}
+                onClick={() => void decide("reject", [...checkedIds])}
+              >
+                <Icon name="x" size={14} />
+                批量退回 ({checkedIds.size})
+              </Button>
+            </SelectionBar>
+          </div>
         )}
       </BatchQueueLayout>
     </Page>

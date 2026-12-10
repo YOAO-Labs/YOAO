@@ -3,26 +3,39 @@
 }
 
 .allButton {
+  position: relative;
   width: 100%;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
-  padding: 8px 12px;
+  padding: 0 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--sc-foreground);
   font-family: inherit;
   font-size: var(--sc-text-sm);
+  line-height: 1;
   text-align: start;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .allButtonActive {
   background: var(--sc-selected);
-  border-inline-start: 2px solid var(--sc-foreground);
-  padding-inline-start: 10px;
+  font-weight: 500;
+}
+
+.allButtonActive::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--sc-foreground);
 }
 
 .projectGroup {
@@ -32,77 +45,108 @@
 .projectButton {
   border-radius: var(--radius-sm);
   width: 100%;
-  padding: 6px 10px;
+  height: 32px;
+  padding: 0 8px;
   background: transparent;
   border: none;
   font-family: inherit;
-  font-size: var(--sc-text-xs);
+  font-size: var(--sc-text-sm);
+  line-height: var(--sc-leading-sm);
   font-weight: 600;
-  color: var(--sc-muted-foreground);
+  color: var(--sc-foreground);
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
   text-align: start;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .projectName {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .batchList {
-  margin-inline-start: 12px;
+  margin-inline-start: 10px;
+  padding-inline-start: 4px;
   border-inline-start: 1px solid var(--sc-border);
 }
 
 .batchButton {
-  display: block;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   width: 100%;
-  padding: 8px 10px;
+  height: 52px;
+  padding: 0 8px 0 10px;
   margin: 2px 0;
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
   color: var(--sc-foreground);
   font-family: inherit;
-  font-size: var(--sc-text-sm);
+  font-size: var(--sc-text-xs);
+  line-height: var(--sc-leading-xs);
   text-align: start;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .batchButtonActive {
   background: var(--sc-selected);
-  border-inline-start: 2px solid var(--sc-foreground);
-  padding-inline-start: 8px;
+}
+
+.batchButtonActive::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--sc-foreground);
 }
 
 .batchTitleRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  column-gap: 6px;
-}
-
-.batchId {
-  font-size: var(--sc-text-xs);
-  color: var(--sc-foreground);
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  gap: 6px;
+  height: 20px;
+  min-width: 0;
 }
 
 .batchName {
-  grid-column: 1 / -1;
+  flex: 1 1 auto;
+  min-width: 0;
   font-weight: 500;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batchId {
+  flex: 0 0 auto;
+  font-family: var(--sc-font-mono);
+  font-size: var(--sc-text-xs);
+  font-weight: 400;
+  color: var(--sc-muted-foreground);
+  white-space: nowrap;
 }
 
 .batchMeta {
+  height: 18px;
   font-size: var(--sc-text-xs);
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
   color: var(--sc-muted-foreground);
-  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) {
