@@ -24,6 +24,11 @@ import {
 } from "./geometry/pointCloudComputeSession";
 import type { DecodedPointCloudFrame } from "./geometry/pointcloudFrame";
 import { markPointCloudStage } from "./pointCloudTiming";
+import {
+  getWorkbenchMediaBudget,
+  registerExternalMediaCache,
+  type ExternalMediaCacheHandle,
+} from "../../stage/shared/workbenchMediaBudget";
 
 type Lane = "shared" | "active" | "prefetch";
 interface Entry<T> {
@@ -59,6 +64,82 @@ interface OwnerCache {
   windowJobs: Map<string, AbortController>;
 }
 let current: OwnerCache | null = null;
+let budgetHandle: ExternalMediaCacheHandle | null = null;
+
+function sumCacheBytes(state: OwnerCache): number {
+  let total = 0;
+  for (const entry of state.frames.values()) {
+    if (entry.ready) total += entry.bytes;
+  }
+  for (const entry of state.buffers.values()) {
+    if (entry.ready) total += entry.bytes;
+  }
+  for (const entry of state.bitmaps.values()) {
+    if (entry.ready) total += entry.bytes;
+  }
+  return total;
+}
+
+function evictIdleFromMap<T>(
+  cache: Map<string, Entry<T>>,
+  targetBytes: number,
+  protectedKeys?: ReadonlySet<string>,
+  dispose?: (entry: Entry<T>) => void,
+): number {
+  let freed = 0;
+  for (const [key, entry] of cache) {
+    if (freed >= targetBytes) break;
+    if (!entry.ready || entry.consumers || entry.references || protectedKeys?.has(key)) continue;
+    cache.delete(key);
+    entry.retired = true;
+    freed += entry.bytes;
+    dispose?.(entry);
+  }
+  return freed;
+}
+
+function syncPointCloudBudget(state: OwnerCache | null): void {
+  if (!state || state.retired) {
+    budgetHandle?.syncBytes(0);
+    return;
+  }
+  if (!budgetHandle) {
+    budgetHandle = registerExternalMediaCache(getWorkbenchMediaBudget(), {
+      owner: "pointcloud-asset-cache",
+      category: "pointcloud-geometry",
+      priority: 3,
+      evictableBytes: () => (current && !current.retired ? sumCacheBytes(current) : 0),
+      evict: (targetBytes) => {
+        if (!current || current.retired) return 0;
+        let freed = 0;
+        freed += evictIdleFromMap(
+          current.frames,
+          Math.max(0, targetBytes - freed),
+          current.windowKeys,
+        );
+        freed += evictIdleFromMap(
+          current.buffers,
+          Math.max(0, targetBytes - freed),
+          current.windowKeys,
+        );
+        freed += evictIdleFromMap(
+          current.bitmaps,
+          Math.max(0, targetBytes - freed),
+          current.windowKeys,
+          (entry) => {
+            if (entry.value && entry.references === 0) {
+              entry.value.close();
+              entry.value = undefined;
+            }
+          },
+        );
+        syncPointCloudBudget(current);
+        return freed;
+      },
+    });
+  }
+  budgetHandle.syncBytes(sumCacheBytes(state));
+}
 const abortError = () => new DOMException("Point-cloud asset owner changed", "AbortError");
 function check(state: OwnerCache, signal?: AbortSignal) {
   if (
@@ -107,6 +188,7 @@ function retire(state: OwnerCache) {
   state.addresses.clear();
   state.bitmaps.clear();
   state.depths.clear();
+  syncPointCloudBudget(null);
 }
 function stateForOwner(): OwnerCache {
   const key = originalOwnerKey();
@@ -243,6 +325,7 @@ function request<T>(
           },
           state.windowKeys,
         );
+        syncPointCloudBudget(state);
         return value;
       })
       .catch((error) => {

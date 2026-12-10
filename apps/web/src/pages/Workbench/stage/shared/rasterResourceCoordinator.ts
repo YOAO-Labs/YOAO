@@ -11,7 +11,31 @@ export type RasterResourceCategory =
   | "worker-base-cache"
   | "worker-scratch"
   | "cpu-transient"
-  | "gpu-buffer";
+  | "gpu-buffer"
+  | "video-chunk-bytes"
+  | "video-decoded-bitmap"
+  | "pointcloud-geometry"
+  | "pointcloud-neighbor-geometry"
+  | "pointcloud-camera-texture";
+
+export type RasterResourcePool = "ram" | "vram";
+
+const VRAM_CATEGORIES: ReadonlySet<RasterResourceCategory> = new Set([
+  "background-coverage",
+  "background-detail",
+  "background-prefetch",
+  "mask-render",
+  "mask-compare",
+  "gpu-buffer",
+  "video-decoded-bitmap",
+  "pointcloud-geometry",
+  "pointcloud-neighbor-geometry",
+  "pointcloud-camera-texture",
+]);
+
+export function resourcePoolForCategory(category: RasterResourceCategory): RasterResourcePool {
+  return VRAM_CATEGORIES.has(category) ? "vram" : "ram";
+}
 
 export type RasterResourcePriority = 0 | 1 | 2 | 3 | 4 | 5;
 export type RasterResourcePressureReason =
@@ -27,6 +51,7 @@ export interface RasterResourceDeviceBudget {
   tier: RasterResourceDeviceTier;
   softBudgetBytes: number;
   hardBudgetBytes: number;
+  vramBudgetBytes?: number;
   hiddenFreezeMs: number;
 }
 
@@ -43,6 +68,7 @@ export function rasterResourceDeviceBudget(
       tier: "low",
       softBudgetBytes: 144 * MIB,
       hardBudgetBytes: 192 * MIB,
+      vramBudgetBytes: 128 * MIB,
       hiddenFreezeMs: 10_000,
     };
   }
@@ -51,6 +77,7 @@ export function rasterResourceDeviceBudget(
       tier: "high",
       softBudgetBytes: 576 * MIB,
       hardBudgetBytes: 768 * MIB,
+      vramBudgetBytes: 512 * MIB,
       hiddenFreezeMs: 30_000,
     };
   }
@@ -58,6 +85,7 @@ export function rasterResourceDeviceBudget(
     tier: "standard",
     softBudgetBytes: 288 * MIB,
     hardBudgetBytes: 384 * MIB,
+    vramBudgetBytes: 256 * MIB,
     hiddenFreezeMs: 15_000,
   };
 }
@@ -118,9 +146,14 @@ export interface WorkbenchRasterResourceSnapshot {
   generation: number;
   softBudgetBytes: number;
   hardBudgetBytes: number;
+  vramBudgetBytes: number;
   committedBytes: number;
   reservedBytes: number;
   chargedBytes: number;
+  ramCommittedBytes: number;
+  ramReservedBytes: number;
+  vramCommittedBytes: number;
+  vramReservedBytes: number;
   peakChargedBytes: number;
   pressureLevel: "normal" | "soft" | "hard" | "foreground" | "hidden";
   pressureReason: RasterResourcePressureReason | null;
@@ -378,11 +411,23 @@ export class RasterResourceCoordinator {
   getSnapshot(): WorkbenchRasterResourceSnapshot {
     let committedBytes = 0;
     let reservedBytes = 0;
+    let ramCommittedBytes = 0;
+    let ramReservedBytes = 0;
+    let vramCommittedBytes = 0;
+    let vramReservedBytes = 0;
     const owners = new Map<string, RasterResourceOwnerSnapshot>();
     const categories = new Map<RasterResourceCategory, RasterResourceCategorySnapshot>();
     for (const allocation of this.allocations.values()) {
-      if (allocation.state === "committed") committedBytes += allocation.bytes;
-      else reservedBytes += allocation.bytes;
+      const pool = resourcePoolForCategory(allocation.category);
+      if (allocation.state === "committed") {
+        committedBytes += allocation.bytes;
+        if (pool === "vram") vramCommittedBytes += allocation.bytes;
+        else ramCommittedBytes += allocation.bytes;
+      } else {
+        reservedBytes += allocation.bytes;
+        if (pool === "vram") vramReservedBytes += allocation.bytes;
+        else ramReservedBytes += allocation.bytes;
+      }
       const owner = owners.get(allocation.owner) ?? {
         owner: allocation.owner,
         committedBytes: 0,
@@ -416,14 +461,21 @@ export class RasterResourceCoordinator {
       categories.set(allocation.category, category);
     }
     const chargedBytes = committedBytes + reservedBytes;
+    const vramBudgetBytes =
+      this.budget.vramBudgetBytes ?? Math.round(this.budget.hardBudgetBytes * 0.67);
     return {
       tier: this.budget.tier,
       generation: this.generationValue,
       softBudgetBytes: this.budget.softBudgetBytes,
       hardBudgetBytes: this.budget.hardBudgetBytes,
+      vramBudgetBytes,
       committedBytes,
       reservedBytes,
       chargedBytes,
+      ramCommittedBytes,
+      ramReservedBytes,
+      vramCommittedBytes,
+      vramReservedBytes,
       peakChargedBytes: this.peakChargedBytes,
       pressureLevel: !this.visible
         ? "hidden"

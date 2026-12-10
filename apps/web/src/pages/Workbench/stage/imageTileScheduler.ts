@@ -1,4 +1,6 @@
 import { tasksApi } from "@/api/tasks";
+import { originalOwnerKey } from "@/api/originals";
+import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import {
   chooseImagePyramidLevel,
   imageTileGeometry,
@@ -88,6 +90,7 @@ export interface ImageTileSchedulerOptions {
   ) => Promise<DecodedImageTile>;
   resourceCoordinator?: RasterResourceCoordinator;
   resourceOwner?: string;
+  usePersistentTileCache?: boolean;
 }
 
 interface ActiveTileLoad {
@@ -539,10 +542,32 @@ export class ImageTileScheduler {
   private async fetchAndDecode(item: QueueEntry, controller: AbortController): Promise<void> {
     let decoded: DecodedImageTile | null = null;
     try {
-      const blob = this.options.fetchBlob
-        ? await this.options.fetchBlob(item.url!, controller.signal)
-        : await defaultFetchBlob(item.url!, controller.signal);
-      this.requestedBytes += blob.size;
+      const useOpfs = this.options.usePersistentTileCache ?? !this.options.fetchBlob;
+      const opfsKey = useOpfs
+        ? `${originalOwnerKey()}|${this.options.taskId}|${this.options.sourceIdentity}|${this.options.generation}|${item.geometry.key}`
+        : null;
+      let blob: Blob | null = null;
+      if (opfsKey) {
+        const cachedBytes = await readOpfsBinary("image-tiles-v1", opfsKey);
+        if (cachedBytes && !controller.signal.aborted) {
+          const copy = new Uint8Array(cachedBytes.byteLength);
+          copy.set(cachedBytes);
+          blob = new Blob([copy.buffer]);
+          this.cacheHits += 1;
+        }
+      }
+      if (!blob) {
+        blob = this.options.fetchBlob
+          ? await this.options.fetchBlob(item.url!, controller.signal)
+          : await defaultFetchBlob(item.url!, controller.signal);
+        this.requestedBytes += blob.size;
+        if (opfsKey && !controller.signal.aborted && blob.size > 0) {
+          void blob
+            .arrayBuffer()
+            .then((buf) => writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf)))
+            .catch(() => undefined);
+        }
+      }
       decoded = this.options.decodeBlob
         ? await this.options.decodeBlob(blob, item.geometry, controller.signal)
         : await defaultDecodeBlob(blob, item.geometry, controller.signal);

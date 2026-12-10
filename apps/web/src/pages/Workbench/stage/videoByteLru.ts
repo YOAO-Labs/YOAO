@@ -122,6 +122,26 @@ export class ByteLru<K, V> {
     return this.evict();
   }
 
+  evictBytes(targetBytes: number): number {
+    if (!Number.isFinite(targetBytes) || targetBytes <= 0) return 0;
+    let freed = 0;
+    let evicted = 0;
+    while (freed < targetBytes && this.map.size > 0) {
+      const oldest = this.map.keys().next();
+      if (oldest.done) break;
+      const key = oldest.value as K;
+      const node = this.map.get(key);
+      if (!node) break;
+      this._bytes -= node.bytes;
+      this.map.delete(key);
+      node.dispose?.(node.value);
+      freed += node.bytes;
+      evicted += 1;
+    }
+    this._evictions += evicted;
+    return freed;
+  }
+
   private evict(): number {
     let evicted = 0;
     while (this._bytes > this._budgetBytes && this.map.size > 0) {

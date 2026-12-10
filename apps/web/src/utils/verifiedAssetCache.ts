@@ -1,5 +1,6 @@
 import { isOriginalOwnerCurrent, type OriginalIdentity, type OriginalOwner } from "@/api/originals";
 import { useAuthStore } from "@/stores/authStore";
+import { clearOpfsBinaryCache } from "./opfsBinaryCache";
 
 const CACHE_PREFIX = "yoao-verified-asset-v1:";
 const MAX_PERSIST_BYTES = 64 * 1024 * 1024;
@@ -520,6 +521,7 @@ const unbindAuth = useAuthStore.subscribe((state) => {
     purgeResourceHints(nextUserId);
     void purgeUserCaches(nextUserId);
     void purgeParsedPointCloudDbs(nextUserId);
+    void clearOpfsBinaryCache();
   }
   lastAuthSessionId = nextSessionId;
 });

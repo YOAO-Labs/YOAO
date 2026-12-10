@@ -7,6 +7,11 @@ import type {
 import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
 import { WORKBENCH_LOCAL_DEFAULTS } from "../state/workbenchLocalDefaults";
+import {
+  getWorkbenchMediaBudget,
+  registerExternalMediaCache,
+  type ExternalMediaCacheHandle,
+} from "./shared/workbenchMediaBudget";
 
 export const WEBCODECS_FLAG_STORAGE_KEY = "video.experimental.webcodecs";
 export const WEBCODECS_FLAG_QUERY_KEY = "webcodecs";
@@ -175,6 +180,8 @@ export function useVideoChunkDecoder({
   resourceKeyRef.current = resourceKey;
   const mountedRef = useRef(true);
   const lifecycleGenerationRef = useRef(0);
+  const budgetHandleRef = useRef<ExternalMediaCacheHandle | null>(null);
+  const budgetOwnerRef = useRef(`video-chunk-decoder:${Math.random().toString(36).slice(2, 10)}`);
 
   const [activeFrameIndex, setActiveFrameIndex] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
@@ -228,6 +235,7 @@ export function useVideoChunkDecoder({
   const rebalanceBitmapCache = useCallback(() => {
     const availableBytes = Math.max(0, bitmapBudgetBytesRef.current - nonCachedBitmapBytes());
     cacheRef.current.setBudget(availableBytes);
+    budgetHandleRef.current?.syncBytes(cacheRef.current.bytes + nonCachedBitmapBytes());
   }, [nonCachedBitmapBytes]);
 
   const ownedBitmapBytes = useCallback(() => {
@@ -671,6 +679,26 @@ export function useVideoChunkDecoder({
     }));
     bumpVersion();
   }, [bumpVersion, rebalanceBitmapCache]);
+
+  useEffect(() => {
+    const handle = registerExternalMediaCache(getWorkbenchMediaBudget(), {
+      owner: budgetOwnerRef.current,
+      category: "video-decoded-bitmap",
+      priority: 3,
+      evictableBytes: () => cacheRef.current.bytes,
+      evict: (targetBytes) => {
+        const freed = cacheRef.current.evictBytes(targetBytes);
+        handle.syncBytes(cacheRef.current.bytes + nonCachedBitmapBytes());
+        return freed;
+      },
+    });
+    budgetHandleRef.current = handle;
+    handle.syncBytes(cacheRef.current.bytes + nonCachedBitmapBytes());
+    return () => {
+      handle.dispose();
+      if (budgetHandleRef.current === handle) budgetHandleRef.current = null;
+    };
+  }, [nonCachedBitmapBytes]);
 
   useEffect(() => {
     mountedRef.current = true;
