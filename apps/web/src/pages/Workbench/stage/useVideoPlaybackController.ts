@@ -15,6 +15,7 @@ import { deriveSamplingStep, gridNext, gridPrev, microStep, snapToGrid } from ".
 import { useFrameClock, type FrameSeekResult } from "./useFrameClock";
 import { useVideoBitmapCache } from "./useVideoBitmapCache";
 import type { CachedVideoBitmap } from "./useVideoBitmapCache";
+import type { DecodedVideoFrameBitmap } from "./useVideoChunkDecoder";
 import { useVideoPreciseFrame, type PreciseFrameSourceState } from "./useVideoPreciseFrame";
 import {
   clearVideoPreciseFrameDiagnostics,
@@ -157,7 +158,7 @@ export interface UseVideoPlaybackControllerResult {
   playbackError: string | null;
   activeBitmap: CachedVideoBitmap | null;
   cachedRanges: { from: number; to: number }[];
-  displayBitmap: CachedVideoBitmap | null;
+  displayBitmap: CachedVideoBitmap | DecodedVideoFrameBitmap | null;
   frameSource: "webcodecs" | "video-bitmap" | "video-element";
   preciseSourceState: PreciseFrameSourceState;
   precisePaintedFrameIndex: number | null;
@@ -510,17 +511,25 @@ export function useVideoPlaybackController({
       !stageModeGuard.canSetupFrame
     )
       return null;
-    const shownBitmap =
-      displayBitmap?.frameIndex === request.frameIndex ? displayBitmap.bitmap : null;
-    const evidence = !shownBitmap ? currentNativeEvidence : null;
+    const shownEntry = displayBitmap?.frameIndex === request.frameIndex ? displayBitmap : null;
+    const shownBitmap = shownEntry?.bitmap ?? null;
+    const shownGpuResident = Boolean(
+      shownEntry && "gpuResident" in shownEntry && shownEntry.gpuResident,
+    );
+    const evidence = !shownEntry ? currentNativeEvidence : null;
     const image = shownBitmap ?? evidence?.video ?? null;
-    if (!image || (shownBitmap && (!shownBitmap.width || !shownBitmap.height))) return null;
+    if (
+      !shownGpuResident &&
+      (!image || (shownBitmap && (!shownBitmap.width || !shownBitmap.height)))
+    )
+      return null;
     const source = frameSource;
     return {
       requestId: request.requestId,
       frameIndex: request.frameIndex,
       source,
       image,
+      gpuResident: shownGpuResident || undefined,
       isCurrent: () =>
         mountedRef.current &&
         (isSourceReadyRef.current?.() ?? true) &&
@@ -531,15 +540,19 @@ export function useVideoPlaybackController({
         canSetupFrameRef.current &&
         !isPlaybackActiveRef.current &&
         frameSourceRef.current === source &&
-        (shownBitmap
-          ? displayBitmapRef.current?.bitmap === shownBitmap &&
-            shownBitmap.width > 0 &&
-            shownBitmap.height > 0
-          : displayBitmapRef.current === null &&
-            videoRef.current === image &&
-            !!evidence &&
-            evidence.video.paused &&
-            getFrameEvidence(request.frameIndex) === evidence),
+        (shownGpuResident
+          ? displayBitmapRef.current === shownEntry &&
+            shownEntry!.width > 0 &&
+            shownEntry!.height > 0
+          : shownBitmap
+            ? displayBitmapRef.current?.bitmap === shownBitmap &&
+              shownBitmap.width > 0 &&
+              shownBitmap.height > 0
+            : displayBitmapRef.current === null &&
+              videoRef.current === image &&
+              !!evidence &&
+              evidence.video.paused &&
+              getFrameEvidence(request.frameIndex) === evidence),
     };
   }, [
     displayBitmap,
@@ -1532,7 +1545,7 @@ export function useVideoPlaybackController({
           el.videoHeight > 0 &&
           timeToFrame(el.currentTime, timebase) === frame;
         let result: Blob | null;
-        if (shown) {
+        if (shown && shown.bitmap) {
           if (shown.frameIndex !== frame) return null;
           result = await imageBitmapToJpeg(shown.bitmap, quality);
         } else {
@@ -1544,7 +1557,7 @@ export function useVideoPlaybackController({
           navigationGenerationRef.current === generation &&
           sourceOwnerRef.current.epoch === epoch &&
           (isSourceReadyRef.current?.() ?? true) &&
-          (shown ? displayBitmapRef.current === shown : nativeFrameCurrent())
+          (shown && shown.bitmap ? displayBitmapRef.current === shown : nativeFrameCurrent())
           ? result
           : null;
       },

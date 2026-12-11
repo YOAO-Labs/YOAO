@@ -10,7 +10,7 @@ import {
 export type VideoDecodeWorkerRequest =
   | {
       id: number;
-      op: "decodeFrame";
+      op: "decodeFrame" | "decodeVideoFrame";
       chunkKey: string;
       chunkBytes?: ArrayBuffer;
       expectedSha256?: string | null;
@@ -21,6 +21,7 @@ export type VideoDecodeWorkerRequest =
       identitySuffix: string;
       generation: number;
       allowReset?: boolean;
+      outputFormat?: "bitmap" | "video-frame";
     }
   | {
       id: number;
@@ -42,6 +43,23 @@ export type VideoDecodeWorkerResponse =
       ok: true;
       op: "decodeFrame";
       bitmap: ImageBitmap;
+      width: number;
+      height: number;
+      frameIndex: number;
+      gopStartDecodeIndex: number;
+      targetTimestampUs: number;
+      codec: string;
+      demuxMs: number;
+      queueMs: number | null;
+      codecMs: number | null;
+      bitmapMs: number;
+      stats: VideoGopSessionStats;
+    }
+  | {
+      id: number;
+      ok: true;
+      op: "decodeVideoFrame";
+      videoFrame: VideoFrame;
       width: number;
       height: number;
       frameIndex: number;
@@ -343,10 +361,41 @@ workerScope.onmessage = (event: MessageEvent<VideoDecodeWorkerRequest>) => {
         return;
       }
 
-      const bitmapStart = nowMs();
-      let bitmap: ImageBitmap;
       const width = outcome.frame.displayWidth || plan.config.codedWidth || 0;
       const height = outcome.frame.displayHeight || plan.config.codedHeight || 0;
+      const wantVideoFrame = req.op === "decodeVideoFrame" || req.outputFormat === "video-frame";
+      if (wantVideoFrame) {
+        const stats = activeSession.getStats();
+        try {
+          workerScope.postMessage(
+            {
+              id: req.id,
+              ok: true,
+              op: "decodeVideoFrame",
+              videoFrame: outcome.frame,
+              width,
+              height,
+              frameIndex: req.targetFrameIndex,
+              gopStartDecodeIndex: plan.gopStartDecodeIndex,
+              targetTimestampUs: targetSample.timestampUs,
+              codec: plan.config.codec ?? "",
+              demuxMs,
+              queueMs: stats.lastQueueMs,
+              codecMs: stats.lastCodecMs,
+              bitmapMs: 0,
+              stats,
+            },
+            [outcome.frame as unknown as Transferable],
+          );
+        } catch (postError) {
+          closeVideoFrame(outcome.frame);
+          throw postError;
+        }
+        return;
+      }
+
+      const bitmapStart = nowMs();
+      let bitmap: ImageBitmap;
       try {
         bitmap = await createImageBitmap(outcome.frame);
       } finally {

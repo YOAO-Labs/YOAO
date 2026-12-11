@@ -57,6 +57,10 @@
   visibility: hidden;
 }
 
+.videoPlaneGpuHidden {
+  opacity: 0;
+}
+
 .konvaHost {
   position: absolute;
   inset: 0;

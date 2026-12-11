@@ -9,6 +9,10 @@ import {
 import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
 import { VideoDecodeWorkerClient, canUseVideoDecodeWorker } from "./videoDecodeWorkerClient";
+import {
+  hasVideoFrameGpuSink,
+  ingestVideoFrameIntoGpuSink,
+} from "../engine-gpu/videoFrameSinkRegistry";
 import { WORKBENCH_LOCAL_DEFAULTS } from "../state/workbenchLocalDefaults";
 import {
   getWorkbenchMediaBudget,
@@ -20,12 +24,21 @@ export const WEBCODECS_FLAG_STORAGE_KEY = "video.experimental.webcodecs";
 export const WEBCODECS_FLAG_QUERY_KEY = "webcodecs";
 export const WEBCODECS_DEFAULT_ENABLED = WORKBENCH_LOCAL_DEFAULTS["experiment.webcodecs"];
 
-export interface DecodedVideoFrameBitmap {
-  frameIndex: number;
-  bitmap: ImageBitmap;
-  width: number;
-  height: number;
-}
+export type DecodedVideoFrameBitmap =
+  | {
+      frameIndex: number;
+      bitmap: ImageBitmap;
+      gpuResident?: false;
+      width: number;
+      height: number;
+    }
+  | {
+      frameIndex: number;
+      bitmap: null;
+      gpuResident: true;
+      width: number;
+      height: number;
+    };
 
 interface OwnedDecodedVideoFrameBitmap {
   key: string;
@@ -68,6 +81,7 @@ export interface VideoChunkDecoderDiagnostics {
 
 interface UseVideoChunkDecoderArgs {
   taskId: string | null | undefined;
+  gpuSinkScopeKey?: string | null;
   resourceKey?: string | null;
   enabled?: boolean;
   bitmapBudgetBytes?: number;
@@ -134,7 +148,8 @@ export function resolveVideoChunkDecoderEnabled(): boolean {
   return isWebCodecsExperimentEnabled(window.location.search, window.localStorage);
 }
 
-function closeBitmap(bitmap: ImageBitmap) {
+function closeBitmap(bitmap: ImageBitmap | null) {
+  if (!bitmap) return;
   try {
     bitmap.close();
   } catch {
@@ -156,6 +171,7 @@ function bitmapBytes(width: number, height: number): number {
 
 export function useVideoChunkDecoder({
   taskId,
+  gpuSinkScopeKey = null,
   resourceKey,
   enabled,
   bitmapBudgetBytes = DEFAULT_BITMAP_BUDGET_BYTES,
@@ -187,6 +203,8 @@ export function useVideoChunkDecoder({
   const inFlightRef = useRef(new Map<string, Promise<VideoChunkDecodeResult>>());
   const taskIdRef = useRef(taskId);
   taskIdRef.current = taskId;
+  const gpuSinkScopeKeyRef = useRef(gpuSinkScopeKey);
+  gpuSinkScopeKeyRef.current = gpuSinkScopeKey;
   const resourceKeyRef = useRef(resourceKey);
   resourceKeyRef.current = resourceKey;
   const mountedRef = useRef(true);
@@ -267,6 +285,29 @@ export function useVideoChunkDecoder({
       },
     ): boolean => {
       const cache = cacheRef.current;
+      if (entry.gpuResident) {
+        if (!retainUncached) return false;
+        for (const owned of uncachedBitmapRef.current.values()) {
+          closeBitmap(owned.entry.bitmap);
+        }
+        uncachedBitmapRef.current.clear();
+        uncachedBitmapRef.current.set(key, { key, entry, bytes: 0 });
+        rebalanceBitmapCache();
+        setDiagnostics((cur) => ({
+          ...cur,
+          supported,
+          enabled: resolvedEnabled,
+          cacheSize: ownedBitmapCount(),
+          decodes: cur.decodes + 1,
+          lastQueueMs: phases ? phases.queueMs : cur.lastQueueMs,
+          lastCodecMs: phases ? phases.codecMs : cur.lastCodecMs,
+          lastBitmapMs: phases ? phases.bitmapMs : cur.lastBitmapMs,
+          lastDecodeMs: phases ? decodeMs : cur.lastDecodeMs,
+          lastDecodeMode: phases ? phases.mode : cur.lastDecodeMode,
+        }));
+        bumpVersion();
+        return true;
+      }
       const bytes = bitmapBytes(entry.width, entry.height);
       rebalanceBitmapCache();
       const cached = cache.set(key, {
@@ -654,6 +695,79 @@ export function useVideoChunkDecoder({
       if (workerClient) {
         const lifecycleGeneration = lifecycleGenerationRef.current;
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
+        const sinkScope = gpuSinkScopeKeyRef.current;
+        if ((args.retainUncached ?? true) && hasVideoFrameGpuSink(sinkScope)) {
+          const directResult = await workerClient.decodeVideoFrame({
+            chunkKey: args.chunkKey,
+            chunkBytes: args.chunkBytes,
+            samples: args.samples,
+            targetFrameIndex: normalizedFrame,
+            identity: args.identity,
+            identitySuffix: args.identitySuffix,
+            generation: args.generation,
+            allowReset: args.allowReset,
+            signal: args.signal,
+          });
+          if (directResult.ok) {
+            const isCurrent =
+              mountedRef.current &&
+              lifecycleGenerationRef.current === lifecycleGeneration &&
+              taskIdRef.current === taskId &&
+              resourceKeyRef.current === resourceKey;
+            let ingested = false;
+            try {
+              if (isCurrent) {
+                ingested = ingestVideoFrameIntoGpuSink(sinkScope, {
+                  frameIndex: normalizedFrame,
+                  videoFrame: directResult.videoFrame,
+                  width: directResult.width,
+                  height: directResult.height,
+                });
+              }
+            } finally {
+              closeFrame(directResult.videoFrame);
+            }
+            if (!isCurrent) {
+              return { bitmap: null, fallbackReason: "stale_request" };
+            }
+            if (ingested) {
+              const entry: DecodedVideoFrameBitmap = {
+                frameIndex: normalizedFrame,
+                bitmap: null,
+                gpuResident: true,
+                width: directResult.width,
+                height: directResult.height,
+              };
+              const totalMs =
+                typeof performance !== "undefined" ? Math.round(performance.now() - startedAt) : 0;
+              remember(key, entry, totalMs, true, {
+                queueMs: directResult.queueMs,
+                codecMs: directResult.codecMs,
+                bitmapMs: 0,
+                mode: "session",
+              });
+              setDiagnostics((cur) => ({
+                ...cur,
+                activeDecoders: directResult.stats.activeDecoders,
+                encodedChunksSubmitted: directResult.stats.submits,
+                sessionCreates: directResult.stats.sessionCreates,
+                sessionResets: directResult.stats.resets,
+                sessionDisposals: directResult.stats.disposals,
+              }));
+              return {
+                bitmap: entry,
+                fallbackReason: null,
+                demuxMs: directResult.demuxMs,
+                gopStartDecodeIndex: directResult.gopStartDecodeIndex,
+                targetTimestampUs: directResult.targetTimestampUs,
+                codec: directResult.codec,
+              };
+            }
+          } else if (directResult.reason !== "worker_unavailable") {
+            return { bitmap: null, fallbackReason: directResult.reason };
+          }
+        }
+
         const workerResult = await workerClient.decodeFrame({
           chunkKey: args.chunkKey,
           chunkBytes: args.chunkBytes,
@@ -809,6 +923,9 @@ export function useVideoChunkDecoder({
     const cache = cacheRef.current;
     rebalanceBitmapCache();
     for (const owned of retired) {
+      if (owned.entry.gpuResident) {
+        continue;
+      }
       if (cache.has(owned.key) || uncachedBitmapRef.current.has(owned.key)) {
         closeBitmap(owned.entry.bitmap);
         continue;

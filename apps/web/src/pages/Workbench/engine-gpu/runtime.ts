@@ -118,6 +118,9 @@ export class WorkbenchGpuRuntime {
   private renderedFrames = 0;
   private lastGpuPassMs: number | null = null;
   private lastMainSubmitMs: number | null = null;
+  private ingestedVideoFrames = 0;
+  private closedVideoFrames = 0;
+  private externalImportFailures = 0;
 
   constructor(options?: WorkbenchGpuRuntimeOptions) {
     this.now = options?.now ?? (() => performance.now());
@@ -207,6 +210,16 @@ export class WorkbenchGpuRuntime {
     }
   }
 
+  recordVideoExternalTelemetry(delta: {
+    ingested?: number;
+    closed?: number;
+    failures?: number;
+  }): void {
+    if (delta.ingested) this.ingestedVideoFrames += delta.ingested;
+    if (delta.closed) this.closedVideoFrames += delta.closed;
+    if (delta.failures) this.externalImportFailures += delta.failures;
+  }
+
   setFallbackBackend(backend: WorkbenchGpuBackendKind): void {
     if (this.activeBackend !== backend) {
       this.activeBackend = backend;
@@ -231,6 +244,9 @@ export class WorkbenchGpuRuntime {
         renderedFrames: this.renderedFrames,
         lastGpuPassMs: this.lastGpuPassMs,
         lastMainSubmitMs: this.lastMainSubmitMs,
+        ingestedVideoFrames: this.ingestedVideoFrames,
+        closedVideoFrames: this.closedVideoFrames,
+        externalImportFailures: this.externalImportFailures,
       };
     }
     const fallbackReason =
@@ -250,6 +266,9 @@ export class WorkbenchGpuRuntime {
       renderedFrames: this.renderedFrames,
       lastGpuPassMs: this.lastGpuPassMs,
       lastMainSubmitMs: this.lastMainSubmitMs,
+      ingestedVideoFrames: this.ingestedVideoFrames,
+      closedVideoFrames: this.closedVideoFrames,
+      externalImportFailures: this.externalImportFailures,
     };
   }
 
@@ -410,6 +429,9 @@ export class WorkbenchGpuRuntime {
     this.state = { kind: "idle", generation: prev.generation + 1 };
     this.bufferBytes = 0;
     this.atlasBytes = 0;
+    this.ingestedVideoFrames = 0;
+    this.closedVideoFrames = 0;
+    this.externalImportFailures = 0;
     this.activeBackend = "legacy-canvas2d";
     this.bufferBudgetHandle?.dispose();
     this.bufferBudgetHandle = null;

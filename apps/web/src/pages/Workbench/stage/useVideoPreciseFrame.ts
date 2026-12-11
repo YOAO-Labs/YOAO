@@ -7,6 +7,7 @@ import {
   useVideoChunkDecoder,
   detectWebCodecsSupport,
   resolveVideoChunkDecoderEnabled,
+  type DecodedVideoFrameBitmap,
 } from "./useVideoChunkDecoder";
 import { captureOriginalOwner } from "@/api/originals";
 import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
@@ -30,7 +31,6 @@ import {
 } from "@/api/videoDerivatives";
 import { ByteLru } from "./videoByteLru";
 import type { PreciseFrameFallbackReason } from "./videoChunkDemux";
-import type { CachedVideoBitmap } from "./useVideoBitmapCache";
 
 export interface UseVideoPreciseFrameArgs {
   taskId: string | null | undefined;
@@ -103,7 +103,7 @@ export interface VideoPreciseFramePerformanceDiagnostics {
 
 export interface UseVideoPreciseFrameResult {
   active: boolean;
-  bitmap: CachedVideoBitmap | null;
+  bitmap: DecodedVideoFrameBitmap | null;
   sourceState: PreciseFrameSourceState;
   fallbackReason: PreciseFrameFallbackReason | null;
   diagnostics: VideoPreciseFrameDiagnostics;
@@ -371,6 +371,7 @@ export function useVideoPreciseFrame({
   const decoderTaskId = JSON.stringify([ownerKey, taskId, metadataGenerationId]);
   const decoder = useVideoChunkDecoder({
     taskId: decoderTaskId,
+    gpuSinkScopeKey: taskId ?? null,
     resourceKey: chunkReady ? chunkIdentity : null,
     enabled: decoderEnabled,
     bitmapBudgetBytes,
@@ -781,7 +782,7 @@ export function useVideoPreciseFrame({
     metadataGenerationId,
   ]);
 
-  const bitmap = useMemo<CachedVideoBitmap | null>(() => {
+  const bitmap = useMemo<DecodedVideoFrameBitmap | null>(() => {
     const ab = decoder.activeBitmap;
     if (
       pipelineEnabled &&

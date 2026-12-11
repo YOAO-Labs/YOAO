@@ -23,6 +23,13 @@ import {
   type TileQuadInstanceInput,
 } from "./schemas";
 import { GpuTileAtlas } from "./tileAtlas";
+import {
+  closeVideoFrameDeterministically,
+  isVideoFrameInstance,
+  VideoExternalTextureBlitter,
+  type ExternalVideoSource,
+  type VideoExternalBlitStats,
+} from "./videoExternalPipeline";
 
 const INITIAL_MAX_QUADS = 128;
 
@@ -359,10 +366,26 @@ fn fsPresentStraightRgba(@builtin(position) fragPos: vec4<f32>) -> @location(0) 
 `,
 });
 
+export interface WebGpuExternalVideoInput {
+  readonly source: ExternalVideoSource;
+  readonly width: number;
+  readonly height: number;
+  readonly frameToken: string | number;
+  readonly closeSourceAfterSubmit?: boolean;
+}
+
+export interface WebGpuRetainedExternalFrame {
+  readonly frameToken: string | number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface WebGpuClaheFrameRequest {
   readonly sourceIdentity: string;
   readonly viewport: GpuViewportTransform;
   readonly baseImage: CanvasImageSource | null;
+  readonly externalVideo?: WebGpuExternalVideoInput | null;
+  readonly retainedExternalFrame?: WebGpuRetainedExternalFrame | null;
   readonly rasterFrame?: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }> | null;
   readonly imageWidth: number;
   readonly imageHeight: number;
@@ -449,6 +472,7 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly rasterNormalizePipeline: GPUComputePipeline;
 
   private claheBindGroup: GPUBindGroup | null = null;
+  private externalVideoBlitter: VideoExternalTextureBlitter | null = null;
   private disposed = false;
 
   constructor(
@@ -698,7 +722,12 @@ export class WebGpuClaheSurfaceRenderer {
       if (isImmutable) return true;
     }
 
-    if (!this.baseTex || this.baseTexWidth !== dims.width || this.baseTexHeight !== dims.height) {
+    if (
+      !this.baseTex ||
+      this.baseTexWidth !== dims.width ||
+      this.baseTexHeight !== dims.height ||
+      ((this.baseTex.usage ?? GPU_TEXTURE_USAGE.COPY_DST) & GPU_TEXTURE_USAGE.COPY_DST) === 0
+    ) {
       this.baseTex?.destroy();
       this.baseTexWidth = dims.width;
       this.baseTexHeight = dims.height;
@@ -840,6 +869,81 @@ export class WebGpuClaheSurfaceRenderer {
     return true;
   }
 
+  private getOrCreateExternalBlitter(): VideoExternalTextureBlitter {
+    if (!this.externalVideoBlitter) {
+      this.externalVideoBlitter = new VideoExternalTextureBlitter(this.session.device);
+    }
+    return this.externalVideoBlitter;
+  }
+
+  getExternalVideoBlitStats(): VideoExternalBlitStats {
+    return (
+      this.externalVideoBlitter?.getStats() ?? {
+        ingestedFrames: 0,
+        closedVideoFrames: 0,
+        importFailures: 0,
+      }
+    );
+  }
+
+  hasRetainedExternalVideoFrame(
+    sourceIdentity: string,
+    frameToken: string | number,
+    width: number,
+    height: number,
+  ): boolean {
+    const extW = Math.max(1, Math.floor(width));
+    const extH = Math.max(1, Math.floor(height));
+    return (
+      this.baseTex !== null &&
+      this.baseTexKey === `video-ext::${sourceIdentity}::${frameToken}::${extW}x${extH}`
+    );
+  }
+
+  private ensureExternalVideoBaseTexture(width: number, height: number): boolean {
+    const { device } = this.session;
+    const extW = Math.max(1, Math.floor(width));
+    const extH = Math.max(1, Math.floor(height));
+    const maxDim = device.limits?.maxTextureDimension2D ?? 8192;
+    if (extW <= 0 || extH <= 0 || extW > maxDim || extH > maxDim) {
+      return false;
+    }
+    const requiredUsage =
+      GPU_TEXTURE_USAGE.TEXTURE_BINDING |
+      GPU_TEXTURE_USAGE.COPY_DST |
+      GPU_TEXTURE_USAGE.RENDER_ATTACHMENT;
+    if (
+      !this.baseTex ||
+      this.baseTexWidth !== extW ||
+      this.baseTexHeight !== extH ||
+      ((this.baseTex.usage ?? requiredUsage) & GPU_TEXTURE_USAGE.RENDER_ATTACHMENT) === 0
+    ) {
+      this.baseTex?.destroy();
+      this.baseTexWidth = extW;
+      this.baseTexHeight = extH;
+      this.baseTex = device.createTexture({
+        label: "workbench-gpu-video-external-base",
+        size: [extW, extH],
+        format: "rgba8unorm",
+        usage: requiredUsage,
+      });
+    }
+    return true;
+  }
+
+  private finalizeExternalVideoSource(
+    externalVideo: WebGpuExternalVideoInput | null | undefined,
+  ): void {
+    if (!externalVideo) return;
+    const shouldClose =
+      externalVideo.closeSourceAfterSubmit ?? isVideoFrameInstance(externalVideo.source);
+    if (shouldClose && isVideoFrameInstance(externalVideo.source)) {
+      if (closeVideoFrameDeterministically(externalVideo.source)) {
+        this.runtime.recordVideoExternalTelemetry({ closed: 1 });
+      }
+    }
+  }
+
   private encodePasses(
     request: WebGpuClaheFrameRequest,
     targetView: GPUTextureView,
@@ -850,6 +954,8 @@ export class WebGpuClaheSurfaceRenderer {
     const {
       viewport,
       baseImage,
+      externalVideo,
+      retainedExternalFrame,
       rasterFrame,
       imageWidth,
       imageHeight,
@@ -861,8 +967,45 @@ export class WebGpuClaheSurfaceRenderer {
     const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
     this.ensureViewportSize(physW, physH);
 
+    const enc = device.createCommandEncoder();
     let hasBaseQuad = false;
-    if (rasterFrame) {
+    if (externalVideo) {
+      if (this.ensureExternalVideoBaseTexture(externalVideo.width, externalVideo.height)) {
+        const blitted = this.getOrCreateExternalBlitter().encodeBlitPass(
+          enc,
+          externalVideo.source,
+          this.baseTex!.createView(),
+        );
+        if (blitted) {
+          this.baseTexKey = `video-ext::${request.sourceIdentity}::${externalVideo.frameToken}::${this.baseTexWidth}x${this.baseTexHeight}`;
+          this.syncTotalBufferBytes();
+          this.runtime.recordVideoExternalTelemetry({ ingested: 1 });
+          hasBaseQuad = true;
+        } else {
+          this.runtime.recordVideoExternalTelemetry({ failures: 1 });
+        }
+      } else {
+        this.runtime.recordVideoExternalTelemetry({ failures: 1 });
+      }
+      if (!hasBaseQuad && baseImage) {
+        hasBaseQuad = this.ensureBaseTextureForImage(
+          request.sourceIdentity,
+          baseImage,
+          imageWidth,
+          imageHeight,
+        );
+      }
+    } else if (
+      retainedExternalFrame &&
+      this.hasRetainedExternalVideoFrame(
+        request.sourceIdentity,
+        retainedExternalFrame.frameToken,
+        retainedExternalFrame.width,
+        retainedExternalFrame.height,
+      )
+    ) {
+      hasBaseQuad = true;
+    } else if (rasterFrame) {
       hasBaseQuad = this.uploadScientificRasterToBaseTexture(request.sourceIdentity, rasterFrame);
     } else if (baseImage) {
       hasBaseQuad = this.ensureBaseTextureForImage(
@@ -973,7 +1116,6 @@ export class WebGpuClaheSurfaceRenderer {
       ],
     });
 
-    const enc = device.createCommandEncoder();
     const tilePass = enc.beginRenderPass({
       colorAttachments: [
         {
@@ -1019,7 +1161,10 @@ export class WebGpuClaheSurfaceRenderer {
   }
 
   renderFrame(request: WebGpuClaheFrameRequest): boolean {
-    if (this.disposed) return false;
+    if (this.disposed) {
+      this.finalizeExternalVideoSource(request.externalVideo);
+      return false;
+    }
     const t0 = performance.now();
     try {
       const physW = Math.max(1, Math.round(request.viewport.canvasWidth * request.viewport.dpr));
@@ -1037,11 +1182,16 @@ export class WebGpuClaheSurfaceRenderer {
       return true;
     } catch {
       return false;
+    } finally {
+      this.finalizeExternalVideoSource(request.externalVideo);
     }
   }
 
   async renderAndReadbackRgba(request: WebGpuClaheFrameRequest): Promise<Uint8ClampedArray | null> {
-    if (this.disposed) return null;
+    if (this.disposed) {
+      this.finalizeExternalVideoSource(request.externalVideo);
+      return null;
+    }
     const { device } = this.session;
     const physW = Math.max(1, Math.round(request.viewport.canvasWidth * request.viewport.dpr));
     const physH = Math.max(1, Math.round(request.viewport.canvasHeight * request.viewport.dpr));
@@ -1055,6 +1205,7 @@ export class WebGpuClaheSurfaceRenderer {
       size: bytesPerRow * physH,
       usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ,
     });
+    let closedSource = false;
     try {
       const enc = this.encodePasses(request, outTex.createView(), this.presentStraightRgbaPipeline);
       if (!enc) return null;
@@ -1064,6 +1215,8 @@ export class WebGpuClaheSurfaceRenderer {
         [physW, physH],
       );
       device.queue.submit([enc.finish()]);
+      this.finalizeExternalVideoSource(request.externalVideo);
+      closedSource = true;
       await readBuf.mapAsync(GPU_MAP_MODE.READ);
       const mapped = new Uint8Array(readBuf.getMappedRange());
       const out = new Uint8ClampedArray(physW * physH * 4);
@@ -1073,6 +1226,9 @@ export class WebGpuClaheSurfaceRenderer {
       readBuf.unmap();
       return out;
     } finally {
+      if (!closedSource) {
+        this.finalizeExternalVideoSource(request.externalVideo);
+      }
       readBuf.destroy();
       outTex.destroy();
     }

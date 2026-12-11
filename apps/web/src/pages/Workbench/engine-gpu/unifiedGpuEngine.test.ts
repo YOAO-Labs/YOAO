@@ -22,6 +22,13 @@ import {
   useUnifiedWebGpuExperiment,
   writeUnifiedWebGpuExperiment,
 } from "./unifiedGpuExperiment";
+import { EXTERNAL_VIDEO_BLIT_WGSL, VideoExternalTextureBlitter } from "./videoExternalPipeline";
+import {
+  clearVideoFrameGpuSinksForTesting,
+  hasVideoFrameGpuSink,
+  ingestVideoFrameIntoGpuSink,
+  registerVideoFrameGpuSink,
+} from "./videoFrameSinkRegistry";
 
 function createMockGpuEnvironment() {
   let lostResolver: ((info: GPUDeviceLostInfo) => void) | null = null;
@@ -238,5 +245,150 @@ describe("GpuTileAtlas slot caching, LRU eviction, and VRAM release", () => {
     expect(reportedVram).toBe(0);
 
     atlas.dispose();
+  });
+});
+
+describe("VideoExternalTextureBlitter and VideoFrame GPU sink lifecycle (PR-2)", () => {
+  afterEach(() => {
+    clearVideoFrameGpuSinksForTesting();
+  });
+
+  it("compiles external texture WGSL and enforces zero leaked VideoFrame handles across 200 rapid seeks and import throws", () => {
+    expect(EXTERNAL_VIDEO_BLIT_WGSL).toContain("texture_external");
+    expect(EXTERNAL_VIDEO_BLIT_WGSL).toContain("textureSampleBaseClampToEdge");
+
+    class MockVideoFrame {
+      closed = false;
+      readonly close = vi.fn(() => {
+        this.closed = true;
+      });
+    }
+
+    const prevVideoFrame = (globalThis as { VideoFrame?: unknown }).VideoFrame;
+    (globalThis as { VideoFrame?: unknown }).VideoFrame = MockVideoFrame;
+
+    try {
+      let shouldThrowOnImport = false;
+      let submittedCount = 0;
+
+      const device = {
+        createSampler: vi.fn(() => ({})),
+        createShaderModule: vi.fn(() => ({})),
+        createBindGroupLayout: vi.fn(() => ({})),
+        createPipelineLayout: vi.fn(() => ({})),
+        createRenderPipeline: vi.fn(() => ({})),
+        createBindGroup: vi.fn(() => ({})),
+        importExternalTexture: vi.fn(() => {
+          if (shouldThrowOnImport) {
+            throw new Error("expired-external-texture");
+          }
+          return {};
+        }),
+        createTexture: vi.fn(() => ({
+          createView: vi.fn(() => ({})),
+          destroy: vi.fn(),
+        })),
+        createCommandEncoder: vi.fn(() => ({
+          beginRenderPass: vi.fn(() => ({
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            draw: vi.fn(),
+            end: vi.fn(),
+          })),
+          finish: vi.fn(() => ({})),
+        })),
+        queue: {
+          submit: vi.fn(() => {
+            submittedCount += 1;
+          }),
+        },
+      } as unknown as GPUDevice;
+
+      const blitter = new VideoExternalTextureBlitter(device);
+      const targetTexture = blitter.allocateTargetTexture(1920, 1080);
+
+      const createdFrames: MockVideoFrame[] = [];
+      for (let i = 0; i < 200; i += 1) {
+        shouldThrowOnImport = i % 25 === 24;
+        const vf = new MockVideoFrame();
+        createdFrames.push(vf);
+        const ok = blitter.ingestToTextureAndSubmit({
+          source: vf as unknown as VideoFrame,
+          targetTexture,
+        });
+        expect(ok).toBe(!shouldThrowOnImport);
+        expect(vf.closed).toBe(true);
+        expect(vf.close).toHaveBeenCalledTimes(1);
+      }
+
+      const leaked = createdFrames.filter((f) => !f.closed).length;
+      expect(leaked).toBe(0);
+      expect(submittedCount).toBe(192);
+      expect(blitter.getStats()).toEqual({
+        ingestedFrames: 192,
+        closedVideoFrames: 200,
+        importFailures: 8,
+      });
+
+      const fakeVideoEl = {
+        readyState: 4,
+        videoWidth: 1920,
+        videoHeight: 1080,
+      } as HTMLVideoElement;
+      shouldThrowOnImport = false;
+      expect(
+        blitter.ingestToTextureAndSubmit({
+          source: fakeVideoEl,
+          targetTexture,
+        }),
+      ).toBe(true);
+      expect(blitter.getStats().closedVideoFrames).toBe(200);
+    } finally {
+      if (prevVideoFrame === undefined) {
+        delete (globalThis as { VideoFrame?: unknown }).VideoFrame;
+      } else {
+        (globalThis as { VideoFrame?: unknown }).VideoFrame = prevVideoFrame;
+      }
+    }
+  });
+
+  it("registers, dispatches, isolates errors, and unregisters direct VideoFrame GPU sinks", () => {
+    expect(hasVideoFrameGpuSink("task-video-1")).toBe(false);
+    const ingestedIndices: number[] = [];
+    const unregister = registerVideoFrameGpuSink("task-video-1", (payload) => {
+      if (payload.frameIndex < 0) throw new Error("synthetic-sink-failure");
+      ingestedIndices.push(payload.frameIndex);
+      return true;
+    });
+
+    expect(hasVideoFrameGpuSink("task-video-1")).toBe(true);
+    expect(
+      ingestVideoFrameIntoGpuSink("task-video-1", {
+        frameIndex: 12,
+        videoFrame: {} as VideoFrame,
+        width: 1920,
+        height: 1080,
+      }),
+    ).toBe(true);
+    expect(
+      ingestVideoFrameIntoGpuSink("task-video-1", {
+        frameIndex: -1,
+        videoFrame: {} as VideoFrame,
+        width: 1920,
+        height: 1080,
+      }),
+    ).toBe(false);
+    expect(ingestedIndices).toEqual([12]);
+
+    unregister();
+    expect(hasVideoFrameGpuSink("task-video-1")).toBe(false);
+    expect(
+      ingestVideoFrameIntoGpuSink("task-video-1", {
+        frameIndex: 13,
+        videoFrame: {} as VideoFrame,
+        width: 1920,
+        height: 1080,
+      }),
+    ).toBe(false);
   });
 });

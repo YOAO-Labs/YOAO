@@ -47,7 +47,8 @@ export interface VideoFramePresentation {
   requestId: number;
   frameIndex: number;
   source: NonNullable<VideoFrameSeekResult["source"]>;
-  image: ImageBitmap | HTMLVideoElement;
+  image: ImageBitmap | HTMLVideoElement | null;
+  gpuResident?: boolean;
   isCurrent: () => boolean;
 }
 

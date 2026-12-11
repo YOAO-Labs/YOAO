@@ -83,6 +83,8 @@ import {
   useMediaEnhanceAdvanced,
 } from "./shared/mediaImageEnhancer";
 import { Minimap } from "./Minimap";
+import { LazyVideoGpuUnderlay } from "../engine-gpu/LazyVideoGpuUnderlay";
+import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
 import { VideoKonvaMaskLayer } from "./VideoKonvaMaskLayer";
@@ -901,6 +903,11 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         resolveMediaEnhanceFullParams(workbenchImage?.cssImageFilter ?? "", mediaEnhanceAdvanced),
       [mediaEnhanceAdvanced, workbenchImage?.cssImageFilter],
     );
+    const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+    const [videoGpuPresenting, setVideoGpuPresenting] = useState(false);
+    const handleVideoGpuPresentingChange = useCallback((presenting: boolean) => {
+      setVideoGpuPresenting(presenting);
+    }, []);
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -2893,7 +2900,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             crossOrigin="anonymous"
             preload="auto"
             playsInline
-            className={`${styles.videoPlane}${!isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}${workbenchImage?.smoothImage === false ? ` ${styles.videoPlanePixelated}` : ""}`}
+            className={`${styles.videoPlane}${videoGpuPresenting ? ` ${styles.videoPlaneGpuHidden}` : !isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}${workbenchImage?.smoothImage === false ? ` ${styles.videoPlanePixelated}` : ""}`}
             // eslint-disable-next-line no-restricted-syntax -- GPU-composited video plane tracks viewport affine transform without 2D canvas blits.
             style={
               {
@@ -2905,6 +2912,29 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 "--video-filter": workbenchImage?.cssImageFilter?.trim() || "none",
               } as CSSProperties
             }
+          />
+          <LazyVideoGpuUnderlay
+            enabled={unifiedGpuEnabled}
+            taskId={manifest.task_id}
+            sourceIdentity={`video:${manifest.task_id}:${manifest.video_url ?? ""}`}
+            canvasWidth={viewportSize.w || 1}
+            canvasHeight={viewportSize.h || 1}
+            panX={vp.tx}
+            panY={vp.ty}
+            scale={vp.scale}
+            videoEl={videoEl}
+            displayFrame={displayBitmap}
+            frameIndex={frameIndex}
+            preciseFrameIndex={frameSource === "webcodecs" ? frameIndex : null}
+            onPreciseFramePainted={markPreciseFramePainted}
+            framePresentation={framePresentation}
+            onFramePresented={markFramePresented}
+            imageWidth={size.w}
+            imageHeight={size.h}
+            isPlaybackActive={isPlaybackActive}
+            imageSmoothingEnabled={workbenchImage?.smoothImage ?? true}
+            mediaEnhance={mediaEnhanceParams}
+            onPresentingChange={handleVideoGpuPresentingChange}
           />
           <Stage
             ref={stageRef}
@@ -2931,6 +2961,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               smoothing={workbenchImage?.smoothImage ?? true}
               mediaFilter={workbenchImage?.cssImageFilter?.trim() || ""}
               mediaEnhance={mediaEnhanceParams}
+              externalGpuPresenting={videoGpuPresenting}
             />
             <VideoKonvaTracksLayer
               entries={frameViews.entries}

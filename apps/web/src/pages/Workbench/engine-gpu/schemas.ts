@@ -109,6 +109,9 @@ export interface WorkbenchGpuStatus {
   readonly renderedFrames: number;
   readonly lastGpuPassMs: number | null;
   readonly lastMainSubmitMs: number | null;
+  readonly ingestedVideoFrames: number;
+  readonly closedVideoFrames: number;
+  readonly externalImportFailures: number;
 }
 
 export interface GpuViewportTransform {

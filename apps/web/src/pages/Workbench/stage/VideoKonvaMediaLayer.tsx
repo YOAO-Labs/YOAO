@@ -23,6 +23,7 @@ interface VideoKonvaMediaLayerProps {
   mediaFilter?: string;
   mediaEnhance?: MediaEnhanceFullParams;
   useGpuVideoPlane?: boolean;
+  externalGpuPresenting?: boolean;
 }
 
 export function pickMediaImageSource(
@@ -53,14 +54,17 @@ function VideoKonvaMediaLayerComponent({
   mediaFilter = "",
   mediaEnhance,
   useGpuVideoPlane = true,
+  externalGpuPresenting = false,
 }: VideoKonvaMediaLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
   const imageRef = useRef<Konva.Image>(null);
 
-  const renderOnCanvas = !isPlaybackActive && (Boolean(bitmap) || !useGpuVideoPlane);
+  const renderOnCanvas =
+    !externalGpuPresenting && !isPlaybackActive && (Boolean(bitmap) || !useGpuVideoPlane);
   const imageSource = renderOnCanvas ? pickMediaImageSource(false, videoEl, bitmap) : undefined;
 
   useEffect(() => {
+    if (externalGpuPresenting) return;
     const layer = layerRef.current;
     if (!layer) return;
     if (mediaEnhance) {
@@ -70,10 +74,10 @@ function VideoKonvaMediaLayerComponent({
     if (canvasEl) {
       canvasEl.style.filter = mediaFilter || "";
     }
-  }, [mediaEnhance, mediaFilter, renderOnCanvas]);
+  }, [externalGpuPresenting, mediaEnhance, mediaFilter, renderOnCanvas]);
 
   useEffect(() => {
-    if (isPlaybackActive) return;
+    if (externalGpuPresenting || isPlaybackActive) return;
     const expectedSource = pickMediaImageSource(false, videoEl, bitmap);
     const presentation = framePresentation;
     const shouldPresent =
@@ -147,6 +151,7 @@ function VideoKonvaMediaLayerComponent({
       }
     };
   }, [
+    externalGpuPresenting,
     isPlaybackActive,
     renderOnCanvas,
     bitmap,

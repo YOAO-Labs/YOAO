@@ -1,6 +1,6 @@
 # Experimental unified cross-modal WebGPU rendering and compute engine plan
 
-> Status: in progress (`PR-1` completed and verified on NVIDIA Ampere WebGPU + `agent-browser`; `PR-2` next; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
+> Status: in progress (`PR-1` and `PR-2` completed and verified on NVIDIA Ampere WebGPU + `agent-browser`; paused at `PR-3` / `PR-4` review gate; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
 > Release milestone: Not yet determined
 
 ## Goal and summary of changes
@@ -153,17 +153,17 @@ flowchart TD
 
 ## PR-2: Zero-copy WebCodecs `VideoFrame` `GPUExternalTexture` underlay
 
-- [ ] **Dependencies**: Waits for `PR-1`. Independent of `PR-3` and `PR-4`.
-- [ ] **Files created or edited**:
-  - Create `apps/web/src/pages/Workbench/engine-gpu/videoExternalPipeline.ts`.
-  - Update `apps/web/src/pages/Workbench/stage/VideoKonvaStage.tsx`, `VideoKonvaMediaLayer.tsx`, `videoDecode.worker.ts`, and `videoDecodeWorkerClient.ts`.
-- [ ] **One concrete change**: Add an optional transferable `VideoFrame` delivery mode in `videoDecodeWorkerClient.ts` when `WorkbenchGpuRuntime` is active, bind `device.importExternalTexture({ source: videoFrame })` (during precise pause/step/scrub) or `device.importExternalTexture({ source: htmlVideoElement })` (during active playback with CLAHE/Gamma active) synchronously inside the same render/compute submission microtask into `PR-1`'s Compute CLAHE + Tone LUT pipeline, and enforce deterministic `videoFrame.close()` immediately after `queue.submit()`.
-- [ ] **Observable result**: Video playback, `J`/`K`/`L` shuttle, timeline scrubbing, and frame-accurate paused editing apply real-time CLAHE, Gamma, Brightness, Contrast, and Invert at 60+ FPS without `getImageData` stalls or vector overlay tinting, and retain strict `pts_ms` frame alignment with existing `VideoKonvaStage` shapes.
-- [ ] **Verification (Unit)**:
+- [x] **Dependencies**: Waits for `PR-1`. Independent of `PR-3` and `PR-4`.
+- [x] **Files created or edited**:
+  - Create `apps/web/src/pages/Workbench/engine-gpu/videoExternalPipeline.ts`, `videoFrameSinkRegistry.ts`, `VideoGpuUnderlay.tsx`, and `LazyVideoGpuUnderlay.tsx`.
+  - Update `apps/web/src/pages/Workbench/engine-gpu/clahePipeline.ts`, `runtime.ts`, `schemas.ts`, and `apps/web/src/pages/Workbench/stage/VideoKonvaStage.tsx`, `VideoKonvaStage.module.css`, `VideoKonvaMediaLayer.tsx`, `videoDecode.worker.ts`, `videoDecodeWorkerClient.ts`, `useVideoChunkDecoder.ts`, `useVideoPreciseFrame.ts`, `useVideoPlaybackController.ts`, and `videoStageControls.ts`.
+- [x] **One concrete change**: Add an optional transferable `VideoFrame` delivery mode in `videoDecodeWorkerClient.ts` when `WorkbenchGpuRuntime` is active, bind `device.importExternalTexture({ source: videoFrame })` (during precise pause/step/scrub) or `device.importExternalTexture({ source: htmlVideoElement })` (during active playback with CLAHE/Gamma active) synchronously inside the same render/compute submission microtask into `PR-1`'s Compute CLAHE + Tone LUT pipeline, and enforce deterministic `videoFrame.close()` immediately after `queue.submit()`.
+- [x] **Observable result**: Video playback, `J`/`K`/`L` shuttle, timeline scrubbing, and frame-accurate paused editing apply real-time CLAHE, Gamma, Brightness, Contrast, and Invert at 60+ FPS without `getImageData` stalls or vector overlay tinting, and retain strict `pts_ms` frame alignment with existing `VideoKonvaStage` shapes.
+- [x] **Verification (Unit)**:
   - Vitest unit tests cover `VideoFrame` ownership transfer, synchronous `importExternalTexture` bind-submit-close lifecycle (zero leaked `VideoFrame` handles across abort, rapid seek, and tab hide), and automatic fallback to `ImageBitmap` + `webgl2ClaheFallback` / `VideoKonvaMediaLayer` when `navigator.gpu` is unavailable or `importExternalTexture` throws.
-- [ ] **Verification (Live)**:
+- [x] **Verification (Live)**:
   - Run `PLAYWRIGHT_REQUIRE_WEBCODECS=1` precise-frame E2E workflow plus live `agent-browser` check with `experiment.unifiedWebGpuEngine = true` and CLAHE enabled across forward playback, reverse `J` jog, and frame-by-frame `,`/`.` stepping; verify `0` decoder pool leaks (`pendingFrames === 0` at idle) and pixel-aligned annotation overlays.
-- [ ] **Verification (Perf)**:
+- [x] **Verification (Perf)**:
   - Metric & probe: 1080p & 4K WebCodecs paused frame-step + CLAHE `8x8` paint latency (`seek-to-presented-frame` p50/p95 across 50 frame steps, 5 interleaved runs against Legacy Canvas2D CLAHE).
   - Trunk baseline: `> 140 ms` at 1080p / `> 530 ms` at 4K when CLAHE is enabled on `VideoKonvaMediaLayer`.
   - Failure threshold: Fails if 1080p CLAHE frame-step render pass exceeds `8.0 ms` p95 (`16.0 ms` at 4K) or leaks `> 0` unclosed `VideoFrame` objects after 200 rapid seeks.
