@@ -302,10 +302,80 @@ export function ThreeDWorkbench({
     taskId: string;
     annotationId: string | null;
   } | null>(null);
+  const playbackDisplayTargetRef = useRef<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
   const [committingTarget, setCommittingTarget] = useState<{
     taskId: string;
     annotationId: string | null;
   } | null>(null);
+  const pendingTimelineSelectionRef = useRef<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const pauseCommitIdRef = useRef(0);
+  const committingPauseRef = useRef(false);
+  const onPlaybackActiveChangeRef = useRef(onPlaybackActiveChange);
+  onPlaybackActiveChangeRef.current = onPlaybackActiveChange;
+  useEffect(
+    () => () => {
+      if (committingPauseRef.current) {
+        committingPauseRef.current = false;
+        onPlaybackActiveChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
+  const handlePlaybackActiveChange = useCallback(
+    (nextActive: boolean) => {
+      if (nextActive) {
+        pauseCommitIdRef.current += 1;
+        committingPauseRef.current = false;
+        setCommittingTarget(null);
+        onPlaybackActiveChange?.(true);
+        return;
+      }
+      const target = playbackDisplayTargetRef.current;
+      playbackDisplayTargetRef.current = null;
+      setPlaybackDisplayTarget(null);
+      if (target && target.taskId !== taskId) {
+        const commitId = ++pauseCommitIdRef.current;
+        committingPauseRef.current = true;
+        setCommittingTarget(target);
+        pendingTimelineSelectionRef.current = target;
+        void onNavigateSceneFrame(target.taskId).then(
+          (allowed) => {
+            if (!allowed && pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              committingPauseRef.current = false;
+              if (!allowed) {
+                setCommittingTarget((current) => (current === target ? null : current));
+              }
+              onPlaybackActiveChange?.(false);
+            }
+          },
+          () => {
+            if (pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              committingPauseRef.current = false;
+              setCommittingTarget((current) => (current === target ? null : current));
+              onPlaybackActiveChange?.(false);
+            }
+          },
+        );
+        return;
+      }
+      if (!committingPauseRef.current) {
+        onPlaybackActiveChange?.(false);
+      }
+    },
+    [onNavigateSceneFrame, onPlaybackActiveChange, taskId],
+  );
   const effectiveTaskId = playbackDisplayTarget?.taskId ?? committingTarget?.taskId ?? taskId;
   const readOnly = taskReadOnly || playbackActive || committingTarget !== null;
   const writeAllowedRef = useRef(!readOnly);
@@ -323,11 +393,11 @@ export function ThreeDWorkbench({
       if (!isReadOnlyBlockedThreeDKey(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (playbackActive) onPlaybackActiveChange?.(false);
+      if (playbackActive) handlePlaybackActiveChange(false);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onPlaybackActiveChange, playbackActive, readOnly]);
+  }, [handlePlaybackActiveChange, playbackActive, readOnly]);
   const dockLayout = useWorkbench3DLayout();
   const [cameraResetKey, setCameraResetKey] = useState(0);
   const originalOwner = useOriginalAssetOwner();
@@ -783,25 +853,41 @@ export function ThreeDWorkbench({
     selectedAnn?.version ?? null,
     enlargedRole,
   );
-  const pendingTimelineSelectionRef = useRef<{
-    taskId: string;
-    annotationId: string | null;
-  } | null>(null);
   const pendingQualityLocatorRef = useRef<PointCloudQualityIssue | null>(null);
   const handleTimelineNavigate = useCallback(
     async (targetTaskId: string, annotationId: string | null) => {
+      const commitId = ++pauseCommitIdRef.current;
+      playbackDisplayTargetRef.current = null;
       setPlaybackDisplayTarget(null);
-      setCommittingTarget(null);
-      pendingTimelineSelectionRef.current = { taskId: targetTaskId, annotationId };
-      const allowed = await onNavigateSceneFrame(targetTaskId);
-      if (!allowed) pendingTimelineSelectionRef.current = null;
-      return allowed;
+      const nextTarget = { taskId: targetTaskId, annotationId };
+      if (playbackActive) {
+        committingPauseRef.current = true;
+        setCommittingTarget(targetTaskId !== taskId ? nextTarget : null);
+      } else {
+        setCommittingTarget(null);
+      }
+      pendingTimelineSelectionRef.current = nextTarget;
+      try {
+        const allowed = await onNavigateSceneFrame(targetTaskId);
+        if (!allowed && pendingTimelineSelectionRef.current === nextTarget) {
+          pendingTimelineSelectionRef.current = null;
+        }
+        return allowed;
+      } finally {
+        if (pauseCommitIdRef.current === commitId) {
+          committingPauseRef.current = false;
+          setCommittingTarget((current) => (current === nextTarget ? null : current));
+          if (playbackActive) onPlaybackActiveChange?.(false);
+        }
+      }
     },
-    [onNavigateSceneFrame],
+    [onNavigateSceneFrame, onPlaybackActiveChange, playbackActive, taskId],
   );
   const handleDisplayPlaybackFrame = useCallback(
     async (target: { taskId: string; annotationId: string | null; frameIndex: number }) => {
-      setPlaybackDisplayTarget({ taskId: target.taskId, annotationId: target.annotationId });
+      const nextTarget = { taskId: target.taskId, annotationId: target.annotationId };
+      playbackDisplayTargetRef.current = nextTarget;
+      setPlaybackDisplayTarget(nextTarget);
       return true;
     },
     [],
@@ -810,22 +896,30 @@ export function ThreeDWorkbench({
   useEffect(() => {
     const wasPlaying = prevPlaybackActiveRef.current;
     prevPlaybackActiveRef.current = playbackActive;
-    if (wasPlaying && !playbackActive && playbackDisplayTarget) {
-      const target = playbackDisplayTarget;
-      setPlaybackDisplayTarget(null);
-      if (target.taskId !== taskId) {
+    if (wasPlaying && !playbackActive) {
+      const target = playbackDisplayTargetRef.current ?? playbackDisplayTarget;
+      playbackDisplayTargetRef.current = null;
+      if (playbackDisplayTarget) setPlaybackDisplayTarget(null);
+      if (target && target.taskId !== taskId) {
+        const commitId = ++pauseCommitIdRef.current;
         setCommittingTarget(target);
         pendingTimelineSelectionRef.current = target;
         void onNavigateSceneFrame(target.taskId).then(
           (allowed) => {
-            if (!allowed) {
+            if (!allowed && pendingTimelineSelectionRef.current === target) {
               pendingTimelineSelectionRef.current = null;
-              setCommittingTarget(null);
+            }
+            if (!allowed && pauseCommitIdRef.current === commitId) {
+              setCommittingTarget((current) => (current === target ? null : current));
             }
           },
           () => {
-            pendingTimelineSelectionRef.current = null;
-            setCommittingTarget(null);
+            if (pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              setCommittingTarget((current) => (current === target ? null : current));
+            }
           },
         );
       }
@@ -3080,7 +3174,7 @@ export function ThreeDWorkbench({
         if (playbackActive && target.closest('[data-testid="tri-view-renderer-panel"]')) {
           event.preventDefault();
           event.stopPropagation();
-          onPlaybackActiveChange?.(false);
+          handlePlaybackActiveChange(false);
         }
       }}
     >
@@ -3504,9 +3598,9 @@ export function ThreeDWorkbench({
           void annotationsQuery.refetch();
           retryLoad();
         }}
-        playbackActive={playbackActive}
+        playbackActive={playbackActive && committingTarget === null}
         committingTarget={committingTarget}
-        onPlaybackActiveChange={onPlaybackActiveChange}
+        onPlaybackActiveChange={handlePlaybackActiveChange}
         onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
         playbackBlockedReason={playbackBlockedReason}
         onPlaybackTrackChange={setPlaybackTrackId}

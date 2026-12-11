@@ -209,6 +209,7 @@ export interface PointCloudSceneOptions {
   onDeviceLost?: (reason: string) => void;
   renderSurface?: HTMLElement | null;
   getVisibleRegions?: PointCloudVisibleRegions;
+  signal?: AbortSignal;
 }
 
 const AXIS_GIZMO_CAMERA_DISTANCE = 6.2;
@@ -339,12 +340,23 @@ export class PointCloudScene {
     container: HTMLElement,
     options: PointCloudSceneOptions = {},
   ): Promise<PointCloudScene> {
+    if (options.signal?.aborted) {
+      throw new DOMException("PointCloudScene creation aborted", "AbortError");
+    }
     const surface = await createPointCloudRenderer({
       mode: options.rendererMode ?? pointCloudRendererModeFromExperiment(),
       antialias: true,
       onDeviceLost: options.onDeviceLost,
     });
+    if (options.signal?.aborted) {
+      surface.renderer.dispose();
+      throw new DOMException("PointCloudScene creation aborted", "AbortError");
+    }
     const { createWebGpuPointCloudLayer } = await import("./rendering/webgpuPointCloudLayer");
+    if (options.signal?.aborted) {
+      surface.renderer.dispose();
+      throw new DOMException("PointCloudScene creation aborted", "AbortError");
+    }
     return new PointCloudScene(container, options, surface, createWebGpuPointCloudLayer);
   }
 

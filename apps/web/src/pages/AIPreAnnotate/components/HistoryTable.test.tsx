@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -113,10 +113,11 @@ describe("HistoryTable 多选", () => {
     trigger.focus();
     fireEvent.click(trigger);
 
+    const dialog = await screen.findByRole("dialog");
     if (dismissal === "cancel") {
-      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     } else {
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      fireEvent.keyDown(document.body, { key: "Escape" });
     }
 
     await waitFor(() => {

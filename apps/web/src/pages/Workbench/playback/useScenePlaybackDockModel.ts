@@ -791,7 +791,7 @@ export function useScenePlaybackDockModel({
     const playReason =
       playbackBlockedReason ??
       (query.isError ? "Scene 摘要加载失败，请重试" : null) ??
-      (navigatingTaskId
+      (navigatingTaskId || committingTarget
         ? "正在切帧"
         : query.isPlaceholderData || frameState?.status !== "ready"
           ? "等待当前帧就绪"

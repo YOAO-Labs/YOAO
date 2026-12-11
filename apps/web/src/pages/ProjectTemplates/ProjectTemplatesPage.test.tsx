@@ -253,8 +253,13 @@ it("应用第二张模板从其详情预填，显式创建时携带模板身份�
   });
   const next = () => fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
   next();
-  const alias = screen.getByDisplayValue("buoy");
+  fireEvent.click(screen.getByRole("button", { name: "编辑类别 浮标" }));
+  const alias = await screen.findByDisplayValue("buoy");
   fireEvent.change(alias, { target: { value: "harbor buoy" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存类别" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: /编辑类别/ })).not.toBeInTheDocument(),
+  );
   next();
   next();
   expect(writes).toEqual([]);

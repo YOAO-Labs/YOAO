@@ -52,7 +52,7 @@ test("连续浏览等待真实点云，暂停恢复当前帧锁并保留 rendere
   });
 
   for (const rate of [1, 2, 4]) {
-    await page.getByLabel("Scene 浏览速率", { exact: true }).selectOption(String(rate));
+    await page.getByLabel("播放速率", { exact: true }).selectOption(String(rate));
     await expect(play(page)).toBeEnabled();
     observing = true;
     const started = Date.now();
@@ -102,11 +102,12 @@ test("慢点云加载中暂停，迟到资源只完成一次导航", async ({ pa
   );
   await open(page, data.lidar_project_id, data.lidar_task_ids[0]);
   await play(page).click();
-  await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[1]}`));
+  await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("1");
   await expect(player(page)).toHaveAttribute("data-scene-frame-state", "loading");
   await expect.poll(() => gated).toBe(true);
   await expect(play(page)).toBeEnabled();
   await play(page).click();
+  await expect(page).toHaveURL(new RegExp(`task=${data.lidar_task_ids[1]}`));
   await expect(player(page)).toHaveAttribute("data-scene-playback", "paused");
   release();
   await expect(player(page)).toHaveAttribute("data-scene-frame-state", "ready", {
@@ -125,7 +126,7 @@ test("未完成 PSR 与在途保存阻止播放，编辑快捷键先暂停", asy
     .first()
     .click({ position: { x: 12, y: 16 } });
   await page.getByLabel("展开详情").click();
-  const field = page.getByLabel("cx", { exact: true });
+  const field = page.getByLabel("中心 X", { exact: true });
   await expect(field).toBeEnabled();
   await field.fill("");
   await expect(play(page)).toBeDisabled();

@@ -21,8 +21,6 @@ import {
   type DockviewWillShowOverlayLocationEvent,
   type DockviewWillDropEvent,
   type DroptargetOverlayModel,
-  type GetTabContextMenuItemsParams,
-  type ReactContextMenuItemConfig,
 } from "dockview-react";
 import { toast } from "sonner";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
@@ -1263,59 +1261,6 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     (id: PanelId, rect?: WorkspaceRect) => run((engine) => engine.float(id, rect)),
     [run],
   );
-  const getTabContextMenuItems = useCallback(
-    ({
-      panel,
-      group,
-    }: GetTabContextMenuItemsParams): ("separator" | ReactContextMenuItemConfig)[] => {
-      const id = panel.id as PanelId;
-      if (id === "canvas") return [];
-      const spec = WORKBENCH_PANEL_REGISTRY[id];
-      const title = workbenchPanelTitle(id, context);
-      const canMove = !owner.readOnly && !compact;
-      const isFloating = group.api.location.type === "floating";
-      const otherHideableIds = group.panels
-        .map((entry) => entry.id as PanelId)
-        .filter((panelId) => panelId !== id && WORKBENCH_PANEL_REGISTRY[panelId].capabilities.hide);
-      const items: ("separator" | ReactContextMenuItemConfig)[] = [];
-      if (spec.capabilities.dock) {
-        items.push(
-          { label: "停靠到左侧", disabled: !canMove, action: () => dockPanel(id, "left") },
-          { label: "停靠到右侧", disabled: !canMove, action: () => dockPanel(id, "right") },
-          { label: "停靠到底部", disabled: !canMove, action: () => dockPanel(id, "below") },
-        );
-      }
-      if (spec.capabilities.float && !isFloating) {
-        items.push({ label: "悬浮显示", disabled: !canMove, action: () => floatPanel(id) });
-      }
-      if (id === "camera-view") {
-        items.push({
-          label: "悬浮显示",
-          disabled: owner.readOnly || compact,
-          action: () => commands.setCameraPresentation("floating"),
-        });
-      }
-      if (items.length > 0 && (spec.capabilities.hide || otherHideableIds.length > 0)) {
-        items.push("separator");
-      }
-      if (spec.capabilities.hide) {
-        items.push({
-          label: `隐藏${title}`,
-          disabled: owner.readOnly,
-          action: () => commands.hide(id),
-        });
-      }
-      if (otherHideableIds.length > 0) {
-        items.push({
-          label: "隐藏同组其他面板",
-          disabled: owner.readOnly,
-          action: () => hideOthers(otherHideableIds),
-        });
-      }
-      return items;
-    },
-    [commands, compact, context, dockPanel, floatPanel, hideOthers, owner.readOnly],
-  );
   return (
     <Workbench3DLayoutContext.Provider
       value={{
@@ -1434,7 +1379,6 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
               components={components}
               defaultTabComponent={PanelTab}
               rightHeaderActionsComponent={PanelHeaderActions}
-              getTabContextMenuItems={getTabContextMenuItems}
               theme={theme}
               onReady={(event) => setApi(event.api)}
               floatingGroupBounds="boundedWithinViewport"

@@ -28,7 +28,7 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
   const imageRead = useContext(WorkbenchImageReadContext);
   useEffect(() => {
     if (!id || entrySearch.current !== search) return;
-    const project = client.fetchQuery(projectOptions(id));
+    const project = client.fetchQuery(projectOptions(id)).catch(() => undefined);
     const params = new URLSearchParams(search);
     const task = params.get("task");
     const discussion = parseWorkbenchDiscussionRequest(params);
@@ -38,14 +38,15 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
       ? client
           .fetchInfiniteQuery(taskListOptions(id, workbenchQueueParams(mode, batch)))
           .then((queue) => queue.pages[0]?.items[0])
+          .catch(() => undefined)
       : discussion.status === "invalid"
         ? Promise.resolve(undefined)
-        : client.fetchQuery(taskOptions(task));
+        : client.fetchQuery(taskOptions(task)).catch(() => undefined);
     const owner = captureOriginalOwner();
 
     void project
       .then((projectData) => {
-        if (!active) return;
+        if (!active || !projectData) return;
         const kind =
           projectData.type_key === "lidar"
             ? "3d"
@@ -59,7 +60,7 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
 
     void Promise.all([project, target])
       .then(([projectData, item]) => {
-        if (!active || !item || (task && item.id !== task)) return;
+        if (!active || !projectData || !item || (task && item.id !== task)) return;
         const kind =
           projectData.type_key === "lidar"
             ? "3d"

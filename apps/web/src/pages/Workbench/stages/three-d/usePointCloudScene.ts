@@ -267,6 +267,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     const container = viewportRef.current;
     if (!container) return;
     let cancelled = false;
+    const initController = new AbortController();
     let scene: PointCloudScene | null = null;
     let ro: ResizeObserver | null = null;
     setRendererStatus(null);
@@ -277,6 +278,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       ? "webgl2-fallback"
       : rendererMode;
     void PointCloudScene.create(container, {
+      signal: initController.signal,
       renderSurface: renderSurfaceRef.current,
       getVisibleRegions: (element) =>
         visibleRegionsRef.current?.(element) ?? [element.getBoundingClientRect()],
@@ -321,6 +323,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       });
     return () => {
       cancelled = true;
+      initController.abort();
       if (cameraSaveRafRef.current !== null) {
         window.cancelAnimationFrame(cameraSaveRafRef.current);
         cameraSaveRafRef.current = null;

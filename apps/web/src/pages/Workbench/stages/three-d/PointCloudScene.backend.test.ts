@@ -102,4 +102,42 @@ describe("PointCloudScene backend layer initialization", () => {
       scene.dispose();
     }
   });
+
+  it("aborts stale create calls without clobbering an active container scene", async () => {
+    let resolveStale!: (surface: PointCloudRendererSurface) => void;
+    const staleSurface = makeStubSurface("webgpu");
+    const activeSurface = makeStubSurface("webgpu");
+    mockCreatePointCloudRenderer
+      .mockImplementationOnce(
+        () =>
+          new Promise<PointCloudRendererSurface>((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(activeSurface);
+
+    const container = document.createElement("div") as HTMLDivElement & {
+      __pointCloudScene?: PointCloudScene;
+    };
+    Object.defineProperty(container, "clientWidth", { value: 800 });
+    Object.defineProperty(container, "clientHeight", { value: 600 });
+
+    const staleController = new AbortController();
+    const stalePromise = PointCloudScene.create(container, {
+      rendererMode: "webgpu",
+      signal: staleController.signal,
+    });
+    staleController.abort();
+
+    const activeScene = await PointCloudScene.create(container, { rendererMode: "webgpu" });
+    try {
+      resolveStale(staleSurface);
+      await expect(stalePromise).rejects.toMatchObject({ name: "AbortError" });
+      expect(staleSurface.renderer.dispose).toHaveBeenCalledTimes(1);
+      expect(container.__pointCloudScene).toBe(activeScene);
+      expect(container.dataset.pointcloudRendererCount).toBe("1");
+    } finally {
+      activeScene.dispose();
+    }
+  });
 });

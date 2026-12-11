@@ -218,7 +218,7 @@ export function startWorkbenchRoutePrefetch(
   let queueFirstTaskPromise: Promise<TaskResponse | undefined> | null = null;
 
   if (task && discussion.status !== "invalid") {
-    taskPromise = queryClient.fetchQuery(taskOptions(task));
+    taskPromise = queryClient.fetchQuery(taskOptions(task)).catch(() => undefined);
   } else if (!task) {
     queueFirstTaskPromise = queryClient
       .fetchInfiniteQuery(taskListOptions(projectId, workbenchQueueParams(mode, batch)))

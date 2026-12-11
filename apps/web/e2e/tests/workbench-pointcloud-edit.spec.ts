@@ -678,7 +678,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(await sprite.boundingBox()).toEqual(spriteBeforeExpand);
     await expandBtn.click();
 
-    const cx = page.getByLabel("cx", { exact: true });
+    const cx = page.getByLabel("中心 X", { exact: true });
     await expect(cx).toBeVisible({ timeout: 5_000 });
     await expect(cx).toHaveValue("1");
 
@@ -722,7 +722,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect(card).toBeVisible({ timeout: 10_000 });
     await card.click({ position: { x: 12, y: 16 } });
     await page.getByLabel("展开详情").click();
-    const cx = page.getByLabel("cx", { exact: true });
+    const cx = page.getByLabel("中心 X", { exact: true });
     await expect(cx).toHaveValue("1");
 
     const collapsedCamera = page.getByTitle("展开相机").first();
@@ -983,7 +983,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await page.getByRole("button", { name: "关闭 ✕" }).click();
     await page.getByTestId(`box-list-item-${fallbackBox.id}`).click({ position: { x: 12, y: 16 } });
     await page.getByLabel("展开详情").click();
-    await expect(page.getByLabel("cx", { exact: true })).toBeEditable();
+    await expect(page.getByLabel("中心 X", { exact: true })).toBeEditable();
   });
 
   test("标定 revision 管理追加原始矩阵并保留历史", async ({ page, seed }) => {
@@ -1071,12 +1071,12 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
         },
         { timeout: 10_000 },
       );
-      await page.getByLabel("cx", { exact: true }).fill("5");
-      await page.getByLabel("cy", { exact: true }).fill("-1");
-      await page.getByLabel("cz", { exact: true }).fill("-1");
-      await page.getByLabel("l", { exact: true }).fill("4");
-      await page.getByLabel("w", { exact: true }).fill("4");
-      await page.getByLabel("h", { exact: true }).fill("4");
+      await page.getByLabel("中心 X", { exact: true }).fill("5");
+      await page.getByLabel("中心 Y", { exact: true }).fill("-1");
+      await page.getByLabel("中心 Z", { exact: true }).fill("-1");
+      await page.getByLabel("长度 L", { exact: true }).fill("4");
+      await page.getByLabel("宽度 W", { exact: true }).fill("4");
+      await page.getByLabel("高度 H", { exact: true }).fill("4");
       await setupPatch;
       await card.click({ position: { x: 12, y: 16 } });
     }
