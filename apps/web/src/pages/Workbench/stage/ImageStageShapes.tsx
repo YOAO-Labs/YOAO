@@ -1,7 +1,8 @@
 import type Konva from "konva";
-import { Circle, Group, Label, Line, Rect, Tag, Text } from "react-konva";
+import { Circle, Group, Label, Line, Rect, Shape, Tag, Text } from "react-konva";
 import type { Annotation, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import type { GpuCommittedLabelBadge } from "../engine-gpu/unifiedGpuExperiment";
 import { predictionSourceLabel, type AiBox } from "../state/transforms";
 import type { ResizeDirection } from "./ResizeHandles";
 import type { ClassesConfig } from "@/api/projects";
@@ -941,5 +942,97 @@ export function KonvaKeypoint({
         </Label>
       )}
     </Group>
+  );
+}
+
+const gpuLabelBaseWidthCache = new Map<string, number>();
+
+function measureGpuLabelWorldWidth(
+  ctx: CanvasRenderingContext2D,
+  baseFontPx: number,
+  scale: number,
+  text: string,
+): number {
+  const key = `${baseFontPx}\0${text}`;
+  let baseWidth = gpuLabelBaseWidthCache.get(key);
+  if (baseWidth === undefined) {
+    ctx.font = `${baseFontPx}px ${BOX_LABEL_FONT_FAMILY}`;
+    baseWidth = ctx.measureText(text).width;
+    if (gpuLabelBaseWidthCache.size > 4096) {
+      gpuLabelBaseWidthCache.clear();
+    }
+    gpuLabelBaseWidthCache.set(key, baseWidth);
+  }
+  return baseWidth / scale;
+}
+
+export function GpuCommittedLabelsBatchShape({
+  labels,
+  imgW,
+  imgH,
+  scale,
+  visual,
+}: {
+  readonly labels: readonly GpuCommittedLabelBadge[];
+  readonly imgW: number;
+  readonly imgH: number;
+  readonly scale: number;
+  readonly visual: AnnotationVisualConfig;
+}) {
+  const shapeRef = useRef<Konva.Shape>(null);
+  const dataRef = useRef({ labels, imgW, imgH, scale, visual });
+  dataRef.current = { labels, imgW, imgH, scale, visual };
+
+  useEffect(() => {
+    shapeRef.current?.getLayer()?.batchDraw();
+  }, [labels, imgW, imgH, scale, visual]);
+
+  return (
+    <Shape
+      ref={shapeRef}
+      name="gpu-committed-labels-batch"
+      listening={false}
+      perfectDrawEnabled={false}
+      sceneFunc={(context) => {
+        const {
+          labels: curLabels,
+          imgW: curW,
+          imgH: curH,
+          scale: curScale,
+          visual: curVisual,
+        } = dataRef.current;
+        if (curLabels.length === 0 || curScale <= 0) return;
+        const ctx = context._context;
+        const fontSize = curVisual.labelFontSize / curScale;
+        const pad = BOX_LABEL_PAD_PX / curScale;
+        const yOffset = labelOffsetWorld(curVisual.labelFontSize, curScale);
+        const cornerR = 3 / curScale;
+        const boxH = fontSize + pad * 2;
+        const drawFont = `${fontSize}px ${BOX_LABEL_FONT_FAMILY}`;
+        ctx.save();
+        ctx.textBaseline = "top";
+        for (let i = 0; i < curLabels.length; i += 1) {
+          const item = curLabels[i];
+          const tw = measureGpuLabelWorldWidth(ctx, curVisual.labelFontSize, curScale, item.text);
+          const x = item.anchorXNorm * curW;
+          const y = item.anchorYNorm * curH - yOffset;
+          const boxW = tw + pad * 2;
+          ctx.font = drawFont;
+          if (item.opacity !== 1) ctx.globalAlpha = item.opacity;
+          ctx.fillStyle = item.color;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(x, y, boxW, boxH, cornerR);
+            ctx.fill();
+          } else {
+            ctx.fillRect(x, y, boxW, boxH);
+          }
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(item.text, x + pad, y + pad);
+          if (item.opacity !== 1) ctx.globalAlpha = 1;
+        }
+        ctx.restore();
+      }}
+    />
   );
 }

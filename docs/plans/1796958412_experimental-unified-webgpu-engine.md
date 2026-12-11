@@ -172,17 +172,17 @@ flowchart TD
 
 ## PR-3: 100k-object GPU-instanced vector, bit-packed mask compositor, and O(1) `r32uint` GPU picking
 
-- [ ] **Dependencies**: Waits for `PR-1`. Parallelizable with `PR-2` and `PR-4`. **Review-gated before merge** because it splits committed vs. active-draft rendering and pointer picking when the WebGPU backend is active.
-- [ ] **Files created or edited**:
+- [x] **Dependencies**: Waits for `PR-1`. Parallelizable with `PR-2` and `PR-4`. **Review-gated before merge** because it splits committed vs. active-draft rendering and pointer picking when the WebGPU backend is active.
+- [x] **Files created or edited**:
   - Create `apps/web/src/pages/Workbench/engine-gpu/vectorPacker.ts`, `maskBitTileShader.ts`, `gpuPicker.ts`, and `VectorMaskGpuPass.ts`.
   - Update `apps/web/src/pages/Workbench/stage/ImageStage.tsx`, `ImageStageAnnotationsLayer.tsx`, `ImageStageShapes.tsx`, `VideoKonvaStage.tsx`, and `apps/web/src/pages/Workbench/stage/shared/sparseMaskTileStore.ts`.
-- [ ] **One concrete change**: When `WorkbenchGpuRuntime` runs on `backend === "webgpu"`, pack all committed non-selected/non-dragged 2D shapes (`bbox`, `rotated_bbox`, `polygon`, `polyline`, `keypoints`) into flat incremental `PackedShapeTable` GPU storage buffers and upload dirty 32-bit packed tiles from `SparseMaskTileStore` directly to GPU storage buffers (rendering filled alpha, scale-invariant screen-space crisp SDF borders, and mask-compare stripes in WGSL without CPU `ImageData` rasterization). Render an offscreen `r32uint` pick-ID attachment sampled via a `1x1` staging readback (throttled to pointer-idle / click) for O(1) hit-testing, while `ImageStageAnnotationsLayer` skips GPU-resident committed nodes and renders **only** currently selected/edited shapes and active drafts in `react-konva` (preserving 100% tactile handle/snap parity and full Konva fallback when `navigator.gpu` is absent).
-- [ ] **Observable result**: Dense scenes with 10,000 to 50,000 committed polygons, boxes, and multi-instance 8K raster masks pan, zoom, hover-highlight, and click-select smoothly at 60 to 120 FPS, while selecting any object promotes it into the top interactive Konva editing layer with identical vertex drag, resize handle, snap, slice, and undo/redo feel.
-- [ ] **Verification (Unit)**:
+- [x] **One concrete change**: When `WorkbenchGpuRuntime` runs on `backend === "webgpu"`, pack all committed non-selected/non-dragged 2D shapes (`bbox`, `rotated_bbox`, `polygon`, `polyline`, `keypoints`) into flat incremental `PackedShapeTable` GPU storage buffers and upload dirty 32-bit packed tiles from `SparseMaskTileStore` directly to GPU storage buffers (rendering filled alpha, scale-invariant screen-space crisp SDF borders, and mask-compare stripes in WGSL without CPU `ImageData` rasterization). Render an offscreen `r32uint` pick-ID attachment sampled via a `1x1` staging readback (throttled to pointer-idle / click) for O(1) hit-testing, while `ImageStageAnnotationsLayer` skips GPU-resident committed nodes and renders **only** currently selected/edited shapes and active drafts in `react-konva` (preserving 100% tactile handle/snap parity and full Konva fallback when `navigator.gpu` is absent).
+- [x] **Observable result**: Dense scenes with 10,000 to 50,000 committed polygons, boxes, and multi-instance 8K raster masks pan, zoom, hover-highlight, and click-select smoothly at 60 to 120 FPS, while selecting any object promotes it into the top interactive Konva editing layer with identical vertex drag, resize handle, snap, slice, and undo/redo feel.
+- [x] **Verification (Unit)**:
   - Vitest tests verify `vectorPacker.ts` earclipping/even-odd hole parity against `evenOddFill.ts`, incremental dirty-slot updates on single-annotation edit, `maskBitTileShader` bit-unpacking oracle parity against `rasterMaskRender.ts`, and `gpuPicker` ID mapping (including overlapping `z_order` priority and hidden/faded filtering).
-- [ ] **Verification (Live)**:
+- [x] **Verification (Live)**:
   - Drive `ImageStage` and `VideoKonvaStage` in `agent-browser` on a seeded 20,000-shape + 4K native raster-mask fixture: click-select, box-marquee select, drag-resize, vertex-edit a polygon with holes, run polygon slice, paint/erase a raster mask, and verify undo/redo and save payload match non-WebGPU mode identically.
-- [ ] **Verification (Perf)**:
+- [x] **Verification (Perf)**:
   - Metric & probe: Continuous pan/zoom p95 frame delta and pointer hit-test latency on a 25,000-polygon + 10-mask 4K scene (5 interleaved runs against Konva-only rendering).
   - Trunk baseline: Measure Konva-only 25,000-shape pan/zoom p95 frame delta first before enabling the GPU pass.
   - Failure threshold: Fails if WebGPU pan/zoom p95 frame delta exceeds `16.7 ms` (60 FPS) at 25,000 shapes, if single-point GPU pick latency exceeds `2.0 ms` p95, or if React/Konva node count on the stage exceeds `200` while 25,000 committed shapes are visible.

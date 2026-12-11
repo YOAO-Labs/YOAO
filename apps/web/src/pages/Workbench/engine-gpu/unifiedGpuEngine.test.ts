@@ -1,15 +1,38 @@
+import type { Annotation } from "@/types";
 import { act, renderHook } from "@testing-library/react";
 import * as d from "typegpu/data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
+import { collectOuterRings } from "../stage/shared/geometry/evenOddFill";
+import { encodeCocoRle } from "../stage/shared/geometry/maskRle";
+import {
+  SparseMaskTileStore,
+  type SparseMaskTileBackend,
+} from "../stage/shared/sparseMaskTileStore";
 import { createWorkbenchMediaBudget } from "../stage/shared/workbenchMediaBudget";
 import {
   CLAHE_COMPUTE_AND_PRESENT_WGSL,
   RASTER_NORMALIZE_WGSL,
   TILE_COMPOSITE_WGSL,
 } from "./clahePipeline";
+import { GpuR32UintPicker } from "./gpuPicker";
+import {
+  BIT_MASK_TILE_WGSL,
+  GpuBitMaskTileInstanceSchema,
+  IncrementalBitMaskPacker,
+  packAlphaBytesToU32Words,
+  packBitBytesToU32Words,
+  packCompareCodesToU32Words,
+  readPackedCompareCodeOracle,
+  readPackedMaskBitOracle,
+} from "./maskBitTileShader";
 import { WorkbenchGpuRuntime } from "./runtime";
 import {
   ClaheUniformsSchema,
+  GPU_BUFFER_USAGE,
+  GPU_MAP_MODE,
+  GPU_SHADER_STAGE,
+  GPU_TEXTURE_USAGE,
   RasterNormalizeUniformsSchema,
   TileQuadInstanceSchema,
   ViewportUniformsSchema,
@@ -22,6 +45,19 @@ import {
   useUnifiedWebGpuExperiment,
   writeUnifiedWebGpuExperiment,
 } from "./unifiedGpuExperiment";
+import { VECTOR_INSTANCED_WGSL, VectorMaskGpuPass } from "./VectorMaskGpuPass";
+import {
+  GpuCircleInstanceSchema,
+  GpuObbInstanceSchema,
+  GpuSegmentInstanceSchema,
+  GpuTriangleVertexSchema,
+  IncrementalVectorScenePacker,
+  pointInOuterRingsEvenOdd,
+  pointInTriangulatedCoords,
+  selectDeclutteredLabels,
+  triangulateEvenOddRings,
+  VectorViewportUniformsSchema,
+} from "./vectorPacker";
 import { EXTERNAL_VIDEO_BLIT_WGSL, VideoExternalTextureBlitter } from "./videoExternalPipeline";
 import {
   clearVideoFrameGpuSinksForTesting,
@@ -31,6 +67,12 @@ import {
 } from "./videoFrameSinkRegistry";
 
 function createMockGpuEnvironment() {
+  const g = globalThis as Record<string, unknown>;
+  if (!g.GPUBufferUsage) g.GPUBufferUsage = GPU_BUFFER_USAGE;
+  if (!g.GPUTextureUsage) g.GPUTextureUsage = GPU_TEXTURE_USAGE;
+  if (!g.GPUShaderStage) g.GPUShaderStage = GPU_SHADER_STAGE;
+  if (!g.GPUMapMode) g.GPUMapMode = GPU_MAP_MODE;
+
   let lostResolver: ((info: GPUDeviceLostInfo) => void) | null = null;
   let destroyedCount = 0;
 
@@ -113,15 +155,28 @@ describe("TypeGPU schemas and resolved WGSL pipelines", () => {
     expect(d.sizeOf(TileQuadInstanceSchema)).toBe(48);
     expect(d.sizeOf(ClaheUniformsSchema)).toBe(40);
     expect(d.sizeOf(RasterNormalizeUniformsSchema)).toBe(32);
+    expect(d.sizeOf(VectorViewportUniformsSchema)).toBe(48);
+    expect(d.sizeOf(GpuObbInstanceSchema)).toBe(48);
+    expect(d.sizeOf(GpuTriangleVertexSchema)).toBe(32);
+    expect(d.sizeOf(GpuSegmentInstanceSchema)).toBe(48);
+    expect(d.sizeOf(GpuCircleInstanceSchema)).toBe(48);
+    expect(d.sizeOf(GpuBitMaskTileInstanceSchema)).toBe(48);
   });
 
-  it("resolves TypeGPU struct definitions cleanly into all three WGSL modules", () => {
+  it("resolves TypeGPU struct definitions cleanly into all WGSL modules", () => {
     expect(TILE_COMPOSITE_WGSL).toContain("fn vsTileComposite");
     expect(TILE_COMPOSITE_WGSL).toContain("worldRect: vec4f");
     expect(CLAHE_COMPUTE_AND_PRESENT_WGSL).toContain("fn buildHistogram");
     expect(CLAHE_COMPUTE_AND_PRESENT_WGSL).toContain("fn buildCdf");
     expect(CLAHE_COMPUTE_AND_PRESENT_WGSL).toContain("fn fsPresentPremultiplied");
     expect(RASTER_NORMALIZE_WGSL).toContain("fn normalizeMain");
+    expect(VECTOR_INSTANCED_WGSL).toContain("fn vsPolyTri");
+    expect(VECTOR_INSTANCED_WGSL).toContain("fn fsObbColor");
+    expect(VECTOR_INSTANCED_WGSL).toContain("fn fsSegmentPick");
+    expect(VECTOR_INSTANCED_WGSL).toContain("fn fsCirclePick");
+    expect(BIT_MASK_TILE_WGSL).toContain("fn vsBitMaskTile");
+    expect(BIT_MASK_TILE_WGSL).toContain("fn fsBitMaskColor");
+    expect(BIT_MASK_TILE_WGSL).toContain("fn fsBitMaskPick");
   });
 });
 
@@ -390,5 +445,468 @@ describe("VideoExternalTextureBlitter and VideoFrame GPU sink lifecycle (PR-2)",
         height: 1080,
       }),
     ).toBe(false);
+  });
+});
+
+describe("GPU vector triangulation, incremental dirty-slot packing, bit-masks, and r32uint picking (PR-3)", () => {
+  it("matches even-odd interior/exterior parity across concave polygons, multi-holes, and multi_polygon islands", () => {
+    const outerRings = collectOuterRings({
+      multiPolygon: [
+        {
+          points: [
+            [0.05, 0.05],
+            [0.55, 0.05],
+            [0.55, 0.25],
+            [0.35, 0.25],
+            [0.35, 0.45],
+            [0.55, 0.45],
+            [0.55, 0.65],
+            [0.05, 0.65],
+          ],
+          holes: [
+            [
+              [0.12, 0.12],
+              [0.26, 0.12],
+              [0.26, 0.28],
+              [0.12, 0.28],
+            ],
+            [
+              [0.12, 0.38],
+              [0.26, 0.38],
+              [0.26, 0.56],
+              [0.12, 0.56],
+            ],
+          ],
+        },
+        {
+          points: [
+            [0.65, 0.15],
+            [0.92, 0.15],
+            [0.88, 0.52],
+            [0.78, 0.36],
+            [0.68, 0.54],
+          ],
+        },
+      ],
+    });
+
+    const triCoords = triangulateEvenOddRings(outerRings);
+    expect(triCoords.length).toBeGreaterThan(18);
+    expect(triCoords.length % 6).toBe(0);
+
+    let insideCount = 0;
+    let outsideCount = 0;
+    for (let gy = 0; gy < 32; gy += 1) {
+      const py = 0.023 + gy * 0.029;
+      for (let gx = 0; gx < 32; gx += 1) {
+        const px = 0.019 + gx * 0.03;
+        const expected = pointInOuterRingsEvenOdd(px, py, outerRings);
+        const actual = pointInTriangulatedCoords(px, py, triCoords);
+        expect(actual).toBe(expected);
+        if (expected) insideCount += 1;
+        else outsideCount += 1;
+      }
+    }
+    expect(insideCount).toBeGreaterThan(100);
+    expect(outsideCount).toBeGreaterThan(400);
+  });
+
+  it("recompiles only mutated slots on single-annotation edit and declutters dense viewport labels", () => {
+    const packer = new IncrementalVectorScenePacker();
+    const makePoly = (idx: number, offset = 0): Annotation => {
+      const col = idx % 20;
+      const row = Math.floor(idx / 20);
+      const bx = 0.02 + col * 0.048 + offset;
+      const by = 0.02 + row * 0.048;
+      return {
+        id: `ann-${idx}`,
+        cls: idx % 2 === 0 ? "car" : "person",
+        source: "manual",
+        conf: 1,
+        x: bx,
+        y: by,
+        w: 0.035,
+        h: 0.035,
+        z_order: idx,
+        polygon: [
+          [bx, by],
+          [bx + 0.035, by],
+          [bx + 0.035, by + 0.035],
+          [bx + 0.018, by + 0.022],
+          [bx, by + 0.035],
+        ],
+      };
+    };
+
+    const boxes: Annotation[] = Array.from({ length: 300 }, (_, i) => makePoly(i));
+    const first = packer.packImageScene({
+      imgW: 3840,
+      imgH: 2160,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: boxes,
+      excludedIds: new Set(),
+    });
+    expect(first.shapeCount).toBe(300);
+    expect(first.recompiledShapeCount).toBe(300);
+    expect(first.reusedShapeCount).toBe(0);
+
+    const updatedBoxes = boxes.slice();
+    updatedBoxes[142] = makePoly(142, 0.004);
+    const second = packer.packImageScene({
+      imgW: 3840,
+      imgH: 2160,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: updatedBoxes,
+      excludedIds: new Set(),
+    });
+    expect(second.shapeCount).toBe(300);
+    expect(second.recompiledShapeCount).toBe(1);
+    expect(second.reusedShapeCount).toBe(299);
+    expect(second.revision).toBeGreaterThan(first.revision);
+
+    const decluttered = selectDeclutteredLabels({
+      candidates: second.candidateLabels,
+      imgW: 3840,
+      imgH: 2160,
+      panX: 0,
+      panY: 0,
+      scale: 0.35,
+      canvasWidth: 1280,
+      canvasHeight: 720,
+      maxLabels: 64,
+      hoveredId: "ann-12",
+    });
+    expect(decluttered.length).toBeLessThanOrEqual(64);
+    expect(decluttered[0]?.id).toBe("ann-12");
+  });
+
+  it("preserves exact bit-for-bit parity between SparseMaskTileStore packedBits, alpha, and compare codes", async () => {
+    const width = 512;
+    const height = 512;
+    const baseAlpha = new Uint8Array(width * height);
+    const baseRle = encodeCocoRle(baseAlpha, width, height);
+
+    const stubBackend: SparseMaskTileBackend = {
+      registerSession: vi.fn(),
+      releaseSession: vi.fn(),
+      decodeTile: vi.fn(async (sessionId, sha256, rect) => ({
+        sessionId,
+        sha256,
+        rect,
+        alpha: new Uint8Array(rect.width * rect.height),
+      })),
+      mergeTiles: vi.fn(),
+      morphologyRoi: vi.fn(),
+    };
+
+    const store = new SparseMaskTileStore({
+      sessionId: "sess-pr3",
+      sha256: "sha-pr3",
+      baseRle,
+      backend: stubBackend,
+    });
+
+    await store.brush({
+      cx: 150,
+      cy: 165,
+      radius: 34,
+      value: 255,
+      shape: "circle",
+    });
+    await store.lasso(
+      [
+        [200, 140],
+        [310, 150],
+        [290, 270],
+        [190, 260],
+      ],
+      255,
+    );
+    await store.brush({
+      cx: 165,
+      cy: 170,
+      radius: 12,
+      value: 0,
+      shape: "circle",
+    });
+
+    const tiles = store.getRenderableTiles();
+    expect(tiles.length).toBeGreaterThan(0);
+
+    let totalSetBits = 0;
+    for (const tile of tiles) {
+      expect(tile.packedBits).toBeInstanceOf(Uint8Array);
+      const pixelCount = tile.width * tile.height;
+      const fromBits = packBitBytesToU32Words(tile.packedBits!, pixelCount);
+      const fromAlpha = packAlphaBytesToU32Words(tile.alpha);
+      expect(fromBits.length).toBe(fromAlpha.length);
+
+      for (let i = 0; i < pixelCount; i += 1) {
+        const expected = tile.alpha[i] !== 0;
+        if (expected) totalSetBits += 1;
+        expect(readPackedMaskBitOracle(fromBits, 0, i)).toBe(expected);
+        expect(readPackedMaskBitOracle(fromAlpha, 0, i)).toBe(expected);
+      }
+    }
+    expect(totalSetBits).toBeGreaterThan(1500);
+    store.dispose();
+
+    const compareCodes = new Uint8Array(259);
+    for (let i = 0; i < compareCodes.length; i += 1) {
+      compareCodes[i] = (i * 7 + 3) & 3;
+    }
+    const compareWords = packCompareCodesToU32Words(compareCodes);
+    for (let i = 0; i < compareCodes.length; i += 1) {
+      expect(readPackedCompareCodeOracle(compareWords, 0, i)).toBe(compareCodes[i]);
+    }
+  });
+
+  it("maps r32uint pick IDs accurately across overlapping z_order shapes, masks, and Konva-promoted exclusions", async () => {
+    const maskPacker = new IncrementalBitMaskPacker();
+    const vecPacker = new IncrementalVectorScenePacker();
+
+    const maskCropAlpha = new Uint8Array(100 * 100).fill(255);
+    const masks = maskPacker.packMaskScene({
+      imgW: 1000,
+      imgH: 1000,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      annotationMaskRecords: [
+        {
+          id: "mask-under",
+          source: "annotation",
+          cacheKey: "mask-under:v1",
+          image: {} as CanvasImageSource,
+          preview: false,
+          sourceWidth: 1000,
+          sourceHeight: 1000,
+          bounds: { x: 0.2, y: 0.2, w: 0.1, h: 0.1 },
+          crop: { x: 200, y: 200, width: 100, height: 100, alpha: maskCropAlpha },
+          area: 10000,
+          componentCount: 1,
+          holeCount: 0,
+          boundaryPixelCount: 400,
+          zOrder: 0,
+          selected: false,
+        },
+      ],
+      visibleUserBoxById: new Map<string, Annotation>([
+        [
+          "mask-under",
+          {
+            id: "mask-under",
+            cls: "road",
+            source: "manual",
+            conf: 1,
+            x: 0.2,
+            y: 0.2,
+            w: 0.1,
+            h: 0.1,
+          },
+        ],
+      ]),
+      excludedIds: new Set(),
+      startingDrawRank: 0,
+      startingPickId: 1,
+    });
+
+    const userShapes: Annotation[] = [
+      {
+        id: "poly-low",
+        cls: "building",
+        source: "manual",
+        conf: 1,
+        x: 0.15,
+        y: 0.15,
+        w: 0.3,
+        h: 0.3,
+        z_order: 1,
+        polygon: [
+          [0.15, 0.15],
+          [0.45, 0.15],
+          [0.45, 0.45],
+          [0.15, 0.45],
+        ],
+      },
+      {
+        id: "poly-top",
+        cls: "car",
+        source: "manual",
+        conf: 1,
+        x: 0.22,
+        y: 0.22,
+        w: 0.12,
+        h: 0.12,
+        z_order: 5,
+        polygon: [
+          [0.22, 0.22],
+          [0.34, 0.22],
+          [0.34, 0.34],
+          [0.22, 0.34],
+        ],
+      },
+      {
+        id: "poly-selected-in-konva",
+        cls: "bus",
+        source: "manual",
+        conf: 1,
+        x: 0.2,
+        y: 0.2,
+        w: 0.2,
+        h: 0.2,
+        z_order: 99,
+        polygon: [
+          [0.2, 0.2],
+          [0.4, 0.2],
+          [0.4, 0.4],
+          [0.2, 0.4],
+        ],
+      },
+    ];
+
+    const vectors = vecPacker.packImageScene({
+      imgW: 1000,
+      imgH: 1000,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: userShapes,
+      excludedIds: new Set(["poly-selected-in-konva"]),
+      startingDrawRank: masks.nextDrawRank,
+      startingPickId: masks.nextPickId,
+    });
+
+    let simulatedGpuPickOut = vectors.pickIdToAnnotationId.indexOf("poly-top");
+    expect(simulatedGpuPickOut).toBeGreaterThan(0);
+    const readbackArray = new Uint32Array([simulatedGpuPickOut]);
+
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const env = createMockGpuEnvironment();
+    const richDevice = {
+      ...env.mockDevice,
+      createBuffer: vi.fn((desc: GPUBufferDescriptor) => ({
+        size: desc.size,
+        destroy: vi.fn(),
+        mapAsync: vi.fn(async () => undefined),
+        getMappedRange: vi.fn(() => readbackArray.buffer),
+        unmap: vi.fn(),
+      })),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createBindGroup: vi.fn(() => ({})),
+      createCommandEncoder: vi.fn(() => ({
+        beginRenderPass: vi.fn(() => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          draw: vi.fn(),
+          end: vi.fn(),
+        })),
+        copyTextureToBuffer: vi.fn(),
+        finish: vi.fn(() => ({})),
+      })),
+    } as unknown as GPUDevice;
+
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: async () =>
+          ({
+            ...env.mockAdapter,
+            requestDevice: async () => richDevice,
+          }) as unknown as GPUAdapter,
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+
+    const session = await runtime.acquireSession();
+    expect(session).not.toBeNull();
+
+    const pass = new VectorMaskGpuPass(runtime, session!);
+    pass.syncScene({
+      masks,
+      vectors,
+      imageWidth: 1000,
+      imageHeight: 1000,
+    });
+
+    const picker = new GpuR32UintPicker(runtime, session!);
+    const viewport = {
+      canvasWidth: 1000,
+      canvasHeight: 1000,
+      dpr: 1,
+      panX: 0,
+      panY: 0,
+      scale: 1,
+    };
+
+    const gpuPick = await picker.pickAtScreenPoint(pass, viewport, 250, 250);
+    expect(gpuPick.source).toBe("r32uint-gpu");
+    expect(gpuPick.annotationId).toBe("poly-top");
+
+    const cachedHit = picker.pickImmediateForPointerEvent({
+      cssX: 250.5,
+      cssY: 250.5,
+      normX: 0.2505,
+      normY: 0.2505,
+      imgW: 1000,
+      imgH: 1000,
+      scale: 1,
+      vectorPacker: vecPacker,
+      maskPacker,
+    });
+    expect(cachedHit.source).toBe("cached-hover");
+    expect(cachedHit.annotationId).toBe("poly-top");
+
+    const syncTopHit = picker.pickImmediateForPointerEvent({
+      cssX: 280,
+      cssY: 280,
+      normX: 0.28,
+      normY: 0.28,
+      imgW: 1000,
+      imgH: 1000,
+      scale: 1,
+      vectorPacker: vecPacker,
+      maskPacker,
+    });
+    expect(syncTopHit.source).toBe("packed-table-sync");
+    expect(syncTopHit.annotationId).toBe("poly-top");
+
+    const syncLowHit = picker.pickImmediateForPointerEvent({
+      cssX: 400,
+      cssY: 400,
+      normX: 0.4,
+      normY: 0.4,
+      imgW: 1000,
+      imgH: 1000,
+      scale: 1,
+      vectorPacker: vecPacker,
+      maskPacker,
+    });
+    expect(syncLowHit.annotationId).toBe("poly-low");
+
+    simulatedGpuPickOut = masks.pickIdToAnnotationId.indexOf("mask-under");
+    readbackArray[0] = simulatedGpuPickOut;
+    const maskGpuPick = await picker.pickAtScreenPoint(pass, viewport, 205, 205);
+    expect(maskGpuPick.annotationId).toBe("mask-under");
+
+    expect(runtime.getStatus(true).gpuVectorShapeCount).toBe(2);
+    expect(runtime.getStatus(true).gpuMaskTileCount).toBe(1);
+
+    picker.dispose();
+    pass.dispose();
+    expect(runtime.getStatus(true).gpuVectorShapeCount).toBe(0);
+    expect(runtime.getStatus(true).gpuMaskTileCount).toBe(0);
+    runtime.dispose();
+    coordinator.dispose();
   });
 });

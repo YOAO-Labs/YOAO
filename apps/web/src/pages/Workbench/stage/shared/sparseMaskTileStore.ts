@@ -87,6 +87,7 @@ export interface SparseMaskRenderableTile extends RasterMaskTileRect {
   tileX: number;
   tileY: number;
   alpha: Uint8Array;
+  packedBits?: Uint8Array;
   revision: number;
   dirty: boolean;
 }
@@ -1065,6 +1066,7 @@ export class SparseMaskTileStore {
         width: tile.width,
         height: tile.height,
         alpha: tile.alpha,
+        packedBits: tile.currentBits,
         revision: tile.revision,
         dirty: tile.dirty,
       }));

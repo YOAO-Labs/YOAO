@@ -1,13 +1,15 @@
-import type { ComponentProps } from "react";
+import { useMemo, type ComponentProps } from "react";
 import { Layer, Rect } from "react-konva";
 import type Konva from "konva";
 import type { Annotation, Keypoint, KeypointSchema, RotatedBboxGeometry } from "@/types";
 import type { AiBox } from "../../state/transforms";
+import type { GpuCommittedLabelBadge } from "../../engine-gpu/unifiedGpuExperiment";
 import { buildLabelText, resolveAnnotationVisual, shouldShowLabel } from "../annotationVisual";
 import { displayClassName } from "../colors";
 import { resolveObjectColorForCanvas, useObjectColorMode } from "../../state/objectColorModeStore";
 import { shouldRenderImageAnnotationShape } from "../ImageStage.helpers";
 import {
+  GpuCommittedLabelsBatchShape,
   KonvaBox,
   KonvaKeypoint,
   KonvaPolygon,
@@ -62,6 +64,9 @@ export interface ImageStageAnnotationsLayerProps {
   onUserShapeClick: (id: string, evt?: Konva.KonvaEventObject<MouseEvent>) => void;
   onCommitPolygonGeometry?: (id: string, before: Pt[], after: Pt[]) => void;
   onCommitKeypointGeometry?: (id: string, before: Keypoint[], after: Keypoint[]) => void;
+  gpuActiveKonvaIds?: ReadonlySet<string> | null;
+  gpuCommittedLabels?: readonly GpuCommittedLabelBadge[];
+  gpuHandlesCompareTiles?: boolean;
 }
 
 export function ImageStageAnnotationsLayer({
@@ -99,17 +104,65 @@ export function ImageStageAnnotationsLayer({
   onUserShapeClick,
   onCommitPolygonGeometry,
   onCommitKeypointGeometry,
+  gpuActiveKonvaIds = null,
+  gpuCommittedLabels = [],
+  gpuHandlesCompareTiles = false,
 }: ImageStageAnnotationsLayerProps) {
   const objectColorState = useObjectColorMode();
+  const konvaPredMasks = useMemo(
+    () =>
+      gpuActiveKonvaIds
+        ? gpuActiveKonvaIds.size === 0
+          ? []
+          : displayedPredictionMaskRecords.filter((record) => gpuActiveKonvaIds.has(record.id))
+        : displayedPredictionMaskRecords,
+    [displayedPredictionMaskRecords, gpuActiveKonvaIds],
+  );
+  const konvaRasterMasks = useMemo(
+    () =>
+      gpuActiveKonvaIds
+        ? gpuActiveKonvaIds.size === 0
+          ? []
+          : displayedRasterMaskRecords.filter((record) => gpuActiveKonvaIds.has(record.id))
+        : displayedRasterMaskRecords,
+    [displayedRasterMaskRecords, gpuActiveKonvaIds],
+  );
+  const konvaAiBoxes = useMemo(
+    () =>
+      gpuActiveKonvaIds
+        ? gpuActiveKonvaIds.size === 0
+          ? []
+          : aiBoxes.filter(
+              (box) => box.geometry?.type !== "raster_mask" && gpuActiveKonvaIds.has(box.id),
+            )
+        : aiBoxes.filter((box) => box.geometry?.type !== "raster_mask"),
+    [aiBoxes, gpuActiveKonvaIds],
+  );
+  const konvaUserBoxes = useMemo(() => {
+    if (!gpuActiveKonvaIds) return visibleSortedUserBoxes;
+    if (gpuActiveKonvaIds.size === 0) return [];
+    if (gpuActiveKonvaIds.size <= 64) {
+      const picked: Annotation[] = [];
+      for (const id of gpuActiveKonvaIds) {
+        const found = visibleUserBoxById.get(id);
+        if (found) picked.push(found);
+      }
+      picked.sort((a, c) => (a.z_order ?? 0) - (c.z_order ?? 0));
+      return picked;
+    }
+    return visibleSortedUserBoxes.filter((box) => gpuActiveKonvaIds.has(box.id));
+  }, [gpuActiveKonvaIds, visibleSortedUserBoxes, visibleUserBoxById]);
+  const konvaSiblingBoxes = gpuActiveKonvaIds ? [] : siblingHighlightChildBoxes;
+
   return (
     <>
       <ContentLayer
-        empty={!displayedPredictionMaskRecords.length && !displayedRasterMaskRecords.length}
+        empty={!konvaPredMasks.length && !konvaRasterMasks.length}
         name="image-mask"
         listening={false}
         imageSmoothingEnabled={false}
       >
-        {displayedPredictionMaskRecords.map((record) => {
+        {konvaPredMasks.map((record) => {
           const candidate = aiBoxes.find((box) => box.id === record.id);
           if (!candidate) return null;
           const color = resolveObjectColorForCanvas(candidate.id, candidate.cls, objectColorState);
@@ -139,7 +192,7 @@ export function ImageStageAnnotationsLayer({
             />
           );
         })}
-        {displayedRasterMaskRecords.map((record) => {
+        {konvaRasterMasks.map((record) => {
           const annotation = visibleUserBoxById.get(record.id);
           const color = resolveObjectColorForCanvas(
             record.id,
@@ -178,6 +231,7 @@ export function ImageStageAnnotationsLayer({
 
       <MaskCompareTileLayer
         store={maskCompareStore}
+        enabled={!gpuHandlesCompareTiles}
         viewport={
           viewportBBox
             ? {
@@ -190,70 +244,78 @@ export function ImageStageAnnotationsLayer({
         }
       />
 
-      <ContentLayer
-        empty={!aiBoxes.length}
-        name="ai"
-        listening={selectActive && !hasPolygonSliceSession}
-      >
-        {aiBoxes
-          .filter((box) => box.geometry?.type !== "raster_mask")
-          .map((b) =>
-            b.polyline && b.polyline.length >= 2 ? (
-              <KonvaPolyline
-                key={b.id}
-                b={b}
-                isAi
-                selected={selSet.has(b.id)}
-                faded={fadedAiIds?.has(b.id) ?? false}
-                fadedOpacity={fadedOpacity}
-                visual={annotationVisual}
-                imgW={imgW}
-                imgH={imgH}
-                scale={scale}
-                points={b.polyline as Pt[]}
-                onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-              />
-            ) : b.polygon && b.polygon.length >= 3 ? (
-              <KonvaPolygon
-                key={b.id}
-                b={b}
-                isAi
-                selected={selSet.has(b.id)}
-                faded={fadedAiIds?.has(b.id) ?? false}
-                fadedOpacity={fadedOpacity}
-                visual={annotationVisual}
-                imgW={imgW}
-                imgH={imgH}
-                scale={scale}
-                onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-              />
-            ) : (
-              <KonvaBox
-                key={b.id}
-                b={b}
-                isAi
-                selected={selSet.has(b.id)}
-                faded={fadedAiIds?.has(b.id) ?? false}
-                fadedOpacity={fadedOpacity}
-                visual={annotationVisual}
-                editable={!readOnly}
-                imgW={imgW}
-                imgH={imgH}
-                scale={scale}
-                onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
-                onMoveStart={null}
-                onResizeStart={null}
-              />
-            ),
-          )}
+      <ContentLayer empty={!gpuCommittedLabels.length} name="gpu-labels" listening={false}>
+        <GpuCommittedLabelsBatchShape
+          labels={gpuCommittedLabels}
+          imgW={imgW}
+          imgH={imgH}
+          scale={scale}
+          visual={annotationVisual}
+        />
       </ContentLayer>
 
       <ContentLayer
-        empty={!visibleSortedUserBoxes.length && !siblingHighlightChildBoxes.length}
+        empty={!konvaAiBoxes.length}
+        name="ai"
+        listening={selectActive && !hasPolygonSliceSession}
+      >
+        {konvaAiBoxes.map((b) =>
+          b.polyline && b.polyline.length >= 2 ? (
+            <KonvaPolyline
+              key={b.id}
+              b={b}
+              isAi
+              selected={selSet.has(b.id)}
+              faded={fadedAiIds?.has(b.id) ?? false}
+              fadedOpacity={fadedOpacity}
+              visual={annotationVisual}
+              imgW={imgW}
+              imgH={imgH}
+              scale={scale}
+              points={b.polyline as Pt[]}
+              onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
+            />
+          ) : b.polygon && b.polygon.length >= 3 ? (
+            <KonvaPolygon
+              key={b.id}
+              b={b}
+              isAi
+              selected={selSet.has(b.id)}
+              faded={fadedAiIds?.has(b.id) ?? false}
+              fadedOpacity={fadedOpacity}
+              visual={annotationVisual}
+              imgW={imgW}
+              imgH={imgH}
+              scale={scale}
+              onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
+            />
+          ) : (
+            <KonvaBox
+              key={b.id}
+              b={b}
+              isAi
+              selected={selSet.has(b.id)}
+              faded={fadedAiIds?.has(b.id) ?? false}
+              fadedOpacity={fadedOpacity}
+              visual={annotationVisual}
+              editable={!readOnly}
+              imgW={imgW}
+              imgH={imgH}
+              scale={scale}
+              onClick={(evt) => onSelectBox(b.id, { shift: !!evt?.evt?.shiftKey })}
+              onMoveStart={null}
+              onResizeStart={null}
+            />
+          ),
+        )}
+      </ContentLayer>
+
+      <ContentLayer
+        empty={!konvaUserBoxes.length && !konvaSiblingBoxes.length}
         name="user"
         listening={userLayerListening && !hasBoundaryTrace && !hasPolygonSliceSession}
       >
-        {visibleSortedUserBoxes.map((b) => {
+        {konvaUserBoxes.map((b) => {
           if (!shouldRenderImageAnnotationShape(b)) return null;
           const ov = overrideGeom(b.id);
           const display: Annotation = ov ? { ...b, ...ov } : b;
@@ -571,7 +633,7 @@ export function ImageStageAnnotationsLayer({
             />
           );
         })}
-        {siblingHighlightChildBoxes.map((b) => (
+        {konvaSiblingBoxes.map((b) => (
           <Rect
             key={`sibling-${b.id}`}
             x={b.x * imgW - 6 / scale}

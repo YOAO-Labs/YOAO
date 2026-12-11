@@ -66,13 +66,13 @@ function TileImage({ tile }: { tile: MaskCompareRenderableTile }) {
   );
 }
 
-export function MaskCompareTileLayer({
-  store,
-  viewport,
-}: {
-  store: MaskCompareTileStore | null | undefined;
-  viewport: MaskCompareViewportRect | null | undefined;
-}) {
+const EMPTY_COMPARE_TILES: readonly MaskCompareRenderableTile[] = [];
+
+export function useMaskCompareViewportTiles(
+  store: MaskCompareTileStore | null | undefined,
+  viewport: MaskCompareViewportRect | null | undefined,
+  enabled = true,
+): readonly MaskCompareRenderableTile[] {
   const [loaded, setLoaded] = useState<{
     store: MaskCompareTileStore;
     mode: MaskCompareTileStore["mode"];
@@ -81,9 +81,9 @@ export function MaskCompareTileLayer({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const storeMode = store?.mode;
-  const signature = store && viewport ? store.viewportSignature(viewport) : null;
+  const signature = enabled && store && viewport ? store.viewportSignature(viewport) : null;
   useEffect(() => {
-    if (!store || !signature || !viewportRef.current) {
+    if (!enabled || !store || !signature || !viewportRef.current) {
       setLoaded(null);
       return;
     }
@@ -111,12 +111,33 @@ export function MaskCompareTileLayer({
       active = false;
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [signature, store, storeMode]);
-  if (!store || loaded?.store !== store || loaded.mode !== store.mode || loaded.tiles.length === 0)
-    return null;
+  }, [enabled, signature, store, storeMode]);
+  if (
+    !enabled ||
+    !store ||
+    loaded?.store !== store ||
+    loaded.mode !== store.mode ||
+    loaded.tiles.length === 0
+  ) {
+    return EMPTY_COMPARE_TILES;
+  }
+  return loaded.tiles;
+}
+
+export function MaskCompareTileLayer({
+  store,
+  viewport,
+  enabled = true,
+}: {
+  store: MaskCompareTileStore | null | undefined;
+  viewport: MaskCompareViewportRect | null | undefined;
+  enabled?: boolean;
+}) {
+  const tiles = useMaskCompareViewportTiles(store, viewport, enabled);
+  if (tiles.length === 0) return null;
   return (
     <Layer name="mask-compare" listening={false}>
-      {loaded.tiles.map((tile) => (
+      {tiles.map((tile) => (
         <TileImage key={tile.key} tile={tile} />
       ))}
     </Layer>

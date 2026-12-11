@@ -69,6 +69,36 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+export interface GpuCommittedLabelBadge {
+  readonly id: string;
+  readonly text: string;
+  readonly color: string;
+  readonly anchorXNorm: number;
+  readonly anchorYNorm: number;
+  readonly opacity: number;
+}
+
+export interface GpuDeclutteredLabelViewportQuery {
+  readonly panX: number;
+  readonly panY: number;
+  readonly scale: number;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly hoveredId?: string | null;
+}
+
+export interface GpuStagePickController {
+  readonly backend: "webgpu";
+  readonly sceneRevision: number;
+  pickImmediateAtClient(clientX: number, clientY: number, containerRect: DOMRect): string | null;
+  probeHoverAtClient(
+    clientX: number,
+    clientY: number,
+    containerRect: DOMRect,
+  ): Promise<string | null>;
+  getDeclutteredLabels(query: GpuDeclutteredLabelViewportQuery): readonly GpuCommittedLabelBadge[];
+}
+
 export function useUnifiedWebGpuExperiment(): boolean {
   return useSyncExternalStore(
     subscribe,

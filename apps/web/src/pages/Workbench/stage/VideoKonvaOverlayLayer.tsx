@@ -16,6 +16,7 @@ interface VideoKonvaOverlayLayerProps {
   scale: number;
   visual: AnnotationVisualConfig;
   isPlaybackActive?: boolean;
+  useBatchLabels?: boolean;
 }
 
 const playbackTextWidthCache = new Map<string, number>();
@@ -37,22 +38,47 @@ function VideoKonvaOverlayLayerComponent({
   scale,
   visual,
   isPlaybackActive = false,
+  useBatchLabels = false,
 }: VideoKonvaOverlayLayerProps) {
   const labelFontSize = visual.labelFontSize / scale;
   const draftDash = useMemo(() => [6 / scale, 4 / scale], [scale]);
   const playbackLayerRef = useRef<Konva.Layer>(null);
   const playbackDataRef = useRef({ labels, size, scale, visual, labelFontSize });
   playbackDataRef.current = { labels, size, scale, visual, labelFontSize };
+  const batchActive = isPlaybackActive || useBatchLabels;
 
   useEffect(() => {
-    if (isPlaybackActive) {
+    if (batchActive) {
       playbackLayerRef.current?.batchDraw();
     }
-  }, [isPlaybackActive, labels, size, scale, visual, labelFontSize]);
+  }, [batchActive, labels, size, scale, visual, labelFontSize]);
 
-  if (isPlaybackActive) {
+  if (batchActive) {
     return (
       <Layer ref={playbackLayerRef} name="overlay" listening={false}>
+        {!isPlaybackActive &&
+          pendingDraft &&
+          (() => {
+            const hex = colorToHex(classColor(pendingDraft.className));
+            const g = pendingDraft.geom;
+            return (
+              <Rect
+                name="video-pending-draft"
+                x={g.x * size.w}
+                y={g.y * size.h}
+                width={g.w * size.w}
+                height={g.h * size.h}
+                stroke={hex}
+                strokeWidth={screenToWorld(strokeWidthFor(false, visual), scale)}
+                dash={draftDash}
+                fill={hexToRgba(hex, fillAlpha(false, visual))}
+                opacity={0.9}
+                perfectDrawEnabled={false}
+                shadowForStrokeEnabled={false}
+                listening={false}
+              />
+            );
+          })()}
         <Shape
           name="video-playback-labels-batch"
           listening={false}

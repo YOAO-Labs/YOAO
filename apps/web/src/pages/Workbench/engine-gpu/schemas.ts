@@ -112,6 +112,9 @@ export interface WorkbenchGpuStatus {
   readonly ingestedVideoFrames: number;
   readonly closedVideoFrames: number;
   readonly externalImportFailures: number;
+  readonly gpuVectorShapeCount: number;
+  readonly gpuMaskTileCount: number;
+  readonly lastPickLatencyMs: number | null;
 }
 
 export interface GpuViewportTransform {

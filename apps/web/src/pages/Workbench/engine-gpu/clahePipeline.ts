@@ -23,6 +23,7 @@ import {
   type TileQuadInstanceInput,
 } from "./schemas";
 import { GpuTileAtlas } from "./tileAtlas";
+import type { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
   closeVideoFrameDeterministically,
   isVideoFrameInstance,
@@ -392,6 +393,7 @@ export interface WebGpuClaheFrameRequest {
   readonly tiles: readonly GpuTileDrawEntry[];
   readonly smoothing: boolean;
   readonly enhanceParams: MediaEnhanceFullParams;
+  readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
 }
 
 function measureImageDimensions(
@@ -1156,6 +1158,15 @@ export class WebGpuClaheSurfaceRenderer {
     outPass.setBindGroup(0, this.claheBindGroup!);
     outPass.draw(3);
     outPass.end();
+
+    if (request.vectorMaskOverlay) {
+      request.vectorMaskOverlay.encodeColorOverlayPass(
+        enc,
+        targetView,
+        viewport,
+        presentPipeline === this.presentStraightRgbaPipeline,
+      );
+    }
 
     return enc;
   }

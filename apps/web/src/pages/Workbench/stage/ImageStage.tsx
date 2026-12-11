@@ -32,7 +32,7 @@ import { polygonSliceUnavailableReason } from "./shared/geometry/polygonSlice";
 import { CanvasDrawingLayer } from "./CanvasDrawingLayer";
 import { MaskOverlayLayer } from "./overlays/MaskOverlayLayer";
 import { TiledMaskOverlayLayer } from "./overlays/TiledMaskOverlayLayer";
-import { MaskCompareTileLayer } from "./overlays/MaskCompareTileLayer";
+import { useMaskCompareViewportTiles } from "./overlays/MaskCompareTileLayer";
 import {
   maskCompareCompanionVisible,
   type MaskCompareTileStore,
@@ -78,7 +78,16 @@ import {
   useMediaEnhanceAdvanced,
 } from "./shared/mediaImageEnhancer";
 import { LazyMediaGpuUnderlay } from "../engine-gpu/LazyMediaGpuUnderlay";
-import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
+import type {
+  MediaGpuMaskSceneInput,
+  MediaGpuVectorSceneInput,
+} from "../engine-gpu/MediaGpuUnderlay";
+import {
+  useUnifiedWebGpuExperiment,
+  type GpuCommittedLabelBadge,
+  type GpuStagePickController,
+} from "../engine-gpu/unifiedGpuExperiment";
+import { useObjectColorMode } from "../state/objectColorModeStore";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -87,6 +96,7 @@ import { ImageStageOverlayLayer, SamRefineButton } from "./image/ImageStageOverl
 import { useImageStageOverviewSource } from "./image/useImageStageOverviewSource";
 import { useImageStagePointerDrag } from "./image/useImageStagePointerDrag";
 import type { Geom, SamCandidateShape } from "./image/imageStageTypes";
+import type { SparseMaskRenderableTile } from "./shared/sparseMaskTileStore";
 import styles from "./ImageStage.module.css";
 
 interface ImageStageProps {
@@ -204,6 +214,13 @@ interface ImageStageProps {
 
 const MASK_OPERATION_PREVIEW_COLOR = [245, 158, 11] as const;
 const MASK_INSTANCE_PREVIEW_COLOR = [14, 165, 233] as const;
+const EMPTY_GPU_LABELS: readonly GpuCommittedLabelBadge[] = [];
+const EMPTY_RASTER_MASK_RECORDS: readonly RasterMaskRenderRecord<"annotation">[] = [];
+const EMPTY_PREDICTION_MASK_RECORDS: readonly RasterMaskRenderRecord<"prediction">[] = [];
+const EMPTY_SAM_MASK_RECORDS: readonly RasterMaskRenderRecord<"interactive">[] = [];
+const EMPTY_RASTER_MASK_STATUS_BY_ID: ReadonlyMap<string, RasterMaskRecordStatus> = new Map();
+const EMPTY_TILED_EDITOR_TILES: readonly SparseMaskRenderableTile[] = [];
+const EMPTY_AI_BOXES: AiBox[] = [];
 
 function ImageCanvasStage({
   hasSource,
@@ -220,9 +237,9 @@ function ImageCanvasStage({
 export function ImageStage({
   resourceCoordinator,
   maskCompareStore,
-  rasterMaskRecords = [],
-  predictionRasterMaskRecords = [],
-  rasterMaskStatusById = new Map(),
+  rasterMaskRecords = EMPTY_RASTER_MASK_RECORDS,
+  predictionRasterMaskRecords = EMPTY_PREDICTION_MASK_RECORDS,
+  rasterMaskStatusById = EMPTY_RASTER_MASK_STATUS_BY_ID,
   onRetryRasterMask,
   maskReadOnly = false,
   tiledMaskOverviewRecord,
@@ -267,7 +284,7 @@ export function ImageStage({
   onCommitRotateBbox,
   onSamPrompt,
   samCandidates,
-  samMaskRecords = [],
+  samMaskRecords = EMPTY_SAM_MASK_RECORDS,
   onSelectSamMaskCandidate,
   samActiveIdx = 0,
   samSessionPoints,
@@ -342,7 +359,16 @@ export function ImageStage({
   const stageRef = useRef<Konva.Stage>(null);
   const bgLayerRef = useRef<Konva.Layer>(null);
   const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+  const objectColorState = useObjectColorMode();
   const [gpuUnderlayPresenting, setGpuUnderlayPresenting] = useState(false);
+  const [gpuPickController, setGpuPickController] = useState<GpuStagePickController | null>(null);
+  const [hoveredGpuId, setHoveredGpuId] = useState<string | null>(null);
+  const hoverProbePendingRef = useRef<{ clientX: number; clientY: number; rafId: number | null }>({
+    clientX: 0,
+    clientY: 0,
+    rafId: null,
+  });
+  const gpuVectorActive = gpuUnderlayPresenting && gpuPickController !== null;
   const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
   const mediaEnhanceParams = useMemo(
     () => resolveMediaEnhanceFullParams(workbenchConfig.image.cssImageFilter, mediaEnhanceAdvanced),
@@ -430,12 +456,15 @@ export function ImageStage({
     source: "ai",
   })
     ? samMaskRecords
-    : [];
+    : EMPTY_SAM_MASK_RECORDS;
+  const canonicalAiBoxes = aiBoxes.length === 0 ? EMPTY_AI_BOXES : aiBoxes;
   const displayedPredictionMaskRecords = useMemo(() => {
-    if (!maskCompareCompanionVisible(maskCompareStore?.display, { source: "ai" })) return [];
-    const visible = new Set(aiBoxes.map((box) => box.id));
+    if (!maskCompareCompanionVisible(maskCompareStore?.display, { source: "ai" })) {
+      return EMPTY_PREDICTION_MASK_RECORDS;
+    }
+    const visible = new Set(canonicalAiBoxes.map((box) => box.id));
     return predictionRasterMaskRecords.filter((record) => visible.has(record.id));
-  }, [aiBoxes, maskCompareStore, predictionRasterMaskRecords]);
+  }, [canonicalAiBoxes, maskCompareStore, predictionRasterMaskRecords]);
   const maskCompareActive = !!maskCompareStore?.display;
   const rasterMaskIssues = useMemo(
     () =>
@@ -499,9 +528,27 @@ export function ImageStage({
   useEffect(() => {
     setPolygonCursor(null);
     setSnapIndicator(null);
+    setHoveredGpuId(null);
     rightDownRef.current = null;
     closeContextMenu();
   }, [closeContextMenu, imageIdentity]);
+
+  useEffect(() => {
+    if (!gpuVectorActive || !selectActive) {
+      setHoveredGpuId(null);
+    }
+  }, [gpuVectorActive, selectActive]);
+
+  useEffect(
+    () => () => {
+      const pending = hoverProbePendingRef.current;
+      if (pending.rafId !== null) {
+        window.cancelAnimationFrame(pending.rafId);
+        pending.rafId = null;
+      }
+    },
+    [],
+  );
 
   const toImg = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -750,6 +797,16 @@ export function ImageStage({
       }
     }
     if (tool === "select" && !spacePan) {
+      if (gpuVectorActive && gpuPickController && e.evt.button === 0) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        const gpuHitId = rect
+          ? gpuPickController.pickImmediateAtClient(e.evt.clientX, e.evt.clientY, rect)
+          : null;
+        if (gpuHitId) {
+          onSelectBox(gpuHitId, { shift: e.evt.shiftKey });
+          return;
+        }
+      }
       const hit =
         pickTopRasterMaskAt(displayedRasterMaskRecords, pt) ??
         pickTopRasterMaskAt(displayedPredictionMaskRecords, pt);
@@ -831,6 +888,34 @@ export function ImageStage({
     } else if (maskCursorVisibleRef.current) {
       updateMaskCursor(null);
     }
+    if (
+      gpuVectorActive &&
+      gpuPickController &&
+      selectActive &&
+      !spacePan &&
+      !drag &&
+      !polygonSlice.session &&
+      !boundaryTrace.trace
+    ) {
+      const pending = hoverProbePendingRef.current;
+      pending.clientX = e.evt.clientX;
+      pending.clientY = e.evt.clientY;
+      if (pending.rafId === null) {
+        pending.rafId = window.requestAnimationFrame(() => {
+          pending.rafId = null;
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (!rect || !gpuPickController) return;
+          void gpuPickController
+            .probeHoverAtClient(pending.clientX, pending.clientY, rect)
+            .then((nextId) => {
+              setHoveredGpuId((prev) => (prev === nextId ? prev : nextId));
+            })
+            .catch(() => undefined);
+        });
+      }
+    } else if (hoveredGpuId !== null) {
+      setHoveredGpuId(null);
+    }
   };
 
   const containerCursor =
@@ -839,7 +924,9 @@ export function ImageStage({
       : tool === "hand" || spacePan
         ? "grab"
         : tool === "select"
-          ? WORKBENCH_SELECT_CURSOR
+          ? hoveredGpuId && !drag
+            ? "pointer"
+            : WORKBENCH_SELECT_CURSOR
           : tool === "canvas"
             ? WORKBENCH_CROSSHAIR_CURSOR
             : tool === "mask"
@@ -1059,11 +1146,15 @@ export function ImageStage({
         y: evt.clientY - rect.top,
       });
       const hitId = findContextMenuAnnotationId(hitNode);
+      const gpuHitId =
+        gpuVectorActive && gpuPickController
+          ? gpuPickController.pickImmediateAtClient(evt.clientX, evt.clientY, rect)
+          : null;
       const imagePoint = toImg(evt.clientX, evt.clientY);
       const rasterHit = imagePoint
         ? pickTopRasterMaskAt(displayedRasterMaskRecords, imagePoint)
         : null;
-      const targetId = hitId ?? rasterHit?.id ?? null;
+      const targetId = hitId ?? gpuHitId ?? rasterHit?.id ?? null;
       const target = targetId
         ? (userBoxes.find((annotation) => annotation.id === targetId) ?? null)
         : null;
@@ -1078,6 +1169,8 @@ export function ImageStage({
       closeContextMenu,
       contextMenu.openFor,
       displayedRasterMaskRecords,
+      gpuPickController,
+      gpuVectorActive,
       keypointDraftPending,
       onSelectBox,
       readOnly,
@@ -1086,6 +1179,136 @@ export function ImageStage({
       userBoxes,
     ],
   );
+
+  const gpuActiveOverlayIds = useMemo(() => {
+    const ids = new Set<string>(selSet);
+    if (drag && "id" in drag && typeof drag.id === "string") {
+      ids.add(drag.id);
+    }
+    if (nudgeMap) {
+      for (const id of nudgeMap.keys()) ids.add(id);
+    }
+    if (pendingGeomMap) {
+      for (const id of pendingGeomMap.keys()) ids.add(id);
+    }
+    if (polygonSlice.session?.source.id) {
+      ids.add(polygonSlice.session.source.id);
+    }
+    return ids;
+  }, [drag, nudgeMap, pendingGeomMap, polygonSlice.session?.source.id, selSet]);
+
+  const gpuCompareViewport = useMemo(
+    () =>
+      viewportBBox && imgW > 0 && imgH > 0
+        ? {
+            x: viewportBBox.minX * imgW,
+            y: viewportBBox.minY * imgH,
+            width: (viewportBBox.maxX - viewportBBox.minX) * imgW,
+            height: (viewportBBox.maxY - viewportBBox.minY) * imgH,
+          }
+        : null,
+    [imgH, imgW, viewportBBox],
+  );
+  const gpuCompareTiles = useMaskCompareViewportTiles(
+    maskCompareStore,
+    gpuCompareViewport,
+    unifiedGpuEnabled && gpuVectorActive,
+  );
+  const gpuHandlesTiledMaskEditor =
+    !maskCompareActive &&
+    tool === "mask" &&
+    Boolean(maskEditor?.active && maskEditor.backend === "tiled" && !tiledMaskOverviewRecord);
+
+  const gpuVectorSceneInput = useMemo<MediaGpuVectorSceneInput | null>(() => {
+    if (!unifiedGpuEnabled || imgW <= 0 || imgH <= 0) return null;
+    return {
+      imgW,
+      imgH,
+      visual: annotationVisual,
+      fadedOpacity: workbenchConfig.image.fadedOpacity,
+      objectColorState,
+      keypointSchema,
+      aiBoxes: canonicalAiBoxes,
+      fadedAiIds,
+      visibleSortedUserBoxes,
+      siblingHighlightChildBoxes,
+      excludedIds: gpuActiveOverlayIds,
+    };
+  }, [
+    annotationVisual,
+    canonicalAiBoxes,
+    fadedAiIds,
+    gpuActiveOverlayIds,
+    imgH,
+    imgW,
+    keypointSchema,
+    objectColorState,
+    siblingHighlightChildBoxes,
+    unifiedGpuEnabled,
+    visibleSortedUserBoxes,
+    workbenchConfig.image.fadedOpacity,
+  ]);
+
+  const gpuMaskSceneInput = useMemo<MediaGpuMaskSceneInput | null>(() => {
+    if (!unifiedGpuEnabled || imgW <= 0 || imgH <= 0) return null;
+    return {
+      imgW,
+      imgH,
+      visual: annotationVisual,
+      fadedOpacity: workbenchConfig.image.fadedOpacity,
+      objectColorState,
+      aiBoxes: canonicalAiBoxes,
+      fadedAiIds,
+      visibleUserBoxById,
+      predictionMaskRecords: displayedPredictionMaskRecords,
+      annotationMaskRecords: displayedRasterMaskRecords,
+      tiledEditorTiles: gpuHandlesTiledMaskEditor
+        ? (maskEditor?.tiledTiles ?? EMPTY_TILED_EDITOR_TILES)
+        : EMPTY_TILED_EDITOR_TILES,
+      tiledEditorColor: maskEditorColor,
+      tiledEditorOpacity: annotationVisual.fillOpacitySelected,
+      compareTiles: gpuCompareTiles,
+      excludedIds: gpuActiveOverlayIds,
+    };
+  }, [
+    annotationVisual,
+    canonicalAiBoxes,
+    displayedPredictionMaskRecords,
+    displayedRasterMaskRecords,
+    fadedAiIds,
+    gpuActiveOverlayIds,
+    gpuCompareTiles,
+    gpuHandlesTiledMaskEditor,
+    imgH,
+    imgW,
+    maskEditor?.tiledTiles,
+    maskEditorColor,
+    objectColorState,
+    unifiedGpuEnabled,
+    visibleUserBoxById,
+    workbenchConfig.image.fadedOpacity,
+  ]);
+
+  const gpuCommittedLabels = useMemo(() => {
+    if (!gpuVectorActive || !gpuPickController) return EMPTY_GPU_LABELS;
+    return gpuPickController.getDeclutteredLabels({
+      panX: vp.tx,
+      panY: vp.ty,
+      scale: vp.scale,
+      canvasWidth: vpSize.w,
+      canvasHeight: vpSize.h,
+      hoveredId: hoveredGpuId,
+    });
+  }, [
+    gpuPickController,
+    gpuVectorActive,
+    hoveredGpuId,
+    vp.scale,
+    vp.tx,
+    vp.ty,
+    vpSize.h,
+    vpSize.w,
+  ]);
 
   const keyboardMenuTarget =
     !readOnly && !keypointDraftPending && !polygonSlice.session && !isSelectedAi
@@ -1133,6 +1356,7 @@ export function ImageStage({
       onMouseLeave={() => {
         onCursorMove(null);
         setSnapIndicator(null);
+        setHoveredGpuId(null);
         updateMaskCursor(null);
       }}
       onContextMenu={handleContextMenu}
@@ -1240,7 +1464,10 @@ export function ImageStage({
           tileRevision={imageTiles.revision}
           imageSmoothingEnabled={workbenchConfig.image.smoothImage}
           mediaEnhance={mediaEnhanceParams}
+          vectorSceneInput={gpuVectorSceneInput}
+          maskSceneInput={gpuMaskSceneInput}
           onPresentingChange={setGpuUnderlayPresenting}
+          onPickControllerChange={setGpuPickController}
         />
         <ImageCanvasStage
           hasSource={!!resolvedImageSource}
@@ -1318,6 +1545,9 @@ export function ImageStage({
             onUserShapeClick={handleUserShapeClick}
             onCommitPolygonGeometry={onCommitPolygonGeometry}
             onCommitKeypointGeometry={onCommitKeypointGeometry}
+            gpuActiveKonvaIds={gpuVectorActive ? gpuActiveOverlayIds : null}
+            gpuCommittedLabels={gpuCommittedLabels}
+            gpuHandlesCompareTiles={gpuVectorActive}
           />
 
           {!maskCompareActive &&
@@ -1354,7 +1584,7 @@ export function ImageStage({
                 }
                 opacity={annotationVisual.fillOpacitySelected}
                 color={maskEditorColor}
-                visible
+                visible={!gpuVectorActive || Boolean(tiledMaskOverviewRecord)}
               />
             )}
           {!maskCompareActive && tool === "mask" && maskOperationPreviewBuffer && (

@@ -113,6 +113,7 @@ export class WorkbenchGpuRuntime {
   private bufferBudgetHandle: ExternalMediaCacheHandle | null = null;
   private atlasBudgetHandle: ExternalMediaCacheHandle | null = null;
   private bufferBytes = 0;
+  private vectorMaskBytes = 0;
   private atlasBytes = 0;
   private activeBackend: WorkbenchGpuBackendKind = "legacy-canvas2d";
   private renderedFrames = 0;
@@ -121,6 +122,9 @@ export class WorkbenchGpuRuntime {
   private ingestedVideoFrames = 0;
   private closedVideoFrames = 0;
   private externalImportFailures = 0;
+  private gpuVectorShapeCount = 0;
+  private gpuMaskTileCount = 0;
+  private lastPickLatencyMs: number | null = null;
 
   constructor(options?: WorkbenchGpuRuntimeOptions) {
     this.now = options?.now ?? (() => performance.now());
@@ -141,7 +145,7 @@ export class WorkbenchGpuRuntime {
         owner: "workbench-gpu-core:buffers",
         category: "gpu-buffer",
         priority: 2,
-        evictableBytes: () => this.bufferBytes,
+        evictableBytes: () => this.bufferBytes + this.vectorMaskBytes,
         evict: () => 0,
       });
     }
@@ -184,7 +188,19 @@ export class WorkbenchGpuRuntime {
   syncBufferVramBytes(bytes: number): void {
     this.ensureBudgetHandles();
     this.bufferBytes = Math.max(0, Math.floor(bytes));
-    this.bufferBudgetHandle?.syncBytes(this.bufferBytes);
+    this.bufferBudgetHandle?.syncBytes(this.bufferBytes + this.vectorMaskBytes);
+  }
+
+  syncVectorMaskVramBytes(bytes: number, vectorShapeCount = 0, maskTileCount = 0): void {
+    this.ensureBudgetHandles();
+    this.vectorMaskBytes = Math.max(0, Math.floor(bytes));
+    this.gpuVectorShapeCount = Math.max(0, Math.floor(vectorShapeCount));
+    this.gpuMaskTileCount = Math.max(0, Math.floor(maskTileCount));
+    this.bufferBudgetHandle?.syncBytes(this.bufferBytes + this.vectorMaskBytes);
+  }
+
+  recordPickTelemetry(latencyMs: number): void {
+    this.lastPickLatencyMs = latencyMs;
   }
 
   syncAtlasVramBytes(bytes: number): void {
@@ -228,7 +244,7 @@ export class WorkbenchGpuRuntime {
   }
 
   getStatus(requested = readUnifiedWebGpuExperiment()): WorkbenchGpuStatus {
-    const allocatedVramBytes = this.bufferBytes + this.atlasBytes;
+    const allocatedVramBytes = this.bufferBytes + this.vectorMaskBytes + this.atlasBytes;
     if (this.state.kind === "ready") {
       const { adapterInfo, hasTimestampQuery } = this.state.session;
       return {
@@ -247,6 +263,9 @@ export class WorkbenchGpuRuntime {
         ingestedVideoFrames: this.ingestedVideoFrames,
         closedVideoFrames: this.closedVideoFrames,
         externalImportFailures: this.externalImportFailures,
+        gpuVectorShapeCount: this.gpuVectorShapeCount,
+        gpuMaskTileCount: this.gpuMaskTileCount,
+        lastPickLatencyMs: this.lastPickLatencyMs,
       };
     }
     const fallbackReason =
@@ -269,6 +288,9 @@ export class WorkbenchGpuRuntime {
       ingestedVideoFrames: this.ingestedVideoFrames,
       closedVideoFrames: this.closedVideoFrames,
       externalImportFailures: this.externalImportFailures,
+      gpuVectorShapeCount: this.gpuVectorShapeCount,
+      gpuMaskTileCount: this.gpuMaskTileCount,
+      lastPickLatencyMs: this.lastPickLatencyMs,
     };
   }
 
@@ -394,6 +416,7 @@ export class WorkbenchGpuRuntime {
       retryAtMs: this.now() + this.cooldownMs,
     };
     this.syncBufferVramBytes(0);
+    this.syncVectorMaskVramBytes(0, 0, 0);
     this.syncAtlasVramBytes(0);
     if (this.activeBackend === "webgpu") {
       this.activeBackend = "legacy-canvas2d";
@@ -428,10 +451,14 @@ export class WorkbenchGpuRuntime {
     const prev = this.state;
     this.state = { kind: "idle", generation: prev.generation + 1 };
     this.bufferBytes = 0;
+    this.vectorMaskBytes = 0;
     this.atlasBytes = 0;
     this.ingestedVideoFrames = 0;
     this.closedVideoFrames = 0;
     this.externalImportFailures = 0;
+    this.gpuVectorShapeCount = 0;
+    this.gpuMaskTileCount = 0;
+    this.lastPickLatencyMs = null;
     this.activeBackend = "legacy-canvas2d";
     this.bufferBudgetHandle?.dispose();
     this.bufferBudgetHandle = null;

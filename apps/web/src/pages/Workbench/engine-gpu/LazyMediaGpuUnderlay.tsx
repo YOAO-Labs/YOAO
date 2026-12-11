@@ -10,19 +10,25 @@ export interface LazyMediaGpuUnderlayProps extends MediaGpuUnderlayProps {
 export function LazyMediaGpuUnderlay({
   enabled,
   onPresentingChange,
+  onPickControllerChange,
   ...rest
 }: LazyMediaGpuUnderlayProps) {
   useEffect(() => {
     if (!enabled) {
       onPresentingChange?.(false, "legacy-canvas2d");
+      onPickControllerChange?.(null);
     }
-  }, [enabled, onPresentingChange]);
+  }, [enabled, onPickControllerChange, onPresentingChange]);
 
   if (!enabled) return null;
 
   return (
     <Suspense fallback={null}>
-      <AsyncMediaGpuUnderlay {...rest} onPresentingChange={onPresentingChange} />
+      <AsyncMediaGpuUnderlay
+        {...rest}
+        onPresentingChange={onPresentingChange}
+        onPickControllerChange={onPickControllerChange}
+      />
     </Suspense>
   );
 }

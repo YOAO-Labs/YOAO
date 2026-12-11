@@ -4,13 +4,30 @@ import type { CachedVideoBitmap } from "../stage/useVideoBitmapCache";
 import type { DecodedVideoFrameBitmap } from "../stage/useVideoChunkDecoder";
 import type { VideoFramePresentation } from "../stage/videoStageControls";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
+import {
+  IncrementalBitMaskPacker,
+  type BitMaskScenePackInput,
+  type PackedBitMaskSceneBuffers,
+} from "./maskBitTileShader";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "./runtime";
 import type { GpuTileDrawEntry, WorkbenchGpuBackendKind } from "./schemas";
+import { VectorMaskGpuPass } from "./VectorMaskGpuPass";
+import {
+  IncrementalVectorScenePacker,
+  type PackedVectorSceneBuffers,
+  type VideoVectorScenePackInput,
+} from "./vectorPacker";
 import { isHtmlVideoReadyForExternalImport } from "./videoExternalPipeline";
 import { registerVideoFrameGpuSink } from "./videoFrameSinkRegistry";
 import { WebGl2ClaheFallbackRenderer } from "./webgl2ClaheFallback";
 
 const EMPTY_TILES: readonly GpuTileDrawEntry[] = [];
+
+export type VideoGpuVectorOverlayInput = Omit<VideoVectorScenePackInput, "startingDrawRank">;
+export type VideoGpuMaskOverlayInput = Omit<
+  BitMaskScenePackInput,
+  "startingDrawRank" | "startingPickId"
+>;
 
 export interface VideoGpuUnderlayProps {
   readonly taskId: string | null | undefined;
@@ -32,6 +49,8 @@ export interface VideoGpuUnderlayProps {
   readonly isPlaybackActive: boolean;
   readonly imageSmoothingEnabled: boolean;
   readonly mediaEnhance: MediaEnhanceFullParams;
+  readonly videoVectorInput?: VideoGpuVectorOverlayInput | null;
+  readonly videoMaskInput?: VideoGpuMaskOverlayInput | null;
   readonly className?: string;
   readonly dprOverride?: number;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
@@ -69,6 +88,8 @@ export function VideoGpuUnderlay({
   isPlaybackActive,
   imageSmoothingEnabled,
   mediaEnhance,
+  videoVectorInput = null,
+  videoMaskInput = null,
   className,
   dprOverride,
   onPresentingChange,
@@ -79,6 +100,15 @@ export function VideoGpuUnderlay({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
+  const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
+  const vectorPackerRef = useRef<IncrementalVectorScenePacker | null>(null);
+  const maskPackerRef = useRef<IncrementalBitMaskPacker | null>(null);
+  const lastVideoVecInputRef = useRef<VideoGpuVectorOverlayInput | null>(null);
+  const lastVideoMaskInputRef = useRef<VideoGpuMaskOverlayInput | null>(null);
+  const lastVideoVecStartRankRef = useRef(-1);
+  const latestPackedVideoVecsRef = useRef<PackedVectorSceneBuffers | null>(null);
+  const latestPackedVideoMasksRef = useRef<PackedBitMaskSceneBuffers | null>(null);
+
   const presentingRef = useRef<{ presenting: boolean; backend: WorkbenchGpuBackendKind }>({
     presenting: false,
     backend: "legacy-canvas2d",
@@ -104,6 +134,8 @@ export function VideoGpuUnderlay({
     imageHeight,
     imageSmoothingEnabled,
     mediaEnhance,
+    videoVectorInput,
+    videoMaskInput,
     dprOverride,
   });
   latestRenderStateRef.current = {
@@ -118,8 +150,78 @@ export function VideoGpuUnderlay({
     imageHeight,
     imageSmoothingEnabled,
     mediaEnhance,
+    videoVectorInput,
+    videoMaskInput,
     dprOverride,
   };
+
+  const syncOverlayForFrame = useCallback(
+    (
+      effW: number,
+      effH: number,
+      vecInput: VideoGpuVectorOverlayInput | null,
+      maskInput: VideoGpuMaskOverlayInput | null,
+    ): VectorMaskGpuPass | null => {
+      const pass = vectorMaskPassRef.current;
+      if (!pass) return null;
+      if (!vecInput && !maskInput) {
+        lastVideoVecInputRef.current = null;
+        lastVideoMaskInputRef.current = null;
+        latestPackedVideoVecsRef.current = null;
+        latestPackedVideoMasksRef.current = null;
+        pass.syncScene({ masks: null, vectors: null, imageWidth: effW, imageHeight: effH });
+        return null;
+      }
+      if (!maskPackerRef.current) {
+        maskPackerRef.current = new IncrementalBitMaskPacker();
+      }
+      if (!vectorPackerRef.current) {
+        vectorPackerRef.current = new IncrementalVectorScenePacker();
+      }
+      const maskUnchanged =
+        maskInput === lastVideoMaskInputRef.current &&
+        (maskInput === null || latestPackedVideoMasksRef.current !== null);
+      const packedMasks = maskUnchanged
+        ? latestPackedVideoMasksRef.current
+        : maskInput
+          ? maskPackerRef.current.packMaskScene({
+              ...maskInput,
+              startingDrawRank: 0,
+              startingPickId: 1,
+            })
+          : null;
+      lastVideoMaskInputRef.current = maskInput;
+
+      const nextVideoVecStartRank = packedMasks?.nextDrawRank ?? 0;
+      const vecUnchanged =
+        vecInput === lastVideoVecInputRef.current &&
+        nextVideoVecStartRank === lastVideoVecStartRankRef.current &&
+        (vecInput === null || latestPackedVideoVecsRef.current !== null);
+      const packedVectors = vecUnchanged
+        ? latestPackedVideoVecsRef.current
+        : vecInput
+          ? vectorPackerRef.current.packVideoScene({
+              ...vecInput,
+              startingDrawRank: nextVideoVecStartRank,
+            })
+          : null;
+      lastVideoVecInputRef.current = vecInput;
+      lastVideoVecStartRankRef.current = nextVideoVecStartRank;
+
+      if (!maskUnchanged || !vecUnchanged) {
+        latestPackedVideoMasksRef.current = packedMasks;
+        latestPackedVideoVecsRef.current = packedVectors;
+        pass.syncScene({
+          masks: packedMasks,
+          vectors: packedVectors,
+          imageWidth: effW,
+          imageHeight: effH,
+        });
+      }
+      return pass;
+    },
+    [],
+  );
 
   const updatePresenting = useCallback((presenting: boolean, backend: WorkbenchGpuBackendKind) => {
     const prev = presentingRef.current;
@@ -184,6 +286,12 @@ export function VideoGpuUnderlay({
   }, [videoEl]);
 
   useLayoutEffect(() => {
+    vectorMaskPassRef.current?.dispose();
+    vectorMaskPassRef.current = null;
+    lastVideoVecInputRef.current = null;
+    lastVideoMaskInputRef.current = null;
+    latestPackedVideoVecsRef.current = null;
+    latestPackedVideoMasksRef.current = null;
     webgpuRendererRef.current?.dispose();
     webgpuRendererRef.current = null;
     webgl2RendererRef.current?.dispose();
@@ -198,6 +306,13 @@ export function VideoGpuUnderlay({
       try {
         const renderer = new WebGpuClaheSurfaceRenderer(runtime, mode.session, canvas);
         webgpuRendererRef.current = renderer;
+        vectorMaskPassRef.current = new VectorMaskGpuPass(runtime, mode.session);
+        if (!vectorPackerRef.current) {
+          vectorPackerRef.current = new IncrementalVectorScenePacker();
+        }
+        if (!maskPackerRef.current) {
+          maskPackerRef.current = new IncrementalBitMaskPacker();
+        }
         if (taskId) {
           unregisterSink = registerVideoFrameGpuSink(taskId, (payload) => {
             const cur = latestRenderStateRef.current;
@@ -209,6 +324,12 @@ export function VideoGpuUnderlay({
             const effH = cur.imageHeight > 0 ? cur.imageHeight : payload.height;
             if (effW <= 0 || effH <= 0) return false;
             const dpr = resolveDpr(cur.dprOverride);
+            const overlay = syncOverlayForFrame(
+              effW,
+              effH,
+              cur.videoVectorInput ?? null,
+              cur.videoMaskInput ?? null,
+            );
             const ok = activeRenderer.renderFrame({
               sourceIdentity: cur.sourceIdentity,
               viewport: {
@@ -232,6 +353,7 @@ export function VideoGpuUnderlay({
               tiles: EMPTY_TILES,
               smoothing: cur.imageSmoothingEnabled,
               enhanceParams: cur.mediaEnhance,
+              vectorMaskOverlay: overlay,
             });
             if (ok) {
               updatePresenting(true, "webgpu");
@@ -254,12 +376,14 @@ export function VideoGpuUnderlay({
 
     return () => {
       unregisterSink?.();
+      vectorMaskPassRef.current?.dispose();
+      vectorMaskPassRef.current = null;
       webgpuRendererRef.current?.dispose();
       webgpuRendererRef.current = null;
       webgl2RendererRef.current?.dispose();
       webgl2RendererRef.current = null;
     };
-  }, [mode, runtime, taskId, updatePresenting]);
+  }, [mode, runtime, syncOverlayForFrame, taskId, updatePresenting]);
 
   useEffect(() => {
     if (!isPlaybackActive) return;
@@ -292,6 +416,12 @@ export function VideoGpuUnderlay({
           scale: cur.scale,
         };
         if (mode.kind === "webgpu" && webgpuRendererRef.current) {
+          const overlay = syncOverlayForFrame(
+            cur.imageWidth,
+            cur.imageHeight,
+            cur.videoVectorInput ?? null,
+            cur.videoMaskInput ?? null,
+          );
           const ok = webgpuRendererRef.current.renderFrame({
             sourceIdentity: cur.sourceIdentity,
             viewport,
@@ -308,6 +438,7 @@ export function VideoGpuUnderlay({
             tiles: EMPTY_TILES,
             smoothing: cur.imageSmoothingEnabled,
             enhanceParams: cur.mediaEnhance,
+            vectorMaskOverlay: overlay,
           });
           if (ok) {
             updatePresenting(true, "webgpu");
@@ -342,7 +473,7 @@ export function VideoGpuUnderlay({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [isPlaybackActive, mode, runtime, updatePresenting]);
+  }, [isPlaybackActive, mode, runtime, syncOverlayForFrame, updatePresenting]);
 
   useLayoutEffect(() => {
     void videoEventTick;
@@ -394,6 +525,12 @@ export function VideoGpuUnderlay({
       if (!bitmapSource && !gpuResidentFrame && !videoReady) {
         return;
       }
+      const overlay = syncOverlayForFrame(
+        imageWidth,
+        imageHeight,
+        videoVectorInput,
+        videoMaskInput,
+      );
       let ok = false;
       if (bitmapSource) {
         ok = renderer.renderFrame({
@@ -405,6 +542,7 @@ export function VideoGpuUnderlay({
           tiles: EMPTY_TILES,
           smoothing: imageSmoothingEnabled,
           enhanceParams: mediaEnhance,
+          vectorMaskOverlay: overlay,
         });
       } else if (gpuResidentFrame) {
         ok = renderer.renderFrame({
@@ -417,6 +555,7 @@ export function VideoGpuUnderlay({
           tiles: EMPTY_TILES,
           smoothing: imageSmoothingEnabled,
           enhanceParams: mediaEnhance,
+          vectorMaskOverlay: overlay,
         });
       } else if (videoReady && videoEl) {
         ok = renderer.renderFrame({
@@ -435,6 +574,7 @@ export function VideoGpuUnderlay({
           tiles: EMPTY_TILES,
           smoothing: imageSmoothingEnabled,
           enhanceParams: mediaEnhance,
+          vectorMaskOverlay: overlay,
         });
       }
 
@@ -496,8 +636,11 @@ export function VideoGpuUnderlay({
     isPlaybackActive,
     imageSmoothingEnabled,
     mediaEnhance,
+    videoVectorInput,
+    videoMaskInput,
     dprOverride,
     videoEventTick,
+    syncOverlayForFrame,
     updatePresenting,
   ]);
 

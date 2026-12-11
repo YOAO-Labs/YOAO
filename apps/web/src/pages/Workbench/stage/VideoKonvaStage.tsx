@@ -1,5 +1,6 @@
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Button } from "@/components/ui/Button";
+import { useTheme } from "@/hooks/useTheme";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import {
   forwardRef,
@@ -84,12 +85,17 @@ import {
 } from "./shared/mediaImageEnhancer";
 import { Minimap } from "./Minimap";
 import { LazyVideoGpuUnderlay } from "../engine-gpu/LazyVideoGpuUnderlay";
+import type { WorkbenchGpuBackendKind } from "../engine-gpu/schemas";
+import type {
+  VideoGpuMaskOverlayInput,
+  VideoGpuVectorOverlayInput,
+} from "../engine-gpu/VideoGpuUnderlay";
 import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
 import { VideoKonvaMediaLayer, pickMediaImageSource } from "./VideoKonvaMediaLayer";
 import { VideoKonvaTracksLayer } from "./VideoKonvaTracksLayer";
 import { VideoKonvaMaskLayer } from "./VideoKonvaMaskLayer";
 import { MaskOverlayLayer } from "./overlays/MaskOverlayLayer";
-import { MaskCompareTileLayer } from "./overlays/MaskCompareTileLayer";
+import { MaskCompareTileLayer, useMaskCompareViewportTiles } from "./overlays/MaskCompareTileLayer";
 import {
   maskCompareCompanionVisible,
   type MaskCompareTileStore,
@@ -134,7 +140,7 @@ import { useVideoKonvaInteraction, isSamProbeTool } from "./videoKonvaInteractio
 import { videoIntrinsicSize, clientToVideoNorm, videoNormToClient } from "./videoKonvaCoordinates";
 import { deriveVideoFrameViews, visibleInReviewMode, type VideoLabelView } from "./videoFrameViews";
 import { useVideoReferenceConfig } from "./videoReferencePredict";
-import { classColor, colorToHex, getTrackColor, hexToRgb, hexToRgba } from "./colors";
+import { classColor, colorToHex, cssVarToHex, getTrackColor, hexToRgb, hexToRgba } from "./colors";
 import { useVideoPolygonDraft } from "./useVideoPolygonDraft";
 import { CLOSE_DISTANCE } from "./tools/PolygonTool";
 import {
@@ -904,10 +910,19 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [mediaEnhanceAdvanced, workbenchImage?.cssImageFilter],
     );
     const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+    const { resolved: theme } = useTheme();
+    const occludedDotFillHex = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
     const [videoGpuPresenting, setVideoGpuPresenting] = useState(false);
-    const handleVideoGpuPresentingChange = useCallback((presenting: boolean) => {
-      setVideoGpuPresenting(presenting);
-    }, []);
+    const [videoGpuBackend, setVideoGpuBackend] =
+      useState<WorkbenchGpuBackendKind>("legacy-canvas2d");
+    const handleVideoGpuPresentingChange = useCallback(
+      (presenting: boolean, backend: WorkbenchGpuBackendKind) => {
+        setVideoGpuPresenting(presenting);
+        setVideoGpuBackend(presenting ? backend : "legacy-canvas2d");
+      },
+      [],
+    );
+    const videoGpuVectorActive = videoGpuPresenting && videoGpuBackend === "webgpu";
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -2741,6 +2756,86 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [displayedMaskRecords],
     );
     const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+    const videoGpuExcludedIds = useMemo(() => {
+      const ids = new Set<string>(selectedIds);
+      if (selectedId) ids.add(selectedId);
+      if (polyEditPreview?.id) ids.add(polyEditPreview.id);
+      if (drag && "id" in drag && typeof drag.id === "string") {
+        ids.add(drag.id);
+      }
+      return ids;
+    }, [drag, polyEditPreview?.id, selectedId, selectedIds]);
+    const videoGpuCompareTiles = useMaskCompareViewportTiles(
+      maskCompareStore,
+      maskCompareViewport,
+      unifiedGpuEnabled && videoGpuVectorActive,
+    );
+    const videoGpuVectorInput = useMemo<VideoGpuVectorOverlayInput | null>(() => {
+      if (!unifiedGpuEnabled || size.w <= 0 || size.h <= 0) return null;
+      return {
+        imgW: size.w,
+        imgH: size.h,
+        visual,
+        keypointSchema,
+        entries: frameViews.entries,
+        previews: showTrackTrajectories ? frameViews.previews : EMPTY_ENTRIES,
+        ghost: frameViews.ghost,
+        carryOverGhosts: frameViews.carryOverGhosts,
+        occludedDotFillHex,
+        excludedIds: videoGpuExcludedIds,
+      };
+    }, [
+      frameViews.carryOverGhosts,
+      frameViews.entries,
+      frameViews.ghost,
+      frameViews.previews,
+      keypointSchema,
+      occludedDotFillHex,
+      showTrackTrajectories,
+      size.h,
+      size.w,
+      unifiedGpuEnabled,
+      videoGpuExcludedIds,
+      visual,
+    ]);
+    const videoGpuMaskInput = useMemo<VideoGpuMaskOverlayInput | null>(() => {
+      if (!unifiedGpuEnabled || size.w <= 0 || size.h <= 0) return null;
+      return {
+        imgW: size.w,
+        imgH: size.h,
+        visual,
+        fadedOpacity: 0.35,
+        objectColorState,
+        videoMaskRecords: displayedMaskRecords.filter((rec) => rec.source !== "tracker"),
+        compareTiles: videoGpuCompareTiles,
+        excludedIds: videoGpuExcludedIds,
+      };
+    }, [
+      displayedMaskRecords,
+      objectColorState,
+      size.h,
+      size.w,
+      unifiedGpuEnabled,
+      videoGpuCompareTiles,
+      videoGpuExcludedIds,
+      visual,
+    ]);
+    const konvaTrackEntries = useMemo(
+      () =>
+        videoGpuVectorActive
+          ? frameViews.entries.filter((entry) => videoGpuExcludedIds.has(entry.id))
+          : frameViews.entries,
+      [frameViews.entries, videoGpuExcludedIds, videoGpuVectorActive],
+    );
+    const konvaVideoMaskRecords = useMemo(
+      () =>
+        videoGpuVectorActive
+          ? displayedMaskRecords.filter(
+              (rec) => rec.source === "tracker" || videoGpuExcludedIds.has(rec.id),
+            )
+          : displayedMaskRecords,
+      [displayedMaskRecords, videoGpuExcludedIds, videoGpuVectorActive],
+    );
     const handleAiSelect = useCallback((id: string) => onSelect?.(id), [onSelect]);
     const handleOverlaySeek = useCallback(
       (frame: number) => {
@@ -2934,6 +3029,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             isPlaybackActive={isPlaybackActive}
             imageSmoothingEnabled={workbenchImage?.smoothImage ?? true}
             mediaEnhance={mediaEnhanceParams}
+            videoVectorInput={videoGpuVectorInput}
+            videoMaskInput={videoGpuMaskInput}
             onPresentingChange={handleVideoGpuPresentingChange}
           />
           <Stage
@@ -2964,11 +3061,13 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               externalGpuPresenting={videoGpuPresenting}
             />
             <VideoKonvaTracksLayer
-              entries={frameViews.entries}
+              entries={konvaTrackEntries}
               hiddenEntryId={polyEditPreview?.id ?? null}
-              previews={showTrackTrajectories ? frameViews.previews : EMPTY_ENTRIES}
-              ghost={frameViews.ghost}
-              carryOverGhosts={frameViews.carryOverGhosts}
+              previews={
+                !videoGpuVectorActive && showTrackTrajectories ? frameViews.previews : EMPTY_ENTRIES
+              }
+              ghost={videoGpuVectorActive ? null : frameViews.ghost}
+              carryOverGhosts={videoGpuVectorActive ? EMPTY_ENTRIES : frameViews.carryOverGhosts}
               size={size}
               scale={vp.scale}
               visual={visual}
@@ -2976,12 +3075,16 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               isPlaybackActive={isPlaybackActive}
             />
             <VideoKonvaMaskLayer
-              records={displayedMaskRecords}
+              records={konvaVideoMaskRecords}
               size={size}
               scale={vp.scale}
               visual={visual}
             />
-            <MaskCompareTileLayer store={maskCompareStore} viewport={maskCompareViewport} />
+            <MaskCompareTileLayer
+              store={maskCompareStore}
+              viewport={maskCompareViewport}
+              enabled={!videoGpuVectorActive}
+            />
             {!maskCompareActive &&
               maskToolActive &&
               maskEditor?.active &&
@@ -3039,6 +3142,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               scale={vp.scale}
               visual={visual}
               isPlaybackActive={isPlaybackActive}
+              useBatchLabels={videoGpuVectorActive}
             />
             <VideoKonvaAiLayer
               boxes={frameAiBoxes}
