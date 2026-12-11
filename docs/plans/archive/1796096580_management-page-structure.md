@@ -1,6 +1,6 @@
 # 管理页面结构统一：侧栏一级页面
 
-状态：已实施。范围是 `apps/web` 侧栏 18 个入口对应的一级页面，以及 `/dashboard` 按角色渲染的四种页面。现状数据见[基线测量](evidence/1796096580_management-page-structure/page-structure-baseline.md)。
+状态：已实施。范围是 `apps/web` 侧栏 18 个入口对应的一级页面，以及 `/dashboard` 按角色渲染的四种页面。现状数据见[基线测量](../evidence/1796096580_management-page-structure/page-structure-baseline.md)。
 
 ## 要改变什么
 
@@ -274,7 +274,7 @@ PR1 删除 `PageContainer`，所有调用方在同一个 PR 中改用 `Page`。P
   - `pnpm --filter web exec vitest run src/components/shell/Sidebar.test.tsx src/pages/Datasets` 通过。
   - 分别做三处临时错误修改：在 `DatasetsPage.tsx` 加一个 `<h1>`；把 `title` 改成字面量；给 `<Page>` 加 `className`。每一处都应让 `check-page-shell` 失败并报出文件和行号。确认后还原。
 - [ ] 实机验证：
-  - 1440 × 900 下，对 18 个侧栏路由运行基线脚本，数值与[基线测量](evidence/1796096580_management-page-structure/page-structure-baseline.md)一致。
+  - 1440 × 900 下，对 18 个侧栏路由运行基线脚本，数值与[基线测量](../evidence/1796096580_management-page-structure/page-structure-baseline.md)一致。
   - `/datasets` 的验收探针在 1440、1920、390 三种视口下全部通过。
 - [ ] 性能验证：改动前在 `HEAD` 上运行 `pnpm --filter web build && pnpm --filter web size`，把各产物大小记入验收记录。改动后再跑一次。超出 `.size-limit.json` 任一预算，或 `index-*.js` 比基线增大 5 KB 以上，即为失败。
 
@@ -400,7 +400,7 @@ PR1 删除 `PageContainer`，所有调用方在同一个 PR 中改用 `Page`。P
 
 ## 完成时
 
-按[计划约定](README.md#required-completion-steps)追加 `## Outcome`，列出落地提交、YOAO-Docs 设计系统一节和用户指南的更新、`CHANGELOG.md` Unreleased 中的 `Changed` 条目。每次运行的探针结果追加到[验收记录](evidence/1796096580_management-page-structure/page-structure-baseline.md)所在目录。
+按[计划约定](../README.md#required-completion-steps)追加 `## Outcome`，列出落地提交、YOAO-Docs 设计系统一节和用户指南的更新、`CHANGELOG.md` Unreleased 中的 `Changed` 条目。每次运行的探针结果追加到[验收记录](../evidence/1796096580_management-page-structure/page-structure-baseline.md)所在目录。
 
 ## 尚未证实
 

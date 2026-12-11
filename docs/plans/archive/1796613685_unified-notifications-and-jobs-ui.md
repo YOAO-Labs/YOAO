@@ -1,6 +1,6 @@
 # 统一通知与后台任务入口并重构通知 UI 规划
 
-> 状态：已完成（Slices 1–5 全部落地并通过自动化门禁、50,000 行游标索引基准与隔离环境实机浏览器验收；运行证据见 [run-ledger.md](evidence/1796613685_unified-notifications-and-jobs-ui/run-ledger.md)）。
+> 状态：已完成（Slices 1–5 全部落地并通过自动化门禁、50,000 行游标索引基准与隔离环境实机浏览器验收；运行证据见 [run-ledger.md](../evidence/1796613685_unified-notifications-and-jobs-ui/run-ledger.md)）。
 
 ## 目标与范围
 
@@ -41,7 +41,7 @@
 | MEDIUM | `Icon.tsx:36,265` 与 `WorkspaceNavigation.tsx:139`        | 12px/14px 图标未锁定描边导致渲染偏细；全站 6 处仍用漏斗 `filter` 图标；抽屉返回箭头 `chevLeft` 未处理 RTL 镜像                                 | 删除 `ICON_MAP.filter` 全站迁至 `slidersHorizontal`；为 `Icon` 增加可选 `absoluteStrokeWidth`；方向箭头补齐 `rtl:-scale-x-100`                                                                                                         | `better-ui/icons.md` 与全站筛选图标统一；避免小尺寸发虚与 RTL 方向错误                        |
 | LOW    | `NotificationsPopover.tsx:287-309` 与 `JobsBell.tsx:274`  | 业务 ID 未用 `font-mono` 且与长动词同行易折行；摘要单行截断无 `title` 回看且带英文双引号；时间格式不统一；空态/加载态未复用 `Empty`/`Skeleton` | 业务 ID 用 `font-mono whitespace-nowrap` 徽标与 `title` 共居第 2 行（已在 `/variant` 实机验证防折行）；摘要改为 `line-clamp-2` + `title` 回看并去引号；统一 `<time dateTime title>` 相对时间；加载态用骨架行、空态用 `shadcn/ui/empty` | `better-typography`、`AGENTS.md` 与 `better-layout`；信息扫描效率与窄屏防断行提升             |
 
-> 审计说明：上述全部缺陷已在 Slices 1–5 中清零，并在独立隔离环境完成亮/暗双主题、375px/320px 窄屏抽屉、工作台独立入口、键盘焦点与减动效实机验收（详见 [run-ledger.md](evidence/1796613685_unified-notifications-and-jobs-ui/run-ledger.md)）。
+> 审计说明：上述全部缺陷已在 Slices 1–5 中清零，并在独立隔离环境完成亮/暗双主题、375px/320px 窄屏抽屉、工作台独立入口、键盘焦点与减动效实机验收（详见 [run-ledger.md](../evidence/1796613685_unified-notifications-and-jobs-ui/run-ledger.md)）。
 
 ---
 

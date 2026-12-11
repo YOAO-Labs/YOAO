@@ -37,17 +37,17 @@ Measurement limits:
 - Headless Chrome 159 with ANGLE on Vulkan (NVIDIA RTX 3090). The renderer reported `legacy-webgl2`, not WebGPU. Viewport 1920×1080 with the camera dock collapsed, and 2800×1200 with six camera panels visible.
 - Browser, nginx and API share one host (112 cores, load average about 5). There is no network round trip or bandwidth limit, so remote users will see longer transfers. One frame is about 1.3 MB, which is 5.2 MB/s at 4 fps.
 - Port 3010 serves plain HTTP/1.1, so Chrome opens at most 6 connections to it. An HTTPS deployment with HTTP/2 does not have that cap.
-- The production compose file starts the API as one uvicorn process ([`docker-compose.lan-prod.yml`](../../docker-compose.lan-prod.yml)).
+- The production compose file starts the API as one uvicorn process ([`docker-compose.lan-prod.yml`](../../../docker-compose.lan-prod.yml)).
 - Raw samples and the probe stay untracked in `/tmp/yoao-playback-probe.uQN0YxMo/`.
 
 ## Bottlenecks
 
 Ranked by effect on the measured interval:
 
-1. **Every played frame is a task navigation.** [`useScenePlayback.ts`](../../apps/web/src/pages/Workbench/stages/three-d/useScenePlayback.ts) waits for frame ready, dwells `1000 / rate`, then resolves and navigates to the next task. The interval is load time plus dwell, not the larger of the two. Navigation also refetches all task-scoped queries. A fully cached frame still takes 321 ms instead of 250 ms.
-2. **Prefetch is one frame deep and single-slot.** [`SceneTimeline.tsx`](../../apps/web/src/pages/Workbench/stages/three-d/SceneTimeline.tsx) prefetches only the next accessible frame. [`prefetchPointCloudFrameAssets`](../../apps/web/src/pages/Workbench/stages/three-d/pointCloudAssetCache.ts) aborts the previous prefetch when it starts. It waits for the point cloud before requesting cameras.
-3. **Camera requests are cancelled on every advance.** `frameState` in [`ThreeDWorkbench.tsx`](../../apps/web/src/pages/Workbench/stages/three-d/ThreeDWorkbench.tsx) does not wait for camera images, which suits smooth playback. But a completed camera original took 0.6–0.7 s (median) in the browser, and the player advances every 340 ms, so each advance aborts the camera requests in flight. An uncached frame does not get all its cameras, and some or all panels keep showing an older frame's images with no sign that they are stale.
-4. **Each original read is expensive.** [`originals.py`](../../apps/api/app/api/v1/originals.py) builds one complete verified stage before the first byte ([`original_binary.snapshot`](../../apps/api/app/services/original_binary.py)). A 150 KiB camera image takes about 220 ms by itself and about 500 ms with six in parallel. One frame's seven originals took 1.0 s in parallel, so cold playback with six cameras stays near 1 frame/s unless more requests in flight raise server throughput. Throughput with more than one frame in flight is not measured.
+1. **Every played frame is a task navigation.** [`useScenePlayback.ts`](../../../apps/web/src/pages/Workbench/stages/three-d/useScenePlayback.ts) waits for frame ready, dwells `1000 / rate`, then resolves and navigates to the next task. The interval is load time plus dwell, not the larger of the two. Navigation also refetches all task-scoped queries. A fully cached frame still takes 321 ms instead of 250 ms.
+2. **Prefetch is one frame deep and single-slot.** [`SceneTimeline.tsx`](../../../apps/web/src/pages/Workbench/stages/three-d/SceneTimeline.tsx) prefetches only the next accessible frame. [`prefetchPointCloudFrameAssets`](../../../apps/web/src/pages/Workbench/stages/three-d/pointCloudAssetCache.ts) aborts the previous prefetch when it starts. It waits for the point cloud before requesting cameras.
+3. **Camera requests are cancelled on every advance.** `frameState` in [`ThreeDWorkbench.tsx`](../../../apps/web/src/pages/Workbench/stages/three-d/ThreeDWorkbench.tsx) does not wait for camera images, which suits smooth playback. But a completed camera original took 0.6–0.7 s (median) in the browser, and the player advances every 340 ms, so each advance aborts the camera requests in flight. An uncached frame does not get all its cameras, and some or all panels keep showing an older frame's images with no sign that they are stale.
+4. **Each original read is expensive.** [`originals.py`](../../../apps/api/app/api/v1/originals.py) builds one complete verified stage before the first byte ([`original_binary.snapshot`](../../../apps/api/app/services/original_binary.py)). A 150 KiB camera image takes about 220 ms by itself and about 500 ms with six in parallel. One frame's seven originals took 1.0 s in parallel, so cold playback with six cameras stays near 1 frame/s unless more requests in flight raise server throughput. Throughput with more than one frame in flight is not measured.
 
 Rendering is not a bottleneck: no long tasks, `requestAnimationFrame` p95 of 16.8 ms during first play, and 28–40 ms from decode to geometry.
 
@@ -98,7 +98,7 @@ Each phase ends with the harness run from Phase 0 and is independently shippable
 
 ### Phase 0: playback harness
 
-- Add a scene playback scenario to [`benchmark-pointcloud-renderer.mjs`](../../apps/web/scripts/benchmark-pointcloud-renderer.mjs), porting the untracked probe metrics: displayed frame intervals, stalls, camera lag per panel in frames and milliseconds, time to align after pause or seek, requests per displayed frame by route, aborted originals and their wasted server time, long tasks and frame pacing. It must cover cold first play, warm replay, cold jump and repeat jump, each with the camera dock collapsed and with six cameras visible.
+- Add a scene playback scenario to [`benchmark-pointcloud-renderer.mjs`](../../../apps/web/scripts/benchmark-pointcloud-renderer.mjs), porting the untracked probe metrics: displayed frame intervals, stalls, camera lag per panel in frames and milliseconds, time to align after pause or seek, requests per displayed frame by route, aborted originals and their wasted server time, long tasks and frame pacing. It must cover cold first play, warm replay, cold jump and repeat jump, each with the camera dock collapsed and with six cameras visible.
 - Have the 3D stage emit one frame-displayed event with the frame index, the point cloud content ID and the content ID of each displayed camera, next to the existing `pointcloud:render-timing` event. The harness compares IDs instead of guessing from image sources.
 - Acceptance: on the current code, the harness reproduces the baseline within its observed range and reports the camera lag of the frames that advanced before all six camera images updated.
 
@@ -116,7 +116,7 @@ Each phase ends with the harness run from Phase 0 and is independently shippable
   - No aborted original whose frame was still inside the window.
   - Warm replay sends no network requests per frame.
   - Cold playback has no pass threshold in this phase. The harness reports its sustained interval, stalls and server time per original as the input to Phase 3.
-  - Pause, a seek during playback, scene end, opening settings and a hidden tab each leave the active task equal to the displayed frame, and editing works after commit. Extend [`workbench-pointcloud-playback.spec.ts`](../../apps/web/e2e/tests/workbench-pointcloud-playback.spec.ts) for these cases.
+  - Pause, a seek during playback, scene end, opening settings and a hidden tab each leave the active task equal to the displayed frame, and editing works after commit. Extend [`workbench-pointcloud-playback.spec.ts`](../../../apps/web/e2e/tests/workbench-pointcloud-playback.spec.ts) for these cases.
 
 ### Phase 2: viewer-owned playback
 
@@ -128,7 +128,7 @@ Each phase ends with the harness run from Phase 0 and is independently shippable
 ### Phase 3: original read throughput
 
 - Profile one original read with server timing to split access checks, storage admission, staging, hashing and transfer. Then pick the smallest change that meets the target. Candidates include several API worker processes, cheaper staging for verified immutable content, one authorization for a playback window, and short-lived signed URLs served by the object store or nginx.
-- A change to authorization, caching or integrity semantics first goes through the [dataset storage skill](../../.agents/skills/yoao-dataset-storage/SKILL.md) and an ADR.
+- A change to authorization, caching or integrity semantics first goes through the [dataset storage skill](../../../.agents/skills/yoao-dataset-storage/SKILL.md) and an ADR.
 - Acceptance on localhost: one camera original reaches its first byte in at most 50 ms, and the API sustains at least 28 originals/s for one viewer. That is 4 fps × (1 point cloud + 6 cameras). Cold playback with six cameras then keeps the 4 fps interval after an initial buffer of at most 2 s, with camera lag of at most 1 frame at p95.
 
 ### Phase 4: conditional scene window endpoint
@@ -158,3 +158,13 @@ Implemented through Phase 3 on 2026-12-09. Phase 4 is not needed because manifes
 - **Phase 1 (clock, buffer window, camera follow, query isolation):** Warm replay at 4 fps achieved 250.7 ms median / 257.5 ms p95 (`collapsed`) and 253.1 ms median / 264.1 ms p95 (`six-cameras`), 0 frames camera lag, 2.3 ms post-stop alignment, 0 aborted originals, and 0 network requests per frame. Extended `apps/web/e2e/tests/workbench-pointcloud-playback.spec.ts`.
 - **Phase 2 (viewer-owned playback, 8/10 fps, timeline buffered ranges):** Warm replay at 10 fps achieved 100.0–104.4 ms median and 115.7–116.4 ms p95 (`collapsed` and `six-cameras`) with 0 history entries during playback and 1 Committing navigation at stop; all 4 fps checks remain green.
 - **Phase 3 (original read throughput, ADR-0207):** Server-Timing profiling showed ~125–155 ms of per-request PostgreSQL round trips across 3 auth/recheck transactions and 2 permit commits. Implemented short-lived manifest-issued read grants (30 s TTL, live storage gate check on every request) plus in-memory `BytesIO` staging/caching for verified immutable originals ≤ 4 MiB. Localhost direct API reached 8–22.6 ms camera TTFB (≤ 50 ms target) and 28.5 orig/s cold / 166.7 orig/s warm sustained throughput (≥ 28 orig/s target). Cold 4 fps playback with 6 cameras achieved 252.4 ms median / 268.5 ms p95, 0 stalls, 0 aborted originals, and 0–1 frame camera lag at p95.
+
+## Outcome
+
+- Landed commits: `78466a795`, `938574143` on `dev` (Phases 0–3 verified; Phase 4 unnecessary)
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs:user-guide/workbench/pointcloud-view.md`
+- Developer documentation: `YOAO-Labs/YOAO-Docs:dev/concepts/workbench-shell.md`
+- ADR: `docs/adr/0207-verified-immutable-playback-read-grants.md`
+- CHANGELOG: Unreleased `Changed` entry added
+- Remaining work: None.

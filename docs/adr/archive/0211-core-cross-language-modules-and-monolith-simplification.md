@@ -22,7 +22,7 @@
    - `apps/inference`：推理控制面、模型服务路由、GPU 显存仲裁与推理插件生命周期
    - `apps/training-executor`：拉取式 GPU 训练执行监督器
    - `apps/storage-agent`：出站 HTTPS 只读站点 Agent
-3. **分波次清理遗留协议层与冗余 SQL 授权。** 按 `docs/plans/1796694843_monolith-protocol-sql-workbench-simplification.md` 分波次将普通业务域调用方迁回直接 `AsyncSession`，同步收紧并清理无调用方的 `infra/docker/*-grants.sql` 与 `apps/api/app/modules/` 桥接代码，不保留过渡兼容壳。
+3. **分波次清理遗留协议层与冗余 SQL 授权。** 按 `docs/plans/archive/1796694843_monolith-protocol-sql-workbench-simplification.md` 分波次将普通业务域调用方迁回直接 `AsyncSession`，同步收紧并清理无调用方的 `infra/docker/*-grants.sql` 与 `apps/api/app/modules/` 桥接代码，不保留过渡兼容壳。
 4. **独立运维与扩展点边界不变。** 独立运维进程（如 `audit-maintenance`、`identity-mail-v2`、`notifications-publisher`、`assets-cleanup`、`mask-gc`）与插件扩展点（推理、训练器、格式适配器、通知渠道，见 `ADR-0187`–`0190`）按各自实际隔离需求保留。`apps/audit-summary`（Go 月报）继续保持非生产实验状态。
 5. **文档按新边界收敛。** 仓库与文档站不再将普通业务域的内部运行协议与旧拆分拓扑作为主线参考，文档聚焦当前单体分层、公开 API、插件生态与上述核心独立模块。
 

@@ -1,12 +1,12 @@
 # 产品前端主题色：与 YOAO Docs 对齐
 
-状态：已实施。已在本工作树既有验收环境验证真实登录、项目筛选与创建、图片任务中的明暗切换和标注保存。视频轨迹尚未验证：视频清单请求在准备元数据时返回 500。详见[验收记录](evidence/1796052593_product-theme-color-usage/theme-run-ledger.md)。范围是 `apps/web` 的界面配色，不改布局、字体、主题偏好、渲染器或标注数据。
+状态：已实施。已在本工作树既有验收环境验证真实登录、项目筛选与创建、图片任务中的明暗切换和标注保存。视频轨迹尚未验证：视频清单请求在准备元数据时返回 500。详见[验收记录](../evidence/1796052593_product-theme-color-usage/theme-run-ledger.md)。范围是 `apps/web` 的界面配色，不改布局、字体、主题偏好、渲染器或标注数据。
 
 ## 设计决定
 
 产品沿用文档站的黑白主操作：亮色是纸面上的深墨，暗色是近黑底上的白墨。用户扫一眼列表，应先看到能做什么，再看到哪里需要处理；进入工作台后，最醒目的颜色应来自标注内容，而不是工具栏。**绿色是运行或成功的信号，不是品牌主色。**
 
-视觉依据是 YOAO-Docs 的 [DESIGN.md](https://github.com/YOAO-Labs/YOAO-Docs/blob/HEAD/DESIGN.md)，数值以其 [tokens.css](https://github.com/YOAO-Labs/YOAO-Docs/blob/HEAD/.vitepress/theme/styles/tokens.css) 为准。产品运行时仍只由 [shadcn.css](../../apps/web/src/styles/shadcn.css) 的 `--sc-*`、`@theme inline` 和 `[data-theme="dark"]` 驱动；不跨仓导入 CSS，也不引入 VitePress 的 `.dark` 或主题插件。
+视觉依据是 YOAO-Docs 的 [DESIGN.md](https://github.com/YOAO-Labs/YOAO-Docs/blob/HEAD/DESIGN.md)，数值以其 [tokens.css](https://github.com/YOAO-Labs/YOAO-Docs/blob/HEAD/.vitepress/theme/styles/tokens.css) 为准。产品运行时仍只由 [shadcn.css](../../../apps/web/src/styles/shadcn.css) 的 `--sc-*`、`@theme inline` 和 `[data-theme="dark"]` 驱动；不跨仓导入 CSS，也不引入 VitePress 的 `.dark` 或主题插件。
 
 ## 双主题用色合同
 
@@ -27,14 +27,14 @@
 
 ## 迁移顺序与验收
 
-1. **先拆开同名不同义的蓝色，再切主题。** 迁移前，`primary` 已是中性色，但 `brand` 和 `ring` 是亮 `#2563eb` / 暗 `#60a5fa`。操作归 `primary`，链接归主墨，选择归弱选中底，焦点归 `ring`，数据归数据色。[反馈按钮](../../apps/web/src/components/bugreport/BugReportFAB.module.css) 使用成对的前背景色；[视频问题标记](../../apps/web/src/pages/Workbench/stage/VideoKonvaIssueLayer.tsx) 和 [性能曲线](../../apps/web/src/components/PerfHud/PerfHud.tsx) 保留各自的可视化配色。验收：没有暗色白底白图标，也没有因改品牌而变色的标记或曲线。
-2. **先落共享控件与管理路径。** 在现有主题表中成对定义亮／暗角色，共享按钮统一主操作悬停与焦点；移除 [应用外壳](../../apps/web/src/App.module.css) 的装饰渐变。以登录 → 项目列表 → 筛选 → 创建弹窗为样板，再覆盖其他管理页面、菜单、反馈和提示层。验收：同一路径中主操作、正文链接、当前项、焦点与失败提示不依赖蓝色，且互不混淆。
-3. **工作台只改界面，不改内容。** 工具栏、队列和侧面板沿用相同的中性色；当前工具可用黑白反转，当前行用弱底加指示线。[ToolDock](../../apps/web/src/pages/Workbench/shell/ToolDock.tsx) 的选中工具与类别色块分开处理。验收：同一任务切换主题时工具状态可辨，彩色类别、遮罩与轨迹仍可区分，亮／暗素材上的选择手柄和问题标记均清楚。
+1. **先拆开同名不同义的蓝色，再切主题。** 迁移前，`primary` 已是中性色，但 `brand` 和 `ring` 是亮 `#2563eb` / 暗 `#60a5fa`。操作归 `primary`，链接归主墨，选择归弱选中底，焦点归 `ring`，数据归数据色。[反馈按钮](../../../apps/web/src/components/bugreport/BugReportFAB.module.css) 使用成对的前背景色；[视频问题标记](../../../apps/web/src/pages/Workbench/stage/VideoKonvaIssueLayer.tsx) 和 [性能曲线](../../../apps/web/src/components/PerfHud/PerfHud.tsx) 保留各自的可视化配色。验收：没有暗色白底白图标，也没有因改品牌而变色的标记或曲线。
+2. **先落共享控件与管理路径。** 在现有主题表中成对定义亮／暗角色，共享按钮统一主操作悬停与焦点；移除 [应用外壳](../../../apps/web/src/App.module.css) 的装饰渐变。以登录 → 项目列表 → 筛选 → 创建弹窗为样板，再覆盖其他管理页面、菜单、反馈和提示层。验收：同一路径中主操作、正文链接、当前项、焦点与失败提示不依赖蓝色，且互不混淆。
+3. **工作台只改界面，不改内容。** 工具栏、队列和侧面板沿用相同的中性色；当前工具可用黑白反转，当前行用弱底加指示线。[ToolDock](../../../apps/web/src/pages/Workbench/shell/ToolDock.tsx) 的选中工具与类别色块分开处理。验收：同一任务切换主题时工具状态可辨，彩色类别、遮罩与轨迹仍可区分，亮／暗素材上的选择手柄和问题标记均清楚。
 
 实施验收使用 `pnpm --filter web lint:css-tokens`；另在真实浏览器以亮、暗两套主题并排对照文档站与上述路径，实际用 Tab 聚焦、选中筛选、打开弹窗、切换工作台工具，核查默认、悬停、选中、聚焦、禁用和错误态。按实际叠加背景测量：普通文字对比度至少 4.5:1；用于识别控件或状态的必要图形与焦点指示至少 3:1。令牌检查不能代替这两项验证。落地后更新 YOAO-Docs 的 `dev/reference/design-system.md` 产品部分；以后文档站调色，按本表角色复核，不同步页面样式。
 
 ## Outcome
 
-产品不再提供通用蓝色 `brand` 令牌。管理页面和工作台控件读取交互颜色；图表、画布、标注数据与搜索命中不使用主操作色。实现与验收范围见[验证记录](evidence/1796052593_product-theme-color-usage/theme-run-ledger.md)。
+产品不再提供通用蓝色 `brand` 令牌。管理页面和工作台控件读取交互颜色；图表、画布、标注数据与搜索命中不使用主操作色。实现与验收范围见[验证记录](../evidence/1796052593_product-theme-color-usage/theme-run-ledger.md)。
 
-长期规范：[设计系统](https://yoao-labs.github.io/YOAO-Docs/dev/reference/design-system)；用户说明：[快速上手](https://yoao-labs.github.io/YOAO-Docs/user-guide/getting-started)；用户可见变更已记录在 [CHANGELOG](../../CHANGELOG.md) 的 Unreleased。
+长期规范：[设计系统](https://yoao-labs.github.io/YOAO-Docs/dev/reference/design-system)；用户说明：[快速上手](https://yoao-labs.github.io/YOAO-Docs/user-guide/getting-started)；用户可见变更已记录在 [CHANGELOG](../../../CHANGELOG.md) 的 Unreleased。

@@ -1,6 +1,6 @@
 # Project settings section tabs
 
-**Accepted for S.** The maintainer approved direct project settings entry at 27,513 additional gzip bytes over [U](users-tabs-run-ledger.md), 581 above the [review threshold](../../1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice). The shared Tabs listener repair and the threshold remain in place for the remaining routes.
+**Accepted for S.** The maintainer approved direct project settings entry at 27,513 additional gzip bytes over [U](users-tabs-run-ledger.md), 581 above the [review threshold](../../archive/1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice). The shared Tabs listener repair and the threshold remain in place for the remaining routes.
 
 The section selector on `/projects/:id/settings` used independent buttons and mirrored `?section=` into React state. The URL now selects one of the sections available to the current role and project. The tablist changes orientation with the layout. Each form still owns its drafts and writes.
 

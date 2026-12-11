@@ -165,3 +165,13 @@ Cross-discipline audit completed across all 7 domains (`Accessibility`, `Layout`
 
 - Confirm whether `DataManagerFrame` should keep a compact single-row section `SegmentedControl` on desktop or show it only when the left `ProjectContextNav` sidebar is collapsed/hidden (`max-lg`).
 - Confirm whether `DataManagerSummaryStrip` in the Tasks lens should remain as a compact single-row KPI bar above the table or collapse into quick-filter chips by default to maximize vertical table rows.
+
+## Outcome
+
+- Landed commits: `78f8beb81` on `dev`
+- Release milestone: Not yet determined
+- User documentation: Existing `YOAO-Labs/YOAO-Docs:user-guide/projects/data-manager.md`
+- Developer documentation: `YOAO-Labs/YOAO-Docs:dev/reference/design-system.md`
+- ADR: None
+- CHANGELOG: Covered under Unreleased UI unification entries
+- Remaining work: Optional layout tweaks noted in Open Items above.

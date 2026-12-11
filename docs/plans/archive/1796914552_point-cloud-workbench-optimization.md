@@ -164,3 +164,13 @@ At each phase boundary:
 - Backend checks (Phase 4 API changes): targeted `pytest` suites covering `cross_frame_jobs` conflict policies and track operations, plus OpenAPI snapshot sync if schemas change.
 - Live browser verification: fresh `agent-browser` session against an isolated test stack exercising real 3D scenes (both WebGL2 and WebGPU paths where applicable, per `.agents/skills/yoao-renderer-validation/SKILL.md`), verifying rendered UI against the design gate (flat sections, zero nested card styling, semantic `--sc-*` tokens).
 - Final hygiene: `git diff --check` and documentation updates (`YOAO-Labs/YOAO-Docs`, `CHANGELOG.md`) upon phase completion per `docs/plans/README.md`.
+
+## Outcome
+
+- Landed commits: `776dd57b1`, `810040cbe`, `e918cfd02`, `6c7f573f2`, `13c2b692c`, `7d513d53b` (Phases 0–5 frontend complete on `dev`)
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`user-guide/workbench/3d-box.md`, `pointcloud-view.md`, `pointcloud-projection.md`, `pointcloud-crossframe.md`, `hotkeys.generated.md`)
+- Developer documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`dev/concepts/workbench-shell.md`, `dev/reference/point-cloud-data-model.md`)
+- ADR: None (preserves ADR-0070 and ADR-0072)
+- CHANGELOG: Unreleased `Added` and `Changed` entries added
+- Remaining work: Backend `conflict_policy: "overwrite"` for `cross_frame_jobs` handed off to [1796949338_cross-frame-overwrite-policy.md](../1796949338_cross-frame-overwrite-policy.md).

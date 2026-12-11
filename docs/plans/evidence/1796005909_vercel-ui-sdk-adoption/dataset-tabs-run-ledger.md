@@ -1,6 +1,6 @@
 # Dataset detail tabs verification
 
-**Accepted for D.** The maintainer accepted the dataset detail tabs and their 27,342-byte gzip increase on direct entry over the jobs-only build (`d6f730ed0b`). The increase exceeds the [rollout review threshold](../../1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice) by 410 bytes. Keep that threshold for subsequent routes.
+**Accepted for D.** The maintainer accepted the dataset detail tabs and their 27,342-byte gzip increase on direct entry over the jobs-only build (`d6f730ed0b`). The increase exceeds the [rollout review threshold](../../archive/1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice) by 410 bytes. Keep that threshold for subsequent routes.
 
 ## Dataset interaction
 

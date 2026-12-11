@@ -11,7 +11,7 @@ Final cleanup, anti-regression guards, documentation closeout, and ephemeral res
   - Frontend: `apps/web/scripts/check-no-legacy-pagination.mjs` (wired into `apps/web/package.json` `lint` and `lint:pagination`) banning legacy pagination components/hooks, `data-list-pagination`, and Lucide `Filter`/`Funnel` icons; emptied `LEGACY_ALLOWLIST` (`0` baseline entries) in `apps/web/scripts/check-async-state-antipatterns.mjs`.
   - Backend / OpenAPI: `apps/api/tests/test_openapi_cursor_pagination_contract.py` asserting zero pagination `offset`/`page`/`page_size` query params and zero pagination `offset`/`page`/`page_size`/`pages` schema fields in `apps/api/openapi.snapshot.json` (allowlisting only the 4 explicit non-pagination domain fields: `AgentChunkAck.offset`, `Mention.offset`, `StorageMigrationInventoryLimits.page_size`, `StorageMigrationInventoryCounts.pages`).
 - Fixed the single regression uncovered by the full 7,790-test web Vitest sweep (`apps/web/src/hooks/useDashboard.test.tsx`, aligning batch mocks to cursor responses `{ items, next_cursor, has_more }`).
-- Updated `CHANGELOG.md` Unreleased section (`Changed` and `Removed`, no version bump) and added `## Outcome` to `docs/plans/1796614522_paginated-lists-and-filters-optimization.md`.
+- Updated `CHANGELOG.md` Unreleased section (`Changed` and `Removed`, no version bump) and added `## Outcome` to `docs/plans/archive/1796614522_paginated-lists-and-filters-optimization.md`.
 
 ## Local Automated Checks
 

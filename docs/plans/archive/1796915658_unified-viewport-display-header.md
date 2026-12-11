@@ -26,7 +26,7 @@ Out of scope:
 
 - Adding new modalities (`audio`, `dicom`, `meshes`, multi-view video) — the slot/registry contract is designed to accommodate them cleanly without implementing them here.
 - Implementing the underlying GPU image-enhancement shader (CLAHE / 16-bit windowing / isolated brightness-contrast) or PCD multi-channel parsing — those engine capabilities live in [1796915659_cross-modal-media-engine-upgrade.md](1796915659_cross-modal-media-engine-upgrade.md) and [1796914552_point-cloud-workbench-optimization.md](1796914552_point-cloud-workbench-optimization.md); this plan wires the UI controls and binds existing preferences first, then enables new slots as their engine capabilities land.
-- Replacing the bottom `PlaybackDock` — playback remains owned by [1796821449_unified-playback-dock.md](1796821449_unified-playback-dock.md).
+- Replacing the bottom `PlaybackDock` — playback remains owned by [1796821449_unified-playback-dock.md](../1796821449_unified-playback-dock.md).
 
 ## Reference evidence
 
@@ -165,3 +165,13 @@ At each phase boundary:
 - Automated checks: `pnpm --filter web lint:css-tokens`, `pnpm --filter web typecheck`, and `pnpm --filter web test` (pin migration tests, `ViewportDisplayHeader` responsive/keyboard tests, `Topbar` slot tests, and stage integration tests).
 - Live browser verification & Design Gate: fresh `agent-browser` session inspecting `image`, `video`, and `3d` stages at both wide (`1440×900`) and constrained (`1024×768`) widths in light and dark themes (`data-theme`), confirming zero nested card styling, `--sc-ctrl-h-sm` alignment across sibling controls, zero horizontal clipping, and bi-directional sync with Settings.
 - Final hygiene: `git diff --check`, plus `YOAO-Labs/YOAO-Docs` user-guide updates and `CHANGELOG.md` entry upon completion.
+
+## Outcome
+
+- Landed commits: `776dd57b1`, `a297557f8` (Phases 0–4 complete across `image`, `video`, and `3d` on `dev`)
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`user-guide/workbench/index.md`, `video-track.md`, `settings.md`, `hotkeys.generated.md`)
+- Developer documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`dev/concepts/workbench-shell.md`)
+- ADR: None
+- CHANGELOG: Unreleased `Added` and `Changed` entries added
+- Remaining work: Further Scene-mode UI convergence with Video workbench tracked in [1796949339_scene-workbench-video-ui-alignment.md](../1796949339_scene-workbench-video-ui-alignment.md).

@@ -1,6 +1,6 @@
 # Monolith Protocol Removal, Infra SQL Cleanup & Workbench Decomposition
 
-> Status: in_progress
+> Status: completed
 > Release milestone: Not yet determined
 
 ## Goal

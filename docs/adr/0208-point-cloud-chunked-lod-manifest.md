@@ -89,5 +89,5 @@
 ## Notes
 
 - 客户端前置准备：`apps/web/src/pages/Workbench/stages/three-d/rendering/autoPointBudget.ts`、`apps/web/src/utils/opfsBinaryCache.ts`、`apps/web/src/pages/Workbench/stage/shared/workbenchMediaBudget.ts`。
-- 关联计划：[docs/plans/1796915659_cross-modal-media-engine-upgrade.md](../plans/1796915659_cross-modal-media-engine-upgrade.md)。
+- 关联计划：[docs/plans/archive/1796915659_cross-modal-media-engine-upgrade.md](../plans/archive/1796915659_cross-modal-media-engine-upgrade.md)。
 - 后续实施边界：需评审确认目标数据集最大单帧点数阈值后，再于 `apps/media` 与 `apps/api` 落盘派生构建器与清单路由。

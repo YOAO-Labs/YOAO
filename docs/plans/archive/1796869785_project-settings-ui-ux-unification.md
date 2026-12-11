@@ -165,3 +165,13 @@ Use the dataset list as the batch-list reference: project actions and counts abo
 - Routine settings `Modal` entrance motion kept scoped safely: fixed `backdrop-filter: blur(...)` under `prefers-reduced-motion: reduce` globally in `motion-overlays.css` without altering standard modal spring defaults.
 - Desktop-first admin `Input` stays at `text-sm` (`14px`) matching existing web conventions.
 - `GeneralSection` adopted the unified staged draft + `SettingsSaveBar` + `useUnsavedSettingsGuard` flow matching the approved demo.
+
+## Outcome
+
+- Landed commits: `fa6473821` on `dev`
+- Release milestone: Not yet determined
+- User documentation: Existing `YOAO-Labs/YOAO-Docs:user-guide/projects/index.md`
+- Developer documentation: `YOAO-Labs/YOAO-Docs:dev/reference/design-system.md`
+- ADR: None
+- CHANGELOG: Unreleased `Changed` entry added
+- Remaining work: None.

@@ -4,10 +4,10 @@
 
 ## 变更总览
 
-1. **筛选图标统一（`PR-01`）**：从 [Icon.tsx](../../apps/web/src/components/ui/Icon.tsx) 删除 `Filter` 导入与 `ICON_MAP.filter` 键，全站 6 处 JSX 调用点全部迁移至 `name="slidersHorizontal"`（渲染 `.lucide-sliders-horizontal`），借 TypeScript 静态类型彻底杜绝漏斗图标回流，同步更新 3 组单元测试。
+1. **筛选图标统一（`PR-01`）**：从 [Icon.tsx](../../../apps/web/src/components/ui/Icon.tsx) 删除 `Filter` 导入与 `ICON_MAP.filter` 键，全站 6 处 JSX 调用点全部迁移至 `name="slidersHorizontal"`（渲染 `.lucide-sliders-horizontal`），借 TypeScript 静态类型彻底杜绝漏斗图标回流，同步更新 3 组单元测试。
 2. **筛选控件升级（`PR-02` 至 `PR-04`）**：确立全站列表工具栏统一规范：常用筛选以 `SegmentedControl` 分段器左对齐（最多 2 个），搜索框与纯图标筛选按钮（仅展示 `slidersHorizontal` 图标）右对齐，其余所有筛选收进 `FilterPanel` 内并以基于 `@ui-sdk/react/combobox` + Animate UI Path C 动效的行内直输式共享 `FilterCombobox` 承载（单输入框直接以占位符承担描述并支持实时检索，零外置或前缀占宽）；消除 3 处重复标签缺陷，覆盖 29 处外置标签违规点、19 处行内无前缀下拉与 5 处工作台懒加载面板。
 3. **取消分页机制并切换纯游标三层架构（`PR-05` 至 `PR-11`）**：
-   - **渲染层**：泛化项目设置类别列表 [ClassRowViewport.tsx](../../apps/web/src/pages/Projects/sections/ClassRowViewport.tsx) 的 `@tanstack/react-virtual` 机制（超过 16 项自动虚拟化、`measureElement` 动态测量、`useElementStyle` 合规样式、键盘焦点与首尾锚点保活），封装共享 `VirtualListViewport`、`VirtualTableViewport` 与 `VirtualGridViewport`。
+   - **渲染层**：泛化项目设置类别列表 [ClassRowViewport.tsx](../../../apps/web/src/pages/Projects/sections/ClassRowViewport.tsx) 的 `@tanstack/react-virtual` 机制（超过 16 项自动虚拟化、`measureElement` 动态测量、`useElementStyle` 合规样式、键盘焦点与首尾锚点保活），封装共享 `VirtualListViewport`、`VirtualTableViewport` 与 `VirtualGridViewport`。
    - **交互层**：以 `useVirtualInfiniteList` 串联 TanStack Query `useInfiniteQuery` 与虚拟滚动视口，在距离已加载末尾 1 至 2 屏时静默预加载下一页（短首屏未达虚拟化阈值时由 `IntersectionObserver` 哨兵兜底），配套骨架行与底部失败重试，彻底移除全站 135 处分页控件。
    - **数据层（纯游标，破坏性移除 `offset`/`page`）**：在 `apps/api/app/core/cursor.py` 建立统一 Keyset 游标编解码器与复合索引迁移，移除全部列表接口的 `offset`/`page`/`page_size`/`pages`（含 80 个 Web 列表接口、2 个既有混合接口 `GET /tasks` 与 `GET /audit-logs`、以及仅 SDK 消费的 5 个偏移/页码接口），统一为 `cursor` + `limit` + `include_total`（默认仅首页算 `total`）+ `next_cursor` / `has_more`；同 PR 同步升级 `apps/identity/`、`apps/workspace/`、`apps/audit/`、`apps/assets-source/` 内部域契约、PostgreSQL `SECURITY DEFINER` 函数及 `packages/python-sdk`（客户端、模型、29 个 CLI 模块、TUI 与测试），并修复 4 处伪游标与 4 处缺少 `id` 稳定次序键的查询。
 
@@ -17,7 +17,7 @@
 - 不改动复杂布尔表达式构建器（`FilterBar` 与 `DataManagerExpressionEditor` 的 AND/OR 树结构），仅在需要时升级其内部字段或枚举选择器。
 - 不改动表单弹窗与项目设置表单内的普通业务字段（仅顺带修复 `TrainingRecipeLibrary.tsx` 的重复外部标签缺陷）。
 - 不为冷启动登录页 `/login`、标注工作台 `/workbench` 与 3D 工作台 `/workbench-3d` 引入新的常驻静态 `@ui-sdk` 或 `motion` 依赖。
-- 不在计划中自行指定应用或 Python SDK 的发布版本号；破坏性变更记录在 `CHANGELOG.md` Unreleased 段，版本升级由维护者在发版流程按 [yoao-release](../../.agents/skills/yoao-release/SKILL.md) 与 [yoao-sdk-contracts](../../.agents/skills/yoao-sdk-contracts/SKILL.md) 决定。
+- 不在计划中自行指定应用或 Python SDK 的发布版本号；破坏性变更记录在 `CHANGELOG.md` Unreleased 段，版本升级由维护者在发版流程按 [yoao-release](../../../.agents/skills/yoao-release/SKILL.md) 与 [yoao-sdk-contracts](../../../.agents/skills/yoao-sdk-contracts/SKILL.md) 决定。
 
 ---
 
@@ -37,8 +37,8 @@
 
 ## 已确认的架构决策（Locked）
 
-1. **Animate UI Combobox 实现路径（已确认方案 A）**：采用 `@ui-sdk/react/combobox`（`9.2 KB`，已安装）构建共享 `FilterCombobox`，遵守 [eslint.config.js](../../apps/web/eslint.config.js#L48-L67) 禁止 `@animate-ui/react/primitives/base-ui/*` 规则、[AppMotionProvider.tsx](../../apps/web/src/components/motion/AppMotionProvider.tsx#L498) 的 `<LazyMotion strict>` 约束和 [.size-limit.json](../../apps/web/.size-limit.json) 的 `160 KB` `vendor-motion` 上限。在 [motion-overlays.css](../../apps/web/src/styles/motion-overlays.css#L240-L314) 的 `.sc-menu-surface` 补齐 `[data-slot="combobox-content"]`（0 JS 体积获得 Animate UI 锚点缩放、微模糊与减动效），按需在 `AppMotionProvider.tsx` 补齐 `m.*` 多选标签回流；工作台内经 `DeferredFilterCombobox` 懒加载。
-2. **筛选图标键名策略（已确认方案 B）**：从 [Icon.tsx](../../apps/web/src/components/ui/Icon.tsx#L36) 删除 `Filter` 导入并移除 `ICON_MAP.filter` 键；将全站 6 处 `<Icon name="filter" ... />` 调用全部替换为 `<Icon name="slidersHorizontal" ... />`，由 TypeScript 编译期阻止重新使用 `"filter"`。
+1. **Animate UI Combobox 实现路径（已确认方案 A）**：采用 `@ui-sdk/react/combobox`（`9.2 KB`，已安装）构建共享 `FilterCombobox`，遵守 [eslint.config.js](../../../apps/web/eslint.config.js#L48-L67) 禁止 `@animate-ui/react/primitives/base-ui/*` 规则、[AppMotionProvider.tsx](../../../apps/web/src/components/motion/AppMotionProvider.tsx#L498) 的 `<LazyMotion strict>` 约束和 [.size-limit.json](../../../apps/web/.size-limit.json) 的 `160 KB` `vendor-motion` 上限。在 [motion-overlays.css](../../../apps/web/src/styles/motion-overlays.css#L240-L314) 的 `.sc-menu-surface` 补齐 `[data-slot="combobox-content"]`（0 JS 体积获得 Animate UI 锚点缩放、微模糊与减动效），按需在 `AppMotionProvider.tsx` 补齐 `m.*` 多选标签回流；工作台内经 `DeferredFilterCombobox` 懒加载。
+2. **筛选图标键名策略（已确认方案 B）**：从 [Icon.tsx](../../../apps/web/src/components/ui/Icon.tsx#L36) 删除 `Filter` 导入并移除 `ICON_MAP.filter` 键；将全站 6 处 `<Icon name="filter" ... />` 调用全部替换为 `<Icon name="slidersHorizontal" ... />`，由 TypeScript 编译期阻止重新使用 `"filter"`。
 3. **后端纯游标改造与破坏性清理（已确认方案 B）**：不保留 `offset`/`page`/`page_size`/`pages` 兼容层。全部列表接口统一改为纯游标协议（请求 `cursor` + `limit` + 可选 `include_total`，响应 `items` + `next_cursor` + `has_more` + 首页 `total`）；每个后端域 PR 同步更新内部域包契约、SQL 函数、`apps/api/openapi.snapshot.json`、前端生成类型以及 `packages/python-sdk` 对应客户端/模型/CLI/TUI/测试，确保每笔 PR 单独过全套 OpenAPI 契约测试。
 4. **与同工作区统一通知规划的协同方案（已纳入下方专节）**：明确两个规划的先后落地顺序、文件归属切分、嵌套弹层 z-index/outside-click 技术防线与回退路径。
 5. **非数据库与内存聚合接口口径（已确认）**：对 `insights/classes`、`insights/samples/{task_id}`、`training-runs/.../evaluation`、`sample-evaluations/.../samples`、`tasks/{id}/predictions`、`model-catalog`、`performance/members` 排行榜、`dataset-sources/{id}/rules/preview` 这 8 类非单表 SQL 数据源，前后端统一采用稳定主键游标（如 `class_id`、`sample_id`、`model_key`、排序键元组）并移除旧 `offset`/`page`，同时在文档与性能验收中如实区分 65+ 个物理 $O(1)$ SQL Keyset 表接口与这 8 类内存/报告聚合接口。
@@ -58,11 +58,11 @@
 
 因 `1796613685` 落地时间早于本次 `/states/virtual-list` 交互审查定稿，源码核查确认以下 5 处须先通过 `PR-02B` 收口对齐，再向其余管理页铺开：
 
-1. **`FilterCombobox.tsx` 与 `DeferredFilterCombobox.tsx` 仍保留容器内前缀标签并缺少直输抛光**：[FilterCombobox.tsx](../../apps/web/src/components/filters/FilterCombobox.tsx#L219-L224) 与 [DeferredFilterCombobox.tsx](../../apps/web/src/components/filters/DeferredFilterCombobox.tsx#L77-L79) 仍渲染前置 `<span>{label}</span>` 占用横向空间；[FilterCombobox.tsx:391-392](../../apps/web/src/components/filters/FilterCombobox.tsx#L391-L392) 展开即 `setTypingQuery("")` 清空当前值；L244 缺 `focus-visible:outline-none!`（会叠加 `shadcn.css:644` 全局双黑框）；L263 展开箭头未随 `data-open` 旋转；L298/L305 未接入 `ComboboxItemText` 匹配高亮与 `sc-checkbox-indicator` 勾选动效。须统一改为行内直输式（以 `placeholder` 承担描述并直接搜索，打开态保留当前值且仅在键入后过滤选项）。
-2. **`NotificationInboxTab.tsx` 通知类型筛选同步精简**：[NotificationInboxTab.tsx:391-418](../../apps/web/src/components/shell/NotificationInboxTab.tsx#L391-L418) 左侧已有 `全部 | 未读` 1 组 `SegmentedControl`（符合「左对齐常用分段器 ≤ 2 个」规则），右侧 `DeferredFilterCombobox` 当前传 `label="类型" placeholder="全部"` 渲染前缀文字；在 `FilterCombobox` 移除前缀后，将通知页签同步更新为自解释占位符（如 `placeholder="筛选类型"`），单框同时承担描述与搜索（注：因通知弹层仅宽 `440px` 且仅有 1 个二级维度，默认保留右对齐紧凑直输框避免双层弹层点击；若需严格统一为纯图标筛选按钮也可一键改为 `slidersHorizontal` 图标触发器）。
-3. **`FilterTrigger.tsx` 仍带「筛选」文字**：[FilterTrigger.tsx:17,48-62](../../apps/web/src/components/filters/FilterTrigger.tsx#L17-L62) 默认渲染 `children = "筛选"` 与行内计数块。须按本次定稿改为默认 `30×30px`（`size-(--sc-ctrl-h-sm)`）纯图标按钮（仅展示 `slidersHorizontal` 图标、`aria-label` + `title="筛选"`、右上角 `-top-1 -end-1` 紧凑计数角标），确保全站工具栏统一为「右对齐搜索框 + 纯图标筛选按钮」。
-4. **`VirtualListViewport.tsx` 存在触顶自动连拉下一页的真实缺陷（已影响通知与后台任务页签）**：[VirtualListViewport.tsx:137,205-214](../../apps/web/src/components/ui/VirtualListViewport.tsx#L205-L214) 在 `rangeExtractor` 中固定了末行 `items.length - 1` 作为键盘 Tab 锚点，却仍用 `virtualItems[virtualItems.length - 1].index` 通知 `onVisibleRangeChange`，导致任意超过 16 条的列表在 `scrollTop === 0` 时即持续触发 `fetchNextPage()`。须改为读取 `virtualizer.range?.endIndex ?? -1`（并同步核查 `VirtualTableViewport.tsx:96-98` 与 `VirtualGridViewport.tsx` 统一读取 `virtualizer.range?.endIndex`），补齐 `VirtualListViewport.test.tsx` 回归单测。
-5. **`AIPreAnnotateJobsPage.tsx` 工具栏留待 `PR-04` 对齐**：[AIPreAnnotateJobsPage.tsx:225-254](../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx#L225-L254) 已由 `1796613685` Slice 4 切换为 `VirtualTableViewport`，但其顶部仍为旧 `FilterGroup` + `FilterSelect` + 原生 `<input>`，将在 `PR-04` 按「左分段器 ≤ 2 个 + 右搜索与纯图标筛选按钮 + `FilterPanel` 内 `FilterCombobox`」统一重构。
+1. **`FilterCombobox.tsx` 与 `DeferredFilterCombobox.tsx` 仍保留容器内前缀标签并缺少直输抛光**：[FilterCombobox.tsx](../../../apps/web/src/components/filters/FilterCombobox.tsx#L219-L224) 与 [DeferredFilterCombobox.tsx](../../../apps/web/src/components/filters/DeferredFilterCombobox.tsx#L77-L79) 仍渲染前置 `<span>{label}</span>` 占用横向空间；[FilterCombobox.tsx:391-392](../../../apps/web/src/components/filters/FilterCombobox.tsx#L391-L392) 展开即 `setTypingQuery("")` 清空当前值；L244 缺 `focus-visible:outline-none!`（会叠加 `shadcn.css:644` 全局双黑框）；L263 展开箭头未随 `data-open` 旋转；L298/L305 未接入 `ComboboxItemText` 匹配高亮与 `sc-checkbox-indicator` 勾选动效。须统一改为行内直输式（以 `placeholder` 承担描述并直接搜索，打开态保留当前值且仅在键入后过滤选项）。
+2. **`NotificationInboxTab.tsx` 通知类型筛选同步精简**：[NotificationInboxTab.tsx:391-418](../../../apps/web/src/components/shell/NotificationInboxTab.tsx#L391-L418) 左侧已有 `全部 | 未读` 1 组 `SegmentedControl`（符合「左对齐常用分段器 ≤ 2 个」规则），右侧 `DeferredFilterCombobox` 当前传 `label="类型" placeholder="全部"` 渲染前缀文字；在 `FilterCombobox` 移除前缀后，将通知页签同步更新为自解释占位符（如 `placeholder="筛选类型"`），单框同时承担描述与搜索（注：因通知弹层仅宽 `440px` 且仅有 1 个二级维度，默认保留右对齐紧凑直输框避免双层弹层点击；若需严格统一为纯图标筛选按钮也可一键改为 `slidersHorizontal` 图标触发器）。
+3. **`FilterTrigger.tsx` 仍带「筛选」文字**：[FilterTrigger.tsx:17,48-62](../../../apps/web/src/components/filters/FilterTrigger.tsx#L17-L62) 默认渲染 `children = "筛选"` 与行内计数块。须按本次定稿改为默认 `30×30px`（`size-(--sc-ctrl-h-sm)`）纯图标按钮（仅展示 `slidersHorizontal` 图标、`aria-label` + `title="筛选"`、右上角 `-top-1 -end-1` 紧凑计数角标），确保全站工具栏统一为「右对齐搜索框 + 纯图标筛选按钮」。
+4. **`VirtualListViewport.tsx` 存在触顶自动连拉下一页的真实缺陷（已影响通知与后台任务页签）**：[VirtualListViewport.tsx:137,205-214](../../../apps/web/src/components/ui/VirtualListViewport.tsx#L205-L214) 在 `rangeExtractor` 中固定了末行 `items.length - 1` 作为键盘 Tab 锚点，却仍用 `virtualItems[virtualItems.length - 1].index` 通知 `onVisibleRangeChange`，导致任意超过 16 条的列表在 `scrollTop === 0` 时即持续触发 `fetchNextPage()`。须改为读取 `virtualizer.range?.endIndex ?? -1`（并同步核查 `VirtualTableViewport.tsx:96-98` 与 `VirtualGridViewport.tsx` 统一读取 `virtualizer.range?.endIndex`），补齐 `VirtualListViewport.test.tsx` 回归单测。
+5. **`AIPreAnnotateJobsPage.tsx` 工具栏留待 `PR-04` 对齐**：[AIPreAnnotateJobsPage.tsx:225-254](../../../apps/web/src/pages/AIPreAnnotate/AIPreAnnotateJobsPage.tsx#L225-L254) 已由 `1796613685` Slice 4 切换为 `VirtualTableViewport`，但其顶部仍为旧 `FilterGroup` + `FilterSelect` + 原生 `<input>`，将在 `PR-04` 按「左分段器 ≤ 2 个 + 右搜索与纯图标筛选按钮 + `FilterPanel` 内 `FilterCombobox`」统一重构。
 
 因此，本规划的执行顺序调整为：**先落地 `PR-02B` 完成上述已合入基础层与通知页签的回补优化，跳过已完成的 `PR-01`/`PR-02`/`PR-05`，再依次推进 `PR-03`、`PR-04`、`PR-06`、`PR-07A`、`PR-07B`（跳过通知、异步任务与 `AIPreAnnotateJobsPage` 虚拟表）、`PR-08` 至 `PR-11`**。
 
@@ -310,7 +310,7 @@ flowchart LR
 - [x] **单元测试**：后端数据集/来源/质量域 pytest、`pytest packages/python-sdk/tests/test_openapi_contract.py` 与 `datasets` SDK/CLI 测试；前端受影响单测、`lint`、`typecheck`。
 - [x] **实机验证（`agent-browser`）**：在隔离环境实测 `/datasets` 与 `/datasets/:id`（文件表/网格切换、Scene 筛选器滚动加载、目录扫描条目浏览、质量结果筛选与批量复核弹窗滚动加载），确认筛选/轮询期间滚动位置稳定且无重复行。
 - [x] **性能指标**：在 50,000 条 `dataset_items` 测试集上对比主干 `OFFSET 40000` 基线与新游标查询，`EXPLAIN (ANALYZE, BUFFERS)` 命中 `(dataset_id, created_at DESC, id DESC)` 复合索引且耗时 `<= 15ms`；前端网格滚动常驻 DOM 节点 `<= 60` 个。
-- **验证台账**：[pr08-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr08-evidence.md)
+- **验证台账**：[pr08-evidence.md](../evidence/1796614522_paginated-lists-and-filters-optimization/pr08-evidence.md)
 
 ### PR-09：存储位置、绑定、迁移、原图回收与站点代理域纯游标化及 SDK 同步（交互评审门禁）
 
@@ -324,7 +324,7 @@ flowchart LR
 - [x] **单元测试**：后端存储/迁移/回收/代理域主套件与次级套件全绿（`apps/assets-source` `393 passed`、`apps/assets-media` `790 passed, 4 skipped`）；Python SDK/CLI 套件 `1,881 passed, 0 failed`（含 `test_openapi_contract.py` 与 `test_storage.py`）；`pnpm openapi:check`、`pnpm lint:python`、前端 `tsc --noEmit`、变更文件 `eslint`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、生产构建与 `check-ui-sdk-routes.mjs` 及 20 个受影响 Vitest 套件（`347 passed, 0 failed`）均通过。
 - [x] **实机验证（`agent-browser` + CLI）**：在隔离环境（`yoao_live_pr09` `bo0539` + API `18000` + Vite `13000`）走通 `/storage` 全部 6 个页签及位置详情弹窗（故障观测、双游标 `source-summary` 来源/任务独立续载、迁移复制计划/清单/窗口历史、站点代理 `20 -> 35` 续载、视频资产失败 `31/31` 虚拟化），截图通过 Design Gate 检查且零控制台/页面报错；实跑 `yoao storage video-asset-failures --limit 5 --json` + `--cursor` 两页无重叠。
 - [x] **性能指标**：在 20,000+ 条 `storage_migration_copy_deltas`（失败对象）与 `storage_fault_states` 样本上对比 `OFFSET 15000` 与游标查询：部分/复合索引扫描分别仅耗时 `0.063ms`（`106x` 加速）与 `0.067ms`/`0.046ms`（`34x` 加速），`SECURITY DEFINER` SQL 函数稳态耗时 `0.882ms` / `5.232ms`（均 `<= 15ms`）。
-- **验证台账**：[pr09-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr09-evidence.md)
+- **验证台账**：[pr09-evidence.md](../evidence/1796614522_paginated-lists-and-filters-optimization/pr09-evidence.md)
 
 ### PR-10：训练、模型、配方、主动学习、样本评估、模型目录与点云质检域纯游标化及 SDK 同步（交互评审门禁）
 
@@ -338,7 +338,7 @@ flowchart LR
 - [x] **单元测试**：后端 12 个主套件与 15/16 个次级套件全绿（`test_training_dataset_analysis` + `test_point_cloud_quality_api` + `test_point_cloud_quality_evaluation` 复验 `46 passed`；排除既有无关 `test_segmentation_online_loop.py`）；`pnpm lint:python`、`pnpm openapi:check` 与全量 OpenAPI 纯游标扫描通过；Python SDK/CLI/TUI 套件 `1,881 passed, 0 failed`（含 `test_openapi_contract.py`）；前端 `tsc --noEmit`、变更文件 `eslint --max-warnings=0`、`lint:css-tokens`、`check-filter-ownership`、`check-page-shell`、`check-async-state-antipatterns`、生产构建 + `check-ui-sdk-routes.mjs` 及全部 PR-10 Vitest 套件通过。
 - [x] **实机验证（`agent-browser` + CLI）**：在隔离环境（`yoao_live_pr10` `bo0540` + API `18000` + Vite `13000`）走通 `/training`、`/projects/:id/learning`（`experiments`/`data`/`models`/`automation`）、`/projects/:id/learning/data/:vid?data_view=samples`、`/active-learning`、`/evaluations`、`/model-market`，截图通过 Design Gate 检查且零 `data-list-pagination` / 零页面报错；实跑 `yoao learning training projects`、`training runs --state all`、`models list`、`datasets list` 游标翻页两页无重叠。
 - [x] **性能指标**：在 50,000 条样本上对比深页 `OFFSET` 与游标查询：`training_dataset_analyzed_samples` `0.044ms`（`223x`，存储过程稳态 `1.014ms`）、`point_cloud_quality_issues` 3 分支 `UNION ALL` 索引扫描 `0.221ms`（`36x`，存储过程稳态 `3.584ms`）、`training_runs` `0.037ms`（`154x`），全部远低于 `<= 15ms`；`ModelDirectoryPanel` 首屏消除额外 `limit=1` 重复请求；80 条冻结样本加载后虚拟表常驻 DOM 仅 `17` 行（`<= 60`）。
-- **验证台账**：[pr10-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr10-evidence.md)
+- **验证台账**：[pr10-evidence.md](../evidence/1796614522_paginated-lists-and-filters-optimization/pr10-evidence.md)
 
 ### PR-11：清除旧分页残留、新增前后端防回归守卫、SDK 指南与正式文档收口
 
@@ -355,7 +355,7 @@ flowchart LR
 - [x] **单元测试**：全量 `pnpm --filter web lint`、`pnpm --filter web typecheck`、`pnpm --filter web test`、`pnpm --filter web build`、`pnpm --filter web size`、`node apps/web/scripts/check-ui-sdk-routes.mjs`、`pytest apps/api/tests/test_openapi_cursor_pagination_contract.py`、`pnpm lint:python`、`pnpm openapi:check`、`pytest packages/python-sdk/tests/`、Python SDK `uv build` 校验、`git diff --check`。
 - [x] **实机验证（`agent-browser`）**：对全站核心列表路径（含携带旧书签 `?page=2&page_size=50` URL）执行冒烟回归，确认零 `data-list-pagination` 节点残留、零 `.lucide-funnel` 图标残留、无控制台报错或未捕获拒绝，且旧书签正常打开并加载首屏。
 - [x] **性能指标**：全站生产构建包体满足 `.size-limit.json` 与 `check-ui-sdk-routes.mjs` 冷启动预算，所有 SQL Keyset 大表深页查询均走索引且 `<= 15ms`。
-- **验证台账**：[pr11-evidence.md](evidence/1796614522_paginated-lists-and-filters-optimization/pr11-evidence.md)
+- **验证台账**：[pr11-evidence.md](../evidence/1796614522_paginated-lists-and-filters-optimization/pr11-evidence.md)
 
 ---
 

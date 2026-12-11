@@ -121,3 +121,13 @@
 ## Release milestone
 
 Not yet determined.
+
+## Outcome
+
+- Landed commits: `593214191`, `c903fff5b`, `a0be83cd4`, `95aef560c`, merged via `fdcc63449` on `dev`
+- Release milestone: Not yet determined
+- User documentation: `YOAO-Labs/YOAO-Docs@7fd5b9b` (`user-guide/review/index.md`, `user-guide/workbench/index.md`)
+- Developer documentation: None
+- ADR: None
+- CHANGELOG: Unreleased `Changed` entry added
+- Remaining work: None.

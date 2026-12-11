@@ -273,7 +273,7 @@ Shift+←/→ and Alt+←/→ keep their per-medium meanings (nudge, propagate, 
 
 - The shell enables scene playback for image stages: `sceneWriteBlocked`, the forced stop for non-3D stages and the blocked reasons in `useWorkbenchShellModel.tsx:1086-1095` cover `stageKind === "image"` in scene mode.
 - During playback the image stage renders a display task, as `ThreeDWorkbench` does with `effectiveTaskId` (`ThreeDWorkbench.tsx:281`). Media and annotation queries follow the display task; the shell task, URL and side panels change only in Committing.
-- The image `SceneMediaAdapter` prefetches the display-level image of each frame in the buffer window and never aborts a request that is still inside it, mirroring the buffer window contract in [Buffered 3D Scene Playback](1796800264_scene-buffered-playback.md).
+- The image `SceneMediaAdapter` prefetches the display-level image of each frame in the buffer window and never aborts a request that is still inside it, mirroring the buffer window contract in [Buffered 3D Scene Playback](archive/1796800264_scene-buffered-playback.md).
 - A new migration redefines `timeline_annotation_summaries` to count the annotation types of the task's medium. The cell label "个 3D 标注" becomes "个标注".
 
 ## Phases

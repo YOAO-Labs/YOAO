@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-09
-- **Context:** Buffered 3D Scene Playback (`docs/plans/1796800264_scene-buffered-playback.md`, Phase 3)
+- **Context:** Buffered 3D Scene Playback (`docs/plans/archive/1796800264_scene-buffered-playback.md`, Phase 3)
 
 ## Context
 

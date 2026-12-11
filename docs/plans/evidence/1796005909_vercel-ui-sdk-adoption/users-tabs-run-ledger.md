@@ -1,6 +1,6 @@
 # User-management tabs verification
 
-**Accepted for U.** The maintainer approved the 26,962 gzip bytes added on direct user-management entry over the dataset build (`229915aa0a`). This is 30 bytes above the [review threshold](../../1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice). The threshold remains unchanged for later routes.
+**Accepted for U.** The maintainer approved the 26,962 gzip bytes added on direct user-management entry over the dataset build (`229915aa0a`). This is 30 bytes above the [review threshold](../../archive/1796005909_vercel-ui-sdk-adoption.md#6-acceptance-and-rollback-for-every-slice). The threshold remains unchanged for later routes.
 
 The change replaces the text-keyed `TabRow` on `/users`. Member and group totals remain visible, but they are not tab identities. The router still owns the selection, filters and history. The member toolbar, dialogs and invitation permission checks have not moved.
 

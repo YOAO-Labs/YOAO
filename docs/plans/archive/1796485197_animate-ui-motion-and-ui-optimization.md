@@ -8,7 +8,7 @@
 
 ### 为什么走 Animate UI Path C 与双层混合方案
 
-1. `apps/web/src/components/shadcn/ui` 已全部迁移到 `@ui-sdk/react` `0.1.0-beta.20`（见 [shadcn 与 UI SDK 迁移记录](../1796347874_shadcn-ui-sdk-base.md)），仓库 ESLint 禁止在 `apps/web/src` 直接导入 `radix-ui` 或 `@radix-ui/*`。Animate UI 的 Path A（`@animate-ui/cli animate`）与 Path B（`@animate-ui/react/primitives/radix-ui|base-ui|react-aria`）仅面向 Radix UI、Base UI 和 React Aria，因此不适用于本项目。
+1. `apps/web/src/components/shadcn/ui` 已全部迁移到 `@ui-sdk/react` `0.1.0-beta.20`（见 [shadcn 与 UI SDK 迁移记录](1796347874_shadcn-ui-sdk-base.md)），仓库 ESLint 禁止在 `apps/web/src` 直接导入 `radix-ui` 或 `@radix-ui/*`。Animate UI 的 Path A（`@animate-ui/cli animate`）与 Path B（`@animate-ui/react/primitives/radix-ui|base-ui|react-aria`）仅面向 Radix UI、Base UI 和 React Aria，因此不适用于本项目。
 2. `@ui-sdk/react` 原生在浏览器 top layer 渲染弹层，内置 `data-starting-style`、`data-ending-style` 退出等待、`TabsIndicator`、`SegmentedControlIndicator` 以及 `Drawer` 物理拖拽与减动效回退。
 3. 仓库对冷启动路由有明确约束（`/login`、`/projects/:id/annotate`、`/projects/:id/review` 不允许随意引入常驻运行时依赖），且标注工作台包含 Konva、Three.js/WebGPU 与 Dockview 高频渲染路径。
 4. 实查 npm 元数据确认 `@animate-ui/react@2.4.6` 声明 `"motion": "^14.0.0"`，而 npm 最新 `motion` 为 `15.0.1`；其余 9 个 peerDependencies（`radix-ui`、`@base-ui/react`、`react-aria-components` 等）均标记为 `optional: true`。安装运行时必须显式锁定 `"motion": "^14.0.0"` 以避免 peer 冲突。

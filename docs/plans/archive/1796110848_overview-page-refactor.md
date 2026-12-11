@@ -1,6 +1,6 @@
 # 平台概览页面重构（`/overview`）
 
-状态：已实施（PR1 至 PR3 已按推荐方案 D1–D4 在 `ui/ui-upgrade` 落地，并同步采纳维护者对 `/overview` 与 `/dashboard` 项目行纯图标操作按钮的反馈）。范围限于超级管理员专属路由 `/overview`（`apps/web/src/pages/Dashboard/AdminDashboard.tsx` 及其拆分出的子模块、`apps/web/src/components/layout/PageSection.tsx` 对齐微调、`apps/web/src/pages/Dashboard/AdminProjectsDashboard.tsx` 行内工作台图标按钮、`apps/web/src/utils/auditLabels.ts`、对应单测与用户手册说明），不修改后端接口协议、数据库结构、主题色令牌或其他角色的 `/dashboard` 视图。现状测量与落地实机记录见[基线与验收记录](evidence/1796110848_overview-page-refactor/overview-baseline.md)。
+状态：已实施（PR1 至 PR3 已按推荐方案 D1–D4 在 `ui/ui-upgrade` 落地，并同步采纳维护者对 `/overview` 与 `/dashboard` 项目行纯图标操作按钮的反馈）。范围限于超级管理员专属路由 `/overview`（`apps/web/src/pages/Dashboard/AdminDashboard.tsx` 及其拆分出的子模块、`apps/web/src/components/layout/PageSection.tsx` 对齐微调、`apps/web/src/pages/Dashboard/AdminProjectsDashboard.tsx` 行内工作台图标按钮、`apps/web/src/utils/auditLabels.ts`、对应单测与用户手册说明），不修改后端接口协议、数据库结构、主题色令牌或其他角色的 `/dashboard` 视图。现状测量与落地实机记录见[基线与验收记录](../evidence/1796110848_overview-page-refactor/overview-baseline.md)。
 
 ## 要改变什么
 
@@ -233,7 +233,7 @@ export function auditTargetTypeLabel(targetType: string): string;
 
 ## 完成时
 
-全部 PR 落地后，按[计划约定](README.md#required-completion-steps)在本文件末尾追加 `## Outcome`，记录提交哈希、`YOAO-Labs/YOAO-Docs:user-guide/superadmin/index.md` 文档同步记录与 `CHANGELOG.md` 条目，并将实机探针输出追加至[验收记录目录](evidence/1796110848_overview-page-refactor/overview-baseline.md)。
+全部 PR 落地后，按[计划约定](../README.md#required-completion-steps)在本文件末尾追加 `## Outcome`，记录提交哈希、`YOAO-Labs/YOAO-Docs:user-guide/superadmin/index.md` 文档同步记录与 `CHANGELOG.md` 条目，并将实机探针输出追加至[验收记录目录](../evidence/1796110848_overview-page-refactor/overview-baseline.md)。
 
 ## 尚未证实
 

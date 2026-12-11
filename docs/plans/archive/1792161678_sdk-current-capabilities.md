@@ -21,7 +21,7 @@ The worktree branch is `feat/sdk-update`, initially clean. Read-only `git ls-rem
 
 The other 242 snapshot operations are outside the current watched tags. They are not automatically SDK defects. Workbench internals, account administration, storage connectors, and unrelated product surfaces remain outside this capability update.
 
-Relevant decisions: [existing SDK alignment](archive/2026-08-14-v0.16.0-v0.20.0-[SDK]-sdk-cli-tui-capability-catch-up.md), [controlled models](../adr/archive/0076-controlled-trained-model-identity.md), [model lineage](../adr/0080-model-lineage-and-decisions.md), [canonical tasks](../adr/0086-canonical-task-data-contracts.md), and [task dataset streams](../adr/archive/0087-project-task-dataset-streams.md). The older plan's release assignments and acceptance counts are historical, not this plan's target or validation evidence.
+Relevant decisions: [existing SDK alignment](2026-08-14-v0.16.0-v0.20.0-[SDK]-sdk-cli-tui-capability-catch-up.md), [controlled models](../../adr/archive/0076-controlled-trained-model-identity.md), [model lineage](../../adr/0080-model-lineage-and-decisions.md), [canonical tasks](../../adr/0086-canonical-task-data-contracts.md), and [task dataset streams](../../adr/archive/0087-project-task-dataset-streams.md). The older plan's release assignments and acceptance counts are historical, not this plan's target or validation evidence.
 
 ## Chosen scope
 

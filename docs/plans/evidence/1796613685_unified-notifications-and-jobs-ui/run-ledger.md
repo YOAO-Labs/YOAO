@@ -1,6 +1,6 @@
 # Run Ledger: Unified Notifications & Background Jobs UI (`1796613685`)
 
-- Plan: [`docs/plans/1796613685_unified-notifications-and-jobs-ui.md`](../../1796613685_unified-notifications-and-jobs-ui.md)
+- Plan: [`docs/plans/archive/1796613685_unified-notifications-and-jobs-ui.md`](../../archive/1796613685_unified-notifications-and-jobs-ui.md)
 - Date: 2026-12-07
 - Scope: Slices 1–5 (Filter icon unification & UI tokens, shared `FilterCombobox` + popover guard, virtual infinite list + cursor core, pure-cursor notifications & async jobs across Postgres/API/SDK/CLI/TUI/Web, tabbed unified notifications center & live browser validation).
 
