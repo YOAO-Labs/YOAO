@@ -168,6 +168,8 @@ import {
   extractOriginalContentId,
   markPointCloudPaint,
 } from "./pointCloudTiming";
+import { useUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
+import type { CuboidFitMode } from "../../engine-gpu/cuboidFitCompute";
 import {
   pointCloudRendererModeFromExperiment,
   readPointCloudWebGpuExperiment,
@@ -370,8 +372,10 @@ export function ThreeDWorkbench({
   const viewportWrapRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<PointCloudScene | null>(null);
-  const [rendererMode] = useState(() =>
-    pointCloudRendererModeFromExperiment(readPointCloudWebGpuExperiment()),
+  const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+  const [pointCloudWebGpuFlag] = useState(() => readPointCloudWebGpuExperiment());
+  const rendererMode = pointCloudRendererModeFromExperiment(
+    pointCloudWebGpuFlag || unifiedGpuEnabled,
   );
   const performanceConfig = useMemo(
     () => resolveWorkbenchPerformanceTier(workbenchCommon.performanceTier),
@@ -1412,6 +1416,25 @@ export function ThreeDWorkbench({
     updateAnnotationWithHistory,
   ]);
 
+  const commitFittedPsr = useCallback(
+    (
+      targetId: string,
+      beforeGeometry: typeof selectedAnn extends undefined
+        ? never
+        : NonNullable<typeof selectedAnn>["geometry"] | undefined,
+      next: Psr,
+    ) => {
+      setForm(psrToForm(next));
+      const geometry = boxGeometryFromPsr(next, geometryConvention(beforeGeometry, axisConvention));
+      updateAnnotationWithHistory(
+        targetId,
+        beforeGeometry?.type === "box_3d" ? { geometry: beforeGeometry } : {},
+        { geometry },
+      );
+    },
+    [axisConvention, updateAnnotationWithHistory],
+  );
+
   const applyFit = useCallback(
     (transform: (positions: Float32Array, psr: Psr) => Psr) => {
       if (!selectedId || !selectedBox || !selectedPsrEditable) return;
@@ -1423,30 +1446,51 @@ export function ThreeDWorkbench({
         rotation: selectedBox.rotation,
       };
       const next = transform(positions, current);
-      setForm(psrToForm(next));
-      const geometry = boxGeometryFromPsr(
-        next,
-        geometryConvention(selectedAnn?.geometry, axisConvention),
-      );
-      updateAnnotationWithHistory(
-        selectedId,
-        selectedAnn?.geometry?.type === "box_3d" ? { geometry: selectedAnn.geometry } : {},
-        { geometry },
-      );
+      commitFittedPsr(selectedId, selectedAnn?.geometry, next);
+    },
+    [commitFittedPsr, selectedAnn?.geometry, selectedBox, selectedId, selectedPsrEditable],
+  );
+
+  const applyFitMode = useCallback(
+    (mode: CuboidFitMode, cpuFallback: (positions: Float32Array, psr: Psr) => Psr) => {
+      if (!selectedId || !selectedBox || !selectedPsrEditable) return;
+      const scene = sceneRef.current;
+      if (!scene) return;
+      if (!unifiedGpuEnabled && rendererMode !== "webgpu-experimental") {
+        applyFit(cpuFallback);
+        return;
+      }
+      const targetId = selectedId;
+      const beforeGeometry = selectedAnn?.geometry;
+      const current: Psr = {
+        center: selectedBox.center,
+        size: selectedBox.size,
+        rotation: selectedBox.rotation,
+      };
+      void scene.fitCuboidLimitsAsync(current, mode).then((res) => {
+        if (!res) return;
+        commitFittedPsr(targetId, beforeGeometry, res.psr);
+      });
     },
     [
-      selectedId,
-      selectedBox,
-      selectedPsrEditable,
+      applyFit,
+      commitFittedPsr,
+      rendererMode,
       selectedAnn?.geometry,
-      axisConvention,
-      updateAnnotationWithHistory,
+      selectedBox,
+      selectedId,
+      selectedPsrEditable,
+      unifiedGpuEnabled,
     ],
   );
-  const handleFitSize = useCallback(() => applyFit(fitSize), [applyFit]);
-  const handleFitBottom = useCallback(() => applyFit(fitBottom), [applyFit]);
+
+  const handleFitSize = useCallback(() => applyFitMode("size", fitSize), [applyFitMode]);
+  const handleFitBottom = useCallback(() => applyFitMode("bottom", fitBottom), [applyFitMode]);
   const handleFitYaw = useCallback(() => applyFit(fitYaw), [applyFit]);
-  const handleFitDefault = useCallback(() => applyFit(fitSizeAndBottom), [applyFit]);
+  const handleFitDefault = useCallback(
+    () => applyFitMode("size_and_bottom", fitSizeAndBottom),
+    [applyFitMode],
+  );
 
   useEffect(() => {
     if (!selectedId || !selectedPsrEditable) return;

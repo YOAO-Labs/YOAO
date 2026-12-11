@@ -1,3 +1,4 @@
+import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { WORKBENCH_LOCAL_DEFAULTS } from "../../state/workbenchLocalDefaults";
 
 export const POINT_CLOUD_WEBGPU_STORAGE_KEY = "aap.experiment.pointCloudWebGpuRenderer";
@@ -22,6 +23,10 @@ export function writePointCloudWebGpuExperiment(value: boolean): void {
   } catch {
     // Local experimental flags are best-effort.
   }
+}
+
+export function readEffectivePointCloudWebGpuExperiment(): boolean {
+  return readPointCloudWebGpuExperiment() || readUnifiedWebGpuExperiment();
 }
 
 export function pointCloudRendererModeFromExperiment(enabled: boolean): PointCloudRendererMode {

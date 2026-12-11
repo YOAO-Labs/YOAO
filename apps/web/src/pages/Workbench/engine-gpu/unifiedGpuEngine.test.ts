@@ -1,7 +1,10 @@
 import type { Annotation } from "@/types";
+import * as THREE from "three";
 import { act, renderHook } from "@testing-library/react";
 import * as d from "typegpu/data";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fitBottom, fitSize, fitSizeAndBottom } from "../stages/three-d/geometry/autofit";
+import { AutoPointBudgetController } from "../stages/three-d/rendering/autoPointBudget";
 import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
 import { collectOuterRings } from "../stage/shared/geometry/evenOddFill";
 import { encodeCocoRle } from "../stage/shared/geometry/maskRle";
@@ -16,6 +19,25 @@ import {
   TILE_COMPOSITE_WGSL,
 } from "./clahePipeline";
 import { GpuR32UintPicker } from "./gpuPicker";
+import {
+  BRUSH_3D_MASK_COMPUTE_WGSL,
+  Brush3dUniformsSchema,
+  CUBOID_FIT_COMPUTE_WGSL,
+  CuboidFitUniformsSchema,
+  fitCuboidLimitsCpuFallback,
+  floatToSortableUint,
+  GpuCuboidFitCompute,
+  selectPointMaskInScreenDiscCpu,
+  sortableUintToFloat,
+} from "./cuboidFitCompute";
+import {
+  decodePackedOctreeNodeV1,
+  encodePackedOctreeNodeV1,
+  OCTREE_UNPACK_CULL_WGSL,
+  OctreeUnpackUniformsSchema,
+  parsePointCloudLodManifestV1,
+  selectOctreeLodNodes,
+} from "./octreeCullCompute";
 import {
   BIT_MASK_TILE_WGSL,
   GpuBitMaskTileInstanceSchema,
@@ -906,6 +928,314 @@ describe("GPU vector triangulation, incremental dirty-slot packing, bit-masks, a
     pass.dispose();
     expect(runtime.getStatus(true).gpuVectorShapeCount).toBe(0);
     expect(runtime.getStatus(true).gpuMaskTileCount).toBe(0);
+    runtime.dispose();
+    coordinator.dispose();
+  });
+});
+
+describe("PR-4 3D quantized octree LOD, frustum/SSE priority, and cuboidFitCompute", () => {
+  it("parses aap-pointcloud-lod/v1 manifests at the boundary and quantizes aap-pcnode-packed-v1 under 1 mm error", () => {
+    expect(parsePointCloudLodManifestV1(null)).toBeNull();
+    expect(parsePointCloudLodManifestV1({ schema_version: "wrong" })).toBeNull();
+
+    const validManifest = parsePointCloudLodManifestV1({
+      schema_version: "aap-pointcloud-lod/v1",
+      generation: 1,
+      source_fingerprint: "sha256:pr4-test",
+      total_points: 10000,
+      axis_convention: "ego_x_forward",
+      bounds: { min: [-15, -15, -2], max: [15, 15, 10] },
+      attributes: ["xyz", "intensity", "rgb"],
+      node_format: "aap-pcnode-packed-v1",
+      chunk_file: {
+        content_id: "cid-1",
+        sha256: "sha256-chunk",
+        size_bytes: 120000,
+      },
+      nodes: [
+        {
+          id: "r",
+          parent: null,
+          depth: 0,
+          point_count: 10000,
+          spacing: 0.25,
+          bounds: [-15, -15, -2, 15, 15, 10],
+          byte_offset: 0,
+          byte_length: 100000,
+        },
+      ],
+    });
+    expect(validManifest).not.toBeNull();
+    expect(validManifest?.attributes).toEqual(["xyz", "intensity", "rgb"]);
+    expect(d.sizeOf(OctreeUnpackUniformsSchema)).toBe(128);
+    expect(OCTREE_UNPACK_CULL_WGSL).toContain("fn csUnpackAndCullOctreeNode");
+
+    const pointCount = 10_000;
+    const nodeBounds = [-15, -15, -2, 15, 15, 10] as const;
+    const positions = new Float32Array(pointCount * 3);
+    const intensities = new Float32Array(pointCount);
+    const nativeRgb = new Float32Array(pointCount * 3);
+
+    let seed = 0x51f2a9c3;
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+
+    for (let i = 0; i < pointCount; i += 1) {
+      const i3 = i * 3;
+      positions[i3] = -15 + nextRand() * 30;
+      positions[i3 + 1] = -15 + nextRand() * 30;
+      positions[i3 + 2] = -2 + nextRand() * 12;
+      intensities[i] = nextRand();
+      nativeRgb[i3] = nextRand();
+      nativeRgb[i3 + 1] = nextRand();
+      nativeRgb[i3 + 2] = nextRand();
+    }
+
+    const packed = encodePackedOctreeNodeV1({
+      positions,
+      bounds: nodeBounds,
+      intensities,
+      nativeRgb,
+    });
+    expect(packed.byteLength).toBe(pointCount * 10);
+
+    const decoded = decodePackedOctreeNodeV1(
+      packed,
+      { point_count: pointCount, bounds: nodeBounds },
+      ["xyz", "intensity", "rgb"],
+      { zMin: -2, zMax: 10 },
+    );
+    expect(decoded.pointCount).toBe(pointCount);
+
+    let maxCoordErrorM = 0;
+    let maxEuclideanErrorM = 0;
+    for (let i = 0; i < pointCount; i += 1) {
+      const i3 = i * 3;
+      const dx = Math.abs(decoded.positions[i3] - positions[i3]);
+      const dy = Math.abs(decoded.positions[i3 + 1] - positions[i3 + 1]);
+      const dz = Math.abs(decoded.positions[i3 + 2] - positions[i3 + 2]);
+      maxCoordErrorM = Math.max(maxCoordErrorM, dx, dy, dz);
+      maxEuclideanErrorM = Math.max(maxEuclideanErrorM, Math.hypot(dx, dy, dz));
+      expect(Math.abs((decoded.intensities?.[i] ?? 0) - intensities[i])).toBeLessThanOrEqual(
+        0.51 / 255,
+      );
+    }
+
+    expect(maxCoordErrorM).toBeLessThan(0.0005);
+    expect(maxEuclideanErrorM).toBeLessThan(0.001);
+  });
+
+  it("culls off-frustum octree nodes and prioritizes TriView leaf nodes + SSE within AutoPointBudgetController", () => {
+    const manifest = parsePointCloudLodManifestV1({
+      schema_version: "aap-pointcloud-lod/v1",
+      generation: 1,
+      source_fingerprint: "sha256:octree-priority",
+      total_points: 1_600_000,
+      axis_convention: "ego_x_forward",
+      bounds: { min: [-120, -120, -4], max: [120, 120, 24] },
+      attributes: ["xyz"],
+      node_format: "aap-pcnode-packed-v1",
+      chunk_file: { content_id: "c", sha256: "s", size_bytes: 9_600_000 },
+      nodes: [
+        {
+          id: "r",
+          parent: null,
+          depth: 0,
+          point_count: 100_000,
+          spacing: 0.8,
+          bounds: [-120, -120, -4, 120, 120, 24],
+          byte_offset: 0,
+          byte_length: 600_000,
+        },
+        {
+          id: "near-front",
+          parent: "r",
+          depth: 1,
+          point_count: 250_000,
+          spacing: 0.35,
+          bounds: [8, -12, -2, 28, 12, 8],
+          byte_offset: 600_000,
+          byte_length: 1_500_000,
+        },
+        {
+          id: "far-front",
+          parent: "r",
+          depth: 1,
+          point_count: 250_000,
+          spacing: 0.35,
+          bounds: [75, -15, -2, 105, 15, 8],
+          byte_offset: 2_100_000,
+          byte_length: 1_500_000,
+        },
+        {
+          id: "behind-camera",
+          parent: "r",
+          depth: 1,
+          point_count: 350_000,
+          spacing: 0.35,
+          bounds: [-90, -20, -2, -45, 20, 8],
+          byte_offset: 3_600_000,
+          byte_length: 2_100_000,
+        },
+        {
+          id: "triview-leaf",
+          parent: "far-front",
+          depth: 2,
+          point_count: 200_000,
+          spacing: 0.12,
+          bounds: [80, -4, -1, 88, 4, 3],
+          byte_offset: 5_700_000,
+          byte_length: 1_200_000,
+        },
+      ],
+    })!;
+
+    const cam = new THREE.PerspectiveCamera(50, 16 / 10, 0.5, 300);
+    cam.position.set(0, 0, 2);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(40, 0, 1);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+    const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+
+    const budgetCtrl = new AutoPointBudgetController();
+    budgetCtrl.setConfig({ mode: "manual", manualBudget: 620_000 });
+    budgetCtrl.setTotalPoints(manifest.total_points);
+    const activeBudget = budgetCtrl.getActiveDrawCount();
+    expect(activeBudget).toBe(620_000);
+
+    const selection = selectOctreeLodNodes({
+      manifest,
+      viewProjMatrix: new Float32Array(vp.elements),
+      cameraPosition: [0, 0, 2],
+      viewportHeightPx: 800,
+      projScaleY: cam.projectionMatrix.elements[5],
+      pointBudget: activeBudget,
+      triViewBox: {
+        center: [84, 0, 1],
+        size: [4.6, 2.0, 1.8],
+        margin: 1.5,
+      },
+    });
+
+    const ids = selection.selectedNodes.map((n) => n.id);
+    expect(ids[0]).toBe("r");
+    expect(ids).toContain("triview-leaf");
+    expect(ids).toContain("near-front");
+    expect(ids).not.toContain("behind-camera");
+    expect(selection.triViewLeafIds.has("triview-leaf")).toBe(true);
+    expect(selection.totalSelectedPoints).toBeLessThanOrEqual(activeBudget);
+    expect(ids.indexOf("triview-leaf")).toBeLessThan(ids.indexOf("near-front"));
+  });
+
+  it("matches CPU autofit (fitSize, fitBottom, fitSizeAndBottom) and 3D depth-gated brush oracle", () => {
+    expect(d.sizeOf(CuboidFitUniformsSchema)).toBe(112);
+    expect(d.sizeOf(Brush3dUniformsSchema)).toBe(160);
+    expect(CUBOID_FIT_COMPUTE_WGSL).toContain("fn csReduceObbPass1");
+    expect(CUBOID_FIT_COMPUTE_WGSL).toContain("fn csDeriveFittedBox");
+    expect(CUBOID_FIT_COMPUTE_WGSL).toContain("fn csReduceBottomPass2");
+    expect(BRUSH_3D_MASK_COMPUTE_WGSL).toContain("fn csSelectPointMaskDisc");
+
+    const sampleFloats = [-124.75, -3.125, -0.0001, 0, 0.0001, 2.5, 98.375];
+    const encoded = sampleFloats.map(floatToSortableUint);
+    for (let i = 1; i < encoded.length; i += 1) {
+      expect(encoded[i]).toBeGreaterThan(encoded[i - 1]);
+    }
+    for (let i = 0; i < sampleFloats.length; i += 1) {
+      expect(sortableUintToFloat(encoded[i])).toBeCloseTo(sampleFloats[i], 5);
+    }
+
+    const totalPts = 4000;
+    const positions = new Float32Array(totalPts * 3);
+    const yaw = 0.42;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    for (let i = 0; i < totalPts; i += 1) {
+      const i3 = i * 3;
+      if (i < 1200) {
+        const lx = -1.7 + (i % 40) * (3.1 / 39);
+        const ly = -0.75 + (Math.floor(i / 40) % 15) * (1.6 / 14);
+        const lz = -0.65 + Math.floor(i / 600) * 1.15;
+        positions[i3] = 12.4 + cosY * lx - sinY * ly;
+        positions[i3 + 1] = -4.2 + sinY * lx + cosY * ly;
+        positions[i3 + 2] = 0.85 + lz;
+      } else {
+        positions[i3] = -40 + (i % 80);
+        positions[i3 + 1] = -35 + Math.floor(i / 80);
+        positions[i3 + 2] = -1.8;
+      }
+    }
+
+    const loosePsr = {
+      center: [12.1, -4.0, 1.0] as const,
+      size: [6.2, 3.4, 3.0] as const,
+      rotation: [0.04, -0.03, yaw] as const,
+    };
+
+    const refSize = fitSize(positions, loosePsr, 0.05);
+    const refBottom = fitBottom(positions, loosePsr);
+    const refBoth = fitSizeAndBottom(positions, loosePsr, 0.05);
+
+    const cmpSize = fitCuboidLimitsCpuFallback(positions, loosePsr, "size", { padding: 0.05 });
+    const cmpBottom = fitCuboidLimitsCpuFallback(positions, loosePsr, "bottom");
+    const cmpBoth = fitCuboidLimitsCpuFallback(positions, loosePsr, "size_and_bottom", {
+      padding: 0.05,
+    });
+
+    for (let a = 0; a < 3; a += 1) {
+      expect(cmpSize.psr.center[a]).toBeCloseTo(refSize.center[a], 6);
+      expect(cmpSize.psr.size[a]).toBeCloseTo(refSize.size[a], 6);
+      expect(cmpBottom.psr.center[a]).toBeCloseTo(refBottom.center[a], 6);
+      expect(cmpBoth.psr.center[a]).toBeCloseTo(refBoth.center[a], 6);
+      expect(cmpBoth.psr.size[a]).toBeCloseTo(refBoth.size[a], 6);
+    }
+
+    const cam = new THREE.PerspectiveCamera(48, 1.6, 0.2, 200);
+    cam.position.set(0, -14, 4);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(12.4, -4.2, 0.85);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+    const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+
+    const gated = selectPointMaskInScreenDiscCpu(positions, {
+      discCenterNdc: [0, 0],
+      discRadiusNdc: [0.25, 0.25],
+      viewProjMatrix: new Float32Array(vp.elements),
+      cameraPosition: [0, -14, 4],
+      pointIndexStride: 2,
+      filter: {
+        hideGround: true,
+        groundFloorZ: -0.5,
+        zSliceEnabled: false,
+        zMin: -5,
+        zMax: 10,
+        aoiBox: null,
+        depthGate: { enabled: true, minDepthM: 5, maxDepthM: 25 },
+      },
+    });
+    expect(gated.pointIndices.length).toBeGreaterThan(200);
+    expect(gated.pointIndices.every((idx) => idx % 2 === 0 && idx < 1200 * 2)).toBe(true);
+  });
+
+  it("tracks 3D point-cloud VRAM reservations in WorkbenchGpuRuntime and reclaims to 0 on dispose", () => {
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({ coordinator, gpu: null });
+
+    runtime.syncPointCloudVramBytes(96 * 1024 * 1024, 5, 2_400_000);
+    const activeStatus = runtime.getStatus(true);
+    expect(activeStatus.pointCloudVramBytes).toBe(96 * 1024 * 1024);
+    expect(activeStatus.allocatedVramBytes).toBe(96 * 1024 * 1024);
+    expect(activeStatus.octreeActiveNodeCount).toBe(5);
+    expect(activeStatus.octreeActivePointCount).toBe(2_400_000);
+
+    runtime.syncPointCloudVramBytes(0, 0, 0);
+    expect(runtime.getStatus(true).pointCloudVramBytes).toBe(0);
+    expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
+
+    void GpuCuboidFitCompute;
     runtime.dispose();
     coordinator.dispose();
   });

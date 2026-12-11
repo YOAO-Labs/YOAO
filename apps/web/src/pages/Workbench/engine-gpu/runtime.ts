@@ -114,6 +114,7 @@ export class WorkbenchGpuRuntime {
   private atlasBudgetHandle: ExternalMediaCacheHandle | null = null;
   private bufferBytes = 0;
   private vectorMaskBytes = 0;
+  private pointCloudBytes = 0;
   private atlasBytes = 0;
   private activeBackend: WorkbenchGpuBackendKind = "legacy-canvas2d";
   private renderedFrames = 0;
@@ -125,6 +126,9 @@ export class WorkbenchGpuRuntime {
   private gpuVectorShapeCount = 0;
   private gpuMaskTileCount = 0;
   private lastPickLatencyMs: number | null = null;
+  private octreeActiveNodeCount = 0;
+  private octreeActivePointCount = 0;
+  private lastCuboidFitMs: number | null = null;
 
   constructor(options?: WorkbenchGpuRuntimeOptions) {
     this.now = options?.now ?? (() => performance.now());
@@ -145,7 +149,7 @@ export class WorkbenchGpuRuntime {
         owner: "workbench-gpu-core:buffers",
         category: "gpu-buffer",
         priority: 2,
-        evictableBytes: () => this.bufferBytes + this.vectorMaskBytes,
+        evictableBytes: () => this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes,
         evict: () => 0,
       });
     }
@@ -188,7 +192,9 @@ export class WorkbenchGpuRuntime {
   syncBufferVramBytes(bytes: number): void {
     this.ensureBudgetHandles();
     this.bufferBytes = Math.max(0, Math.floor(bytes));
-    this.bufferBudgetHandle?.syncBytes(this.bufferBytes + this.vectorMaskBytes);
+    this.bufferBudgetHandle?.syncBytes(
+      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes,
+    );
   }
 
   syncVectorMaskVramBytes(bytes: number, vectorShapeCount = 0, maskTileCount = 0): void {
@@ -196,7 +202,23 @@ export class WorkbenchGpuRuntime {
     this.vectorMaskBytes = Math.max(0, Math.floor(bytes));
     this.gpuVectorShapeCount = Math.max(0, Math.floor(vectorShapeCount));
     this.gpuMaskTileCount = Math.max(0, Math.floor(maskTileCount));
-    this.bufferBudgetHandle?.syncBytes(this.bufferBytes + this.vectorMaskBytes);
+    this.bufferBudgetHandle?.syncBytes(
+      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes,
+    );
+  }
+
+  syncPointCloudVramBytes(bytes: number, activeNodes = 0, activePoints = 0): void {
+    this.ensureBudgetHandles();
+    this.pointCloudBytes = Math.max(0, Math.floor(bytes));
+    this.octreeActiveNodeCount = Math.max(0, Math.floor(activeNodes));
+    this.octreeActivePointCount = Math.max(0, Math.floor(activePoints));
+    this.bufferBudgetHandle?.syncBytes(
+      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes,
+    );
+  }
+
+  recordCuboidFitTelemetry(latencyMs: number): void {
+    this.lastCuboidFitMs = latencyMs;
   }
 
   recordPickTelemetry(latencyMs: number): void {
@@ -244,7 +266,8 @@ export class WorkbenchGpuRuntime {
   }
 
   getStatus(requested = readUnifiedWebGpuExperiment()): WorkbenchGpuStatus {
-    const allocatedVramBytes = this.bufferBytes + this.vectorMaskBytes + this.atlasBytes;
+    const allocatedVramBytes =
+      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes + this.atlasBytes;
     if (this.state.kind === "ready") {
       const { adapterInfo, hasTimestampQuery } = this.state.session;
       return {
@@ -266,6 +289,10 @@ export class WorkbenchGpuRuntime {
         gpuVectorShapeCount: this.gpuVectorShapeCount,
         gpuMaskTileCount: this.gpuMaskTileCount,
         lastPickLatencyMs: this.lastPickLatencyMs,
+        pointCloudVramBytes: this.pointCloudBytes,
+        octreeActiveNodeCount: this.octreeActiveNodeCount,
+        octreeActivePointCount: this.octreeActivePointCount,
+        lastCuboidFitMs: this.lastCuboidFitMs,
       };
     }
     const fallbackReason =
@@ -291,6 +318,10 @@ export class WorkbenchGpuRuntime {
       gpuVectorShapeCount: this.gpuVectorShapeCount,
       gpuMaskTileCount: this.gpuMaskTileCount,
       lastPickLatencyMs: this.lastPickLatencyMs,
+      pointCloudVramBytes: this.pointCloudBytes,
+      octreeActiveNodeCount: this.octreeActiveNodeCount,
+      octreeActivePointCount: this.octreeActivePointCount,
+      lastCuboidFitMs: this.lastCuboidFitMs,
     };
   }
 
@@ -417,6 +448,7 @@ export class WorkbenchGpuRuntime {
     };
     this.syncBufferVramBytes(0);
     this.syncVectorMaskVramBytes(0, 0, 0);
+    this.syncPointCloudVramBytes(0, 0, 0);
     this.syncAtlasVramBytes(0);
     if (this.activeBackend === "webgpu") {
       this.activeBackend = "legacy-canvas2d";
@@ -442,6 +474,7 @@ export class WorkbenchGpuRuntime {
         retryAtMs: this.now() + this.cooldownMs,
       };
       this.syncBufferVramBytes(0);
+      this.syncPointCloudVramBytes(0, 0, 0);
       this.syncAtlasVramBytes(0);
       this.emit();
     }
@@ -452,6 +485,7 @@ export class WorkbenchGpuRuntime {
     this.state = { kind: "idle", generation: prev.generation + 1 };
     this.bufferBytes = 0;
     this.vectorMaskBytes = 0;
+    this.pointCloudBytes = 0;
     this.atlasBytes = 0;
     this.ingestedVideoFrames = 0;
     this.closedVideoFrames = 0;
@@ -459,6 +493,9 @@ export class WorkbenchGpuRuntime {
     this.gpuVectorShapeCount = 0;
     this.gpuMaskTileCount = 0;
     this.lastPickLatencyMs = null;
+    this.octreeActiveNodeCount = 0;
+    this.octreeActivePointCount = 0;
+    this.lastCuboidFitMs = null;
     this.activeBackend = "legacy-canvas2d";
     this.bufferBudgetHandle?.dispose();
     this.bufferBudgetHandle = null;

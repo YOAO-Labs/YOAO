@@ -314,6 +314,10 @@ export class PointCloudTriViewPass {
     return promise;
   }
 
+  getInflightPrewarm(): Promise<void> | null {
+    return this.prewarmPromise;
+  }
+
   setLayout(layout: TriViewClientLayout | null): boolean {
     if (sameLayout(this.layout, layout)) return false;
     this.layout = layout;
@@ -515,7 +519,17 @@ export class PointCloudTriViewPass {
     if (this.points) this.scene.remove(this.points);
     this.points = null;
     this.geometry = null;
-    this.webGpuPointLayer?.dispose();
+    const layerToDispose = this.webGpuPointLayer;
     this.webGpuPointLayer = null;
+    if (layerToDispose) {
+      const inflight = this.prewarmPromise;
+      if (inflight) {
+        void inflight.finally(() => {
+          layerToDispose.dispose();
+        });
+      } else {
+        layerToDispose.dispose();
+      }
+    }
   }
 }

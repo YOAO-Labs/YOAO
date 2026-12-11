@@ -24,6 +24,13 @@ import {
 } from "./geometry/pointCloudComputeSession";
 import type { DecodedPointCloudFrame } from "./geometry/pointcloudFrame";
 import { markPointCloudStage } from "./pointCloudTiming";
+import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
+import {
+  octreeNodeOpfsCacheKey,
+  parsePointCloudLodManifestV1,
+  type AapPointCloudLodManifestV1,
+  type AapPointCloudLodNodeV1,
+} from "../../engine-gpu/octreeCullCompute";
 import {
   getWorkbenchMediaBudget,
   registerExternalMediaCache,
@@ -58,6 +65,7 @@ interface OwnerCache {
   addresses: Map<string, Entry<ReadyCameraImageAddress>>;
   bitmaps: Map<string, Entry<ImageBitmap>>;
   depths: Map<string, Entry<GpuDepthRaster[]>>;
+  octreeNodes: Map<string, Entry<Uint8Array>>;
   active: AbortController | null;
   prefetch: AbortController | null;
   windowKeys: Set<string>;
@@ -75,6 +83,9 @@ function sumCacheBytes(state: OwnerCache): number {
     if (entry.ready) total += entry.bytes;
   }
   for (const entry of state.bitmaps.values()) {
+    if (entry.ready) total += entry.bytes;
+  }
+  for (const entry of state.octreeNodes.values()) {
     if (entry.ready) total += entry.bytes;
   }
   return total;
@@ -133,6 +144,11 @@ function syncPointCloudBudget(state: OwnerCache | null): void {
             }
           },
         );
+        freed += evictIdleFromMap(
+          current.octreeNodes,
+          Math.max(0, targetBytes - freed),
+          current.windowKeys,
+        );
         syncPointCloudBudget(current);
         return freed;
       },
@@ -164,6 +180,7 @@ function retire(state: OwnerCache) {
     state.addresses,
     state.bitmaps,
     state.depths,
+    state.octreeNodes,
   ]) {
     for (const entry of cache.values()) {
       entry.retired = true;
@@ -188,6 +205,7 @@ function retire(state: OwnerCache) {
   state.addresses.clear();
   state.bitmaps.clear();
   state.depths.clear();
+  state.octreeNodes.clear();
   syncPointCloudBudget(null);
 }
 function stateForOwner(): OwnerCache {
@@ -205,6 +223,7 @@ function stateForOwner(): OwnerCache {
       addresses: new Map(),
       bitmaps: new Map(),
       depths: new Map(),
+      octreeNodes: new Map(),
       active: null,
       prefetch: null,
       windowKeys: new Set(),
@@ -1038,6 +1057,108 @@ export function syncSceneBufferWindow(
     state.windowJobs.set(jobKey, controller);
     start(controller.signal);
   }
+}
+
+export interface OctreeNodeLoadOptions {
+  readonly chunkUrl?: string;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: typeof fetch;
+}
+
+export async function loadPointCloudLodManifestV1(
+  manifestOrUrl: string | AapPointCloudLodManifestV1,
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<AapPointCloudLodManifestV1> {
+  if (typeof manifestOrUrl !== "string") {
+    const parsed = parsePointCloudLodManifestV1(manifestOrUrl);
+    if (!parsed) {
+      throw new Error("Invalid aap-pointcloud-lod/v1 manifest payload");
+    }
+    return parsed;
+  }
+  const response = await fetchImpl(manifestOrUrl, {
+    ...(signal ? { signal } : {}),
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
+  }
+  const raw: unknown = await response.json();
+  const parsed = parsePointCloudLodManifestV1(raw);
+  if (!parsed) {
+    throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
+  }
+  return parsed;
+}
+
+export async function loadOctreeLodNodeBytes(
+  manifest: AapPointCloudLodManifestV1,
+  node: AapPointCloudLodNodeV1,
+  options: OctreeNodeLoadOptions = {},
+): Promise<{ readonly bytes: Uint8Array; readonly source: "memory" | "opfs" | "range-http" }> {
+  if (node.byte_length <= 0) {
+    return { bytes: new Uint8Array(0), source: "memory" };
+  }
+  const state = stateForOwner();
+  const opfsKey = octreeNodeOpfsCacheKey(manifest, node.id);
+  const existing = state.octreeNodes.get(opfsKey);
+  if (existing?.ready && existing.value) {
+    touch(state.octreeNodes, opfsKey, existing);
+    return { bytes: existing.value, source: "memory" };
+  }
+
+  let resolvedSource: "memory" | "opfs" | "range-http" = "range-http";
+  const req = request(
+    state,
+    state.octreeNodes,
+    opfsKey,
+    64,
+    async (signal) => {
+      const opfsHit = await readOpfsBinary("pcd-decoded-v1", opfsKey);
+      if (opfsHit && opfsHit.byteLength === node.byte_length) {
+        resolvedSource = "opfs";
+        return opfsHit;
+      }
+      const chunkUrl = options.chunkUrl ?? manifest.chunk_file.url;
+      if (!chunkUrl) {
+        throw new Error(`Missing chunk_file URL for octree node ${node.id}`);
+      }
+      const start = node.byte_offset;
+      const end = node.byte_offset + node.byte_length - 1;
+      const fetcher = options.fetchImpl ?? fetch;
+      const response = await fetcher(chunkUrl, {
+        signal,
+        headers: {
+          Range: `bytes=${start}-${end}`,
+        },
+      });
+      if (response.status !== 206 && response.status !== 200) {
+        throw new Error(`Failed to stream octree node ${node.id}: HTTP ${response.status}`);
+      }
+      const arrayBuf = await response.arrayBuffer();
+      const rawBytes = new Uint8Array(arrayBuf);
+      const slice =
+        response.status === 200 && rawBytes.byteLength >= node.byte_offset + node.byte_length
+          ? rawBytes.slice(node.byte_offset, node.byte_offset + node.byte_length)
+          : rawBytes;
+      if (slice.byteLength !== node.byte_length) {
+        throw new Error(
+          `Octree node ${node.id} byte length mismatch: expected ${node.byte_length}, got ${slice.byteLength}`,
+        );
+      }
+      resolvedSource = "range-http";
+      void writeOpfsBinary("pcd-decoded-v1", opfsKey, slice);
+      return slice;
+    },
+    options.signal,
+    "active",
+  );
+  if (req.cacheHit) resolvedSource = "memory";
+  const loadedBytes = await req.promise;
+  req.entry.bytes = loadedBytes.byteLength;
+  syncPointCloudBudget(state);
+  return { bytes: loadedBytes, source: resolvedSource };
 }
 
 export interface PointCloudAssetCacheDiagnostics {

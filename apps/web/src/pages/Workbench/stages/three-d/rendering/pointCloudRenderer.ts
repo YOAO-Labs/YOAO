@@ -5,6 +5,7 @@ import type { PointCloudRendererMode } from "../pointCloudExperiment";
 export {
   POINT_CLOUD_WEBGPU_STORAGE_KEY,
   pointCloudRendererModeFromExperiment,
+  readEffectivePointCloudWebGpuExperiment,
   readPointCloudWebGpuExperiment,
   writePointCloudWebGpuExperiment,
 } from "../pointCloudExperiment";

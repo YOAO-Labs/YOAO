@@ -29,6 +29,7 @@ export interface WebGpuPointCloudLayer {
   setSelection(indices: readonly number[] | null, pointIndexStride: number): void;
   setCameraColorization(samples: readonly GpuCameraTextureSample[] | null): void;
   setColorAdjust(adjust: ColorAdjust): void;
+  getAllocatedBufferBytes(): number;
   dispose(): void;
 }
 
@@ -204,6 +205,13 @@ export function createWebGpuPointCloudLayer(
     },
     setColorAdjust(adjust) {
       adjustUniforms.update(adjust);
+    },
+    getAllocatedBufferBytes() {
+      return (
+        position.array.byteLength +
+        (colorAttribute?.array.byteLength ?? 0) +
+        (selectionAttribute?.array.byteLength ?? 0)
+      );
     },
     dispose() {
       cameraColorNode.dispose();

@@ -115,6 +115,10 @@ export interface WorkbenchGpuStatus {
   readonly gpuVectorShapeCount: number;
   readonly gpuMaskTileCount: number;
   readonly lastPickLatencyMs: number | null;
+  readonly pointCloudVramBytes: number;
+  readonly octreeActiveNodeCount: number;
+  readonly octreeActivePointCount: number;
+  readonly lastCuboidFitMs: number | null;
 }
 
 export interface GpuViewportTransform {

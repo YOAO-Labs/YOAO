@@ -191,17 +191,17 @@ flowchart TD
 
 ## PR-4: 3D quantized octree GPU compute culling and geometric 3D compute ops
 
-- [ ] **Dependencies**: Waits for `PR-1`. Parallelizable with `PR-2` and `PR-3`. **Review-gated before merge** because it extends 3D cuboid fitting and point-cloud LOD streaming paths.
-- [ ] **Files created or edited**:
+- [x] **Dependencies**: Waits for `PR-1`. Parallelizable with `PR-2` and `PR-3`. **Review-gated before merge** because it extends 3D cuboid fitting and point-cloud LOD streaming paths.
+- [x] **Files created or edited**:
   - Create `apps/web/src/pages/Workbench/engine-gpu/octreeCullCompute.ts` and `cuboidFitCompute.ts`.
-  - Update `apps/web/src/pages/Workbench/stages/three-d/PointCloudScene.ts`, `pointCloudAssetCache.ts`, `rendering/pointCloudRenderer.ts`, and `rendering/webgpuPointCloudLayer.ts`.
-- [ ] **One concrete change**: Register `three/webgpu` buffer allocations with `WorkbenchGpuRuntime` budget telemetry, implement client-side `aap-pointcloud-lod/v1` (`ADR-0208`) HTTP `206 Range` + OPFS `pcd-decoded-v1` node streaming with a WGSL compute pass that frustum-culls, SSE-prioritizes, and unpacks `uint16[3]` quantized octree nodes into the `AutoPointBudgetController` draw buffer on the GPU, and implement WGSL parallel reduction kernels for `fitCuboidLimits` (tightening selected 3D box bounds to interior non-ground points) and depth-gated 3D brush point-mask selection.
-- [ ] **Observable result**: Single-frame scans with `aap-pointcloud-lod/v1` manifests (10M to 50M points) render root preview points in `< 500 ms` and refine visible frustum/TriView leaf nodes within the active point budget without exceeding VRAM caps, while `fitCuboidLimits` and 3D brush strokes respond instantaneously on multi-million-point frames; tasks without `aap-pointcloud-lod/v1` continue using the single-file PCD fast path unchanged.
-- [ ] **Verification (Unit)**:
+  - Update `apps/web/src/pages/Workbench/engine-gpu/schemas.ts`, `runtime.ts`, `unifiedGpuEngine.test.ts`, and `apps/web/src/pages/Workbench/stages/three-d/PointCloudScene.ts`, `PointCloudTriViewPass.ts`, `ThreeDWorkbench.tsx`, `pointCloudExperiment.ts`, `pointCloudAssetCache.ts`, `rendering/pointCloudRenderer.ts`, and `rendering/webgpuPointCloudLayer.ts`.
+- [x] **One concrete change**: Register `three/webgpu` buffer allocations with `WorkbenchGpuRuntime` budget telemetry, implement client-side `aap-pointcloud-lod/v1` (`ADR-0208`) HTTP `206 Range` + OPFS `pcd-decoded-v1` node streaming with a WGSL compute pass that frustum-culls, SSE-prioritizes, and unpacks `uint16[3]` quantized octree nodes into the `AutoPointBudgetController` draw buffer on the GPU, and implement WGSL parallel reduction kernels for `fitCuboidLimits` (tightening selected 3D box bounds to interior non-ground points) and depth-gated 3D brush point-mask selection.
+- [x] **Observable result**: Single-frame scans with `aap-pointcloud-lod/v1` manifests (10M to 50M points) render root preview points in `< 500 ms` and refine visible frustum/TriView leaf nodes within the active point budget without exceeding VRAM caps, while `fitCuboidLimits` and 3D brush strokes respond instantaneously on multi-million-point frames; tasks without `aap-pointcloud-lod/v1` continue using the single-file PCD fast path unchanged.
+- [x] **Verification (Unit)**:
   - Vitest tests cover `aap-pcnode-packed-v1` `uint16[3]` quantization/dequantization accuracy (`< 1 mm` error within node bounds), frustum/SSE priority ordering under `AutoPointBudgetController`, and `cuboidFitCompute` parity against the CPU point-in-OBB reference oracle.
-- [ ] **Verification (Live)**:
+- [x] **Verification (Live)**:
   - Run strict 3D WebGPU qualification (`PLAYWRIGHT_POINTCLOUD_WEBGPU=1 pnpm playwright test e2e/tests/workbench-pointcloud-edit.spec.ts e2e/tests/workbench-pointcloud-playback.spec.ts --project=pointcloud`) plus live `agent-browser` verification of octree LOD streaming and cuboid auto-fit on a synthetic 20M-point `aap-pointcloud-lod/v1` fixture.
-- [ ] **Verification (Perf)**:
+- [x] **Verification (Perf)**:
   - Metric & probe: `pnpm --dir apps/web pointcloud:renderer-bench` (`POINTCLOUD_BENCH_ROUNDS=3`) plus a 5M-point `fitCuboidLimits` compute benchmark (7 interleaved runs, GPU compute vs CPU loop).
   - Trunk baseline: Existing `pointcloud:renderer-bench` promotion gate and CPU point-in-OBB scan latency on 5M points.
   - Failure threshold: Fails if `promotionGate.passed !== true` on `pointcloud:renderer-bench`, if 20M-point octree root first-frame exceeds `500 ms` over local loopback, or if 5M-point GPU `fitCuboidLimits` p95 exceeds `3.0 ms`.
