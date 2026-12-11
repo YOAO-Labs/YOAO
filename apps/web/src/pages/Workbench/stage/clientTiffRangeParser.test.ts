@@ -187,7 +187,14 @@ describe("clientTiffRangeParser", () => {
     }
 
     const lzwCompressed = compressTiffLzw(diffedRgb);
-    const lzwUnpacked = decompressTiffLeafTileBytes(lzwCompressed, TIFF_COMPRESSION_LZW);
+    expect(() =>
+      decompressTiffLeafTileBytes(lzwCompressed, TIFF_COMPRESSION_LZW, diffedRgb.length - 1),
+    ).toThrow("tiff_lzw_output_limit_exceeded");
+    const lzwUnpacked = decompressTiffLeafTileBytes(
+      lzwCompressed,
+      TIFF_COMPRESSION_LZW,
+      diffedRgb.length,
+    );
     const restoredRgb = applyTiffPredictorDecode(lzwUnpacked, 64, 64, 3, 8, 2, true);
     expect(Array.from(restoredRgb)).toEqual(Array.from(rawRgb));
 
@@ -228,10 +235,55 @@ describe("clientTiffRangeParser", () => {
       expected[i] = ((i * 17) ^ ((i >>> 5) * 13)) & 0xff;
     }
 
+    expect(() =>
+      decompressTiffLeafTileBytes(zstdBytes, TIFF_COMPRESSION_ZSTD, expected.length - 1),
+    ).toThrow("zstd_output_limit_exceeded");
     const decodedStandard = decompressTiffLeafTileBytes(zstdBytes, TIFF_COMPRESSION_ZSTD);
-    const decodedGdal = decompressTiffLeafTileBytes(zstdBytes, TIFF_COMPRESSION_ZSTD_GDAL);
+    const decodedGdal = decompressTiffLeafTileBytes(
+      zstdBytes,
+      TIFF_COMPRESSION_ZSTD_GDAL,
+      expected.length,
+    );
     expect(decodedStandard.byteLength).toBe(expected.byteLength);
     expect(Array.from(decodedStandard)).toEqual(Array.from(expected));
     expect(Array.from(decodedGdal)).toEqual(Array.from(expected));
+  });
+
+  it("applies a single output budget to concatenated Zstd frames with declared sizes", () => {
+    const frame = Uint8Array.from(Buffer.from("KLUv/SQKUQAAVElGRiB0aWxlCsLA59g=", "base64"));
+    const frames = new Uint8Array(frame.length * 2);
+    frames.set(frame);
+    frames.set(frame, frame.length);
+    const expected = "TIFF tile\nTIFF tile\n";
+
+    expect(() => decompressTiffLeafTileBytes(frame, TIFF_COMPRESSION_ZSTD, 9)).toThrow(
+      "zstd_output_limit_exceeded",
+    );
+    expect(() =>
+      decompressTiffLeafTileBytes(frames, TIFF_COMPRESSION_ZSTD, expected.length - 1),
+    ).toThrow("zstd_output_limit_exceeded");
+    const decoded = decompressTiffLeafTileBytes(frames, TIFF_COMPRESSION_ZSTD, expected.length);
+    expect(new TextDecoder().decode(decoded)).toBe(expected);
+  });
+
+  it("decodes Zstd literals with FSE-compressed Huffman weights", () => {
+    const frame = Uint8Array.from(
+      Buffer.from(
+        "KLUv/WAAAN0DANIFCgrg6bLgGAAAABAKVoGZP/B+A2LuU8U0WYpAgnEV2BDSLNpHoVasAgMlIBAax2gPEyMGmiMyDrYG2UuthVkL1gSMA4MMZDpQabg3ZhoCInAddBWnGkHwdL4RuoEIU91ibpAZYLfLDSfTisbC4kAJb2jbqBYLwy7gXg==",
+        "base64",
+      ),
+    );
+    let state = 42;
+    const expected = Uint8Array.from({ length: 256 }, () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      const index = state & 15;
+      return index < 8 ? 240 : index < 12 ? 241 : 240 + index;
+    });
+
+    expect(decompressTiffLeafTileBytes(frame, TIFF_COMPRESSION_ZSTD, expected.length)).toEqual(
+      expected,
+    );
   });
 });

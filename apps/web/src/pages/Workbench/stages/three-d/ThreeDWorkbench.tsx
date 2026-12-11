@@ -32,13 +32,11 @@ import {
   useAnnotations,
   useCreateAnnotation,
   useDeleteAnnotation,
-  useTask,
   useUpdateAnnotation,
 } from "@/hooks/useTasks";
 import { useProject } from "@/hooks/useProjects";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useToastStore } from "@/components/ui/Toast";
-import { Button } from "@/components/ui/Button";
 import { useAuthStore } from "@/stores/authStore";
 import { ViewportDisplayHeader } from "../../shell/ViewportDisplayHeader";
 import {
@@ -79,7 +77,6 @@ import {
 } from "./PointCloudScene";
 import { usePointCloudScene } from "./usePointCloudScene";
 import { ContextMenu } from "@/components/ui/ContextMenu";
-import { Icon } from "@/components/ui/Icon";
 import { openCanvasMenuFromKey, useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
 import {
   WORKBENCH_CROSSHAIR_CURSOR,
@@ -378,8 +375,11 @@ export function ThreeDWorkbench({
   );
   const effectiveTaskId = playbackDisplayTarget?.taskId ?? committingTarget?.taskId ?? taskId;
   const readOnly = taskReadOnly || playbackActive || committingTarget !== null;
+  const [fittingSaveTasks, setFittingSaveTasks] = useState<ReadonlySet<string>>(() => new Set());
+  const fittingSavePending = taskId !== null && fittingSaveTasks.has(taskId);
   const writeAllowedRef = useRef(!readOnly);
-  writeAllowedRef.current = !readOnly;
+  writeAllowedRef.current = !readOnly && !fittingSavePending;
+  const fitRequestRef = useRef<symbol | null>(null);
   useEffect(() => {
     if (!readOnly) return;
     const onKey = (event: KeyboardEvent) => {
@@ -539,29 +539,27 @@ export function ThreeDWorkbench({
   const pasteCountRef = useRef(0);
   const annotationsRef = useRef<typeof annotations>(annotations);
   annotationsRef.current = annotations;
-  const commitHistoryRef = useRef(history.commit);
-  commitHistoryRef.current = history.commit;
+  const { canUndo, canRedo, commit: commitHistory, undo, redo } = history;
+  const commitHistoryRef = useRef(commitHistory);
+  commitHistoryRef.current = commitHistory;
   useEffect(() => {
     if (!onHistoryBridgeChange) return;
     onHistoryBridgeChange({
-      canUndo: !readOnly && history.canUndo,
-      canRedo: !readOnly && history.canRedo,
+      canUndo: !readOnly && canUndo,
+      canRedo: !readOnly && canRedo,
       undo: () => {
-        if (writeAllowedRef.current) void history.undo();
+        if (!writeAllowedRef.current) return;
+        fitRequestRef.current = null;
+        void undo();
       },
       redo: () => {
-        if (writeAllowedRef.current) void history.redo();
+        if (!writeAllowedRef.current) return;
+        fitRequestRef.current = null;
+        void redo();
       },
     });
     return () => onHistoryBridgeChange(null);
-  }, [
-    history.canRedo,
-    history.canUndo,
-    history.redo,
-    history.undo,
-    onHistoryBridgeChange,
-    readOnly,
-  ]);
+  }, [canRedo, canUndo, onHistoryBridgeChange, readOnly, redo, undo]);
 
   const { id: routeProjectId } = useParams<{ id: string }>();
   const resolvedProjectId = routeProjectId ?? "";
@@ -1021,18 +1019,35 @@ export function ThreeDWorkbench({
       : null;
   const selectedLocked = !!selectedAnn?.is_locked;
   const selectedHidden = !!selectedAnn?.is_hidden;
-  const selectedEditable = !readOnly && !selectedLocked;
+  const selectedEditable = !readOnly && !selectedLocked && !fittingSavePending;
   const selectedPsrEditable = selectedEditable && !multiBoxSelected;
   const selectedPointMaskEditable = selectedEditable && !!selectedPointMask && !multiBoxSelected;
 
+  useLayoutEffect(() => {
+    return () => {
+      fitRequestRef.current = null;
+    };
+  }, [
+    taskId,
+    effectiveTaskId,
+    selectedId,
+    readOnly,
+    selectedLocked,
+    multiBoxSelected,
+    axisConvention,
+    originalOwner,
+  ]);
+
   const handleTransformPreview = useCallback((id: string, psr: BoxPsr) => {
     if (!writeAllowedRef.current) return;
+    fitRequestRef.current = null;
     setForm(psrToForm(psr));
     setDraftPsr({ id, psr, source: "gizmo" });
   }, []);
 
   const handleTransformCommit = useCallback((id: string, psr: BoxPsr) => {
     if (!writeAllowedRef.current) return;
+    fitRequestRef.current = null;
     setDraftPsr(null);
     setForm(psrToForm(psr));
     const ann = annotationsRef.current?.find((a) => a.id === id);
@@ -1233,7 +1248,6 @@ export function ThreeDWorkbench({
     setPointMaskPolygonPoints([]);
     setPointMaskCursor(null);
     setPointCloudViewMode("orbit");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
 
   const previousThreeDToolRef = useRef(threeDTool);
@@ -1358,6 +1372,8 @@ export function ThreeDWorkbench({
 
   const handleField = useCallback(
     (k: PsrField, value: string) => {
+      if (!writeAllowedRef.current) return;
+      fitRequestRef.current = null;
       setForm((prev) => {
         if (!prev) return prev;
         const next = { ...prev, [k]: value };
@@ -1370,7 +1386,7 @@ export function ThreeDWorkbench({
 
   const handleFieldBlur = useCallback(
     (k: PsrField) => {
-      if (!selectedBox) return;
+      if (!writeAllowedRef.current || !selectedBox) return;
       setForm((prev) => {
         if (!prev) return prev;
         if (!isPsrFieldBad(k, prev[k])) return prev;
@@ -1386,9 +1402,10 @@ export function ThreeDWorkbench({
     (annotationId: string, before: AnnotationUpdatePayload, after: AnnotationUpdatePayload) => {
       if (!writeAllowedRef.current) return;
       if (JSON.stringify(before) === JSON.stringify(after)) return;
-      void history.commit([{ kind: "update", annotationId, before, after }]);
+      fitRequestRef.current = null;
+      void commitHistory([{ kind: "update", annotationId, before, after }]);
     },
-    [history.commit],
+    [commitHistory],
   );
 
   const editableSelectedBoxAnnotations = useCallback(() => {
@@ -1410,9 +1427,9 @@ export function ThreeDWorkbench({
     if (targets.some((annotation) => annotation.geometry?.type === "point_mask_3d")) {
       sceneRef.current?.highlightPointMask(null);
     }
-    void history.commit(targets.map((annotation) => ({ kind: "delete", annotation })));
+    void commitHistory(targets.map((annotation) => ({ kind: "delete", annotation })));
     onSelectBox(null);
-  }, [readOnly, editableSelectedAnnotations, history.commit, onSelectBox]);
+  }, [readOnly, editableSelectedAnnotations, commitHistory, onSelectBox]);
 
   const handleChangeClass = useCallback(
     (cls: string) => {
@@ -1434,7 +1451,7 @@ export function ThreeDWorkbench({
           before: { class_name: ann.class_name },
           after: { class_name: cls },
         }));
-      void history.commit(commands);
+      void commitHistory(commands);
     },
     [
       readOnly,
@@ -1443,7 +1460,7 @@ export function ThreeDWorkbench({
       selectedAnn,
       updateAnnotationWithHistory,
       editableSelectedBoxAnnotations,
-      history.commit,
+      commitHistory,
     ],
   );
 
@@ -1504,80 +1521,117 @@ export function ThreeDWorkbench({
     updateAnnotationWithHistory,
   ]);
 
-  const commitFittedPsr = useCallback(
-    (
-      targetId: string,
-      beforeGeometry: typeof selectedAnn extends undefined
-        ? never
-        : NonNullable<typeof selectedAnn>["geometry"] | undefined,
-      next: Psr,
-    ) => {
-      setForm(psrToForm(next));
-      const geometry = boxGeometryFromPsr(next, geometryConvention(beforeGeometry, axisConvention));
-      updateAnnotationWithHistory(
-        targetId,
-        beforeGeometry?.type === "box_3d" ? { geometry: beforeGeometry } : {},
-        { geometry },
-      );
-    },
-    [axisConvention, updateAnnotationWithHistory],
-  );
-
+  const { busy: historyBusy, push: pushHistory } = history;
   const applyFit = useCallback(
-    (transform: (positions: Float32Array, psr: Psr) => Psr) => {
-      if (!selectedId || !selectedBox || !selectedPsrEditable) return;
-      const positions = sceneRef.current?.getPointPositions();
-      if (!positions) return;
-      const current: Psr = {
-        center: selectedBox.center,
-        size: selectedBox.size,
-        rotation: selectedBox.rotation,
-      };
-      const next = transform(positions, current);
-      commitFittedPsr(selectedId, selectedAnn?.geometry, next);
-    },
-    [commitFittedPsr, selectedAnn?.geometry, selectedBox, selectedId, selectedPsrEditable],
-  );
-
-  const applyFitMode = useCallback(
-    (mode: CuboidFitMode, cpuFallback: (positions: Float32Array, psr: Psr) => Psr) => {
-      if (!selectedId || !selectedBox || !selectedPsrEditable) return;
+    async (mode: CuboidFitMode | "yaw", cpuFit: (positions: Float32Array, psr: Psr) => Psr) => {
       const scene = sceneRef.current;
-      if (!scene) return;
-      if (!unifiedGpuEnabled && rendererMode !== "webgpu") {
-        applyFit(cpuFallback);
+      if (
+        !taskId ||
+        !scene ||
+        !selectedBox ||
+        !selectedPsrEditable ||
+        !writeAllowedRef.current ||
+        selectedAnn?.geometry?.type !== "box_3d" ||
+        selectedAnn.version === undefined ||
+        draftPsr ||
+        hasPendingPatch ||
+        hasInvalidDraft ||
+        isSaving ||
+        historyBusy
+      ) {
         return;
       }
-      const targetId = selectedId;
-      const beforeGeometry = selectedAnn?.geometry;
-      const current: Psr = {
-        center: selectedBox.center,
-        size: selectedBox.size,
-        rotation: selectedBox.rotation,
-      };
-      void scene.fitCuboidLimitsAsync(current, mode).then((res) => {
-        if (!res) return;
-        commitFittedPsr(targetId, beforeGeometry, res.psr);
-      });
+
+      const { id, version, geometry: before } = selectedAnn;
+      const sessionId = useAuthStore.getState().sessionId;
+      const request = Symbol();
+      fitRequestRef.current = request;
+      const isCurrent = () =>
+        fitRequestRef.current === request &&
+        sceneRef.current === scene &&
+        useAuthStore.getState().sessionId === sessionId;
+      let saving = false;
+      try {
+        let next: Psr | undefined;
+        if (mode !== "yaw" && (unifiedGpuEnabled || rendererMode === "webgpu")) {
+          next = (await scene.fitCuboidLimitsAsync(selectedBox, mode))?.psr;
+        } else {
+          const positions = scene.getPointPositions();
+          if (!positions) return;
+          next = cpuFit(positions, selectedBox);
+        }
+        if (!next || !isCurrent() || !writeAllowedRef.current) return;
+        const current = annotationsRef.current?.find((annotation) => annotation.id === id);
+        if (current?.version !== version || current.geometry !== before || current.is_locked) {
+          return;
+        }
+        const geometry = boxGeometryFromPsr(next, geometryConvention(before, axisConvention));
+        if (JSON.stringify(before) === JSON.stringify(geometry)) return;
+        saving = true;
+        writeAllowedRef.current = false;
+        setFittingSaveTasks((tasks) => new Set(tasks).add(taskId));
+        const saved = await updateAnnotation.mutateAsync(
+          { annotationId: id, payload: { geometry }, etag: `W/"${version}"` },
+          { optimistic: false, queueOffline: false },
+        );
+        if (useAuthStore.getState().sessionId !== sessionId) return;
+        pushHistory(
+          {
+            kind: "update",
+            annotationId: id,
+            before: { geometry: before },
+            after: { geometry: saved.geometry },
+          },
+          taskId,
+        );
+        const liveVersion = annotationsRef.current?.find(
+          (annotation) => annotation.id === id,
+        )?.version;
+        if (
+          isCurrent() &&
+          liveVersion !== undefined &&
+          saved.version !== undefined &&
+          liveVersion <= saved.version
+        ) {
+          setForm(psrToForm(next));
+        }
+      } catch {
+        if (isCurrent()) pushToast({ msg: "自动贴合未保存，请检查标注后重试", kind: "warning" });
+      } finally {
+        if (saving) {
+          setFittingSaveTasks((tasks) => {
+            const remaining = new Set(tasks);
+            remaining.delete(taskId);
+            return remaining;
+          });
+        }
+      }
     },
     [
-      applyFit,
-      commitFittedPsr,
+      axisConvention,
+      draftPsr,
+      hasInvalidDraft,
+      hasPendingPatch,
+      historyBusy,
+      isSaving,
+      pushHistory,
+      pushToast,
       rendererMode,
-      selectedAnn?.geometry,
+      selectedAnn,
       selectedBox,
-      selectedId,
       selectedPsrEditable,
+      taskId,
       unifiedGpuEnabled,
+      updateAnnotation,
     ],
   );
 
-  const handleFitSize = useCallback(() => applyFitMode("size", fitSize), [applyFitMode]);
-  const handleFitBottom = useCallback(() => applyFitMode("bottom", fitBottom), [applyFitMode]);
-  const handleFitYaw = useCallback(() => applyFit(fitYaw), [applyFit]);
+  const handleFitSize = useCallback(() => void applyFit("size", fitSize), [applyFit]);
+  const handleFitBottom = useCallback(() => void applyFit("bottom", fitBottom), [applyFit]);
+  const handleFitYaw = useCallback(() => void applyFit("yaw", fitYaw), [applyFit]);
   const handleFitDefault = useCallback(
-    () => applyFitMode("size_and_bottom", fitSizeAndBottom),
-    [applyFitMode],
+    () => void applyFit("size_and_bottom", fitSizeAndBottom),
+    [applyFit],
   );
 
   useEffect(() => {
@@ -1995,8 +2049,10 @@ export function ThreeDWorkbench({
       e.preventDefault();
       e.stopImmediatePropagation();
       if (key === "z" && !e.shiftKey) {
+        fitRequestRef.current = null;
         void history.undo();
       } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        fitRequestRef.current = null;
         void history.redo();
       } else if (key === "c") {
         copySelected();
@@ -2959,7 +3015,8 @@ export function ThreeDWorkbench({
   );
   const handleEditPsr = useCallback(
     (psr: Psr, commit: boolean) => {
-      if (!selectedId) return;
+      if (!selectedId || !writeAllowedRef.current) return;
+      fitRequestRef.current = null;
       const center: [number, number, number] = [psr.center[0], psr.center[1], psr.center[2]];
       const size: [number, number, number] = [psr.size[0], psr.size[1], psr.size[2]];
       const rotation: [number, number, number] = [

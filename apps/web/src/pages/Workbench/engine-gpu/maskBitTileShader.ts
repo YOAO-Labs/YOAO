@@ -230,8 +230,16 @@ export function readPackedCompareCodeOracle(
 interface CachedPackedMaskWords {
   readonly revisionKey: string;
   readonly words: Uint32Array;
-  readonly cropW?: number;
-  readonly cropH?: number;
+}
+
+interface IdentifiedPackedMaskWords {
+  readonly identity: number;
+  readonly words: Uint32Array;
+}
+
+interface PackedVideoMaskWords extends IdentifiedPackedMaskWords {
+  readonly cropW: number;
+  readonly cropH: number;
 }
 
 interface PickableBitMaskEntry {
@@ -282,6 +290,9 @@ export interface PackedBitMaskSceneBuffers {
 
 export class IncrementalBitMaskPacker {
   private readonly wordCache = new Map<string, CachedPackedMaskWords>();
+  private readonly compareWordCache = new WeakMap<Uint8Array, IdentifiedPackedMaskWords>();
+  private readonly videoWordsByDecodedAlpha = new WeakMap<Uint8Array, PackedVideoMaskWords>();
+  private nextWordIdentity = 0;
   private instanceBuf = new ArrayBuffer(256 * MASK_TILE_INSTANCE_STRIDE_FLOATS * 4);
   private wordBuf = new ArrayBuffer(16384 * 4);
   private lastSignature = "";
@@ -338,54 +349,38 @@ export class IncrementalBitMaskPacker {
     return { words, repacked: true };
   }
 
-  private getOrPackCompareWords(tile: MaskCompareRenderableTile): {
-    words: Uint32Array;
-    repacked: boolean;
-  } {
-    const key = `cmp:${tile.key}`;
-    const rev = `${tile.rasterWidth}x${tile.rasterHeight}:${tile.codes.length}:${tile.codes[0] ?? 0}:${tile.codes[tile.codes.length >> 1] ?? 0}`;
-    const cached = this.wordCache.get(key);
-    if (cached && cached.revisionKey === rev) {
-      return { words: cached.words, repacked: false };
-    }
-    const words = packCompareCodesToU32Words(tile.codes);
-    this.wordCache.set(key, { revisionKey: rev, words });
-    return { words, repacked: true };
+  private getOrPackCompareWords(codes: Uint8Array): IdentifiedPackedMaskWords {
+    const cached = this.compareWordCache.get(codes);
+    if (cached) return cached;
+    const packed = {
+      identity: ++this.nextWordIdentity,
+      words: packCompareCodesToU32Words(codes),
+    };
+    this.compareWordCache.set(codes, packed);
+    return packed;
   }
 
-  private getOrPackVideoRecordWords(record: VideoMaskRenderRecord): {
-    words: Uint32Array;
-    cropW: number;
-    cropH: number;
-    repacked: boolean;
-  } {
-    const key = `vrec:${record.source}:${record.id}`;
-    const rev = `${record.cacheKey}:${record.width}x${record.height}`;
-    const cached = this.wordCache.get(key);
-    if (cached && cached.revisionKey === rev && cached.cropW && cached.cropH) {
-      return {
-        words: cached.words,
-        cropW: cached.cropW,
-        cropH: cached.cropH,
-        repacked: false,
-      };
-    }
-    const width = Math.max(1, record.width);
-    const height = Math.max(1, record.height);
-    const cropX = Math.max(0, Math.min(width - 1, Math.round(record.geom.x * width)));
-    const cropY = Math.max(0, Math.min(height - 1, Math.round(record.geom.y * height)));
-    const cropW = Math.max(1, Math.min(width - cropX, Math.round(record.geom.w * width)));
-    const cropH = Math.max(1, Math.min(height - cropY, Math.round(record.geom.h * height)));
-    const cropped = new Uint8Array(cropW * cropH);
-    if (record.geom.w > 0 && record.geom.h > 0 && record.alpha.length >= width * height) {
+  private getOrPackVideoRecordWords(record: VideoMaskRenderRecord): PackedVideoMaskWords {
+    const { alpha, width, height, geom } = record;
+    const cached = this.videoWordsByDecodedAlpha.get(alpha);
+    if (cached) return cached;
+    const cropX = Math.max(0, Math.min(width - 1, Math.round(geom.x * width)));
+    const cropY = Math.max(0, Math.min(height - 1, Math.round(geom.y * height)));
+    const cropW = Math.max(1, Math.min(width - cropX, Math.round(geom.w * width)));
+    const cropH = Math.max(1, Math.min(height - cropY, Math.round(geom.h * height)));
+    const words = new Uint32Array(Math.ceil((cropW * cropH) / 32));
+    if (alpha.length >= width * height) {
+      let pixel = 0;
       for (let row = 0; row < cropH; row += 1) {
         const srcStart = (cropY + row) * width + cropX;
-        cropped.set(record.alpha.subarray(srcStart, srcStart + cropW), row * cropW);
+        for (let col = 0; col < cropW; col += 1, pixel += 1) {
+          if (alpha[srcStart + col] !== 0) words[pixel >>> 5] |= 1 << (pixel & 31);
+        }
       }
     }
-    const words = packAlphaBytesToU32Words(cropped);
-    this.wordCache.set(key, { revisionKey: rev, words, cropW, cropH });
-    return { words, cropW, cropH, repacked: true };
+    const packed = { identity: ++this.nextWordIdentity, words, cropW, cropH };
+    this.videoWordsByDecodedAlpha.set(alpha, packed);
+    return packed;
   }
 
   packMaskScene(input: BitMaskScenePackInput): PackedBitMaskSceneBuffers {
@@ -428,6 +423,8 @@ export class IncrementalBitMaskPacker {
     const draws: PendingMaskDraw[] = [];
     let totalWords = 0;
     let repackedCount = 0;
+    let compareSignature = "";
+    let videoSignature = "";
 
     for (const rec of predictionMaskRecords) {
       if (excludedIds.has(rec.id)) continue;
@@ -495,8 +492,8 @@ export class IncrementalBitMaskPacker {
         if (rec.geom.w <= 0 || rec.geom.h <= 0 || rec.width <= 0 || rec.height <= 0) continue;
         const rgb = parseCssColorToRgbBytes(rec.color);
         const fa = fillAlpha(rec.selected, visual);
-        const { words, cropW, cropH, repacked } = this.getOrPackVideoRecordWords(rec);
-        if (repacked) repackedCount += 1;
+        const { words, cropW, cropH, identity } = this.getOrPackVideoRecordWords(rec);
+        videoSignature += `${identity}:${rec.cacheKey}:${rec.selected ? 1 : 0},`;
         draws.push({
           worldX: rec.geom.x * imgW,
           worldY: rec.geom.y * imgH,
@@ -516,8 +513,8 @@ export class IncrementalBitMaskPacker {
 
     for (const cmp of compareTiles) {
       if (cmp.rasterWidth <= 0 || cmp.rasterHeight <= 0) continue;
-      const { words, repacked } = this.getOrPackCompareWords(cmp);
-      if (repacked) repackedCount += 1;
+      const { words, identity } = this.getOrPackCompareWords(cmp.codes);
+      compareSignature += `${identity}:${cmp.x}:${cmp.y}:${cmp.width}:${cmp.height}:${cmp.rasterWidth}:${cmp.rasterHeight},`;
       draws.push({
         worldX: cmp.x,
         worldY: cmp.y,
@@ -569,7 +566,8 @@ export class IncrementalBitMaskPacker {
       draws.length,
       totalWords,
       repackedCount,
-      videoMaskRecords.map((r) => `${r.cacheKey}:${r.selected ? 1 : 0}`).join(","),
+      compareSignature,
+      videoSignature,
       tiledEditorTiles.map((t) => `${t.key}:${t.revision}`).join(","),
       [...excludedIds].join(","),
     ].join("|");

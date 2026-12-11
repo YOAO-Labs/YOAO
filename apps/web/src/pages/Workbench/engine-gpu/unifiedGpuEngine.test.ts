@@ -8,6 +8,7 @@ import { AutoPointBudgetController } from "../stages/three-d/rendering/autoPoint
 import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
 import { collectOuterRings } from "../stage/shared/geometry/evenOddFill";
 import { encodeCocoRle } from "../stage/shared/geometry/maskRle";
+import { DEFAULT_CLAHE_PARAMS } from "../stage/shared/mediaImageEnhancer";
 import {
   SparseMaskTileStore,
   type SparseMaskTileBackend,
@@ -17,6 +18,8 @@ import {
   CLAHE_COMPUTE_AND_PRESENT_WGSL,
   RASTER_NORMALIZE_WGSL,
   TILE_COMPOSITE_WGSL,
+  WebGpuClaheSurfaceRenderer,
+  type WebGpuClaheFrameRequest,
 } from "./clahePipeline";
 import { GpuR32UintPicker } from "./gpuPicker";
 import {
@@ -238,7 +241,8 @@ describe("WorkbenchGpuRuntime lifecycle, VRAM budget, and circuit breaker", () =
     const session = await runtime.acquireSession();
     expect(session).not.toBeNull();
     runtime.syncBufferVramBytes(16 * 1024 * 1024);
-    runtime.syncAtlasVramBytes(32 * 1024 * 1024);
+    const atlasBudget = runtime.registerTileAtlas(() => 0);
+    atlasBudget.syncBytes(32 * 1024 * 1024);
     runtime.recordFrameTelemetry({ backend: "webgpu", mainSubmitMs: 0.06, gpuPassMs: 3.24 });
 
     const readyStatus = runtime.getStatus(true);
@@ -266,6 +270,11 @@ describe("WorkbenchGpuRuntime lifecycle, VRAM budget, and circuit breaker", () =
     const recovered = await runtime.acquireSession();
     expect(recovered).not.toBeNull();
     expect(recovered?.generation).toBeGreaterThan(session!.generation);
+    const recoveredAtlasBudget = runtime.registerTileAtlas(() => 0);
+    recoveredAtlasBudget.syncBytes(64 * 1024 * 1024);
+    atlasBudget.syncBytes(32 * 1024 * 1024);
+    atlasBudget.dispose();
+    expect(runtime.getStatus(true).allocatedVramBytes).toBe(64 * 1024 * 1024);
 
     runtime.dispose();
     expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
@@ -322,6 +331,165 @@ describe("GpuTileAtlas slot caching, LRU eviction, and VRAM release", () => {
     expect(reportedVram).toBe(0);
 
     atlas.dispose();
+  });
+});
+
+describe("WebGPU underlay atlas allocation", () => {
+  it("renders and reads back base and retained video frames without allocating a tile atlas", async () => {
+    const env = createMockGpuEnvironment();
+    const atlasLabel = "workbench-gpu-tile-atlas";
+    const createTexture = vi.fn((texture: GPUTextureDescriptor) => ({
+      usage: texture.usage,
+      createView: (view?: GPUTextureViewDescriptor) => ({ texture, view }),
+      destroy: vi.fn(),
+    }));
+    const createBindGroup = vi.fn((desc: GPUBindGroupDescriptor) => desc);
+    const renderPass = { setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), end: vi.fn() };
+    const device = {
+      ...env.mockDevice,
+      createTexture,
+      createBindGroup,
+      importExternalTexture: vi.fn(() => ({})),
+      createBuffer: (desc: GPUBufferDescriptor) => ({
+        size: desc.size,
+        destroy: vi.fn(),
+        mapAsync: async () => undefined,
+        getMappedRange: () => new ArrayBuffer(desc.size),
+        unmap: vi.fn(),
+      }),
+      createSampler: vi.fn(() => ({})),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createComputePipeline: vi.fn(() => ({})),
+      createCommandEncoder: () => ({
+        beginRenderPass: () => renderPass,
+        copyTextureToBuffer: vi.fn(),
+        finish: vi.fn(() => ({})),
+      }),
+    } as unknown as GPUDevice;
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: async () => ({ ...env.mockAdapter, requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+    const session = await runtime.acquireSession();
+    if (!session) throw new Error("Expected a WebGPU test session");
+    const makeRenderer = () => {
+      const canvas = document.createElement("canvas");
+      const surfaceTexture = createTexture({ size: [2, 2], format: "rgba8unorm", usage: 0 });
+      const context = { configure: vi.fn(), getCurrentTexture: () => surfaceTexture };
+      vi.spyOn(canvas, "getContext").mockReturnValue(context as unknown as GPUCanvasContext);
+      return new WebGpuClaheSurfaceRenderer(runtime, session, canvas);
+    };
+    const image = document.createElement("canvas");
+    image.width = image.height = 2;
+    const frame: WebGpuClaheFrameRequest = {
+      sourceIdentity: "base",
+      viewport: { canvasWidth: 2, canvasHeight: 2, dpr: 1, panX: 0, panY: 0, scale: 1 },
+      baseImage: image,
+      imageWidth: 2,
+      imageHeight: 2,
+      tiles: [],
+      smoothing: true,
+      enhanceParams: {
+        brightness: 1,
+        contrast: 1,
+        gamma: 1,
+        invert: false,
+        clahe: DEFAULT_CLAHE_PARAMS,
+        rawCssFilter: "",
+      },
+    };
+    const atlasAllocations = () =>
+      createTexture.mock.calls.filter(([desc]) => desc.label === atlasLabel);
+    const atlasCommittedBytes = () =>
+      coordinator
+        .getSnapshot()
+        .owners.find((owner) => owner.owner === "workbench-gpu-core:tile-atlas")?.committedBytes ??
+      0;
+    const lastCompositeAtlasBinding = () => {
+      for (const [desc] of [...createBindGroup.mock.calls].reverse()) {
+        const binding = Array.from(desc.entries).find((entry) => entry.binding === 5);
+        if (binding) return binding.resource;
+      }
+      return null;
+    };
+
+    const still = makeRenderer();
+    const video = makeRenderer();
+    try {
+      expect(still.renderFrame(frame)).toBe(true);
+      expect(await still.readbackLastFrameRgba()).toMatchObject({ width: 2, height: 2 });
+      expect(
+        video.renderFrame({
+          ...frame,
+          sourceIdentity: "video",
+          baseImage: null,
+          externalVideo: {
+            source: document.createElement("video"),
+            width: 2,
+            height: 2,
+            frameToken: 1,
+          },
+        }),
+      ).toBe(true);
+      expect(await video.readbackLastFrameRgba()).toMatchObject({ width: 2, height: 2 });
+      expect(device.importExternalTexture).toHaveBeenCalledTimes(1);
+      expect(lastCompositeAtlasBinding()).toMatchObject({
+        texture: { size: [1, 1, 1] },
+        view: { dimension: "2d-array" },
+      });
+      expect(atlasAllocations()).toHaveLength(0);
+      expect(atlasCommittedBytes()).toBe(0);
+
+      const tiled = {
+        ...frame,
+        tiles: [
+          {
+            key: "0/0/0",
+            image,
+            decodedWidth: 2,
+            decodedHeight: 2,
+            crop: { x: 0, y: 0, width: 2, height: 2 },
+            world: { x: 0, y: 0, width: 2, height: 2 },
+          },
+        ],
+      };
+      const bytesPerAtlas = 1024 * 1024 * 48 * 4;
+      const baseline = runtime.getStatus(true).allocatedVramBytes;
+      expect(still.renderFrame(tiled)).toBe(true);
+      expect(video.renderFrame(tiled)).toBe(true);
+      expect(lastCompositeAtlasBinding()).toMatchObject({
+        texture: { label: atlasLabel },
+        view: { dimension: "2d-array" },
+      });
+      expect(atlasAllocations()).toHaveLength(2);
+      expect(atlasCommittedBytes()).toBe(2 * bytesPerAtlas);
+      expect(runtime.getStatus(true).allocatedVramBytes - baseline).toBe(2 * bytesPerAtlas);
+
+      expect(still.renderFrame(frame)).toBe(true);
+      expect(lastCompositeAtlasBinding()).toMatchObject({
+        texture: { size: [1, 1, 1] },
+        view: { dimension: "2d-array" },
+      });
+      expect(atlasAllocations()).toHaveLength(2);
+      still.dispose();
+      expect(atlasCommittedBytes()).toBe(bytesPerAtlas);
+      expect(runtime.getStatus(true).allocatedVramBytes).toBe(bytesPerAtlas);
+      video.dispose();
+      expect(atlasCommittedBytes()).toBe(0);
+      expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
+    } finally {
+      still.dispose();
+      video.dispose();
+      runtime.dispose();
+      coordinator.dispose();
+    }
   });
 });
 
@@ -531,6 +699,110 @@ describe("GPU vector triangulation, incremental dirty-slot packing, bit-masks, a
     }
     expect(insideCount).toBeGreaterThan(100);
     expect(outsideCount).toBeGreaterThan(400);
+  });
+
+  it.each([
+    { caseName: "vertex limit", vertexCount: 5000 },
+    { caseName: "ear-clipping work limit", vertexCount: 1700 },
+  ])("keeps the outline pickable but drops the fill at the $caseName", ({ vertexCount }) => {
+    const polygon: [number, number][] = Array.from({ length: vertexCount }, (_, i) => {
+      const theta = (i * Math.PI * 2) / vertexCount;
+      return [0.5 + 0.25 * Math.cos(theta), 0.5 + 0.25 * Math.sin(theta)];
+    });
+    const packer = new IncrementalVectorScenePacker();
+    const packed = packer.packImageScene({
+      imgW: 2048,
+      imgH: 2048,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: [
+        {
+          id: "contour",
+          cls: "car",
+          source: "manual",
+          conf: 1,
+          x: 0.25,
+          y: 0.25,
+          w: 0.5,
+          h: 0.5,
+          polygon,
+        },
+      ],
+      excludedIds: new Set(),
+    });
+
+    expect(packed.triVertexCount).toBe(0);
+    expect(packed.segCount).toBeGreaterThanOrEqual(1700);
+    expect(packed.segCount).toBeLessThanOrEqual(4096);
+    const hit = packer.pickExactAtNormalizedPoint(0.75, 0.5, 2048, 2048, 1);
+    expect(hit?.annotationId).toBe("contour");
+    expect(packed.pickIdToAnnotationId[hit?.pickId ?? 0]).toBe("contour");
+    expect(packer.pickExactAtNormalizedPoint(0.5, 0.5, 2048, 2048, 1)).toBeNull();
+  });
+
+  it("does not keep partial fill when multiple islands share the ear-clipping budget", () => {
+    const rings = [0.25, 0.75].map((cx) => ({
+      points: Array.from({ length: 1100 }, (_, i): [number, number] => {
+        const theta = (i * Math.PI * 2) / 1100;
+        return [cx + 0.2 * Math.cos(theta), 0.5 + 0.2 * Math.sin(theta)];
+      }),
+    }));
+    for (const ring of rings) {
+      expect(
+        pointInTriangulatedCoords(ring.points[0][0] - 0.2, 0.5, triangulateEvenOddRings([ring])),
+      ).toBe(true);
+    }
+    expect(triangulateEvenOddRings(rings)).toHaveLength(0);
+  });
+
+  it("keeps a bounded outline for a multi-polygon with many distinct islands", () => {
+    const multiPolygon: NonNullable<Annotation["multiPolygon"]> = Array.from(
+      { length: 144 },
+      (_, i) => {
+        const x = (i % 12) / 12;
+        const y = Math.floor(i / 12) / 12;
+        return {
+          points: [
+            [x, y],
+            [x + 0.05, y],
+            [x + 0.05, y + 0.05],
+            [x, y + 0.05],
+          ],
+        };
+      },
+    );
+    const packer = new IncrementalVectorScenePacker();
+    const packed = packer.packImageScene({
+      imgW: 2048,
+      imgH: 2048,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.35,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: [
+        {
+          id: "islands",
+          cls: "car",
+          source: "manual",
+          conf: 1,
+          x: 0,
+          y: 0,
+          w: 1,
+          h: 1,
+          multiPolygon,
+        },
+      ],
+      excludedIds: new Set(),
+    });
+    expect(packed.triVertexCount).toBe(0);
+    expect(packed.segCount).toBeGreaterThanOrEqual(4);
+    expect(packed.segCount).toBeLessThanOrEqual(128 * 4);
+    expect(packer.pickExactAtNormalizedPoint(0.025, 0, 2048, 2048, 1)?.annotationId).toBe(
+      "islands",
+    );
+    expect(packer.pickExactAtNormalizedPoint(0.025, 0.025, 2048, 2048, 1)).toBeNull();
   });
 
   it("recompiles only mutated slots on single-annotation edit and declutters dense viewport labels", () => {

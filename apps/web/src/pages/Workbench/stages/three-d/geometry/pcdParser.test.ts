@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { compressPcdLzf, decompressPcdLzf, parsePcdPositionsFast } from "./pcdParser";
+import {
+  compressPcdLzf,
+  decompressPcdLzf,
+  parsePcdPositionsFast,
+  PcdDecodeError,
+} from "./pcdParser";
 
 function makeBinaryPcd(points: Array<[number, number, number]>): ArrayBuffer {
   const header = [
@@ -143,14 +148,14 @@ describe("parsePcdPositionsFast", () => {
     expect(parsedAscii!.nativeRgb![4]).toBeCloseTo(1);
   });
 
-  it("parses DATA binary_compressed LZF PCDs with xyz, intensity, rgb, and rejects truncated streams", () => {
-    const numPts = 256;
+  it("decodes compressed PCD fields and enforces the decoded byte budget", () => {
+    const numPts = 16;
     const header = [
       "VERSION 0.7",
-      "FIELDS x y z intensity rgb",
-      "SIZE 4 4 4 4 4",
-      "TYPE F F F F U",
-      "COUNT 1 1 1 1 1",
+      "FIELDS histogram x y z intensity rgb",
+      "SIZE 4 4 4 4 4 4",
+      "TYPE F F F F F U",
+      "COUNT 3 1 1 1 1 1",
       `WIDTH ${numPts}`,
       "HEIGHT 1",
       `POINTS ${numPts}`,
@@ -159,13 +164,13 @@ describe("parsePcdPositionsFast", () => {
     ].join("\n");
     const headerBytes = new TextEncoder().encode(header);
 
-    const uncompressed = new Uint8Array(numPts * 20);
+    const uncompressed = new Uint8Array(numPts * 32);
     const uView = new DataView(uncompressed.buffer);
-    const xBase = 0;
-    const yBase = numPts * 4;
-    const zBase = numPts * 8;
-    const iBase = numPts * 12;
-    const rgbBase = numPts * 16;
+    const xBase = numPts * 12;
+    const yBase = numPts * 16;
+    const zBase = numPts * 20;
+    const iBase = numPts * 24;
+    const rgbBase = numPts * 28;
 
     for (let i = 0; i < numPts; i += 1) {
       uView.setFloat32(xBase + i * 4, i * 0.25 - 10, true);
@@ -200,10 +205,13 @@ describe("parsePcdPositionsFast", () => {
     expect(parsedFull!.nativeRgb![3 * 3 + 1]).toBeCloseTo(0x40 / 255, 5);
     expect(parsedFull!.nativeRgb![3 * 3 + 2]).toBeCloseTo(0x80 / 255, 5);
 
-    const parsedDecimated = parsePcdPositionsFast(fullBuf, 64);
+    const parsedDecimated = parsePcdPositionsFast(fullBuf, 4, { maxDecodedBytes: 512 });
     expect(parsedDecimated).not.toBeNull();
     expect(parsedDecimated!.decimateStride).toBe(4);
-    expect(parsedDecimated!.renderedPoints).toBe(64);
-    expect(parsedDecimated!.positions[3]).toBeCloseTo(4 * 0.25 - 10);
+    expect(parsedDecimated!.renderedPoints).toBe(4);
+    expect(parsedDecimated!.positions[3]).toBeCloseTo(-9);
+    expect(() => parsePcdPositionsFast(fullBuf, 4, { maxDecodedBytes: 511 })).toThrow(
+      PcdDecodeError,
+    );
   });
 });

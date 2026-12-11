@@ -1413,7 +1413,8 @@ export class PointCloudScene {
     options?: CuboidFitComputeOptions,
   ): Promise<CuboidFitComputeResult | null> {
     const positions = this.getPointPositions();
-    if (!positions) return null;
+    if (!positions || this.disposed) return null;
+    const generation = this.pointPositionsGeneration;
     const effectiveMinZ =
       options?.minWorldZ !== undefined
         ? options.minWorldZ
@@ -1425,6 +1426,7 @@ export class PointCloudScene {
       minWorldZ: effectiveMinZ,
     };
     const gpuCompute = await this.ensureGpuCuboidCompute();
+    if (this.disposed || this.pointPositionsGeneration !== generation) return null;
     if (!gpuCompute) {
       return fitCuboidLimitsCpuFallback(positions, psr, mode, resolvedOptions);
     }
@@ -1433,8 +1435,9 @@ export class PointCloudScene {
       psr,
       mode,
       resolvedOptions,
-      `gen:${this.pointPositionsGeneration}`,
+      `gen:${generation}`,
     );
+    if (this.disposed || this.pointPositionsGeneration !== generation) return null;
     this.syncPointCloudRuntimeBudget();
     return res;
   }
@@ -2518,6 +2521,7 @@ export class PointCloudScene {
   clearPointCloud() {
     this.qualityGroundGrid.visible = false;
     if (this.webGpuPointLayer && this.points) {
+      if (this.renderedPointCount > 0) this.pointPositionsGeneration += 1;
       this.points.visible = false;
       this.webGpuPointLayer.setPointCount(0);
       this.renderedPointCount = 0;

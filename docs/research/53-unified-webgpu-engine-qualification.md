@@ -3,6 +3,8 @@
 > 完成日期：2026-12-11 · 隶属计划：[1796958412_experimental-unified-webgpu-engine.md](../plans/1796958412_experimental-unified-webgpu-engine.md) · 架构决策：[ADR-0209](../adr/0209-experimental-unified-webgpu-engine.md)
 > 分支：`render-typygpu`（基线 `dev` `6e1ce043d`）
 > 可重跑资格入口：`pnpm --dir apps/web gpu:unified-bench`（`apps/web/scripts/benchmark-unified-webgpu.mjs`）
+>
+> 基准的本地监听端口只提供编译后的测试页面和合成素材，不运行应用开发服务器。对比耗时时请使用相同版本的基准脚本。
 
 ## 1. 测试环境与真实浏览器适配器取证
 
@@ -51,7 +53,8 @@
   - `GpuCuboidFitCompute`（每块 `2,048` 点 AABB 粗剔除 + 单次提交四阶段原子归约）：GPU 硬件 `timestamp-query` 核耗时中位 p95 `0.059–0.060 ms`（纯计算提速 `664×–896×`）；主线程提交 p50 `0.10 ms`；含 Chromium Dawn Mojo `GPUBuffer.mapAsync(READ)` 跨进程 IPC 往返的总墙钟中位 p95 `2.8–2.9 ms`（门禁 `≤ 3.0 ms`，端到端提速 `14.1×–18.2×`）。主导限制器为 Chromium 渲染进程与 GPU 进程间的 `mapAsync` Mojo IPC 唤醒延迟（约 `2.7 ms`），且在 GPU 处于 `P8` `405 MHz` 空闲态首次唤醒时核耗时约为 `0.6–1.3 ms`。
   - 数值等价：与 CPU 参考实现最大绝对偏差 `2e-7 m`（远小于 `1e-4 m` 门禁）。
 - **2,000 万点 `aap-pointcloud-lod/v1`（`ADR-0208`）流式八叉树**：
-  - 本地 HTTP `206 Range` 拉取根节点首帧渲染 `110.4–114.6 ms`（`120,000` 根预览点，门禁 `≤ 500 ms`）。
+  - 本地 HTTP `206 Range` 拉取并解包 `120,000` 个根预览点耗时 `110.4–114.6 ms`。基准以 `octree20mRootDataReadyMs` 报告这段耗时，门禁仍为 `≤ 500 ms`。
+  - `octree20mFirstRenderSubmitMs` 从开始加载清单计到主视口首次提交含点云的渲染。它独立报告，不计 GPU 完成或屏幕呈现时间，也不影响数据就绪门禁。历史结果未记录这项指标。
   - 视锥 + SSE + 三视图选中框叶节点精化后渲染 `620,000–680,000` 点（严格受控于 `720,000` 点预算上限，`unpackBackend === "webgpu"`，视锥外节点剔除跳过），OPFS `pcd-decoded-v1` 热重载新增网络 Range 请求数为 `0`。
 - **单文件二进制 PCD 快路径（`300,000` 点 × 4 帧）**：`three/webgpu` 冷加载 p50 `50.2–74.1 ms`、热切帧 p50 `16.4–16.6 ms`（相较旧 `THREE.WebGLRenderer` 热切帧 `48.6 ms` 提速 `2.96×`）。
 

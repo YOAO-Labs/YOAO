@@ -24,6 +24,8 @@ const workerScope = self as unknown as {
   postMessage(message: WorkerResponse, transfer?: Transferable[]): void;
 };
 
+const MAX_TIFF_TILE_BYTES = 16 * 1024 * 1024;
+const MAX_ENCODED_TIFF_TILE_BYTES = 2 * MAX_TIFF_TILE_BYTES;
 const parsedByUrl = new Map<string, ParsedTiffPyramid>();
 
 function createHttpRangeReader(url: string): HttpRangeReader {
@@ -53,68 +55,116 @@ async function decodeTiffTileToBitmap(
 ): Promise<{ bitmap: ImageBitmap; width: number; height: number }> {
   const dir = parsed.levels[level];
   if (!dir) throw new Error("tiff_level_not_found");
+  const { tileWidth, tileHeight, samplesPerPixel, bitsPerSample, predictor, compression } = dir;
+  const tilePixels = tileWidth * tileHeight;
+  if (
+    !Number.isSafeInteger(tileWidth) ||
+    !Number.isSafeInteger(tileHeight) ||
+    tileWidth <= 0 ||
+    tileHeight <= 0 ||
+    tilePixels * 4 > MAX_TIFF_TILE_BYTES
+  ) {
+    throw new Error("tiff_tile_dimensions_unsupported");
+  }
+
+  const isBitmap = compression === 7 || compression === 50001;
+  const isDeflate = compression === 8 || compression === 32946;
+  const isLeafCodec = compression === 5 || compression === 50000 || compression === 34926;
+  if (!isBitmap && !isDeflate && !isLeafCodec && compression !== 1) {
+    throw new Error(`tiff_unsupported_compression_${compression}`);
+  }
+
+  let expectedTileBytes: number | null = null;
+  if (!isBitmap) {
+    if (
+      (bitsPerSample !== 8 && bitsPerSample !== 16) ||
+      !Number.isInteger(samplesPerPixel) ||
+      samplesPerPixel < 1 ||
+      samplesPerPixel > 4 ||
+      (predictor !== 1 && predictor !== 2 && predictor !== 3)
+    ) {
+      throw new Error("tiff_tile_layout_unsupported");
+    }
+    expectedTileBytes = tilePixels * samplesPerPixel * (bitsPerSample / 8);
+    if (expectedTileBytes > MAX_TIFF_TILE_BYTES) throw new Error("tiff_tile_output_limit_exceeded");
+  }
+
+  if (
+    !Number.isSafeInteger(x) ||
+    x < 0 ||
+    x >= dir.tilesX ||
+    !Number.isSafeInteger(y) ||
+    y < 0 ||
+    y >= dir.tilesY
+  ) {
+    throw new Error("tiff_tile_missing");
+  }
   const idx = y * dir.tilesX + x;
   const offset = dir.tileOffsets[idx];
   const byteCount = dir.tileByteCounts[idx];
-  if (offset == null || byteCount == null || byteCount <= 0) {
+  if (offset == null || byteCount == null || offset < 0 || byteCount <= 0) {
     throw new Error("tiff_tile_missing");
+  }
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(byteCount) ||
+    !Number.isSafeInteger(offset + byteCount) ||
+    byteCount > MAX_ENCODED_TIFF_TILE_BYTES
+  ) {
+    throw new Error("tiff_tile_range_unsupported");
   }
 
   const reader = createHttpRangeReader(url);
   const rawBytes = await reader(offset, byteCount);
+  if (rawBytes.byteLength !== byteCount) throw new Error("tiff_tile_range_size_mismatch");
 
-  if (dir.compression === 7 || dir.compression === 50001) {
+  if (expectedTileBytes === null) {
     const copy = new Uint8Array(rawBytes.byteLength);
     copy.set(rawBytes);
-    const mime = dir.compression === 7 ? "image/jpeg" : "image/webp";
+    const mime = compression === 7 ? "image/jpeg" : "image/webp";
     const bitmap = await createImageBitmap(new Blob([copy.buffer], { type: mime }));
     return { bitmap, width: bitmap.width, height: bitmap.height };
   }
 
   let unpackedBytes: Uint8Array;
-  if (dir.compression === 1) {
+  if (compression === 1) {
     unpackedBytes = rawBytes;
-  } else if (dir.compression === 8 || dir.compression === 32946) {
+  } else if (isDeflate) {
     unpackedBytes = await inflateDeflateBytes(rawBytes);
-  } else if (dir.compression === 5 || dir.compression === 50000 || dir.compression === 34926) {
-    const { decompressTiffLeafTileBytes } = await import("./tiffLeafCodecs");
-    const expectedTileBytes =
-      dir.tileWidth * dir.tileHeight * dir.samplesPerPixel * Math.max(1, dir.bitsPerSample >>> 3);
-    unpackedBytes = decompressTiffLeafTileBytes(
-      rawBytes,
-      dir.compression,
-      Math.max(4096, expectedTileBytes * 2),
-    );
   } else {
-    throw new Error(`tiff_unsupported_compression_${dir.compression}`);
+    const { decompressTiffLeafTileBytes } = await import("./tiffLeafCodecs");
+    unpackedBytes = decompressTiffLeafTileBytes(rawBytes, compression, expectedTileBytes);
+  }
+  if (unpackedBytes.byteLength !== expectedTileBytes) {
+    throw new Error("tiff_tile_output_size_mismatch");
   }
 
-  if (dir.predictor > 1) {
+  if (predictor > 1) {
     const { applyTiffPredictorDecode } = await import("./tiffLeafCodecs");
     unpackedBytes = applyTiffPredictorDecode(
       unpackedBytes,
-      dir.tileWidth,
-      dir.tileHeight,
-      dir.samplesPerPixel,
-      dir.bitsPerSample,
-      dir.predictor,
+      tileWidth,
+      tileHeight,
+      samplesPerPixel,
+      bitsPerSample,
+      predictor,
       parsed.littleEndian,
     );
   }
 
   const rgba = unpackTiffRawTileToRgba(
     unpackedBytes,
-    dir.tileWidth,
-    dir.tileHeight,
-    dir.samplesPerPixel,
-    dir.bitsPerSample,
+    tileWidth,
+    tileHeight,
+    samplesPerPixel,
+    bitsPerSample,
     parsed.littleEndian,
   );
   const clamped = new Uint8ClampedArray(rgba.byteLength);
   clamped.set(rgba);
-  const imageData = new ImageData(clamped, dir.tileWidth, dir.tileHeight);
+  const imageData = new ImageData(clamped, tileWidth, tileHeight);
   const bitmap = await createImageBitmap(imageData);
-  return { bitmap, width: dir.tileWidth, height: dir.tileHeight };
+  return { bitmap, width: tileWidth, height: tileHeight };
 }
 
 workerScope.onmessage = (event: MessageEvent<WorkerRequest>) => {

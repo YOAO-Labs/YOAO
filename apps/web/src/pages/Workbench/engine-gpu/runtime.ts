@@ -108,14 +108,16 @@ export class WorkbenchGpuRuntime {
   private readonly coordinator: RasterResourceCoordinator;
   private readonly explicitGpu: WorkbenchGpuNavigatorLike | null | undefined;
   private readonly listeners = new Set<() => void>();
-  private readonly evictHandlers = new Set<(targetBytes: number) => number>();
+  private readonly tileAtlases = new Set<{
+    readonly evict: (targetBytes: number) => number;
+    bytes: number;
+  }>();
 
   private bufferBudgetHandle: ExternalMediaCacheHandle | null = null;
   private atlasBudgetHandle: ExternalMediaCacheHandle | null = null;
   private bufferBytes = 0;
   private vectorMaskBytes = 0;
   private pointCloudBytes = 0;
-  private atlasBytes = 0;
   private activeBackend: WorkbenchGpuBackendKind = "legacy-canvas2d";
   private renderedFrames = 0;
   private lastGpuPassMs: number | null = null;
@@ -158,11 +160,11 @@ export class WorkbenchGpuRuntime {
         owner: "workbench-gpu-core:tile-atlas",
         category: "background-detail",
         priority: 3,
-        evictableBytes: () => this.atlasBytes,
+        evictableBytes: () => this.allocatedAtlasBytes,
         evict: (targetBytes) => {
           let freed = 0;
-          for (const handler of this.evictHandlers) {
-            freed += handler(Math.max(0, targetBytes - freed));
+          for (const atlas of this.tileAtlases) {
+            freed += atlas.evict(Math.max(0, targetBytes - freed));
             if (freed >= targetBytes) break;
           }
           return freed;
@@ -178,11 +180,33 @@ export class WorkbenchGpuRuntime {
     };
   }
 
-  registerAtlasEvictor(handler: (targetBytes: number) => number): () => void {
-    this.evictHandlers.add(handler);
-    return () => {
-      this.evictHandlers.delete(handler);
+  registerTileAtlas(evict: (targetBytes: number) => number): ExternalMediaCacheHandle {
+    this.ensureBudgetHandles();
+    const atlas = { evict, bytes: 0 };
+    this.tileAtlases.add(atlas);
+    return {
+      syncBytes: (bytes) => {
+        if (!this.tileAtlases.has(atlas) || atlas.bytes === bytes) return;
+        atlas.bytes = bytes;
+        this.atlasBudgetHandle?.syncBytes(this.allocatedAtlasBytes);
+      },
+      dispose: () => {
+        if (this.tileAtlases.delete(atlas) && atlas.bytes > 0) {
+          this.atlasBudgetHandle?.syncBytes(this.allocatedAtlasBytes);
+        }
+      },
     };
+  }
+
+  private get allocatedAtlasBytes(): number {
+    let bytes = 0;
+    for (const atlas of this.tileAtlases) bytes += atlas.bytes;
+    return bytes;
+  }
+
+  private clearAtlasBudget(): void {
+    this.tileAtlases.clear();
+    this.atlasBudgetHandle?.syncBytes(0);
   }
 
   private emit(): void {
@@ -225,12 +249,6 @@ export class WorkbenchGpuRuntime {
     this.lastPickLatencyMs = latencyMs;
   }
 
-  syncAtlasVramBytes(bytes: number): void {
-    this.ensureBudgetHandles();
-    this.atlasBytes = Math.max(0, Math.floor(bytes));
-    this.atlasBudgetHandle?.syncBytes(this.atlasBytes);
-  }
-
   recordFrameTelemetry(metrics: {
     backend: WorkbenchGpuBackendKind;
     mainSubmitMs: number;
@@ -267,7 +285,7 @@ export class WorkbenchGpuRuntime {
 
   getStatus(requested = readUnifiedWebGpuExperiment()): WorkbenchGpuStatus {
     const allocatedVramBytes =
-      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes + this.atlasBytes;
+      this.bufferBytes + this.vectorMaskBytes + this.pointCloudBytes + this.allocatedAtlasBytes;
     if (this.state.kind === "ready") {
       const { adapterInfo, hasTimestampQuery } = this.state.session;
       return {
@@ -449,7 +467,7 @@ export class WorkbenchGpuRuntime {
     this.syncBufferVramBytes(0);
     this.syncVectorMaskVramBytes(0, 0, 0);
     this.syncPointCloudVramBytes(0, 0, 0);
-    this.syncAtlasVramBytes(0);
+    this.clearAtlasBudget();
     if (this.activeBackend === "webgpu") {
       this.activeBackend = "legacy-canvas2d";
     }
@@ -475,7 +493,7 @@ export class WorkbenchGpuRuntime {
       };
       this.syncBufferVramBytes(0);
       this.syncPointCloudVramBytes(0, 0, 0);
-      this.syncAtlasVramBytes(0);
+      this.clearAtlasBudget();
       this.emit();
     }
   }
@@ -486,7 +504,7 @@ export class WorkbenchGpuRuntime {
     this.bufferBytes = 0;
     this.vectorMaskBytes = 0;
     this.pointCloudBytes = 0;
-    this.atlasBytes = 0;
+    this.clearAtlasBudget();
     this.ingestedVideoFrames = 0;
     this.closedVideoFrames = 0;
     this.externalImportFailures = 0;

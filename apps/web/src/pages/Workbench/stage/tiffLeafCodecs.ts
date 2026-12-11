@@ -7,6 +7,11 @@ export const TIFF_COMPRESSION_ZSTD_GDAL = 34926;
 export const TIFF_COMPRESSION_ZSTD = 50000;
 export const TIFF_COMPRESSION_WEBP = 50001;
 
+const DEFAULT_MAX_DECODED_BYTES = 16 * 1024 * 1024;
+const MAX_EXPLICIT_HUFFMAN_WEIGHTS = 255;
+const MAX_HUFFMAN_BITS = 11;
+const RAW_LITERAL_HEADER_BYTES = [1, 2, 1, 3];
+
 const LL_BASE = new Int32Array([
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128,
   256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
@@ -119,28 +124,27 @@ const PREDEFINED_OF_FSE = buildFseTable(OF_DEFAULT_NORM, 5);
 function readFseNormalizedCounts(
   src: Uint8Array,
   startOffset: number,
+  endOffset: number,
   maxSymbol: number,
   maxAccuracyLog: number,
 ): { table: FseDecodeTable; bytesRead: number } {
   let bitPos = 0;
-  const readBitsForward = (n: number): number => {
-    if (n === 0) return 0;
-    let val = 0;
-    for (let i = 0; i < n; i += 1) {
-      const byteIdx = startOffset + ((bitPos + i) >>> 3);
-      if (byteIdx >= src.length) throw new Error("zstd_fse_header_oob");
-      val |= ((src[byteIdx] >>> ((bitPos + i) & 7)) & 1) << i;
-    }
-    bitPos += n;
-    return val;
-  };
+  const totalBits = (endOffset - startOffset) * 8;
   const peekBitsForward = (n: number): number => {
     let val = 0;
-    for (let i = 0; i < n; i += 1) {
+    for (let i = 0; i < n && bitPos + i < totalBits; i += 1) {
       const byteIdx = startOffset + ((bitPos + i) >>> 3);
-      const b = byteIdx < src.length ? src[byteIdx] : 0;
-      val |= ((b >>> ((bitPos + i) & 7)) & 1) << i;
+      val |= ((src[byteIdx] >>> ((bitPos + i) & 7)) & 1) << i;
     }
+    return val;
+  };
+  const consumeBits = (n: number): void => {
+    if (bitPos + n > totalBits) throw new Error("zstd_fse_header_oob");
+    bitPos += n;
+  };
+  const readBitsForward = (n: number): number => {
+    const val = peekBitsForward(n);
+    consumeBits(n);
     return val;
   };
 
@@ -158,36 +162,24 @@ function readFseNormalizedCounts(
 
   while (remaining > 1 && sym <= maxSymbol) {
     if (prevZero) {
-      let repeat = 0;
-      while (true) {
-        const twoBits = readBitsForward(2);
-        if (twoBits === 3) {
-          repeat += 3;
-        } else {
-          repeat += twoBits;
-          break;
-        }
-      }
-      while (repeat > 0 && sym <= maxSymbol) {
-        norm.push(0);
-        sym += 1;
-        repeat -= 1;
-      }
-      prevZero = false;
-      if (sym > maxSymbol) break;
+      let twoBits: number;
+      do {
+        twoBits = readBitsForward(2);
+        if (sym + twoBits > maxSymbol) throw new Error("zstd_fse_symbol_limit");
+        for (let i = 0; i < twoBits; i += 1) norm.push(0);
+        sym += twoBits;
+      } while (twoBits === 3);
     }
 
     const maxVal = 2 * threshold - 1 - remaining;
     const low = peekBitsForward(nbBits - 1);
     let count: number;
     if (low < maxVal) {
-      bitPos += nbBits - 1;
+      consumeBits(nbBits - 1);
       count = low;
     } else {
-      let full = peekBitsForward(nbBits);
-      bitPos += nbBits;
-      if (full >= threshold) full -= maxVal;
-      count = full;
+      count = readBitsForward(nbBits);
+      if (count >= threshold) count -= maxVal;
     }
 
     count -= 1;
@@ -208,6 +200,9 @@ function readFseNormalizedCounts(
 
   if (remaining !== 1) {
     throw new Error("zstd_fse_remaining_mismatch");
+  }
+  if (norm.includes(1 << accuracyLog)) {
+    throw new Error("zstd_fse_singleton_table");
   }
 
   return {
@@ -238,13 +233,8 @@ class BackwardBitReader {
 
   readBits(n: number): number {
     if (n === 0) return 0;
-    const rem = this.totalBits - this.bitsConsumed;
-    if (n > rem) {
-      const avail = Math.max(0, rem);
-      const v = avail > 0 ? this.extract(rem - avail, avail) : 0;
-      this.bitsConsumed += n;
-      return v << (n - avail);
-    }
+    const rem = this.remaining;
+    if (n > rem) throw new Error("zstd_bitstream_oob");
     const val = this.extract(rem - n, n);
     this.bitsConsumed += n;
     return val;
@@ -286,6 +276,7 @@ function buildHuffmanTableFromWeights(weights: Uint8Array): HuffmanDecodeTable {
   if (weightSum === 0) throw new Error("zstd_empty_huffman_weights");
 
   const maxBits = highestBit(weightSum) + 1;
+  if (maxBits > MAX_HUFFMAN_BITS) throw new Error("zstd_huffman_accuracy_exceeded");
   const totalWeight = 1 << maxBits;
   const remainder = totalWeight - weightSum;
   if (remainder <= 0 || (remainder & (remainder - 1)) !== 0) {
@@ -330,13 +321,14 @@ function buildHuffmanTableFromWeights(weights: Uint8Array): HuffmanDecodeTable {
 function readHuffmanTree(
   src: Uint8Array,
   offset: number,
+  sectionEnd: number,
 ): { table: HuffmanDecodeTable; bytesRead: number } {
-  if (offset >= src.length) throw new Error("zstd_huf_header_oob");
+  if (offset >= sectionEnd) throw new Error("zstd_huf_header_oob");
   const headerByte = src[offset];
   if (headerByte >= 128) {
     const numWeights = headerByte - 127;
     const bytesNeeded = (numWeights + 1) >>> 1;
-    if (offset + 1 + bytesNeeded > src.length) throw new Error("zstd_huf_direct_oob");
+    if (offset + 1 + bytesNeeded > sectionEnd) throw new Error("zstd_huf_direct_oob");
     const weights = new Uint8Array(numWeights);
     for (let i = 0; i < numWeights; i += 1) {
       const b = src[offset + 1 + (i >>> 1)];
@@ -348,40 +340,36 @@ function readHuffmanTree(
     };
   }
 
-  const compressedSize = headerByte;
-  if (offset + 1 + compressedSize > src.length) throw new Error("zstd_huf_fse_oob");
-  const fseParsed = readFseNormalizedCounts(src, offset + 1, 12, 6);
-  const fse = fseParsed.table;
-  const streamStart = offset + 1 + fseParsed.bytesRead;
-  const streamEnd = offset + 1 + compressedSize;
-  const br = new BackwardBitReader(src, streamStart, streamEnd);
+  const streamEnd = offset + 1 + headerByte;
+  if (streamEnd > sectionEnd) throw new Error("zstd_huf_fse_oob");
+  const { table: fse, bytesRead } = readFseNormalizedCounts(
+    src,
+    offset + 1,
+    streamEnd,
+    MAX_HUFFMAN_BITS,
+    6,
+  );
+  const br = new BackwardBitReader(src, offset + 1 + bytesRead, streamEnd);
 
-  let state1 = br.readBits(fse.accuracyLog);
-  let state2 = br.readBits(fse.accuracyLog);
-  const weights: number[] = [];
+  let state = br.readBits(fse.accuracyLog);
+  let otherState = br.readBits(fse.accuracyLog);
+  const weights = new Uint8Array(MAX_EXPLICIT_HUFFMAN_WEIGHTS);
 
-  while (true) {
-    weights.push(fse.symbols[state1]);
-    const nb1 = fse.numBits[state1];
-    if (br.remaining < nb1) {
-      weights.push(fse.symbols[state2]);
-      break;
+  for (let i = 0; i < weights.length - 1; i += 1) {
+    weights[i] = fse.symbols[state];
+    const bits = fse.numBits[state];
+    if (br.remaining < bits) {
+      weights[i + 1] = fse.symbols[otherState];
+      return {
+        table: buildHuffmanTableFromWeights(weights.subarray(0, i + 2)),
+        bytesRead: 1 + headerByte,
+      };
     }
-    state1 = fse.newStateBase[state1] + br.readBits(nb1);
-
-    weights.push(fse.symbols[state2]);
-    const nb2 = fse.numBits[state2];
-    if (br.remaining < nb2) {
-      weights.push(fse.symbols[state1]);
-      break;
-    }
-    state2 = fse.newStateBase[state2] + br.readBits(nb2);
+    const nextState = fse.newStateBase[state] + br.readBits(bits);
+    state = otherState;
+    otherState = nextState;
   }
-
-  return {
-    table: buildHuffmanTableFromWeights(Uint8Array.from(weights)),
-    bytesRead: 1 + compressedSize,
-  };
+  throw new Error("zstd_huffman_weight_limit");
 }
 
 function decodeHuffmanStream(
@@ -398,8 +386,10 @@ function decodeHuffmanStream(
   let written = 0;
   while (written < expectedLen && br.remaining > 0) {
     const idx = br.peekBits(maxBits);
+    const bits = huf.numBits[idx];
+    if (bits === 0 || bits > br.remaining) throw new Error("zstd_huf_bitstream_oob");
     out[outOffset + written] = huf.symbols[idx];
-    br.consume(huf.numBits[idx]);
+    br.consume(bits);
     written += 1;
   }
   if (written !== expectedLen) {
@@ -407,10 +397,17 @@ function decodeHuffmanStream(
   }
 }
 
-export function decompressZstdBytes(src: Uint8Array): Uint8Array {
+export function decompressZstdBytes(
+  src: Uint8Array,
+  maxOutputBytes = DEFAULT_MAX_DECODED_BYTES,
+): Uint8Array {
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0) {
+    throw new Error("zstd_invalid_output_limit");
+  }
+
   let pos = 0;
-  const chunks: Uint8Array[] = [];
-  let totalOutLen = 0;
+  let output = new Uint8Array(0);
+  let outPos = 0;
 
   while (pos < src.length) {
     if (pos + 4 > src.length) throw new Error("zstd_truncated_magic");
@@ -472,15 +469,23 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
       pos += fcsBytes;
     }
 
-    let frameOut = new Uint8Array(frameContentSize > 0 ? frameContentSize : 65536);
-    let outPos = 0;
-    const ensureOut = (need: number): void => {
-      if (outPos + need <= frameOut.length) return;
-      const nextCap = Math.max(frameOut.length * 2, outPos + need);
-      const next = new Uint8Array(nextCap);
-      next.set(frameOut.subarray(0, outPos));
-      frameOut = next;
+    const frameStart = outPos;
+    if (frameContentSize > maxOutputBytes - frameStart) {
+      throw new Error("zstd_output_limit_exceeded");
+    }
+    const frameEnd = frameContentSize < 0 ? maxOutputBytes : frameStart + frameContentSize;
+    const checkOut = (need: number): void => {
+      if (need > frameEnd - outPos) throw new Error("zstd_output_limit_exceeded");
     };
+    const ensureOut = (need: number): void => {
+      checkOut(need);
+      const required = outPos + need;
+      if (required <= output.length) return;
+      const next = new Uint8Array(Math.min(maxOutputBytes, Math.max(output.length * 2, required)));
+      next.set(output.subarray(0, outPos));
+      output = next;
+    };
+    if (frameContentSize >= 0) ensureOut(frameContentSize);
 
     const rep: [number, number, number] = [1, 4, 8];
     let hufTable: HuffmanDecodeTable | null = null;
@@ -500,14 +505,14 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
       if (blockType === 0) {
         if (pos + blockSize > src.length) throw new Error("zstd_raw_block_oob");
         ensureOut(blockSize);
-        frameOut.set(src.subarray(pos, pos + blockSize), outPos);
+        output.set(src.subarray(pos, pos + blockSize), outPos);
         outPos += blockSize;
         pos += blockSize;
       } else if (blockType === 1) {
         if (pos + 1 > src.length) throw new Error("zstd_rle_block_oob");
         const byteVal = src[pos++];
         ensureOut(blockSize);
-        frameOut.fill(byteVal, outPos, outPos + blockSize);
+        output.fill(byteVal, outPos, outPos + blockSize);
         outPos += blockSize;
       } else if (blockType === 2) {
         const blockEnd = pos + blockSize;
@@ -517,6 +522,9 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
         const litHeader0 = src[bPos];
         const litType = litHeader0 & 3;
         const sizeFormat = (litHeader0 >>> 2) & 3;
+        const litHeaderBytes =
+          litType < 2 ? RAW_LITERAL_HEADER_BYTES[sizeFormat] : Math.max(3, sizeFormat + 2);
+        if (bPos + litHeaderBytes > blockEnd) throw new Error("zstd_literal_header_oob");
         let literals: Uint8Array;
 
         if (litType === 0 || litType === 1) {
@@ -530,6 +538,10 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
           } else {
             regenSize = (litHeader0 >>> 4) | (src[bPos + 1] << 4) | (src[bPos + 2] << 12);
             bPos += 3;
+          }
+          checkOut(regenSize);
+          if (bPos + (litType === 0 ? regenSize : 1) > blockEnd) {
+            throw new Error("zstd_literal_section_oob");
           }
           if (litType === 0) {
             literals = src.subarray(bPos, bPos + regenSize);
@@ -570,9 +582,11 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
             bPos += 5;
           }
 
+          checkOut(regenSize);
           const litSectionEnd = bPos + compSize;
+          if (litSectionEnd > blockEnd) throw new Error("zstd_literal_section_oob");
           if (litType === 2) {
-            const parsedHuf = readHuffmanTree(src, bPos);
+            const parsedHuf = readHuffmanTree(src, bPos, litSectionEnd);
             hufTable = parsedHuf.table;
             bPos += parsedHuf.bytesRead;
           } else if (!hufTable) {
@@ -583,6 +597,7 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
           if (numStreams === 1) {
             decodeHuffmanStream(hufTable, src, bPos, litSectionEnd, literals, 0, regenSize);
           } else {
+            if (bPos + 6 > litSectionEnd) throw new Error("zstd_huf_jump_table_oob");
             const s1 = src[bPos] | (src[bPos + 1] << 8);
             const s2 = src[bPos + 2] | (src[bPos + 3] << 8);
             const s3 = src[bPos + 4] | (src[bPos + 5] << 8);
@@ -593,6 +608,7 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
             const p2 = p1 + s1;
             const p3 = p2 + s2;
             const p4 = p3 + s3;
+            if (p4 >= litSectionEnd || lastLen < 0) throw new Error("zstd_huf_stream_oob");
             decodeHuffmanStream(hufTable, src, p1, p2, literals, 0, chunkLen);
             decodeHuffmanStream(hufTable, src, p2, p3, literals, chunkLen, chunkLen);
             decodeHuffmanStream(hufTable, src, p3, p4, literals, chunkLen * 2, chunkLen);
@@ -601,6 +617,7 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
           bPos = litSectionEnd;
         }
 
+        if (bPos >= blockEnd) throw new Error("zstd_sequence_header_oob");
         const seq0 = src[bPos++];
         let numSeq: number;
         if (seq0 === 0) {
@@ -608,14 +625,17 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
         } else if (seq0 < 128) {
           numSeq = seq0;
         } else if (seq0 < 255) {
+          if (bPos >= blockEnd) throw new Error("zstd_sequence_header_oob");
           numSeq = ((seq0 - 128) << 8) + src[bPos++];
         } else {
+          if (bPos + 2 > blockEnd) throw new Error("zstd_sequence_header_oob");
           numSeq = src[bPos] + (src[bPos + 1] << 8) + 0x7f00;
           bPos += 2;
         }
 
         let litCursor = 0;
         if (numSeq > 0) {
+          if (bPos >= blockEnd) throw new Error("zstd_sequence_header_oob");
           const modes = src[bPos++];
           const llMode = (modes >>> 6) & 3;
           const ofMode = (modes >>> 4) & 3;
@@ -629,9 +649,13 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
             maxLog: number,
           ): FseDecodeTable => {
             if (mode === 0) return predefined;
-            if (mode === 1) return buildRleFseTable(src[bPos++]);
+            if (mode === 1) {
+              if (bPos >= blockEnd || src[bPos] > maxSym)
+                throw new Error("zstd_invalid_rle_symbol");
+              return buildRleFseTable(src[bPos++]);
+            }
             if (mode === 2) {
-              const parsed = readFseNormalizedCounts(src, bPos, maxSym, maxLog);
+              const parsed = readFseNormalizedCounts(src, bPos, blockEnd, maxSym, maxLog);
               bPos += parsed.bytesRead;
               return parsed.table;
             }
@@ -654,7 +678,7 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
             const mlCode = mlFse.symbols[mlState];
 
             const ofExtra = br.readBits(ofCode);
-            const offsetVal = (1 << ofCode) + ofExtra;
+            const offsetVal = 2 ** ofCode + ofExtra;
             const matchLength = ML_BASE[mlCode] + br.readBits(ML_BITS[mlCode]);
             const litLength = LL_BASE[llCode] + br.readBits(LL_BITS[llCode]);
 
@@ -690,23 +714,27 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
               }
             }
 
+            if (litLength > literals.length - litCursor) {
+              throw new Error("zstd_sequence_literals_oob");
+            }
             ensureOut(litLength + matchLength);
             if (litLength > 0) {
-              frameOut.set(literals.subarray(litCursor, litCursor + litLength), outPos);
+              output.set(literals.subarray(litCursor, litCursor + litLength), outPos);
               litCursor += litLength;
               outPos += litLength;
             }
 
-            let refPos = outPos - offset;
-            if (refPos < 0 || offset <= 0) {
-              throw new Error(`zstd_invalid_match_offset_${offset}_${outPos}`);
+            const frameWritten = outPos - frameStart;
+            if (offset > frameWritten || offset <= 0) {
+              throw new Error(`zstd_invalid_match_offset_${offset}_${frameWritten}`);
             }
+            let refPos = outPos - offset;
             if (offset >= matchLength) {
-              frameOut.copyWithin(outPos, refPos, refPos + matchLength);
+              output.copyWithin(outPos, refPos, refPos + matchLength);
               outPos += matchLength;
             } else {
               for (let m = 0; m < matchLength; m += 1) {
-                frameOut[outPos++] = frameOut[refPos++];
+                output[outPos++] = output[refPos++];
               }
             }
           }
@@ -715,7 +743,7 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
         const tailLiterals = literals.length - litCursor;
         if (tailLiterals > 0) {
           ensureOut(tailLiterals);
-          frameOut.set(literals.subarray(litCursor), outPos);
+          output.set(literals.subarray(litCursor), outPos);
           outPos += tailLiterals;
         }
         pos = blockEnd;
@@ -729,23 +757,13 @@ export function decompressZstdBytes(src: Uint8Array): Uint8Array {
       pos += 4;
     }
 
-    if (frameContentSize >= 0 && outPos !== frameContentSize) {
-      throw new Error(`zstd_content_size_mismatch_${outPos}_${frameContentSize}`);
+    const frameWritten = outPos - frameStart;
+    if (frameContentSize >= 0 && frameWritten !== frameContentSize) {
+      throw new Error(`zstd_content_size_mismatch_${frameWritten}_${frameContentSize}`);
     }
-    const trimmed = frameOut.subarray(0, outPos);
-    chunks.push(trimmed);
-    totalOutLen += trimmed.length;
   }
 
-  if (chunks.length === 0) return new Uint8Array(0);
-  if (chunks.length === 1) return chunks[0];
-  const merged = new Uint8Array(totalOutLen);
-  let cursor = 0;
-  for (const c of chunks) {
-    merged.set(c, cursor);
-    cursor += c.length;
-  }
-  return merged;
+  return output.subarray(0, outPos);
 }
 
 export function compressTiffLzw(input: Uint8Array): Uint8Array {
@@ -808,8 +826,12 @@ export function compressTiffLzw(input: Uint8Array): Uint8Array {
 
 export function decompressTiffLzw(
   src: Uint8Array,
-  expectedMaxBytes = 16 * 1024 * 1024,
+  maxOutputBytes = DEFAULT_MAX_DECODED_BYTES,
 ): Uint8Array {
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0) {
+    throw new Error("tiff_lzw_invalid_output_limit");
+  }
+
   const CLEAR = 256;
   const EOI = 257;
   const prefix = new Int32Array(4096);
@@ -823,11 +845,13 @@ export function decompressTiffLzw(
     firstChar[i] = i;
   }
 
-  let out = new Uint8Array(Math.min(expectedMaxBytes, Math.max(4096, src.length * 3)));
+  let out = new Uint8Array(Math.min(maxOutputBytes, Math.max(4096, src.length * 3)));
   let outPos = 0;
   const ensureOut = (need: number): void => {
-    if (outPos + need <= out.length) return;
-    const next = new Uint8Array(Math.max(out.length * 2, outPos + need));
+    const required = outPos + need;
+    if (required > maxOutputBytes) throw new Error("tiff_lzw_output_limit_exceeded");
+    if (required <= out.length) return;
+    const next = new Uint8Array(Math.min(maxOutputBytes, Math.max(out.length * 2, required)));
     next.set(out.subarray(0, outPos));
     out = next;
   };
@@ -979,13 +1003,13 @@ export function applyTiffPredictorDecode(
 export function decompressTiffLeafTileBytes(
   compressedBytes: Uint8Array,
   compression: number,
-  expectedMaxBytes?: number,
+  maxOutputBytes?: number,
 ): Uint8Array {
   if (compression === TIFF_COMPRESSION_LZW) {
-    return decompressTiffLzw(compressedBytes, expectedMaxBytes);
+    return decompressTiffLzw(compressedBytes, maxOutputBytes);
   }
   if (compression === TIFF_COMPRESSION_ZSTD || compression === TIFF_COMPRESSION_ZSTD_GDAL) {
-    return decompressZstdBytes(compressedBytes);
+    return decompressZstdBytes(compressedBytes, maxOutputBytes);
   }
   throw new Error(`tiff_unsupported_compression_${compression}`);
 }

@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   computePointCloudModeColors,
   computeQuantileRange,
   decodePointCloudFrame,
 } from "./pointcloudFrame";
+import {
+  decodePointCloudFrameAsync,
+  retainPointCloudComputeSession,
+  type PointCloudWorkerFailure,
+} from "./pointCloudComputeSession";
+import { PcdDecodeError } from "./pcdParser";
 
 function asciiPcd(points: Array<[number, number, number]>): ArrayBuffer {
   const text = [
@@ -45,6 +51,93 @@ describe("decodePointCloudFrame", () => {
     expect(frame.groundZ).toBeGreaterThanOrEqual(0);
     expect(frame.zMin).toBe(0);
     expect(frame.zMax).toBe(2);
+  });
+
+  it.each([0, 20_000])(
+    "keeps the legacy ASCII fallback with %i leading comment bytes",
+    (length) => {
+      const legacy = new TextEncoder().encode(
+        `#${" ".repeat(length)}\nVERSION .7\nFIELDS x y z\nWIDTH 1\nHEIGHT 1\nDATA ascii\n1 2 3\n`,
+      ).buffer;
+
+      const frame = decodePointCloudFrame(legacy, "y_forward", 4);
+
+      expect(Array.from(frame.positions)).toEqual([2, -1, 3]);
+    },
+  );
+
+  it("does not retry worker PCD rejection on the main thread", async () => {
+    class RejectingWorker {
+      onmessage: ((event: MessageEvent<PointCloudWorkerFailure>) => void) | null = null;
+
+      postMessage({ reqId }: { reqId: number }) {
+        const data: PointCloudWorkerFailure = {
+          reqId,
+          ok: false,
+          kind: "decode_pcd",
+          error: "PCD rejected",
+        };
+        this.onmessage?.(new MessageEvent("message", { data }));
+      }
+
+      terminate() {}
+    }
+    vi.stubGlobal("Worker", RejectingWorker);
+    const release = retainPointCloudComputeSession();
+    try {
+      await expect(
+        decodePointCloudFrameAsync(asciiPcd([[1, 2, 3]]), "y_forward", 4),
+      ).rejects.toBeInstanceOf(PcdDecodeError);
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports a decode timeout instead of retrying it on the main thread", async () => {
+    const terminate = vi.fn();
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        postMessage() {}
+        terminate = terminate;
+      },
+    );
+    const release = retainPointCloudComputeSession();
+    try {
+      const rejection = expect(
+        decodePointCloudFrameAsync(asciiPcd([[1, 2, 3]]), "y_forward", 4),
+      ).rejects.toThrow("pointcloud worker timeout");
+      await vi.advanceTimersByTimeAsync(15_000);
+      await rejection;
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("decodes on the main thread when the worker cannot start", async () => {
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("Worker unavailable");
+        }
+      },
+    );
+    const release = retainPointCloudComputeSession();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const frame = await decodePointCloudFrameAsync(asciiPcd([[1, 2, 3]]), "y_forward", 4);
+      expect(Array.from(frame.positions)).toEqual([2, -1, 3]);
+    } finally {
+      warning.mockRestore();
+      release();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("clamps outlier spikes with P2-P98 quantiles and computes intensity/distance/native_rgb colors", () => {

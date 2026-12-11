@@ -204,7 +204,7 @@ flowchart TD
 - [x] **Verification (Perf)**:
   - Metric & probe: `pnpm --dir apps/web pointcloud:renderer-bench` (`POINTCLOUD_BENCH_ROUNDS=3`) plus a 5M-point `fitCuboidLimits` compute benchmark (7 interleaved runs, GPU compute vs CPU loop).
   - Trunk baseline: Existing `pointcloud:renderer-bench` promotion gate and CPU point-in-OBB scan latency on 5M points.
-  - Failure threshold: Fails if `promotionGate.passed !== true` on `pointcloud:renderer-bench`, if 20M-point octree root first-frame exceeds `500 ms` over local loopback, or if 5M-point GPU `fitCuboidLimits` p95 exceeds `3.0 ms`.
+  - Failure threshold: Fails if `promotionGate.passed !== true` on `pointcloud:renderer-bench`, if 20M-point octree root data readiness exceeds `500 ms` over local loopback, or if 5M-point GPU `fitCuboidLimits` p95 exceeds `3.0 ms`. The unified benchmark reports the first main viewport render submission containing points separately.
 
 ---
 

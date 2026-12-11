@@ -102,11 +102,8 @@ export class GpuTileAtlas {
     return this.texture;
   }
 
-  getView(): GPUTextureView {
-    if (!this.view) {
-      this.ensureTexture(this.slotWidth, this.slotHeight);
-    }
-    return this.view!;
+  getView(): GPUTextureView | null {
+    return this.view;
   }
 
   beginFrame(): void {

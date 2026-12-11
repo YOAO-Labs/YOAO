@@ -103,6 +103,28 @@ describe("PointCloudScene backend layer initialization", () => {
     }
   });
 
+  it("discards a fit when the fitted point cloud is cleared", async () => {
+    mockCreatePointCloudRenderer.mockResolvedValue(makeStubSurface("webgl2-fallback"));
+    const scene = await PointCloudScene.create(document.createElement("div"), {
+      rendererMode: "webgpu",
+    });
+    try {
+      await scene.loadPcd("mock://frame.pcd");
+      const box = { center: [0, 0, 0], size: [10, 10, 10], rotation: [0, 0, 0] } as const;
+      await expect(
+        scene.fitCuboidLimitsAsync(box, "size", { minWorldZ: -10 }),
+      ).resolves.toMatchObject({
+        psr: { center: [0, 1, 1.5], size: [2.1, 2.1, 3.1] },
+      });
+
+      const pending = scene.fitCuboidLimitsAsync(box, "size", { minWorldZ: -10 });
+      scene.clearPointCloud();
+      await expect(pending).resolves.toBeNull();
+    } finally {
+      scene.dispose();
+    }
+  });
+
   it("aborts stale create calls without clobbering an active container scene", async () => {
     let resolveStale!: (surface: PointCloudRendererSurface) => void;
     const staleSurface = makeStubSurface("webgpu");

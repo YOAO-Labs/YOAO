@@ -59,7 +59,7 @@
 
 - **消除主线程像素回读阻塞**：4K 24 切片 `8×8` CLAHE 主线程提交耗时降至 `< 1 ms`、GPU 完整帧耗时约 `4.3 ms`（相较主线程 `getImageData` 提升逾 `120×`，像素 `MAE < 0.001 / 255`）；4K WebCodecs `VideoFrame` 零拷贝 CLAHE 帧步进 p95 约 `13.7 ms`，且 `VideoFrame` 句柄零泄漏。
 - **万级 2D 对象保持满帧交互且手感零退化**：`25,000` 个矢量加 `10` 幅位打包掩码在 4K CLAHE 开启下的连续平移缩放 p95 降至约 `11.6 ms`（相较纯 Konva 提升逾 `390×`），舞台常驻 Konva 节点从 `125,056` 降至 `6–12` 个。
-- **3D 计算与流式扩展**：500 万点 `fitCuboidLimits` GPU 核耗时约 `0.06 ms`（含跨进程 `mapAsync` 总墙钟 p95 `2.8 ms`，与 CPU 参考实现最大误差 `2e-7 m`）；2,000 万点 `aap-pointcloud-lod/v1` 根节点首帧约 `115 ms`。
+- **3D 计算与流式扩展**：500 万点 `fitCuboidLimits` GPU 核耗时约 `0.06 ms`（含跨进程 `mapAsync` 总墙钟 p95 `2.8 ms`，与 CPU 参考实现最大误差 `2e-7 m`）；2,000 万点 `aap-pointcloud-lod/v1` 根节点数据就绪约 `115 ms`，不含渲染提交。
 - **代码收敛与零工具链分裂**：全栈保持纯 TypeScript 单一工具链（零 Rust/`wasm-bindgen` 构建耦合、零 `naga` 包体积膨胀），并已在默认启用（`experiment.unifiedWebGpuEngine = true`，收拢原 `experiment.pointCloudWebGpuRenderer`）同波次删除 `THREE.WebGLRenderer` 旧点云分支与 `enhanceCanvas2dInPlace` / `attachIsolatedKonvaLayerEnhancer` 主线程像素回读代码。
 
 负向：

@@ -5,6 +5,7 @@ import {
   type MediaEnhanceFullParams,
   type MediaRasterFrame,
 } from "../stage/shared/mediaImageEnhancer";
+import type { ExternalMediaCacheHandle } from "../stage/shared/workbenchMediaBudget";
 import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
 import {
   CdfTableSchema,
@@ -447,7 +448,7 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly context: GPUCanvasContext;
   private readonly atlas: GpuTileAtlas;
-  private readonly unregisterAtlasEvictor: () => void;
+  private readonly atlasBudget: ExternalMediaCacheHandle;
 
   private readonly vpUniform;
   private readonly claheUniform;
@@ -463,6 +464,7 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly linearSampler: GPUSampler;
   private readonly nearestSampler: GPUSampler;
   private readonly fallback1x1Tex: GPUTexture;
+  private readonly fallbackTileView: GPUTextureView;
   private baseTex: GPUTexture | null = null;
   private baseTexKey = "";
   private baseTexWidth = 1;
@@ -508,11 +510,8 @@ export class WebGpuClaheSurfaceRenderer {
 
     this.atlas = new GpuTileAtlas({
       device,
-      onVramBytesChange: (bytes) => this.runtime.syncAtlasVramBytes(bytes),
+      onVramBytesChange: (bytes) => this.atlasBudget.syncBytes(bytes),
     });
-    this.unregisterAtlasEvictor = this.runtime.registerAtlasEvictor((target) =>
-      this.atlas.evictToBytes(target),
-    );
 
     this.vpUniform = root.createUniform(ViewportUniformsSchema);
     this.claheUniform = root.createUniform(ClaheUniformsSchema);
@@ -527,10 +526,12 @@ export class WebGpuClaheSurfaceRenderer {
     this.linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     this.nearestSampler = device.createSampler({ magFilter: "nearest", minFilter: "nearest" });
     this.fallback1x1Tex = device.createTexture({
-      size: [1, 1],
+      label: "workbench-gpu-composite-fallback",
+      size: [1, 1, 1],
       format: "rgba8unorm",
-      usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+      usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING,
     });
+    this.fallbackTileView = this.fallback1x1Tex.createView({ dimension: "2d-array" });
 
     const tileMod = device.createShaderModule({ code: TILE_COMPOSITE_WGSL });
     const claheMod = device.createShaderModule({ code: CLAHE_COMPUTE_AND_PRESENT_WGSL });
@@ -660,6 +661,7 @@ export class WebGpuClaheSurfaceRenderer {
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.rasterNormalizeBgl] }),
       compute: { module: normMod, entryPoint: "normalizeMain" },
     });
+    this.atlasBudget = this.runtime.registerTileAtlas((target) => this.atlas.evictToBytes(target));
   }
 
   private syncTotalBufferBytes(): void {
@@ -1043,6 +1045,7 @@ export class WebGpuClaheSurfaceRenderer {
       });
     }
 
+    const baseQuadCount = quadList.length;
     for (const tile of tiles) {
       const layer = this.atlas.ensureTileLayer(request.sourceIdentity, tile);
       if (layer === null) continue;
@@ -1086,12 +1089,13 @@ export class WebGpuClaheSurfaceRenderer {
       quadList.length * 48,
     );
 
+    const atlasView = quadList.length > baseQuadCount ? this.atlas.getView() : null;
     this.vpUniform.write({
       canvasSize: d.vec2f(physW, physH),
       pan: d.vec2f(viewport.panX * viewport.dpr, viewport.panY * viewport.dpr),
       scale: viewport.scale * viewport.dpr,
       smoothing: smoothing ? 1 : 0,
-      atlasSize: d.vec2f(this.atlas.atlasWidth, this.atlas.atlasHeight),
+      atlasSize: atlasView ? d.vec2f(this.atlas.atlasWidth, this.atlas.atlasHeight) : d.vec2f(1, 1),
     });
 
     const lutKey = `${enhanceParams.brightness}:${enhanceParams.contrast}:${enhanceParams.gamma}:${enhanceParams.invert}`;
@@ -1127,7 +1131,7 @@ export class WebGpuClaheSurfaceRenderer {
         { binding: 2, resource: this.linearSampler },
         { binding: 3, resource: this.nearestSampler },
         { binding: 4, resource: (this.baseTex ?? this.fallback1x1Tex).createView() },
-        { binding: 5, resource: this.atlas.getView() },
+        { binding: 5, resource: atlasView ?? this.fallbackTileView },
       ],
     });
 
@@ -1283,8 +1287,8 @@ export class WebGpuClaheSurfaceRenderer {
     this.disposed = true;
     this.lastReadbackRequest = null;
     delete (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
-    this.unregisterAtlasEvictor();
     this.atlas.dispose();
+    this.atlasBudget.dispose();
     this.viewportTex?.destroy();
     this.viewportTex = null;
     this.baseTex?.destroy();

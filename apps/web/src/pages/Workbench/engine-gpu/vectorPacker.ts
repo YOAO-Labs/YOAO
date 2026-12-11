@@ -12,7 +12,7 @@ import {
 } from "../stage/annotationVisual";
 import { displayClassName } from "../stage/colors";
 import { keypointColorByIndex, SIBLING_HIGHLIGHT_COLOR } from "../stage/ImageStageShapes";
-import { collectOuterRings, type PolygonRing } from "../stage/shared/geometry/evenOddFill";
+import type { PolygonRing } from "../stage/shared/geometry/evenOddFill";
 import type {
   VideoEntryView,
   VideoGhostView,
@@ -154,6 +154,39 @@ export function packCssColorPremultipliedU32(cssColor: string, alpha01: number):
 
 type Pt2 = readonly [number, number];
 
+const MAX_POLYGON_RINGS = 128;
+const MAX_POLYGON_OUTLINE_VERTICES = 4096;
+const MAX_POLYGON_EARCLIP_STEPS = 1_000_000;
+const EMPTY_TRI_COORDS = new Float32Array(0);
+
+interface PolygonLoops {
+  readonly loops: readonly (readonly Pt2[])[];
+  readonly vertexCount: number;
+  readonly overBudget: boolean;
+}
+
+function inspectPolygonLoops(outerRings: readonly PolygonRing[]): PolygonLoops {
+  const loops: (readonly Pt2[])[] = [];
+  let vertexCount = 0;
+  let ringCount = 0;
+  for (const { points, holes } of outerRings) {
+    if (++ringCount > MAX_POLYGON_RINGS) return { loops, vertexCount, overBudget: true };
+    if (points.length >= 2) {
+      loops.push(points);
+      vertexCount += points.length;
+    }
+    if (holes) {
+      for (const hole of holes) {
+        if (++ringCount > MAX_POLYGON_RINGS) return { loops, vertexCount, overBudget: true };
+        if (hole.length < 2) continue;
+        loops.push(hole);
+        vertexCount += hole.length;
+      }
+    }
+  }
+  return { loops, vertexCount, overBudget: vertexCount > MAX_POLYGON_OUTLINE_VERTICES };
+}
+
 function signedRingArea(pts: ReadonlyArray<Pt2>): number {
   let area2 = 0;
   const n = pts.length;
@@ -172,7 +205,7 @@ function cleanRingPoints(raw: ReadonlyArray<Pt2>): Pt2[] {
     if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
     const prev = out[out.length - 1];
     if (prev && Math.abs(prev[0] - p[0]) < 1e-9 && Math.abs(prev[1] - p[1]) < 1e-9) continue;
-    out.push([p[0], p[1]]);
+    out.push(p);
   }
   while (
     out.length > 1 &&
@@ -329,27 +362,30 @@ function bridgeHoleIntoOuter(outerCcw: Pt2[], holeCw: Pt2[]): Pt2[] {
   return merged;
 }
 
-function earclipSimpleCcwPolygon(poly: Pt2[], outCoords: number[]): void {
+function earclipSimpleCcwPolygon(
+  poly: Pt2[],
+  outCoords: number[],
+  budget: { remaining: number },
+): boolean {
   const n = poly.length;
-  if (n < 3) return;
+  if (n < 3) return true;
   if (n === 3) {
     outCoords.push(poly[0][0], poly[0][1], poly[1][0], poly[1][1], poly[2][0], poly[2][1]);
-    return;
+    return true;
   }
 
   const idx: number[] = new Array(n);
   for (let i = 0; i < n; i += 1) idx[i] = i;
 
-  let guard = n * n + 16;
   let cursor = 0;
   let strict = true;
 
-  while (idx.length > 3 && guard > 0) {
-    guard -= 1;
+  while (idx.length > 3) {
     let clipped = false;
     const m = idx.length;
 
     for (let step = 0; step < m; step += 1) {
+      if (--budget.remaining < 0) return false;
       const curPos = (cursor + step) % m;
       const prevPos = (curPos + m - 1) % m;
       const nextPos = (curPos + 1) % m;
@@ -366,6 +402,7 @@ function earclipSimpleCcwPolygon(poly: Pt2[], outCoords: number[]): void {
       let containsOther = false;
       if (strict) {
         for (let k = 0; k < m; k += 1) {
+          if (--budget.remaining < 0) return false;
           if (k === prevPos || k === curPos || k === nextPos) continue;
           const p = poly[idx[k]];
           if (
@@ -408,34 +445,34 @@ function earclipSimpleCcwPolygon(poly: Pt2[], outCoords: number[]): void {
     }
   }
 
-  if (idx.length === 3) {
-    const a = poly[idx[0]];
-    const b = poly[idx[1]];
-    const c = poly[idx[2]];
-    if (Math.abs(cross2d(a[0], a[1], b[0], b[1], c[0], c[1])) > 1e-13) {
-      outCoords.push(a[0], a[1], b[0], b[1], c[0], c[1]);
-    }
+  const a = poly[idx[0]];
+  const b = poly[idx[1]];
+  const c = poly[idx[2]];
+  if (Math.abs(cross2d(a[0], a[1], b[0], b[1], c[0], c[1])) > 1e-13) {
+    outCoords.push(a[0], a[1], b[0], b[1], c[0], c[1]);
   }
+  return true;
 }
 
-export function triangulateEvenOddRings(outerRings: ReadonlyArray<PolygonRing>): Float32Array {
-  const rawLoops: Pt2[][] = [];
-  for (const ring of outerRings) {
-    const cleaned = cleanRingPoints(ring.points);
-    if (cleaned.length >= 3) rawLoops.push(cleaned);
-    if (ring.holes) {
-      for (const h of ring.holes) {
-        const cleanedHole = cleanRingPoints(h);
-        if (cleanedHole.length >= 3) rawLoops.push(cleanedHole);
-      }
-    }
-  }
-  if (rawLoops.length === 0) return new Float32Array(0);
+export function triangulateEvenOddRings(outerRings: readonly PolygonRing[]): Float32Array {
+  return triangulatePolygonLoops(inspectPolygonLoops(outerRings));
+}
 
+function triangulatePolygonLoops({ loops, overBudget }: PolygonLoops): Float32Array {
+  if (overBudget) return EMPTY_TRI_COORDS;
+  const rawLoops: Pt2[][] = [];
+  for (const loop of loops) {
+    const cleaned = cleanRingPoints(loop);
+    if (cleaned.length >= 3) rawLoops.push(cleaned);
+  }
+  if (rawLoops.length === 0) return EMPTY_TRI_COORDS;
+
+  const budget = { remaining: MAX_POLYGON_EARCLIP_STEPS };
+  const coords: number[] = [];
   if (rawLoops.length === 1) {
-    const coords: number[] = [];
-    earclipSimpleCcwPolygon(ensureWinding(rawLoops[0], true), coords);
-    return new Float32Array(coords);
+    return earclipSimpleCcwPolygon(ensureWinding(rawLoops[0], true), coords, budget)
+      ? new Float32Array(coords)
+      : EMPTY_TRI_COORDS;
   }
 
   const areas = rawLoops.map((loop) => Math.abs(signedRingArea(loop)));
@@ -461,7 +498,6 @@ export function triangulateEvenOddRings(outerRings: ReadonlyArray<PolygonRing>):
     depths[i] = depth;
   }
 
-  const coords: number[] = [];
   for (let i = 0; i < rawLoops.length; i += 1) {
     if ((depths[i] & 1) !== 0) continue;
     let exterior = ensureWinding(rawLoops[i], true);
@@ -481,7 +517,7 @@ export function triangulateEvenOddRings(outerRings: ReadonlyArray<PolygonRing>):
     for (const hole of directHoles) {
       exterior = bridgeHoleIntoOuter(exterior, hole);
     }
-    earclipSimpleCcwPolygon(exterior, coords);
+    if (!earclipSimpleCcwPolygon(exterior, coords, budget)) return EMPTY_TRI_COORDS;
   }
 
   return new Float32Array(coords);
@@ -625,23 +661,47 @@ function computePolygonSignature(
   return parts.join("|");
 }
 
-function buildRingSegments(outerRings: ReadonlyArray<PolygonRing>): Float32Array {
-  const segCoords: number[] = [];
-  const appendLoop = (pts: ReadonlyArray<Pt2>) => {
-    if (pts.length < 2) return;
-    for (let i = 0; i < pts.length; i += 1) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      segCoords.push(a[0], a[1], b[0], b[1]);
-    }
-  };
-  for (const ring of outerRings) {
-    appendLoop(ring.points);
-    if (ring.holes) {
-      for (const h of ring.holes) appendLoop(h);
+function buildPolygonOutline(
+  { loops, vertexCount }: PolygonLoops,
+  fallbackBounds: CachedShapeTemplate["boundsNorm"],
+): Pick<CachedShapeTemplate, "ringSegments" | "boundsNorm"> {
+  const segmentLimit = Math.min(vertexCount, MAX_POLYGON_OUTLINE_VERTICES);
+  const ringSegments = new Float32Array(segmentLimit * 4);
+  if (segmentLimit === 0) return { ringSegments, boundsNorm: fallbackBounds };
+
+  const reservedRingVertices =
+    vertexCount > segmentLimit
+      ? loops.reduce((total, pts) => total + Math.min(pts.length, 3), 0)
+      : 0;
+  const share = reservedRingVertices
+    ? (segmentLimit - reservedRingVertices) / (vertexCount - reservedRingVertices)
+    : 1;
+  let cursor = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pts of loops) {
+    const minimum = Math.min(pts.length, 3);
+    const count = minimum + Math.floor((pts.length - minimum) * share);
+    let a = pts[0];
+    for (let i = 1; i <= count; i += 1) {
+      const b = i < count ? pts[Math.floor((i * pts.length) / count)] : pts[0];
+      ringSegments[cursor++] = a[0];
+      ringSegments[cursor++] = a[1];
+      ringSegments[cursor++] = b[0];
+      ringSegments[cursor++] = b[1];
+      if (a[0] < minX) minX = a[0];
+      if (a[1] < minY) minY = a[1];
+      if (a[0] > maxX) maxX = a[0];
+      if (a[1] > maxY) maxY = a[1];
+      a = b;
     }
   }
-  return new Float32Array(segCoords);
+  return {
+    ringSegments: cursor === ringSegments.length ? ringSegments : ringSegments.subarray(0, cursor),
+    boundsNorm: [minX, minY, maxX, maxY],
+  };
 }
 
 function buildOpenSegments(pts: ReadonlyArray<Pt2>): Float32Array {
@@ -840,49 +900,32 @@ export class IncrementalVectorScenePacker {
     }
 
     if ((b.polygon && b.polygon.length >= 3) || (b.multiPolygon && b.multiPolygon.length > 0)) {
-      const pts = (b.polygon ?? []) as ReadonlyArray<Pt2>;
-      const holes = b.holes as ReadonlyArray<ReadonlyArray<Pt2>> | undefined;
-      const multi = b.multiPolygon as ReadonlyArray<PolygonRing> | undefined;
-      const sig = `poly:${computePolygonSignature(pts, holes, multi)}`;
-      const cached = this.templateCache.get(b.id);
+      const pts = b.polygon ?? [];
+      const multi = b.multiPolygon;
+      const outerRings = multi?.length ? multi : [{ points: pts, holes: b.holes }];
+      const polygon = inspectPolygonLoops(outerRings);
+      let sig = "";
+      if (!polygon.overBudget) {
+        sig = multi?.length
+          ? `poly:${computePolygonSignature([], undefined, multi)}`
+          : `poly:${computePolygonSignature(pts, b.holes)}`;
+      }
+      const cached = sig ? this.templateCache.get(b.id) : undefined;
       if (cached && cached.geomSignature === sig) {
         this.refTemplateCache.set(b, cached);
         return { template: cached, recompiled: false };
       }
-      const outerRings = collectOuterRings({
-        primaryPoints: pts,
-        holes,
-        multiPolygon: multi,
-      });
-      const triCoords = triangulateEvenOddRings(outerRings);
-      const ringSegments = buildRingSegments(outerRings);
       const firstPt = outerRings[0]?.points[0] ?? pts[0] ?? [b.x, b.y];
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const ring of outerRings) {
-        for (const [x, y] of ring.points) {
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-      }
-      const boundsNorm: readonly [number, number, number, number] = Number.isFinite(minX)
-        ? [minX, minY, maxX, maxY]
-        : [b.x, b.y, b.x + b.w, b.y + b.h];
       const template: CachedShapeTemplate = {
         geomSignature: sig,
         kind: "polygon",
-        triCoords,
-        ringSegments,
+        triCoords: triangulatePolygonLoops(polygon),
+        ...buildPolygonOutline(polygon, [b.x, b.y, b.x + b.w, b.y + b.h]),
         obbBase: null,
         keypoints: null,
         anchorNorm: [firstPt[0], firstPt[1]],
-        boundsNorm,
       };
-      this.templateCache.set(b.id, template);
+      if (sig) this.templateCache.set(b.id, template);
       this.refTemplateCache.set(b, template);
       return { template, recompiled: true };
     }
@@ -1364,29 +1407,24 @@ export class IncrementalVectorScenePacker {
           }
           segTotal += template.ringSegments.length / 4;
         } else {
-          const sig = `vpoly:${computePolygonSignature(pts, e.holes)}`;
-          const cached = this.templateCache.get(e.key);
+          const polygon = inspectPolygonLoops([{ points: pts, holes: e.holes }]);
+          const sig = polygon.overBudget ? "" : `vpoly:${computePolygonSignature(pts, e.holes)}`;
+          const cached = sig ? this.templateCache.get(e.key) : undefined;
           if (cached && cached.geomSignature === sig) {
             template = cached;
             reused += 1;
           } else {
-            const rings = collectOuterRings({ primaryPoints: pts, holes: e.holes });
+            const { x, y, w, h } = e.geom;
             template = {
               geomSignature: sig,
               kind: "polygon",
-              triCoords: triangulateEvenOddRings(rings),
-              ringSegments: buildRingSegments(rings),
+              triCoords: triangulatePolygonLoops(polygon),
+              ...buildPolygonOutline(polygon, [x, y, x + w, y + h]),
               obbBase: null,
               keypoints: null,
               anchorNorm: pts[0],
-              boundsNorm: computePointsBounds(pts, [
-                e.geom.x,
-                e.geom.y,
-                e.geom.x + e.geom.w,
-                e.geom.y + e.geom.h,
-              ]),
             };
-            this.templateCache.set(e.key, template);
+            if (sig) this.templateCache.set(e.key, template);
             recompiled += 1;
           }
           triVertTotal += template.triCoords.length / 2;
@@ -1419,14 +1457,18 @@ export class IncrementalVectorScenePacker {
 
     if (ghost) {
       if (ghost.points && ghost.points.length >= 2) {
-        segTotal += ghost.open ? ghost.points.length - 1 : ghost.points.length;
+        segTotal += ghost.open
+          ? ghost.points.length - 1
+          : Math.min(ghost.points.length, MAX_POLYGON_OUTLINE_VERTICES);
       } else {
         obbTotal += 1;
       }
     }
     for (const cg of carryOverGhosts) {
       if (cg.points && cg.points.length >= 2) {
-        segTotal += cg.open ? cg.points.length - 1 : cg.points.length;
+        segTotal += cg.open
+          ? cg.points.length - 1
+          : Math.min(cg.points.length, MAX_POLYGON_OUTLINE_VERTICES);
       } else {
         obbTotal += 1;
       }
@@ -1650,10 +1692,12 @@ export class IncrementalVectorScenePacker {
       const rgb = parseCssColorToRgbBytes(g.color);
       const sw = strokeWidthFor(false, visual);
       if (g.points && g.points.length >= 2) {
-        const count = g.open ? g.points.length - 1 : g.points.length;
+        const total = g.points.length;
+        const count = g.open ? total - 1 : Math.min(total, MAX_POLYGON_OUTLINE_VERTICES);
+        const step = g.open ? 1 : total / count;
         for (let i = 0; i < count; i += 1) {
-          const a = g.points[i];
-          const c = g.points[(i + 1) % g.points.length];
+          const a = g.points[Math.floor(i * step)];
+          const c = g.points[i + 1 < count || g.open ? Math.floor((i + 1) * step) : 0];
           const base = segCursor * SEG_STRIDE_FLOATS;
           segF32[base] = a[0];
           segF32[base + 1] = a[1];

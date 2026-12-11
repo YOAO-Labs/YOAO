@@ -1,15 +1,18 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import net from "node:net";
+import { createServer } from "node:http";
 import os from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import typegpu from "unplugin-typegpu/vite";
+import { build } from "vite";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoWebDir = resolve(here, "..");
 
 const { chromium } = await import(join(repoWebDir, "node_modules/@playwright/test/index.mjs"));
-const { createServer } = await import(join(repoWebDir, "node_modules/vite/dist/node/index.js"));
 const { browserEnvironment } = await import(
   join(repoWebDir, "e2e/helpers/browser-environment.mjs")
 );
@@ -35,18 +38,6 @@ const hostCores = os.cpus().length;
 
 const zstd64RgbFixtureB64 =
   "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";
-
-async function getFreePort() {
-  return new Promise((resolvePort, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close((err) => (err ? reject(err) : resolvePort(port)));
-    });
-    srv.on("error", reject);
-  });
-}
 
 function encodePackedNode(positions, bounds) {
   const pointCount = Math.floor(positions.length / 3);
@@ -185,9 +176,6 @@ for (let i = 0; i < octEncodedSlices.length; i += 1) {
   fullOctreeChunk.set(octEncodedSlices[i], octManifestNodes[i].byte_offset);
 }
 
-const port = await getFreePort();
-const origin = `http://127.0.0.1:${port}`;
-
 const OCTREE_MANIFEST = {
   schema_version: "aap-pointcloud-lod/v1",
   generation: 1,
@@ -201,22 +189,10 @@ const OCTREE_MANIFEST = {
     content_id: "cid-unified-bench-20m",
     sha256: "sha256-unified-bench-20m",
     size_bytes: fullOctreeChunk.byteLength,
-    url: `${origin}/__octree_chunk.bin`,
+    url: "/__octree_chunk.bin",
   },
   nodes: octManifestNodes,
 };
-
-const BENCH_HTML = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <title>Unified WebGPU Cross-Modal Qualification</title>
-</head>
-<body style="margin:0;background:#0b0d12;color:#e2e8f0;">
-  <div id="stage-host" style="position:fixed;inset:0;width:1280px;height:800px;"></div>
-  <script type="module" src="/src/__unified_gpu_bench.ts"></script>
-</body>
-</html>`;
 
 const BENCH_ENTRY = `
 import React from "react";
@@ -268,6 +244,27 @@ const medianOf = (arr) => {
   return Number(s[Math.floor(s.length / 2)].toFixed(3));
 };
 
+function waitForNextMainRenderSubmit(host) {
+  const previousPassCount = Number(host.dataset.pointcloudMainPassCount);
+  return new Promise((resolve, reject) => {
+    const observer = new MutationObserver(() => {
+      if (!(Number(host.dataset.pointcloudMainPassCount) > previousPassCount)) return;
+      const submittedAt = Number(host.dataset.pointcloudLastSubmitAt);
+      observer.disconnect();
+      clearTimeout(timeout);
+      resolve(submittedAt);
+    });
+    const timeout = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error("Octree preview did not submit a main viewport render"));
+    }, 10_000);
+    observer.observe(host, {
+      attributes: true,
+      attributeFilter: ["data-pointcloud-main-pass-count"],
+    });
+  });
+}
+
 window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl }) => {
   window.localStorage.clear();
   const defaultFlagOnFreshProfile = readUnifiedWebGpuExperiment();
@@ -283,6 +280,7 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     isSecureContext: window.isSecureContext,
     vendor: runtime.getStatus(true).adapterVendor,
     architecture: runtime.getStatus(true).adapterArchitecture,
+    isFallbackAdapter: session.adapterInfo.isFallbackAdapter,
     hasTimestampQuery: session.hasTimestampQuery,
     swapFormat: session.swapFormat,
     defaultFlagOnFreshProfile,
@@ -865,7 +863,13 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   const pcRendererMode = pointCloudRendererModeFromExperiment(true);
   const octScene = await PointCloudScene.create(stageHost, { rendererMode: pcRendererMode });
   octScene.setPointBudgetConfig({ mode: "manual", manualBudget: 720_000 });
+  const octreeLoadStartedAt = performance.now();
   const octCold = await octScene.loadOctreeLodManifest(manifestUrl, { awaitInitialRefinement: false });
+  if (octCold.renderedPoints === 0) throw new Error("Octree preview has no points");
+  const octreeFirstRenderSubmitMs = (await waitForNextMainRenderSubmit(stageHost)) - octreeLoadStartedAt;
+  if (!Number.isFinite(octreeFirstRenderSubmitMs) || octreeFirstRenderSubmitMs < octCold.rootFirstFrameMs) {
+    throw new Error("Octree main viewport submitted before root data was ready");
+  }
   octScene.setTriViewBox({ center: [8, 19, 0], size: [5.2, 2.4, 2.0], rotation: [0, 0, 0.2] });
   const octRefined = await octScene.refineOctreeLodForCurrentView();
   const threeBackend = octScene.getRendererStatus().actualBackend;
@@ -1106,7 +1110,8 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     },
     pointCloud3d: {
       threeActualBackend: threeBackend,
-      octree20mRootFirstFrameMs: Number(octCold.rootFirstFrameMs.toFixed(2)),
+      octree20mRootDataReadyMs: Number(octCold.rootFirstFrameMs.toFixed(2)),
+      octree20mFirstRenderSubmitMs: Number(octreeFirstRenderSubmitMs.toFixed(2)),
       octreeRefinedPoints: octRefined?.renderedPoints ?? 0,
       octreeUnpackBackend: octRefined?.unpackBackend ?? octCold.unpackBackend,
       singleFilePcdColdP50Ms: summarize(pcdCold).p50Ms,
@@ -1132,95 +1137,134 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
 };
 `;
 
-const viteServer = await createServer({
+const benchEntry = join(repoWebDir, "src/__unified_gpu_bench.ts");
+const { output } = await build({
   root: repoWebDir,
-  configFile: join(repoWebDir, "vite.config.ts"),
-  server: { host: "127.0.0.1", port, strictPort: true },
+  configFile: false,
+  envFile: false,
+  envPrefix: [],
+  publicDir: false,
+  mode: "e2e",
+  logLevel: "warn",
+  resolve: { alias: { "@": join(repoWebDir, "src") } },
+  worker: { format: "es" },
   plugins: [
     {
-      name: "unified-gpu-bench-virtual",
-      configureServer(srv) {
-        srv.middlewares.use((req, res, next) => {
-          if (req.url === "/__unified_gpu_bench" || req.url?.startsWith("/__unified_gpu_bench?")) {
-            srv.transformIndexHtml(req.url, BENCH_HTML).then((html) => {
-              res.statusCode = 200;
-              res.setHeader("Content-Type", "text/html; charset=utf-8");
-              res.end(html);
-            });
-            return;
-          }
-          if (req.url?.startsWith("/__pcd/frame-")) {
-            const match = req.url.match(/frame-(\d+)\.pcd/);
-            const idx = match ? Number(match[1]) : 0;
-            const buf = pcdFramesBinary[idx % pcdFramesBinary.length];
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "application/octet-stream");
-            res.setHeader("Content-Length", String(buf.byteLength));
-            res.end(buf);
-            return;
-          }
-          if (req.url === "/__octree_manifest.json") {
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "application/json; charset=utf-8");
-            res.end(JSON.stringify(OCTREE_MANIFEST));
-            return;
-          }
-          if (req.url === "/__octree_chunk.bin") {
-            const rangeHeader = req.headers.range;
-            if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
-              const [sStr, eStr] = rangeHeader.slice(6).split("-");
-              const start = Number(sStr);
-              const end = Math.min(fullOctreeChunk.byteLength - 1, Number(eStr));
-              const slice = fullOctreeChunk.subarray(start, end + 1);
-              res.statusCode = 206;
-              res.setHeader("Accept-Ranges", "bytes");
-              res.setHeader("Content-Range", `bytes ${start}-${end}/${fullOctreeChunk.byteLength}`);
-              res.setHeader("Content-Length", String(slice.byteLength));
-              res.setHeader("Content-Type", "application/octet-stream");
-              res.end(Buffer.from(slice));
-              return;
-            }
-            res.statusCode = 200;
-            res.setHeader("Content-Length", String(fullOctreeChunk.byteLength));
-            res.setHeader("Content-Type", "application/octet-stream");
-            res.end(Buffer.from(fullOctreeChunk));
-            return;
-          }
-          next();
-        });
-      },
-      resolveId(id) {
-        if (id === "/src/__unified_gpu_bench.ts") {
-          return join(repoWebDir, "src/__unified_gpu_bench.ts");
-        }
-        return null;
-      },
-      load(id) {
-        if (id === join(repoWebDir, "src/__unified_gpu_bench.ts")) {
-          return BENCH_ENTRY;
-        }
-        return null;
-      },
+      name: "unified-gpu-bench-entry",
+      resolveId: (id) => (id === benchEntry ? id : null),
+      load: (id) => (id === benchEntry ? BENCH_ENTRY : null),
     },
+    typegpu({ include: [/src\/pages\/Workbench\/engine-gpu\//] }),
+    react(),
   ],
+  build: {
+    write: false,
+    minify: false,
+    rollupOptions: { input: benchEntry },
+  },
+});
+const entry = output.find((file) => file.type === "chunk" && file.isEntry);
+if (!entry) throw new Error("Benchmark build did not emit an entry");
+const styles = output
+  .filter((file) => file.fileName.endsWith(".css"))
+  .map((file) => `<link rel="stylesheet" href="/${file.fileName}">`)
+  .join("");
+const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Unified WebGPU Cross-Modal Qualification</title>
+  <link rel="icon" href="data:,">
+  ${styles}
+</head>
+<body style="margin:0;background:#0b0d12;color:#e2e8f0;">
+  <div id="stage-host" style="position:fixed;inset:0;width:1280px;height:800px;"></div>
+  <script type="module" src="/${entry.fileName}"></script>
+</body>
+</html>`;
+
+const mimeTypes = new Map([
+  [".js", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+]);
+const files = new Map(
+  output.map((file) => [
+    `/${file.fileName}`,
+    {
+      bytes: file.type === "chunk" ? file.code : file.source,
+      type: mimeTypes.get(extname(file.fileName)) ?? "application/octet-stream",
+    },
+  ]),
+);
+files.set("/__unified_gpu_bench", { bytes: html, type: "text/html; charset=utf-8" });
+files.set("/__octree_manifest.json", {
+  bytes: JSON.stringify(OCTREE_MANIFEST),
+  type: "application/json",
+});
+pcdFramesBinary.forEach((bytes, i) => {
+  files.set(`/__pcd/frame-${i}.pcd`, { bytes, type: "application/octet-stream" });
+});
+
+const server = createServer((req, res) => {
+  if (req.method !== "GET") {
+    res.writeHead(405, { Allow: "GET" }).end();
+    return;
+  }
+  const path = req.url?.split("?", 1)[0];
+  if (path === "/__octree_chunk.bin") {
+    const size = fullOctreeChunk.byteLength;
+    const headers = { "Content-Type": "application/octet-stream", "Accept-Ranges": "bytes" };
+    if (req.headers.range !== undefined) {
+      const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
+      const start = Number(match?.[1]);
+      const end = Math.min(Number(match?.[2]), size - 1);
+      if (!match || !Number.isSafeInteger(start) || end < start) {
+        res.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` }).end();
+        return;
+      }
+      const bytes = fullOctreeChunk.subarray(start, end + 1);
+      res
+        .writeHead(206, {
+          ...headers,
+          "Content-Length": bytes.byteLength,
+          "Content-Range": `bytes ${start}-${end}/${size}`,
+        })
+        .end(bytes);
+      return;
+    }
+    res.writeHead(200, { ...headers, "Content-Length": size }).end(fullOctreeChunk);
+    return;
+  }
+  const file = files.get(path);
+  if (!file) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { "Content-Type": file.type }).end(file.bytes);
 });
 
 let browser = null;
 try {
-  await viteServer.listen();
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const unlisted = await fetch(`${origin}/src/__unified_gpu_bench.ts`);
+  if (unlisted.status !== 404) throw new Error("Benchmark HTTP server served an unlisted route");
+  const isMac = process.platform === "darwin";
   browser = await chromium.launch({
     headless: true,
     env: browserEnvironment({ dropForwardedDisplay: true }),
-    args:
-      process.platform === "darwin"
+    ...(isMac ? { channel: "chromium" } : {}),
+    args: [
+      "--enable-unsafe-webgpu",
+      ...(isMac
         ? []
         : [
-            "--enable-unsafe-webgpu",
             "--enable-features=Vulkan",
             "--use-angle=vulkan",
             "--disable-vulkan-surface",
             "--ignore-gpu-blocklist",
-          ],
+          ]),
+    ],
   });
 
   const consoleErrors = [];
@@ -1244,6 +1288,7 @@ try {
     hardwareWebGpuActive:
       result.adapterProbe.isSecureContext &&
       Boolean(result.adapterProbe.vendor) &&
+      result.adapterProbe.isFallbackAdapter !== true &&
       result.pointCloud3d.threeActualBackend === "webgpu",
     defaultFlagMatchesExpectation: expectDefaultEnabled
       ? result.adapterProbe.defaultFlagOnFreshProfile === true
@@ -1261,7 +1306,7 @@ try {
       result.vectorMask25kPanZoom.rimPickedId === "hero-holed" &&
       result.vectorMask25kPanZoom.holeInteriorSkipped === true,
     pointCloud3dGatePassed:
-      result.pointCloud3d.octree20mRootFirstFrameMs <= 500 &&
+      result.pointCloud3d.octree20mRootDataReadyMs <= 500 &&
       result.pointCloud3d.octreeUnpackBackend === "webgpu" &&
       result.pointCloud3d.singleFilePcdWarmP50Ms < result.pointCloud3d.singleFilePcdColdP50Ms &&
       result.pointCloud3d.cuboidFit5mGpuWallMedianP95Ms <= 3.0 &&
@@ -1304,5 +1349,7 @@ try {
   }
 } finally {
   await browser?.close().catch(() => {});
-  await viteServer.close();
+  if (server.listening) {
+    await new Promise((done, reject) => server.close((error) => (error ? reject(error) : done())));
+  }
 }

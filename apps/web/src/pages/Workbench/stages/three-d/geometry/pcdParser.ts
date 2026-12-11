@@ -1,3 +1,10 @@
+const MAX_PCD_HEADER_BYTES = 16_384;
+const MAX_COMPRESSED_PCD_OUTPUT_BYTES = 128 * 1024 * 1024;
+
+export class PcdDecodeError extends Error {
+  override name = "PcdDecodeError";
+}
+
 interface PcdHeader {
   dataOffset: number;
   dataFormat: "ascii" | "binary" | "binary_compressed";
@@ -8,23 +15,27 @@ interface PcdHeader {
   counts: number[];
 }
 
+function parseHeaderInteger(token: string | undefined): number {
+  return token !== undefined && /^\d+$/.test(token) ? Number(token) : NaN;
+}
+
 function parsePcdHeader(bytes: Uint8Array): PcdHeader | null {
-  const maxHeaderBytes = Math.min(bytes.byteLength, 16_384);
+  const maxHeaderBytes = Math.min(bytes.byteLength, MAX_PCD_HEADER_BYTES);
   let lineStart = 0;
   let dataOffset = -1;
   let dataFormat: PcdHeader["dataFormat"] | null = null;
-  let points = 0;
-  let width = 0;
+  let declaredPoints: number | undefined;
+  let width: number | undefined;
   let height = 1;
   let fields: string[] = [];
   let sizes: number[] = [];
   let types: string[] = [];
-  let counts: number[] = [];
+  let declaredCounts: number[] | undefined;
 
   for (let i = 0; i < maxHeaderBytes; i += 1) {
-    if (bytes[i] !== 10 && i !== maxHeaderBytes - 1) continue;
-    let lineEnd = bytes[i] === 10 ? i : i + 1;
-    if (lineEnd > lineStart && bytes[lineEnd - 1] === 13) lineEnd -= 1;
+    const lineBreak = bytes[i] === 10 || bytes[i] === 13;
+    if (!lineBreak && i !== maxHeaderBytes - 1) continue;
+    const lineEnd = lineBreak ? i : i + 1;
     if (lineEnd > lineStart && bytes[lineStart] !== 35) {
       let line = "";
       for (let k = lineStart; k < lineEnd; k += 1) line += String.fromCharCode(bytes[k]);
@@ -33,32 +44,72 @@ function parsePcdHeader(bytes: Uint8Array): PcdHeader | null {
         const tokens = trimmed.split(/\s+/);
         const key = tokens[0].toUpperCase();
         if (key === "FIELDS") fields = tokens.slice(1);
-        else if (key === "SIZE") sizes = tokens.slice(1).map((v) => Number.parseInt(v, 10));
-        else if (key === "TYPE") types = tokens.slice(1);
-        else if (key === "COUNT") counts = tokens.slice(1).map((v) => Number.parseInt(v, 10));
-        else if (key === "WIDTH") width = Number.parseInt(tokens[1] ?? "0", 10);
-        else if (key === "HEIGHT") height = Number.parseInt(tokens[1] ?? "1", 10);
-        else if (key === "POINTS") points = Number.parseInt(tokens[1] ?? "0", 10);
+        else if (key === "SIZE") sizes = tokens.slice(1).map(parseHeaderInteger);
+        else if (key === "TYPE") types = tokens.slice(1).map((type) => type.toUpperCase());
+        else if (key === "COUNT") declaredCounts = tokens.slice(1).map(parseHeaderInteger);
+        else if (key === "WIDTH") width = parseHeaderInteger(tokens[1]);
+        else if (key === "HEIGHT") height = parseHeaderInteger(tokens[1]);
+        else if (key === "POINTS") declaredPoints = parseHeaderInteger(tokens[1]);
         else if (key === "DATA") {
-          const fmt = (tokens[1] ?? "").toLowerCase();
-          if (fmt === "ascii" || fmt === "binary" || fmt === "binary_compressed") {
-            dataFormat = fmt;
-            dataOffset = i + 1;
-            break;
+          const format = tokens[1]?.toLowerCase();
+          if (format !== "ascii" && format !== "binary" && format !== "binary_compressed") {
+            return null;
           }
-          return null;
+          if (format === "binary_compressed" && !lineBreak) {
+            throw new PcdDecodeError("Missing compressed PCD payload");
+          }
+          dataFormat = format;
+          dataOffset = i + (bytes[i] === 13 && bytes[i + 1] === 10 ? 2 : 1);
+          break;
         }
       }
     }
+    if (bytes[i] === 13 && bytes[i + 1] === 10) i += 1;
     lineStart = i + 1;
   }
 
-  if (!dataFormat || dataOffset < 0 || fields.length === 0) return null;
-  if (points <= 0) points = width * height;
-  if (!Number.isFinite(points) || points < 0) return null;
-  if (counts.length === 0) counts = fields.map(() => 1);
-  if (sizes.length !== fields.length || types.length !== fields.length) return null;
+  if (!dataFormat) return null;
+  const dimensions = (width ?? 0) * height;
+  const points = declaredPoints ?? dimensions;
+  const counts = declaredCounts ?? fields.map(() => 1);
+  const hasLayout =
+    fields.length > 0 &&
+    sizes.length === fields.length &&
+    types.length === fields.length &&
+    counts.length === fields.length &&
+    Number.isSafeInteger(points);
+  if (dataFormat === "binary_compressed") {
+    if (
+      !hasLayout ||
+      !Number.isSafeInteger(height) ||
+      !Number.isSafeInteger(width ?? 0) ||
+      (width === undefined ? declaredPoints === undefined : points !== dimensions)
+    ) {
+      throw new PcdDecodeError("Invalid compressed PCD header");
+    }
+  } else if (!hasLayout) {
+    return null;
+  }
   return { dataOffset, dataFormat, points, fields, sizes, types, counts };
+}
+
+export function canUseLegacyPcdLoader(buffer: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i + 5 < bytes.length; i += 1) {
+    if (bytes[i] !== 10 && bytes[i] !== 13) continue;
+    if (
+      (bytes[i + 1] | 32) !== 100 ||
+      (bytes[i + 2] | 32) !== 97 ||
+      (bytes[i + 3] | 32) !== 116 ||
+      (bytes[i + 4] | 32) !== 97
+    ) {
+      continue;
+    }
+    const declaration = String.fromCharCode(...bytes.subarray(i, i + 24));
+    const format = /^[\r\n]DATA\s(\S*)\s/i.exec(declaration)?.[1];
+    return format === "ascii" || format === "binary";
+  }
+  return false;
 }
 
 export function decompressPcdLzf(src: Uint8Array, expectedLen: number): Uint8Array | null {
@@ -176,8 +227,51 @@ export function compressPcdLzf(src: Uint8Array): Uint8Array {
   return out.subarray(0, outPos);
 }
 
-function decompressLzf(src: Uint8Array, expectedLen: number): Uint8Array | null {
-  return decompressPcdLzf(src, expectedLen);
+function readCompressedPcd(
+  bytes: Uint8Array,
+  header: PcdHeader,
+  maxDecodedBytes: number,
+): { data: Uint8Array; fieldBases: number[]; pointSteps: number[] } {
+  const { fields, sizes, types, counts, points, dataOffset } = header;
+  const fieldBases = new Array<number>(fields.length);
+  const pointSteps = new Array<number>(fields.length);
+  let pointBytes = 0;
+  for (let f = 0; f < fields.length; f += 1) {
+    const size = sizes[f];
+    const type = types[f];
+    const count = counts[f];
+    const validSize =
+      type === "F"
+        ? size === 4 || size === 8
+        : (type === "I" || type === "U") && (size === 1 || size === 2 || size === 4 || size === 8);
+    if (!validSize || !Number.isSafeInteger(count) || count < 1) {
+      throw new PcdDecodeError("Invalid compressed PCD field layout");
+    }
+    fieldBases[f] = pointBytes * points;
+    pointSteps[f] = size * count;
+    pointBytes += pointSteps[f];
+  }
+
+  const expectedSize = pointBytes * points;
+  const byteLimit = Math.min(maxDecodedBytes, MAX_COMPRESSED_PCD_OUTPUT_BYTES);
+  if (!Number.isSafeInteger(pointBytes) || !(expectedSize <= byteLimit)) {
+    throw new PcdDecodeError("Compressed PCD exceeds the decode size limit");
+  }
+
+  const payloadOffset = dataOffset + 8;
+  if (payloadOffset > bytes.byteLength) {
+    throw new PcdDecodeError("Missing compressed PCD size header");
+  }
+  const sizeView = new DataView(bytes.buffer, dataOffset, 8);
+  const compressedSize = sizeView.getUint32(0, true);
+  const declaredSize = sizeView.getUint32(4, true);
+  if (declaredSize !== expectedSize || compressedSize !== bytes.byteLength - payloadOffset) {
+    throw new PcdDecodeError("Compressed PCD sizes do not match the header and payload");
+  }
+
+  const data = decompressPcdLzf(bytes.subarray(payloadOffset), expectedSize);
+  if (!data) throw new PcdDecodeError("Invalid compressed PCD LZF data");
+  return { data, fieldBases, pointSteps };
 }
 
 function readScalar(view: DataView, byteOffset: number, type: string, size: number): number {
@@ -187,10 +281,12 @@ function readScalar(view: DataView, byteOffset: number, type: string, size: numb
   if (type === "I") {
     if (size === 1) return view.getInt8(byteOffset);
     if (size === 2) return view.getInt16(byteOffset, true);
+    if (size === 8) return Number(view.getBigInt64(byteOffset, true));
     return view.getInt32(byteOffset, true);
   }
   if (size === 1) return view.getUint8(byteOffset);
   if (size === 2) return view.getUint16(byteOffset, true);
+  if (size === 8) return Number(view.getBigUint64(byteOffset, true));
   return view.getUint32(byteOffset, true);
 }
 
@@ -298,6 +394,7 @@ export interface FastPcdPositionsResult {
 export function parsePcdPositionsFast(
   buffer: ArrayBuffer,
   decimateThreshold: number,
+  { maxDecodedBytes = MAX_COMPRESSED_PCD_OUTPUT_BYTES }: { maxDecodedBytes?: number } = {},
 ): FastPcdPositionsResult | null {
   const bytes = new Uint8Array(buffer);
   const header = parsePcdHeader(bytes);
@@ -306,7 +403,16 @@ export function parsePcdPositionsFast(
   const xi = findFieldIndex(header.fields, ["x"]);
   const yi = findFieldIndex(header.fields, ["y"]);
   const zi = findFieldIndex(header.fields, ["z"]);
-  if (xi < 0 || yi < 0 || zi < 0) return null;
+  if (xi < 0 || yi < 0 || zi < 0) {
+    if (header.dataFormat === "binary_compressed") {
+      throw new PcdDecodeError("Compressed PCD is missing x, y, or z");
+    }
+    return null;
+  }
+  const compressed =
+    header.dataFormat === "binary_compressed"
+      ? readCompressedPcd(bytes, header, maxDecodedBytes)
+      : null;
 
   const ii = findFieldIndex(header.fields, ["intensity", "i"]);
   const rgbi = findFieldIndex(header.fields, ["rgb", "rgba"]);
@@ -444,23 +550,8 @@ export function parsePcdPositionsFast(
     };
   }
 
-  if (header.dataFormat === "binary_compressed") {
-    if (header.dataOffset + 8 > buffer.byteLength) return null;
-    const sizeView = new DataView(buffer, header.dataOffset, 8);
-    const compressedSize = sizeView.getUint32(0, true);
-    const uncompressedSize = sizeView.getUint32(4, true);
-    if (header.dataOffset + 8 + compressedSize > buffer.byteLength) return null;
-    const compressed = new Uint8Array(buffer, header.dataOffset + 8, compressedSize);
-    const uncompressed = decompressLzf(compressed, uncompressedSize);
-    if (!uncompressed) return null;
-
-    const fieldBases = new Array<number>(header.fields.length);
-    let fieldBase = 0;
-    for (let f = 0; f < header.fields.length; f += 1) {
-      fieldBases[f] = fieldBase;
-      fieldBase += header.sizes[f] * header.counts[f] * totalPoints;
-    }
-    if (fieldBase > uncompressed.byteLength) return null;
+  if (compressed) {
+    const { data: uncompressed, fieldBases, pointSteps } = compressed;
 
     const xBase = fieldBases[xi];
     const yBase = fieldBases[yi];
@@ -479,7 +570,18 @@ export function parsePcdPositionsFast(
       uncompressed.byteOffset,
       uncompressed.byteLength,
     );
-    if (allFloat32 && (xBase & 3) === 0 && (yBase & 3) === 0 && (zBase & 3) === 0) {
+    const xStep = pointSteps[xi];
+    const yStep = pointSteps[yi];
+    const zStep = pointSteps[zi];
+    if (
+      allFloat32 &&
+      xStep === 4 &&
+      yStep === 4 &&
+      zStep === 4 &&
+      (xBase & 3) === 0 &&
+      (yBase & 3) === 0 &&
+      (zBase & 3) === 0
+    ) {
       const xs = new Float32Array(
         uncompressed.buffer,
         uncompressed.byteOffset + xBase,
@@ -504,9 +606,9 @@ export function parsePcdPositionsFast(
     } else {
       for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
         const dst = j * 3;
-        positions[dst] = readScalar(view, xBase + i * xSize, xType, xSize);
-        positions[dst + 1] = readScalar(view, yBase + i * ySize, yType, ySize);
-        positions[dst + 2] = readScalar(view, zBase + i * zSize, zType, zSize);
+        positions[dst] = readScalar(view, xBase + i * xStep, xType, xSize);
+        positions[dst + 1] = readScalar(view, yBase + i * yStep, yType, ySize);
+        positions[dst + 2] = readScalar(view, zBase + i * zStep, zType, zSize);
       }
     }
 
@@ -514,15 +616,17 @@ export function parsePcdPositionsFast(
       const iBase = fieldBases[ii];
       const iType = header.types[ii];
       const iSize = header.sizes[ii];
+      const iStep = pointSteps[ii];
       for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
-        intensities[j] = readScalar(view, iBase + i * iSize, iType, iSize);
+        intensities[j] = readScalar(view, iBase + i * iStep, iType, iSize);
       }
     }
     if (nativeRgb) {
       if (rgbi >= 0) {
         const rgbBase = fieldBases[rgbi];
+        const rgbStep = pointSteps[rgbi];
         for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
-          unpackRgbUint32(view.getUint32(rgbBase + i * 4, true), nativeRgb, j * 3);
+          unpackRgbUint32(view.getUint32(rgbBase + i * rgbStep, true), nativeRgb, j * 3);
         }
       } else {
         const rBase = fieldBases[ri];
@@ -534,18 +638,21 @@ export function parsePcdPositionsFast(
         const rSize = header.sizes[ri];
         const gSize = header.sizes[gi];
         const bSize = header.sizes[bi];
+        const rStep = pointSteps[ri];
+        const gStep = pointSteps[gi];
+        const bStep = pointSteps[bi];
         for (let i = 0, j = 0; j < renderedPoints; i += stride, j += 1) {
           const dst = j * 3;
           nativeRgb[dst] = normalizeRgbChannel(
-            readScalar(view, rBase + i * rSize, rType, rSize),
+            readScalar(view, rBase + i * rStep, rType, rSize),
             rType,
           );
           nativeRgb[dst + 1] = normalizeRgbChannel(
-            readScalar(view, gBase + i * gSize, gType, gSize),
+            readScalar(view, gBase + i * gStep, gType, gSize),
             gType,
           );
           nativeRgb[dst + 2] = normalizeRgbChannel(
-            readScalar(view, bBase + i * bSize, bType, bSize),
+            readScalar(view, bBase + i * bStep, bType, bSize),
             bType,
           );
         }

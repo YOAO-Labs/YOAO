@@ -9,6 +9,7 @@ import {
   type NeighborProcessResult,
 } from "./neighborProcess";
 import type { LidarAxisConvention } from "./axisConvention";
+import { PcdDecodeError } from "./pcdParser";
 
 type WorkerFactory = () => Worker;
 
@@ -52,7 +53,14 @@ type WorkerSuccess =
   | { reqId: number; ok: true; kind: "colorize"; colors: Float32Array }
   | { reqId: number; ok: true; kind: "build_depth_rasters"; rasters: GpuDepthRaster[] }
   | { reqId: number; ok: true; kind: "process_neighbor_points"; result: NeighborProcessResult };
-type WorkerResponse = WorkerSuccess | { reqId: number; ok: false; error: string };
+export type PointCloudWorkerFailure = {
+  reqId: number;
+  ok: false;
+  kind: WorkerRequest["kind"];
+  error: string;
+};
+
+type WorkerResponse = WorkerSuccess | PointCloudWorkerFailure;
 
 interface PendingRequest {
   resolve: (value: WorkerSuccess) => void;
@@ -60,6 +68,10 @@ interface PendingRequest {
   timer: number;
   signal?: AbortSignal;
   abort?: () => void;
+}
+
+class PointCloudWorkerStartupError extends Error {
+  override name = "PointCloudWorkerStartupError";
 }
 
 function createDefaultWorker(): Worker {
@@ -83,13 +95,21 @@ export class PointCloudComputeSession {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = this.createWorker();
+    let worker: Worker;
+    try {
+      worker = this.createWorker();
+    } catch (error) {
+      throw new PointCloudWorkerStartupError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const response = event.data;
       const pending = this.pending.get(response.reqId);
       if (!pending) return;
       this.finish(response.reqId);
       if (response.ok) pending.resolve(response);
+      else if (response.kind === "decode_pcd") pending.reject(new PcdDecodeError(response.error));
       else pending.reject(new Error(response.error));
     };
     worker.onerror = (event) => {
@@ -375,7 +395,7 @@ export async function decodePointCloudFrameAsync(
       terminateWorkerOnAbort: lane !== "shared",
     });
   } catch (error) {
-    if (options.signal?.aborted) throw error;
+    if (options.signal?.aborted || !(error instanceof PointCloudWorkerStartupError)) throw error;
     console.warn("[pointcloud-worker] PCD decode fallback to main thread", error);
     return decodePointCloudFrame(buffer, convention, decimateThreshold);
   }

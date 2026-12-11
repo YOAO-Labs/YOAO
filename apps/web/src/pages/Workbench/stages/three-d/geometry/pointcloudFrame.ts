@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { PCDLoader } from "three/examples/jsm/loaders/PCDLoader.js";
 
 import { applyConventionToPositions, type LidarAxisConvention } from "./axisConvention";
-import { parsePcdPositionsFast } from "./pcdParser";
+import { canUseLegacyPcdLoader, parsePcdPositionsFast, PcdDecodeError } from "./pcdParser";
 
 export type PointCloudColorMode = "height" | "intensity" | "distance" | "native_rgb" | "camera_rgb";
 
@@ -289,6 +289,9 @@ export function decodePointCloudFrame(
     renderedPoints = fast.renderedPoints;
     decimateStride = fast.decimateStride;
   } else {
+    if (!canUseLegacyPcdLoader(buffer)) {
+      throw new PcdDecodeError("Unsupported PCD header or data format");
+    }
     const loaded = new PCDLoader().parse(buffer);
     const sourceGeometry = loaded.geometry;
     const sourcePosition = sourceGeometry.getAttribute("position") as THREE.BufferAttribute;

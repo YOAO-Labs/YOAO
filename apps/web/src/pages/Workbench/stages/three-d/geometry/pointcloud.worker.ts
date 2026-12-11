@@ -5,6 +5,7 @@ import { buildDepthRaster, buildGpuDepthRaster } from "./depthmap";
 import { decodePointCloudFrame } from "./pointcloudFrame";
 import { processNeighborFramesSync, type NeighborProcessRequest } from "./neighborProcess";
 import type { LidarAxisConvention } from "./axisConvention";
+import type { PointCloudWorkerFailure } from "./pointCloudComputeSession";
 
 type PointcloudWorkerRequest =
   | {
@@ -88,7 +89,8 @@ ctx.onmessage = (event: MessageEvent<PointcloudWorkerRequest>) => {
     ctx.postMessage({
       reqId: message.reqId,
       ok: false,
+      kind: message.kind,
       error: error instanceof Error ? error.message : String(error),
-    });
+    } satisfies PointCloudWorkerFailure);
   }
 };
