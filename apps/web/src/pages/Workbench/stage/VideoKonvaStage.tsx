@@ -80,6 +80,7 @@ import {
   useObjectColorMode,
 } from "../state/objectColorModeStore";
 import {
+  needsPixelEnhancementPass,
   resolveMediaEnhanceFullParams,
   useMediaEnhanceAdvanced,
 } from "./shared/mediaImageEnhancer";
@@ -3009,7 +3010,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             }
           />
           <LazyVideoGpuUnderlay
-            enabled={unifiedGpuEnabled}
+            enabled={unifiedGpuEnabled || needsPixelEnhancementPass(mediaEnhanceParams)}
+            forceWebGl2Fallback={!unifiedGpuEnabled}
             taskId={manifest.task_id}
             sourceIdentity={`video:${manifest.task_id}:${manifest.video_url ?? ""}`}
             canvasWidth={viewportSize.w || 1}
@@ -3057,7 +3059,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               isPlaybackActive={isPlaybackActive}
               smoothing={workbenchImage?.smoothImage ?? true}
               mediaFilter={workbenchImage?.cssImageFilter?.trim() || ""}
-              mediaEnhance={mediaEnhanceParams}
               externalGpuPresenting={videoGpuPresenting}
             />
             <VideoKonvaTracksLayer

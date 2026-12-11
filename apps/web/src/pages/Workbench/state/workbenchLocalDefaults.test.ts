@@ -11,10 +11,6 @@ import {
   VIDEO_REFERENCE_PREDICT_STORAGE_KEY,
 } from "../stage/videoReferencePredict";
 import {
-  POINT_CLOUD_WEBGPU_STORAGE_KEY,
-  readPointCloudWebGpuExperiment,
-} from "../stages/three-d/pointCloudExperiment";
-import {
   readUnifiedWebGpuExperiment,
   UNIFIED_WEBGPU_STORAGE_KEY,
 } from "../engine-gpu/unifiedGpuExperiment";
@@ -22,8 +18,7 @@ import { getFieldValue, getVisibleWorkbenchSettingFields } from "./workbenchSett
 
 vi.mock("./workbenchLocalDefaults", () => ({
   WORKBENCH_LOCAL_DEFAULTS: {
-    "experiment.pointCloudWebGpuRenderer": true,
-    "experiment.unifiedWebGpuEngine": true,
+    "experiment.unifiedWebGpuEngine": false,
     "experiment.webcodecs": false,
     "experiment.videoReferencePredict": "kalman-agile",
   },
@@ -42,32 +37,27 @@ function visibleLocalValues() {
 
 it("设置界面和运行时共同采用更改后的本机默认值", () => {
   expect(visibleLocalValues()).toEqual({
-    "experiment.pointCloudWebGpuRenderer": true,
-    "experiment.unifiedWebGpuEngine": true,
+    "experiment.unifiedWebGpuEngine": false,
     "experiment.webcodecs": false,
     "experiment.videoReferencePredict": "kalman-agile",
   });
-  expect(readPointCloudWebGpuExperiment()).toBe(true);
-  expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(true);
+  expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(false);
   expect(isWebCodecsExperimentEnabled("", localStorage)).toBe(false);
   const { result } = renderHook(useVideoReferenceConfig);
   expect(result.current).toEqual({ mode: "kalman", preset: "agile" });
 });
 
 it("保留本机存储、WebCodecs URL 优先级和能力检测", () => {
-  localStorage.setItem(POINT_CLOUD_WEBGPU_STORAGE_KEY, "0");
-  localStorage.setItem(UNIFIED_WEBGPU_STORAGE_KEY, "0");
+  localStorage.setItem(UNIFIED_WEBGPU_STORAGE_KEY, "1");
   localStorage.setItem(WEBCODECS_FLAG_STORAGE_KEY, "1");
   localStorage.setItem(VIDEO_REFERENCE_PREDICT_STORAGE_KEY, "off");
   expect(visibleLocalValues()).toEqual({
-    "experiment.pointCloudWebGpuRenderer": false,
-    "experiment.unifiedWebGpuEngine": false,
+    "experiment.unifiedWebGpuEngine": true,
     "experiment.webcodecs": true,
     "experiment.videoReferencePredict": "off",
   });
-  expect(readPointCloudWebGpuExperiment()).toBe(false);
-  expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(false);
-  expect(readUnifiedWebGpuExperiment("?unifiedGpu=1", localStorage)).toBe(true);
+  expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(true);
+  expect(readUnifiedWebGpuExperiment("?unifiedGpu=0", localStorage)).toBe(false);
   expect(isWebCodecsExperimentEnabled("", localStorage)).toBe(true);
   expect(isWebCodecsExperimentEnabled("?webcodecs=0", localStorage)).toBe(false);
   vi.stubGlobal("VideoDecoder", undefined);

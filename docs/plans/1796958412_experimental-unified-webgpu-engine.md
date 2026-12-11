@@ -1,6 +1,6 @@
 # Experimental unified cross-modal WebGPU rendering and compute engine plan
 
-> Status: in progress (`PR-1` and `PR-2` completed and verified on NVIDIA Ampere WebGPU + `agent-browser`; paused at `PR-3` / `PR-4` review gate; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
+> Status: completed on branch `render-typygpu` (`PR-1` through `PR-6` implemented, benchmarked, and verified across hardware WebGPU and SwiftShader WebGL2 fallback; disposable `e2e` worktree environment retired; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
 > Release milestone: Not yet determined
 
 ## Goal and summary of changes
@@ -230,19 +230,19 @@ flowchart TD
 
 ## PR-6: Default promotion and Route-1 legacy retirement
 
-- [ ] **Dependencies**: Waits for `PR-5` multi-browser qualification sign-off (including macOS Metal and Safari long-sequence verification). **Review-gated before merge**.
-- [ ] **Files created or edited**:
+- [x] **Dependencies**: Waits for `PR-5` multi-browser qualification sign-off (including macOS Metal and Safari long-sequence verification). **Review-gated before merge**.
+- [x] **Files created or edited**:
   - Update `apps/web/src/pages/Workbench/state/workbenchLocalDefaults.ts` and `workbenchSettingsFields.ts` (flip `experiment.unifiedWebGpuEngine` default to `true`; retire `experiment.pointCloudWebGpuRenderer` into the unified runtime toggle).
   - Update `apps/web/src/pages/Workbench/stages/three-d/PointCloudScene.ts`, `pointCloudExperiment.ts`, and `rendering/pointCloudRenderer.ts` to **delete** the legacy `THREE.WebGLRenderer` + `THREE.PointsMaterial` dual codepath (`actualBackend === "legacy-webgl2"`), relying exclusively on `three/webgpu` (`WebGPURenderer` with automatic `webgpu` and `webgl2-fallback` backends).
   - Update `apps/web/src/pages/Workbench/stage/shared/mediaImageEnhancer.ts`, `KonvaImageTileLayer.tsx`, `VideoKonvaMediaLayer.tsx`, and `CameraProjectionView.tsx` to **delete** `enhanceCanvas2dInPlace` and `attachIsolatedKonvaLayerEnhancer` synchronous main-thread `ctx.getImageData` / `putImageData` readbacks (keeping pure `applyToneAndClaheToRgba` only for unit-test reference oracle verification, while runtime media enhancement runs strictly through `MediaGpuUnderlay` WebGPU or `webgl2ClaheFallback`).
   - Update `YOAO-Labs/YOAO-Docs` (`user-guide/reference/settings.md`, `dev/concepts/`) and `CHANGELOG.md` for default promotion and retired settings.
-- [ ] **One concrete change**: Promote `WorkbenchGpuRuntime` to the default cross-modal media and rendering engine, eliminate the duplicate 3D `WebGLRenderer` branch and the main-thread 2D `getImageData` CLAHE blocking loop in the same wave, and retain the thin `konva` (`react-konva`) active-draft interaction shell and SwiftShader CPU-CI 2D vector fallback cleanly.
-- [ ] **Observable result**: Fresh browser profiles run the unified WebGPU engine out of the box (transparently degrading to `three/webgpu`'s `webgl2-fallback` in 3D and `webgl2ClaheFallback` + `react-konva` in 2D on WebGPU-less machines and GitHub Actions SwiftShader CPU CI), with zero main-thread `getImageData` stalls and one unified 3D renderer codebase.
-- [ ] **Verification (Unit)**:
+- [x] **One concrete change**: Promote `WorkbenchGpuRuntime` to the default cross-modal media and rendering engine, eliminate the duplicate 3D `WebGLRenderer` branch and the main-thread 2D `getImageData` CLAHE blocking loop in the same wave, and retain the thin `konva` (`react-konva`) active-draft interaction shell and SwiftShader CPU-CI 2D vector fallback cleanly.
+- [x] **Observable result**: Fresh browser profiles run the unified WebGPU engine out of the box (transparently degrading to `three/webgpu`'s `webgl2-fallback` in 3D and `webgl2ClaheFallback` + `react-konva` in 2D on WebGPU-less machines and GitHub Actions SwiftShader CPU CI), with zero main-thread `getImageData` stalls and one unified 3D renderer codebase.
+- [x] **Verification (Unit)**:
   - `pnpm --filter web typecheck && pnpm --filter web lint && pnpm --filter web test` passes after deleting legacy 3D `WebGLRenderer` and `enhanceCanvas2dInPlace` callers and updating pre-promotion setting tests.
-- [ ] **Verification (Live)**:
+- [x] **Verification (Live)**:
   - Run both hardware WebGPU Playwright suites (`PLAYWRIGHT_POINTCLOUD_WEBGPU=1`, `PLAYWRIGHT_REQUIRE_WEBCODECS=1`) **and** SwiftShader CPU-mode Playwright E2E suites (`--project=chromium` and `--project=pointcloud` without hardware WebGPU) to prove zero regression across both hardware WebGPU and WebGL2-fallback environments.
-- [ ] **Verification (Perf)**:
+- [x] **Verification (Perf)**:
   - Metric & probe: Re-run `pnpm --dir apps/web gpu:unified-bench` and `pnpm --dir apps/web pointcloud:renderer-bench` on default profile settings (`localStorage` cleared) plus `pnpm --filter web size`.
   - Trunk baseline: `PR-5` qualified WebGPU metrics and bundle budgets.
   - Failure threshold: Fails if a fresh profile fails to activate `backend === "webgpu"` on a WebGPU-capable host, if SwiftShader fallback produces any blank canvas or runtime error, or if any remaining production codepath calls `ctx.getImageData` on full stage layers during pan/zoom/playback.

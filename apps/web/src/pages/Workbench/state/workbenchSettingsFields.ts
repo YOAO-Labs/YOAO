@@ -11,11 +11,6 @@ import {
 import type { LockableField, WorkbenchConfigPatch } from "./useWorkbenchConfig";
 import type { WORKBENCH_LOCAL_DEFAULTS } from "./workbenchLocalDefaults";
 import {
-  POINT_CLOUD_WEBGPU_STORAGE_KEY,
-  readPointCloudWebGpuExperiment,
-  writePointCloudWebGpuExperiment,
-} from "../stages/three-d/pointCloudExperiment";
-import {
   readUnifiedWebGpuExperiment,
   writeUnifiedWebGpuExperiment,
 } from "../engine-gpu/unifiedGpuExperiment";
@@ -651,26 +646,14 @@ export const WORKBENCH_SETTING_FIELDS: WorkbenchSettingField[] = [
     },
   },
   {
-    key: "experiment.pointCloudWebGpuRenderer",
-    section: "experiments",
-    category: "experiment",
-    storage: "local",
-    label: "3D WebGPU 渲染器",
-    description:
-      "仅当前浏览器；切换点云主视图和框体精修视图的渲染器，刷新或重新打开点云任务后生效。实际后端显示在 3D 状态栏",
-    control: { type: "toggle", onText: "实验已启用", offText: "Legacy" },
-    read: () => readPointCloudWebGpuExperiment(),
-    write: (value) => writePointCloudWebGpuExperiment(Boolean(value)),
-  },
-  {
     key: "experiment.unifiedWebGpuEngine",
     section: "experiments",
     category: "experiment",
     storage: "local",
     label: "统一 WebGPU 媒体与渲染引擎",
     description:
-      "仅当前浏览器，即时生效；启用零回读 WebGPU 虚拟瓦片与 Compute CLAHE 媒体底层管线，设备不支持或丢失时自动回退",
-    control: { type: "toggle", onText: "实验已启用", offText: "Legacy" },
+      "仅当前浏览器；图片、视频与 3D 点云默认启用零回读 WebGPU 媒体计算、实例化图层与 three/webgpu 管线(3D 切换需重新打开点云任务)，关闭或设备不支持时自动回退至 WebGL2 / Konva",
+    control: { type: "toggle", onText: "已启用", offText: "WebGL2 回退" },
     read: () => readUnifiedWebGpuExperiment(),
     write: (value) => writeUnifiedWebGpuExperiment(Boolean(value)),
   },
@@ -706,8 +689,6 @@ export const WORKBENCH_SETTING_FIELDS: WorkbenchSettingField[] = [
     write: (value) => writeVideoReferenceSetting(value as VideoReferenceSetting),
   },
 ];
-
-export { POINT_CLOUD_WEBGPU_STORAGE_KEY };
 
 export function isLocalSettingField(
   field: WorkbenchSettingField,

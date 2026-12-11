@@ -67,6 +67,7 @@
 修复 `apps/api/app/config.py` 对工作树 `.env.local` 迁移凭据覆盖的加载（`cf9386d1a`）后，通过自有 `e2e` 隔离环境（`pnpm dev:worktree -- init/exec --mode e2e`，独立一次性库与独占端口）运行全栈 Playwright 点云 WebGPU 套件：
 
 - `PLAYWRIGHT_POINTCLOUD_WEBGPU=1` 下，`workbench-pointcloud-edit.spec.ts` 严格门控验证通过生产 `data-backend="webgpu"`、`instanced === true`、有界 Worker、`0` 次 `Canvas2D.getImageData` 回读、相机 RGB 投影上色及设备丢失回退恢复；`workbench-pointcloud-playback.spec.ts` 验证容器缩放与时间轴展开不重建 WebGPU 点云画布、错误暂停及播放中暂停/跳转/切后台对齐编辑全部通过。
+- `PR-6` 默认升级与历史双轨退役验证：将 `experiment.unifiedWebGpuEngine` 默认值翻转为 `true`、收拢移除独立 `experiment.pointCloudWebGpuRenderer`，并删除 3D 旧 `THREE.WebGLRenderer` / `PointsMaterial`（`legacy-webgl2`）分支以及 2D/3D 相机投影中的 `enhanceCanvas2dInPlace` / `attachIsolatedKonvaLayerEnhancer` 同步全画布 `ctx.getImageData` 回读。全新空 `localStorage` 配置下，`pnpm --dir apps/web gpu:unified-bench --expect-default-enabled` `9 / 9` 门禁全通（`defaultFlagOnFreshProfile === true`）；在禁用 `navigator.gpu` 的 SwiftShader CPU 浏览器环境下，图片/视频底图自动运行于 `webgl2-media-fallback`、已提交矢量回退至 `react-konva`、3D 点云运行于同一套 `three/webgpu` 实例化节点管线的 `webgl2-fallback` 后端，全图层 `ctx.getImageData` 调用次数为 `0`。
 - **已知边界**：
   1. 本次硬件实测基于 Linux Chromium `147.0.7727.15` + NVIDIA Ampere Vulkan；macOS Apple Metal 与 Safari WebKit 长序列 `importExternalTexture` 稳定性仍按浏览器能力自适应，若触发异常由 `WorkbenchGpuRuntime` 30 秒冷却熔断器无损退回 `webgl2-media-fallback` 与 `three/webgpu` `webgl2-fallback`。
   2. 客户端 `ADR-0208` 流式八叉树消费与 GPU 计算解包已就绪；`apps/media` 服务端异步八叉树打包器仍按 `ADR-0208` 独立排期，未生成清单的任务继续走零预处理单文件 PCD 快路径。

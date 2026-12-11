@@ -8,11 +8,6 @@ const play = (page: Page) => page.getByTestId("playback-dock-play");
 async function prepare(page: Page, seed: SeedAPI, owned: SeedData) {
   const data = await seed.seedLidar();
   await seed.injectToken(page, owned.admin_email);
-  if (process.env.PLAYWRIGHT_POINTCLOUD_WEBGPU === "1") {
-    await page.addInitScript(() =>
-      localStorage.setItem("aap.experiment.pointCloudWebGpuRenderer", "1"),
-    );
-  }
   await page.setViewportSize({ width: 1440, height: 900 });
   return data;
 }

@@ -73,7 +73,7 @@ import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/raste
 import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
 import { KonvaImageTileLayer } from "./KonvaImageTileLayer";
 import {
-  attachIsolatedKonvaLayerEnhancer,
+  needsPixelEnhancementPass,
   resolveMediaEnhanceFullParams,
   useMediaEnhanceAdvanced,
 } from "./shared/mediaImageEnhancer";
@@ -947,8 +947,15 @@ export function ImageStage({
 
   useEffect(() => {
     if (resolvedImageSource?.kind === "pyramid" || gpuUnderlayPresenting) return;
-    return attachIsolatedKonvaLayerEnhancer(bgLayerRef.current, mediaEnhanceParams);
-  }, [displayImage, gpuUnderlayPresenting, mediaEnhanceParams, resolvedImageSource?.kind]);
+    const canvasEl = bgLayerRef.current?.getCanvas?.()._canvas as HTMLCanvasElement | undefined;
+    if (!canvasEl) return;
+    canvasEl.style.filter = mediaEnhanceParams.rawCssFilter || "";
+  }, [
+    displayImage,
+    gpuUnderlayPresenting,
+    mediaEnhanceParams.rawCssFilter,
+    resolvedImageSource?.kind,
+  ]);
 
   const maskOperationPreviewBuffer = useMemo(() => {
     const preview = maskEditor?.operationPreview;
@@ -1450,7 +1457,11 @@ export function ImageStage({
 
       <div className={fitted ? styles.konvaHost : `${styles.konvaHost} ${styles.konvaHostHidden}`}>
         <LazyMediaGpuUnderlay
-          enabled={unifiedGpuEnabled && Boolean(resolvedImageSource)}
+          enabled={
+            (unifiedGpuEnabled || needsPixelEnhancementPass(mediaEnhanceParams)) &&
+            Boolean(resolvedImageSource)
+          }
+          forceWebGl2Fallback={!unifiedGpuEnabled}
           sourceIdentity={imageIdentity}
           canvasWidth={vpSize.w}
           canvasHeight={vpSize.h}

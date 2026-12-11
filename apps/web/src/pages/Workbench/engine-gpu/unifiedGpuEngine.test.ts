@@ -155,19 +155,19 @@ describe("unifiedGpuExperiment", () => {
     localStorage.clear();
   });
 
-  it("defaults to false, persists toggles, and honors ?unifiedGpu query overrides", () => {
-    expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(false);
-    expect(readUnifiedWebGpuExperiment("?unifiedGpu=1", localStorage)).toBe(true);
+  it("defaults to true, persists toggles, and honors ?unifiedGpu query overrides", () => {
+    expect(readUnifiedWebGpuExperiment("", localStorage)).toBe(true);
+    expect(readUnifiedWebGpuExperiment("?unifiedGpu=0", localStorage)).toBe(false);
 
     const { result } = renderHook(() => useUnifiedWebGpuExperiment());
-    expect(result.current).toBe(false);
+    expect(result.current).toBe(true);
 
     act(() => {
-      writeUnifiedWebGpuExperiment(true);
+      writeUnifiedWebGpuExperiment(false);
     });
-    expect(localStorage.getItem(UNIFIED_WEBGPU_STORAGE_KEY)).toBe("1");
-    expect(result.current).toBe(true);
-    expect(readUnifiedWebGpuExperiment("?unifiedGpu=0", localStorage)).toBe(false);
+    expect(localStorage.getItem(UNIFIED_WEBGPU_STORAGE_KEY)).toBe("0");
+    expect(result.current).toBe(false);
+    expect(readUnifiedWebGpuExperiment("?unifiedGpu=1", localStorage)).toBe(true);
   });
 });
 

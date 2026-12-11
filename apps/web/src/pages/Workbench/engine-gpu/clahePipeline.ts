@@ -431,6 +431,16 @@ function packUint16ToUint32Words(src: Uint16Array): Uint32Array {
   return words;
 }
 
+export interface WebGpuUnderlayReadbackResult {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8ClampedArray;
+}
+
+type ReadbackCapableCanvas = HTMLCanvasElement & {
+  __readbackUnderlayPixels?: () => Promise<WebGpuUnderlayReadbackResult | null>;
+};
+
 export class WebGpuClaheSurfaceRenderer {
   private readonly runtime: WorkbenchGpuRuntime;
   private readonly session: WorkbenchGpuReadySession;
@@ -475,6 +485,7 @@ export class WebGpuClaheSurfaceRenderer {
 
   private claheBindGroup: GPUBindGroup | null = null;
   private externalVideoBlitter: VideoExternalTextureBlitter | null = null;
+  private lastReadbackRequest: WebGpuClaheFrameRequest | null = null;
   private disposed = false;
 
   constructor(
@@ -485,6 +496,8 @@ export class WebGpuClaheSurfaceRenderer {
     this.runtime = runtime;
     this.session = session;
     this.canvas = canvas;
+    (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels = () =>
+      this.readbackLastFrameRgba();
 
     const { root, device, preferredFormat } = session;
     this.context = root.configureContext({
@@ -1185,6 +1198,17 @@ export class WebGpuClaheSurfaceRenderer {
       const enc = this.encodePasses(request, swapView, this.presentSwapPipeline);
       if (!enc) return false;
       this.session.device.queue.submit([enc.finish()]);
+      this.lastReadbackRequest = request.externalVideo
+        ? {
+            ...request,
+            externalVideo: null,
+            retainedExternalFrame: {
+              frameToken: request.externalVideo.frameToken,
+              width: request.externalVideo.width,
+              height: request.externalVideo.height,
+            },
+          }
+        : request;
       const submitMs = performance.now() - t0;
       this.runtime.recordFrameTelemetry({
         backend: "webgpu",
@@ -1245,9 +1269,20 @@ export class WebGpuClaheSurfaceRenderer {
     }
   }
 
+  async readbackLastFrameRgba(): Promise<WebGpuUnderlayReadbackResult | null> {
+    const req = this.lastReadbackRequest;
+    if (!req || this.disposed) return null;
+    const width = Math.max(1, Math.round(req.viewport.canvasWidth * req.viewport.dpr));
+    const height = Math.max(1, Math.round(req.viewport.canvasHeight * req.viewport.dpr));
+    const data = await this.renderAndReadbackRgba(req);
+    return data ? { width, height, data } : null;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.lastReadbackRequest = null;
+    delete (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
     this.unregisterAtlasEvictor();
     this.atlas.dispose();
     this.viewportTex?.destroy();

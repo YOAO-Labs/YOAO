@@ -28,7 +28,7 @@ function makeRendererStatus(
   fallbackReason: string | null = null,
 ): PointCloudRendererStatus {
   return {
-    requestedMode: actualBackend === "legacy-webgl2" ? "legacy" : "webgpu-experimental",
+    requestedMode: actualBackend,
     actualBackend,
     initMs: 12,
     fallbackReason,
@@ -40,14 +40,13 @@ describe("ThreeDViewportStatus", () => {
     expect(rendererBackendLabel(null)).toBe("Renderer 初始化…");
     expect(rendererBackendLabel(makeRendererStatus("webgpu"))).toBe("WebGPU");
     expect(rendererBackendLabel(makeRendererStatus("webgl2-fallback"))).toBe("WebGL2 fallback");
-    expect(rendererBackendLabel(makeRendererStatus("legacy-webgl2"))).toBe("Legacy WebGL2");
 
     render(
       <ThreeDViewportStatus
         taskId="task-42"
         activePointCloudUrl="/pcd/0.pcd"
         loadedPointCloudUrl="/pcd/0.pcd"
-        rendererStatus={makeRendererStatus("legacy-webgl2")}
+        rendererStatus={makeRendererStatus("webgl2-fallback")}
         rendererError={null}
         stats={makeStats()}
         colorizing={false}
@@ -63,8 +62,8 @@ describe("ThreeDViewportStatus", () => {
     );
 
     const backend = screen.getByTestId("pointcloud-renderer-backend");
-    expect(backend).toHaveAttribute("data-backend", "legacy-webgl2");
-    expect(backend).toHaveTextContent("Legacy WebGL2");
+    expect(backend).toHaveAttribute("data-backend", "webgl2-fallback");
+    expect(backend).toHaveTextContent("WebGL2 fallback");
 
     const stats = screen.getByTestId("pointcloud-stats");
     expect(stats).toHaveTextContent("34,688 点");

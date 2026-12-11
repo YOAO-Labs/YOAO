@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import type Konva from "konva";
 import { parseCssImageFilter } from "../../shell/workbenchDisplayControls.helpers";
 
 export interface ClaheParams {
@@ -357,57 +356,4 @@ export function renderMediaRasterFrameToRgba(
   }
   applyToneAndClaheToRgba(rgba, frame.width, frame.height, params);
   return rgba;
-}
-
-export function enhanceCanvas2dInPlace(
-  canvas: HTMLCanvasElement,
-  params: MediaEnhanceFullParams,
-): boolean {
-  const w = canvas.width;
-  const h = canvas.height;
-  if (w <= 0 || h <= 0) return false;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return false;
-  try {
-    const imageData = ctx.getImageData(0, 0, w, h);
-    applyToneAndClaheToRgba(imageData.data, w, h, params);
-    ctx.putImageData(imageData, 0, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function attachIsolatedKonvaLayerEnhancer(
-  layer: Konva.Layer | null,
-  params: MediaEnhanceFullParams,
-): () => void {
-  if (!layer) return () => undefined;
-  const canvasEl = layer.getCanvas?.()._canvas as HTMLCanvasElement | undefined;
-  if (!canvasEl) return () => undefined;
-
-  const eventName = "draw.mediaEnhanceIsolated";
-  layer.off(eventName);
-
-  if (!needsPixelEnhancementPass(params)) {
-    canvasEl.style.filter = params.rawCssFilter || "";
-    layer.batchDraw?.();
-    return () => {
-      layer.off(eventName);
-    };
-  }
-
-  canvasEl.style.filter = "";
-  const onDraw = () => {
-    const ok = enhanceCanvas2dInPlace(canvasEl, params);
-    if (!ok) {
-      canvasEl.style.filter = params.rawCssFilter || "";
-    }
-  };
-  layer.on(eventName, onDraw);
-  layer.batchDraw?.();
-
-  return () => {
-    layer.off(eventName, onDraw);
-  };
 }

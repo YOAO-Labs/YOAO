@@ -6,8 +6,7 @@ import type { PointCloudRendererStatus } from "./rendering/pointCloudRenderer";
 export function rendererBackendLabel(status: PointCloudRendererStatus | null): string {
   if (!status) return "Renderer 初始化…";
   if (status.actualBackend === "webgpu") return "WebGPU";
-  if (status.actualBackend === "webgl2-fallback") return "WebGL2 fallback";
-  return "Legacy WebGL2";
+  return "WebGL2 fallback";
 }
 
 export interface ThreeDViewportStatusProps {

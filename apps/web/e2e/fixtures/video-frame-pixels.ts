@@ -58,12 +58,55 @@ export async function sampleFrameMarkers(
     ),
   );
   return evaluateSurvivingNavigation(page, () =>
-    page.evaluate((sampleRegions) => {
+    page.evaluate(async (sampleRegions) => {
+      type ReadbackCanvas = HTMLCanvasElement & {
+        __readbackUnderlayPixels?: () => Promise<{
+          width: number;
+          height: number;
+          data: Uint8ClampedArray;
+        } | null>;
+      };
       const stage = document.querySelector<HTMLElement>('[data-testid="video-konva-stage"]');
-      const canvas = stage?.querySelector<HTMLCanvasElement>(".konvajs-content > canvas");
-      if (!canvas) throw new Error("Konva media canvas not found");
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Konva media canvas 2D context unavailable");
+      const underlay = stage?.querySelector<ReadbackCanvas>(
+        '[data-testid="workbench-video-gpu-underlay"]',
+      );
+      const konvaCanvas = stage?.querySelector<HTMLCanvasElement>(".konvajs-content > canvas");
+      const sourceCanvas =
+        underlay && underlay.width > 0 && underlay.height > 0 ? underlay : konvaCanvas;
+      if (!sourceCanvas) throw new Error("Video media canvas not found");
+      const readCanvas = document.createElement("canvas");
+      readCanvas.width = sourceCanvas.width;
+      readCanvas.height = sourceCanvas.height;
+      const context = readCanvas.getContext("2d");
+      if (!context) throw new Error("Video media readback 2D context unavailable");
+      const gpuReadback =
+        sourceCanvas === underlay && typeof underlay.__readbackUnderlayPixels === "function"
+          ? await underlay.__readbackUnderlayPixels()
+          : null;
+      if (gpuReadback) {
+        readCanvas.width = gpuReadback.width;
+        readCanvas.height = gpuReadback.height;
+        context.putImageData(
+          new ImageData(
+            new Uint8ClampedArray(gpuReadback.data),
+            gpuReadback.width,
+            gpuReadback.height,
+          ),
+          0,
+          0,
+        );
+      } else {
+        context.drawImage(sourceCanvas, 0, 0);
+      }
+      if (
+        sourceCanvas === underlay &&
+        konvaCanvas &&
+        konvaCanvas.width > 0 &&
+        konvaCanvas.height > 0
+      ) {
+        context.drawImage(konvaCanvas, 0, 0, readCanvas.width, readCanvas.height);
+      }
+      const canvas = readCanvas;
       const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
       let minX = canvas.width;
       let minY = canvas.height;
@@ -152,15 +195,58 @@ export async function sampleVideoContextFrameMarkers(page: Page, expectations: F
     ),
   );
   return evaluateSurvivingNavigation(page, () =>
-    page.evaluate((sampleRegions) => {
+    page.evaluate(async (sampleRegions) => {
+      type ReadbackCanvas = HTMLCanvasElement & {
+        __readbackUnderlayPixels?: () => Promise<{
+          width: number;
+          height: number;
+          data: Uint8ClampedArray;
+        } | null>;
+      };
       const stage = document.querySelector<HTMLElement>('[data-testid="video-konva-stage"]');
       const content = stage?.querySelector<HTMLElement>(".konvajs-content");
-      const canvas = content?.querySelector<HTMLCanvasElement>(":scope > canvas");
-      if (!stage || !content || !canvas) throw new Error("Konva media canvas unavailable");
-      const context = canvas.getContext("2d");
+      const underlay = stage?.querySelector<ReadbackCanvas>(
+        '[data-testid="workbench-video-gpu-underlay"]',
+      );
+      const konvaCanvas = content?.querySelector<HTMLCanvasElement>(":scope > canvas");
+      const sourceCanvas =
+        underlay && underlay.width > 0 && underlay.height > 0 ? underlay : konvaCanvas;
+      if (!stage || !content || !sourceCanvas) throw new Error("Konva media canvas unavailable");
+      const readCanvas = document.createElement("canvas");
+      readCanvas.width = sourceCanvas.width;
+      readCanvas.height = sourceCanvas.height;
+      const context = readCanvas.getContext("2d");
       if (!context) throw new Error("Konva media canvas 2D context unavailable");
+      const gpuReadback =
+        sourceCanvas === underlay && typeof underlay.__readbackUnderlayPixels === "function"
+          ? await underlay.__readbackUnderlayPixels()
+          : null;
+      if (gpuReadback) {
+        readCanvas.width = gpuReadback.width;
+        readCanvas.height = gpuReadback.height;
+        context.putImageData(
+          new ImageData(
+            new Uint8ClampedArray(gpuReadback.data),
+            gpuReadback.width,
+            gpuReadback.height,
+          ),
+          0,
+          0,
+        );
+      } else {
+        context.drawImage(sourceCanvas, 0, 0);
+      }
+      if (
+        sourceCanvas === underlay &&
+        konvaCanvas &&
+        konvaCanvas.width > 0 &&
+        konvaCanvas.height > 0
+      ) {
+        context.drawImage(konvaCanvas, 0, 0, readCanvas.width, readCanvas.height);
+      }
+      const canvas = readCanvas;
       const contentRect = content.getBoundingClientRect();
-      const canvasRect = canvas.getBoundingClientRect();
+      const canvasRect = sourceCanvas.getBoundingClientRect();
       const scaleX = canvas.width / canvasRect.width;
       const scaleY = canvas.height / canvasRect.height;
       const media = {

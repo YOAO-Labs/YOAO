@@ -452,7 +452,6 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
     await page.addInitScript(() => {
-      localStorage.setItem("aap.experiment.pointCloudWebGpuRenderer", "1");
       const NativeWorker = window.Worker;
       const WrappedWorker = function (...args: ConstructorParameters<typeof Worker>) {
         const worker = new NativeWorker(...args);
@@ -525,51 +524,45 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
 
     const backendBadge = page.getByTestId("pointcloud-renderer-backend");
     const backend = await backendBadge.getAttribute("data-backend");
-    expect(["webgpu", "webgl2-fallback", "legacy-webgl2"]).toContain(backend);
+    expect(["webgpu", "webgl2-fallback"]).toContain(backend);
     if (process.env.PLAYWRIGHT_POINTCLOUD_WEBGPU === "1") expect(backend).toBe("webgpu");
-    if (backend !== "legacy-webgl2") {
-      const pointInstances = await page.getByTestId("pc-viewport").evaluate((element) => {
-        const scene = (
-          element as HTMLElement & {
-            __pointCloudScene?: {
-              getPointsGeometry: () => {
-                getAttribute: (name: string) => {
-                  count: number;
-                  isInstancedBufferAttribute?: boolean;
-                };
-              } | null;
-            };
-          }
-        ).__pointCloudScene;
-        const position = scene?.getPointsGeometry()?.getAttribute("position");
-        return {
-          count: position?.count ?? 0,
-          instanced: position?.isInstancedBufferAttribute === true,
-        };
-      });
-      expect(pointInstances.instanced).toBe(true);
-      expect(pointInstances.count).toBeGreaterThan(1_000);
-    }
+    const pointInstances = await page.getByTestId("pc-viewport").evaluate((element) => {
+      const scene = (
+        element as HTMLElement & {
+          __pointCloudScene?: {
+            getPointsGeometry: () => {
+              getAttribute: (name: string) => {
+                count: number;
+                isInstancedBufferAttribute?: boolean;
+              };
+            } | null;
+          };
+        }
+      ).__pointCloudScene;
+      const position = scene?.getPointsGeometry()?.getAttribute("position");
+      return {
+        count: position?.count ?? 0,
+        instanced: position?.isInstancedBufferAttribute === true,
+      };
+    });
+    expect(pointInstances.instanced).toBe(true);
+    expect(pointInstances.count).toBeGreaterThan(1_000);
     await expect
       .poll(() => page.evaluate(() => window.__pointCloudColorWorkerCount ?? 0))
       .toBeGreaterThan(0);
-    const workerLimit = backend === "legacy-webgl2" ? 3 : 4;
+    const workerLimit = 4;
     expect(await page.evaluate(() => window.__pointCloudColorWorkerCount ?? 0)).toBeLessThanOrEqual(
       workerLimit,
     );
-    if (backend !== "legacy-webgl2") {
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () =>
-              (window as typeof window & { __pointCloudGetImageDataCount?: number })
-                .__pointCloudGetImageDataCount ?? 0,
-          ),
-        )
-        .toBe(0);
-    } else {
-      await expect(backendBadge).toHaveAttribute("title", /webgpu/i);
-    }
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as typeof window & { __pointCloudGetImageDataCount?: number })
+              .__pointCloudGetImageDataCount ?? 0,
+        ),
+      )
+      .toBe(0);
 
     const card = page.locator('[data-testid^="box-list-item-"]').first();
     await card.click({ position: { x: 12, y: 16 } });
@@ -593,7 +586,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       await browserSession.send("Browser.crashGpuProcess");
       await browserSession.detach();
 
-      await expect(backendBadge).toHaveAttribute("data-backend", "legacy-webgl2", {
+      await expect(backendBadge).toHaveAttribute("data-backend", "webgl2-fallback", {
         timeout: 20_000,
       });
       await expect(backendBadge).toHaveAttribute("title", /device-lost/i);

@@ -53,6 +53,7 @@ export interface VideoGpuUnderlayProps {
   readonly videoMaskInput?: VideoGpuMaskOverlayInput | null;
   readonly className?: string;
   readonly dprOverride?: number;
+  readonly forceWebGl2Fallback?: boolean;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
 }
 
@@ -92,6 +93,7 @@ export function VideoGpuUnderlay({
   videoMaskInput = null,
   className,
   dprOverride,
+  forceWebGl2Fallback = false,
   onPresentingChange,
 }: VideoGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
@@ -234,6 +236,14 @@ export function VideoGpuUnderlay({
     let cancelled = false;
     let fallbackGen = 0;
 
+    if (forceWebGl2Fallback) {
+      setMode((prev) => (prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: 1 }));
+      return () => {
+        cancelled = true;
+        updatePresenting(false, "legacy-canvas2d");
+      };
+    }
+
     const syncFromRuntime = async () => {
       const session = await runtime.acquireSession();
       if (cancelled) return;
@@ -266,7 +276,7 @@ export function VideoGpuUnderlay({
       unsub();
       updatePresenting(false, "legacy-canvas2d");
     };
-  }, [runtime, updatePresenting]);
+  }, [forceWebGl2Fallback, runtime, updatePresenting]);
 
   useEffect(() => {
     if (!videoEl) return;

@@ -124,7 +124,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     getVisibleRegions,
     sceneRef,
     pcdDecimate,
-    rendererMode = "legacy",
+    rendererMode = "webgpu",
     pointSize,
     showGrid,
     showAxisGizmo,
@@ -273,7 +273,9 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     setRendererError(null);
     setLoadError(null);
     setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: !!pointCloudUrl });
-    const effectiveMode = rendererCircuitReason ? "legacy" : rendererMode;
+    const effectiveMode: PointCloudRendererMode = rendererCircuitReason
+      ? "webgl2-fallback"
+      : rendererMode;
     void PointCloudScene.create(container, {
       renderSurface: renderSurfaceRef.current,
       getVisibleRegions: (element) =>
@@ -281,7 +283,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       decimateThreshold: pcdDecimate,
       rendererMode: effectiveMode,
       onDeviceLost: (reason) => {
-        if (!cancelled && rendererMode === "webgpu-experimental") {
+        if (!cancelled && rendererMode === "webgpu") {
           setRendererCircuitReason(`device-lost: ${reason}`);
         }
       },

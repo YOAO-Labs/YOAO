@@ -47,7 +47,7 @@ function makeStubSurface(actualBackend: PointCloudActualBackend): PointCloudRend
       dispose: vi.fn(),
     },
     status: {
-      requestedMode: actualBackend === "legacy-webgl2" ? "legacy" : "webgpu-experimental",
+      requestedMode: actualBackend,
       actualBackend,
       initMs: 1,
       fallbackReason: actualBackend === "webgl2-fallback" ? "webgpu-adapter-unavailable" : null,
@@ -84,7 +84,7 @@ describe("PointCloudScene backend layer initialization", () => {
     Object.defineProperty(container, "clientWidth", { value: 800 });
     Object.defineProperty(container, "clientHeight", { value: 600 });
 
-    const scene = await PointCloudScene.create(container, { rendererMode: "webgpu-experimental" });
+    const scene = await PointCloudScene.create(container, { rendererMode: "webgpu" });
     try {
       const stats = await scene.loadPcd("mock://frame.pcd");
       expect(stats.renderedPoints).toBe(3);

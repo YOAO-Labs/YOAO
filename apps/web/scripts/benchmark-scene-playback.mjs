@@ -429,7 +429,7 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
         "auth-storage",
         JSON.stringify({ state: { token: accessToken, user: currentUser }, version: 0 }),
       );
-      localStorage.setItem("aap.experiment.pointCloudWebGpuRenderer", "0");
+      localStorage.setItem("aap.experiment.unifiedWebGpuEngine", "0");
 
       const displayed = [];
       const timings = [];

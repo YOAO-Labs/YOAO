@@ -512,7 +512,7 @@ async function runMode(browser, token, user, mode) {
         "auth-storage",
         JSON.stringify({ state: { token: accessToken, user: currentUser }, version: 0 }),
       );
-      localStorage.setItem("aap.experiment.pointCloudWebGpuRenderer", enabled ? "1" : "0");
+      localStorage.setItem("aap.experiment.unifiedWebGpuEngine", enabled ? "1" : "0");
       const NativeWorker = window.Worker;
       const WrappedWorker = function (...args) {
         if (String(args[0]).includes("pointcloud.worker")) {

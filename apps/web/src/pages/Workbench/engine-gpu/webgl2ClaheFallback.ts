@@ -209,6 +209,7 @@ export class WebGl2ClaheFallbackRenderer {
       alpha: true,
       premultipliedAlpha: true,
       antialias: false,
+      preserveDrawingBuffer: true,
     });
     if (!gl) throw new Error("webgl2-context-unavailable");
     this.gl = gl;

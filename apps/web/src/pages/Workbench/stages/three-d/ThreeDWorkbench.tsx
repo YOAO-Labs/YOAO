@@ -170,10 +170,7 @@ import {
 } from "./pointCloudTiming";
 import { useUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import type { CuboidFitMode } from "../../engine-gpu/cuboidFitCompute";
-import {
-  pointCloudRendererModeFromExperiment,
-  readPointCloudWebGpuExperiment,
-} from "./rendering/pointCloudRenderer";
+import { pointCloudRendererModeFromExperiment } from "./rendering/pointCloudRenderer";
 
 const SensorCalibrationSheet = lazy(() =>
   import("./SensorCalibrationSheet").then((module) => ({ default: module.SensorCalibrationSheet })),
@@ -373,10 +370,7 @@ export function ThreeDWorkbench({
   const viewportRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<PointCloudScene | null>(null);
   const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
-  const [pointCloudWebGpuFlag] = useState(() => readPointCloudWebGpuExperiment());
-  const rendererMode = pointCloudRendererModeFromExperiment(
-    pointCloudWebGpuFlag || unifiedGpuEnabled,
-  );
+  const rendererMode = pointCloudRendererModeFromExperiment(unifiedGpuEnabled);
   const performanceConfig = useMemo(
     () => resolveWorkbenchPerformanceTier(workbenchCommon.performanceTier),
     [workbenchCommon.performanceTier],
@@ -1456,7 +1450,7 @@ export function ThreeDWorkbench({
       if (!selectedId || !selectedBox || !selectedPsrEditable) return;
       const scene = sceneRef.current;
       if (!scene) return;
-      if (!unifiedGpuEnabled && rendererMode !== "webgpu-experimental") {
+      if (!unifiedGpuEnabled && rendererMode !== "webgpu") {
         applyFit(cpuFallback);
         return;
       }
@@ -2608,8 +2602,7 @@ export function ThreeDWorkbench({
         const positions = scene.getPointPositions();
         const calibCams = cameras.filter((c) => c.calibration);
         if (!positions || calibCams.length === 0) return;
-        const useTextureSampling =
-          rendererStatus?.actualBackend !== "legacy-webgl2" && calibCams.length <= 6;
+        const useTextureSampling = Boolean(rendererStatus?.actualBackend) && calibCams.length <= 6;
         if (useTextureSampling) {
           textureResources = await prepareCameraTextureResources(
             pointCloudUrl,
@@ -2689,7 +2682,7 @@ export function ThreeDWorkbench({
 
   useEffect(() => {
     const scene = sceneRef.current;
-    if (scene && rendererStatus?.actualBackend !== "legacy-webgl2") {
+    if (scene && rendererStatus?.actualBackend) {
       scene.setCameraTextureColorAdjust(colorAdjust);
       return;
     }

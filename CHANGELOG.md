@@ -55,6 +55,7 @@
 
 ### Changed
 
+- 跨模态统一 WebGPU 媒体与渲染引擎（`experiment.unifiedWebGpuEngine`）升级为默认启用，并将原独立「3D WebGPU 渲染器」（`experiment.pointCloudWebGpuRenderer`）收拢至该统一本机开关：3D 点云工作台统一由单一 `three/webgpu` 实例化节点管线承载（无 WebGPU 适配器或设备丢失时自动切换至同一管线的 `WebGL2 fallback` 后端，移除重复的旧版 `THREE.WebGLRenderer` / `Legacy WebGL2` 分支）；图片、金字塔切片、视频与 3D 相机投影的局部对比度增强（CLAHE）与 Gamma 映射统一经 WebGPU 计算着色器或轻量 WebGL2 片元回退层执行，移除阻塞主线程的 Canvas2D `getImageData` 像素回读循环。
 - 视频工作台精准帧 WebCodecs 解码迁入独立 Worker（`videoDecode.worker.ts`），在主线程外完成分片切分、GOP 会话解码与 `ImageBitmap` 零拷贝传输（含中断自动回收与主线程平滑回退）；已校验视频分片优先复用 OPFS 本地缓存（`video-chunks-v1`）并纳入统一内存预算；服务端缩略图缺失时支持由 Worker 本地解码关键帧生成时间轴悬停预览。
 - 跨模态客户端资源预算与本地二进制缓存升级：扩展工作台资源协调器以统一纳管图像切片、视频解码位图与 3D 点云缓存的 RAM / VRAM 占用并响应压力淘汰；新增基于独立 Worker 与 OPFS（`createSyncAccessHandle`）的分区 LRU 二进制缓存（含降级回退与账号切换清理），并接入高分辨率图像金字塔切片本地复用。
 - 3D 点云工作台邻帧点云动态剔除与逐对象对齐计算迁入独立 Worker（支持最新世代取消与零拷贝传输），并将主视口与三视图失效调度拆分为独立脏标记以减少拖拽与旋转时的冗余相机计算。

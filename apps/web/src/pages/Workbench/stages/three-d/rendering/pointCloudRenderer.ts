@@ -1,20 +1,15 @@
-import * as THREE from "three";
+import type * as THREE from "three";
 
 import type { PointCloudRendererMode } from "../pointCloudExperiment";
 
 export {
-  POINT_CLOUD_WEBGPU_STORAGE_KEY,
   pointCloudRendererModeFromExperiment,
-  readEffectivePointCloudWebGpuExperiment,
-  readPointCloudWebGpuExperiment,
-  writePointCloudWebGpuExperiment,
+  readPointCloudWebGpuEnabled,
+  UNIFIED_WEBGPU_STORAGE_KEY,
+  writePointCloudWebGpuEnabled,
 } from "../pointCloudExperiment";
 export type { PointCloudRendererMode } from "../pointCloudExperiment";
-export type PointCloudActualBackend = "legacy-webgl2" | "webgpu" | "webgl2-fallback";
-
-export function usesWebGpuNodePipeline(backend: PointCloudActualBackend): boolean {
-  return backend !== "legacy-webgl2";
-}
+export type PointCloudActualBackend = "webgpu" | "webgl2-fallback";
 
 export interface PointCloudRendererStatus {
   requestedMode: PointCloudRendererMode;
@@ -51,38 +46,22 @@ interface RendererFactoryOptions {
   onDeviceLost?: (reason: string) => void;
 }
 
-function createLegacySurface(
-  requestedMode: PointCloudRendererMode,
-  antialias: boolean,
-  fallbackReason: string | null = null,
-  initStartedAt = performance.now(),
-): PointCloudRendererSurface {
-  const renderer = new THREE.WebGLRenderer({ antialias });
-  return {
-    renderer,
-    status: {
-      requestedMode,
-      actualBackend: "legacy-webgl2",
-      initMs: performance.now() - initStartedAt,
-      fallbackReason,
-    },
-  };
-}
-
 export async function createPointCloudRenderer(
   options: RendererFactoryOptions,
 ): Promise<PointCloudRendererSurface> {
   const startedAt = performance.now();
   const antialias = options.antialias ?? true;
-  if (options.mode === "legacy") {
-    return createLegacySurface("legacy", antialias, null, startedAt);
-  }
+  const forceWebGL = options.mode === "webgl2-fallback";
+  const THREE_GPU = await import("three/webgpu");
 
-  try {
-    const THREE_GPU = await import("three/webgpu");
+  const initWithFlag = async (
+    forceGl: boolean,
+    explicitFallbackReason: string | null,
+  ): Promise<PointCloudRendererSurface> => {
     const renderer = new THREE_GPU.WebGPURenderer({
       antialias,
       alpha: false,
+      forceWebGL: forceGl,
       outputBufferType: THREE_GPU.UnsignedByteType,
     });
     renderer.onDeviceLost = (info) => {
@@ -90,23 +69,38 @@ export async function createPointCloudRenderer(
       options.onDeviceLost?.(reason || "device-lost");
     };
     await renderer.init();
-    const actualBackend = (
+    const actualBackend: PointCloudActualBackend = (
       renderer.backend as typeof renderer.backend & { isWebGPUBackend?: boolean }
     ).isWebGPUBackend
       ? "webgpu"
       : "webgl2-fallback";
+    const fallbackReason =
+      explicitFallbackReason ??
+      (actualBackend === "webgl2-fallback"
+        ? forceGl
+          ? "forced-webgl2-fallback"
+          : "webgpu-adapter-unavailable"
+        : null);
     return {
       renderer: renderer as unknown as PointCloudRenderer,
       status: {
         requestedMode: options.mode,
         actualBackend,
         initMs: performance.now() - startedAt,
-        fallbackReason: actualBackend === "webgl2-fallback" ? "webgpu-adapter-unavailable" : null,
+        fallbackReason,
       },
     };
+  };
+
+  if (forceWebGL) {
+    return initWithFlag(true, "forced-webgl2-fallback");
+  }
+
+  try {
+    return await initWithFlag(false, null);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return createLegacySurface(options.mode, antialias, `webgpu-init-failed: ${reason}`, startedAt);
+    return initWithFlag(true, `webgpu-init-failed: ${reason}`);
   }
 }
 

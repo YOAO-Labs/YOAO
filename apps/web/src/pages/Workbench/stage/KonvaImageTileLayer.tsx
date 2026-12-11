@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { Layer, Shape } from "react-konva";
 import type Konva from "konva";
 import type { ImageTileScheduler } from "./imageTileScheduler";
-import {
-  attachIsolatedKonvaLayerEnhancer,
-  type MediaEnhanceFullParams,
-} from "./shared/mediaImageEnhancer";
+import type { MediaEnhanceFullParams } from "./shared/mediaImageEnhancer";
 
 interface KonvaImageTileLayerProps {
   overviewImage?: CanvasImageSource | null;
@@ -68,9 +65,11 @@ export function KonvaImageTileLayer({
   }, [drawTiles, revision]);
 
   useEffect(() => {
-    if (!mediaEnhance || !visible) return;
-    return attachIsolatedKonvaLayerEnhancer(layerRef.current, mediaEnhance);
-  }, [mediaEnhance, visible]);
+    if (!visible) return;
+    const canvasEl = layerRef.current?.getCanvas?.()._canvas as HTMLCanvasElement | undefined;
+    if (!canvasEl) return;
+    canvasEl.style.filter = mediaEnhance?.rawCssFilter || "";
+  }, [mediaEnhance?.rawCssFilter, visible]);
 
   return (
     <Layer ref={layerRef} name="image-tiles" listening={false} visible={visible}>

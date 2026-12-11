@@ -51,6 +51,7 @@ export interface MediaGpuUnderlayProps {
   readonly maskSceneInput?: MediaGpuMaskSceneInput | null;
   readonly className?: string;
   readonly dprOverride?: number;
+  readonly forceWebGl2Fallback?: boolean;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
   readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
 }
@@ -100,6 +101,7 @@ export function MediaGpuUnderlay({
   maskSceneInput = null,
   className,
   dprOverride,
+  forceWebGl2Fallback = false,
   onPresentingChange,
   onPickControllerChange,
 }: MediaGpuUnderlayProps) {
@@ -249,6 +251,15 @@ export function MediaGpuUnderlay({
     let cancelled = false;
     let fallbackGen = 0;
 
+    if (forceWebGl2Fallback) {
+      setMode((prev) => (prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: 1 }));
+      return () => {
+        cancelled = true;
+        clearPickController();
+        updatePresenting(false, "legacy-canvas2d");
+      };
+    }
+
     const syncFromRuntime = async () => {
       const session = await runtime.acquireSession();
       if (cancelled) return;
@@ -282,7 +293,7 @@ export function MediaGpuUnderlay({
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
     };
-  }, [runtime]);
+  }, [forceWebGl2Fallback, runtime]);
 
   useLayoutEffect(() => {
     vectorMaskPassRef.current?.dispose();

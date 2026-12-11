@@ -13,11 +13,7 @@ import {
   type TriView,
 } from "./geometry/triview";
 import type { GpuCameraTextureSample } from "./rendering/cameraTextureColorNode";
-import {
-  usesWebGpuNodePipeline,
-  type PointCloudActualBackend,
-  type PointCloudRenderer,
-} from "./rendering/pointCloudRenderer";
+import type { PointCloudActualBackend, PointCloudRenderer } from "./rendering/pointCloudRenderer";
 import type {
   createWebGpuPointCloudLayer as CreateWebGpuPointCloudLayerFn,
   WebGpuPointCloudLayer,
@@ -173,7 +169,7 @@ export function clientRectToCanvasClipPath(
 export function clientRectToRendererViewport(
   rect: ClientRectSnapshot,
   canvasRect: ClientRectSnapshot,
-  backend: PointCloudActualBackend,
+  _backend?: PointCloudActualBackend,
 ): RendererViewportRect | null {
   const left = Math.max(0, Math.round(rect.left - canvasRect.left));
   const top = Math.max(0, Math.round(rect.top - canvasRect.top));
@@ -190,7 +186,7 @@ export function clientRectToRendererViewport(
   if (width <= 0 || height <= 0) return null;
   return {
     x: left,
-    y: backend === "legacy-webgl2" ? Math.round(canvasRect.height) - bottom : top,
+    y: top,
     width,
     height,
   };
@@ -207,7 +203,6 @@ export class PointCloudTriViewPass {
   private readonly cameras: Record<TriView, THREE.OrthographicCamera>;
   private points: THREE.Object3D | null = null;
   private geometry: THREE.BufferGeometry | null = null;
-  private material: THREE.PointsMaterial | null = null;
   private webGpuPointLayer: WebGpuPointCloudLayer | null = null;
   private layout: TriViewClientLayout | null = null;
   private box: Psr | null = null;
@@ -228,16 +223,8 @@ export class PointCloudTriViewPass {
   constructor(
     private readonly backend: PointCloudActualBackend,
     private readonly pixelRatio: number,
-    private readonly createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn,
+    private readonly createWebGpuLayer: typeof CreateWebGpuPointCloudLayerFn,
   ) {
-    if (!usesWebGpuNodePipeline(backend)) {
-      this.material = new THREE.PointsMaterial({
-        size: 2,
-        vertexColors: true,
-        sizeAttenuation: false,
-      });
-      this.material.clippingPlanes = [];
-    }
     const makeCamera = () => new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
     this.cameras = { top: makeCamera(), side: makeCamera(), front: makeCamera() };
   }
@@ -257,18 +244,12 @@ export class PointCloudTriViewPass {
     this.prewarmPromise = null;
     this.geometry = geometry;
     if (!geometry) return true;
-    if (this.material) {
-      this.points = new THREE.Points(geometry, this.material);
-    } else if (this.createWebGpuLayer) {
-      this.webGpuPointLayer = this.createWebGpuLayer(geometry, {
-        pointSize: 2,
-        sizeAttenuation: false,
-        clipping: true,
-      });
-      this.points = this.webGpuPointLayer.object;
-    } else {
-      throw new Error("WebGPU point cloud layer factory not initialized");
-    }
+    this.webGpuPointLayer = this.createWebGpuLayer(geometry, {
+      pointSize: 2,
+      sizeAttenuation: false,
+      clipping: true,
+    });
+    this.points = this.webGpuPointLayer.object;
     this.points.frustumCulled = false;
     this.scene.add(this.points);
     this.applyClippingPlanes();
@@ -455,7 +436,6 @@ export class PointCloudTriViewPass {
       );
       const cssPixelsPerMeter = rect.width / 2 / halfW;
       const pointSize = Math.max(1, this.worldPointSize * cssPixelsPerMeter * this.pixelRatio);
-      if (this.material) this.material.size = pointSize;
       this.webGpuPointLayer?.setPointSize(pointSize);
       for (const scissor of scissors) {
         renderer.setScissor(scissor.x, scissor.y, scissor.width, scissor.height);
@@ -471,8 +451,6 @@ export class PointCloudTriViewPass {
 
   dispose(): void {
     this.removePoints();
-    this.material?.dispose();
-    this.material = null;
     this.layout = null;
     this.box = null;
     this.cameraRef = null;
@@ -482,7 +460,6 @@ export class PointCloudTriViewPass {
     const planes = this.box
       ? boxLocalClipPlanes(this.box.center, this.box.size, this.box.rotation, this.vicinityMargin)
       : [];
-    if (this.material) this.material.clippingPlanes = planes;
     this.webGpuPointLayer?.setClippingPlanes(planes);
   }
 

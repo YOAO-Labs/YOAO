@@ -1,6 +1,5 @@
 export const WORKBENCH_LOCAL_DEFAULTS = {
-  "experiment.pointCloudWebGpuRenderer": false,
-  "experiment.unifiedWebGpuEngine": false,
+  "experiment.unifiedWebGpuEngine": true,
   "experiment.webcodecs": true,
   "experiment.videoReferencePredict": "off",
 } as const;

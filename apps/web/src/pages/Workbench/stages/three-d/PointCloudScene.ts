@@ -57,7 +57,7 @@ import {
 import {
   createPointCloudRenderer,
   disposePointCloudRenderer,
-  usesWebGpuNodePipeline,
+  pointCloudRendererModeFromExperiment,
   type PointCloudRenderer,
   type PointCloudRendererMode,
   type PointCloudRendererStatus,
@@ -79,7 +79,6 @@ import {
 } from "./rendering/pointCloudRenderScheduler";
 import {
   AutoPointBudgetController,
-  buildStridedPointIndices,
   type PointBudgetConfig,
   type PointBudgetSnapshot,
 } from "./rendering/autoPointBudget";
@@ -103,8 +102,7 @@ function neighborOpacity(distance: number): number {
 interface NeighborPointLayer {
   object: THREE.Object3D;
   geometry: THREE.BufferGeometry;
-  material: THREE.PointsMaterial | null;
-  webGpuLayer: WebGpuPointCloudLayer | null;
+  webGpuLayer: WebGpuPointCloudLayer;
 }
 
 const SELECTED_EDGE_COLOR = 0xffd54a;
@@ -244,8 +242,6 @@ export class PointCloudScene {
   private triViewBox: Psr | null = null;
   private triViewLocalGeometry: THREE.BufferGeometry | null = null;
   private triViewLocalCapacity = 0;
-  private lodIndexAttribute: THREE.BufferAttribute | null = null;
-  private lodIndexTargetCount = 0;
   private readonly pointBudgetController = new AutoPointBudgetController();
   private orbitInteracting = false;
   private lodRestoreTimer: number | null = null;
@@ -344,23 +340,21 @@ export class PointCloudScene {
     options: PointCloudSceneOptions = {},
   ): Promise<PointCloudScene> {
     const surface = await createPointCloudRenderer({
-      mode: options.rendererMode ?? "legacy",
+      mode: options.rendererMode ?? pointCloudRendererModeFromExperiment(),
       antialias: true,
       onDeviceLost: options.onDeviceLost,
     });
-    const createWebGpuLayer = usesWebGpuNodePipeline(surface.status.actualBackend)
-      ? (await import("./rendering/webgpuPointCloudLayer")).createWebGpuPointCloudLayer
-      : undefined;
-    return new PointCloudScene(container, options, surface, createWebGpuLayer);
+    const { createWebGpuPointCloudLayer } = await import("./rendering/webgpuPointCloudLayer");
+    return new PointCloudScene(container, options, surface, createWebGpuPointCloudLayer);
   }
 
-  private readonly createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn;
+  private readonly createWebGpuLayer: typeof CreateWebGpuPointCloudLayerFn;
 
   private constructor(
     container: HTMLElement,
     options: PointCloudSceneOptions,
     surface: PointCloudRendererSurface,
-    createWebGpuLayer?: typeof CreateWebGpuPointCloudLayerFn,
+    createWebGpuLayer: typeof CreateWebGpuPointCloudLayerFn,
   ) {
     this.createWebGpuLayer = createWebGpuLayer;
     this.container = container;
@@ -626,17 +620,13 @@ export class PointCloudScene {
                   this.pixelRatio,
                 )
               : (this.pointSize * mainRect.height) / canvasRect.height;
-          if (this.webGpuPointLayer) this.webGpuPointLayer.setPointSize(pointSize);
-          else if (this.points) {
-            ((this.points as THREE.Points).material as THREE.PointsMaterial).size = pointSize;
-          }
+          this.webGpuPointLayer?.setPointSize(pointSize);
           const neighborPointSize =
             this.projectionMode === "ortho"
               ? Math.max(1 / this.pixelRatio, pointSize * 0.8)
               : pointSize * 0.8;
           for (const neighbor of this.neighborPoints) {
-            if (neighbor.material) neighbor.material.size = neighborPointSize;
-            neighbor.webGpuLayer?.setPointSize(neighborPointSize);
+            neighbor.webGpuLayer.setPointSize(neighborPointSize);
           }
           const viewport = setClientCameraViewport(
             this.camera,
@@ -867,24 +857,12 @@ export class PointCloudScene {
     const initialColors =
       computePointCloudModeColors(this.activeBaseColorMode, frame) ?? frame.heightColors;
 
-    let material: THREE.PointsMaterial | null = null;
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
     let pointObject: THREE.Object3D;
     let geom: THREE.BufferGeometry;
     let reusedWebGpuLayer = false;
-    if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
-      geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geom.setAttribute("color", new THREE.BufferAttribute(initialColors.slice(), 3));
-      geom.computeBoundingBox();
-      material = new THREE.PointsMaterial({
-        size: this.pointSize,
-        vertexColors: true,
-        sizeAttenuation: true,
-      });
-      pointObject = new THREE.Points(geom, material);
-    } else if (
+    if (
       this.webGpuPointLayer &&
       this.pointGeometry &&
       this.points &&
@@ -910,7 +888,7 @@ export class PointCloudScene {
       geom.setAttribute("position", positionAttribute);
       geom.setAttribute("color", colorAttribute);
       geom.setDrawRange(0, rendered);
-      webGpuLayer = this.createWebGpuLayer!(geom, {
+      webGpuLayer = this.createWebGpuLayer(geom, {
         pointSize: this.pointSize,
         sizeAttenuation: this.projectionMode === "perspective",
         selection: true,
@@ -934,8 +912,6 @@ export class PointCloudScene {
     this.usingCustomColors = false;
     this.hasPointMaskHighlight = false;
     this.spatialGrid = null;
-    this.lodIndexAttribute = null;
-    this.lodIndexTargetCount = 0;
     this.pointBudgetController.setTotalPoints(rendered);
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
@@ -1008,21 +984,12 @@ export class PointCloudScene {
   }
 
   private syncPointCloudRuntimeBudget(): void {
-    const shouldReport =
-      usesWebGpuNodePipeline(this.rendererStatus.actualBackend) ||
-      readUnifiedWebGpuExperiment() ||
-      this.gpuCuboidCompute !== null ||
-      this.gpuOctreePipeline !== null;
-    if (!shouldReport) return;
-
     let totalBytes = 0;
     if (this.webGpuPointLayer) {
       totalBytes += this.webGpuPointLayer.getAllocatedBufferBytes();
     }
     for (const neighbor of this.neighborPoints) {
-      if (neighbor.webGpuLayer) {
-        totalBytes += neighbor.webGpuLayer.getAllocatedBufferBytes();
-      }
+      totalBytes += neighbor.webGpuLayer.getAllocatedBufferBytes();
     }
     if (this.gpuCuboidCompute) {
       totalBytes += this.gpuCuboidCompute.getAllocatedBytes();
@@ -1077,25 +1044,13 @@ export class PointCloudScene {
   ): void {
     const rendered = Math.floor(positions.length / 3);
     const total = Math.max(rendered, manifest.total_points);
-    let material: THREE.PointsMaterial | null = null;
     let webGpuLayer: WebGpuPointCloudLayer | null = null;
     let pointRaycastObject: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
     let pointObject: THREE.Object3D;
     let geom: THREE.BufferGeometry;
     let reusedWebGpuLayer = false;
 
-    if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
-      geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geom.setAttribute("color", new THREE.BufferAttribute(colors.slice(), 3));
-      geom.computeBoundingBox();
-      material = new THREE.PointsMaterial({
-        size: this.pointSize,
-        vertexColors: true,
-        sizeAttenuation: true,
-      });
-      pointObject = new THREE.Points(geom, material);
-    } else if (
+    if (
       this.webGpuPointLayer &&
       this.pointGeometry &&
       this.points &&
@@ -1122,7 +1077,7 @@ export class PointCloudScene {
       geom.setAttribute("position", positionAttribute);
       geom.setAttribute("color", colorAttribute);
       geom.setDrawRange(0, rendered);
-      webGpuLayer = this.createWebGpuLayer!(geom, {
+      webGpuLayer = this.createWebGpuLayer(geom, {
         pointSize: this.pointSize,
         sizeAttenuation: this.projectionMode === "perspective",
         selection: true,
@@ -1152,8 +1107,6 @@ export class PointCloudScene {
     this.usingCustomColors = false;
     this.hasPointMaskHighlight = false;
     this.spatialGrid = null;
-    this.lodIndexAttribute = null;
-    this.lodIndexTargetCount = 0;
     this.pointBudgetController.setTotalPoints(rendered);
     this.pointGeometry = geom;
     this.webGpuPointLayer = webGpuLayer;
@@ -2215,11 +2168,7 @@ export class PointCloudScene {
     if (this.aoiBox) {
       planes.push(...aoiBoxClipPlanes(this.aoiBox));
     }
-    if (this.webGpuPointLayer) {
-      this.webGpuPointLayer.setClippingPlanes(planes);
-    } else if (this.points instanceof THREE.Points) {
-      (this.points.material as THREE.PointsMaterial).clippingPlanes = planes;
-    }
+    this.webGpuPointLayer?.setClippingPlanes(planes);
   }
 
   private getSpatialGrid(): SpatialPointGrid | null {
@@ -2327,24 +2276,7 @@ export class PointCloudScene {
     const geom = this.pointGeometry;
     if (!geom || this.renderedPointCount <= 0) return;
     const targetCount = this.pointBudgetController.getActiveDrawCount();
-    if (usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
-      this.webGpuPointLayer?.setPointCount(targetCount);
-      geom.setDrawRange(0, targetCount);
-      return;
-    }
-    if (targetCount >= this.renderedPointCount) {
-      if (geom.index) geom.setIndex(null);
-      geom.setDrawRange(0, this.renderedPointCount);
-      return;
-    }
-    if (!this.lodIndexAttribute || this.lodIndexTargetCount !== targetCount) {
-      this.lodIndexAttribute = new THREE.BufferAttribute(
-        buildStridedPointIndices(this.renderedPointCount, targetCount),
-        1,
-      );
-      this.lodIndexTargetCount = targetCount;
-    }
-    geom.setIndex(this.lodIndexAttribute);
+    this.webGpuPointLayer?.setPointCount(targetCount);
     geom.setDrawRange(0, targetCount);
   }
 
@@ -2409,17 +2341,12 @@ export class PointCloudScene {
     if (size === this.pointSize) return;
     this.pointSize = size;
     this.triViewPass.setPointSize(size);
-    if (this.webGpuPointLayer) {
-      this.webGpuPointLayer.setPointSize(size);
-    } else if (this.points) {
-      ((this.points as THREE.Points).material as THREE.PointsMaterial).size = size;
-    }
+    this.webGpuPointLayer?.setPointSize(size);
     if (this.pointRaycastObject) {
       (this.pointRaycastObject.material as THREE.PointsMaterial).size = size;
     }
     for (const neighbor of this.neighborPoints) {
-      if (neighbor.material) neighbor.material.size = size * 0.8;
-      neighbor.webGpuLayer?.setPointSize(size * 0.8);
+      neighbor.webGpuLayer.setPointSize(size * 0.8);
     }
     this.invalidateMain();
     this.invalidateTri();
@@ -2718,7 +2645,6 @@ export class PointCloudScene {
     const inflightPrewarm = this.triViewPass.getInflightPrewarm();
     this.triViewPass.setGeometry(null);
     const staleWebGpuLayer = this.webGpuPointLayer;
-    const hadWebGpuLayer = staleWebGpuLayer !== null;
     this.webGpuPointLayer = null;
     this.pointRaycastObject?.material.dispose();
     this.pointRaycastObject = null;
@@ -2729,9 +2655,6 @@ export class PointCloudScene {
         staleWebGpuLayer?.dispose();
         stalePointGeometry?.dispose();
       }, inflightPrewarm);
-    }
-    if (!hadWebGpuLayer && (this.points as THREE.Points).material) {
-      ((this.points as THREE.Points).material as THREE.Material).dispose();
     }
     this.points = null;
     this.pointIndexStride = 1;
@@ -2940,34 +2863,19 @@ export class PointCloudScene {
       const geom = new THREE.BufferGeometry();
       geom.setAttribute("position", new THREE.BufferAttribute(f.positions, 3));
       const color = f.dir === "future" ? NEIGHBOR_FUTURE_COLOR : NEIGHBOR_PAST_COLOR;
-      let material: THREE.PointsMaterial | null = null;
-      let webGpuLayer: WebGpuPointCloudLayer | null = null;
-      let object: THREE.Object3D;
-      if (!usesWebGpuNodePipeline(this.rendererStatus.actualBackend)) {
-        material = new THREE.PointsMaterial({
-          size: this.pointSize * 0.8,
-          color,
-          transparent: true,
-          opacity: neighborOpacity(f.distance),
-          sizeAttenuation: true,
-          depthWrite: false,
-        });
-        object = new THREE.Points(geom, material);
-      } else {
-        webGpuLayer = this.createWebGpuLayer!(geom, {
-          pointSize: this.pointSize * 0.8,
-          sizeAttenuation: this.projectionMode === "perspective",
-          color,
-          opacity: neighborOpacity(f.distance),
-          depthWrite: false,
-        });
-        object = webGpuLayer.object;
-      }
+      const webGpuLayer = this.createWebGpuLayer(geom, {
+        pointSize: this.pointSize * 0.8,
+        sizeAttenuation: this.projectionMode === "perspective",
+        color,
+        opacity: neighborOpacity(f.distance),
+        depthWrite: false,
+      });
+      const object = webGpuLayer.object;
       object.matrixAutoUpdate = false;
       object.matrix.copy(f.matrix);
       object.renderOrder = 0;
       this.neighborLayer.add(object);
-      this.neighborPoints.push({ object, geometry: geom, material, webGpuLayer });
+      this.neighborPoints.push({ object, geometry: geom, webGpuLayer });
     }
     this.syncPointCloudRuntimeBudget();
     this.invalidateMain("neighbor-points");
@@ -2976,8 +2884,7 @@ export class PointCloudScene {
   private disposeNeighborPointLayer(pointLayer: NeighborPointLayer) {
     this.neighborLayer.remove(pointLayer.object);
     pointLayer.geometry.dispose();
-    pointLayer.material?.dispose();
-    pointLayer.webGpuLayer?.dispose();
+    pointLayer.webGpuLayer.dispose();
   }
 
   private createBoxGroup(id: string): THREE.Group {
@@ -3276,7 +3183,6 @@ export class PointCloudScene {
     }
     this.triViewLocalCapacity = 0;
     this.spatialGrid = null;
-    this.lodIndexAttribute = null;
     this.renderScheduler.dispose();
     this.cancelOctreeLodSession();
     this.gpuCuboidCompute?.dispose();
