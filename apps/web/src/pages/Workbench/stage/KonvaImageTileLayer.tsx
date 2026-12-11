@@ -15,6 +15,7 @@ interface KonvaImageTileLayerProps {
   revision: number;
   imageSmoothingEnabled: boolean;
   mediaEnhance?: MediaEnhanceFullParams;
+  visible?: boolean;
 }
 
 export function KonvaImageTileLayer({
@@ -25,6 +26,7 @@ export function KonvaImageTileLayer({
   imageSmoothingEnabled,
   revision,
   mediaEnhance,
+  visible = true,
 }: KonvaImageTileLayerProps) {
   const layerRef = useRef<Konva.Layer>(null);
   const drawTiles = useCallback<NonNullable<Konva.ShapeConfig["sceneFunc"]>>(
@@ -66,12 +68,12 @@ export function KonvaImageTileLayer({
   }, [drawTiles, revision]);
 
   useEffect(() => {
-    if (!mediaEnhance) return;
+    if (!mediaEnhance || !visible) return;
     return attachIsolatedKonvaLayerEnhancer(layerRef.current, mediaEnhance);
-  }, [mediaEnhance]);
+  }, [mediaEnhance, visible]);
 
   return (
-    <Layer ref={layerRef} name="image-tiles" listening={false}>
+    <Layer ref={layerRef} name="image-tiles" listening={false} visible={visible}>
       <Shape
         width={imageWidth}
         height={imageHeight}

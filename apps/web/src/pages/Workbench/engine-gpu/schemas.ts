@@ -1,0 +1,140 @@
+import * as d from "typegpu/data";
+
+export const CLAHE_MAX_TILES_PER_AXIS = 16;
+export const CLAHE_MAX_TOTAL_TILES = CLAHE_MAX_TILES_PER_AXIS * CLAHE_MAX_TILES_PER_AXIS;
+export const CLAHE_HIST_BINS = 256;
+export const CLAHE_TOTAL_HIST_ENTRIES = CLAHE_MAX_TOTAL_TILES * CLAHE_HIST_BINS;
+
+export const GPU_TEXTURE_USAGE = {
+  COPY_SRC: 0x01,
+  COPY_DST: 0x02,
+  TEXTURE_BINDING: 0x04,
+  STORAGE_BINDING: 0x08,
+  RENDER_ATTACHMENT: 0x10,
+} as const;
+
+export const GPU_BUFFER_USAGE = {
+  MAP_READ: 0x0001,
+  MAP_WRITE: 0x0002,
+  COPY_SRC: 0x0004,
+  COPY_DST: 0x0008,
+  INDEX: 0x0010,
+  VERTEX: 0x0020,
+  UNIFORM: 0x0040,
+  STORAGE: 0x0080,
+  INDIRECT: 0x0100,
+  QUERY_RESOLVE: 0x0200,
+} as const;
+
+export const GPU_SHADER_STAGE = {
+  VERTEX: 0x1,
+  FRAGMENT: 0x2,
+  COMPUTE: 0x4,
+} as const;
+
+export const GPU_MAP_MODE = {
+  READ: 0x0001,
+  WRITE: 0x0002,
+} as const;
+
+export const ViewportUniformsSchema = d.struct({
+  canvasSize: d.vec2f,
+  pan: d.vec2f,
+  scale: d.f32,
+  smoothing: d.u32,
+  atlasSize: d.vec2f,
+});
+
+export type ViewportUniformsInput = d.InferInput<typeof ViewportUniformsSchema>;
+
+export const TileQuadInstanceSchema = d.struct({
+  worldRect: d.vec4f,
+  cropRect: d.vec4f,
+  sourceSize: d.vec2f,
+  layerIndex: d.u32,
+  kind: d.u32,
+});
+
+export type TileQuadInstanceInput = d.InferInput<typeof TileQuadInstanceSchema>;
+
+export const ClaheUniformsSchema = d.struct({
+  width: d.u32,
+  height: d.u32,
+  tilesX: d.u32,
+  tilesY: d.u32,
+  clipLimit: d.f32,
+  claheEnabled: d.u32,
+  imageBoundsMin: d.vec2f,
+  imageBoundsMax: d.vec2f,
+});
+
+export type ClaheUniformsInput = d.InferInput<typeof ClaheUniformsSchema>;
+
+export const RasterNormalizeUniformsSchema = d.struct({
+  width: d.u32,
+  height: d.u32,
+  mode: d.u32,
+  _pad0: d.u32,
+  lowValue: d.f32,
+  invSpan: d.f32,
+  _pad1: d.vec2f,
+});
+
+export type RasterNormalizeUniformsInput = d.InferInput<typeof RasterNormalizeUniformsSchema>;
+
+export const ToneLutSchema = d.arrayOf(d.u32, CLAHE_HIST_BINS);
+export const CdfTableSchema = d.arrayOf(d.u32, CLAHE_TOTAL_HIST_ENTRIES);
+export const GlobalHistogramSchema = d.arrayOf(d.atomic(d.u32), CLAHE_TOTAL_HIST_ENTRIES);
+
+export type WorkbenchGpuBackendKind = "webgpu" | "webgl2-media-fallback" | "legacy-canvas2d";
+
+export interface WorkbenchGpuAdapterInfo {
+  readonly vendor: string | null;
+  readonly architecture: string | null;
+  readonly device: string | null;
+  readonly description: string | null;
+  readonly isFallbackAdapter: boolean | null;
+}
+
+export interface WorkbenchGpuStatus {
+  readonly requested: boolean;
+  readonly active: boolean;
+  readonly backend: WorkbenchGpuBackendKind;
+  readonly adapterVendor: string | null;
+  readonly adapterArchitecture: string | null;
+  readonly isFallbackAdapter: boolean | null;
+  readonly hasTimestampQuery: boolean;
+  readonly allocatedVramBytes: number;
+  readonly fallbackReason: string | null;
+  readonly renderedFrames: number;
+  readonly lastGpuPassMs: number | null;
+  readonly lastMainSubmitMs: number | null;
+}
+
+export interface GpuViewportTransform {
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly dpr: number;
+  readonly panX: number;
+  readonly panY: number;
+  readonly scale: number;
+}
+
+export interface GpuTileDrawEntry {
+  readonly key: string;
+  readonly image: CanvasImageSource;
+  readonly decodedWidth: number;
+  readonly decodedHeight: number;
+  readonly crop: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly world: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+}

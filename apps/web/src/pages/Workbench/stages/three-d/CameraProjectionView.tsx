@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hexToRgba } from "@/pages/Workbench/stage/colors";
-import { applyToneAndClaheToRgba } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
+import {
+  applyToneAndClaheToRgba,
+  type MediaEnhanceFullParams,
+} from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
+import { LazyMediaGpuUnderlay } from "@/pages/Workbench/engine-gpu/LazyMediaGpuUnderlay";
+import { useUnifiedWebGpuExperiment } from "@/pages/Workbench/engine-gpu/unifiedGpuExperiment";
 import type { NormalizedCameraBbox } from "@/api/generated";
 import type { SensorCalibration } from "@/types";
 
@@ -29,6 +34,15 @@ const CAMERA_IMG_EXPANDED = "h-[70vh] w-auto max-w-full object-contain";
 const CAMERA_LOADING =
   "absolute inset-0 flex items-center justify-center text-sm text-muted-foreground";
 const CAMERA_FIGCAPTION = "mt-1 text-xs text-muted-foreground text-center";
+
+const CAMERA_CLAHE_ENHANCE_PARAMS: MediaEnhanceFullParams = {
+  brightness: 1.05,
+  contrast: 1.1,
+  gamma: 1.1,
+  invert: false,
+  clahe: { enabled: true, clipLimit: 2.5, tilesX: 8, tilesY: 8 },
+  rawCssFilter: "",
+};
 
 interface CameraProjectionViewProps {
   role?: string;
@@ -1060,18 +1074,27 @@ export function CameraProjectionView({
     [interactionDisabled, manualBboxMode, seedMode, onSelectBox],
   );
 
+  const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
   const claheCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [claheReady, setClaheReady] = useState(false);
+  const [cpuClaheReady, setCpuClaheReady] = useState(false);
+  const [gpuClaheReady, setGpuClaheReady] = useState(false);
+  const claheReady = unifiedGpuEnabled ? gpuClaheReady : cpuClaheReady;
 
   useEffect(() => {
-    if (!enhanceContrast || !imageReady || !visible) {
-      setClaheReady(false);
+    if (!unifiedGpuEnabled || !enhanceContrast || !imageReady || !visible) {
+      setGpuClaheReady(false);
+    }
+  }, [enhanceContrast, imageReady, unifiedGpuEnabled, visible]);
+
+  useEffect(() => {
+    if (unifiedGpuEnabled || !enhanceContrast || !imageReady || !visible) {
+      setCpuClaheReady(false);
       return;
     }
     const img = imgRef.current;
     const outCanvas = claheCanvasRef.current;
     if (!img || !outCanvas || !img.naturalWidth || !img.naturalHeight) {
-      setClaheReady(false);
+      setCpuClaheReady(false);
       return;
     }
     const targetW = Math.min(img.naturalWidth, expanded ? 1280 : 480);
@@ -1080,25 +1103,31 @@ export function CameraProjectionView({
     outCanvas.height = targetH;
     const ctx = outCanvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) {
-      setClaheReady(false);
+      setCpuClaheReady(false);
       return;
     }
     try {
       ctx.drawImage(img, 0, 0, targetW, targetH);
       const imageData = ctx.getImageData(0, 0, targetW, targetH);
-      applyToneAndClaheToRgba(imageData.data, targetW, targetH, {
-        brightness: 1.05,
-        contrast: 1.1,
-        gamma: 1.1,
-        invert: false,
-        clahe: { enabled: true, clipLimit: 2.5, tilesX: 8, tilesY: 8 },
-      });
+      applyToneAndClaheToRgba(imageData.data, targetW, targetH, CAMERA_CLAHE_ENHANCE_PARAMS);
       ctx.putImageData(imageData, 0, 0);
-      setClaheReady(true);
+      setCpuClaheReady(true);
     } catch {
-      setClaheReady(false);
+      setCpuClaheReady(false);
     }
-  }, [displayUrl, enhanceContrast, expanded, imageReady, visible]);
+  }, [displayUrl, enhanceContrast, expanded, imageReady, unifiedGpuEnabled, visible]);
+
+  const gpuTargetW =
+    imgRef.current && imgRef.current.naturalWidth > 0
+      ? Math.min(imgRef.current.naturalWidth, expanded ? 1280 : 480)
+      : 0;
+  const gpuTargetH =
+    gpuTargetW > 0 && imgRef.current && imgRef.current.naturalHeight > 0
+      ? Math.max(
+          1,
+          Math.round((gpuTargetW * imgRef.current.naturalHeight) / imgRef.current.naturalWidth),
+        )
+      : 0;
 
   return (
     <figure
@@ -1129,15 +1158,36 @@ export function CameraProjectionView({
           onLoad={handleImgLoad}
           onError={() => setFailedImageUrl(displayUrl ?? null)}
         />
-        {enhanceContrast && (
-          <canvas
-            ref={claheCanvasRef}
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 size-full ${
-              fitToPanel || expanded ? "object-contain" : "object-cover"
-            } ${claheReady && imageReady ? "" : "opacity-0"}`}
-          />
-        )}
+        {enhanceContrast &&
+          (unifiedGpuEnabled ? (
+            <LazyMediaGpuUnderlay
+              enabled={imageReady && visible && gpuTargetW > 0 && gpuTargetH > 0}
+              sourceIdentity={`${role ?? name}::${displayUrl ?? ""}`}
+              canvasWidth={gpuTargetW}
+              canvasHeight={gpuTargetH}
+              panX={0}
+              panY={0}
+              scale={1}
+              baseImage={imgRef.current}
+              imageWidth={gpuTargetW}
+              imageHeight={gpuTargetH}
+              imageSmoothingEnabled={true}
+              mediaEnhance={CAMERA_CLAHE_ENHANCE_PARAMS}
+              dprOverride={1}
+              className={`pointer-events-none absolute inset-0 size-full ${
+                fitToPanel || expanded ? "object-contain" : "object-cover"
+              } ${claheReady && imageReady ? "" : "opacity-0"}`}
+              onPresentingChange={setGpuClaheReady}
+            />
+          ) : (
+            <canvas
+              ref={claheCanvasRef}
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 size-full ${
+                fitToPanel || expanded ? "object-contain" : "object-cover"
+              } ${claheReady && imageReady ? "" : "opacity-0"}`}
+            />
+          ))}
         {!imageReady && (imageFailed || showLoadingBadge) && (
           <span className={CAMERA_LOADING} role="status">
             {imageFailed ? (imageUrl ? "相机图像加载失败" : "当前帧无图像") : "加载相机…"}

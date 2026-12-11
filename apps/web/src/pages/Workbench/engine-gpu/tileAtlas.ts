@@ -1,0 +1,192 @@
+import { GPU_TEXTURE_USAGE, type GpuTileDrawEntry } from "./schemas";
+
+interface AtlasSlot {
+  layer: number;
+  fullKey: string | null;
+  sourceRef: CanvasImageSource | null;
+  decodedWidth: number;
+  decodedHeight: number;
+  lastUsedTick: number;
+  pinnedInCurrentFrame: boolean;
+}
+
+export interface GpuTileAtlasOptions {
+  readonly device: GPUDevice;
+  readonly initialSlotSize?: number;
+  readonly maxLayers?: number;
+  readonly onVramBytesChange?: (bytes: number) => void;
+}
+
+const DEFAULT_SLOT_SIZE = 1024;
+const DEFAULT_MAX_LAYERS = 48;
+
+function nextPowerOfTwo(value: number, minVal: number, maxVal: number): number {
+  let n = minVal;
+  while (n < value && n < maxVal) n *= 2;
+  return Math.min(n, maxVal);
+}
+
+export class GpuTileAtlas {
+  private readonly device: GPUDevice;
+  private readonly maxLayers: number;
+  private readonly onVramBytesChange?: (bytes: number) => void;
+
+  private slotWidth: number;
+  private slotHeight: number;
+  private texture: GPUTexture | null = null;
+  private view: GPUTextureView | null = null;
+  private slots: AtlasSlot[] = [];
+  private readonly keyToLayer = new Map<string, number>();
+  private tick = 0;
+
+  constructor(options: GpuTileAtlasOptions) {
+    this.device = options.device;
+    const maxDim = this.device.limits?.maxTextureDimension2D ?? 8192;
+    const maxArr = this.device.limits?.maxTextureArrayLayers ?? 256;
+    const initial = Math.min(options.initialSlotSize ?? DEFAULT_SLOT_SIZE, maxDim);
+    this.slotWidth = initial;
+    this.slotHeight = initial;
+    this.maxLayers = Math.max(4, Math.min(options.maxLayers ?? DEFAULT_MAX_LAYERS, maxArr));
+    this.onVramBytesChange = options.onVramBytesChange;
+  }
+
+  get atlasWidth(): number {
+    return this.slotWidth;
+  }
+
+  get atlasHeight(): number {
+    return this.slotHeight;
+  }
+
+  get residentTileCount(): number {
+    return this.keyToLayer.size;
+  }
+
+  get allocatedBytes(): number {
+    if (!this.texture) return 0;
+    return this.slotWidth * this.slotHeight * this.maxLayers * 4;
+  }
+
+  private ensureTexture(minWidth: number, minHeight: number): GPUTexture {
+    const maxDim = this.device.limits?.maxTextureDimension2D ?? 8192;
+    const neededW = nextPowerOfTwo(minWidth, this.slotWidth, maxDim);
+    const neededH = nextPowerOfTwo(minHeight, this.slotHeight, maxDim);
+    if (this.texture && neededW <= this.slotWidth && neededH <= this.slotHeight) {
+      return this.texture;
+    }
+
+    this.destroyTextureOnly();
+    this.slotWidth = neededW;
+    this.slotHeight = neededH;
+    this.texture = this.device.createTexture({
+      label: "workbench-gpu-tile-atlas",
+      size: [this.slotWidth, this.slotHeight, this.maxLayers],
+      format: "rgba8unorm",
+      usage:
+        GPU_TEXTURE_USAGE.TEXTURE_BINDING |
+        GPU_TEXTURE_USAGE.COPY_DST |
+        GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+    });
+    this.view = this.texture.createView({ dimension: "2d-array" });
+    this.slots = Array.from({ length: this.maxLayers }, (_, layer) => ({
+      layer,
+      fullKey: null,
+      sourceRef: null,
+      decodedWidth: 0,
+      decodedHeight: 0,
+      lastUsedTick: 0,
+      pinnedInCurrentFrame: false,
+    }));
+    this.keyToLayer.clear();
+    this.onVramBytesChange?.(this.allocatedBytes);
+    return this.texture;
+  }
+
+  getView(): GPUTextureView {
+    if (!this.view) {
+      this.ensureTexture(this.slotWidth, this.slotHeight);
+    }
+    return this.view!;
+  }
+
+  beginFrame(): void {
+    this.tick += 1;
+    for (const slot of this.slots) {
+      slot.pinnedInCurrentFrame = false;
+    }
+  }
+
+  ensureTileLayer(sourceIdentity: string, tile: GpuTileDrawEntry): number | null {
+    const w = Math.max(1, Math.floor(tile.decodedWidth));
+    const h = Math.max(1, Math.floor(tile.decodedHeight));
+    const maxDim = this.device.limits?.maxTextureDimension2D ?? 8192;
+    if (w > maxDim || h > maxDim) return null;
+
+    const tex = this.ensureTexture(w, h);
+    const fullKey = `${sourceIdentity}::${tile.key}`;
+    const existingLayer = this.keyToLayer.get(fullKey);
+    if (existingLayer !== undefined) {
+      const slot = this.slots[existingLayer];
+      if (slot && slot.sourceRef === tile.image) {
+        slot.lastUsedTick = this.tick;
+        slot.pinnedInCurrentFrame = true;
+        return existingLayer;
+      }
+    }
+
+    let victim: AtlasSlot | null = null;
+    for (const slot of this.slots) {
+      if (slot.fullKey === null) {
+        victim = slot;
+        break;
+      }
+      if (slot.pinnedInCurrentFrame) continue;
+      if (!victim || slot.lastUsedTick < victim.lastUsedTick) {
+        victim = slot;
+      }
+    }
+    if (!victim) return null;
+
+    if (victim.fullKey !== null) {
+      this.keyToLayer.delete(victim.fullKey);
+    }
+
+    this.device.queue.copyExternalImageToTexture(
+      { source: tile.image as GPUCopyExternalImageSource },
+      { texture: tex, origin: [0, 0, victim.layer] },
+      [w, h],
+    );
+
+    victim.fullKey = fullKey;
+    victim.sourceRef = tile.image;
+    victim.decodedWidth = w;
+    victim.decodedHeight = h;
+    victim.lastUsedTick = this.tick;
+    victim.pinnedInCurrentFrame = true;
+    this.keyToLayer.set(fullKey, victim.layer);
+    return victim.layer;
+  }
+
+  evictToBytes(targetBytesToFree: number): number {
+    if (!this.texture || targetBytesToFree <= 0) return 0;
+    const anyPinned = this.slots.some((s) => s.pinnedInCurrentFrame);
+    if (anyPinned) return 0;
+    const bytes = this.allocatedBytes;
+    this.destroyTextureOnly();
+    this.onVramBytesChange?.(0);
+    return bytes;
+  }
+
+  private destroyTextureOnly(): void {
+    this.texture?.destroy();
+    this.texture = null;
+    this.view = null;
+    this.slots = [];
+    this.keyToLayer.clear();
+  }
+
+  dispose(): void {
+    this.destroyTextureOnly();
+    this.onVramBytesChange?.(0);
+  }
+}

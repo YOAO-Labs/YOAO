@@ -8,5 +8,6 @@
     "pattern": "vendor-dockview-*.js",
     "max": "400 KB",
     "required": true
-  }
+  },
+  { "name": "vendor-typegpu", "pattern": "vendor-typegpu-*.js", "max": "300 KB" }
 ]

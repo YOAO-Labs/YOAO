@@ -15,6 +15,10 @@ import {
   readPointCloudWebGpuExperiment,
   writePointCloudWebGpuExperiment,
 } from "../stages/three-d/pointCloudExperiment";
+import {
+  readUnifiedWebGpuExperiment,
+  writeUnifiedWebGpuExperiment,
+} from "../engine-gpu/unifiedGpuExperiment";
 
 export type WorkbenchPreferenceSettingCategory = "common" | "image" | "video" | "pointcloud";
 export type WorkbenchSettingCategory = WorkbenchPreferenceSettingCategory | "experiment";
@@ -657,6 +661,18 @@ export const WORKBENCH_SETTING_FIELDS: WorkbenchSettingField[] = [
     control: { type: "toggle", onText: "实验已启用", offText: "Legacy" },
     read: () => readPointCloudWebGpuExperiment(),
     write: (value) => writePointCloudWebGpuExperiment(Boolean(value)),
+  },
+  {
+    key: "experiment.unifiedWebGpuEngine",
+    section: "experiments",
+    category: "experiment",
+    storage: "local",
+    label: "统一 WebGPU 媒体与渲染引擎",
+    description:
+      "仅当前浏览器，即时生效；启用零回读 WebGPU 虚拟瓦片与 Compute CLAHE 媒体底层管线，设备不支持或丢失时自动回退",
+    control: { type: "toggle", onText: "实验已启用", offText: "Legacy" },
+    read: () => readUnifiedWebGpuExperiment(),
+    write: (value) => writeUnifiedWebGpuExperiment(Boolean(value)),
   },
   {
     key: "experiment.webcodecs",

@@ -2,6 +2,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import typegpu from "unplugin-typegpu/vite";
 import { resolve } from "path";
 import { cjkFontMetricsPlugin } from "./vite-plugins/cjk-font-metrics";
 import { cspNoncePlugin } from "./vite-plugins/csp-nonce";
@@ -15,6 +16,7 @@ const minioTarget = process.env.MINIO_PROXY_TARGET || "http://localhost:9000";
 const config: Parameters<typeof defineConfig>[0] = {
   plugins: [
     cjkFontMetricsPlugin(),
+    typegpu({ include: [/src\/pages\/Workbench\/engine-gpu\//] }),
     react(),
     tailwindcss(),
     workbenchPreloadPlugin(),
@@ -47,6 +49,7 @@ const config: Parameters<typeof defineConfig>[0] = {
           if (/\/node_modules\/three\/(?:build\/three\.(?:webgpu|tsl)|webgpu|tsl)/.test(id))
             return "vendor-three-webgpu";
           if (id.includes("/node_modules/three/")) return "vendor-three";
+          if (id.includes("/node_modules/typegpu/")) return "vendor-typegpu";
         },
       },
     },

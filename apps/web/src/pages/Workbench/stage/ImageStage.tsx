@@ -77,6 +77,8 @@ import {
   resolveMediaEnhanceFullParams,
   useMediaEnhanceAdvanced,
 } from "./shared/mediaImageEnhancer";
+import { LazyMediaGpuUnderlay } from "../engine-gpu/LazyMediaGpuUnderlay";
+import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
 import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
@@ -339,6 +341,8 @@ export function ImageStage({
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const bgLayerRef = useRef<Konva.Layer>(null);
+  const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
+  const [gpuUnderlayPresenting, setGpuUnderlayPresenting] = useState(false);
   const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
   const mediaEnhanceParams = useMemo(
     () => resolveMediaEnhanceFullParams(workbenchConfig.image.cssImageFilter, mediaEnhanceAdvanced),
@@ -855,9 +859,9 @@ export function ImageStage({
   }, [containerCursor]);
 
   useEffect(() => {
-    if (resolvedImageSource?.kind === "pyramid") return;
+    if (resolvedImageSource?.kind === "pyramid" || gpuUnderlayPresenting) return;
     return attachIsolatedKonvaLayerEnhancer(bgLayerRef.current, mediaEnhanceParams);
-  }, [displayImage, mediaEnhanceParams, resolvedImageSource?.kind]);
+  }, [displayImage, gpuUnderlayPresenting, mediaEnhanceParams, resolvedImageSource?.kind]);
 
   const maskOperationPreviewBuffer = useMemo(() => {
     const preview = maskEditor?.operationPreview;
@@ -1221,6 +1225,23 @@ export function ImageStage({
         )}
 
       <div className={fitted ? styles.konvaHost : `${styles.konvaHost} ${styles.konvaHostHidden}`}>
+        <LazyMediaGpuUnderlay
+          enabled={unifiedGpuEnabled && Boolean(resolvedImageSource)}
+          sourceIdentity={imageIdentity}
+          canvasWidth={vpSize.w}
+          canvasHeight={vpSize.h}
+          panX={vp.tx}
+          panY={vp.ty}
+          scale={vp.scale}
+          baseImage={displayImage ?? null}
+          imageWidth={imgW}
+          imageHeight={imgH}
+          scheduler={resolvedImageSource?.kind === "pyramid" ? imageTiles.scheduler : null}
+          tileRevision={imageTiles.revision}
+          imageSmoothingEnabled={workbenchConfig.image.smoothImage}
+          mediaEnhance={mediaEnhanceParams}
+          onPresentingChange={setGpuUnderlayPresenting}
+        />
         <ImageCanvasStage
           hasSource={!!resolvedImageSource}
           ref={stageRef}
@@ -1244,9 +1265,10 @@ export function ImageStage({
               revision={imageTiles.revision}
               imageSmoothingEnabled={workbenchConfig.image.smoothImage}
               mediaEnhance={mediaEnhanceParams}
+              visible={!gpuUnderlayPresenting}
             />
           ) : (
-            <Layer ref={bgLayerRef} name="bg" listening={false}>
+            <Layer ref={bgLayerRef} name="bg" listening={false} visible={!gpuUnderlayPresenting}>
               {displayImage && (
                 <KonvaImage
                   image={displayImage}
