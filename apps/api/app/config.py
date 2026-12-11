@@ -27,6 +27,9 @@ _PARENTS = Path(__file__).resolve().parents
 _REPO_ROOT_ENV = (
     _PARENTS[3] / ".env" if len(_PARENTS) > 3 else Path("/nonexistent/.env")
 )
+_REPO_ROOT_ENV_LOCAL = (
+    _PARENTS[3] / ".env.local" if len(_PARENTS) > 3 else Path("/nonexistent/.env.local")
+)
 _REPO_ROOT_DUCKDB = (
     str(_PARENTS[3] / "data" / "duckdb" / "analytics.duckdb")
     if len(_PARENTS) > 3
@@ -733,7 +736,7 @@ class Settings(BaseSettings):
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     class Config:
-        env_file = str(_REPO_ROOT_ENV)
+        env_file = (str(_REPO_ROOT_ENV), str(_REPO_ROOT_ENV_LOCAL))
         extra = "ignore"
 
 
