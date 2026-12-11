@@ -273,3 +273,4 @@
 - [0206](0206-scoped-native-video-stages.md) — 原生视频通过路径 Cookie 读取有界完整核验暂存
 - [0207](0207-verified-immutable-playback-read-grants.md) — 3D 场景已核验不可变原件的短时播放读取授权
 - [0208](0208-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
+- [0209](0209-experimental-unified-webgpu-engine.md) — 跨模态统一 WebGPU 媒体计算与稳健双层渲染引擎

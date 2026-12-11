@@ -17,6 +17,7 @@ export interface TiffTileDirectory {
   readonly samplesPerPixel: number;
   readonly bitsPerSample: number;
   readonly photometric: number;
+  readonly predictor: number;
   readonly tileOffsets: readonly number[];
   readonly tileByteCounts: readonly number[];
   readonly subIfdOffsets: readonly number[];
@@ -34,6 +35,7 @@ const TAG_BITS_PER_SAMPLE = 258;
 const TAG_COMPRESSION = 259;
 const TAG_PHOTOMETRIC = 262;
 const TAG_SAMPLES_PER_PIXEL = 277;
+const TAG_PREDICTOR = 317;
 const TAG_TILE_WIDTH = 322;
 const TAG_TILE_LENGTH = 323;
 const TAG_TILE_OFFSETS = 324;
@@ -153,6 +155,7 @@ async function parseSingleIfd(
       tag === TAG_COMPRESSION ||
       tag === TAG_PHOTOMETRIC ||
       tag === TAG_SAMPLES_PER_PIXEL ||
+      tag === TAG_PREDICTOR ||
       tag === TAG_TILE_WIDTH ||
       tag === TAG_TILE_LENGTH ||
       tag === TAG_TILE_OFFSETS ||
@@ -212,6 +215,7 @@ async function parseSingleIfd(
       samplesPerPixel: tags.get(TAG_SAMPLES_PER_PIXEL)?.[0] ?? 3,
       bitsPerSample: tags.get(TAG_BITS_PER_SAMPLE)?.[0] ?? 8,
       photometric: tags.get(TAG_PHOTOMETRIC)?.[0] ?? 2,
+      predictor: tags.get(TAG_PREDICTOR)?.[0] ?? 1,
       tileOffsets,
       tileByteCounts,
       subIfdOffsets: tags.get(TAG_SUB_IFDS) ?? [],

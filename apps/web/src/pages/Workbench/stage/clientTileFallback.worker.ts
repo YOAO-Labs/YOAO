@@ -71,12 +71,35 @@ async function decodeTiffTileToBitmap(
     return { bitmap, width: bitmap.width, height: bitmap.height };
   }
 
-  const unpackedBytes =
-    dir.compression === 8 || dir.compression === 32946
-      ? await inflateDeflateBytes(rawBytes)
-      : rawBytes;
-  if (dir.compression !== 1 && dir.compression !== 8 && dir.compression !== 32946) {
+  let unpackedBytes: Uint8Array;
+  if (dir.compression === 1) {
+    unpackedBytes = rawBytes;
+  } else if (dir.compression === 8 || dir.compression === 32946) {
+    unpackedBytes = await inflateDeflateBytes(rawBytes);
+  } else if (dir.compression === 5 || dir.compression === 50000 || dir.compression === 34926) {
+    const { decompressTiffLeafTileBytes } = await import("./tiffLeafCodecs");
+    const expectedTileBytes =
+      dir.tileWidth * dir.tileHeight * dir.samplesPerPixel * Math.max(1, dir.bitsPerSample >>> 3);
+    unpackedBytes = decompressTiffLeafTileBytes(
+      rawBytes,
+      dir.compression,
+      Math.max(4096, expectedTileBytes * 2),
+    );
+  } else {
     throw new Error(`tiff_unsupported_compression_${dir.compression}`);
+  }
+
+  if (dir.predictor > 1) {
+    const { applyTiffPredictorDecode } = await import("./tiffLeafCodecs");
+    unpackedBytes = applyTiffPredictorDecode(
+      unpackedBytes,
+      dir.tileWidth,
+      dir.tileHeight,
+      dir.samplesPerPixel,
+      dir.bitsPerSample,
+      dir.predictor,
+      parsed.littleEndian,
+    );
   }
 
   const rgba = unpackTiffRawTileToRgba(

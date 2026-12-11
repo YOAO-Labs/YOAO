@@ -210,18 +210,18 @@ flowchart TD
 
 ## PR-5: Surgical leaf WASM codecs, cross-modal qualification, ADR, and documentation
 
-- [ ] **Dependencies**: Waits for `PR-2`, `PR-3`, and `PR-4`. **Review-gated before merge**.
-- [ ] **Files created or edited**:
+- [x] **Dependencies**: Waits for `PR-2`, `PR-3`, and `PR-4`. **Review-gated before merge**.
+- [x] **Files created or edited**:
   - Update `apps/web/src/pages/Workbench/stage/clientTileFallback.worker.ts` (lazy-loaded `< 50 KB` ZSTD / LZW tile decompression for scientific BigTIFF/COG fallback) and `apps/web/src/pages/Workbench/stages/three-d/geometry/pcdParser.ts` (LZF decompression for `DATA binary_compressed` PCD files).
   - Add `apps/web/scripts/benchmark-unified-webgpu.mjs` for reproducible cross-modal WebGPU qualification (`yoao-renderer-validation`).
   - Write `docs/adr/0209-experimental-unified-webgpu-engine.md`, `docs/research/53-unified-webgpu-engine-qualification.md` (with index entry in `docs/research/README.md`), `CHANGELOG.md` Unreleased entry, and synchronized user/developer docs in `YOAO-Labs/YOAO-Docs`.
-- [ ] **One concrete change**: Close the remaining CPU-only binary decompression gaps with lazy-loaded leaf codecs (`0` `wgpu`/`naga` bloat), codify the reproducible cross-modal WebGPU benchmark and device-loss fault test, and publish architectural and user documentation.
-- [ ] **Observable result**: ZSTD-compressed BigTIFFs and `binary_compressed` PCD scans decode off-thread into OPFS and `WorkbenchGpuRuntime` seamlessly, and maintainers have a single command (`pnpm --dir apps/web gpu:unified-bench`) that certifies pixel parity, frame budgets, VRAM reclamation, and non-WebGPU fallback across Image, Video, Mask, and 3D stages.
-- [ ] **Verification (Unit)**:
+- [x] **One concrete change**: Close the remaining CPU-only binary decompression gaps with lazy-loaded leaf codecs (`0` `wgpu`/`naga` bloat), codify the reproducible cross-modal WebGPU benchmark and device-loss fault test, and publish architectural and user documentation.
+- [x] **Observable result**: ZSTD-compressed BigTIFFs and `binary_compressed` PCD scans decode off-thread into OPFS and `WorkbenchGpuRuntime` seamlessly, and maintainers have a single command (`pnpm --dir apps/web gpu:unified-bench`) that certifies pixel parity, frame budgets, VRAM reclamation, and non-WebGPU fallback across Image, Video, Mask, and 3D stages.
+- [x] **Verification (Unit)**:
   - Vitest tests verify ZSTD/LZW TIFF tile decoding against reference uncompressed fixtures, `binary_compressed` LZF PCD parsing against ASCII/binary PCD fixtures, and `pnpm --filter web size` bundle limits.
-- [ ] **Verification (Live)**:
+- [x] **Verification (Live)**:
   - Full `yoao-renderer-validation` pass on real GPU hardware (Chromium Vulkan/Metal + Safari fallback + isolated browser GPU process kill recovery across Image, Video, and 3D stages), plus `node scripts/check-doc-version-prefix.mjs` and `git diff --check`.
-- [ ] **Verification (Perf)**:
+- [x] **Verification (Perf)**:
   - Metric & probe: `pnpm --dir apps/web gpu:unified-bench` executing 5+ interleaved runs per modality (4K CLAHE tiles, 4K WebCodecs video scrub, 25k-shape vector+mask pan/zoom, 3D point-cloud warm switch + `fitCuboidLimits`, and LZF 2M-point PCD decode).
   - Trunk baseline: Legacy Canvas2D / WebGL2 / JS-decoder baselines recorded in the same harness run.
   - Failure threshold: Fails if any modality regresses when `experiment.unifiedWebGpuEngine = false`, if any experimental WebGPU pass fails its `PR-1..PR-4` gate, or if lazy codec chunks exceed `100 KB` gzipped total.

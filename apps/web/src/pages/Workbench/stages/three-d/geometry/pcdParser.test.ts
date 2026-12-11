@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parsePcdPositionsFast } from "./pcdParser";
+import { compressPcdLzf, decompressPcdLzf, parsePcdPositionsFast } from "./pcdParser";
 
 function makeBinaryPcd(points: Array<[number, number, number]>): ArrayBuffer {
   const header = [
@@ -141,5 +141,69 @@ describe("parsePcdPositionsFast", () => {
     expect(parsedAscii!.nativeRgb![1]).toBeCloseTo(0);
     expect(parsedAscii!.nativeRgb![2]).toBeCloseTo(128 / 255, 4);
     expect(parsedAscii!.nativeRgb![4]).toBeCloseTo(1);
+  });
+
+  it("parses DATA binary_compressed LZF PCDs with xyz, intensity, rgb, and rejects truncated streams", () => {
+    const numPts = 256;
+    const header = [
+      "VERSION 0.7",
+      "FIELDS x y z intensity rgb",
+      "SIZE 4 4 4 4 4",
+      "TYPE F F F F U",
+      "COUNT 1 1 1 1 1",
+      `WIDTH ${numPts}`,
+      "HEIGHT 1",
+      `POINTS ${numPts}`,
+      "DATA binary_compressed",
+      "",
+    ].join("\n");
+    const headerBytes = new TextEncoder().encode(header);
+
+    const uncompressed = new Uint8Array(numPts * 20);
+    const uView = new DataView(uncompressed.buffer);
+    const xBase = 0;
+    const yBase = numPts * 4;
+    const zBase = numPts * 8;
+    const iBase = numPts * 12;
+    const rgbBase = numPts * 16;
+
+    for (let i = 0; i < numPts; i += 1) {
+      uView.setFloat32(xBase + i * 4, i * 0.25 - 10, true);
+      uView.setFloat32(yBase + i * 4, (i % 16) * 0.5, true);
+      uView.setFloat32(zBase + i * 4, Math.floor(i / 16) * 0.125, true);
+      uView.setFloat32(iBase + i * 4, (i % 8) * 10, true);
+      uView.setUint32(rgbBase + i * 4, ((i & 0xff) << 16) | 0x004080, true);
+    }
+
+    const compressed = compressPcdLzf(uncompressed);
+    expect(compressed.byteLength).toBeLessThan(uncompressed.byteLength);
+    expect(
+      decompressPcdLzf(compressed.subarray(0, compressed.byteLength - 3), uncompressed.byteLength),
+    ).toBeNull();
+
+    const fullBuf = new ArrayBuffer(headerBytes.byteLength + 8 + compressed.byteLength);
+    const fullBytes = new Uint8Array(fullBuf);
+    fullBytes.set(headerBytes, 0);
+    const sizeView = new DataView(fullBuf, headerBytes.byteLength, 8);
+    sizeView.setUint32(0, compressed.byteLength, true);
+    sizeView.setUint32(4, uncompressed.byteLength, true);
+    fullBytes.set(compressed, headerBytes.byteLength + 8);
+
+    const parsedFull = parsePcdPositionsFast(fullBuf, 1000);
+    expect(parsedFull).not.toBeNull();
+    expect(parsedFull!.totalPoints).toBe(numPts);
+    expect(parsedFull!.renderedPoints).toBe(numPts);
+    expect(parsedFull!.positions[0]).toBeCloseTo(-10);
+    expect(parsedFull!.positions[(numPts - 1) * 3]).toBeCloseTo((numPts - 1) * 0.25 - 10);
+    expect(parsedFull!.intensities![3]).toBeCloseTo(30);
+    expect(parsedFull!.nativeRgb![3 * 3]).toBeCloseTo(3 / 255, 5);
+    expect(parsedFull!.nativeRgb![3 * 3 + 1]).toBeCloseTo(0x40 / 255, 5);
+    expect(parsedFull!.nativeRgb![3 * 3 + 2]).toBeCloseTo(0x80 / 255, 5);
+
+    const parsedDecimated = parsePcdPositionsFast(fullBuf, 64);
+    expect(parsedDecimated).not.toBeNull();
+    expect(parsedDecimated!.decimateStride).toBe(4);
+    expect(parsedDecimated!.renderedPoints).toBe(64);
+    expect(parsedDecimated!.positions[3]).toBeCloseTo(4 * 0.25 - 10);
   });
 });

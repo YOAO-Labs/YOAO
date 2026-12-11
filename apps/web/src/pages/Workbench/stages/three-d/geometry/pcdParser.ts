@@ -61,7 +61,9 @@ function parsePcdHeader(bytes: Uint8Array): PcdHeader | null {
   return { dataOffset, dataFormat, points, fields, sizes, types, counts };
 }
 
-function decompressLzf(src: Uint8Array, expectedLen: number): Uint8Array | null {
+export function decompressPcdLzf(src: Uint8Array, expectedLen: number): Uint8Array | null {
+  if (!Number.isInteger(expectedLen) || expectedLen < 0) return null;
+  if (expectedLen === 0) return src.length === 0 ? new Uint8Array(0) : null;
   const out = new Uint8Array(expectedLen);
   let inPos = 0;
   let outPos = 0;
@@ -75,7 +77,7 @@ function decompressLzf(src: Uint8Array, expectedLen: number): Uint8Array | null 
       inPos += literalLen;
       outPos += literalLen;
     } else {
-      let len = ctrl >> 5;
+      let len = ctrl >>> 5;
       let ref = outPos - ((ctrl & 0x1f) << 8) - 1;
       if (inPos >= inLen) return null;
       if (len === 7) {
@@ -85,12 +87,97 @@ function decompressLzf(src: Uint8Array, expectedLen: number): Uint8Array | null 
       ref -= src[inPos++];
       len += 2;
       if (ref < 0 || outPos + len > expectedLen) return null;
-      for (let i = 0; i < len; i += 1) {
-        out[outPos++] = out[ref++];
+      if (outPos - ref >= len) {
+        out.copyWithin(outPos, ref, ref + len);
+        outPos += len;
+      } else {
+        for (let i = 0; i < len; i += 1) {
+          out[outPos++] = out[ref++];
+        }
       }
     }
   }
+  if (outPos !== expectedLen) return null;
   return out;
+}
+
+export function compressPcdLzf(src: Uint8Array): Uint8Array {
+  const inLen = src.length;
+  if (inLen === 0) return new Uint8Array(0);
+  const hashLog = 15;
+  const hashTable = new Int32Array(1 << hashLog).fill(-1);
+  const out = new Uint8Array(inLen + Math.ceil(inLen / 31) + 16);
+  let inPos = 0;
+  let outPos = 0;
+  let litCount = 0;
+  let litCtrlPos = 0;
+
+  const flushLiterals = (): void => {
+    if (litCount > 0) {
+      out[litCtrlPos] = litCount - 1;
+      litCount = 0;
+    }
+  };
+
+  const emitLiteral = (byteVal: number): void => {
+    if (litCount === 0) {
+      litCtrlPos = outPos++;
+    }
+    out[outPos++] = byteVal;
+    litCount += 1;
+    if (litCount === 32) {
+      flushLiterals();
+    }
+  };
+
+  const hashAt = (idx: number): number => {
+    const v = (src[idx] << 16) | (src[idx + 1] << 8) | src[idx + 2];
+    return (((v >>> (24 - hashLog)) - v * 5) & ((1 << hashLog) - 1)) >>> 0;
+  };
+
+  while (inPos < inLen) {
+    if (inPos + 3 <= inLen) {
+      const h = hashAt(inPos);
+      const ref = hashTable[h];
+      hashTable[h] = inPos;
+      const dist = inPos - ref - 1;
+      if (
+        ref >= 0 &&
+        dist < 8192 &&
+        src[ref] === src[inPos] &&
+        src[ref + 1] === src[inPos + 1] &&
+        src[ref + 2] === src[inPos + 2]
+      ) {
+        const maxLen = Math.min(264, inLen - inPos);
+        let len = 3;
+        while (len < maxLen && src[ref + len] === src[inPos + len]) {
+          len += 1;
+        }
+        flushLiterals();
+        const adjLen = len - 2;
+        if (adjLen < 7) {
+          out[outPos++] = (adjLen << 5) | (dist >>> 8);
+        } else {
+          out[outPos++] = (7 << 5) | (dist >>> 8);
+          out[outPos++] = adjLen - 7;
+        }
+        out[outPos++] = dist & 0xff;
+        const limit = Math.min(inPos + len, inLen - 2);
+        for (let k = inPos + 1; k < limit; k += 1) {
+          hashTable[hashAt(k)] = k;
+        }
+        inPos += len;
+        continue;
+      }
+    }
+    emitLiteral(src[inPos++]);
+  }
+  flushLiterals();
+  return out.subarray(0, outPos);
+}
+
+function decompressLzf(src: Uint8Array, expectedLen: number): Uint8Array | null {
+  return decompressPcdLzf(src, expectedLen);
 }
 
 function readScalar(view: DataView, byteOffset: number, type: string, size: number): number {

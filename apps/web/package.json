@@ -34,6 +34,7 @@
     "size": "node scripts/check-bundle-size.mjs",
     "video:bench": "node scripts/video-bench/run-video-bench.mjs",
     "pointcloud:renderer-bench": "node scripts/benchmark-pointcloud-renderer.mjs",
+    "gpu:unified-bench": "node scripts/benchmark-unified-webgpu.mjs",
     "image:bench": "node scripts/image-bench/run-image-bench.mjs",
     "image:seeds": "node scripts/image-bench/fetch-real-large-images.mjs",
     "mask:bench": "node scripts/benchmark-image-raster-mask.mjs",
