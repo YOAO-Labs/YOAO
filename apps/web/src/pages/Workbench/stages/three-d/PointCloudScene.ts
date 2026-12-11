@@ -177,9 +177,12 @@ export interface PointCloudSceneOptions {
   getVisibleRegions?: PointCloudVisibleRegions;
 }
 
+const AXIS_GIZMO_CAMERA_DISTANCE = 6.2;
+
 export class PointCloudScene {
   private renderer: PointCloudRenderer;
   private readonly rendererStatus: PointCloudRendererStatus;
+  private readonly pixelRatio: number;
   private scene: THREE.Scene;
   private perspectiveCamera: THREE.PerspectiveCamera;
   private orthoCamera: THREE.OrthographicCamera;
@@ -323,6 +326,7 @@ export class PointCloudScene {
     this.renderer = surface.renderer;
     this.rendererStatus = surface.status;
     const pixelRatio = Math.min(window.devicePixelRatio, 2);
+    this.pixelRatio = pixelRatio;
     this.renderer.setPixelRatio(pixelRatio);
     this.surfaceWidth = this.renderSurface.clientWidth;
     this.surfaceHeight = this.renderSurface.clientHeight;
@@ -484,6 +488,11 @@ export class PointCloudScene {
     targetCam.up.copy(prev.up);
     targetCam.near = prev.near;
     targetCam.far = prev.far;
+    const useAttenuation = next === "perspective";
+    this.webGpuPointLayer?.setSizeAttenuation(useAttenuation);
+    for (const neighbor of this.neighborPoints) {
+      neighbor.webGpuLayer?.setSizeAttenuation(useAttenuation);
+    }
     const { clientWidth: w, clientHeight: h } = this.container;
     this.syncCameraProjectionAspect(w || 1, h || 1);
     targetCam.updateProjectionMatrix();
@@ -563,15 +572,21 @@ export class PointCloudScene {
                   (this.orthoCamera.top - this.orthoCamera.bottom) /
                     Math.max(this.orthoCamera.zoom, 0.05),
                   mainRect.height,
+                  this.perspectiveCamera.fov,
+                  this.pixelRatio,
                 )
               : (this.pointSize * mainRect.height) / canvasRect.height;
           if (this.webGpuPointLayer) this.webGpuPointLayer.setPointSize(pointSize);
           else if (this.points) {
             ((this.points as THREE.Points).material as THREE.PointsMaterial).size = pointSize;
           }
+          const neighborPointSize =
+            this.projectionMode === "ortho"
+              ? Math.max(1 / this.pixelRatio, pointSize * 0.8)
+              : pointSize * 0.8;
           for (const neighbor of this.neighborPoints) {
-            if (neighbor.material) neighbor.material.size = pointSize * 0.8;
-            neighbor.webGpuLayer?.setPointSize(pointSize * 0.8);
+            if (neighbor.material) neighbor.material.size = neighborPointSize;
+            neighbor.webGpuLayer?.setPointSize(neighborPointSize);
           }
           const viewport = setClientCameraViewport(
             this.camera,
@@ -713,7 +728,7 @@ export class PointCloudScene {
     const rect = computeAxisGizmoRect(mainRect);
     const offset = new THREE.Vector3().copy(this.camera.position).sub(this.controls.target);
     if (offset.lengthSq() < 1e-6) offset.set(2, -3, 2);
-    this.axisCamera.position.copy(offset.normalize().multiplyScalar(5));
+    this.axisCamera.position.copy(offset.normalize().multiplyScalar(AXIS_GIZMO_CAMERA_DISTANCE));
     this.axisCamera.up.copy(this.camera.up);
     this.axisCamera.lookAt(0, 0, 0);
     this.axisCamera.updateProjectionMatrix();
@@ -846,7 +861,7 @@ export class PointCloudScene {
       geom.setDrawRange(0, rendered);
       webGpuLayer = this.createWebGpuLayer!(geom, {
         pointSize: this.pointSize,
-        sizeAttenuation: true,
+        sizeAttenuation: this.projectionMode === "perspective",
         selection: true,
         clipping: true,
       });
@@ -1025,12 +1040,13 @@ export class PointCloudScene {
     if (!mainRect.width || !mainRect.height) return null;
     const offset = new THREE.Vector3().copy(this.camera.position).sub(this.controls.target);
     if (offset.lengthSq() < 1e-6) offset.set(2, -3, 2);
-    this.axisCamera.position.copy(offset.normalize().multiplyScalar(5));
+    this.axisCamera.position.copy(offset.normalize().multiplyScalar(AXIS_GIZMO_CAMERA_DISTANCE));
     this.axisCamera.up.copy(this.camera.up);
     this.axisCamera.lookAt(0, 0, 0);
     this.axisCamera.updateProjectionMatrix();
     const gizmoRect = computeAxisGizmoRect(mainRect);
-    return pickAxisGizmoView(clientX, clientY, gizmoRect, this.axisCamera);
+    const hitRadiusPx = Math.max(11, Math.round(gizmoRect.width * 0.18));
+    return pickAxisGizmoView(clientX, clientY, gizmoRect, this.axisCamera, hitRadiusPx);
   }
 
   setLockedOrbitTarget(center: [number, number, number] | null) {
@@ -2285,7 +2301,7 @@ export class PointCloudScene {
       } else {
         webGpuLayer = this.createWebGpuLayer!(geom, {
           pointSize: this.pointSize * 0.8,
-          sizeAttenuation: true,
+          sizeAttenuation: this.projectionMode === "perspective",
           color,
           opacity: neighborOpacity(f.distance),
           depthWrite: false,

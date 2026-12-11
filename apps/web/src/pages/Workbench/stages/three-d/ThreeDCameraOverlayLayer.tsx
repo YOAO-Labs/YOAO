@@ -17,7 +17,11 @@ import type { SceneBox } from "./PointCloudScene";
 import type { Anchor } from "./geometry/cameraAnchor";
 import type { SeedRect } from "./geometry/frustum";
 import type { Psr } from "./geometry/triview";
-import { ANCHOR_CLASS, CAMERA_STACK_VISIBLE } from "./ThreeDWorkbench.helpers";
+import {
+  CAMERA_STACK_VISIBLE,
+  HORIZONTAL_ANCHOR_CLASS,
+  SIDE_RAIL_ANCHORS,
+} from "./ThreeDWorkbench.helpers";
 
 const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
@@ -30,6 +34,12 @@ const DELETE_BTN =
 const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
 const CAM_GROUP =
   "absolute flex gap-2.5 max-h-[calc(100%-var(--top-toolbar-height)-48px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+const SIDE_RAIL_BASE =
+  "absolute top-[calc(var(--top-toolbar-height)+8px)] bottom-[88px] flex flex-col justify-center gap-2.5 overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+const SIDE_RAIL_CLASS = {
+  left: `${SIDE_RAIL_BASE} left-3 items-start`,
+  right: `${SIDE_RAIL_BASE} right-3 items-end`,
+} as const;
 const CAM_MODAL =
   "fixed left-[var(--camera-edit-left)] top-[var(--camera-edit-top)] w-[var(--camera-edit-width)] h-[var(--camera-edit-height)] z-workbench-modal flex items-center justify-center bg-black/70";
 const CAM_MODAL_BODY =
@@ -180,56 +190,79 @@ export function ThreeDCameraOverlayLayer({
   onCancelCameraEdit,
   onCameraEditError,
 }: ThreeDCameraOverlayLayerProps) {
+  const groupMap = new Map(cameraGroups);
+  const renderCameraPanel = (cam: ThreeDCameraViewItem, index: number) => (
+    <FloatingCameraPanel
+      key={cam.role}
+      role={cam.role}
+      name={cam.name}
+      imageUrl={cam.image_url}
+      imageContentId={extractOriginalContentId(cam.image_url, cam.original_identity)}
+      imageFrameIndex={frameIndex}
+      playbackActive={playbackActive}
+      onDisplayedImageChange={onDisplayedImageChange}
+      calibration={cam.calibration}
+      boxes={boxes}
+      highlightedIds={highlightedIds}
+      onSelectBox={onSelectBox}
+      bestForSelected={cam.role === bestCameraRole}
+      pointPositions={pointPositions}
+      showDepth={depthOn}
+      pointDensity={cameraPointDensity}
+      onCyclePointDensity={onCycleCameraPointDensity}
+      enhanceContrast={cameraEnhanceContrast}
+      onToggleEnhanceContrast={onToggleCameraEnhanceContrast}
+      onMoveToCameraPose={
+        onMoveToCameraPose && cam.calibration
+          ? () => onMoveToCameraPose(cam.calibration!)
+          : undefined
+      }
+      onEnlarge={() => setEnlargedRole(cam.role)}
+      autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
+      dragBounds={qualitySafeFloatBounds}
+      position={
+        cameraPanels[cam.role]?.x != null && cameraPanels[cam.role]?.y != null
+          ? {
+              x: cameraPanels[cam.role]!.x!,
+              y: cameraPanels[cam.role]!.y!,
+            }
+          : null
+      }
+      collapsed={cameraPanels[cam.role]?.collapsed}
+      onPositionChange={onCameraPanelPosition}
+      onCollapsedChange={onCameraPanelCollapsed}
+      onDockAll={onDockAllCameras}
+      layoutDisabled={layoutDisabled}
+    />
+  );
+
+  const horizontalGroups = (["top", "bottom", "overflow"] as const)
+    .map((anchor) => [anchor, groupMap.get(anchor) ?? []] as const)
+    .filter(([, cams]) => cams.length > 0);
+  const sideRails = (["left", "right"] as const)
+    .map((side) => {
+      const items: Array<{ cam: ThreeDCameraViewItem; index: number }> = [];
+      for (const anchor of SIDE_RAIL_ANCHORS[side]) {
+        const cams = groupMap.get(anchor);
+        if (!cams) continue;
+        cams.forEach((cam, index) => items.push({ cam, index }));
+      }
+      return [side, items] as const;
+    })
+    .filter(([, items]) => items.length > 0);
+
   return (
     <>
       {showFloatingPanels && (
         <div className={CAMERA_LAYER} data-testid="camera-panel-layer">
-          {cameraGroups.map(([anchor, cams]) => (
-            <div key={anchor} className={`${CAM_GROUP} ${ANCHOR_CLASS[anchor]}`}>
-              {cams.map((cam, index) => (
-                <FloatingCameraPanel
-                  key={cam.role}
-                  role={cam.role}
-                  name={cam.name}
-                  imageUrl={cam.image_url}
-                  imageContentId={extractOriginalContentId(cam.image_url, cam.original_identity)}
-                  imageFrameIndex={frameIndex}
-                  playbackActive={playbackActive}
-                  onDisplayedImageChange={onDisplayedImageChange}
-                  calibration={cam.calibration}
-                  boxes={boxes}
-                  highlightedIds={highlightedIds}
-                  onSelectBox={onSelectBox}
-                  bestForSelected={cam.role === bestCameraRole}
-                  pointPositions={pointPositions}
-                  showDepth={depthOn}
-                  pointDensity={cameraPointDensity}
-                  onCyclePointDensity={onCycleCameraPointDensity}
-                  enhanceContrast={cameraEnhanceContrast}
-                  onToggleEnhanceContrast={onToggleCameraEnhanceContrast}
-                  onMoveToCameraPose={
-                    onMoveToCameraPose && cam.calibration
-                      ? () => onMoveToCameraPose(cam.calibration!)
-                      : undefined
-                  }
-                  onEnlarge={() => setEnlargedRole(cam.role)}
-                  autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
-                  dragBounds={qualitySafeFloatBounds}
-                  position={
-                    cameraPanels[cam.role]?.x != null && cameraPanels[cam.role]?.y != null
-                      ? {
-                          x: cameraPanels[cam.role]!.x!,
-                          y: cameraPanels[cam.role]!.y!,
-                        }
-                      : null
-                  }
-                  collapsed={cameraPanels[cam.role]?.collapsed}
-                  onPositionChange={onCameraPanelPosition}
-                  onCollapsedChange={onCameraPanelCollapsed}
-                  onDockAll={onDockAllCameras}
-                  layoutDisabled={layoutDisabled}
-                />
-              ))}
+          {horizontalGroups.map(([anchor, cams]) => (
+            <div key={anchor} className={`${CAM_GROUP} ${HORIZONTAL_ANCHOR_CLASS[anchor]}`}>
+              {cams.map((cam, index) => renderCameraPanel(cam, index))}
+            </div>
+          ))}
+          {sideRails.map(([side, items]) => (
+            <div key={side} data-camera-rail={side} className={SIDE_RAIL_CLASS[side]}>
+              {items.map(({ cam, index }) => renderCameraPanel(cam, index))}
             </div>
           ))}
         </div>

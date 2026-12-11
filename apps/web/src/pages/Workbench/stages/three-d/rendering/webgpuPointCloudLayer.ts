@@ -24,6 +24,7 @@ export interface WebGpuPointCloudLayer {
   updatePointData(positions: Float32Array, colors: Float32Array): boolean;
   setPointCount(count: number): void;
   setPointSize(size: number): void;
+  setSizeAttenuation(enabled: boolean): void;
   setClippingPlanes(planes: THREE.Plane[]): void;
   setSelection(indices: readonly number[] | null, pointIndexStride: number): void;
   setCameraColorization(samples: readonly GpuCameraTextureSample[] | null): void;
@@ -93,6 +94,9 @@ export function createWebGpuPointCloudLayer(
   const positionNode = instancedBufferAttribute(position) as unknown as Node<"vec3">;
   material.positionNode = positionNode;
   material.sizeNode = sizeNode;
+  const baseCustomProgramCacheKey = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () =>
+    `${baseCustomProgramCacheKey()}:att=${material.sizeAttenuation ? 1 : 0}`;
 
   let baseColorNode: Node<"vec3">;
   let selectionNode: Node<"float"> | null = null;
@@ -161,6 +165,11 @@ export function createWebGpuPointCloudLayer(
     setPointSize(size) {
       sizeNode.value = size;
       material.size = size;
+    },
+    setSizeAttenuation(enabled) {
+      if (material.sizeAttenuation === enabled) return;
+      material.sizeAttenuation = enabled;
+      material.needsUpdate = true;
     },
     setClippingPlanes(planes) {
       if (clippingGroup) {

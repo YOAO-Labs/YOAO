@@ -35,7 +35,7 @@ const ICON_BTN_CLASS =
 
 const ACTIVE_BTN_CLASS = "bg-selected text-foreground";
 
-const SLOT_WIDTH_PX = 84;
+const SLOT_WIDTH_PX = 68;
 
 export interface ViewportDisplayHeaderProps {
   surface: ViewportDisplaySurface;
@@ -62,7 +62,12 @@ export function ViewportDisplayHeader({
     loadViewportDisplayPins(userId, surface),
   );
   const [barWidth, setBarWidth] = useState<number>(1280);
+  const [reservedWidth, setReservedWidth] = useState<number>(180);
   const barRef = useRef<HTMLDivElement>(null);
+  const leadingRef = useRef<HTMLDivElement>(null);
+  const trailingRef = useRef<HTMLDivElement>(null);
+  const hasLeading = Boolean(leadingSlot);
+  const hasTrailing = Boolean(trailingSlot);
 
   useEffect(() => {
     setPins(loadViewportDisplayPins(userId, surface));
@@ -93,16 +98,24 @@ export function ViewportDisplayHeader({
     if (!el) return;
     const syncWidth = () => {
       const w = el.getBoundingClientRect().width;
-      if (w > 0) setBarWidth(w);
+      if (w > 0) setBarWidth((prev) => (prev === w ? prev : w));
+      const leadingW = leadingRef.current?.getBoundingClientRect().width ?? 0;
+      const trailingW = trailingRef.current?.getBoundingClientRect().width ?? 0;
+      if (leadingW > 0 || trailingW > 0) {
+        const nextReserved = Math.max(120, Math.ceil(leadingW + trailingW + 56));
+        setReservedWidth((prev) => (prev === nextReserved ? prev : nextReserved));
+      } else {
+        setReservedWidth((prev) => (prev === 180 ? prev : 180));
+      }
     };
     syncWidth();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width > 0) setBarWidth(entry.contentRect.width);
-    });
+    const observer = new ResizeObserver(syncWidth);
     observer.observe(el);
+    if (leadingRef.current) observer.observe(leadingRef.current);
+    if (trailingRef.current) observer.observe(trailingRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [hasLeading, hasTrailing]);
 
   const updatePins = useCallback(
     (next: ViewportDisplayPinMap) => {
@@ -137,7 +150,7 @@ export function ViewportDisplayHeader({
     [controls, renderControl],
   );
 
-  const maxSlots = Math.max(2, Math.floor(Math.max(240, barWidth - 180) / SLOT_WIDTH_PX));
+  const maxSlots = Math.max(1, Math.floor(Math.max(120, barWidth - reservedWidth) / SLOT_WIDTH_PX));
   const visibleIds = useMemo(
     () =>
       new Set(
@@ -185,10 +198,10 @@ export function ViewportDisplayHeader({
       className={cn(BAR_CLASS, className)}
     >
       {leadingSlot && (
-        <>
-          <div className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">{leadingSlot}</div>
+        <div ref={leadingRef} className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">
+          {leadingSlot}
           <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-        </>
+        </div>
       )}
 
       <Popover>
@@ -286,7 +299,7 @@ export function ViewportDisplayHeader({
       </div>
 
       {trailingSlot && (
-        <div className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">
+        <div ref={trailingRef} className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">
           <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
           {trailingSlot}
         </div>

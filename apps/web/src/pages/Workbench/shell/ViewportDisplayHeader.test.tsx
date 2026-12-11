@@ -59,6 +59,68 @@ describe("ViewportDisplayHeader", () => {
     expect(onZoomOut).toHaveBeenCalledTimes(1);
     expect(onFit).toHaveBeenCalledTimes(1);
   });
+
+  it("folds lower-priority pinned controls when trailingSlot reserves horizontal space", () => {
+    window.localStorage.clear();
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute("data-testid") === "viewport-display-header-3d") {
+          return {
+            width: 560,
+            height: 28,
+            top: 0,
+            left: 0,
+            right: 560,
+            bottom: 28,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          };
+        }
+        if (this.querySelector('[data-testid="trailing-status"]')) {
+          return {
+            width: 280,
+            height: 24,
+            top: 0,
+            left: 280,
+            right: 560,
+            bottom: 24,
+            x: 280,
+            y: 0,
+            toJSON: () => ({}),
+          };
+        }
+        return {
+          width: 0,
+          height: 0,
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+    try {
+      render(
+        <ViewportDisplayHeader
+          surface="3d"
+          userId="narrow-user"
+          renderControl={(id) => <span data-testid={`ctrl-${id}`}>{id}</span>}
+          trailingSlot={<span data-testid="trailing-status">Legacy WebGL2 34,688 点</span>}
+        />,
+      );
+
+      expect(screen.getByTestId("trailing-status")).toBeInTheDocument();
+      expect(screen.getByTestId("viewport-display-pin-trigger")).toHaveTextContent(/\+\d+/);
+      expect(screen.getByTestId("ctrl-pointSize")).toBeInTheDocument();
+      expect(screen.queryByTestId("ctrl-aoiBox")).not.toBeInTheDocument();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });
 
 describe("Topbar Tier 1 & ReviewDiffModeControl", () => {

@@ -28,21 +28,33 @@ describe("viewNavigation", () => {
     expect(frustum.right).toBeCloseTo(halfHeight * (16 / 9), 5);
   });
 
-  it("scales ortho point size pixels proportionally to viewport and zoom", () => {
-    const px = computeOrthoPointSizePixels(0.1, 20, 1000);
-    expect(px).toBeCloseTo(5, 5);
-    expect(computeOrthoPointSizePixels(0.01, 200, 500)).toBeGreaterThanOrEqual(1.75);
+  it("matches perspective point pixel size in ortho BEV and clamps to physical pixel floor", () => {
+    const dist = 20;
+    const fov = 60;
+    const orthoSpanY = orthoHalfHeightFromPerspective(dist, fov) * 2;
+    const perspectiveCssPx = (0.1 * (1000 * 0.5)) / dist;
+    const orthoCssPx = computeOrthoPointSizePixels(0.1, orthoSpanY, 1000, fov, 1);
+    expect(orthoCssPx).toBeCloseTo(perspectiveCssPx, 5);
+
+    expect(computeOrthoPointSizePixels(0.01, 200, 500, 60, 1)).toBeCloseTo(1, 5);
+    expect(computeOrthoPointSizePixels(0.01, 200, 500, 60, 2)).toBeCloseTo(0.5, 5);
+    expect(computeOrthoPointSizePixels(0.5, 2, 1000, 60, 2)).toBe(10);
   });
 
-  it("picks the frontmost axis gizmo tip when clicked", () => {
+  it("places a compact axis gizmo flush at bottom-left and picks the frontmost tip when clicked", () => {
     const axisCamera = new THREE.PerspectiveCamera(35, 1, 0.1, 20);
-    axisCamera.position.set(0, -5, 0);
+    axisCamera.position.set(0, -6.2, 0);
     axisCamera.up.set(0, 0, 1);
     axisCamera.lookAt(0, 0, 0);
     axisCamera.updateProjectionMatrix();
     axisCamera.updateMatrixWorld(true);
 
     const rect = computeAxisGizmoRect({ left: 0, top: 0, width: 1000, height: 800 });
+    expect(rect.width).toBeLessThanOrEqual(76);
+    expect(rect.width).toBeGreaterThanOrEqual(58);
+    expect(rect.left).toBe(6);
+    expect(800 - (rect.top + rect.height)).toBe(6);
+
     const projectedZ = new THREE.Vector3(0, 0, 1.48).project(axisCamera);
     const sx = rect.left + (projectedZ.x + 1) * 0.5 * rect.width;
     const sy = rect.top + (1 - projectedZ.y) * 0.5 * rect.height;

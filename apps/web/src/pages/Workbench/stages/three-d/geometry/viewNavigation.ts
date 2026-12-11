@@ -107,10 +107,20 @@ export function computeOrthoPointSizePixels(
   pointSizeMeters: number,
   orthoSpanY: number,
   viewportHeightPx: number,
+  perspectiveFovDeg = 60,
+  pixelRatio = 1,
 ): number {
   const safeSpan = Math.max(0.5, orthoSpanY);
-  const raw = (pointSizeMeters * Math.max(1, viewportHeightPx)) / safeSpan;
-  return THREE.MathUtils.clamp(raw, 1.75, 18);
+  const safeFov = Math.min(
+    170,
+    Math.max(5, Number.isFinite(perspectiveFovDeg) ? perspectiveFovDeg : 60),
+  );
+  const safeDpr = Math.max(1, Number.isFinite(pixelRatio) ? pixelRatio : 1);
+  const raw =
+    (pointSizeMeters * Math.max(1, viewportHeightPx) * Math.tan((safeFov * Math.PI) / 360)) /
+    safeSpan;
+  const minCssPx = 1 / safeDpr;
+  return THREE.MathUtils.clamp(raw, minCssPx, 10);
 }
 
 export interface AxisGizmoRect {
@@ -122,11 +132,11 @@ export interface AxisGizmoRect {
 
 export function computeAxisGizmoRect(mainRect: AxisGizmoRect): AxisGizmoRect {
   const size = Math.min(
-    128,
-    Math.max(96, Math.floor(Math.min(mainRect.width, mainRect.height) * 0.18)),
+    76,
+    Math.max(58, Math.floor(Math.min(mainRect.width, mainRect.height) * 0.1)),
   );
-  const margin = 14;
-  const bottomMargin = 54;
+  const margin = 6;
+  const bottomMargin = 6;
   return {
     left: mainRect.left + margin,
     top: mainRect.top + mainRect.height - bottomMargin - size,

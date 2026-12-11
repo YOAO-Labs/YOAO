@@ -106,4 +106,33 @@ describe("webgpuPointCloudLayer", () => {
     layer.dispose();
     geometry.dispose();
   });
+
+  it("toggles sizeAttenuation and changes program cache key for ortho BEV switching", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute([1, 1, 1], 3));
+
+    const layer = createWebGpuPointCloudLayer(geometry, {
+      pointSize: 0.06,
+      sizeAttenuation: true,
+    });
+    const material = (layer.object as THREE.Sprite).material as THREE.Material & {
+      sizeAttenuation?: boolean;
+      customProgramCacheKey: () => string;
+    };
+    const perspKey = material.customProgramCacheKey();
+    const versionBefore = material.version;
+
+    layer.setSizeAttenuation(false);
+    expect(material.sizeAttenuation).toBe(false);
+    expect(material.version).toBeGreaterThan(versionBefore);
+    expect(material.customProgramCacheKey()).not.toBe(perspKey);
+
+    layer.setSizeAttenuation(true);
+    expect(material.sizeAttenuation).toBe(true);
+    expect(material.customProgramCacheKey()).toBe(perspKey);
+
+    layer.dispose();
+    geometry.dispose();
+  });
 });

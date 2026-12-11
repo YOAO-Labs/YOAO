@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import * as THREE from "three";
 import type { AnnotationResponse, Box3DGeometry, SensorCalibration } from "@/types";
 import type { Psr } from "./geometry/triview";
-import { cameraAnchor, type Anchor } from "./geometry/cameraAnchor";
+import { cameraAnchor } from "./geometry/cameraAnchor";
 import type { CameraSample } from "./geometry/colorize";
 import type { LidarAxisConvention } from "./geometry/axisConvention";
 import { LIDAR_BOX_3D_TOOL_UNIT } from "./geometry/box3dAttributes";
@@ -184,15 +184,14 @@ export function frontCameraForward(
   return n < 1e-3 ? null : [x / n, y / n];
 }
 
-export const ANCHOR_CLASS: Record<Anchor, string> = {
+export const SIDE_RAIL_ANCHORS = {
+  left: ["top-left", "left", "bottom-left"] as const,
+  right: ["top-right", "right", "bottom-right"] as const,
+};
+
+export const HORIZONTAL_ANCHOR_CLASS: Readonly<Record<"top" | "bottom" | "overflow", string>> = {
   top: "top-3 left-0 right-0 justify-center flex-row",
   bottom: "bottom-3 left-0 right-0 justify-center flex-row",
-  left: "left-3 top-[var(--top-toolbar-height)] bottom-3 justify-center flex-col",
-  right: "right-3 top-[var(--top-toolbar-height)] bottom-3 justify-center flex-col",
-  "top-left": "top-[30%] left-3 flex-col",
-  "top-right": "top-[30%] right-3 flex-col",
-  "bottom-left": "bottom-[30%] left-3 flex-col",
-  "bottom-right": "bottom-[30%] right-3 flex-col",
   overflow: "bottom-3 left-0 right-0 justify-center flex-row",
 };
 

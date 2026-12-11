@@ -50,6 +50,11 @@ export interface ThreeDToolBarProps {
   onFitYaw: () => void;
   onFlipHeading: () => void;
   activeClass: string;
+  canPlaceBox?: boolean;
+  boxPlaceClass?: string | null;
+  boxCreationSaving?: boolean;
+  boxCreationIssue?: string | null;
+  isBoxSelecting?: boolean;
   activeClassBoxSize?: readonly [number, number, number];
   onChangeActiveClassBoxSize?: (size: [number, number, number]) => void;
   onResetActiveClassBoxSize?: () => void;
@@ -104,6 +109,11 @@ export function ThreeDToolBar({
   onFitYaw,
   onFlipHeading,
   activeClass,
+  canPlaceBox = true,
+  boxPlaceClass,
+  boxCreationSaving = false,
+  boxCreationIssue = null,
+  isBoxSelecting = false,
   activeClassBoxSize,
   onChangeActiveClassBoxSize,
   onResetActiveClassBoxSize,
@@ -291,6 +301,15 @@ export function ThreeDToolBar({
   }
 
   if (tool === "box") {
+    const resolvedBoxClass = boxPlaceClass ?? activeClass;
+    const creationPhase = boxCreationSaving
+      ? "saving"
+      : boxCreationIssue
+        ? "error"
+        : isBoxSelecting
+          ? "drawing"
+          : "armed";
+
     return (
       <ContextToolbar
         key="3d:box"
@@ -299,15 +318,33 @@ export function ThreeDToolBar({
         panelSize="compact"
         summaryLabel="3D 连续建框设置"
         summary={
-          <>
+          <span
+            data-testid={canPlaceBox ? "three-d-creation-status" : undefined}
+            data-phase={canPlaceBox ? creationPhase : undefined}
+            className="inline-flex items-center gap-2 leading-none"
+          >
             <StaticToolIcon id="3d-box" group="threed" />
-            <span className="font-medium">连续建框</span>
-            {activeClass && (
-              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium leading-none text-primary">
-                {activeClass}
+            {boxCreationIssue ? (
+              <span className="truncate font-medium text-status-danger" title={boxCreationIssue}>
+                {boxCreationIssue}
               </span>
+            ) : (
+              <>
+                <span className="font-medium">连续建框</span>
+                {resolvedBoxClass && (
+                  <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-xs font-medium leading-none text-primary">
+                    {resolvedBoxClass}
+                  </span>
+                )}
+                {boxCreationSaving && (
+                  <span className="text-xs leading-none text-status-caution">保存中…</span>
+                )}
+                {!boxCreationSaving && isBoxSelecting && (
+                  <span className="text-xs leading-none text-muted-foreground">拟合中…</span>
+                )}
+              </>
             )}
-          </>
+          </span>
         }
         quickActions={[
           {
@@ -603,7 +640,10 @@ export function ThreeDToolBar({
       panelSize="compact"
       summaryLabel="3D 测量状态"
       summary={
-        <>
+        <span
+          data-testid="measurement-status"
+          className="inline-flex items-center gap-2 leading-none"
+        >
           <StaticToolIcon id="3d-measure" group="threed" />
           <span className="font-medium">测量</span>
           <span className="text-xs leading-none tabular-nums text-muted-foreground">
@@ -611,7 +651,7 @@ export function ThreeDToolBar({
               ? `${measurementDraftSummary.distance3d.toFixed(2)} m · ${measurementDraftCount} 点`
               : `${completedMeasurements.length} 条`}
           </span>
-        </>
+        </span>
       }
       quickActions={[
         {

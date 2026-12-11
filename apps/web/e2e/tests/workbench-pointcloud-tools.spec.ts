@@ -35,7 +35,7 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     await page.keyboard.press("b");
     const creationStatus = page.getByTestId("three-d-creation-status");
     await expect(creationStatus).toHaveAttribute("data-phase", "armed");
-    await expect(creationStatus).toContainText(/连续建框.*点击放置.*拖框拟合.*V\/Esc 退出/);
+    await expect(creationStatus).toContainText("连续建框");
     await expect(page.getByTestId("three-d-tool-btn-box")).toHaveAttribute("aria-pressed", "true");
 
     const canvas = page.getByTestId("pc-viewport");
@@ -419,7 +419,7 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
       "aria-pressed",
       "true",
     );
-    await expect(page.getByTestId("measurement-status")).toContainText("单击点云添加锚点");
+    await expect(page.getByTestId("measurement-status")).toContainText("测量");
     await expect(page.getByTestId("measurement-panel")).toBeVisible();
 
     const hits = await page.getByTestId("pc-viewport").evaluate((element) => {

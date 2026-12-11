@@ -1,7 +1,6 @@
 import { cancelPointCloudFramePrefetch } from "./pointCloudAssetCache";
 import { originalOwnerKey } from "@/api/originals";
 import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
-import { CopyableError } from "@/components/ui/CopyableError";
 import {
   lazy,
   Suspense,
@@ -39,7 +38,6 @@ import {
 import { useProject } from "@/hooks/useProjects";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { useToastStore } from "@/components/ui/Toast";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useAuthStore } from "@/stores/authStore";
 import { ViewportDisplayHeader } from "../../shell/ViewportDisplayHeader";
@@ -97,6 +95,7 @@ import TriViewPanel from "./TriViewPanel";
 import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
 import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
+import { ThreeDViewportNotice, ThreeDViewportStatus } from "./ThreeDViewportStatus";
 import { useThreeDDisplayControls } from "./useThreeDDisplayControls";
 import { useThreeDNavigation } from "./useThreeDNavigation";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
@@ -172,7 +171,6 @@ import {
 import {
   pointCloudRendererModeFromExperiment,
   readPointCloudWebGpuExperiment,
-  type PointCloudRendererStatus,
 } from "./rendering/pointCloudRenderer";
 
 const SensorCalibrationSheet = lazy(() =>
@@ -189,9 +187,6 @@ const BOX_SELECT_RECT =
 const POINT_MASK_PATH_PREVIEW = "absolute inset-0 z-local-3 size-full pointer-events-none";
 const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
-const STATUS_BAR =
-  "absolute bottom-3 left-3.5 flex flex-wrap gap-2 max-w-[min(420px,calc(100%-28px))] px-2.5 py-1 rounded-sm bg-card border border-border text-xs text-muted-foreground";
-const ERR = "text-sm text-status-danger";
 const MISMATCH_BANNER =
   "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-status-caution rounded-md shadow-sm";
 const EDIT_PANEL_SURFACE =
@@ -226,13 +221,6 @@ const DEFAULT_TRI_ZOOM_BY_VIEW: Record<TriView, number> = {
   side: TRI_ZOOM_DEFAULT,
   front: TRI_ZOOM_DEFAULT,
 };
-
-function rendererBackendLabel(status: PointCloudRendererStatus | null): string {
-  if (!status) return "Renderer 初始化…";
-  if (status.actualBackend === "webgpu") return "WebGPU";
-  if (status.actualBackend === "webgl2-fallback") return "WebGL2 fallback";
-  return "Legacy WebGL2";
-}
 
 export interface ThreeDHistoryBridge {
   canUndo: boolean;
@@ -3033,6 +3021,17 @@ export function ThreeDWorkbench({
     }
   }, [drawingSelection, measuring, boxCreationSaving, placing]);
 
+  const selectedStatusSummary = selectedBox
+    ? [
+        `选中 ${selectedClass ?? ""} 中心 [${selectedBox.center.map((n) => n.toFixed(2)).join(", ")}]`,
+        selectedCameraVis.length > 0
+          ? `投影可见于 ${selectedCameraVis.length} 相机 · 正对 ${selectedCameraVis[0].name}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+
   return (
     <div
       ref={stageRootRef}
@@ -3058,11 +3057,31 @@ export function ThreeDWorkbench({
           ) : undefined
         }
         trailingSlot={
-          <ThreeDViewTrailingControls
-            viewMode={pointCloudViewMode}
-            onBevView={handleBevView}
-            onResetView={handleResetView}
-          />
+          <>
+            <ThreeDViewportStatus
+              taskId={taskId}
+              activePointCloudUrl={activePointCloudUrl}
+              loadedPointCloudUrl={loadedPointCloudUrl}
+              rendererStatus={rendererStatus}
+              rendererError={rendererError}
+              stats={stats}
+              colorizing={colorizing}
+              manifestLoading={isLoading}
+              pointCloudLoading={pointCloudLoading}
+              boxCount={boxes.length}
+              pointMaskCount={pointMasks.length}
+              measurementCount={completedMeasurements.length}
+              neighborCulledCount={neighborCulledCount}
+              neighborMovedCount={neighborMovedCount}
+              selectedSummary={selectedStatusSummary}
+            />
+            <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+            <ThreeDViewTrailingControls
+              viewMode={pointCloudViewMode}
+              onBevView={handleBevView}
+              onResetView={handleResetView}
+            />
+          </>
         }
       />
       <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
@@ -3150,6 +3169,11 @@ export function ThreeDWorkbench({
           onFitYaw={handleFitYaw}
           onFlipHeading={handleFlipHeading}
           activeClass={activeClass}
+          canPlaceBox={canPlaceBox}
+          boxPlaceClass={boxPlaceClass}
+          boxCreationSaving={boxCreationSaving}
+          boxCreationIssue={boxCreationIssue}
+          isBoxSelecting={isBoxSelecting}
           activeClassBoxSize={activeClassBoxSize}
           onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
           onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
@@ -3241,107 +3265,13 @@ export function ThreeDWorkbench({
           </div>
         )}
 
-        <div className={STATUS_BAR}>
-          {colorizing && <span>相机上色…</span>}
-          {isLoading && <span>加载 manifest…</span>}
-          {pointCloudLoading && <span data-testid="pointcloud-loading">加载点云…</span>}
-          {error && <span className={ERR}>manifest 加载失败</span>}
-          {originalError && <span className={ERR}>{originalError}</span>}
-          {loadError && (
-            <span className={ERR}>
-              点云加载失败: <CopyableError message={loadError} />
-            </span>
-          )}
-          {rendererError && (
-            <span className={ERR} data-testid="pointcloud-renderer-error">
-              Renderer 初始化失败: <CopyableError message={rendererError} />
-            </span>
-          )}
-          <Badge
-            variant={rendererStatus?.actualBackend === "webgpu" ? "accent" : "outline"}
-            data-testid="pointcloud-renderer-backend"
-            data-backend={
-              rendererError ? "failed" : (rendererStatus?.actualBackend ?? "initializing")
-            }
-            title={rendererError ?? rendererStatus?.fallbackReason ?? undefined}
-          >
-            {rendererError ? "Renderer 不可用" : rendererBackendLabel(rendererStatus)}
-          </Badge>
-          {stats && (
-            <span
-              data-testid="pointcloud-stats"
-              data-loaded-task-id={
-                loadedPointCloudUrl === activePointCloudUrl ? (taskId ?? "") : ""
-              }
-            >
-              {stats.renderedPoints.toLocaleString()} 点
-              {stats.decimated && `(已抽稀自 ${stats.totalPoints.toLocaleString()})`}
-            </span>
-          )}
-          {boxes.length > 0 && <span>· {boxes.length} 框</span>}
-          {neighborCulledCount > 0 && (
-            <span>· 邻帧剔除 {neighborCulledCount.toLocaleString()} 动态点</span>
-          )}
-          {neighborMovedCount > 0 && (
-            <span>· 邻帧对齐 {neighborMovedCount.toLocaleString()} 动态点</span>
-          )}
-          {pointMasks.length > 0 && <span>· {pointMasks.length} 分割</span>}
-          {placing && (
-            <Badge
-              variant={boxCreationIssue ? "danger" : boxCreationSaving ? "warning" : "accent"}
-              dot
-              data-testid="three-d-creation-status"
-              data-phase={
-                boxCreationSaving
-                  ? "saving"
-                  : boxCreationIssue
-                    ? "error"
-                    : isBoxSelecting
-                      ? "drawing"
-                      : "armed"
-              }
-            >
-              {boxCreationSaving
-                ? `连续建框 · 正在保存 ${boxPlaceClass ?? ""}`
-                : boxCreationIssue
-                  ? `连续建框 · ${boxCreationIssue} · V/Esc 退出`
-                  : isBoxSelecting
-                    ? `连续建框 · 正在拟合 ${boxPlaceClass ?? ""}`
-                    : `连续建框 · ${boxPlaceClass ?? ""} · 点击放置 / 拖框拟合 · V/Esc 退出`}
-            </Badge>
-          )}
-          {pointMasking && (
-            <span>
-              · {pointMaskSelectMode === "polygon" ? "点击多边形闭合" : "拖动选点"}
-              {selectedPointMaskEditable
-                ? "编辑分割(Alt 减点)"
-                : `生成分割 ${pointMaskPlaceClass ?? ""}`}
-              · V/Esc 取消
-            </span>
-          )}
-          {threeDTool === "point-mask" && !canPlacePointMask && (
-            <span className={ERR}>· 当前项目未启用 point_mask_3d 类别</span>
-          )}
-          {measuring && (
-            <span data-testid="measurement-status">
-              · 测量 · 单击点云添加锚点 · Enter 完成 · Esc 取消草稿 · V 退出
-            </span>
-          )}
-          {completedMeasurements.length > 0 && <span>· {completedMeasurements.length} 条测量</span>}
-          {selectedBox && (
-            <span>
-              · 选中 {selectedClass ?? ""} 中心{" "}
-              <span className="font-mono tabular-nums">
-                [{selectedBox.center.map((n) => n.toFixed(2)).join(", ")}]
-              </span>
-            </span>
-          )}
-          {selectedBox && selectedCameraVis.length > 0 && (
-            <span>
-              · 投影可见于 {selectedCameraVis.length} 相机 · 正对 {selectedCameraVis[0].name}
-            </span>
-          )}
-        </div>
+        <ThreeDViewportNotice
+          manifestError={Boolean(error)}
+          originalError={originalError}
+          loadError={loadError}
+          rendererError={rendererError}
+          pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
+        />
 
         <ThreeDPsrEditPanel
           editPanelRef={editPanelRef}
