@@ -54,6 +54,7 @@ export interface MediaGpuUnderlayProps {
   readonly forceWebGl2Fallback?: boolean;
   readonly onPresentingChange?: (presenting: boolean, backend: WorkbenchGpuBackendKind) => void;
   readonly onPickControllerChange?: (controller: GpuStagePickController | null) => void;
+  readonly onVectorBackendChange?: (status: "initializing" | "active" | "fallback") => void;
 }
 
 type ActiveCanvasMode =
@@ -62,25 +63,7 @@ type ActiveCanvasMode =
   | { readonly kind: "webgl2"; readonly generation: number }
   | { readonly kind: "disabled" };
 
-function collectSchedulerTiles(
-  scheduler: ImageTileScheduler | null | undefined,
-): GpuTileDrawEntry[] {
-  if (!scheduler) return [];
-  const raw = scheduler.getTiles();
-  const entries: GpuTileDrawEntry[] = new Array(raw.length);
-  for (let i = 0; i < raw.length; i += 1) {
-    const t = raw[i];
-    entries[i] = {
-      key: t.key,
-      image: t.image,
-      decodedWidth: t.decodedWidth,
-      decodedHeight: t.decodedHeight,
-      crop: t.crop,
-      world: t.world,
-    };
-  }
-  return entries;
-}
+const EMPTY_TILES: readonly GpuTileDrawEntry[] = [];
 
 export function MediaGpuUnderlay({
   sourceIdentity,
@@ -104,6 +87,7 @@ export function MediaGpuUnderlay({
   forceWebGl2Fallback = false,
   onPresentingChange,
   onPickControllerChange,
+  onVectorBackendChange,
 }: MediaGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
   const [mode, setMode] = useState<ActiveCanvasMode>({ kind: "probing" });
@@ -306,6 +290,8 @@ export function MediaGpuUnderlay({
     webgl2RendererRef.current = null;
     lastVectorInputRef.current = null;
     lastMaskInputRef.current = null;
+    latestPackedVectorsRef.current = null;
+    latestPackedMasksRef.current = null;
 
     const canvas = canvasRef.current;
     if (!canvas) {
@@ -355,6 +341,11 @@ export function MediaGpuUnderlay({
   }, [mode, runtime]);
 
   useLayoutEffect(() => {
+    if (mode.kind === "webgl2" || mode.kind === "disabled") {
+      onVectorBackendChange?.("fallback");
+    } else if (mode.kind === "probing") {
+      onVectorBackendChange?.("initializing");
+    }
     if (canvasWidth <= 0 || canvasHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) {
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
@@ -373,6 +364,9 @@ export function MediaGpuUnderlay({
     };
 
     const prevVp = latestViewportRef.current.viewport;
+    const imageSizeChanged =
+      latestViewportRef.current.imageWidth !== imageWidth ||
+      latestViewportRef.current.imageHeight !== imageHeight;
     if (
       prevVp.panX !== panX ||
       prevVp.panY !== panY ||
@@ -384,7 +378,7 @@ export function MediaGpuUnderlay({
     }
     latestViewportRef.current = { viewport, imageWidth, imageHeight };
 
-    const tiles = collectSchedulerTiles(scheduler);
+    const tiles = scheduler?.getTiles() ?? EMPTY_TILES;
     if (!baseImage && !rasterFrame && tiles.length === 0) {
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
@@ -445,6 +439,7 @@ export function MediaGpuUnderlay({
         latestPackedVectorsRef.current = packedVectors;
 
         if (
+          imageSizeChanged ||
           (packedVectors?.revision ?? -1) !== prevVecRev ||
           (packedMasks?.revision ?? -1) !== prevMaskRev
         ) {
@@ -457,9 +452,7 @@ export function MediaGpuUnderlay({
           });
         }
 
-        combinedRevision =
-          ((packedMasks?.revision ?? 0) & 0xffff) * 65536 +
-          ((packedVectors?.revision ?? 0) & 0xffff);
+        combinedRevision = overlayPass.getSceneRevisionKey();
       } else if (overlayPass) {
         lastMaskInputRef.current = null;
         lastVectorInputRef.current = null;
@@ -489,6 +482,7 @@ export function MediaGpuUnderlay({
         updatePresenting(true, "webgpu");
         if (vectorSceneInput || maskSceneInput) {
           publishPickController(combinedRevision);
+          onVectorBackendChange?.("active");
         } else {
           clearPickController();
         }
@@ -545,6 +539,7 @@ export function MediaGpuUnderlay({
     mediaEnhance,
     vectorSceneInput,
     maskSceneInput,
+    onVectorBackendChange,
     dprOverride,
   ]);
 

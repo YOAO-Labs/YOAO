@@ -160,6 +160,7 @@ class TaskPointCloudManifestResponse(BaseModel):
     original_identity_path: str | None = None
     original_identity: OriginalIdentity | None = None
     point_cloud_url: str | None = None
+    point_cloud_lod_url: str | None = None
     point_cloud_format: str = "pcd"
     cameras: list[PointCloudCameraOut]
     expires_in: int

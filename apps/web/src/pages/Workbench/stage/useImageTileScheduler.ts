@@ -3,6 +3,7 @@ import type { Viewport } from "../state/useViewportTransform";
 import { imageTileDeviceBudget, visibleImageRect, type WorkbenchImageSource } from "./imagePyramid";
 import { ImageTileScheduler, type ImageTileResourceSnapshot } from "./imageTileScheduler";
 import { decodeClientTiffTile } from "./clientTileFallback";
+import type { ClientTiffDisplay } from "./clientTileFallback.protocol";
 import {
   clearImageTileDiagnostics,
   publishImageTileDiagnostics,
@@ -17,6 +18,9 @@ interface UseImageTileSchedulerOptions {
   deviceMemory?: number | null;
   devicePixelRatio?: number;
   resourceCoordinator?: RasterResourceCoordinator;
+  clientTiffDisplay?: ClientTiffDisplay;
+  clientTiffRenderIdentity?: string;
+  clientTiffOverviewWidth?: number;
 }
 
 interface ImageTileSchedulerState {
@@ -46,6 +50,8 @@ export function useImageTileScheduler(
     typeof window === "undefined" ? 1 : Math.max(1, window.devicePixelRatio || 1),
   );
   const source = options.source?.kind === "pyramid" ? options.source : null;
+  const { clientTiffDisplay, clientTiffOverviewWidth } = options;
+  const sourceIdentity = source ? (options.clientTiffRenderIdentity ?? source.identity) : undefined;
   const budget = useMemo(
     () =>
       imageTileDeviceBudget(
@@ -62,7 +68,7 @@ export function useImageTileScheduler(
   }, [options.devicePixelRatio]);
 
   useEffect(() => {
-    if (!source) {
+    if (!source || sourceIdentity === undefined) {
       schedulerRef.current = null;
       setRevision((value) => value + 1);
       return;
@@ -70,7 +76,7 @@ export function useImageTileScheduler(
     const clientTiffUrl = source.clientFallbackUrl;
     const scheduler = new ImageTileScheduler({
       taskId: source.taskId,
-      sourceIdentity: source.identity,
+      sourceIdentity,
       generation: source.generation,
       manifest: source.manifest,
       budget,
@@ -87,6 +93,9 @@ export function useImageTileScheduler(
                 level: geometry.level,
                 x: geometry.x,
                 y: geometry.y,
+                width: geometry.decodedWidth,
+                height: geometry.decodedHeight,
+                display: clientTiffDisplay,
                 signal,
               });
               if (!decoded) throw new Error("client_tiff_tile_decode_failed");
@@ -98,7 +107,7 @@ export function useImageTileScheduler(
         ? { resourceCoordinator: options.resourceCoordinator, resourceOwner: "background" }
         : {}),
     });
-    schedulerRef.current = { sourceIdentity: source.identity, scheduler };
+    schedulerRef.current = { sourceIdentity, scheduler };
     const unsubscribe = scheduler.subscribe(() => setRevision((value) => value + 1));
     setRevision((value) => value + 1);
     return () => {
@@ -114,12 +123,14 @@ export function useImageTileScheduler(
     budget.retainedBytes,
     options.resourceCoordinator,
     source?.generation,
-    source?.identity,
+    source?.clientFallbackUrl,
+    sourceIdentity,
+    clientTiffDisplay,
   ]);
 
   useEffect(() => {
     const handle = schedulerRef.current;
-    if (!handle || !source || handle.sourceIdentity !== source.identity) return;
+    if (!handle || !source || handle.sourceIdentity !== sourceIdentity) return;
     const scheduler = handle.scheduler;
     scheduler.setPrefetchPaused(options.pausePrefetch ?? false);
     const rect = visibleImageRect(
@@ -128,7 +139,12 @@ export function useImageTileScheduler(
       { width: source.manifest.width, height: source.manifest.height },
     );
     const dpr = options.devicePixelRatio ?? runtimeDpr;
-    scheduler.update(rect, viewport.scale, dpr);
+    const neededResolution = source.manifest.width * viewport.scale * dpr;
+    const overviewSufficient =
+      clientTiffOverviewWidth !== undefined &&
+      (clientTiffOverviewWidth === source.manifest.width ||
+        clientTiffOverviewWidth >= neededResolution);
+    scheduler.update(overviewSufficient ? null : rect, viewport.scale, dpr);
   }, [
     options.devicePixelRatio,
     options.pausePrefetch,
@@ -139,18 +155,19 @@ export function useImageTileScheduler(
     options.viewportSize.w,
     runtimeDpr,
     source,
+    sourceIdentity,
+    clientTiffOverviewWidth,
   ]);
 
   const state = useMemo(() => {
     const handle = schedulerRef.current;
-    const scheduler =
-      source && handle?.sourceIdentity === source.identity ? handle.scheduler : null;
+    const scheduler = handle && handle.sourceIdentity === sourceIdentity ? handle.scheduler : null;
     return {
       scheduler,
       revision,
       snapshot: scheduler?.getSnapshot() ?? null,
     };
-  }, [revision, source]);
+  }, [revision, sourceIdentity]);
   useEffect(() => {
     if (state.snapshot) publishImageTileDiagnostics(state.snapshot);
   }, [state.snapshot]);

@@ -1,6 +1,10 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
-import { BIT_MASK_TILE_WGSL, type PackedBitMaskSceneBuffers } from "./maskBitTileShader";
+import {
+  BIT_MASK_TILE_WGSL,
+  MASK_TILE_INSTANCE_STRIDE_FLOATS,
+  type PackedBitMaskSceneBuffers,
+} from "./maskBitTileShader";
 import type { WorkbenchGpuReadySession, WorkbenchGpuRuntime } from "./runtime";
 import { GPU_BUFFER_USAGE, GPU_SHADER_STAGE, type GpuViewportTransform } from "./schemas";
 import {
@@ -8,8 +12,13 @@ import {
   GpuObbInstanceSchema,
   GpuSegmentInstanceSchema,
   GpuTriangleVertexSchema,
+  CIRCLE_STRIDE_FLOATS,
+  OBB_STRIDE_FLOATS,
+  SEG_STRIDE_FLOATS,
+  TRI_VERTEX_STRIDE_FLOATS,
   VectorViewportUniformsSchema,
   type PackedVectorSceneBuffers,
+  type VectorViewportUniformsInput,
 } from "./vectorPacker";
 
 export const VECTOR_INSTANCED_WGSL = tgpu.resolve({
@@ -29,7 +38,7 @@ export const VECTOR_INSTANCED_WGSL = tgpu.resolve({
 
 fn computePickDepth(drawRank: u32) -> f32 {
   let denom = f32(max(2u, vp.maxDrawRank + 2u));
-  return clamp(f32(drawRank + 1u) / denom, 0.0001, 0.9999);
+  return f32(drawRank + 1u) / denom;
 }
 
 fn screenPxToClip(screenPx: vec2<f32>, drawRank: u32) -> vec4<f32> {
@@ -354,10 +363,130 @@ const PREMULTIPLIED_ALPHA_BLEND: GPUBlendState = {
   },
 };
 
-export class VectorMaskGpuPass {
-  private readonly runtime: WorkbenchGpuRuntime;
-  private readonly session: WorkbenchGpuReadySession;
+const PRIMITIVES = {
+  mask: {
+    vertex: "vsBitMaskTile",
+    color: "fsBitMaskColor",
+    pick: "fsBitMaskPick",
+    stride: MASK_TILE_INSTANCE_STRIDE_FLOATS,
+    rankWord: 11,
+  },
+  tri: {
+    vertex: "vsPolyTri",
+    color: "fsPolyTriColor",
+    pick: "fsPolyTriPick",
+    stride: TRI_VERTEX_STRIDE_FLOATS,
+    rankWord: 4,
+  },
+  obb: {
+    vertex: "vsObb",
+    color: "fsObbColor",
+    pick: "fsObbPick",
+    stride: OBB_STRIDE_FLOATS,
+    rankWord: 11,
+  },
+  seg: {
+    vertex: "vsSegment",
+    color: "fsSegmentColor",
+    pick: "fsSegmentPick",
+    stride: SEG_STRIDE_FLOATS,
+    rankWord: 10,
+  },
+  circle: {
+    vertex: "vsCircle",
+    color: "fsCircleColor",
+    pick: "fsCirclePick",
+    stride: CIRCLE_STRIDE_FLOATS,
+    rankWord: 8,
+  },
+} as const;
 
+type Primitive = keyof typeof PRIMITIVES;
+type Pipelines = Record<Primitive, GPURenderPipeline>;
+
+interface DrawSpan {
+  readonly primitive: Primitive;
+  readonly first: number;
+  readonly count: number;
+}
+
+interface DrawStream {
+  readonly primitive: Primitive;
+  readonly words: Uint32Array;
+  readonly count: number;
+  cursor: number;
+}
+
+function colorDrawSpans(scene: VectorMaskGpuSceneState): DrawSpan[] {
+  const { masks, vectors } = scene;
+  const streams: DrawStream[] = [];
+  const add = (primitive: Primitive, data: ArrayBuffer, count: number) => {
+    if (count > 0) streams.push({ primitive, words: new Uint32Array(data), count, cursor: 0 });
+  };
+  if (masks) add("mask", masks.tileInstancesData, masks.tileCount);
+  if (vectors) {
+    add("tri", vectors.triData, vectors.triVertexCount);
+    add("obb", vectors.obbData, vectors.obbCount);
+    add("seg", vectors.segData, vectors.segCount);
+    add("circle", vectors.circleData, vectors.circleCount);
+  }
+  const spans: DrawSpan[] = [];
+  while (true) {
+    let bestIndex = -1;
+    let competingIndex = -1;
+    let bestRank = Infinity;
+    let competingRank = Infinity;
+    for (let i = 0; i < streams.length; i++) {
+      const stream = streams[i];
+      if (stream.cursor === stream.count) continue;
+      const { stride, rankWord } = PRIMITIVES[stream.primitive];
+      const rank = stream.words[stream.cursor * stride + rankWord];
+      if (rank < bestRank) {
+        competingIndex = bestIndex;
+        competingRank = bestRank;
+        bestIndex = i;
+        bestRank = rank;
+      } else if (rank < competingRank) {
+        competingIndex = i;
+        competingRank = rank;
+      }
+    }
+    if (bestIndex < 0) return spans;
+
+    const best = streams[bestIndex];
+    const { primitive, words, cursor: first, count } = best;
+    const { stride, rankWord } = PRIMITIVES[primitive];
+    let end = count;
+    if (competingRank !== Infinity) {
+      const rankLimit = competingRank + (bestIndex < competingIndex ? 1 : 0);
+      let low = first + 1;
+      let high = count;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (words[mid * stride + rankWord] < rankLimit) low = mid + 1;
+        else high = mid;
+      }
+      end = low;
+    }
+    best.cursor = end;
+    const span = spans[spans.length - 1];
+    if (span?.primitive === primitive)
+      spans[spans.length - 1] = { primitive, first: span.first, count: end - span.first };
+    else spans.push({ primitive, first, count: end - first });
+  }
+}
+
+type UploadHint = NonNullable<NonNullable<PackedVectorSceneBuffers["dirtyRanges"]>["obbData"]>;
+type MaskData = PackedBitMaskSceneBuffers & {
+  readonly dirtyRanges?: Readonly<
+    Partial<Record<"tileInstancesData" | "maskWordsData", UploadHint>>
+  >;
+};
+
+const VIEWPORT_UNIFORM_BYTES = 2 * d.sizeOf(VectorViewportUniformsSchema);
+
+export class VectorMaskGpuPass {
+  private readonly bufferBudget;
   private readonly colorVpUniform;
   private readonly pickVpUniform;
 
@@ -368,59 +497,34 @@ export class VectorMaskGpuPass {
   private maskTileBuffer: GPUBuffer;
   private maskWordBuffer: GPUBuffer;
 
-  private uploadedVectorRev = -1;
-  private uploadedMaskRev = -1;
-
-  private triVertexCount = 0;
-  private obbCount = 0;
-  private segCount = 0;
-  private circleCount = 0;
-  private maskTileCount = 0;
+  private masks: MaskData | null = null;
+  private vectors: PackedVectorSceneBuffers | null = null;
+  private colorSpans: readonly DrawSpan[] = [];
+  private sceneRevision = 0;
   private maxDrawRank = 1;
-  private shapeCount = 0;
   private imageWidth = 1;
   private imageHeight = 1;
   private lastViewport: GpuViewportTransform | null = null;
 
-  private maskPickIds: readonly string[] = [];
-  private vectorPickIds: readonly string[] = [];
-
   private readonly vectorBgl: GPUBindGroupLayout;
   private readonly maskBgl: GPUBindGroupLayout;
 
-  private readonly maskColorPipeline: GPURenderPipeline;
-  private readonly triColorPipeline: GPURenderPipeline;
-  private readonly obbColorPipeline: GPURenderPipeline;
-  private readonly segColorPipeline: GPURenderPipeline;
-  private readonly circleColorPipeline: GPURenderPipeline;
-
-  private readonly maskStraightRgbaPipeline: GPURenderPipeline;
-  private readonly triStraightRgbaPipeline: GPURenderPipeline;
-  private readonly obbStraightRgbaPipeline: GPURenderPipeline;
-  private readonly segStraightRgbaPipeline: GPURenderPipeline;
-  private readonly circleStraightRgbaPipeline: GPURenderPipeline;
-
-  private readonly maskPickPipeline: GPURenderPipeline;
-  private readonly triPickPipeline: GPURenderPipeline;
-  private readonly obbPickPipeline: GPURenderPipeline;
-  private readonly segPickPipeline: GPURenderPipeline;
-  private readonly circlePickPipeline: GPURenderPipeline;
+  private readonly colorPipelines: Pipelines;
+  private readonly rgbaPipelines: Pipelines;
+  private readonly pickPipelines: Pipelines;
 
   private disposed = false;
 
-  constructor(runtime: WorkbenchGpuRuntime, session: WorkbenchGpuReadySession) {
-    this.runtime = runtime;
-    this.session = session;
+  constructor(
+    runtime: WorkbenchGpuRuntime,
+    private readonly session: WorkbenchGpuReadySession,
+  ) {
     const { root, device, preferredFormat } = session;
-
     this.colorVpUniform = root.createUniform(VectorViewportUniformsSchema);
     this.pickVpUniform = root.createUniform(VectorViewportUniformsSchema);
 
-    const allocStorage = (bytes: number): GPUBuffer =>
-      device.createBuffer({
-        size: Math.max(64, bytes),
-        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
-      });
+    const allocStorage = (size: number): GPUBuffer =>
+      device.createBuffer({ size, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST });
 
     this.triBuffer = allocStorage(4096);
     this.obbBuffer = allocStorage(4096);
@@ -431,177 +535,93 @@ export class VectorMaskGpuPass {
 
     const vecMod = device.createShaderModule({ code: VECTOR_INSTANCED_WGSL });
     const maskMod = device.createShaderModule({ code: BIT_MASK_TILE_WGSL });
-
     const vis = GPU_SHADER_STAGE.VERTEX | GPU_SHADER_STAGE.FRAGMENT;
-    this.vectorBgl = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: vis, buffer: { type: "uniform" } },
-        { binding: 1, visibility: vis, buffer: { type: "read-only-storage" } },
-        { binding: 2, visibility: vis, buffer: { type: "read-only-storage" } },
-        { binding: 3, visibility: vis, buffer: { type: "read-only-storage" } },
-        { binding: 4, visibility: vis, buffer: { type: "read-only-storage" } },
-      ],
-    });
-    this.maskBgl = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: vis, buffer: { type: "uniform" } },
-        { binding: 1, visibility: vis, buffer: { type: "read-only-storage" } },
-        { binding: 2, visibility: vis, buffer: { type: "read-only-storage" } },
-      ],
-    });
-
+    const bindGroupLayout = (storageCount: number) =>
+      device.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: vis, buffer: { type: "uniform" } },
+          ...Array.from(
+            { length: storageCount },
+            (_, index): GPUBindGroupLayoutEntry => ({
+              binding: index + 1,
+              visibility: vis,
+              buffer: { type: "read-only-storage" },
+            }),
+          ),
+        ],
+      });
+    this.vectorBgl = bindGroupLayout(4);
+    this.maskBgl = bindGroupLayout(2);
     const vecLayout = device.createPipelineLayout({ bindGroupLayouts: [this.vectorBgl] });
     const maskLayout = device.createPipelineLayout({ bindGroupLayouts: [this.maskBgl] });
 
-    const makeColorPipe = (
-      layout: GPUPipelineLayout,
-      module: GPUShaderModule,
-      vsEntry: string,
-      fsEntry: string,
-      format: GPUTextureFormat,
-    ): GPURenderPipeline =>
-      device.createRenderPipeline({
-        layout,
-        vertex: { module, entryPoint: vsEntry },
-        fragment: {
-          module,
-          entryPoint: fsEntry,
-          targets: [{ format, blend: PREMULTIPLIED_ALPHA_BLEND }],
-        },
-        primitive: { topology: "triangle-list" },
-      });
+    const makePipelines = (format: GPUTextureFormat, pick: boolean): Pipelines => {
+      const make = (kind: Primitive) => {
+        const mask = kind === "mask";
+        const module = mask ? maskMod : vecMod;
+        const primitive = PRIMITIVES[kind];
+        return device.createRenderPipeline({
+          layout: mask ? maskLayout : vecLayout,
+          vertex: { module, entryPoint: primitive.vertex },
+          fragment: {
+            module,
+            entryPoint: pick ? primitive.pick : primitive.color,
+            targets: [{ format, blend: pick ? undefined : PREMULTIPLIED_ALPHA_BLEND }],
+          },
+          depthStencil: pick
+            ? {
+                format: "depth24plus",
+                depthWriteEnabled: true,
+                depthCompare: "greater-equal",
+              }
+            : undefined,
+          primitive: { topology: "triangle-list" },
+        });
+      };
+      return {
+        mask: make("mask"),
+        tri: make("tri"),
+        obb: make("obb"),
+        seg: make("seg"),
+        circle: make("circle"),
+      };
+    };
 
-    this.maskColorPipeline = makeColorPipe(
-      maskLayout,
-      maskMod,
-      "vsBitMaskTile",
-      "fsBitMaskColor",
-      preferredFormat,
-    );
-    this.triColorPipeline = makeColorPipe(
-      vecLayout,
-      vecMod,
-      "vsPolyTri",
-      "fsPolyTriColor",
-      preferredFormat,
-    );
-    this.obbColorPipeline = makeColorPipe(
-      vecLayout,
-      vecMod,
-      "vsObb",
-      "fsObbColor",
-      preferredFormat,
-    );
-    this.segColorPipeline = makeColorPipe(
-      vecLayout,
-      vecMod,
-      "vsSegment",
-      "fsSegmentColor",
-      preferredFormat,
-    );
-    this.circleColorPipeline = makeColorPipe(
-      vecLayout,
-      vecMod,
-      "vsCircle",
-      "fsCircleColor",
-      preferredFormat,
-    );
-
-    if (preferredFormat === "rgba8unorm") {
-      this.maskStraightRgbaPipeline = this.maskColorPipeline;
-      this.triStraightRgbaPipeline = this.triColorPipeline;
-      this.obbStraightRgbaPipeline = this.obbColorPipeline;
-      this.segStraightRgbaPipeline = this.segColorPipeline;
-      this.circleStraightRgbaPipeline = this.circleColorPipeline;
-    } else {
-      this.maskStraightRgbaPipeline = makeColorPipe(
-        maskLayout,
-        maskMod,
-        "vsBitMaskTile",
-        "fsBitMaskColor",
-        "rgba8unorm",
-      );
-      this.triStraightRgbaPipeline = makeColorPipe(
-        vecLayout,
-        vecMod,
-        "vsPolyTri",
-        "fsPolyTriColor",
-        "rgba8unorm",
-      );
-      this.obbStraightRgbaPipeline = makeColorPipe(
-        vecLayout,
-        vecMod,
-        "vsObb",
-        "fsObbColor",
-        "rgba8unorm",
-      );
-      this.segStraightRgbaPipeline = makeColorPipe(
-        vecLayout,
-        vecMod,
-        "vsSegment",
-        "fsSegmentColor",
-        "rgba8unorm",
-      );
-      this.circleStraightRgbaPipeline = makeColorPipe(
-        vecLayout,
-        vecMod,
-        "vsCircle",
-        "fsCircleColor",
-        "rgba8unorm",
-      );
-    }
-
-    const makePickPipe = (
-      layout: GPUPipelineLayout,
-      module: GPUShaderModule,
-      vsEntry: string,
-      fsEntry: string,
-    ): GPURenderPipeline =>
-      device.createRenderPipeline({
-        layout,
-        vertex: { module, entryPoint: vsEntry },
-        fragment: {
-          module,
-          entryPoint: fsEntry,
-          targets: [{ format: "r32uint" }],
-        },
-        depthStencil: {
-          format: "depth24plus",
-          depthWriteEnabled: true,
-          depthCompare: "greater-equal",
-        },
-        primitive: { topology: "triangle-list" },
-      });
-
-    this.maskPickPipeline = makePickPipe(maskLayout, maskMod, "vsBitMaskTile", "fsBitMaskPick");
-    this.triPickPipeline = makePickPipe(vecLayout, vecMod, "vsPolyTri", "fsPolyTriPick");
-    this.obbPickPipeline = makePickPipe(vecLayout, vecMod, "vsObb", "fsObbPick");
-    this.segPickPipeline = makePickPipe(vecLayout, vecMod, "vsSegment", "fsSegmentPick");
-    this.circlePickPipeline = makePickPipe(vecLayout, vecMod, "vsCircle", "fsCirclePick");
-
+    this.colorPipelines = makePipelines(preferredFormat, false);
+    this.rgbaPipelines =
+      preferredFormat === "rgba8unorm" ? this.colorPipelines : makePipelines("rgba8unorm", false);
+    this.pickPipelines = makePipelines("r32uint", true);
+    this.bufferBudget = runtime.registerBuffers();
     this.syncVramAccounting();
   }
 
-  private ensureStorageBuffer(current: GPUBuffer, data: ArrayBuffer): GPUBuffer {
+  private uploadStorage(
+    target: GPUBuffer,
+    data: ArrayBuffer,
+    previous?: ArrayBuffer,
+    dirty?: UploadHint,
+  ): GPUBuffer {
+    if (data === previous) return target;
     const { device } = this.session;
-    let target = current;
     if (target.size < data.byteLength) {
-      let nextSize = Math.max(64, target.size);
-      while (nextSize < data.byteLength) nextSize *= 2;
+      let size = target.size;
+      while (size < data.byteLength) size *= 2;
       target.destroy();
       target = device.createBuffer({
-        size: nextSize,
+        size,
         usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
       });
+    } else if (dirty && dirty.previous === previous) {
+      for (const { offset, size } of dirty.ranges) {
+        device.queue.writeBuffer(target, offset, data, offset, size);
+      }
+      return target;
     }
-    if (data.byteLength > 0) {
-      device.queue.writeBuffer(target, 0, data, 0, data.byteLength);
-    }
+    if (data.byteLength > 0) device.queue.writeBuffer(target, 0, data, 0, data.byteLength);
     return target;
   }
 
   private syncVramAccounting(): void {
-    if (this.disposed) return;
     const totalBytes =
       this.triBuffer.size +
       this.obbBuffer.size +
@@ -609,102 +629,145 @@ export class VectorMaskGpuPass {
       this.circleBuffer.size +
       this.maskTileBuffer.size +
       this.maskWordBuffer.size;
-    this.runtime.syncVectorMaskVramBytes(totalBytes, this.shapeCount, this.maskTileCount);
+    this.bufferBudget.sync({
+      kind: "vectors",
+      bytes: totalBytes + VIEWPORT_UNIFORM_BYTES,
+      shapes: this.vectors?.shapeCount ?? 0,
+      tiles: this.masks?.tileCount ?? 0,
+    });
   }
 
   syncScene(scene: VectorMaskGpuSceneState): void {
     if (this.disposed) return;
-    this.imageWidth = Math.max(1, scene.imageWidth);
-    this.imageHeight = Math.max(1, scene.imageHeight);
+    const masks: MaskData | null = scene.masks;
+    const { vectors } = scene;
+    const width = Math.max(1, scene.imageWidth);
+    const height = Math.max(1, scene.imageHeight);
+    const masksChanged = masks !== this.masks;
+    const vectorsChanged = vectors !== this.vectors;
+    if (
+      !masksChanged &&
+      !vectorsChanged &&
+      width === this.imageWidth &&
+      height === this.imageHeight
+    )
+      return;
 
-    const { masks, vectors } = scene;
-    let changed = false;
-
-    if (masks) {
-      if (masks.revision !== this.uploadedMaskRev) {
-        this.maskTileBuffer = this.ensureStorageBuffer(
-          this.maskTileBuffer,
-          masks.tileInstancesData,
-        );
-        this.maskWordBuffer = this.ensureStorageBuffer(this.maskWordBuffer, masks.maskWordsData);
-        this.uploadedMaskRev = masks.revision;
-        changed = true;
-      }
-      this.maskTileCount = masks.tileCount;
-      this.maskPickIds = masks.pickIdToAnnotationId;
-    } else {
-      this.maskTileCount = 0;
-      this.maskPickIds = [];
-    }
-
-    if (vectors) {
-      if (vectors.revision !== this.uploadedVectorRev) {
-        this.obbBuffer = this.ensureStorageBuffer(this.obbBuffer, vectors.obbData);
-        this.triBuffer = this.ensureStorageBuffer(this.triBuffer, vectors.triData);
-        this.segBuffer = this.ensureStorageBuffer(this.segBuffer, vectors.segData);
-        this.circleBuffer = this.ensureStorageBuffer(this.circleBuffer, vectors.circleData);
-        this.uploadedVectorRev = vectors.revision;
-        changed = true;
-      }
-      this.obbCount = vectors.obbCount;
-      this.triVertexCount = vectors.triVertexCount;
-      this.segCount = vectors.segCount;
-      this.circleCount = vectors.circleCount;
-      this.shapeCount = vectors.shapeCount;
-      this.vectorPickIds = vectors.pickIdToAnnotationId;
-    } else {
-      this.obbCount = 0;
-      this.triVertexCount = 0;
-      this.segCount = 0;
-      this.circleCount = 0;
-      this.shapeCount = 0;
-      this.vectorPickIds = [];
-    }
-
-    const maskRank = masks?.nextDrawRank ?? 0;
-    const vecRank = vectors?.maxDrawRank ?? 0;
-    this.maxDrawRank = Math.max(1, maskRank, vecRank);
-
-    if (changed) {
-      this.syncVramAccounting();
-    } else {
-      this.runtime.syncVectorMaskVramBytes(
-        this.triBuffer.size +
-          this.obbBuffer.size +
-          this.segBuffer.size +
-          this.circleBuffer.size +
-          this.maskTileBuffer.size +
-          this.maskWordBuffer.size,
-        this.shapeCount,
-        this.maskTileCount,
+    if (masksChanged && masks) {
+      this.maskTileBuffer = this.uploadStorage(
+        this.maskTileBuffer,
+        masks.tileInstancesData,
+        this.masks?.tileInstancesData,
+        masks.dirtyRanges?.tileInstancesData,
+      );
+      this.maskWordBuffer = this.uploadStorage(
+        this.maskWordBuffer,
+        masks.maskWordsData,
+        this.masks?.maskWordsData,
+        masks.dirtyRanges?.maskWordsData,
       );
     }
+    if (vectorsChanged && vectors) {
+      this.obbBuffer = this.uploadStorage(
+        this.obbBuffer,
+        vectors.obbData,
+        this.vectors?.obbData,
+        vectors.dirtyRanges?.obbData,
+      );
+      this.triBuffer = this.uploadStorage(
+        this.triBuffer,
+        vectors.triData,
+        this.vectors?.triData,
+        vectors.dirtyRanges?.triData,
+      );
+      this.segBuffer = this.uploadStorage(
+        this.segBuffer,
+        vectors.segData,
+        this.vectors?.segData,
+        vectors.dirtyRanges?.segData,
+      );
+      this.circleBuffer = this.uploadStorage(
+        this.circleBuffer,
+        vectors.circleData,
+        this.vectors?.circleData,
+        vectors.dirtyRanges?.circleData,
+      );
+    }
+    if (masksChanged || vectorsChanged) this.colorSpans = colorDrawSpans(scene);
+    this.masks = masks;
+    this.vectors = vectors;
+    this.imageWidth = width;
+    this.imageHeight = height;
+    this.maxDrawRank = Math.max(1, masks?.nextDrawRank ?? 0, vectors?.maxDrawRank ?? 0);
+    this.sceneRevision++;
+    this.syncVramAccounting();
   }
 
   hasDrawablePrimitives(): boolean {
-    return (
-      this.maskTileCount > 0 ||
-      this.triVertexCount > 0 ||
-      this.obbCount > 0 ||
-      this.segCount > 0 ||
-      this.circleCount > 0
-    );
+    return this.colorSpans.length !== 0;
   }
 
   resolvePickId(rawPickId: number): string | null {
     if (rawPickId <= 0) return null;
-    const fromVec = this.vectorPickIds[rawPickId];
-    if (fromVec) return fromVec;
-    const fromMask = this.maskPickIds[rawPickId];
-    return fromMask || null;
+    return (
+      this.vectors?.pickIdToAnnotationId[rawPickId] ||
+      this.masks?.pickIdToAnnotationId[rawPickId] ||
+      null
+    );
+  }
+
+  isActivePick(layer: "vectors" | "masks", pickId: number, annotationId: string): boolean {
+    return this[layer]?.pickIdToAnnotationId[pickId] === annotationId;
   }
 
   getLastViewport(): GpuViewportTransform | null {
     return this.lastViewport;
   }
 
-  getSceneRevisionKey(): string {
-    return `${this.uploadedMaskRev}:${this.uploadedVectorRev}:${this.imageWidth}x${this.imageHeight}`;
+  getSceneRevisionKey(): number {
+    return this.sceneRevision;
+  }
+
+  private encodeDraws(
+    pass: GPURenderPassEncoder,
+    vpBuffer: GPUBuffer,
+    pipelines: Pipelines,
+    draws: readonly DrawSpan[],
+  ): void {
+    const { device } = this.session;
+    let maskBg: GPUBindGroup | undefined;
+    let vectorBg: GPUBindGroup | undefined;
+    let bound: GPUBindGroup | undefined;
+    for (const { primitive, first, count } of draws) {
+      const group =
+        primitive === "mask"
+          ? (maskBg ??= device.createBindGroup({
+              layout: this.maskBgl,
+              entries: [
+                { binding: 0, resource: { buffer: vpBuffer } },
+                { binding: 1, resource: { buffer: this.maskTileBuffer } },
+                { binding: 2, resource: { buffer: this.maskWordBuffer } },
+              ],
+            }))
+          : (vectorBg ??= device.createBindGroup({
+              layout: this.vectorBgl,
+              entries: [
+                { binding: 0, resource: { buffer: vpBuffer } },
+                { binding: 1, resource: { buffer: this.triBuffer } },
+                { binding: 2, resource: { buffer: this.obbBuffer } },
+                { binding: 3, resource: { buffer: this.segBuffer } },
+                { binding: 4, resource: { buffer: this.circleBuffer } },
+              ],
+            }));
+      pass.setPipeline(pipelines[primitive]);
+      if (bound !== group) {
+        pass.setBindGroup(0, group);
+        bound = group;
+      }
+      if (primitive === "tri") pass.draw(count, 1, first);
+      else pass.draw(6, count, 0, first);
+    }
+    pass.end();
   }
 
   encodeColorOverlayPass(
@@ -716,84 +779,73 @@ export class VectorMaskGpuPass {
     if (this.disposed) return;
     this.lastViewport = viewport;
     if (!this.hasDrawablePrimitives()) return;
-
-    const { root, device } = this.session;
-    const physW = Math.max(1, Math.round(viewport.canvasWidth * viewport.dpr));
-    const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
-
+    const { canvasWidth, canvasHeight, dpr, panX, panY, scale } = viewport;
     this.colorVpUniform.write({
-      canvasSize: d.vec2f(physW, physH),
-      pan: d.vec2f(viewport.panX * viewport.dpr, viewport.panY * viewport.dpr),
-      scale: viewport.scale * viewport.dpr,
-      dpr: viewport.dpr,
+      canvasSize: d.vec2f(
+        Math.max(1, Math.round(canvasWidth * dpr)),
+        Math.max(1, Math.round(canvasHeight * dpr)),
+      ),
+      pan: d.vec2f(panX * dpr, panY * dpr),
+      scale: scale * dpr,
+      dpr,
       imageSize: d.vec2f(this.imageWidth, this.imageHeight),
       pickOriginPx: d.vec2f(0, 0),
       isPickPass: 0,
       maxDrawRank: this.maxDrawRank,
     });
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: targetView, loadOp: "load", storeOp: "store" }],
+    });
+    this.encodeDraws(
+      pass,
+      this.session.root.unwrap(this.colorVpUniform.buffer),
+      useRgba8Format ? this.rgbaPipelines : this.colorPipelines,
+      this.colorSpans,
+    );
+  }
 
-    const vpBuffer = root.unwrap(this.colorVpUniform.buffer);
+  private encodePick(
+    encoder: GPUCommandEncoder,
+    colorView: GPUTextureView,
+    depthView: GPUTextureView,
+    viewport: Omit<VectorViewportUniformsInput, "imageSize" | "maxDrawRank">,
+  ): void {
+    this.pickVpUniform.write({
+      ...viewport,
+      imageSize: d.vec2f(this.imageWidth, this.imageHeight),
+      maxDrawRank: this.maxDrawRank,
+    });
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: targetView,
-          loadOp: "load",
+          view: colorView,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: "clear",
           storeOp: "store",
         },
       ],
+      depthStencilAttachment: {
+        view: depthView,
+        depthClearValue: 0,
+        depthLoadOp: "clear",
+        depthStoreOp: "store",
+      },
     });
-
-    if (this.maskTileCount > 0) {
-      const maskBg = device.createBindGroup({
-        layout: this.maskBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.maskTileBuffer } },
-          { binding: 2, resource: { buffer: this.maskWordBuffer } },
-        ],
-      });
-      pass.setPipeline(useRgba8Format ? this.maskStraightRgbaPipeline : this.maskColorPipeline);
-      pass.setBindGroup(0, maskBg);
-      pass.draw(6, this.maskTileCount);
-    }
-
-    if (this.triVertexCount > 0 || this.obbCount > 0 || this.segCount > 0 || this.circleCount > 0) {
-      const vecBg = device.createBindGroup({
-        layout: this.vectorBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.triBuffer } },
-          { binding: 2, resource: { buffer: this.obbBuffer } },
-          { binding: 3, resource: { buffer: this.segBuffer } },
-          { binding: 4, resource: { buffer: this.circleBuffer } },
-        ],
-      });
-
-      if (this.triVertexCount > 0) {
-        pass.setPipeline(useRgba8Format ? this.triStraightRgbaPipeline : this.triColorPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(this.triVertexCount);
-      }
-      if (this.obbCount > 0) {
-        pass.setPipeline(useRgba8Format ? this.obbStraightRgbaPipeline : this.obbColorPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.obbCount);
-      }
-      if (this.segCount > 0) {
-        pass.setPipeline(useRgba8Format ? this.segStraightRgbaPipeline : this.segColorPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.segCount);
-      }
-      if (this.circleCount > 0) {
-        pass.setPipeline(
-          useRgba8Format ? this.circleStraightRgbaPipeline : this.circleColorPipeline,
-        );
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.circleCount);
-      }
-    }
-
-    pass.end();
+    const drawSpans: DrawSpan[] = [];
+    const add = (primitive: Primitive, count: number | undefined) => {
+      if (count) drawSpans.push({ primitive, first: 0, count });
+    };
+    add("mask", this.masks?.tileCount);
+    add("tri", this.vectors?.triVertexCount);
+    add("obb", this.vectors?.obbCount);
+    add("seg", this.vectors?.segCount);
+    add("circle", this.vectors?.circleCount);
+    this.encodeDraws(
+      pass,
+      this.session.root.unwrap(this.pickVpUniform.buffer),
+      this.pickPipelines,
+      drawSpans,
+    );
   }
 
   encodeSinglePixelPickPass(
@@ -805,187 +857,48 @@ export class VectorMaskGpuPass {
     cssY: number,
   ): void {
     if (this.disposed) return;
-    const { root, device } = this.session;
-    const physW = Math.max(1, Math.round(viewport.canvasWidth * viewport.dpr));
-    const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
-    const pickPhysX = Math.floor(cssX * viewport.dpr);
-    const pickPhysY = Math.floor(cssY * viewport.dpr);
-
-    this.pickVpUniform.write({
-      canvasSize: d.vec2f(physW, physH),
-      pan: d.vec2f(viewport.panX * viewport.dpr, viewport.panY * viewport.dpr),
-      scale: viewport.scale * viewport.dpr,
-      dpr: viewport.dpr,
-      imageSize: d.vec2f(this.imageWidth, this.imageHeight),
-      pickOriginPx: d.vec2f(pickPhysX, pickPhysY),
+    const { canvasWidth, canvasHeight, dpr, panX, panY, scale } = viewport;
+    this.encodePick(encoder, pickColorView, pickDepthView, {
+      canvasSize: d.vec2f(
+        Math.max(1, Math.round(canvasWidth * dpr)),
+        Math.max(1, Math.round(canvasHeight * dpr)),
+      ),
+      pan: d.vec2f(panX * dpr, panY * dpr),
+      scale: scale * dpr,
+      dpr,
+      pickOriginPx: d.vec2f(Math.floor(cssX * dpr), Math.floor(cssY * dpr)),
       isPickPass: 1,
-      maxDrawRank: this.maxDrawRank,
     });
-
-    const vpBuffer = root.unwrap(this.pickVpUniform.buffer);
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: pickColorView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-      depthStencilAttachment: {
-        view: pickDepthView,
-        depthClearValue: 0,
-        depthLoadOp: "clear",
-        depthStoreOp: "store",
-      },
-    });
-
-    if (this.maskTileCount > 0) {
-      const maskBg = device.createBindGroup({
-        layout: this.maskBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.maskTileBuffer } },
-          { binding: 2, resource: { buffer: this.maskWordBuffer } },
-        ],
-      });
-      pass.setPipeline(this.maskPickPipeline);
-      pass.setBindGroup(0, maskBg);
-      pass.draw(6, this.maskTileCount);
-    }
-
-    if (this.triVertexCount > 0 || this.obbCount > 0 || this.segCount > 0 || this.circleCount > 0) {
-      const vecBg = device.createBindGroup({
-        layout: this.vectorBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.triBuffer } },
-          { binding: 2, resource: { buffer: this.obbBuffer } },
-          { binding: 3, resource: { buffer: this.segBuffer } },
-          { binding: 4, resource: { buffer: this.circleBuffer } },
-        ],
-      });
-
-      if (this.triVertexCount > 0) {
-        pass.setPipeline(this.triPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(this.triVertexCount);
-      }
-      if (this.obbCount > 0) {
-        pass.setPipeline(this.obbPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.obbCount);
-      }
-      if (this.segCount > 0) {
-        pass.setPipeline(this.segPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.segCount);
-      }
-      if (this.circleCount > 0) {
-        pass.setPipeline(this.circlePickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.circleCount);
-      }
-    }
-
-    pass.end();
   }
 
   encodeViewportPickMapPass(
     encoder: GPUCommandEncoder,
     pickColorView: GPUTextureView,
     pickDepthView: GPUTextureView,
-    mapWidth: number,
-    mapHeight: number,
+    canvasWidth: number,
+    canvasHeight: number,
     panX: number,
     panY: number,
     scale: number,
   ): void {
     if (this.disposed) return;
-    const { root, device } = this.session;
-    this.pickVpUniform.write({
-      canvasSize: d.vec2f(Math.max(1, mapWidth), Math.max(1, mapHeight)),
+    this.encodePick(encoder, pickColorView, pickDepthView, {
+      canvasSize: d.vec2f(canvasWidth, canvasHeight),
       pan: d.vec2f(panX, panY),
       scale,
       dpr: 1,
-      imageSize: d.vec2f(this.imageWidth, this.imageHeight),
       pickOriginPx: d.vec2f(0, 0),
       isPickPass: 2,
-      maxDrawRank: this.maxDrawRank,
     });
-
-    const vpBuffer = root.unwrap(this.pickVpUniform.buffer);
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: pickColorView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-      depthStencilAttachment: {
-        view: pickDepthView,
-        depthClearValue: 0,
-        depthLoadOp: "clear",
-        depthStoreOp: "store",
-      },
-    });
-
-    if (this.maskTileCount > 0) {
-      const maskBg = device.createBindGroup({
-        layout: this.maskBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.maskTileBuffer } },
-          { binding: 2, resource: { buffer: this.maskWordBuffer } },
-        ],
-      });
-      pass.setPipeline(this.maskPickPipeline);
-      pass.setBindGroup(0, maskBg);
-      pass.draw(6, this.maskTileCount);
-    }
-
-    if (this.triVertexCount > 0 || this.obbCount > 0 || this.segCount > 0 || this.circleCount > 0) {
-      const vecBg = device.createBindGroup({
-        layout: this.vectorBgl,
-        entries: [
-          { binding: 0, resource: { buffer: vpBuffer } },
-          { binding: 1, resource: { buffer: this.triBuffer } },
-          { binding: 2, resource: { buffer: this.obbBuffer } },
-          { binding: 3, resource: { buffer: this.segBuffer } },
-          { binding: 4, resource: { buffer: this.circleBuffer } },
-        ],
-      });
-
-      if (this.triVertexCount > 0) {
-        pass.setPipeline(this.triPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(this.triVertexCount);
-      }
-      if (this.obbCount > 0) {
-        pass.setPipeline(this.obbPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.obbCount);
-      }
-      if (this.segCount > 0) {
-        pass.setPipeline(this.segPickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.segCount);
-      }
-      if (this.circleCount > 0) {
-        pass.setPipeline(this.circlePickPipeline);
-        pass.setBindGroup(0, vecBg);
-        pass.draw(6, this.circleCount);
-      }
-    }
-
-    pass.end();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.sceneRevision++;
+    this.colorSpans = [];
+    this.masks = null;
+    this.vectors = null;
     this.triBuffer.destroy();
     this.obbBuffer.destroy();
     this.segBuffer.destroy();
@@ -994,6 +907,6 @@ export class VectorMaskGpuPass {
     this.maskWordBuffer.destroy();
     this.colorVpUniform.buffer.destroy();
     this.pickVpUniform.buffer.destroy();
-    this.runtime.syncVectorMaskVramBytes(0, 0, 0);
+    this.bufferBudget.dispose();
   }
 }

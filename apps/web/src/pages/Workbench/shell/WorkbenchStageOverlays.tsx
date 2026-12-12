@@ -143,7 +143,7 @@ export interface WorkbenchStageOverlaysProps {
   batchChangeTarget: ComponentProps<typeof WorkbenchOverlays>["batchChangeTarget"];
   batchChangeToolUnitId: string | null | undefined;
   stageGeom: ComponentProps<typeof WorkbenchOverlays>["stageGeom"];
-  vp: ComponentProps<typeof WorkbenchOverlays>["vp"];
+  imageViewport: ComponentProps<typeof WorkbenchOverlays>["imageViewport"];
   classes: string[];
   editingClassClasses: string[];
   recentClasses: string[];
@@ -260,7 +260,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     batchChangeTarget,
     batchChangeToolUnitId,
     stageGeom,
-    vp,
+    imageViewport,
     classes,
     editingClassClasses,
     recentClasses,
@@ -524,7 +524,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           batchChangeTarget={batchChangeTarget}
           imageOverlayEnabled={stageKind === "image"}
           stageGeom={stageGeom}
-          vp={vp}
+          imageViewport={imageViewport}
           classes={classes}
           editingClassClasses={editingClassClasses}
           batchChangeClasses={

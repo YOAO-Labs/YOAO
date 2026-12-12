@@ -8,6 +8,12 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import typegpu from "unplugin-typegpu/vite";
 import { build } from "vite";
+import { buildEdgeTiff, createOctreeFixture } from "./benchmark-unified-webgpu-fixtures.mjs";
+import {
+  launchBenchmarkBrowser,
+  readBrowserGpuEvidence,
+  runWorkbenchBenchmark,
+} from "./benchmark-unified-webgpu-workbench.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoWebDir = resolve(here, "..");
@@ -17,15 +23,31 @@ const { browserEnvironment } = await import(
   join(repoWebDir, "e2e/helpers/browser-environment.mjs")
 );
 
-const rounds = Math.max(
-  1,
-  Math.min(10, Number.parseInt(process.env.UNIFIED_GPU_BENCH_ROUNDS ?? "5", 10)),
-);
+const smoke = process.argv.includes("--smoke");
+const workbench = process.argv.includes("--workbench");
+const buildOnly = process.argv.includes("--build-only");
+if (buildOnly && (!smoke || workbench)) throw new Error("--build-only requires --smoke");
+const rounds = Number(process.env.UNIFIED_GPU_BENCH_ROUNDS ?? (smoke ? 1 : 5));
+if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) {
+  throw new Error("UNIFIED_GPU_BENCH_ROUNDS must be an integer from 1 to 10");
+}
 const expectDefaultEnabled =
   process.argv.includes("--expect-default-enabled") ||
   process.env.UNIFIED_GPU_EXPECT_DEFAULT === "1";
 const outIdx = process.argv.indexOf("--output");
 const outputPath = outIdx >= 0 ? process.argv[outIdx + 1] : null;
+if (outIdx >= 0 && (!outputPath || outputPath.startsWith("--"))) {
+  throw new Error("--output requires a path");
+}
+
+async function writeReport(report) {
+  const json = `${JSON.stringify(report, null, 2)}\n`;
+  if (outputPath) await writeFile(outputPath, json, "utf8");
+  process.stdout.write(json);
+}
+
+if (workbench && smoke)
+  throw new Error("--smoke applies only to the synthetic component benchmark");
 
 const hostUptime = (() => {
   try {
@@ -38,35 +60,6 @@ const hostCores = os.cpus().length;
 
 const zstd64RgbFixtureB64 =
   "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";
-
-function encodePackedNode(positions, bounds) {
-  const pointCount = Math.floor(positions.length / 3);
-  const out = new Uint8Array(pointCount * 6);
-  const view = new DataView(out.buffer);
-  const [minX, minY, minZ, maxX, maxY, maxZ] = bounds;
-  const spanX = Math.max(1e-6, maxX - minX);
-  const spanY = Math.max(1e-6, maxY - minY);
-  const spanZ = Math.max(1e-6, maxZ - minZ);
-  for (let i = 0; i < pointCount; i += 1) {
-    const qx = Math.max(
-      0,
-      Math.min(65535, Math.round(((positions[i * 3] - minX) / spanX) * 65535)),
-    );
-    const qy = Math.max(
-      0,
-      Math.min(65535, Math.round(((positions[i * 3 + 1] - minY) / spanY) * 65535)),
-    );
-    const qz = Math.max(
-      0,
-      Math.min(65535, Math.round(((positions[i * 3 + 2] - minZ) / spanZ) * 65535)),
-    );
-    const dst = i * 6;
-    view.setUint16(dst, qx, true);
-    view.setUint16(dst + 2, qy, true);
-    view.setUint16(dst + 4, qz, true);
-  }
-  return out;
-}
 
 function buildBinaryPcd(numPoints, seedOffset) {
   const header =
@@ -99,101 +92,6 @@ function buildBinaryPcd(numPoints, seedOffset) {
   return Buffer.concat([headerBytes, body]);
 }
 
-const pcdFramesBinary = [0, 1, 2, 3].map((idx) => buildBinaryPcd(300_000, idx * 997));
-
-let octSeed = 0x2468ace1;
-const octRand = () => {
-  octSeed = (Math.imul(octSeed, 1664525) + 1013904223) >>> 0;
-  return octSeed / 0xffffffff;
-};
-function genPointsInBox(count, bounds) {
-  const [minX, minY, minZ, maxX, maxY, maxZ] = bounds;
-  const arr = new Float32Array(count * 3);
-  for (let i = 0; i < count; i += 1) {
-    arr[i * 3] = minX + octRand() * (maxX - minX);
-    arr[i * 3 + 1] = minY + octRand() * (maxY - minY);
-    arr[i * 3 + 2] = minZ + octRand() * (maxZ - minZ);
-  }
-  return arr;
-}
-
-const octNodeSpecs = [
-  {
-    id: "r",
-    parent: null,
-    depth: 0,
-    count: 120_000,
-    spacing: 0.85,
-    bounds: [-90, -90, -2.5, 90, 90, 18],
-  },
-  {
-    id: "front-near",
-    parent: "r",
-    depth: 1,
-    count: 260_000,
-    spacing: 0.22,
-    bounds: [-25, 2, -2.0, 25, 42, 8],
-  },
-  {
-    id: "leaf-focus",
-    parent: "front-near",
-    depth: 2,
-    count: 240_000,
-    spacing: 0.04,
-    bounds: [4, 16, -1.6, 12, 22, 2.2],
-  },
-  {
-    id: "rear-culled",
-    parent: "r",
-    depth: 1,
-    count: 320_000,
-    spacing: 0.25,
-    bounds: [-45, -88, -2.0, 45, -35, 10],
-  },
-];
-
-const octEncodedSlices = [];
-const octManifestNodes = [];
-let octRunningOffset = 0;
-for (const spec of octNodeSpecs) {
-  const pts = genPointsInBox(spec.count, spec.bounds);
-  const packed = encodePackedNode(pts, spec.bounds);
-  octEncodedSlices.push(packed);
-  octManifestNodes.push({
-    id: spec.id,
-    parent: spec.parent,
-    depth: spec.depth,
-    point_count: spec.count,
-    spacing: spec.spacing,
-    bounds: spec.bounds,
-    byte_offset: octRunningOffset,
-    byte_length: packed.byteLength,
-  });
-  octRunningOffset += packed.byteLength;
-}
-const fullOctreeChunk = new Uint8Array(octRunningOffset);
-for (let i = 0; i < octEncodedSlices.length; i += 1) {
-  fullOctreeChunk.set(octEncodedSlices[i], octManifestNodes[i].byte_offset);
-}
-
-const OCTREE_MANIFEST = {
-  schema_version: "aap-pointcloud-lod/v1",
-  generation: 1,
-  source_fingerprint: "sha256:unified-bench-20m-scan",
-  total_points: 20_000_000,
-  axis_convention: "iso_8855",
-  bounds: { min: [-90, -90, -2.5], max: [90, 90, 18] },
-  attributes: ["xyz"],
-  node_format: "aap-pcnode-packed-v1",
-  chunk_file: {
-    content_id: "cid-unified-bench-20m",
-    sha256: "sha256-unified-bench-20m",
-    size_bytes: fullOctreeChunk.byteLength,
-    url: "/__octree_chunk.bin",
-  },
-  nodes: octManifestNodes,
-};
-
 const BENCH_ENTRY = `
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -221,9 +119,42 @@ import { fitSizeAndBottom } from "@/pages/Workbench/stages/three-d/geometry/auto
 import { compressPcdLzf, parsePcdPositionsFast } from "@/pages/Workbench/stages/three-d/geometry/pcdParser";
 import { pointCloudRendererModeFromExperiment } from "@/pages/Workbench/stages/three-d/pointCloudExperiment";
 import { PointCloudScene } from "@/pages/Workbench/stages/three-d/PointCloudScene";
+import { decodeClientTiffTile, probeClientTiffManifest } from "@/pages/Workbench/stage/clientTileFallback";
+import { imageTileGeometry } from "@/pages/Workbench/stage/imagePyramid";
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+function renderOrThrow(renderer, request) {
+  if (!renderer.renderFrame(request)) {
+    throw new Error("WebGPU render returned false: " + request.sourceIdentity);
+  }
+}
+
+function measureFrameIntervals(count, draw) {
+  return new Promise((resolve, reject) => {
+    const intervals = [];
+    let lastAt;
+    const tick = (at) => {
+      if (lastAt !== undefined) intervals.push(at - lastAt);
+      if (intervals.length === count) {
+        resolve(intervals);
+        return;
+      }
+      try {
+        draw(intervals.length);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      lastAt = at;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
 
 function percentile(sorted, p) {
-  if (sorted.length === 0) return 0;
+  if (sorted.length === 0) throw new Error("No timing samples collected");
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
   return Number(sorted[idx].toFixed(3));
 }
@@ -244,19 +175,26 @@ const medianOf = (arr) => {
   return Number(s[Math.floor(s.length / 2)].toFixed(3));
 };
 
-function waitForNextMainRenderSubmit(host) {
+function waitForNextMainRenderSubmit(host, getPointCount, expectedPoints, queue) {
   const previousPassCount = Number(host.dataset.pointcloudMainPassCount);
   return new Promise((resolve, reject) => {
     const observer = new MutationObserver(() => {
       if (!(Number(host.dataset.pointcloudMainPassCount) > previousPassCount)) return;
+      if (getPointCount() !== expectedPoints) return;
       const submittedAt = Number(host.dataset.pointcloudLastSubmitAt);
       observer.disconnect();
-      clearTimeout(timeout);
-      resolve(submittedAt);
+      // Fence the device owned by Three.js, not the Workbench compute device.
+      queue.onSubmittedWorkDone().then(() => {
+        clearTimeout(timeout);
+        resolve({ submittedAt, completedAt: performance.now() });
+      }, (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
     });
     const timeout = setTimeout(() => {
       observer.disconnect();
-      reject(new Error("Octree preview did not submit a main viewport render"));
+      reject(new Error("Octree root main-viewport render did not complete"));
     }, 10_000);
     observer.observe(host, {
       attributes: true,
@@ -265,7 +203,9 @@ function waitForNextMainRenderSubmit(host) {
   });
 }
 
-window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl }) => {
+window.__runUnifiedGpuBench = async ({
+  rounds, smoke, zstd64RgbFixtureB64, manifestUrl, octreeManifest, pointBudget, focus, pcdPoints,
+}) => {
   window.localStorage.clear();
   const defaultFlagOnFreshProfile = readUnifiedWebGpuExperiment();
   writeUnifiedWebGpuExperiment(true);
@@ -278,11 +218,10 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   const adapterProbe = {
     origin: window.location.origin,
     isSecureContext: window.isSecureContext,
-    vendor: runtime.getStatus(true).adapterVendor,
-    architecture: runtime.getStatus(true).adapterArchitecture,
-    isFallbackAdapter: session.adapterInfo.isFallbackAdapter,
+    ...session.adapterInfo,
     hasTimestampQuery: session.hasTimestampQuery,
-    swapFormat: session.swapFormat,
+    preferredFormat: session.preferredFormat,
+    viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
     defaultFlagOnFreshProfile,
   };
 
@@ -295,10 +234,11 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     rawCssFilter: "",
   };
 
-  const w4k = 3840;
-  const h4k = 2160;
-  const cols = 6;
-  const rows = 4;
+  const w4k = smoke ? 480 : 3840;
+  const h4k = smoke ? 264 : 2160;
+  // Exercise a second draw batch, including the bottom-right tile, even in smoke mode.
+  const cols = 10;
+  const rows = 6;
   const tw = w4k / cols;
   const th = h4k / rows;
   const tileCanvases = [];
@@ -392,10 +332,10 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     const runGpu = async () => {
       const sub = [];
       const fen = [];
-      for (let k = 0; k < 5; k += 1) {
-        await new Promise((res) => requestAnimationFrame(res));
+      for (let k = 0; k < (smoke ? 2 : 5); k += 1) {
+        await frame();
         const t0 = performance.now();
-        claheRenderer.renderFrame({
+        renderOrThrow(claheRenderer, {
           sourceIdentity: "bench-4k-pyramid",
           viewport: {
             canvasWidth: w4k,
@@ -430,160 +370,187 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   claheRenderer.dispose();
   gpuCanvas4k.remove();
 
-  const videoChunks = [];
-  let videoDecoderConfig = null;
-  const encSrcCanvas = new OffscreenCanvas(w4k, h4k);
-  const encSrcCtx = encSrcCanvas.getContext("2d");
-  const vEncoder = new VideoEncoder({
-    output: (chunk, meta) => {
-      const data = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(data);
-      videoChunks.push({
-        type: chunk.type,
-        timestamp: chunk.timestamp,
-        duration: chunk.duration ?? 33333,
-        data,
-      });
-      if (meta?.decoderConfig) {
-        videoDecoderConfig = meta.decoderConfig;
-      }
-    },
-    error: (err) => {
-      throw err;
-    },
-  });
-  vEncoder.configure({
-    codec: "vp8",
-    width: w4k,
-    height: h4k,
-    bitrate: 18_000_000,
-    framerate: 30,
-  });
-  for (let i = 0; i < 6; i += 1) {
-    encSrcCtx.drawImage(fullSrcCanvas, 0, 0);
-    encSrcCtx.fillStyle = "#dce7f7";
-    encSrcCtx.fillRect(160 + i * 48, 180, 460, 300);
-    const encVf = new VideoFrame(encSrcCanvas, { timestamp: i * 33333 });
-    vEncoder.encode(encVf, { keyFrame: i === 0 });
-    encVf.close();
-  }
-  await vEncoder.flush();
-  vEncoder.close();
-  const resolvedVideoConfig = videoDecoderConfig ?? {
-    codec: "vp8",
-    codedWidth: w4k,
-    codedHeight: h4k,
-  };
-
-  const videoCanvas4k = document.createElement("canvas");
-  videoCanvas4k.style.cssText = "position:absolute;inset:0;width:1280px;height:720px;";
-  videoCanvas4k.width = w4k;
-  videoCanvas4k.height = h4k;
-  stageHost.appendChild(videoCanvas4k);
-  const videoRenderer = new WebGpuClaheSurfaceRenderer(runtime, session, videoCanvas4k);
-
-  let openVideoFrames = 0;
-  const runDecodedGopClaheBurst = async (burstId) => {
-    const decodedFrames = [];
-    const decoder = new VideoDecoder({
-      output: (decodedFrame) => {
-        openVideoFrames += 1;
-        const origClose = decodedFrame.close.bind(decodedFrame);
-        let closed = false;
-        decodedFrame.close = () => {
-          if (!closed) {
-            closed = true;
-            openVideoFrames -= 1;
-            origClose();
-          }
-        };
-        decodedFrames.push(decodedFrame);
+  async function measureDecodedVideo(width, height) {
+    const videoChunks = [];
+    let videoDecoderConfig = null;
+    let videoEncoderError = null;
+    const gopFrames = smoke ? 6 : 5;
+    const encSrcCanvas = new OffscreenCanvas(width, height);
+    const encSrcCtx = encSrcCanvas.getContext("2d");
+    const vEncoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        videoChunks.push(chunk);
+        if (meta?.decoderConfig) videoDecoderConfig = meta.decoderConfig;
       },
-      error: (err) => {
-        throw err;
-      },
+      error: (error) => { videoEncoderError = error; },
     });
-    decoder.configure(resolvedVideoConfig);
-    for (const c of videoChunks) {
-      decoder.decode(
-        new EncodedVideoChunk({
-          type: c.type,
-          timestamp: c.timestamp,
-          duration: c.duration,
-          data: c.data,
-        }),
-      );
-    }
-    await decoder.flush();
-    decoder.close();
+    try {
+      vEncoder.configure({
+        codec: "vp8",
+        width,
+        height,
+        bitrate: smoke ? 500_000 : 18_000_000,
+        framerate: 30,
+      });
+      for (let i = 0; i < gopFrames; i += 1) {
+        encSrcCtx.drawImage(fullSrcCanvas, 0, 0, width, height);
+        encSrcCtx.fillStyle = "#dce7f7";
+        encSrcCtx.fillRect((0.04 + i * 0.013) * width, 0.083 * height, 0.12 * width, 0.14 * height);
+        const encVf = new VideoFrame(encSrcCanvas, { timestamp: i * 33333 });
+        try {
+          vEncoder.encode(encVf, { keyFrame: i === 0 });
+        } finally {
+          encVf.close();
+        }
+      }
+      await vEncoder.flush();
+      if (videoEncoderError) throw videoEncoderError;
+    } finally {
+      if (vEncoder.state !== "closed") vEncoder.close();
+  }
+    if (videoChunks.length !== gopFrames || !videoDecoderConfig || videoChunks[0].type !== "key") {
+      throw new Error("VideoEncoder did not produce the full VP8 GOP");
+  }
 
-    await new Promise((res) => requestAnimationFrame(res));
-    const t0 = performance.now();
-    for (let fIdx = 0; fIdx < decodedFrames.length; fIdx += 1) {
-      const df = decodedFrames[fIdx];
-      videoRenderer.renderFrame({
-        sourceIdentity: "video-4k",
-        viewport: { canvasWidth: w4k, canvasHeight: h4k, dpr: 1, panX: 0, panY: 0, scale: 1 },
+    const videoCanvas = document.createElement("canvas");
+    videoCanvas.style.cssText = "position:absolute;inset:0;width:1280px;height:720px;";
+    videoCanvas.width = width;
+    videoCanvas.height = height;
+    stageHost.appendChild(videoCanvas);
+    const videoRenderer = new WebGpuClaheSurfaceRenderer(runtime, session, videoCanvas);
+
+    let videoFrameToken = 0;
+    let decodedVideoFrames = 0;
+    const videoGpuSamples = [];
+    const videoCpuSamples = [];
+    const videoTelemetryBefore = runtime.getStatus(true);
+    const videoFrameViewport = {
+      canvasWidth: width, canvasHeight: height, dpr: 1, panX: 0, panY: 0, scale: 1,
+    };
+
+    async function withDecodedGop(useFrame) {
+      const decoded = [];
+      let codecError = null;
+      const decoder = new VideoDecoder({
+        output: (videoFrame) => decoded.push(videoFrame),
+        error: (error) => { codecError = error; },
+      });
+      try {
+        decoder.configure(videoDecoderConfig);
+        for (const chunk of videoChunks) decoder.decode(chunk);
+        await decoder.flush();
+        if (codecError) throw codecError;
+        if (decoded.length !== gopFrames) throw new Error("VideoDecoder dropped a GOP frame");
+        for (let i = 0; i < decoded.length; i += 1) {
+          const videoFrame = decoded[i];
+          if (videoFrame.timestamp !== i * 33333 ||
+              videoFrame.displayWidth !== width || videoFrame.displayHeight !== height) {
+            throw new Error("VideoDecoder returned an unexpected frame");
+          }
+          await useFrame(videoFrame);
+        }
+      } finally {
+        for (const videoFrame of decoded) {
+          if (videoFrame.codedWidth !== 0) videoFrame.close();
+        }
+        if (decoder.state !== "closed") decoder.close();
+      }
+  }
+
+    async function renderGpuVideoFrame(source, samples) {
+      // Let each decoded frame get its own animation tick and queue fence.
+      await frame();
+      const before = runtime.getStatus(true);
+      const request = {
+        sourceIdentity: "decoded-vp8",
+        viewport: videoFrameViewport,
         baseImage: null,
         externalVideo: {
-          source: df,
-          frameToken: burstId * 100 + fIdx,
-          width: df.displayWidth || w4k,
-          height: df.displayHeight || h4k,
+          source,
+          frameToken: ++videoFrameToken,
+          width: source.displayWidth,
+          height: source.displayHeight,
           closeSourceAfterSubmit: true,
         },
-        imageWidth: w4k,
-        imageHeight: h4k,
+        imageWidth: width,
+        imageHeight: height,
         tiles: [],
         smoothing: true,
         enhanceParams,
-      });
-    }
-    await session.device.queue.onSubmittedWorkDone();
-    return (performance.now() - t0) / decodedFrames.length;
-  };
-
-  await runDecodedGopClaheBurst(-1);
-
-  const videoCpuP95s = [];
-  const videoGpuFenceP95s = [];
-  for (let r = 0; r < rounds; r += 1) {
-    const runVideoGpu = async () => {
-      await runDecodedGopClaheBurst(-2);
-      const samples = [];
-      for (let b = 0; b < 5; b += 1) {
-        samples.push(await runDecodedGopClaheBurst(r * 10 + b));
-      }
-      videoGpuFenceP95s.push(summarize(samples).p95Ms);
-    };
-    const runVideoCpu = () => {
-      cpuScratchCtx.drawImage(fullSrcCanvas, 0, 0);
+      };
       const t0 = performance.now();
-      const d = cpuScratchCtx.getImageData(0, 0, w4k, h4k);
-      applyToneAndClaheToRgba(d.data, w4k, h4k, enhanceParams);
-      cpuScratchCtx.putImageData(d, 0, 0);
-      videoCpuP95s.push(Number((performance.now() - t0).toFixed(3)));
-    };
-    if (r % 2 === 0) {
-      runVideoCpu();
-      await runVideoGpu();
-    } else {
-      await runVideoGpu();
-      runVideoCpu();
-    }
+      renderOrThrow(videoRenderer, request);
+      await session.device.queue.onSubmittedWorkDone();
+      const elapsed = performance.now() - t0;
+      const after = runtime.getStatus(true);
+      if (source.codedWidth !== 0 ||
+          after.ingestedVideoFrames !== before.ingestedVideoFrames + 1 ||
+          after.closedVideoFrames !== before.closedVideoFrames + 1 ||
+          after.externalImportFailures !== before.externalImportFailures) {
+        throw new Error("VP8 frame was not imported via external texture and closed");
+      }
+      if (samples) {
+        samples.push(elapsed);
+        decodedVideoFrames += 1;
+      }
   }
-  videoRenderer.dispose();
-  videoCanvas4k.remove();
 
-  const shapeCount2d = 25_000;
+    async function renderCpuVideoFrame(source) {
+      await frame();
+      const t0 = performance.now();
+      cpuScratchCtx.drawImage(source, 0, 0);
+      const d = cpuScratchCtx.getImageData(0, 0, width, height);
+      applyToneAndClaheToRgba(d.data, width, height, enhanceParams);
+      cpuScratchCtx.putImageData(d, 0, 0);
+      videoCpuSamples.push(performance.now() - t0);
+      source.close();
+  }
+
+    await withDecodedGop((source) => renderGpuVideoFrame(source));
+    for (let r = 0; r < rounds; r += 1) {
+      const runVideoGpu = async () => {
+        for (let b = 0; b < (smoke ? 1 : 10); b += 1) {
+          await withDecodedGop((source) => renderGpuVideoFrame(source, videoGpuSamples));
+        }
+      };
+      if (r % 2 === 0) {
+        await withDecodedGop(renderCpuVideoFrame);
+        await runVideoGpu();
+      } else {
+        await runVideoGpu();
+        await withDecodedGop(renderCpuVideoFrame);
+      }
+  }
+    const videoTelemetryAfter = runtime.getStatus(true);
+    const videoFramesImported = videoTelemetryAfter.ingestedVideoFrames - videoTelemetryBefore.ingestedVideoFrames;
+    const videoFramesClosed = videoTelemetryAfter.closedVideoFrames - videoTelemetryBefore.closedVideoFrames;
+    videoRenderer.dispose();
+    videoCanvas.remove();
+    return {
+      width, height, codec: "vp8",
+      cpuDecodedFrameDrawAndEnhance: summarize(videoCpuSamples),
+      webgpuDecodedFrameRenderCallToFence: summarize(videoGpuSamples),
+      timedDecodedVideoFrames: decodedVideoFrames,
+      totalFramesImportedIncludingWarmup: videoFramesImported,
+      totalFramesClosedIncludingWarmup: videoFramesClosed,
+      note: "Decode is untimed. Every measured decoded frame gets a separate animation tick and GPU fence.",
+    };
+  }
+
+  const videoExternalTextureClahe = await measureDecodedVideo(w4k, h4k);
+  const videoExternalTextureClahe1080 = await measureDecodedVideo(w4k / 2, h4k / 2);
+
+  const gridCols = smoke ? 40 : 200;
+  const gridRows = smoke ? 25 : 125;
+  const shapeCount2d = gridCols * gridRows;
   const shapes2d = [];
-  for (let i = 0; i < shapeCount2d - 1; i += 1) {
-    const col = i % 200;
-    const row = Math.floor(i / 200);
-    const bx = (col + 0.15) / 200;
-    const by = (row + 0.15) / 126;
-    const bw = 0.7 / 200;
-    const bh = 0.7 / 126;
+  for (let i = 0; i < shapeCount2d - 2; i += 1) {
+    const col = i % gridCols;
+    const row = Math.floor(i / gridCols);
+    const bx = (col + 0.15) / gridCols;
+    const by = (row + 0.15) / gridRows;
+    const bw = 0.7 / gridCols;
+    const bh = 0.7 / gridRows;
     if (i % 3 === 0) {
       shapes2d.push({
         id: "s-" + i,
@@ -613,6 +580,14 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     }
   }
   shapes2d.push({
+    id: "hole-underlay",
+    cls: "car",
+    x: 0.49,
+    y: 0.49,
+    w: 0.02,
+    h: 0.02,
+    zOrder: shapeCount2d + 9,
+  }, {
     id: "hero-holed",
     cls: "building",
     x: 0.4,
@@ -637,15 +612,16 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   });
 
   const tiledEditorTiles = [];
+  const maskSize = smoke ? 32 : 256;
   for (let t = 0; t < 10; t += 1) {
-    const alpha = new Uint8Array(256 * 256);
-    const packedBits = new Uint8Array((256 * 256) / 8);
-    for (let y = 24; y < 232; y += 1) {
-      for (let x = 24; x < 232; x += 1) {
-        const dx = x - 128;
-        const dy = y - 128;
-        if (dx * dx + dy * dy <= 96 * 96) {
-          const idx = y * 256 + x;
+    const alpha = new Uint8Array(maskSize * maskSize);
+    const packedBits = new Uint8Array(alpha.length / 8);
+    for (let y = 0; y < maskSize; y += 1) {
+      for (let x = 0; x < maskSize; x += 1) {
+        const dx = x - maskSize / 2;
+        const dy = y - maskSize / 2;
+        if (dx * dx + dy * dy <= (maskSize * 0.375) ** 2) {
+          const idx = y * maskSize + x;
           alpha[idx] = 255;
           packedBits[idx >> 3] |= 1 << (idx & 7);
         }
@@ -653,10 +629,10 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     }
     tiledEditorTiles.push({
       key: "mask-tile-" + t,
-      x: 120 + t * 340,
-      y: 220 + (t % 3) * 420,
-      width: 256,
-      height: 256,
+      x: Math.round((120 + t * 340) * w4k / 3840),
+      y: Math.round((220 + (t % 3) * 420) * h4k / 2160),
+      width: maskSize,
+      height: maskSize,
       revision: 1,
       alpha,
       packedBits,
@@ -707,10 +683,23 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     imageWidth: w4k,
     imageHeight: h4k,
   });
+  if (packedVectors.shapeCount !== shapeCount2d || packedMasks.tileCount !== tiledEditorTiles.length) {
+    throw new Error("Vector/mask scene did not pack every fixture primitive");
+  }
 
-  vecClahe.renderFrame({
-    sourceIdentity: "vec-4k-base",
-    viewport: { canvasWidth: vpW, canvasHeight: vpH, dpr: 1, panX: 0, panY: 0, scale: 0.35 },
+  const baselineScale = 0.32 * 3840 / w4k;
+  const trajectory = (i) => {
+    const angle = i * 2 * Math.PI / 60;
+    return {
+      canvasWidth: vpW, canvasHeight: vpH, dpr: 1,
+      panX: -95 + Math.cos(angle) * 95,
+      panY: -45 + Math.sin(angle) * 45,
+      scale: baselineScale * (1 + 0.16 * (1 - Math.cos(angle))),
+    };
+  };
+  const renderVectorFrame = (i) => renderOrThrow(vecClahe, {
+    sourceIdentity: "tiled-image-with-vector-and-mask",
+    viewport: trajectory(i),
     baseImage: null,
     imageWidth: w4k,
     imageHeight: h4k,
@@ -719,14 +708,24 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     enhanceParams,
     vectorMaskOverlay: vecPass,
   });
+  renderVectorFrame(0);
   await session.device.queue.onSubmittedWorkDone();
 
+  const previousKonvaAutoDraw = Konva.autoDrawEnabled;
+  Konva.autoDrawEnabled = false;
   const konvaDiv = document.createElement("div");
-  konvaDiv.style.cssText = "position:fixed;left:-9999px;top:0;width:1280px;height:800px;";
+  konvaDiv.style.cssText = "position:absolute;inset:0;width:1280px;height:800px;display:none;";
   document.body.appendChild(konvaDiv);
   const konvaStage = new Konva.Stage({ container: konvaDiv, width: vpW, height: vpH });
   const konvaLayer = new Konva.Layer({ listening: false });
   konvaStage.add(konvaLayer);
+  konvaLayer.add(new Konva.Image({ image: fullSrcCanvas, listening: false }));
+  for (const tile of tiledEditorTiles) {
+    konvaLayer.add(new Konva.Circle({
+      x: tile.x + maskSize / 2, y: tile.y + maskSize / 2, radius: maskSize * 0.375,
+      fill: "rgba(56,189,248,0.25)", listening: false,
+    }));
+  }
   for (let i = 0; i < shapes2d.length; i += 1) {
     const sh = shapes2d[i];
     if (!sh.polygon) {
@@ -742,6 +741,12 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
           listening: false,
         }),
       );
+    } else if (sh.holes) {
+      const ring = (vertices) => vertices.map(([x, y]) => x * w4k + " " + y * h4k).join(" L ");
+      konvaLayer.add(new Konva.Path({
+        data: "M " + ring(sh.polygon) + " Z M " + ring([...sh.holes[0]].reverse()) + " Z",
+        fill: "rgba(34,197,94,0.25)", stroke: "#22c55e", strokeWidth: 1.5, listening: false,
+      }));
     } else {
       const pts = [];
       for (const [px, py] of sh.polygon) {
@@ -760,65 +765,38 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     }
   }
 
-  const konva25kP95s = [];
-  const webgpu25kFenceP95s = [];
+  const konvaRaf = [];
+  const webgpuRaf = [];
+  const webgpuFence = [];
+  const vectorFrames = smoke ? 6 : 120;
+  const drawKonva = (i) => {
+    const { panX, panY, scale } = trajectory(i);
+    konvaStage.position({ x: panX, y: panY });
+    konvaStage.scale({ x: scale, y: scale });
+    konvaLayer.draw();
+  };
   for (let r = 0; r < rounds; r += 1) {
     const runKonva = async () => {
-      const samples = [];
-      for (let k = 0; k < 3; k += 1) {
-        const t0 = performance.now();
-        konvaStage.position({ x: -k * 20, y: -k * 12 });
-        konvaStage.scale({ x: 0.35 + k * 0.02, y: 0.35 + k * 0.02 });
-        konvaLayer.draw();
-        await session.device.queue.onSubmittedWorkDone();
-        samples.push(performance.now() - t0);
-      }
-      await new Promise((res) => requestAnimationFrame(res));
-      await session.device.queue.onSubmittedWorkDone();
-      konva25kP95s.push(summarize(samples).p95Ms);
+      vecCanvas.style.display = "none";
+      konvaDiv.style.display = "";
+      drawKonva(0);
+      await frame();
+      konvaRaf.push(...await measureFrameIntervals(vectorFrames, drawKonva));
+      konvaDiv.style.display = "none";
+      vecCanvas.style.display = "";
     };
     const runWebGpuVec = async () => {
-      vecClahe.renderFrame({
-        sourceIdentity: "vec-4k-base",
-        viewport: { canvasWidth: vpW, canvasHeight: vpH, dpr: 1, panX: 0, panY: 0, scale: 0.35 },
-        baseImage: null,
-        imageWidth: w4k,
-        imageHeight: h4k,
-        tiles: tileCanvases,
-        smoothing: true,
-        enhanceParams,
-        vectorMaskOverlay: vecPass,
-      });
+      renderVectorFrame(0);
       await session.device.queue.onSubmittedWorkDone();
-      const samples = [];
-      for (let k = 0; k < 20; k += 1) {
-        await new Promise((res) => requestAnimationFrame(res));
-        const sc = 0.35 + (k % 10) * 0.015;
-        const px = -k * 12;
-        const py = -k * 8;
+      webgpuRaf.push(...await measureFrameIntervals(vectorFrames, renderVectorFrame));
+      await session.device.queue.onSubmittedWorkDone();
+      for (let k = 0; k < (smoke ? 3 : 30); k += 1) {
+        await frame();
         const t0 = performance.now();
-        vecClahe.renderFrame({
-          sourceIdentity: "vec-4k-base",
-          viewport: {
-            canvasWidth: vpW,
-            canvasHeight: vpH,
-            dpr: 1,
-            panX: px,
-            panY: py,
-            scale: sc,
-          },
-          baseImage: null,
-          imageWidth: w4k,
-          imageHeight: h4k,
-          tiles: tileCanvases,
-          smoothing: true,
-          enhanceParams,
-          vectorMaskOverlay: vecPass,
-        });
+        renderVectorFrame(k * 4);
         await session.device.queue.onSubmittedWorkDone();
-        samples.push(performance.now() - t0);
+        webgpuFence.push(performance.now() - t0);
       }
-      webgpu25kFenceP95s.push(summarize(samples).p95Ms);
     };
     if (r % 2 === 0) {
       await runKonva();
@@ -828,32 +806,47 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
       await runKonva();
     }
   }
+  Konva.autoDrawEnabled = previousKonvaAutoDraw;
   konvaStage.destroy();
   konvaDiv.remove();
 
-  const pickVp = {
-    canvasWidth: vpW,
-    canvasHeight: vpH,
-    dpr: 1,
-    panX: 0,
-    panY: 0,
-    scale: 0.33,
-  };
-  const rimScreenX = 0.42 * w4k * 0.33;
-  const rimScreenY = 0.42 * h4k * 0.33;
-  const holeScreenX = 0.5 * w4k * 0.33;
-  const holeScreenY = 0.5 * h4k * 0.33;
-  const initialPick = await picker.pickAtScreenPoint(vecPass, pickVp, rimScreenX, rimScreenY);
-  const rimPickedId = initialPick.annotationId;
-  const pickSamples = [];
-  for (let i = 0; i < 50; i += 1) {
-    const probeX = (0.41 + (i % 10) * 0.004) * w4k * 0.33;
-    const probeY = (0.41 + Math.floor(i / 10) * 0.004) * h4k * 0.33;
-    const res = await picker.pickAtScreenPoint(vecPass, pickVp, probeX, probeY);
-    pickSamples.push(res.latencyMs);
+  // Targets include far-apart cells, a miss, and an actual object beneath a polygon hole.
+  const cellProbes = [
+    shapes2d[0], shapes2d[gridCols - 2], shapes2d[gridCols * 7],
+    shapes2d[gridCols * (gridRows - 4) + gridCols - 4],
+    shapes2d[gridCols * (gridRows - 2) + 2],
+  ].map((s) => [s.x + s.w * 0.45, s.y + s.h * 0.45, s.id]);
+  const pickProbes = [
+    [0.42, 0.42, "hero-holed"],
+    [0.5, 0.5, "hole-underlay"],
+    [0.04 / gridCols, 0.04 / gridRows, null],
+    ...cellProbes,
+  ];
+  const coldPickSamples = [];
+  const warmPickSamples = [];
+  for (let i = 0; i < (smoke ? 2 : 7); i += 1) {
+    const pickVp = {
+      canvasWidth: vpW, canvasHeight: vpH, dpr: 1,
+      panX: 15 + i * 3, panY: 11 + i * 7, scale: baselineScale * 0.98 - i * 0.001,
+    };
+    const pick = async ([x, y, expected]) => {
+      const at = performance.now();
+      const result = await picker.pickAtScreenPoint(
+        vecPass, pickVp, pickVp.panX + x * w4k * pickVp.scale,
+        pickVp.panY + y * h4k * pickVp.scale,
+      );
+      if (result.source !== "r32uint-gpu" || result.annotationId !== expected ||
+          (expected === null ? result.rawPickId !== 0 : result.rawPickId === 0)) {
+        throw new Error("Incorrect uint pick: expected " + expected + ", got " + result.annotationId);
+      }
+      return performance.now() - at;
+    };
+    for (const probe of pickProbes) {
+      picker.invalidateHoverCache();
+      coldPickSamples.push(await pick(probe));
+    }
+    for (const probe of pickProbes) warmPickSamples.push(await pick(probe));
   }
-  const holeRes = await picker.pickAtScreenPoint(vecPass, pickVp, holeScreenX, holeScreenY);
-  const holePickedId = holeRes.annotationId;
 
   picker.dispose();
   vecPass.dispose();
@@ -862,39 +855,80 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
 
   const pcRendererMode = pointCloudRendererModeFromExperiment(true);
   const octScene = await PointCloudScene.create(stageHost, { rendererMode: pcRendererMode });
-  octScene.setPointBudgetConfig({ mode: "manual", manualBudget: 720_000 });
-  const octreeLoadStartedAt = performance.now();
-  const octCold = await octScene.loadOctreeLodManifest(manifestUrl, { awaitInitialRefinement: false });
-  if (octCold.renderedPoints === 0) throw new Error("Octree preview has no points");
-  const octreeFirstRenderSubmitMs = (await waitForNextMainRenderSubmit(stageHost)) - octreeLoadStartedAt;
-  if (!Number.isFinite(octreeFirstRenderSubmitMs) || octreeFirstRenderSubmitMs < octCold.rootFirstFrameMs) {
-    throw new Error("Octree main viewport submitted before root data was ready");
-  }
-  octScene.setTriViewBox({ center: [8, 19, 0], size: [5.2, 2.4, 2.0], rotation: [0, 0, 0.2] });
-  const octRefined = await octScene.refineOctreeLodForCurrentView();
   const threeBackend = octScene.getRendererStatus().actualBackend;
+  const threeDevice = octScene.renderer.backend.device;
+  if (threeBackend !== "webgpu" || !threeDevice) throw new Error("Three.js WebGPU device not active");
+  octScene.setPointBudgetConfig({ mode: "manual", manualBudget: pointBudget });
+  const root = octreeManifest.nodes[0];
+  const chunkUrl = new URL(octreeManifest.chunk_file.url, manifestUrl).href;
+  const byRange = new Map(octreeManifest.nodes.map((node) => [
+    "bytes=" + node.byte_offset + "-" + (node.byte_offset + node.byte_length - 1),
+    node,
+  ]));
+  const octreeRanges = [];
+  const octreeFetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(url, manifestUrl).href !== chunkUrl) return response;
+    const range = new Headers(init?.headers).get("Range");
+    const node = byRange.get(range);
+    const expectedContentRange = "bytes " + range?.slice(6) + "/" + octreeManifest.chunk_file.size_bytes;
+    if (!node || response.status !== 206 ||
+        response.headers.get("Content-Range") !== expectedContentRange ||
+        Number(response.headers.get("Content-Length")) !== node.byte_length) {
+      throw new Error("Octree node was not served by an exact HTTP 206 range: " + range);
+    }
+    octreeRanges.push({ nodeId: node.id, status: response.status, range, bytes: node.byte_length });
+    return response;
+  };
+  const octreeLoadStartedAt = performance.now();
+  const [rootFrame, { octCold, rootReadyAt }] = await Promise.all([
+    waitForNextMainRenderSubmit(
+      stageHost, () => (octScene.getPointPositions()?.length ?? 0) / 3,
+      root.point_count, threeDevice.queue,
+    ),
+    octScene.loadOctreeLodManifest(manifestUrl, {
+      awaitInitialRefinement: false,
+      fetchImpl: octreeFetch,
+    }).then((octCold) => ({ octCold, rootReadyAt: performance.now() })),
+  ]);
+  if (octCold.renderedPoints !== root.point_count || octCold.activeNodeCount !== 1 ||
+      octCold.totalPoints !== octreeManifest.total_points || octreeRanges[0]?.nodeId !== root.id) {
+    throw new Error("Octree root preview did not commit the streamed root points");
+  }
+  if (!(octreeLoadStartedAt + octCold.rootFirstFrameMs <= rootReadyAt &&
+        rootReadyAt <= rootFrame.submittedAt && rootFrame.submittedAt <= rootFrame.completedAt)) {
+    throw new Error("Octree main viewport root submission or completion was not observed");
+  }
+  octScene.setTriViewBox({ center: focus.center, size: focus.size, rotation: focus.rotation });
+  const octRefined = await octScene.refineOctreeLodForCurrentView();
+  if (!octRefined || octRefined.activeNodeCount <= 1 || octRefined.triViewLeafCount === 0 ||
+      octRefined.culledNodeCount === 0 || octRefined.renderedPoints <= root.point_count ||
+      octRefined.renderedPoints > pointBudget || !octreeRanges.some((r) => r.nodeId === focus.nodeId)) {
+    throw new Error("Octree TriView refinement did not load its focus leaf within the point budget");
+  }
 
   const pcdUrls = [0, 1, 2, 3].map((i) => window.location.origin + "/__pcd/frame-" + i + ".pcd");
   const pcdHost = document.createElement("div");
   pcdHost.style.cssText = "position:fixed;left:0;top:0;width:960px;height:600px;";
   document.body.appendChild(pcdHost);
   const pcdScene = await PointCloudScene.create(pcdHost, { rendererMode: pcRendererMode });
-  const pcdCold = [];
-  for (let i = 0; i < pcdUrls.length; i += 1) {
-    const t0 = performance.now();
-    await pcdScene.loadPcd(pcdUrls[i], "iso_8855");
-    await new Promise((r) => requestAnimationFrame(r));
-    pcdCold.push(performance.now() - t0);
+  async function loadPcdSequence() {
+    const samples = [];
+    for (const url of pcdUrls) {
+      const t0 = performance.now();
+      const loaded = await pcdScene.loadPcd(url, "iso_8855");
+      samples.push(performance.now() - t0);
+      if (loaded.totalPoints !== pcdPoints || loaded.renderedPoints !== pcdPoints) {
+        throw new Error("PCD load did not yield all expected points");
+      }
+      await frame();
+    }
+    return samples;
   }
-  const pcdWarm = [];
-  for (let i = 0; i < pcdUrls.length; i += 1) {
-    const t0 = performance.now();
-    await pcdScene.loadPcd(pcdUrls[i], "iso_8855");
-    await new Promise((r) => requestAnimationFrame(r));
-    pcdWarm.push(performance.now() - t0);
-  }
+  const pcdCold = await loadPcdSequence();
+  const pcdWarm = await loadPcdSequence();
 
-  const numPts5M = 5_000_000;
+  const numPts5M = smoke ? 10_000 : 5_000_000;
   const positions5M = new Float32Array(numPts5M * 3);
   let fitSeed = 0x13579bdf;
   const fitRand = () => {
@@ -906,7 +940,7 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   const sinY = Math.sin(yaw);
   for (let i = 0; i < numPts5M; i += 1) {
     const i3 = i * 3;
-    if (i >= 800_000 && i < 1_000_000) {
+    if (i >= numPts5M * 0.16 && i < numPts5M * 0.2) {
       const lx = -2.15 + fitRand() * 4.1;
       const ly = -0.88 + fitRand() * 1.82;
       const lz = -0.72 + fitRand() * 1.48;
@@ -963,10 +997,10 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
         const p = { center: [loosePsr.center[0] + k * 0.01, loosePsr.center[1], loosePsr.center[2]], size: loosePsr.size, rotation: loosePsr.rotation };
         const res = await gpuFit.fitCuboidLimits(positions5M, p, "size_and_bottom", { padding: 0.05 }, "unified-5m");
         ws.push(res.latencyMs);
-        ks.push(res.gpuComputeMs ?? res.latencyMs);
+        if (res.gpuComputeMs != null) ks.push(res.gpuComputeMs);
       }
       gpuFitWallP95s.push(summarize(ws).p95Ms);
-      gpuFitKernelP95s.push(summarize(ks).p95Ms);
+      if (ks.length > 0) gpuFitKernelP95s.push(summarize(ks).p95Ms);
     };
     if (r % 2 === 0) {
       runCpuFit();
@@ -981,7 +1015,7 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   pcdScene.dispose();
   pcdHost.remove();
 
-  const numPts2M = 2_000_000;
+  const numPts2M = smoke ? 2_000 : 2_000_000;
   const pcdHeader2M = [
     "VERSION 0.7",
     "FIELDS x y z",
@@ -1018,6 +1052,12 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
     const parsed = parsePcdPositionsFast(lzfPcdBuf, 5_000_000);
     lzfSamples.push(performance.now() - t0);
     lzfParsedCount = parsed?.renderedPoints ?? 0;
+    for (const i of [0, Math.floor(numPts2M / 2), numPts2M - 1]) {
+      const expected = [(i % 2000) * 0.05, Math.floor(i / 2000) * 0.05, (i % 32) * 0.1];
+      if (!parsed || expected.some((value, axis) => parsed.positions[i * 3 + axis] !== Math.fround(value))) {
+        throw new Error("LZF PCD decoded incorrect coordinates for point " + i);
+      }
+    }
   }
 
   const zstdBin = Uint8Array.from(atob(zstd64RgbFixtureB64), (c) => c.charCodeAt(0));
@@ -1029,32 +1069,64 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   let zstdExact = true;
   for (let r = 0; r < rounds; r += 1) {
     const t0 = performance.now();
-    const dec = decompressTiffLeafTileBytes(zstdBin, TIFF_COMPRESSION_ZSTD);
+    const dec = decompressTiffLeafTileBytes(zstdBin, TIFF_COMPRESSION_ZSTD, expected64Rgb.length);
     zstdSamples.push(performance.now() - t0);
-    if (r === 0) {
-      if (dec.length !== expected64Rgb.length) zstdExact = false;
-      for (let i = 0; i < dec.length; i += 1) {
-        if (dec[i] !== expected64Rgb[i]) {
-          zstdExact = false;
-          break;
-        }
-      }
-    }
+    zstdExact &&= dec.length === expected64Rgb.length && dec.every((value, i) => value === expected64Rgb[i]);
   }
 
-  const lzwEncoded = compressTiffLzw(expected64Rgb);
+  const lzwPredicted = expected64Rgb.map((value, i) =>
+    i % (64 * 3) < 3 ? value : (value - expected64Rgb[i - 3]) & 255,
+  );
+  const lzwEncoded = compressTiffLzw(lzwPredicted);
   const lzwDecoded = applyTiffPredictorDecode(
-    decompressTiffLeafTileBytes(lzwEncoded, TIFF_COMPRESSION_LZW),
+    decompressTiffLeafTileBytes(lzwEncoded, TIFF_COMPRESSION_LZW, expected64Rgb.length),
     64,
     64,
     3,
     8,
-    1,
+    2,
     true,
   );
   let lzwExact = lzwDecoded.length === expected64Rgb.length;
   for (let i = 0; lzwExact && i < lzwDecoded.length; i += 1) {
     if (lzwDecoded[i] !== expected64Rgb[i]) lzwExact = false;
+  }
+
+  const tiffUrl = new URL("/__edge.tiff", manifestUrl).href;
+  const tiffSignal = AbortSignal.timeout(10_000);
+  const tiffProbe = await probeClientTiffManifest(tiffUrl, "bench-tiff-edge-v1", tiffSignal);
+  const tiffManifest = tiffProbe?.manifest;
+  const edgeCoordinate = { level: 0, x: 1, y: 1 };
+  if (!tiffManifest || tiffManifest.width !== 71 || tiffManifest.height !== 69) {
+    throw new Error("Client TIFF worker did not recognize the edge fixture");
+  }
+  const edge = imageTileGeometry("bench-tiff-edge", tiffManifest, edgeCoordinate);
+  const tiffTile = await decodeClientTiffTile({
+    url: tiffUrl, sourceFingerprint: tiffManifest.sourceFingerprint,
+    width: edge.decodedWidth, height: edge.decodedHeight,
+    ...edgeCoordinate, signal: tiffSignal,
+  });
+  if (!tiffTile || tiffTile.width !== 7 || tiffTile.height !== 5 ||
+      edge.decodedWidth !== tiffTile.width || edge.decodedHeight !== tiffTile.height) {
+    throw new Error("Client TIFF worker returned an incorrectly sized bottom-right tile");
+  }
+  let tiffEdgeExact = true;
+  try {
+    const edgeCanvas = new OffscreenCanvas(7, 5);
+    const edgeCtx = edgeCanvas.getContext("2d", { willReadFrequently: true });
+    edgeCtx.drawImage(tiffTile.image, 0, 0);
+    const pixels = edgeCtx.getImageData(0, 0, 7, 5).data;
+    for (let y = 0; y < 5; y += 1) {
+      for (let x = 0; x < 7; x += 1) {
+        const src = (y * 64 + x) * 3;
+        const dst = (y * 7 + x) * 4;
+        tiffEdgeExact &&= pixels[dst] === expected64Rgb[src] &&
+          pixels[dst + 1] === expected64Rgb[src + 1] &&
+          pixels[dst + 2] === expected64Rgb[src + 2] && pixels[dst + 3] === 255;
+      }
+    }
+  } finally {
+    tiffTile.release();
   }
 
   const underlayHost = document.createElement("div");
@@ -1079,10 +1151,12 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
   await new Promise((res) => setTimeout(res, 60));
   await new Promise((res) => requestAnimationFrame(res));
 
+  const backendBeforeLoss = underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
   runtime.simulateDeviceLossForTesting("unified-bench-fault-injection");
   await new Promise((res) => setTimeout(res, 60));
   await new Promise((res) => requestAnimationFrame(res));
   const statusAfterLoss = runtime.getStatus(true);
+  const visibleBackendAfterLoss = underlayHost.querySelector("canvas")?.dataset.gpuBackend ?? null;
   underlayRoot.unmount();
   underlayHost.remove();
   runtime.dispose();
@@ -1090,45 +1164,64 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
 
   return {
     adapterProbe,
-    clahe4kTiles: {
+    fixture: {
+      mediaWidth: w4k, mediaHeight: h4k, vectorShapes: shapeCount2d,
+      maskTiles: tiledEditorTiles.length, pcdPointsPerFrame: pcdPoints, cuboidFitPoints: numPts5M,
+      compressedPcdPoints: numPts2M, octreePoints: octreeManifest.total_points,
+      octreeNodes: octreeManifest.nodes.length, octreeBytes: octreeManifest.chunk_file.size_bytes,
+      octreePointBudget: pointBudget,
+    },
+    claheTiles: {
       cpuBaselineP50Ms: summarize(cpuClaheSamples).p50Ms,
       webgpuSubmitMedianP50Ms: medianOf(gpuClaheSubmitP50s),
       webgpuFenceMedianP50Ms: medianOf(gpuClaheFenceP50s),
       maeVsCpuOracle: clahe4kMae,
     },
-    video4kExternalTextureClahe: {
-      cpuBaselineMedianP95Ms: medianOf(videoCpuP95s),
-      webgpuFenceMedianP95Ms: medianOf(videoGpuFenceP95s),
-      leakedVideoFrameHandles: openVideoFrames,
-    },
-    vectorMask25kPanZoom: {
-      konvaBaselineMedianP95Ms: medianOf(konva25kP95s),
-      webgpuFenceMedianP95Ms: medianOf(webgpu25kFenceP95s),
-      pickP95Ms: summarize(pickSamples).p95Ms,
-      rimPickedId,
-      holeInteriorSkipped: holePickedId !== "hero-holed",
+    videoExternalTextureClahe,
+    videoExternalTextureClahe1080,
+    vectorMaskPanZoom: {
+      konvaRafIntervals: summarize(konvaRaf),
+      webgpuRafIntervals: summarize(webgpuRaf),
+      webgpuRenderCallToFence: summarize(webgpuFence),
+      coldPick: summarize(coldPickSamples),
+      warmPick: summarize(warmPickSamples),
+      expectedPickTargets: pickProbes.map(([, , id]) => id),
+      noteOnPicking: "Cold samples clear the picker cache; warm samples retain it and vary query coordinates.",
+      note: "Konva draws base image, shape and mask approximations without CLAHE; WebGPU draws tiled image, CLAHE and vector/mask overlay.",
     },
     pointCloud3d: {
       threeActualBackend: threeBackend,
-      octree20mRootDataReadyMs: Number(octCold.rootFirstFrameMs.toFixed(2)),
-      octree20mFirstRenderSubmitMs: Number(octreeFirstRenderSubmitMs.toFixed(2)),
-      octreeRefinedPoints: octRefined?.renderedPoints ?? 0,
-      octreeUnpackBackend: octRefined?.unpackBackend ?? octCold.unpackBackend,
-      singleFilePcdColdP50Ms: summarize(pcdCold).p50Ms,
-      singleFilePcdWarmP50Ms: summarize(pcdWarm).p50Ms,
-      cuboidFit5mCpuMedianP95Ms: medianOf(cpuFitP95s),
-      cuboidFit5mGpuKernelMedianP95Ms: medianOf(gpuFitKernelP95s),
-      cuboidFit5mGpuWallMedianP95Ms: medianOf(gpuFitWallP95s),
-      cuboidFit5mMaxAbsDiffM: Number(fitParityMaxDiffM.toFixed(7)),
+      octreeRootDataReadyMs: octCold.rootFirstFrameMs,
+      octreeRootCommittedMs: rootReadyAt - octreeLoadStartedAt,
+      octreeRootFirstRenderSubmitMs: rootFrame.submittedAt - octreeLoadStartedAt,
+      octreeRootFirstRenderGpuCompletedMs: rootFrame.completedAt - octreeLoadStartedAt,
+      octreeRanges,
+      octreeRootPoints: octCold.renderedPoints,
+      octreeRefinedPoints: octRefined.renderedPoints,
+      octreeActiveNodes: octRefined.activeNodeCount,
+      octreeCulledNodes: octRefined.culledNodeCount,
+      octreeTriViewLeaves: octRefined.triViewLeafCount,
+      octreeRootUnpackBackend: octCold.unpackBackend,
+      octreeRefinedUnpackBackend: octRefined.unpackBackend,
+      singleFilePcdColdLoad: summarize(pcdCold),
+      singleFilePcdWarmLoad: summarize(pcdWarm),
+      cuboidFitCpuMedianP95Ms: medianOf(cpuFitP95s),
+      cuboidFitGpuKernelMedianP95Ms: gpuFitKernelP95s.length ? medianOf(gpuFitKernelP95s) : null,
+      cuboidFitGpuWallMedianP95Ms: medianOf(gpuFitWallP95s),
+      cuboidFitMaxAbsDiffM: Number(fitParityMaxDiffM.toFixed(7)),
     },
     leafCodecs: {
-      lzf2mPointsDecoded: lzfParsedCount,
-      lzf2mDecodeP50Ms: summarize(lzfSamples).p50Ms,
+      lzfPointsDecoded: lzfParsedCount,
+      lzfDecodeP50Ms: summarize(lzfSamples).p50Ms,
       zstdTileDecodeP50Ms: summarize(zstdSamples).p50Ms,
       zstdExactParity: zstdExact,
       lzwExactParity: lzwExact,
+      tiffEdgeExactParity: tiffEdgeExact,
+      tiffEdgeDimensions: [tiffTile.width, tiffTile.height],
     },
     lifecycleAndFallback: {
+      backendBeforeLoss,
+      visibleBackendAfterLoss,
       backendAfterSimulatedLoss: statusAfterLoss.backend,
       vramAfterLossBytes: statusAfterLoss.allocatedVramBytes,
       vramAfterDisposeBytes: statusAfterDispose.allocatedVramBytes,
@@ -1137,39 +1230,64 @@ window.__runUnifiedGpuBench = async ({ rounds, zstd64RgbFixtureB64, manifestUrl 
 };
 `;
 
-const benchEntry = join(repoWebDir, "src/__unified_gpu_bench.ts");
-const { output } = await build({
-  root: repoWebDir,
-  configFile: false,
-  envFile: false,
-  envPrefix: [],
-  publicDir: false,
-  mode: "e2e",
-  logLevel: "warn",
-  resolve: { alias: { "@": join(repoWebDir, "src") } },
-  worker: { format: "es" },
-  plugins: [
-    {
-      name: "unified-gpu-bench-entry",
-      resolveId: (id) => (id === benchEntry ? id : null),
-      load: (id) => (id === benchEntry ? BENCH_ENTRY : null),
+async function runComponentBenchmark() {
+  const {
+    manifest: octreeManifest,
+    bytes: fullOctreeChunk,
+    pointBudget,
+    focus,
+  } = createOctreeFixture(smoke);
+  const pcdPoints = smoke ? 3_000 : 300_000;
+  const pcdFramesBinary = [0, 1, 2, 3].map((idx) => buildBinaryPcd(pcdPoints, idx * 997));
+  const tiff = buildEdgeTiff(Buffer.from(zstd64RgbFixtureB64, "base64"));
+  const benchEntry = join(repoWebDir, "src/__unified_gpu_bench.ts");
+  const { output } = await build({
+    root: repoWebDir,
+    configFile: false,
+    envFile: false,
+    envPrefix: [],
+    publicDir: false,
+    mode: "e2e",
+    logLevel: "warn",
+    resolve: { alias: { "@": join(repoWebDir, "src") } },
+    worker: { format: "es" },
+    plugins: [
+      {
+        name: "unified-gpu-bench-entry",
+        resolveId: (id) => (id === benchEntry ? id : null),
+        load: (id) => (id === benchEntry ? BENCH_ENTRY : null),
+      },
+      typegpu({ include: [/src\/pages\/Workbench\/engine-gpu\//] }),
+      react(),
+    ],
+    build: {
+      write: false,
+      minify: false,
+      rollupOptions: { input: benchEntry },
     },
-    typegpu({ include: [/src\/pages\/Workbench\/engine-gpu\//] }),
-    react(),
-  ],
-  build: {
-    write: false,
-    minify: false,
-    rollupOptions: { input: benchEntry },
-  },
-});
-const entry = output.find((file) => file.type === "chunk" && file.isEntry);
-if (!entry) throw new Error("Benchmark build did not emit an entry");
-const styles = output
-  .filter((file) => file.fileName.endsWith(".css"))
-  .map((file) => `<link rel="stylesheet" href="/${file.fileName}">`)
-  .join("");
-const html = `<!doctype html>
+  });
+  const entry = output.find((file) => file.type === "chunk" && file.isEntry);
+  if (!entry) throw new Error("Benchmark build did not emit an entry");
+  if (buildOnly) {
+    const workerAssets = output
+      .map((file) => file.fileName)
+      .filter((name) => name.includes(".worker-"));
+    if (!workerAssets.some((name) => name.includes("clientTileFallback.worker-"))) {
+      throw new Error("Benchmark bundle missing the real client TIFF worker");
+    }
+    await writeReport({
+      mode: "synthetic-bundle-smoke",
+      entry: entry.fileName,
+      workerAssets,
+      passed: null,
+    });
+    return;
+  }
+  const styles = output
+    .filter((file) => file.fileName.endsWith(".css"))
+    .map((file) => `<link rel="stylesheet" href="/${file.fileName}">`)
+    .join("");
+  const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -1183,173 +1301,216 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
-const mimeTypes = new Map([
-  [".js", "text/javascript; charset=utf-8"],
-  [".css", "text/css; charset=utf-8"],
-]);
-const files = new Map(
-  output.map((file) => [
-    `/${file.fileName}`,
-    {
-      bytes: file.type === "chunk" ? file.code : file.source,
-      type: mimeTypes.get(extname(file.fileName)) ?? "application/octet-stream",
-    },
-  ]),
-);
-files.set("/__unified_gpu_bench", { bytes: html, type: "text/html; charset=utf-8" });
-files.set("/__octree_manifest.json", {
-  bytes: JSON.stringify(OCTREE_MANIFEST),
-  type: "application/json",
-});
-pcdFramesBinary.forEach((bytes, i) => {
-  files.set(`/__pcd/frame-${i}.pcd`, { bytes, type: "application/octet-stream" });
-});
+  const mimeTypes = new Map([
+    [".js", "text/javascript; charset=utf-8"],
+    [".css", "text/css; charset=utf-8"],
+  ]);
+  const files = new Map(
+    output.map((file) => [
+      `/${file.fileName}`,
+      {
+        bytes: file.type === "chunk" ? file.code : file.source,
+        type: mimeTypes.get(extname(file.fileName)) ?? "application/octet-stream",
+      },
+    ]),
+  );
+  files.set("/__unified_gpu_bench", { bytes: html, type: "text/html; charset=utf-8" });
+  files.set("/__octree_manifest.json", {
+    bytes: JSON.stringify(octreeManifest),
+    type: "application/json",
+  });
+  pcdFramesBinary.forEach((bytes, i) => {
+    files.set(`/__pcd/frame-${i}.pcd`, { bytes, type: "application/octet-stream" });
+  });
 
-const server = createServer((req, res) => {
-  if (req.method !== "GET") {
-    res.writeHead(405, { Allow: "GET" }).end();
-    return;
-  }
-  const path = req.url?.split("?", 1)[0];
-  if (path === "/__octree_chunk.bin") {
-    const size = fullOctreeChunk.byteLength;
-    const headers = { "Content-Type": "application/octet-stream", "Accept-Ranges": "bytes" };
-    if (req.headers.range !== undefined) {
-      const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
-      const start = Number(match?.[1]);
-      const end = Math.min(Number(match?.[2]), size - 1);
-      if (!match || !Number.isSafeInteger(start) || end < start) {
-        res.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` }).end();
-        return;
-      }
-      const bytes = fullOctreeChunk.subarray(start, end + 1);
-      res
-        .writeHead(206, {
-          ...headers,
-          "Content-Length": bytes.byteLength,
-          "Content-Range": `bytes ${start}-${end}/${size}`,
-        })
-        .end(bytes);
+  const pcdHttpRequests = [];
+  const server = createServer((req, res) => {
+    if (req.method !== "GET") {
+      res.writeHead(405, { Allow: "GET" }).end();
       return;
     }
-    res.writeHead(200, { ...headers, "Content-Length": size }).end(fullOctreeChunk);
-    return;
-  }
-  const file = files.get(path);
-  if (!file) {
-    res.writeHead(404).end();
-    return;
-  }
-  res.writeHead(200, { "Content-Type": file.type }).end(file.bytes);
-});
-
-let browser = null;
-try {
-  await once(server.listen(0, "127.0.0.1"), "listening");
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const unlisted = await fetch(`${origin}/src/__unified_gpu_bench.ts`);
-  if (unlisted.status !== 404) throw new Error("Benchmark HTTP server served an unlisted route");
-  const isMac = process.platform === "darwin";
-  browser = await chromium.launch({
-    headless: true,
-    env: browserEnvironment({ dropForwardedDisplay: true }),
-    ...(isMac ? { channel: "chromium" } : {}),
-    args: [
-      "--enable-unsafe-webgpu",
-      ...(isMac
-        ? []
-        : [
-            "--enable-features=Vulkan",
-            "--use-angle=vulkan",
-            "--disable-vulkan-surface",
-            "--ignore-gpu-blocklist",
-          ]),
-    ],
+    const path = req.url?.split("?", 1)[0];
+    if (path === "/__octree_chunk.bin" || path === "/__edge.tiff") {
+      const binary = path === "/__edge.tiff" ? tiff : fullOctreeChunk;
+      const size = binary.byteLength;
+      const headers = {
+        "Content-Type": "application/octet-stream",
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+      };
+      if (req.headers.range !== undefined) {
+        const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
+        const start = Number(match?.[1]);
+        const end = Math.min(Number(match?.[2]), size - 1);
+        if (!match || !Number.isSafeInteger(start) || end < start) {
+          res.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` }).end();
+          return;
+        }
+        const bytes = binary.subarray(start, end + 1);
+        res
+          .writeHead(206, {
+            ...headers,
+            "Content-Length": bytes.byteLength,
+            "Content-Range": `bytes ${start}-${end}/${size}`,
+          })
+          .end(bytes);
+        return;
+      }
+      res.writeHead(200, { ...headers, "Content-Length": size }).end(binary);
+      return;
+    }
+    const file = files.get(path);
+    if (!file) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (path.startsWith("/__pcd/")) pcdHttpRequests.push(path);
+    res.writeHead(200, { "Content-Type": file.type, "Cache-Control": "no-store" }).end(file.bytes);
   });
 
-  const consoleErrors = [];
-  const pageErrors = [];
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("console", (msg) => {
-    if (msg.type() === "error") consoleErrors.push(msg.text());
-  });
-  page.on("pageerror", (err) => pageErrors.push(err.message));
+  let browser = null;
+  try {
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const unlisted = await fetch(`${origin}/src/__unified_gpu_bench.ts`);
+    if (unlisted.status !== 404) throw new Error("Benchmark HTTP server served an unlisted route");
+    browser = await launchBenchmarkBrowser({ chromium, browserEnvironment });
+    const browserGpu = await readBrowserGpuEvidence(browser);
+    const consoleErrors = [];
+    const pageErrors = [];
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => pageErrors.push(err.message));
 
-  await page.goto(`${origin}/__unified_gpu_bench`, { waitUntil: "networkidle" });
-  await page.waitForFunction(() => typeof window.__runUnifiedGpuBench === "function");
+    await page.goto(`${origin}/__unified_gpu_bench`, { waitUntil: "networkidle" });
+    await page.waitForFunction(() => typeof window.__runUnifiedGpuBench === "function");
 
-  const result = await page.evaluate((payload) => window.__runUnifiedGpuBench(payload), {
-    rounds,
-    zstd64RgbFixtureB64,
-    manifestUrl: `${origin}/__octree_manifest.json`,
-  });
+    const result = await page.evaluate((payload) => window.__runUnifiedGpuBench(payload), {
+      rounds,
+      smoke,
+      zstd64RgbFixtureB64,
+      octreeManifest,
+      pointBudget,
+      focus,
+      pcdPoints,
+      manifestUrl: `${origin}/__octree_manifest.json`,
+    });
 
-  const gates = {
-    hardwareWebGpuActive:
-      result.adapterProbe.isSecureContext &&
-      Boolean(result.adapterProbe.vendor) &&
-      result.adapterProbe.isFallbackAdapter !== true &&
-      result.pointCloud3d.threeActualBackend === "webgpu",
-    defaultFlagMatchesExpectation: expectDefaultEnabled
-      ? result.adapterProbe.defaultFlagOnFreshProfile === true
-      : true,
-    clahe4kGatePassed:
-      result.clahe4kTiles.webgpuSubmitMedianP50Ms <= 2.0 &&
-      result.clahe4kTiles.webgpuFenceMedianP50Ms <= 10.0 &&
-      result.clahe4kTiles.maeVsCpuOracle <= 1.0,
-    video4kExternalTextureGatePassed:
-      result.video4kExternalTextureClahe.webgpuFenceMedianP95Ms <= 16.0 &&
-      result.video4kExternalTextureClahe.leakedVideoFrameHandles === 0,
-    vectorMask25kGatePassed:
-      result.vectorMask25kPanZoom.webgpuFenceMedianP95Ms <= 16.7 &&
-      result.vectorMask25kPanZoom.pickP95Ms <= 2.0 &&
-      result.vectorMask25kPanZoom.rimPickedId === "hero-holed" &&
-      result.vectorMask25kPanZoom.holeInteriorSkipped === true,
-    pointCloud3dGatePassed:
-      result.pointCloud3d.octree20mRootDataReadyMs <= 500 &&
-      result.pointCloud3d.octreeUnpackBackend === "webgpu" &&
-      result.pointCloud3d.singleFilePcdWarmP50Ms < result.pointCloud3d.singleFilePcdColdP50Ms &&
-      result.pointCloud3d.cuboidFit5mGpuWallMedianP95Ms <= 3.0 &&
-      result.pointCloud3d.cuboidFit5mMaxAbsDiffM < 1e-4,
-    leafCodecsGatePassed:
-      result.leafCodecs.lzf2mPointsDecoded === 2_000_000 &&
-      result.leafCodecs.zstdExactParity === true &&
-      result.leafCodecs.lzwExactParity === true,
-    deviceLossAndVramCleanupPassed:
-      result.lifecycleAndFallback.backendAfterSimulatedLoss === "webgl2-media-fallback" &&
-      result.lifecycleAndFallback.vramAfterLossBytes === 0 &&
-      result.lifecycleAndFallback.vramAfterDisposeBytes === 0,
-    zeroRuntimeErrors: consoleErrors.length === 0 && pageErrors.length === 0,
-  };
+    const correctnessGates = {
+      webGpuActive:
+        result.adapterProbe.isSecureContext && result.pointCloud3d.threeActualBackend === "webgpu",
+      defaultFlagMatchesExpectation:
+        !expectDefaultEnabled || result.adapterProbe.defaultFlagOnFreshProfile,
+      claheExactEnough: result.claheTiles.maeVsCpuOracle <= 1.0,
+      videoExternalTexture: [
+        result.videoExternalTextureClahe,
+        result.videoExternalTextureClahe1080,
+      ].every(
+        (probe) =>
+          probe.timedDecodedVideoFrames === rounds * (smoke ? 6 : 50) &&
+          probe.totalFramesImportedIncludingWarmup === probe.totalFramesClosedIncludingWarmup,
+      ),
+      octreeRangeAndGpuUnpack:
+        result.pointCloud3d.octreeRootUnpackBackend === "webgpu" &&
+        result.pointCloud3d.octreeRefinedUnpackBackend === "webgpu",
+      pcdColdWarmHttp: pcdHttpRequests.length === 4 && new Set(pcdHttpRequests).size === 4,
+      cuboidFitExactEnough: result.pointCloud3d.cuboidFitMaxAbsDiffM < 1e-4,
+      leafCodecs:
+        result.leafCodecs.lzfPointsDecoded === (smoke ? 2_000 : 2_000_000) &&
+        result.leafCodecs.zstdExactParity &&
+        result.leafCodecs.lzwExactParity &&
+        result.leafCodecs.tiffEdgeExactParity,
+      deviceLossAndVramCleanup:
+        result.lifecycleAndFallback.backendBeforeLoss === "webgpu" &&
+        result.lifecycleAndFallback.visibleBackendAfterLoss === "webgl2-media-fallback" &&
+        result.lifecycleAndFallback.backendAfterSimulatedLoss === "webgl2-media-fallback" &&
+        result.lifecycleAndFallback.vramAfterLossBytes === 0 &&
+        result.lifecycleAndFallback.vramAfterDisposeBytes === 0,
+      zeroRuntimeErrors: consoleErrors.length === 0 && pageErrors.length === 0,
+    };
+    const qualificationGates = smoke
+      ? null
+      : {
+          enoughQualificationRounds: rounds >= 5,
+          hardwareWebGpuActive:
+            result.adapterProbe.isSecureContext &&
+            result.adapterProbe.isFallbackAdapter !== true &&
+            Boolean(result.adapterProbe.vendor) &&
+            browserGpu.hardwareWebGpu,
+          fullFixtureSizes:
+            result.fixture.octreePoints === 20_000_000 &&
+            result.fixture.octreeBytes === 120_000_000 &&
+            result.fixture.vectorShapes === 25_000 &&
+            result.fixture.maskTiles === 10 &&
+            result.fixture.mediaWidth === 3840 &&
+            result.fixture.mediaHeight === 2160 &&
+            result.fixture.cuboidFitPoints === 5_000_000 &&
+            result.fixture.pcdPointsPerFrame === 300_000,
+          clahe4kFrameBudget:
+            result.claheTiles.webgpuSubmitMedianP50Ms <= 1.0 &&
+            result.claheTiles.webgpuFenceMedianP50Ms <= 10.0,
+          video1080pFrameBudget:
+            result.videoExternalTextureClahe1080.webgpuDecodedFrameRenderCallToFence.p95Ms <= 8.0,
+          video4kFrameBudget:
+            result.videoExternalTextureClahe.webgpuDecodedFrameRenderCallToFence.p95Ms <= 16.0,
+          vectorMask25kFrameBudget:
+            result.vectorMaskPanZoom.webgpuRafIntervals.p95Ms <= 16.7 &&
+            result.vectorMaskPanZoom.webgpuRenderCallToFence.p95Ms <= 16.7,
+          gpuPickBudget:
+            result.vectorMaskPanZoom.coldPick.p95Ms <= 2.0 &&
+            result.vectorMaskPanZoom.warmPick.p95Ms <= 2.0,
+          pointCloud3dBudget:
+            result.pointCloud3d.octreeRootDataReadyMs <= 500 &&
+            result.pointCloud3d.singleFilePcdWarmLoad.p50Ms <
+              result.pointCloud3d.singleFilePcdColdLoad.p50Ms &&
+            result.pointCloud3d.cuboidFitGpuWallMedianP95Ms <= 3.0,
+        };
+    const gates = { ...correctnessGates, ...qualificationGates };
+    const report = {
+      timestamp: new Date().toISOString(),
+      mode: smoke ? "synthetic-component-smoke" : "synthetic-component-qualification",
+      host: {
+        uptime: hostUptime,
+        cores: hostCores,
+        platform: process.platform,
+        arch: process.arch,
+      },
+      browserVersion: browser.version(),
+      browserGpu,
+      rounds,
+      ...result,
+      pcdHttpRequests,
+      consoleErrors,
+      pageErrors,
+      correctnessGates,
+      qualificationGates,
+      passed: smoke ? null : Object.values(gates).every(Boolean),
+    };
 
-  const report = {
-    timestamp: new Date().toISOString(),
-    host: { uptime: hostUptime, cores: hostCores },
-    browserVersion: browser.version(),
-    rounds,
-    ...result,
-    consoleErrors,
-    pageErrors,
-    gates,
-    passed: Object.values(gates).every(Boolean),
-  };
-
-  const jsonText = `${JSON.stringify(report, null, 2)}\n`;
-  if (outputPath) {
-    await writeFile(outputPath, jsonText, "utf8");
+    await writeReport(report);
+    if (!Object.values(gates).every(Boolean)) {
+      const failed = Object.entries(gates)
+        .filter(([, ok]) => !ok)
+        .map(([k]) => k)
+        .join(", ");
+      throw new Error(`Unified WebGPU qualification gates failed: ${failed}`);
+    }
+  } finally {
+    await browser?.close().catch(() => {});
+    if (server.listening) {
+      await new Promise((done, reject) =>
+        server.close((error) => (error ? reject(error) : done())),
+      );
+    }
   }
-  process.stdout.write(jsonText);
+}
 
-  if (!report.passed) {
-    const failed = Object.entries(gates)
-      .filter(([, ok]) => !ok)
-      .map(([k]) => k)
-      .join(", ");
-    throw new Error(`Unified WebGPU qualification gates failed: ${failed}`);
-  }
-} finally {
-  await browser?.close().catch(() => {});
-  if (server.listening) {
-    await new Promise((done, reject) => server.close((error) => (error ? reject(error) : done())));
-  }
+if (workbench) {
+  const report = await runWorkbenchBenchmark({ chromium, browserEnvironment, rounds });
+  await writeReport(report);
+  if (!report.measurementValid) process.exitCode = 1;
+} else {
+  await runComponentBenchmark();
 }

@@ -169,7 +169,9 @@ export function useWorkbenchSelectionAndContinuous({
   );
 
   const handleBatchDelete = useCallback(() => {
-    const ids = s.selectedIds.filter((id) => annotationsRef.current.some((a) => a.id === id));
+    const persistedIds = new Set<string>();
+    for (const { id } of annotationsRef.current) persistedIds.add(id);
+    const ids = s.selectedIds.filter((id) => persistedIds.has(id));
     requestDelete(ids.length, () => handleBatchDeleteNow(ids));
   }, [annotationsRef, handleBatchDeleteNow, requestDelete, s.selectedIds]);
 

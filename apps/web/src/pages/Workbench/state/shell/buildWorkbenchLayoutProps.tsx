@@ -2,7 +2,6 @@ import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "rea
 import type { AnnotationResponse, TaskResponse } from "@/types";
 import type { ProjectResponse } from "@/api/projects";
 import type { AnnotationCommentAnchor } from "@/api/comments";
-import type { VideoSegment } from "@/api/videoTracker";
 import type { MaskQcIssue } from "@/api/maskQc";
 import { ANNOTATION_GUIDE_UI_ENABLED } from "@/config/featureFlags";
 import { annotationGuideVersion } from "@/utils/annotationGuide";
@@ -137,7 +136,6 @@ export interface BuildWorkbenchLayoutPropsParams {
   workbenchSettingsOpen: boolean;
   navigateTask: (dir: "prev" | "next") => void;
   handleSubmitTask: () => void;
-  currentVideoSegment: VideoSegment | null;
   navigateFromNotification: ComponentProps<
     typeof WorkbenchLayout
   >["topbar"]["onNotificationNavigate"];
@@ -205,8 +203,9 @@ export interface BuildWorkbenchLayoutPropsParams {
     ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
   >["pendingGeomMap"];
   userBoxes: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["userBoxes"];
-  vp: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["vp"];
-  setVp: NonNullable<ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]>["setVp"];
+  imageViewport: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["imageViewport"];
   secondaryBarHidden: boolean;
   setSecondaryBarHidden: (hidden: boolean) => void;
   canUseSecondaryInference: boolean;
@@ -358,7 +357,6 @@ export function buildWorkbenchLayoutProps(
     workbenchSettingsOpen,
     navigateTask,
     handleSubmitTask,
-    currentVideoSegment,
     navigateFromNotification,
     maskEditor,
     hasPendingMaskDraft,
@@ -398,8 +396,7 @@ export function buildWorkbenchLayoutProps(
     nudgeMap,
     pendingGeomMap,
     userBoxes,
-    vp,
-    setVp,
+    imageViewport,
     secondaryBarHidden,
     setSecondaryBarHidden,
     canUseSecondaryInference,
@@ -794,7 +791,7 @@ export function buildWorkbenchLayoutProps(
             batchChangeTarget={imageActions.batchChangeTarget}
             batchChangeToolUnitId={imageActions.batchChangeToolUnitId}
             stageGeom={stageGeom}
-            vp={vp}
+            imageViewport={imageViewport}
             classes={classes}
             editingClassClasses={editingClassClasses}
             recentClasses={recentClasses}
@@ -939,8 +936,7 @@ export function buildWorkbenchLayoutProps(
         userBoxes: modeState.diffMode === "raw" ? [] : userBoxes,
         aiBoxes: modeState.diffMode === "final" ? [] : imageActions.aiBoxes,
         spacePan,
-        vp,
-        setVp,
+        imageViewport,
         setFitTick,
         onAcceptPrediction: imageActions.handleAcceptPrediction,
         onRejectPrediction: imageActions.handleRejectPrediction,

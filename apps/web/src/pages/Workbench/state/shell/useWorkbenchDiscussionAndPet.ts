@@ -187,23 +187,30 @@ export function useWorkbenchDiscussionAndPet({
   };
   const discussionCanvasEditable = canEditDiscussionCanvas();
 
-  const selectedAnnotationsForPet = useMemo(
-    () => visibleAnnotationsData.filter((ann) => selectedIds.includes(ann.id)),
-    [selectedIds, visibleAnnotationsData],
-  );
-  const selectedRequiredMissingCount = useMemo(() => {
-    const schema = attributeSchema;
-    if (!schema || (schema.fields ?? []).length === 0) return 0;
-    let count = 0;
-    for (const ann of selectedAnnotationsForPet) {
-      count += getMissingRequired(schema, ann.class_name, ann.attributes ?? {}).length;
+  const { selectedRequiredMissingCount, selectedHasLockedOrHidden } = useMemo(() => {
+    const schema = attributeSchema?.fields?.length ? attributeSchema : undefined;
+    const checkFlags = selectionCount > 1;
+    let selectedRequiredMissingCount = 0;
+    let selectedHasLockedOrHidden = false;
+    if (selectedIds.length && (schema || checkFlags)) {
+      const selected = new Set(selectedIds);
+      for (const annotation of visibleAnnotationsData) {
+        if (!selected.has(annotation.id)) continue;
+        if (schema) {
+          selectedRequiredMissingCount += getMissingRequired(
+            schema,
+            annotation.class_name,
+            annotation.attributes ?? {},
+          ).length;
+        }
+        if (checkFlags && (annotation.is_locked || annotation.is_hidden)) {
+          selectedHasLockedOrHidden = true;
+          if (!schema) break;
+        }
+      }
     }
-    return count;
-  }, [selectedAnnotationsForPet, attributeSchema]);
-  const selectedHasLockedOrHidden = useMemo(
-    () => selectedAnnotationsForPet.some((ann) => ann.is_locked || ann.is_hidden),
-    [selectedAnnotationsForPet],
-  );
+    return { selectedRequiredMissingCount, selectedHasLockedOrHidden };
+  }, [attributeSchema, selectedIds, selectionCount, visibleAnnotationsData]);
   const petQuality = useMemo<WorkbenchPetContext["quality"]>(() => {
     const warnings: string[] = [];
     if (selectedAiBox) warnings.push("候选待确认");

@@ -6,7 +6,6 @@ import asyncio
 from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 import logging
-import os
 import re
 import threading
 import time
@@ -16,6 +15,7 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 
 from yoao_storage_gateway.connectors import SourceChangedError
+from yoao_storage_gateway.file_types import file_type_from_name
 from yoao_storage_gateway.import_contract import (
     ImportEntry,
     ImportEntryCompletion,
@@ -67,9 +67,6 @@ _TRANSIENT_SQLSTATES = {
 }
 _HEARTBEAT_RETRY_BASE_SECONDS = 0.05
 _HEARTBEAT_RETRY_MAX_SECONDS = 2.0
-_IMAGE_EXTS = {"jpg", "jpeg", "png", "bmp", "webp", "tiff", "tif", "gif", "svg"}
-_VIDEO_EXTS = {"mp4", "avi", "mov", "mkv", "wmv", "flv", "webm"}
-_POINTCLOUD_EXTS = {"pcd", "bin", "las", "ply"}
 _SOURCE_ITEM_ERRORS = {
     "invalid_source_object": "invalid_source_object",
     "source_not_found": "source_not_found",
@@ -345,7 +342,7 @@ class ImportWorkflow:
                 continue
             if entry is None:
                 raise ImportFailure("invalid_response")
-            file_type = _infer_file_type(entry.file_name)
+            file_type = file_type_from_name(entry.file_name)
             stream_bytes = 0
             object_identity: ObjectIdentity | None = None
             if file_type != entry.file_type:
@@ -811,17 +808,6 @@ def _validate_entry_scope(
         raise ImportFailure("invalid_response")
     if entry.source.size > state.settings_snapshot.dataset_import_max_total_bytes:
         raise ImportFailure("invalid_response")
-
-
-def _infer_file_type(file_name: str) -> str:
-    extension = os.path.basename(file_name).rsplit(".", 1)[-1].lower()
-    if extension in _IMAGE_EXTS:
-        return "image"
-    if extension in _VIDEO_EXTS:
-        return "video"
-    if extension in _POINTCLOUD_EXTS:
-        return "point_cloud"
-    return "other"
 
 
 def _verified_result(

@@ -250,6 +250,7 @@ class Settings(BaseSettings):
     minio_datasets_bucket: str = "datasets"
     minio_bug_reports_bucket: str = "bug-reports"
     minio_media_cache_bucket: str = "media-cache"
+    point_cloud_lod_dir: Path | None = None
     minio_audit_archive_bucket: str = "audit-archive"
     audit_archive_read_s3_endpoint_url: str = ""
     audit_archive_read_s3_region: str = "us-east-1"

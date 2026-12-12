@@ -139,7 +139,8 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
   } = props;
 
   if (multi && stageKind === "image") {
-    const selectedAnns = userBoxes.filter((b) => selectedIds.includes(b.id));
+    const selected = new Set(selectedIds);
+    const selectedAnns = userBoxes.filter((b) => selected.has(b.id));
     const allLocked = selectedAnns.length > 0 && selectedAnns.every((a) => a.is_locked);
     const allHidden = selectedAnns.length > 0 && selectedAnns.every((a) => a.is_hidden);
     const conversionSourceType = selectedAnns[0]?.geometry?.type;
@@ -167,7 +168,8 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
     );
   }
   if (multi && stageKind === "video") {
-    const selectedAnns = visibleAnnotations.filter((a) => selectedIds.includes(a.id));
+    const selected = new Set(selectedIds);
+    const selectedAnns = visibleAnnotations.filter((a) => selected.has(a.id));
     const allVideoBbox =
       selectedAnns.length > 0 && selectedAnns.every((a) => a.geometry.type === "video_bbox");
     if (allVideoBbox) {

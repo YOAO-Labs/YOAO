@@ -12,7 +12,11 @@ import { resolveWorkbenchPerformanceTier } from "../state/performanceTier";
 import { buildFrameTimebase, frameToTime, timeToFrame } from "./frameTimebase";
 import type { FrameTimebase } from "./frameTimebase";
 import { deriveSamplingStep, gridNext, gridPrev, microStep, snapToGrid } from "./videoSamplingGrid";
-import { useFrameClock, type FrameSeekResult } from "./useFrameClock";
+import {
+  useFrameClock,
+  type FrameSeekResult,
+  type NativeVideoFrameEvidence,
+} from "./useFrameClock";
 import { useVideoBitmapCache } from "./useVideoBitmapCache";
 import type { CachedVideoBitmap } from "./useVideoBitmapCache";
 import type { DecodedVideoFrameBitmap } from "./useVideoChunkDecoder";
@@ -119,6 +123,7 @@ function nextLowerPlaybackRate(rate: VideoPlaybackRate): VideoPlaybackRate | nul
 
 export interface UseVideoPlaybackControllerOptions {
   manifest: TaskVideoManifestResponse | undefined;
+  gpuSinkScopeKey: string;
   onSourceRecover?: () => void;
   onSourcePrimed?: () => void;
   onPauseIntent?: () => void;
@@ -163,6 +168,8 @@ export interface UseVideoPlaybackControllerResult {
   preciseSourceState: PreciseFrameSourceState;
   precisePaintedFrameIndex: number | null;
   markPreciseFramePainted: (frameIndex: number) => void;
+  getPausedNativeFrame: (frameIndex: number) => NativeVideoFrameEvidence | null;
+  hideUnverifiedPausedVideo: boolean;
   framePresentation: VideoFramePresentation | null;
   markFramePresented: (presentation: VideoFramePresentation) => void;
   framePreview: VideoFramePreview | null;
@@ -203,6 +210,7 @@ export interface UseVideoPlaybackControllerResult {
 
 export function useVideoPlaybackController({
   manifest,
+  gpuSinkScopeKey,
   onSourceRecover,
   onSourcePrimed,
   onPauseIntent,
@@ -449,6 +457,7 @@ export function useVideoPlaybackController({
 
   const precise = useVideoPreciseFrame({
     taskId: manifest?.task_id,
+    gpuSinkScopeKey,
     metadataGenerationId: manifest?.metadata_generation_id,
     frameIndex,
     enabled: !isPlaybackActive && playableSource,
@@ -499,7 +508,24 @@ export function useVideoPlaybackController({
   );
 
   const currentNativeEvidence =
-    nativeFrameEvidence?.frameIndex === frameIndex ? getFrameEvidence(frameIndex) : null;
+    !isPlaybackActive &&
+    nativeFrameEvidence?.frameIndex === frameIndex &&
+    nativeFrameEvidence.video.paused
+      ? getFrameEvidence(frameIndex)
+      : null;
+  const getPausedNativeFrame = useCallback(
+    (targetFrame: number) =>
+      currentNativeEvidence?.frameIndex === targetFrame &&
+      !isPlaybackActiveRef.current &&
+      currentNativeEvidence.video.paused &&
+      getFrameEvidence(targetFrame) === currentNativeEvidence
+        ? currentNativeEvidence
+        : null,
+    [currentNativeEvidence, getFrameEvidence],
+  );
+  const hideUnverifiedPausedVideo = precise.recoveringGpuFrame && !currentNativeEvidence;
+  const recoveringGpuFrameRef = useRef(precise.recoveringGpuFrame);
+  recoveringGpuFrameRef.current = precise.recoveringGpuFrame;
   const framePresentation = useMemo<VideoFramePresentation | null>(() => {
     const request = presentationRequest;
     if (
@@ -513,23 +539,20 @@ export function useVideoPlaybackController({
       return null;
     const shownEntry = displayBitmap?.frameIndex === request.frameIndex ? displayBitmap : null;
     const shownBitmap = shownEntry?.bitmap ?? null;
-    const shownGpuResident = Boolean(
-      shownEntry && "gpuResident" in shownEntry && shownEntry.gpuResident,
-    );
+    const gpuFrame =
+      shownEntry && "gpuResident" in shownEntry && shownEntry.gpuResident ? shownEntry : null;
     const evidence = !shownEntry ? currentNativeEvidence : null;
     const image = shownBitmap ?? evidence?.video ?? null;
-    if (
-      !shownGpuResident &&
-      (!image || (shownBitmap && (!shownBitmap.width || !shownBitmap.height)))
-    )
+    if (!gpuFrame && (!image || (shownBitmap && (!shownBitmap.width || !shownBitmap.height)))) {
       return null;
+    }
     const source = frameSource;
     return {
       requestId: request.requestId,
       frameIndex: request.frameIndex,
       source,
       image,
-      gpuResident: shownGpuResident || undefined,
+      gpuResident: gpuFrame ? true : undefined,
       isCurrent: () =>
         mountedRef.current &&
         (isSourceReadyRef.current?.() ?? true) &&
@@ -540,10 +563,8 @@ export function useVideoPlaybackController({
         canSetupFrameRef.current &&
         !isPlaybackActiveRef.current &&
         frameSourceRef.current === source &&
-        (shownGpuResident
-          ? displayBitmapRef.current === shownEntry &&
-            shownEntry!.width > 0 &&
-            shownEntry!.height > 0
+        (gpuFrame
+          ? displayBitmapRef.current === gpuFrame && gpuFrame.residency.isCurrent()
           : shownBitmap
             ? displayBitmapRef.current?.bitmap === shownBitmap &&
               shownBitmap.width > 0 &&
@@ -1536,6 +1557,9 @@ export function useVideoPlaybackController({
         if (!(isSourceReadyRef.current?.() ?? true)) return null;
         const shown = displayBitmapRef.current;
         const el = videoRef.current;
+        const exactNativeRequired =
+          Boolean(shown && !shown.bitmap) || recoveringGpuFrameRef.current;
+        const evidence = exactNativeRequired ? getFrameEvidence(frame) : null;
         const nativeFrameCurrent = () =>
           videoRef.current === el &&
           !!el &&
@@ -1543,7 +1567,9 @@ export function useVideoPlaybackController({
           el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
           el.videoWidth > 0 &&
           el.videoHeight > 0 &&
-          timeToFrame(el.currentTime, timebase) === frame;
+          (exactNativeRequired
+            ? !!evidence && el.paused && getFrameEvidence(frame) === evidence
+            : timeToFrame(el.currentTime, timebase) === frame);
         let result: Blob | null;
         if (shown && shown.bitmap) {
           if (shown.frameIndex !== frame) return null;
@@ -1564,6 +1590,7 @@ export function useVideoPlaybackController({
     }),
     [
       clearLoopRegion,
+      getFrameEvidence,
       isSourceReady,
       timebase,
       deleteSelectedTrackKeyframe,
@@ -1633,6 +1660,8 @@ export function useVideoPlaybackController({
     preciseSourceState: precise.sourceState,
     precisePaintedFrameIndex: precise.performance.paintedFrameIndex,
     markPreciseFramePainted: precise.markFramePainted,
+    getPausedNativeFrame,
+    hideUnverifiedPausedVideo,
     framePresentation,
     markFramePresented,
     framePreview,

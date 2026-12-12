@@ -187,6 +187,7 @@ async def get_point_cloud_manifest(
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
     from sqlalchemy import text as sa_text
+    from app.api.v1.tasks.point_cloud_lod import ready_lod_url
     from app.modules.assets_catalog.spatial_contract import SpatialFailure
     from app.schemas.original import OriginalIdentity
     from app.services import media_item_reads, original_binary
@@ -357,6 +358,11 @@ async def get_point_cloud_manifest(
             primary_resource, embedded_identities.get(primary_resource)
         ),
         point_cloud_format=point_cloud_format,
+        point_cloud_lod_url=(
+            await ready_lod_url(task.id, embedded_identities.get(primary_resource))
+            if point_cloud_format == "pcd"
+            else None
+        ),
         cameras=cameras,
         expires_in=0,
         axis_convention=axis_convention,

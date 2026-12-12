@@ -552,6 +552,7 @@ export interface GpuDeclutteredLabelItem {
   readonly anchorXNorm: number;
   readonly anchorYNorm: number;
   readonly opacity: number;
+  readonly selected?: boolean;
 }
 
 export interface VectorScenePackInput {
@@ -565,6 +566,7 @@ export interface VectorScenePackInput {
   readonly aiBoxes: readonly AiBox[];
   readonly fadedAiIds?: ReadonlySet<string>;
   readonly visibleSortedUserBoxes: readonly Annotation[];
+  readonly selectedIds?: ReadonlySet<string>;
   readonly siblingHighlightChildBoxes?: readonly Annotation[];
   readonly excludedIds: ReadonlySet<string>;
   readonly startingDrawRank?: number;
@@ -585,25 +587,65 @@ export interface VideoVectorScenePackInput {
   readonly startingDrawRank?: number;
 }
 
-interface CachedShapeTemplate {
-  readonly geomSignature: string;
-  readonly kind: "obb" | "polygon" | "polyline" | "keypoint";
-  readonly triCoords: Float32Array;
-  readonly ringSegments: Float32Array;
-  readonly obbBase: readonly [number, number, number, number, number] | null;
-  readonly keypoints: readonly Keypoint[] | null;
-  readonly anchorNorm: readonly [number, number];
-  readonly boundsNorm: readonly [number, number, number, number];
+type Bounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
+type Obb = readonly [cx: number, cy: number, width: number, height: number, angle: number];
+
+type ShapeGeometry =
+  | { readonly kind: "obb"; readonly box: Obb }
+  | { readonly kind: "polygon"; readonly rings: readonly PolygonRing[] }
+  | { readonly kind: "polyline"; readonly points: readonly Pt2[] }
+  | { readonly kind: "keypoint"; readonly points: readonly Keypoint[] };
+
+type ShapeTemplate = { readonly anchor: Pt2 | null } & (
+  | { readonly kind: "obb"; readonly box: Obb; readonly cos: number; readonly sin: number }
+  | ({ readonly bounds: Bounds } & (
+      | {
+          readonly kind: "polygon";
+          readonly triangles: Float32Array;
+          readonly segments: Float32Array;
+        }
+      | { readonly kind: "polyline"; readonly segments: Float32Array }
+      | { readonly kind: "keypoint"; readonly points: readonly Keypoint[] }
+    ))
+);
+
+interface GeometryCacheEntry {
+  readonly geometry: ShapeGeometry;
+  readonly template: ShapeTemplate;
+}
+
+interface ShapePaint {
+  readonly color: string;
+  readonly opacity: number;
+  readonly strokeWidth: number;
+  readonly fillOpacity: number;
+  readonly dashOn: number;
+  readonly dashOff: number;
+  readonly keypointRadius?: number;
+  readonly keypointStrokeWidth?: number;
 }
 
 interface HitTestableEntry {
   readonly annotationId: string;
   readonly pickId: number;
   readonly drawRank: number;
-  readonly boundsNorm: readonly [number, number, number, number];
-  readonly template: CachedShapeTemplate;
-  readonly strokeHalfWorld: number;
+  readonly template: ShapeTemplate;
+  readonly paint: ShapePaint;
 }
+
+interface DirtyBufferRanges {
+  readonly previous: ArrayBuffer;
+  readonly ranges: readonly { readonly offset: number; readonly size: number }[];
+}
+
+type VectorBufferField = "obbData" | "triData" | "segData" | "circleData";
+
+const VECTOR_BUFFER_STRIDES = {
+  obbData: OBB_STRIDE_FLOATS,
+  triData: TRI_VERTEX_STRIDE_FLOATS,
+  segData: SEG_STRIDE_FLOATS,
+  circleData: CIRCLE_STRIDE_FLOATS,
+} as const;
 
 export interface PackedVectorSceneBuffers {
   readonly obbData: ArrayBuffer;
@@ -621,53 +663,65 @@ export interface PackedVectorSceneBuffers {
   readonly pickIdToAnnotationId: readonly string[];
   readonly candidateLabels: readonly GpuDeclutteredLabelItem[];
   readonly revision: number;
+  readonly dirtyRanges?: Readonly<Partial<Record<VectorBufferField, DirtyBufferRanges>>>;
 }
 
-function computePolygonSignature(
-  points: ReadonlyArray<Pt2>,
-  holes?: ReadonlyArray<ReadonlyArray<Pt2>>,
-  multi?: ReadonlyArray<PolygonRing>,
-): string {
-  const parts: string[] = [`p:${points.length}`];
-  if (points.length > 0) {
-    const first = points[0];
-    const mid = points[points.length >> 1];
-    const last = points[points.length - 1];
-    let sumX = 0;
-    let sumY = 0;
-    for (let i = 0; i < points.length; i += 1) {
-      sumX += points[i][0] * ((i & 7) + 1);
-      sumY += points[i][1] * (((i + 3) & 7) + 1);
-    }
-    parts.push(
-      `${first[0].toFixed(6)},${first[1].toFixed(6)}`,
-      `${mid[0].toFixed(6)},${mid[1].toFixed(6)}`,
-      `${last[0].toFixed(6)},${last[1].toFixed(6)}`,
-      `${sumX.toFixed(6)},${sumY.toFixed(6)}`,
-    );
-  }
-  if (holes && holes.length > 0) {
-    parts.push(`h:${holes.length}`);
-    for (const h of holes) {
-      parts.push(`${h.length}:${h[0]?.[0]?.toFixed(5) ?? 0},${h[0]?.[1]?.toFixed(5) ?? 0}`);
-    }
-  }
-  if (multi && multi.length > 0) {
-    parts.push(`m:${multi.length}`);
-    for (const m of multi) {
-      parts.push(`${m.points.length}:${m.holes?.length ?? 0}:${m.points[0]?.[0]?.toFixed(5) ?? 0}`);
-    }
-  }
-  return parts.join("|");
+function pointsEqual(a: readonly Pt2[], b: readonly Pt2[]): boolean {
+  return (
+    a === b || (a.length === b.length && a.every(([x, y], i) => x === b[i][0] && y === b[i][1]))
+  );
 }
 
-function buildPolygonOutline(
-  { loops, vertexCount }: PolygonLoops,
-  fallbackBounds: CachedShapeTemplate["boundsNorm"],
-): Pick<CachedShapeTemplate, "ringSegments" | "boundsNorm"> {
+function ringsEqual(a: readonly PolygonRing[], b: readonly PolygonRing[]): boolean {
+  return (
+    a === b ||
+    (a.length === b.length &&
+      a.every((ring, i) => {
+        const other = b[i];
+        const holes = ring.holes;
+        const otherHoles = other.holes;
+        return (
+          pointsEqual(ring.points, other.points) &&
+          (holes === otherHoles ||
+            ((holes?.length ?? 0) === (otherHoles?.length ?? 0) &&
+              (!holes ||
+                !otherHoles ||
+                holes.every((points, j) => pointsEqual(points, otherHoles[j])))))
+        );
+      }))
+  );
+}
+
+function geometryEqual(a: ShapeGeometry, b: ShapeGeometry): boolean {
+  switch (a.kind) {
+    case "obb":
+      return b.kind === "obb" && a.box.every((value, i) => value === b.box[i]);
+    case "polygon":
+      return b.kind === "polygon" && ringsEqual(a.rings, b.rings);
+    case "polyline":
+      return b.kind === "polyline" && pointsEqual(a.points, b.points);
+    case "keypoint":
+      return (
+        b.kind === "keypoint" &&
+        (a.points === b.points ||
+          (a.points.length === b.points.length &&
+            a.points.every((point, i) => {
+              const other = b.points[i];
+              return point.x === other.x && point.y === other.y && point.v === other.v;
+            })))
+      );
+  }
+}
+
+const EMPTY_BOUNDS: Bounds = [0, 0, 0, 0];
+
+function buildPolygonOutline({ loops, vertexCount }: PolygonLoops): {
+  segments: Float32Array;
+  bounds: Bounds;
+} {
   const segmentLimit = Math.min(vertexCount, MAX_POLYGON_OUTLINE_VERTICES);
   const ringSegments = new Float32Array(segmentLimit * 4);
-  if (segmentLimit === 0) return { ringSegments, boundsNorm: fallbackBounds };
+  if (segmentLimit === 0) return { segments: ringSegments, bounds: EMPTY_BOUNDS };
 
   const reservedRingVertices =
     vertexCount > segmentLimit
@@ -699,8 +753,8 @@ function buildPolygonOutline(
     }
   }
   return {
-    ringSegments: cursor === ringSegments.length ? ringSegments : ringSegments.subarray(0, cursor),
-    boundsNorm: [minX, minY, maxX, maxY],
+    segments: cursor === ringSegments.length ? ringSegments : ringSegments.subarray(0, cursor),
+    bounds: [minX, minY, maxX, maxY],
   };
 }
 
@@ -717,16 +771,19 @@ function buildOpenSegments(pts: ReadonlyArray<Pt2>): Float32Array {
   return segCoords;
 }
 
-function computePointsBounds(
-  pts: ReadonlyArray<Pt2>,
-  fallback: readonly [number, number, number, number],
-): readonly [number, number, number, number] {
-  if (pts.length === 0) return fallback;
+function boundsOfPoints<T>(
+  pts: readonly T[],
+  xOf: (point: T) => number,
+  yOf: (point: T) => number,
+): Bounds {
+  if (pts.length === 0) return EMPTY_BOUNDS;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const [x, y] of pts) {
+  for (const point of pts) {
+    const x = xOf(point);
+    const y = yOf(point);
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (x > maxX) maxX = x;
@@ -755,200 +812,653 @@ function distanceToSegmentSq(
   return dx * dx + dy * dy;
 }
 
-export class IncrementalVectorScenePacker {
-  private readonly refTemplateCache = new WeakMap<object, CachedShapeTemplate>();
-  private readonly templateCache = new Map<string, CachedShapeTemplate>();
-  private obbBuf = new ArrayBuffer(1024 * OBB_STRIDE_FLOATS * 4);
-  private triBuf = new ArrayBuffer(4096 * TRI_VERTEX_STRIDE_FLOATS * 4);
-  private segBuf = new ArrayBuffer(4096 * SEG_STRIDE_FLOATS * 4);
-  private circleBuf = new ArrayBuffer(512 * CIRCLE_STRIDE_FLOATS * 4);
+function boxGeometry({ x, y, w, h }: Pick<Annotation, "x" | "y" | "w" | "h">): ShapeGeometry {
+  return { kind: "obb", box: [x + w * 0.5, y + h * 0.5, w, h, 0] };
+}
 
-  private lastSignature = "";
-  private lastResult: PackedVectorSceneBuffers | null = null;
-  private hitEntries: HitTestableEntry[] = [];
-  private keypointEdges: readonly (readonly [number, number])[] = [];
-  private revisionCounter = 0;
+function rotatedGeometry(
+  g: RotatedBboxGeometry | NonNullable<VideoEntryView["rotatedBbox"]>,
+): ShapeGeometry {
+  return { kind: "obb", box: [g.cx, g.cy, g.w, g.h, (g.angle * Math.PI) / 180] };
+}
 
-  private ensureScratch(
-    obbCount: number,
-    triVertCount: number,
-    segCount: number,
-    circleCount: number,
+function annotationGeometry(b: Annotation | AiBox): ShapeGeometry {
+  if ("geometry" in b && b.geometry?.type === "rotated_bbox") return rotatedGeometry(b.geometry);
+  if (b.polyline && b.polyline.length >= 2) return { kind: "polyline", points: b.polyline };
+  if ("geometry" in b && b.geometry?.type === "keypoint") {
+    return { kind: "keypoint", points: b.keypoints ?? b.geometry.points };
+  }
+  if (b.multiPolygon?.length) return { kind: "polygon", rings: b.multiPolygon };
+  if (b.polygon && b.polygon.length >= 3) {
+    return { kind: "polygon", rings: [{ points: b.polygon, holes: b.holes }] };
+  }
+  return boxGeometry(b);
+}
+
+function videoGeometry(entry: VideoEntryView): ShapeGeometry {
+  if (entry.rotatedBbox) return rotatedGeometry(entry.rotatedBbox);
+  if (entry.keypoints) return { kind: "keypoint", points: entry.keypoints };
+  if (entry.points && entry.points.length >= (entry.open ? 2 : 3)) {
+    return entry.open
+      ? { kind: "polyline", points: entry.points }
+      : { kind: "polygon", rings: [{ points: entry.points, holes: entry.holes }] };
+  }
+  return boxGeometry(entry.geom);
+}
+
+function compileTemplate(geometry: ShapeGeometry): ShapeTemplate {
+  switch (geometry.kind) {
+    case "obb": {
+      const [cx, cy, width, height, angle] = geometry.box;
+      return {
+        ...geometry,
+        anchor: [cx - width * 0.5, cy - height * 0.5],
+        cos: Math.cos(angle),
+        sin: Math.sin(angle),
+      };
+    }
+    case "polygon": {
+      const polygon = inspectPolygonLoops(geometry.rings);
+      return {
+        kind: "polygon",
+        anchor: geometry.rings[0]?.points[0] ?? null,
+        triangles: triangulatePolygonLoops(polygon),
+        ...buildPolygonOutline(polygon),
+      };
+    }
+    case "polyline":
+      return {
+        kind: "polyline",
+        anchor: geometry.points[0],
+        segments: buildOpenSegments(geometry.points),
+        bounds: boundsOfPoints(
+          geometry.points,
+          (p) => p[0],
+          (p) => p[1],
+        ),
+      };
+    case "keypoint": {
+      const anchor = geometry.points.find((p) => p.v > 0);
+      return {
+        ...geometry,
+        anchor: anchor ? [anchor.x, anchor.y] : null,
+        bounds: boundsOfPoints(
+          geometry.points,
+          (p) => p.x,
+          (p) => p.y,
+        ),
+      };
+    }
+  }
+}
+
+const EMPTY_PRIMITIVE_BUFFER = new ArrayBuffer(0);
+const EMPTY_KEYPOINT_EDGES: readonly (readonly [number, number])[] = [];
+
+class PrimitiveBufferWriter {
+  count = 0;
+  private buffer: ArrayBuffer | undefined;
+  private floats: Float32Array | undefined;
+  private words: Uint32Array | undefined;
+  private readonly ranges: { offset: number; size: number }[] = [];
+
+  constructor(
+    private readonly stride: number,
+    private readonly previous: ArrayBuffer = EMPTY_PRIMITIVE_BUFFER,
+  ) {}
+
+  append(
+    count: number,
+    preservedAt: number | undefined,
+    write: (floats: Float32Array, words: Uint32Array, begin: number) => void,
+  ): number {
+    const start = this.count;
+    this.count += count;
+    if (count === 0 || start === preservedAt) return start;
+
+    const begin = start * this.stride;
+    const end = this.count * this.stride;
+    if (!this.words || !this.floats || end > this.words.length) {
+      const old = this.words ?? new Uint32Array(this.previous);
+      const capacity = Math.max(end, this.words ? old.length * 2 : old.length);
+      this.buffer = new ArrayBuffer(capacity * 4);
+      this.words = new Uint32Array(this.buffer);
+      this.words.set(old);
+      this.floats = new Float32Array(this.buffer);
+    }
+    if (preservedAt !== undefined) {
+      this.words.set(
+        new Uint32Array(this.previous, preservedAt * this.stride * 4, count * this.stride),
+        begin,
+      );
+    } else {
+      write(this.floats, this.words, begin);
+    }
+
+    const offset = begin * 4;
+    const size = (end - begin) * 4;
+    const last = this.ranges[this.ranges.length - 1];
+    if (last && last.offset + last.size === offset) last.size += size;
+    else this.ranges.push({ offset, size });
+    return start;
+  }
+
+  finish(): { data: ArrayBuffer; dirty?: DirtyBufferRanges } {
+    const size = this.count * this.stride * 4;
+    const backing = this.buffer ?? this.previous;
+    if (backing === this.previous && size === backing.byteLength) return { data: this.previous };
+    return {
+      data: size === backing.byteLength ? backing : backing.slice(0, size),
+      dirty: this.previous.byteLength
+        ? { previous: this.previous, ranges: this.ranges }
+        : undefined,
+    };
+  }
+}
+
+function writeSegment(
+  floats: Float32Array,
+  words: Uint32Array,
+  base: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  stroke: number,
+  width: number,
+  dashOn: number,
+  dashOff: number,
+  hitWidth: number,
+  pickId: number,
+  rank: number,
+): void {
+  floats[base] = x0;
+  floats[base + 1] = y0;
+  floats[base + 2] = x1;
+  floats[base + 3] = y1;
+  words[base + 4] = stroke;
+  floats[base + 5] = width;
+  floats[base + 6] = dashOn;
+  floats[base + 7] = dashOff;
+  floats[base + 8] = hitWidth;
+  words[base + 9] = pickId;
+  words[base + 10] = rank;
+}
+
+function writeCircle(
+  floats: Float32Array,
+  words: Uint32Array,
+  base: number,
+  x: number,
+  y: number,
+  radius: number,
+  strokeWidth: number,
+  fill: number,
+  stroke: number,
+  hitRadius: number,
+  pickId: number,
+  rank: number,
+): void {
+  floats[base] = x;
+  floats[base + 1] = y;
+  floats[base + 2] = radius;
+  floats[base + 3] = strokeWidth;
+  words[base + 4] = fill;
+  words[base + 5] = stroke;
+  floats[base + 6] = hitRadius;
+  words[base + 7] = pickId;
+  words[base + 8] = rank;
+}
+
+interface ShapeSlot {
+  readonly kind: "shape";
+  readonly template: ShapeTemplate;
+  readonly paint: ShapePaint;
+  readonly pickId: number;
+  readonly rank: number;
+  readonly obb?: number;
+  readonly tri?: number;
+  readonly seg?: number;
+  readonly circle?: number;
+}
+
+type DrawSlot =
+  | ShapeSlot
+  | {
+      readonly kind: "preview";
+      readonly preview: VideoTrackPreviewView;
+      readonly occludedFill: string;
+      readonly rank: number;
+      readonly seg: number;
+      readonly circle?: number;
+    }
+  | {
+      readonly kind: "ghost";
+      readonly points: readonly Pt2[];
+      readonly open: boolean | undefined;
+      readonly paint: ShapePaint;
+      readonly rank: number;
+      readonly seg: number;
+    };
+
+function paintEqual(a: ShapePaint, b: ShapePaint): boolean {
+  return (
+    a.color === b.color &&
+    a.opacity === b.opacity &&
+    a.strokeWidth === b.strokeWidth &&
+    a.fillOpacity === b.fillOpacity &&
+    a.dashOn === b.dashOn &&
+    a.dashOff === b.dashOff &&
+    a.keypointRadius === b.keypointRadius &&
+    a.keypointStrokeWidth === b.keypointStrokeWidth
+  );
+}
+
+const WHITE_RGB = [255, 255, 255] as const;
+
+class VectorSceneWriter {
+  readonly obbs: PrimitiveBufferWriter;
+  readonly tris: PrimitiveBufferWriter;
+  readonly segments: PrimitiveBufferWriter;
+  readonly circles: PrimitiveBufferWriter;
+  readonly hits: HitTestableEntry[] = [];
+  readonly labels: GpuDeclutteredLabelItem[] = [];
+  readonly slots = new Map<string, DrawSlot>();
+  readonly pickIds: string[];
+  readonly edges;
+  private rank: number;
+
+  constructor(
+    private readonly previous: PackedVectorSceneBuffers | null,
+    private readonly previousSlots: ReadonlyMap<string, DrawSlot>,
+    private readonly schema: KeypointSchema | null | undefined,
+    private readonly schemaUnchanged: boolean,
+    startingRank: number,
+    startingPickId: number,
+  ) {
+    this.obbs = new PrimitiveBufferWriter(VECTOR_BUFFER_STRIDES.obbData, previous?.obbData);
+    this.tris = new PrimitiveBufferWriter(VECTOR_BUFFER_STRIDES.triData, previous?.triData);
+    this.segments = new PrimitiveBufferWriter(VECTOR_BUFFER_STRIDES.segData, previous?.segData);
+    this.circles = new PrimitiveBufferWriter(
+      VECTOR_BUFFER_STRIDES.circleData,
+      previous?.circleData,
+    );
+    this.pickIds = new Array<string>(startingPickId).fill("");
+    this.rank = startingRank;
+    this.edges = schema?.edges ?? EMPTY_KEYPOINT_EDGES;
+  }
+
+  appendShape(
+    key: string,
+    template: ShapeTemplate,
+    paint: ShapePaint,
+    annotationId?: string,
   ): void {
-    const obbBytes = Math.max(1, obbCount) * OBB_STRIDE_FLOATS * 4;
-    if (this.obbBuf.byteLength < obbBytes) {
-      let next = this.obbBuf.byteLength;
-      while (next < obbBytes) next *= 2;
-      this.obbBuf = new ArrayBuffer(next);
+    const rank = ++this.rank;
+    const pickId = annotationId === undefined ? 0 : this.pickIds.push(annotationId) - 1;
+    if (annotationId !== undefined) {
+      this.hits.push({ annotationId, pickId, drawRank: rank, template, paint });
     }
-    const triBytes = Math.max(1, triVertCount) * TRI_VERTEX_STRIDE_FLOATS * 4;
-    if (this.triBuf.byteLength < triBytes) {
-      let next = this.triBuf.byteLength;
-      while (next < triBytes) next *= 2;
-      this.triBuf = new ArrayBuffer(next);
-    }
-    const segBytes = Math.max(1, segCount) * SEG_STRIDE_FLOATS * 4;
-    if (this.segBuf.byteLength < segBytes) {
-      let next = this.segBuf.byteLength;
-      while (next < segBytes) next *= 2;
-      this.segBuf = new ArrayBuffer(next);
-    }
-    const circleBytes = Math.max(1, circleCount) * CIRCLE_STRIDE_FLOATS * 4;
-    if (this.circleBuf.byteLength < circleBytes) {
-      let next = this.circleBuf.byteLength;
-      while (next < circleBytes) next *= 2;
-      this.circleBuf = new ArrayBuffer(next);
+
+    const prev = this.previousSlots.get(key);
+    const keep =
+      prev?.kind === "shape" &&
+      prev.rank === rank &&
+      prev.pickId === pickId &&
+      prev.template === template &&
+      paintEqual(prev.paint, paint) &&
+      (template.kind !== "keypoint" || this.schemaUnchanged)
+        ? prev
+        : undefined;
+    const slot = { kind: "shape", template, paint, pickId, rank } as const;
+    const { color, opacity, strokeWidth, fillOpacity, dashOn, dashOff } = paint;
+    switch (template.kind) {
+      case "obb": {
+        const obb = this.obbs.append(1, keep?.obb, (floats, words, base) => {
+          const rgb = parseCssColorToRgbBytes(color);
+          floats.set(template.box, base);
+          floats[base + 5] = strokeWidth;
+          words[base + 6] = packPremultipliedRgbaU32(rgb, fillOpacity * opacity);
+          words[base + 7] = packPremultipliedRgbaU32(rgb, opacity);
+          floats[base + 8] = dashOn;
+          floats[base + 9] = dashOff;
+          words[base + 10] = pickId;
+          words[base + 11] = rank;
+        });
+        this.slots.set(key, { ...slot, obb });
+        break;
+      }
+      case "polygon":
+      case "polyline": {
+        const tri =
+          template.kind === "polygon"
+            ? this.tris.append(template.triangles.length / 2, keep?.tri, (floats, words, base) => {
+                const fill = packCssColorPremultipliedU32(color, fillOpacity * opacity);
+                const coords = template.triangles;
+                for (let i = 0; i < coords.length; i += 2, base += TRI_VERTEX_STRIDE_FLOATS) {
+                  floats[base] = coords[i];
+                  floats[base + 1] = coords[i + 1];
+                  words[base + 2] = fill;
+                  words[base + 3] = pickId;
+                  words[base + 4] = rank;
+                }
+              })
+            : undefined;
+        const coords = template.segments;
+        const seg = this.segments.append(coords.length / 4, keep?.seg, (floats, words, base) => {
+          const stroke = packCssColorPremultipliedU32(color, opacity);
+          const hit = template.kind === "polyline" ? 5 : 2;
+          for (let i = 0; i < coords.length; i += 4, base += SEG_STRIDE_FLOATS) {
+            writeSegment(
+              floats,
+              words,
+              base,
+              coords[i],
+              coords[i + 1],
+              coords[i + 2],
+              coords[i + 3],
+              stroke,
+              strokeWidth,
+              dashOn,
+              dashOff,
+              hit,
+              pickId,
+              rank,
+            );
+          }
+        });
+        this.slots.set(key, { ...slot, tri, seg });
+        break;
+      }
+      case "keypoint": {
+        const points = template.points;
+        let count = 0;
+        for (const [from, to] of this.edges) {
+          if (points[from]?.v && points[to]?.v) count++;
+        }
+        const seg = this.segments.append(count, keep?.seg, (floats, words, base) => {
+          const rgb = parseCssColorToRgbBytes(color);
+          for (const [from, to] of this.edges) {
+            const a = points[from];
+            const b = points[to];
+            if (!a?.v || !b?.v) continue;
+            const stroke = packPremultipliedRgbaU32(
+              rgb,
+              (a.v === 1 || b.v === 1 ? 0.6 : 1) * opacity,
+            );
+            writeSegment(
+              floats,
+              words,
+              base,
+              a.x,
+              a.y,
+              b.x,
+              b.y,
+              stroke,
+              strokeWidth,
+              0,
+              0,
+              5,
+              pickId,
+              rank,
+            );
+            base += SEG_STRIDE_FLOATS;
+          }
+        });
+        const circle = this.circles.append(points.length, keep?.circle, (floats, words, base) => {
+          for (let k = 0; k < points.length; k++, base += CIRCLE_STRIDE_FLOATS) {
+            const p = points[k];
+            const rgb = parseCssColorToRgbBytes(keypointColorByIndex(k, this.schema));
+            const fill = packPremultipliedRgbaU32(
+              p.v === 1 ? WHITE_RGB : rgb,
+              p.v === 0 ? 0.25 * opacity : opacity,
+            );
+            const stroke = p.v === 0 ? 0 : packPremultipliedRgbaU32(rgb, opacity);
+            writeCircle(
+              floats,
+              words,
+              base,
+              p.x,
+              p.y,
+              p.v === 0 ? 2.4 : (paint.keypointRadius ?? 4),
+              p.v === 0 ? 0 : (paint.keypointStrokeWidth ?? strokeWidth),
+              fill,
+              stroke,
+              p.v === 0 ? 0 : 8.5,
+              p.v === 0 ? 0 : pickId,
+              rank,
+            );
+          }
+        });
+        this.slots.set(key, { ...slot, seg, circle });
+        break;
+      }
     }
   }
 
-  private resolveTemplateForAnnotation(b: Annotation | AiBox): {
-    template: CachedShapeTemplate;
-    recompiled: boolean;
-  } {
-    const byRef = this.refTemplateCache.get(b);
-    if (byRef) {
-      return { template: byRef, recompiled: false };
-    }
-    if ("geometry" in b && b.geometry?.type === "rotated_bbox") {
-      const g: RotatedBboxGeometry = b.geometry;
-      const sig = `rbox:${g.cx.toFixed(6)},${g.cy.toFixed(6)},${g.w.toFixed(6)},${g.h.toFixed(6)},${g.angle.toFixed(4)}`;
-      const cached = this.templateCache.get(b.id);
-      if (cached && cached.geomSignature === sig) {
-        this.refTemplateCache.set(b, cached);
-        return { template: cached, recompiled: false };
-      }
-      const rad = (g.angle * Math.PI) / 180;
-      const cos = Math.abs(Math.cos(rad));
-      const sin = Math.abs(Math.sin(rad));
-      const ex = (g.w * cos + g.h * sin) * 0.5;
-      const ey = (g.w * sin + g.h * cos) * 0.5;
-      const template: CachedShapeTemplate = {
-        geomSignature: sig,
-        kind: "obb",
-        triCoords: new Float32Array(0),
-        ringSegments: new Float32Array(0),
-        obbBase: [g.cx, g.cy, g.w, g.h, rad],
-        keypoints: null,
-        anchorNorm: [g.cx - g.w * 0.5, g.cy - g.h * 0.5],
-        boundsNorm: [g.cx - ex, g.cy - ey, g.cx + ex, g.cy + ey],
-      };
-      this.templateCache.set(b.id, template);
-      this.refTemplateCache.set(b, template);
-      return { template, recompiled: true };
-    }
+  appendPreview(preview: VideoTrackPreviewView, occludedFill: string): void {
+    const key = `preview:${preview.key}`;
+    const { points, selected, color } = preview;
+    const rank = ++this.rank;
+    const prev = this.previousSlots.get(key);
+    const keep =
+      prev?.kind === "preview" &&
+      prev.rank === rank &&
+      prev.preview.points === points &&
+      prev.preview.selected === selected &&
+      prev.preview.color === color
+        ? prev
+        : undefined;
+    const stroke = packCssColorPremultipliedU32(color, selected ? 0.82 : 0.42);
+    const seg = this.segments.append(
+      Math.max(0, points.length - 1),
+      keep?.seg,
+      (floats, words, base) => {
+        const width = selected ? 2.5 : 1.5;
+        const dash = selected ? 0 : 4;
+        for (let i = 1; i < points.length; i++, base += SEG_STRIDE_FLOATS) {
+          const a = points[i - 1];
+          const b = points[i];
+          writeSegment(
+            floats,
+            words,
+            base,
+            a.x,
+            a.y,
+            b.x,
+            b.y,
+            stroke,
+            width,
+            dash,
+            dash,
+            0,
+            0,
+            rank,
+          );
+        }
+      },
+    );
+    const circle = selected
+      ? this.circles.append(
+          points.length,
+          keep?.occludedFill === occludedFill ? keep.circle : undefined,
+          (floats, words, base) => {
+            const occluded = packCssColorPremultipliedU32(occludedFill, 0.82);
+            for (const p of points) {
+              writeCircle(
+                floats,
+                words,
+                base,
+                p.x,
+                p.y,
+                p.occluded ? 5.5 : 4.2,
+                1.5,
+                p.occluded ? occluded : stroke,
+                stroke,
+                0,
+                0,
+                rank,
+              );
+              base += CIRCLE_STRIDE_FLOATS;
+            }
+          },
+        )
+      : undefined;
+    this.slots.set(key, { kind: "preview", preview, occludedFill, rank, seg, circle });
+  }
 
-    if (b.polyline && b.polyline.length >= 2) {
-      const pts = b.polyline as ReadonlyArray<Pt2>;
-      const sig = `line:${computePolygonSignature(pts)}`;
-      const cached = this.templateCache.get(b.id);
-      if (cached && cached.geomSignature === sig) {
-        this.refTemplateCache.set(b, cached);
-        return { template: cached, recompiled: false };
+  appendGhostOutline(
+    points: readonly Pt2[],
+    open: boolean | undefined,
+    paint: ShapePaint,
+    key: string,
+  ): void {
+    const rank = ++this.rank;
+    const prev = this.previousSlots.get(key);
+    const keep =
+      prev?.kind === "ghost" &&
+      prev.rank === rank &&
+      prev.open === open &&
+      pointsEqual(prev.points, points) &&
+      paintEqual(prev.paint, paint)
+        ? prev
+        : undefined;
+    const count = open ? points.length - 1 : Math.min(points.length, MAX_POLYGON_OUTLINE_VERTICES);
+    const step = open ? 1 : points.length / count;
+    const seg = this.segments.append(count, keep?.seg, (floats, words, base) => {
+      const stroke = packCssColorPremultipliedU32(paint.color, paint.opacity);
+      for (let i = 0; i < count; i++, base += SEG_STRIDE_FLOATS) {
+        const a = points[Math.floor(i * step)];
+        const b = points[i + 1 < count || open ? Math.floor((i + 1) * step) : 0];
+        writeSegment(
+          floats,
+          words,
+          base,
+          a[0],
+          a[1],
+          b[0],
+          b[1],
+          stroke,
+          paint.strokeWidth,
+          paint.dashOn,
+          paint.dashOff,
+          0,
+          0,
+          rank,
+        );
       }
-      const template: CachedShapeTemplate = {
-        geomSignature: sig,
-        kind: "polyline",
-        triCoords: new Float32Array(0),
-        ringSegments: buildOpenSegments(pts),
-        obbBase: null,
-        keypoints: null,
-        anchorNorm: pts[0],
-        boundsNorm: computePointsBounds(pts, [b.x, b.y, b.x + b.w, b.y + b.h]),
-      };
-      this.templateCache.set(b.id, template);
-      this.refTemplateCache.set(b, template);
-      return { template, recompiled: true };
-    }
+    });
+    this.slots.set(key, { kind: "ghost", points, open, paint, rank, seg });
+  }
 
-    if ("geometry" in b && b.geometry?.type === "keypoint") {
-      const kps = b.keypoints ?? [];
-      const sigParts = [`kp:${kps.length}`];
-      for (const p of kps) sigParts.push(`${p.x.toFixed(5)},${p.y.toFixed(5)},${p.v}`);
-      const sig = sigParts.join("|");
-      const cached = this.templateCache.get(b.id);
-      if (cached && cached.geomSignature === sig) {
-        this.refTemplateCache.set(b, cached);
-        return { template: cached, recompiled: false };
-      }
-      const anchor = kps.find((p) => p.v > 0);
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of kps) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
-      }
-      const boundsNorm: readonly [number, number, number, number] = Number.isFinite(minX)
-        ? [minX, minY, maxX, maxY]
-        : [b.x, b.y, b.x + b.w, b.y + b.h];
-      const template: CachedShapeTemplate = {
-        geomSignature: sig,
-        kind: "keypoint",
-        triCoords: new Float32Array(0),
-        ringSegments: new Float32Array(0),
-        obbBase: null,
-        keypoints: kps,
-        anchorNorm: [anchor?.x ?? b.x, anchor?.y ?? b.y],
-        boundsNorm,
+  finish(recompiled: number, dimensionsChanged: boolean): PackedVectorSceneBuffers {
+    const obb = this.obbs.finish();
+    const tri = this.tris.finish();
+    const seg = this.segments.finish();
+    const circle = this.circles.finish();
+    const prev = this.previous;
+    if (
+      prev &&
+      !dimensionsChanged &&
+      obb.data === prev.obbData &&
+      tri.data === prev.triData &&
+      seg.data === prev.segData &&
+      circle.data === prev.circleData &&
+      this.rank === prev.maxDrawRank &&
+      this.pickIds.length === prev.pickIdToAnnotationId.length &&
+      this.pickIds.every((id, i) => id === prev.pickIdToAnnotationId[i]) &&
+      this.labels.length === prev.candidateLabels.length &&
+      this.labels.every((a, i) => {
+        const b = prev.candidateLabels[i];
+        return (
+          a.id === b.id &&
+          a.text === b.text &&
+          a.color === b.color &&
+          a.selected === b.selected &&
+          a.anchorXNorm === b.anchorXNorm &&
+          a.anchorYNorm === b.anchorYNorm &&
+          a.opacity === b.opacity
+        );
+      })
+    ) {
+      return {
+        ...prev,
+        recompiledShapeCount: recompiled,
+        reusedShapeCount: this.hits.length - recompiled,
       };
-      this.templateCache.set(b.id, template);
-      this.refTemplateCache.set(b, template);
-      return { template, recompiled: true };
     }
-
-    if ((b.polygon && b.polygon.length >= 3) || (b.multiPolygon && b.multiPolygon.length > 0)) {
-      const pts = b.polygon ?? [];
-      const multi = b.multiPolygon;
-      const outerRings = multi?.length ? multi : [{ points: pts, holes: b.holes }];
-      const polygon = inspectPolygonLoops(outerRings);
-      let sig = "";
-      if (!polygon.overBudget) {
-        sig = multi?.length
-          ? `poly:${computePolygonSignature([], undefined, multi)}`
-          : `poly:${computePolygonSignature(pts, b.holes)}`;
-      }
-      const cached = sig ? this.templateCache.get(b.id) : undefined;
-      if (cached && cached.geomSignature === sig) {
-        this.refTemplateCache.set(b, cached);
-        return { template: cached, recompiled: false };
-      }
-      const firstPt = outerRings[0]?.points[0] ?? pts[0] ?? [b.x, b.y];
-      const template: CachedShapeTemplate = {
-        geomSignature: sig,
-        kind: "polygon",
-        triCoords: triangulatePolygonLoops(polygon),
-        ...buildPolygonOutline(polygon, [b.x, b.y, b.x + b.w, b.y + b.h]),
-        obbBase: null,
-        keypoints: null,
-        anchorNorm: [firstPt[0], firstPt[1]],
-      };
-      if (sig) this.templateCache.set(b.id, template);
-      this.refTemplateCache.set(b, template);
-      return { template, recompiled: true };
-    }
-
-    const sig = `box:${b.x.toFixed(6)},${b.y.toFixed(6)},${b.w.toFixed(6)},${b.h.toFixed(6)}`;
-    const cached = this.templateCache.get(b.id);
-    if (cached && cached.geomSignature === sig) {
-      this.refTemplateCache.set(b, cached);
-      return { template: cached, recompiled: false };
-    }
-    const template: CachedShapeTemplate = {
-      geomSignature: sig,
-      kind: "obb",
-      triCoords: new Float32Array(0),
-      ringSegments: new Float32Array(0),
-      obbBase: [b.x + b.w * 0.5, b.y + b.h * 0.5, b.w, b.h, 0],
-      keypoints: null,
-      anchorNorm: [b.x, b.y],
-      boundsNorm: [b.x, b.y, b.x + b.w, b.y + b.h],
+    return {
+      obbData: obb.data,
+      obbCount: this.obbs.count,
+      triData: tri.data,
+      triVertexCount: this.tris.count,
+      segData: seg.data,
+      segCount: this.segments.count,
+      circleData: circle.data,
+      circleCount: this.circles.count,
+      maxDrawRank: this.rank,
+      shapeCount: this.hits.length,
+      recompiledShapeCount: recompiled,
+      reusedShapeCount: this.hits.length - recompiled,
+      pickIdToAnnotationId: this.pickIds,
+      candidateLabels: this.labels,
+      revision: (prev?.revision ?? 0) + 1,
+      dirtyRanges: {
+        obbData: obb.dirty,
+        triData: tri.dirty,
+        segData: seg.dirty,
+        circleData: circle.dirty,
+      },
     };
-    this.templateCache.set(b.id, template);
-    this.refTemplateCache.set(b, template);
-    return { template, recompiled: true };
+  }
+}
+
+export class IncrementalVectorScenePacker {
+  private geometryCache = new Map<string, GeometryCacheEntry>();
+  private readonly geometryByRef = new WeakMap<object, GeometryCacheEntry>();
+  private slots = new Map<string, DrawSlot>();
+  private result: PackedVectorSceneBuffers | null = null;
+  private hitEntries: HitTestableEntry[] = [];
+  private schema: KeypointSchema | null | undefined;
+  private imageWidth = 0;
+  private imageHeight = 0;
+
+  private finishScene(
+    writer: VectorSceneWriter,
+    geometryCache: Map<string, GeometryCacheEntry>,
+    input: Pick<VectorScenePackInput, "keypointSchema" | "imgW" | "imgH">,
+    recompiled: number,
+  ): PackedVectorSceneBuffers {
+    this.geometryCache = geometryCache;
+    this.slots = writer.slots;
+    this.hitEntries = writer.hits;
+    this.schema = input.keypointSchema;
+    const dimensionsChanged = this.imageWidth !== input.imgW || this.imageHeight !== input.imgH;
+    this.imageWidth = input.imgW;
+    this.imageHeight = input.imgH;
+    this.result = writer.finish(recompiled, dimensionsChanged);
+    return this.result;
+  }
+
+  private resolveTemplate<T extends object>(
+    key: string,
+    source: T,
+    toGeometry: (value: T) => ShapeGeometry,
+    next: Map<string, GeometryCacheEntry>,
+  ): { template: ShapeTemplate; compiled: boolean } {
+    const byRef = this.geometryByRef.get(source);
+    if (byRef) {
+      next.set(key, byRef);
+      return { template: byRef.template, compiled: false };
+    }
+    const previous = this.geometryCache.get(key);
+    const geometry = toGeometry(source);
+    const reusable = previous && geometryEqual(previous.geometry, geometry);
+    const template = reusable ? previous.template : compileTemplate(geometry);
+    const result = { geometry, template };
+    this.geometryByRef.set(source, result);
+    next.set(key, result);
+    return { template, compiled: !reusable };
   }
 
   packImageScene(input: VectorScenePackInput): PackedVectorSceneBuffers {
@@ -963,797 +1473,174 @@ export class IncrementalVectorScenePacker {
       aiBoxes,
       fadedAiIds,
       visibleSortedUserBoxes,
-      siblingHighlightChildBoxes = [],
+      selectedIds,
+      siblingHighlightChildBoxes,
       excludedIds,
       startingDrawRank = 0,
       startingPickId = 1,
     } = input;
-
-    const edges = keypointSchema?.edges ?? [];
-    this.keypointEdges = edges;
-
-    const items: Array<{
-      b: Annotation | AiBox;
-      isAi: boolean;
-      faded: boolean;
-      occluded: boolean;
-      template: CachedShapeTemplate;
-    }> = [];
-
-    let recompiled = 0;
-    let reused = 0;
-    let obbTotal = 0;
-    let triVertTotal = 0;
-    let segTotal = 0;
-    let circleTotal = 0;
-
-    const enqueue = (b: Annotation | AiBox, isAi: boolean) => {
-      if (excludedIds.has(b.id)) return;
-      if ("geometry" in b && b.geometry?.type === "raster_mask") return;
-      const { template, recompiled: didCompile } = this.resolveTemplateForAnnotation(b);
-      if (didCompile) recompiled += 1;
-      else reused += 1;
-
-      if (template.kind === "obb") {
-        obbTotal += 1;
-      } else if (template.kind === "polygon") {
-        triVertTotal += template.triCoords.length / 2;
-        segTotal += template.ringSegments.length / 4;
-      } else if (template.kind === "polyline") {
-        segTotal += template.ringSegments.length / 4;
-      } else if (template.kind === "keypoint") {
-        const kps = template.keypoints ?? [];
-        circleTotal += kps.length;
-        for (const [from, to] of edges) {
-          const a = kps[from];
-          const c = kps[to];
-          if (a && c && a.v > 0 && c.v > 0) segTotal += 1;
-        }
-      }
-
-      items.push({
-        b,
-        isAi,
-        faded: isAi ? (fadedAiIds?.has(b.id) ?? false) : false,
-        occluded: !isAi && Boolean((b as Annotation).occluded),
-        template,
-      });
-    };
-
-    for (const ai of aiBoxes) enqueue(ai, true);
-    for (const u of visibleSortedUserBoxes) enqueue(u, false);
-    obbTotal += siblingHighlightChildBoxes.length;
-
-    const sceneSig = [
-      imgW,
-      imgH,
-      visual.strokeWidth,
-      visual.fillOpacity,
-      visual.labelVisibility,
-      visual.labelContent.single.join(","),
-      visual.labelContent.ai.join(","),
-      fadedOpacity,
-      objectColorState.mode,
+    const writer = new VectorSceneWriter(
+      this.result,
+      this.slots,
+      keypointSchema,
+      this.schema === keypointSchema,
       startingDrawRank,
       startingPickId,
-      items.length,
-      siblingHighlightChildBoxes.length,
-      recompiled,
-      items.length > 0 ? items[0].b.id : "",
-      items.length > 0 ? items[items.length - 1].b.id : "",
-      [...excludedIds].join(","),
-    ].join("|");
-
-    if (recompiled === 0 && this.lastResult && this.lastSignature === sceneSig) {
-      return {
-        ...this.lastResult,
-        recompiledShapeCount: 0,
-        reusedShapeCount: reused,
-      };
-    }
-
-    this.ensureScratch(obbTotal, triVertTotal, segTotal, circleTotal);
-    const obbF32 = new Float32Array(this.obbBuf, 0, Math.max(1, obbTotal) * OBB_STRIDE_FLOATS);
-    const obbU32 = new Uint32Array(this.obbBuf, 0, Math.max(1, obbTotal) * OBB_STRIDE_FLOATS);
-    const triF32 = new Float32Array(
-      this.triBuf,
-      0,
-      Math.max(1, triVertTotal) * TRI_VERTEX_STRIDE_FLOATS,
     );
-    const triU32 = new Uint32Array(
-      this.triBuf,
-      0,
-      Math.max(1, triVertTotal) * TRI_VERTEX_STRIDE_FLOATS,
-    );
-    const segF32 = new Float32Array(this.segBuf, 0, Math.max(1, segTotal) * SEG_STRIDE_FLOATS);
-    const segU32 = new Uint32Array(this.segBuf, 0, Math.max(1, segTotal) * SEG_STRIDE_FLOATS);
-    const cirF32 = new Float32Array(
-      this.circleBuf,
-      0,
-      Math.max(1, circleTotal) * CIRCLE_STRIDE_FLOATS,
-    );
-    const cirU32 = new Uint32Array(
-      this.circleBuf,
-      0,
-      Math.max(1, circleTotal) * CIRCLE_STRIDE_FLOATS,
-    );
+    const nextGeometry = new Map<string, GeometryCacheEntry>();
+    let recompiled = 0;
 
-    let obbCursor = 0;
-    let triCursor = 0;
-    let segCursor = 0;
-    let cirCursor = 0;
-    let drawRank = startingDrawRank;
-    const pickIdToAnnotationId: string[] = new Array(startingPickId).fill("");
-    const candidateLabels: GpuDeclutteredLabelItem[] = [];
-    const nextHits: HitTestableEntry[] = [];
-
-    const baseStrokePx = strokeWidthFor(false, visual);
-    const baseFillAlpha = fillAlpha(false, visual);
-    const showUnselectedLabels = shouldShowLabel(false, visual.labelVisibility);
-    const minImgDim = Math.max(1, Math.min(imgW, imgH));
-
-    for (let idx = 0; idx < items.length; idx += 1) {
-      const { b, isAi, faded, occluded, template } = items[idx];
-      const pickId = pickIdToAnnotationId.length;
-      pickIdToAnnotationId.push(b.id);
-      drawRank += 1;
-
-      const colorHex = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
-      const rgb = parseCssColorToRgbBytes(colorHex);
-      const opacityFactor = faded ? fadedOpacity : occluded ? 0.5 : 1;
-      const strokeU32 = packPremultipliedRgbaU32(rgb, opacityFactor);
-      const fillU32 = packPremultipliedRgbaU32(rgb, baseFillAlpha * opacityFactor);
-      const dashed = isAi || occluded;
-      const dashOn = dashed ? 4 : 0;
-      const dashOff = dashed ? 3 : 0;
-
-      if (template.kind === "obb" && template.obbBase) {
-        const base = obbCursor * OBB_STRIDE_FLOATS;
-        obbF32[base] = template.obbBase[0];
-        obbF32[base + 1] = template.obbBase[1];
-        obbF32[base + 2] = template.obbBase[2];
-        obbF32[base + 3] = template.obbBase[3];
-        obbF32[base + 4] = template.obbBase[4];
-        obbF32[base + 5] = baseStrokePx;
-        obbU32[base + 6] = fillU32;
-        obbU32[base + 7] = strokeU32;
-        obbF32[base + 8] = dashOn;
-        obbF32[base + 9] = dashOff;
-        obbU32[base + 10] = pickId;
-        obbU32[base + 11] = drawRank;
-        obbCursor += 1;
-      } else if (template.kind === "polygon") {
-        const coords = template.triCoords;
-        for (let t = 0; t + 1 < coords.length; t += 2) {
-          const base = triCursor * TRI_VERTEX_STRIDE_FLOATS;
-          triF32[base] = coords[t];
-          triF32[base + 1] = coords[t + 1];
-          triU32[base + 2] = fillU32;
-          triU32[base + 3] = pickId;
-          triU32[base + 4] = drawRank;
-          triU32[base + 5] = 0;
-          triF32[base + 6] = 0;
-          triF32[base + 7] = 0;
-          triCursor += 1;
-        }
-        const segs = template.ringSegments;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = segs[s];
-          segF32[base + 1] = segs[s + 1];
-          segF32[base + 2] = segs[s + 2];
-          segF32[base + 3] = segs[s + 3];
-          segU32[base + 4] = strokeU32;
-          segF32[base + 5] = baseStrokePx;
-          segF32[base + 6] = dashOn;
-          segF32[base + 7] = dashOff;
-          segF32[base + 8] = Math.max(baseStrokePx * 0.5, 2);
-          segU32[base + 9] = pickId;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-      } else if (template.kind === "polyline") {
-        const segs = template.ringSegments;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = segs[s];
-          segF32[base + 1] = segs[s + 1];
-          segF32[base + 2] = segs[s + 2];
-          segF32[base + 3] = segs[s + 3];
-          segU32[base + 4] = strokeU32;
-          segF32[base + 5] = baseStrokePx;
-          segF32[base + 6] = dashOn;
-          segF32[base + 7] = dashOff;
-          segF32[base + 8] = 5;
-          segU32[base + 9] = pickId;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-      } else if (template.kind === "keypoint" && template.keypoints) {
-        const kps = template.keypoints;
-        for (const [from, to] of edges) {
-          const a = kps[from];
-          const c = kps[to];
-          if (!a || !c || a.v === 0 || c.v === 0) continue;
-          const edgeAlpha = (a.v === 1 || c.v === 1 ? 0.6 : 1) * opacityFactor;
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = a.x;
-          segF32[base + 1] = a.y;
-          segF32[base + 2] = c.x;
-          segF32[base + 3] = c.y;
-          segU32[base + 4] = packPremultipliedRgbaU32(rgb, edgeAlpha);
-          segF32[base + 5] = baseStrokePx;
-          segF32[base + 6] = 0;
-          segF32[base + 7] = 0;
-          segF32[base + 8] = 0;
-          segU32[base + 9] = 0;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-        for (let k = 0; k < kps.length; k += 1) {
-          const p = kps[k];
-          const nodeColor = keypointColorByIndex(k, keypointSchema);
-          const nodeRgb = parseCssColorToRgbBytes(nodeColor);
-          const base = cirCursor * CIRCLE_STRIDE_FLOATS;
-          cirF32[base] = p.x;
-          cirF32[base + 1] = p.y;
-          if (p.v === 0) {
-            cirF32[base + 2] = 2.4;
-            cirF32[base + 3] = 0;
-            cirU32[base + 4] = packPremultipliedRgbaU32(nodeRgb, 0.25 * opacityFactor);
-            cirU32[base + 5] = 0;
-            cirF32[base + 6] = 0;
-            cirU32[base + 7] = 0;
-          } else {
-            cirF32[base + 2] = 4;
-            cirF32[base + 3] = baseStrokePx;
-            cirU32[base + 4] =
-              p.v === 2
-                ? packPremultipliedRgbaU32(nodeRgb, opacityFactor)
-                : packPremultipliedRgbaU32([255, 255, 255], opacityFactor);
-            cirU32[base + 5] = packPremultipliedRgbaU32(nodeRgb, opacityFactor);
-            cirF32[base + 6] = 8.5;
-            cirU32[base + 7] = pickId;
-          }
-          cirU32[base + 8] = drawRank;
-          cirU32[base + 9] = 0;
-          cirF32[base + 10] = 0;
-          cirF32[base + 11] = 0;
-          cirCursor += 1;
-        }
-      }
-
-      nextHits.push({
-        annotationId: b.id,
-        pickId,
-        drawRank,
-        boundsNorm: template.boundsNorm,
+    const append = (b: Annotation | AiBox, isAi: boolean) => {
+      if (excludedIds.has(b.id) || ("geometry" in b && b.geometry?.type === "raster_mask")) return;
+      const key = `${isAi ? "ai" : "image"}:${b.id}`;
+      const { template, compiled } = this.resolveTemplate(key, b, annotationGeometry, nextGeometry);
+      if (compiled) recompiled++;
+      const faded = isAi && fadedAiIds?.has(b.id);
+      const occluded = !isAi && "occluded" in b && b.occluded;
+      const selected = !isAi && (selectedIds?.has(b.id) ?? false);
+      const opacity = faded ? fadedOpacity : occluded ? 0.5 : 1;
+      const color = resolveObjectColorForCanvas(b.id, b.cls, objectColorState, colorConfig);
+      writer.appendShape(
+        key,
         template,
-        strokeHalfWorld: Math.max(baseStrokePx * 0.5, 5) / minImgDim,
-      });
-
-      if (showUnselectedLabels && !(isAi && faded)) {
-        const predictionSource = (b as Partial<AiBox>).predictionSource ?? null;
-        const text = buildLabelText(
-          {
-            className: displayClassName(b.cls),
-            instanceId: null,
-            confidence: b.conf,
-            attributes: (b as { attributes?: Record<string, unknown> }).attributes ?? null,
-            sourcePrefix: isAi ? `✦ ${predictionSourceLabel(predictionSource)} ` : undefined,
-          },
-          isAi ? visual.labelContent.ai : visual.labelContent.single,
-        );
-        candidateLabels.push({
+        {
+          color,
+          opacity,
+          strokeWidth: strokeWidthFor(selected, visual),
+          fillOpacity: fillAlpha(selected, visual),
+          dashOn: isAi || occluded ? 4 : 0,
+          dashOff: isAi || occluded ? 3 : 0,
+        },
+        b.id,
+      );
+      if (!faded && shouldShowLabel(selected, visual.labelVisibility)) {
+        const predictionSource = "predictionSource" in b ? b.predictionSource : undefined;
+        writer.labels.push({
           id: b.id,
-          text,
-          color: colorHex,
-          anchorXNorm: template.anchorNorm[0],
-          anchorYNorm: template.anchorNorm[1],
-          opacity: opacityFactor,
+          text: buildLabelText(
+            {
+              className: displayClassName(b.cls),
+              instanceId: null,
+              confidence: b.conf,
+              attributes: b.attributes ?? null,
+              sourcePrefix: isAi ? `✦ ${predictionSourceLabel(predictionSource)} ` : undefined,
+            },
+            isAi ? visual.labelContent.ai : visual.labelContent.single,
+          ),
+          color,
+          anchorXNorm: template.anchor?.[0] ?? b.x,
+          anchorYNorm: template.anchor?.[1] ?? b.y,
+          opacity,
+          selected,
+        });
+      }
+    };
+
+    for (const b of aiBoxes) append(b, true);
+    for (const b of visibleSortedUserBoxes) append(b, false);
+
+    if (siblingHighlightChildBoxes?.length) {
+      const padX = imgW > 0 ? 6 / imgW : 0;
+      const padY = imgH > 0 ? 6 / imgH : 0;
+      for (const sib of siblingHighlightChildBoxes) {
+        const key = `sibling:${sib.id}`;
+        const bounds = {
+          x: sib.x - padX,
+          y: sib.y - padY,
+          w: sib.w + 2 * padX,
+          h: sib.h + 2 * padY,
+        };
+        const { template } = this.resolveTemplate(key, bounds, boxGeometry, nextGeometry);
+        writer.appendShape(key, template, {
+          color: SIBLING_HIGHLIGHT_COLOR,
+          opacity: 1,
+          strokeWidth: 2,
+          fillOpacity: 0,
+          dashOn: 2,
+          dashOff: 2,
         });
       }
     }
 
-    const sibRgb = parseCssColorToRgbBytes(SIBLING_HIGHLIGHT_COLOR);
-    const sibStroke = packPremultipliedRgbaU32(sibRgb, 1);
-    for (const sib of siblingHighlightChildBoxes) {
-      drawRank += 1;
-      const padX = imgW > 0 ? 6 / imgW : 0;
-      const padY = imgH > 0 ? 6 / imgH : 0;
-      const base = obbCursor * OBB_STRIDE_FLOATS;
-      obbF32[base] = sib.x + sib.w * 0.5;
-      obbF32[base + 1] = sib.y + sib.h * 0.5;
-      obbF32[base + 2] = sib.w + padX * 2;
-      obbF32[base + 3] = sib.h + padY * 2;
-      obbF32[base + 4] = 0;
-      obbF32[base + 5] = 2;
-      obbU32[base + 6] = 0;
-      obbU32[base + 7] = sibStroke;
-      obbF32[base + 8] = 2;
-      obbF32[base + 9] = 2;
-      obbU32[base + 10] = 0;
-      obbU32[base + 11] = drawRank;
-      obbCursor += 1;
-    }
-
-    this.hitEntries = nextHits;
-    this.revisionCounter += 1;
-    this.lastSignature = sceneSig;
-    this.lastResult = {
-      obbData: this.obbBuf.slice(0, Math.max(1, obbCursor) * OBB_STRIDE_FLOATS * 4),
-      obbCount: obbCursor,
-      triData: this.triBuf.slice(0, Math.max(1, triCursor) * TRI_VERTEX_STRIDE_FLOATS * 4),
-      triVertexCount: triCursor,
-      segData: this.segBuf.slice(0, Math.max(1, segCursor) * SEG_STRIDE_FLOATS * 4),
-      segCount: segCursor,
-      circleData: this.circleBuf.slice(0, Math.max(1, cirCursor) * CIRCLE_STRIDE_FLOATS * 4),
-      circleCount: cirCursor,
-      maxDrawRank: drawRank,
-      shapeCount: items.length,
-      recompiledShapeCount: recompiled,
-      reusedShapeCount: reused,
-      pickIdToAnnotationId,
-      candidateLabels,
-      revision: this.revisionCounter,
-    };
-    return this.lastResult;
+    return this.finishScene(writer, nextGeometry, input, recompiled);
   }
 
   packVideoScene(input: VideoVectorScenePackInput): PackedVectorSceneBuffers {
     const {
-      imgW,
-      imgH,
       visual,
       keypointSchema,
       entries,
       previews,
       ghost,
-      carryOverGhosts = [],
+      carryOverGhosts,
       occludedDotFillHex,
       excludedIds,
       startingDrawRank = 0,
     } = input;
-
-    const edges = keypointSchema?.edges ?? [];
-    this.keypointEdges = edges;
-
-    let obbTotal = 0;
-    let triVertTotal = 0;
-    let segTotal = 0;
-    let circleTotal = 0;
+    const writer = new VectorSceneWriter(
+      this.result,
+      this.slots,
+      keypointSchema,
+      this.schema === keypointSchema,
+      startingDrawRank,
+      1,
+    );
+    const nextGeometry = new Map<string, GeometryCacheEntry>();
     let recompiled = 0;
-    let reused = 0;
 
-    for (const pv of previews) {
-      if (pv.points.length >= 2) segTotal += pv.points.length - 1;
-      if (pv.selected) circleTotal += pv.points.length;
-    }
+    for (const preview of previews) writer.appendPreview(preview, occludedDotFillHex);
 
-    const activeEntries: Array<{ entry: VideoEntryView; template: CachedShapeTemplate }> = [];
-    for (const e of entries) {
-      if (excludedIds.has(e.id)) continue;
-      let template: CachedShapeTemplate;
-      if (e.rotatedBbox) {
-        const g = e.rotatedBbox;
-        const sig = `vrbox:${g.cx.toFixed(6)},${g.cy.toFixed(6)},${g.w.toFixed(6)},${g.h.toFixed(6)},${g.angle.toFixed(4)}`;
-        const cached = this.templateCache.get(e.key);
-        if (cached && cached.geomSignature === sig) {
-          template = cached;
-          reused += 1;
-        } else {
-          const rad = (g.angle * Math.PI) / 180;
-          template = {
-            geomSignature: sig,
-            kind: "obb",
-            triCoords: new Float32Array(0),
-            ringSegments: new Float32Array(0),
-            obbBase: [g.cx, g.cy, g.w, g.h, rad],
-            keypoints: null,
-            anchorNorm: [g.cx - g.w * 0.5, g.cy - g.h * 0.5],
-            boundsNorm: [g.cx - g.w, g.cy - g.h, g.cx + g.w, g.cy + g.h],
-          };
-          this.templateCache.set(e.key, template);
-          recompiled += 1;
-        }
-        obbTotal += 1;
-      } else if (e.keypoints) {
-        const kps = e.keypoints;
-        template = {
-          geomSignature: `vkp:${kps.length}`,
-          kind: "keypoint",
-          triCoords: new Float32Array(0),
-          ringSegments: new Float32Array(0),
-          obbBase: null,
-          keypoints: kps,
-          anchorNorm: [e.geom.x, e.geom.y],
-          boundsNorm: [e.geom.x, e.geom.y, e.geom.x + e.geom.w, e.geom.y + e.geom.h],
-        };
-        circleTotal += kps.length;
-        for (const [from, to] of edges) {
-          const a = kps[from];
-          const c = kps[to];
-          if (a && c && a.v > 0 && c.v > 0) segTotal += 1;
-        }
-      } else if (e.points && e.points.length >= (e.open ? 2 : 3)) {
-        const pts = e.points as ReadonlyArray<Pt2>;
-        if (e.open) {
-          const sig = `vline:${computePolygonSignature(pts)}`;
-          const cached = this.templateCache.get(e.key);
-          if (cached && cached.geomSignature === sig) {
-            template = cached;
-            reused += 1;
-          } else {
-            template = {
-              geomSignature: sig,
-              kind: "polyline",
-              triCoords: new Float32Array(0),
-              ringSegments: buildOpenSegments(pts),
-              obbBase: null,
-              keypoints: null,
-              anchorNorm: pts[0],
-              boundsNorm: computePointsBounds(pts, [
-                e.geom.x,
-                e.geom.y,
-                e.geom.x + e.geom.w,
-                e.geom.y + e.geom.h,
-              ]),
-            };
-            this.templateCache.set(e.key, template);
-            recompiled += 1;
-          }
-          segTotal += template.ringSegments.length / 4;
-        } else {
-          const polygon = inspectPolygonLoops([{ points: pts, holes: e.holes }]);
-          const sig = polygon.overBudget ? "" : `vpoly:${computePolygonSignature(pts, e.holes)}`;
-          const cached = sig ? this.templateCache.get(e.key) : undefined;
-          if (cached && cached.geomSignature === sig) {
-            template = cached;
-            reused += 1;
-          } else {
-            const { x, y, w, h } = e.geom;
-            template = {
-              geomSignature: sig,
-              kind: "polygon",
-              triCoords: triangulatePolygonLoops(polygon),
-              ...buildPolygonOutline(polygon, [x, y, x + w, y + h]),
-              obbBase: null,
-              keypoints: null,
-              anchorNorm: pts[0],
-            };
-            if (sig) this.templateCache.set(e.key, template);
-            recompiled += 1;
-          }
-          triVertTotal += template.triCoords.length / 2;
-          segTotal += template.ringSegments.length / 4;
-        }
-      } else {
-        const sig = `vbox:${e.geom.x.toFixed(6)},${e.geom.y.toFixed(6)},${e.geom.w.toFixed(6)},${e.geom.h.toFixed(6)}`;
-        const cached = this.templateCache.get(e.key);
-        if (cached && cached.geomSignature === sig) {
-          template = cached;
-          reused += 1;
-        } else {
-          template = {
-            geomSignature: sig,
-            kind: "obb",
-            triCoords: new Float32Array(0),
-            ringSegments: new Float32Array(0),
-            obbBase: [e.geom.x + e.geom.w * 0.5, e.geom.y + e.geom.h * 0.5, e.geom.w, e.geom.h, 0],
-            keypoints: null,
-            anchorNorm: [e.geom.x, e.geom.y],
-            boundsNorm: [e.geom.x, e.geom.y, e.geom.x + e.geom.w, e.geom.y + e.geom.h],
-          };
-          this.templateCache.set(e.key, template);
-          recompiled += 1;
-        }
-        obbTotal += 1;
-      }
-      activeEntries.push({ entry: e, template });
-    }
-
-    if (ghost) {
-      if (ghost.points && ghost.points.length >= 2) {
-        segTotal += ghost.open
-          ? ghost.points.length - 1
-          : Math.min(ghost.points.length, MAX_POLYGON_OUTLINE_VERTICES);
-      } else {
-        obbTotal += 1;
-      }
-    }
-    for (const cg of carryOverGhosts) {
-      if (cg.points && cg.points.length >= 2) {
-        segTotal += cg.open
-          ? cg.points.length - 1
-          : Math.min(cg.points.length, MAX_POLYGON_OUTLINE_VERTICES);
-      } else {
-        obbTotal += 1;
-      }
-    }
-
-    this.ensureScratch(obbTotal, triVertTotal, segTotal, circleTotal);
-    const obbF32 = new Float32Array(this.obbBuf, 0, Math.max(1, obbTotal) * OBB_STRIDE_FLOATS);
-    const obbU32 = new Uint32Array(this.obbBuf, 0, Math.max(1, obbTotal) * OBB_STRIDE_FLOATS);
-    const triF32 = new Float32Array(
-      this.triBuf,
-      0,
-      Math.max(1, triVertTotal) * TRI_VERTEX_STRIDE_FLOATS,
-    );
-    const triU32 = new Uint32Array(
-      this.triBuf,
-      0,
-      Math.max(1, triVertTotal) * TRI_VERTEX_STRIDE_FLOATS,
-    );
-    const segF32 = new Float32Array(this.segBuf, 0, Math.max(1, segTotal) * SEG_STRIDE_FLOATS);
-    const segU32 = new Uint32Array(this.segBuf, 0, Math.max(1, segTotal) * SEG_STRIDE_FLOATS);
-    const cirF32 = new Float32Array(
-      this.circleBuf,
-      0,
-      Math.max(1, circleTotal) * CIRCLE_STRIDE_FLOATS,
-    );
-    const cirU32 = new Uint32Array(
-      this.circleBuf,
-      0,
-      Math.max(1, circleTotal) * CIRCLE_STRIDE_FLOATS,
-    );
-
-    let obbCursor = 0;
-    let triCursor = 0;
-    let segCursor = 0;
-    let cirCursor = 0;
-    let drawRank = startingDrawRank;
-    const pickIdToAnnotationId: string[] = [""];
-    const nextHits: HitTestableEntry[] = [];
-    const occludedFillRgb = parseCssColorToRgbBytes(occludedDotFillHex);
-    const minImgDim = Math.max(1, Math.min(imgW, imgH));
-
-    for (const pv of previews) {
-      const rgb = parseCssColorToRgbBytes(pv.color);
-      const alpha = pv.selected ? 0.82 : 0.42;
-      const strokeU32 = packPremultipliedRgbaU32(rgb, alpha);
-      const sw = pv.selected ? 2.5 : 1.5;
-      drawRank += 1;
-      for (let i = 0; i < pv.points.length - 1; i += 1) {
-        const a = pv.points[i];
-        const c = pv.points[i + 1];
-        const base = segCursor * SEG_STRIDE_FLOATS;
-        segF32[base] = a.x;
-        segF32[base + 1] = a.y;
-        segF32[base + 2] = c.x;
-        segF32[base + 3] = c.y;
-        segU32[base + 4] = strokeU32;
-        segF32[base + 5] = sw;
-        segF32[base + 6] = pv.selected ? 0 : 4;
-        segF32[base + 7] = pv.selected ? 0 : 4;
-        segF32[base + 8] = 0;
-        segU32[base + 9] = 0;
-        segU32[base + 10] = drawRank;
-        segU32[base + 11] = 0;
-        segCursor += 1;
-      }
-      if (pv.selected) {
-        for (const pt of pv.points) {
-          const base = cirCursor * CIRCLE_STRIDE_FLOATS;
-          cirF32[base] = pt.x;
-          cirF32[base + 1] = pt.y;
-          cirF32[base + 2] = pt.occluded ? 5.5 : 4.2;
-          cirF32[base + 3] = 1.5;
-          cirU32[base + 4] = packPremultipliedRgbaU32(pt.occluded ? occludedFillRgb : rgb, 0.82);
-          cirU32[base + 5] = strokeU32;
-          cirF32[base + 6] = 0;
-          cirU32[base + 7] = 0;
-          cirU32[base + 8] = drawRank;
-          cirU32[base + 9] = 0;
-          cirF32[base + 10] = 0;
-          cirF32[base + 11] = 0;
-          cirCursor += 1;
-        }
-      }
-    }
-
-    for (const { entry, template } of activeEntries) {
-      const pickId = pickIdToAnnotationId.length;
-      pickIdToAnnotationId.push(entry.id);
-      drawRank += 1;
-
-      const rgb = parseCssColorToRgbBytes(entry.color);
-      const sw = strokeWidthFor(entry.selected, visual);
-      const fa = fillAlpha(entry.selected, visual);
-      const strokeU32 = packPremultipliedRgbaU32(rgb, 1);
-      const fillU32 = packPremultipliedRgbaU32(rgb, fa);
-      const dashOn = entry.dashed ? 6 : 0;
-      const dashOff = entry.dashed ? 4 : 0;
-
-      if (template.kind === "obb" && template.obbBase) {
-        const base = obbCursor * OBB_STRIDE_FLOATS;
-        obbF32[base] = template.obbBase[0];
-        obbF32[base + 1] = template.obbBase[1];
-        obbF32[base + 2] = template.obbBase[2];
-        obbF32[base + 3] = template.obbBase[3];
-        obbF32[base + 4] = template.obbBase[4];
-        obbF32[base + 5] = sw;
-        obbU32[base + 6] = fillU32;
-        obbU32[base + 7] = strokeU32;
-        obbF32[base + 8] = dashOn;
-        obbF32[base + 9] = dashOff;
-        obbU32[base + 10] = pickId;
-        obbU32[base + 11] = drawRank;
-        obbCursor += 1;
-      } else if (template.kind === "polygon") {
-        const coords = template.triCoords;
-        for (let t = 0; t + 1 < coords.length; t += 2) {
-          const base = triCursor * TRI_VERTEX_STRIDE_FLOATS;
-          triF32[base] = coords[t];
-          triF32[base + 1] = coords[t + 1];
-          triU32[base + 2] = fillU32;
-          triU32[base + 3] = pickId;
-          triU32[base + 4] = drawRank;
-          triU32[base + 5] = 0;
-          triF32[base + 6] = 0;
-          triF32[base + 7] = 0;
-          triCursor += 1;
-        }
-        const segs = template.ringSegments;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = segs[s];
-          segF32[base + 1] = segs[s + 1];
-          segF32[base + 2] = segs[s + 2];
-          segF32[base + 3] = segs[s + 3];
-          segU32[base + 4] = strokeU32;
-          segF32[base + 5] = sw;
-          segF32[base + 6] = dashOn;
-          segF32[base + 7] = dashOff;
-          segF32[base + 8] = Math.max(sw * 0.5, 2);
-          segU32[base + 9] = pickId;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-      } else if (template.kind === "polyline") {
-        const segs = template.ringSegments;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = segs[s];
-          segF32[base + 1] = segs[s + 1];
-          segF32[base + 2] = segs[s + 2];
-          segF32[base + 3] = segs[s + 3];
-          segU32[base + 4] = strokeU32;
-          segF32[base + 5] = sw;
-          segF32[base + 6] = dashOn;
-          segF32[base + 7] = dashOff;
-          segF32[base + 8] = 5;
-          segU32[base + 9] = pickId;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-      } else if (template.kind === "keypoint" && template.keypoints) {
-        const kps = template.keypoints;
-        for (const [from, to] of edges) {
-          const a = kps[from];
-          const c = kps[to];
-          if (!a || !c || a.v === 0 || c.v === 0) continue;
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = a.x;
-          segF32[base + 1] = a.y;
-          segF32[base + 2] = c.x;
-          segF32[base + 3] = c.y;
-          segU32[base + 4] = packPremultipliedRgbaU32(rgb, a.v === 1 || c.v === 1 ? 0.6 : 1);
-          segF32[base + 5] = sw;
-          segF32[base + 6] = 0;
-          segF32[base + 7] = 0;
-          segF32[base + 8] = 0;
-          segU32[base + 9] = 0;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
-        for (let k = 0; k < kps.length; k += 1) {
-          const p = kps[k];
-          const nodeRgb = parseCssColorToRgbBytes(keypointColorByIndex(k, keypointSchema));
-          const base = cirCursor * CIRCLE_STRIDE_FLOATS;
-          cirF32[base] = p.x;
-          cirF32[base + 1] = p.y;
-          cirF32[base + 2] = p.v === 0 ? 2.4 : entry.selected ? 5 : 4;
-          cirF32[base + 3] = p.v === 0 ? 0 : 1.5;
-          cirU32[base + 4] =
-            p.v === 0
-              ? packPremultipliedRgbaU32(nodeRgb, 0.25)
-              : p.v === 2
-                ? packPremultipliedRgbaU32(nodeRgb, 1)
-                : packPremultipliedRgbaU32([255, 255, 255], 1);
-          cirU32[base + 5] = p.v === 0 ? 0 : packPremultipliedRgbaU32(nodeRgb, 1);
-          cirF32[base + 6] = p.v === 0 ? 0 : 8.5;
-          cirU32[base + 7] = p.v === 0 ? 0 : pickId;
-          cirU32[base + 8] = drawRank;
-          cirU32[base + 9] = 0;
-          cirF32[base + 10] = 0;
-          cirF32[base + 11] = 0;
-          cirCursor += 1;
-        }
-      }
-
-      nextHits.push({
-        annotationId: entry.id,
-        pickId,
-        drawRank,
-        boundsNorm: template.boundsNorm,
+    for (const entry of entries) {
+      if (excludedIds.has(entry.id)) continue;
+      const key = `video:${entry.key}`;
+      const { template, compiled } = this.resolveTemplate(key, entry, videoGeometry, nextGeometry);
+      if (compiled) recompiled++;
+      writer.appendShape(
+        key,
         template,
-        strokeHalfWorld: Math.max(sw * 0.5, 5) / minImgDim,
-      });
+        {
+          color: entry.color,
+          opacity: 1,
+          strokeWidth: strokeWidthFor(entry.selected, visual),
+          fillOpacity: fillAlpha(entry.selected, visual),
+          dashOn: entry.dashed ? 6 : 0,
+          dashOff: entry.dashed ? 4 : 0,
+          keypointRadius: entry.selected ? 5 : 4,
+          keypointStrokeWidth: 1.5,
+        },
+        entry.id,
+      );
     }
 
-    const appendGhost = (g: VideoGhostView, opacity: number, dashA: number, dashB: number) => {
-      drawRank += 1;
-      const rgb = parseCssColorToRgbBytes(g.color);
-      const sw = strokeWidthFor(false, visual);
-      if (g.points && g.points.length >= 2) {
-        const total = g.points.length;
-        const count = g.open ? total - 1 : Math.min(total, MAX_POLYGON_OUTLINE_VERTICES);
-        const step = g.open ? 1 : total / count;
-        for (let i = 0; i < count; i += 1) {
-          const a = g.points[Math.floor(i * step)];
-          const c = g.points[i + 1 < count || g.open ? Math.floor((i + 1) * step) : 0];
-          const base = segCursor * SEG_STRIDE_FLOATS;
-          segF32[base] = a[0];
-          segF32[base + 1] = a[1];
-          segF32[base + 2] = c[0];
-          segF32[base + 3] = c[1];
-          segU32[base + 4] = packPremultipliedRgbaU32(rgb, opacity);
-          segF32[base + 5] = sw;
-          segF32[base + 6] = dashA;
-          segF32[base + 7] = dashB;
-          segF32[base + 8] = 0;
-          segU32[base + 9] = 0;
-          segU32[base + 10] = drawRank;
-          segU32[base + 11] = 0;
-          segCursor += 1;
-        }
+    const strokeWidth = strokeWidthFor(false, visual);
+    const appendGhost = (
+      key: string,
+      value: VideoGhostView,
+      opacity: number,
+      dashOn: number,
+      dashOff: number,
+    ) => {
+      const paint = {
+        color: value.color,
+        opacity,
+        strokeWidth,
+        fillOpacity: 0.05,
+        dashOn,
+        dashOff,
+      };
+      if (value.points && value.points.length >= 2) {
+        writer.appendGhostOutline(value.points, value.open, paint, key);
       } else {
-        const base = obbCursor * OBB_STRIDE_FLOATS;
-        obbF32[base] = g.geom.x + g.geom.w * 0.5;
-        obbF32[base + 1] = g.geom.y + g.geom.h * 0.5;
-        obbF32[base + 2] = g.geom.w;
-        obbF32[base + 3] = g.geom.h;
-        obbF32[base + 4] = 0;
-        obbF32[base + 5] = sw;
-        obbU32[base + 6] = packPremultipliedRgbaU32(rgb, 0.05 * opacity);
-        obbU32[base + 7] = packPremultipliedRgbaU32(rgb, opacity);
-        obbF32[base + 8] = dashA;
-        obbF32[base + 9] = dashB;
-        obbU32[base + 10] = 0;
-        obbU32[base + 11] = drawRank;
-        obbCursor += 1;
+        const { template } = this.resolveTemplate(key, value.geom, boxGeometry, nextGeometry);
+        writer.appendShape(key, template, paint);
       }
     };
+    if (ghost) appendGhost(`ghost:${ghost.id}`, ghost, 0.6, 6, 4);
+    if (carryOverGhosts) {
+      for (const carry of carryOverGhosts) appendGhost(`carry:${carry.id}`, carry, 0.34, 3, 5);
+    }
 
-    if (ghost) appendGhost(ghost, 0.6, 6, 4);
-    for (const cg of carryOverGhosts) appendGhost(cg, 0.34, 3, 5);
-
-    this.hitEntries = nextHits;
-    this.revisionCounter += 1;
-    this.lastResult = {
-      obbData: this.obbBuf.slice(0, Math.max(1, obbCursor) * OBB_STRIDE_FLOATS * 4),
-      obbCount: obbCursor,
-      triData: this.triBuf.slice(0, Math.max(1, triCursor) * TRI_VERTEX_STRIDE_FLOATS * 4),
-      triVertexCount: triCursor,
-      segData: this.segBuf.slice(0, Math.max(1, segCursor) * SEG_STRIDE_FLOATS * 4),
-      segCount: segCursor,
-      circleData: this.circleBuf.slice(0, Math.max(1, cirCursor) * CIRCLE_STRIDE_FLOATS * 4),
-      circleCount: cirCursor,
-      maxDrawRank: drawRank,
-      shapeCount: activeEntries.length,
-      recompiledShapeCount: recompiled,
-      reusedShapeCount: reused,
-      pickIdToAnnotationId,
-      candidateLabels: [],
-      revision: this.revisionCounter,
-    };
-    return this.lastResult;
+    return this.finishScene(writer, nextGeometry, input, recompiled);
   }
 
   pickExactAtNormalizedPoint(
@@ -1764,121 +1651,89 @@ export class IncrementalVectorScenePacker {
     scale: number,
   ): { annotationId: string; pickId: number; drawRank: number } | null {
     if (imgW <= 0 || imgH <= 0 || scale <= 0) return null;
-    const hitMarginX = 9 / (imgW * scale);
-    const hitMarginY = 9 / (imgH * scale);
+    const pxW = imgW * scale;
+    const pxH = imgH * scale;
+    const px = normX * pxW;
+    const py = normY * pxH;
+    const edges = this.schema?.edges ?? EMPTY_KEYPOINT_EDGES;
 
-    for (let i = this.hitEntries.length - 1; i >= 0; i -= 1) {
-      const entry = this.hitEntries[i];
-      const [minX, minY, maxX, maxY] = entry.boundsNorm;
-      if (
-        normX < minX - hitMarginX ||
-        normX > maxX + hitMarginX ||
-        normY < minY - hitMarginY ||
-        normY > maxY + hitMarginY
-      ) {
+    for (let i = this.hitEntries.length - 1; i >= 0; i--) {
+      const { template, paint, annotationId, pickId, drawRank } = this.hitEntries[i];
+      const halfStroke = paint.strokeWidth * 0.5;
+      if (template.kind === "obb") {
+        const [cx, cy, w, h] = template.box;
+        const dx = px - cx * pxW;
+        const dy = py - cy * pxH;
+        const cw = Math.max(w * pxW * 0.5, 0.5);
+        const ch = Math.max(h * pxH * 0.5, 0.5);
+        const margin = halfStroke + 1.5;
+        const { cos, sin } = template;
+        if (
+          Math.abs(dx) > cw * Math.abs(cos) + ch * Math.abs(sin) + margin ||
+          Math.abs(dy) > cw * Math.abs(sin) + ch * Math.abs(cos) + margin
+        )
+          continue;
+        const x = Math.max(0, Math.abs(dx * cos + dy * sin) - cw);
+        const y = Math.max(0, Math.abs(-dx * sin + dy * cos) - ch);
+        if (x * x + y * y <= margin * margin) return { annotationId, pickId, drawRank };
         continue;
       }
 
-      const { template } = entry;
-      if (template.kind === "obb" && template.obbBase) {
-        const [cx, cy, w, h, angleRad] = template.obbBase;
-        const dxPx = (normX - cx) * imgW * scale;
-        const dyPx = (normY - cy) * imgH * scale;
-        const cos = Math.cos(-angleRad);
-        const sin = Math.sin(-angleRad);
-        const lx = dxPx * cos - dyPx * sin;
-        const ly = dxPx * sin + dyPx * cos;
-        const hwPx = w * imgW * scale * 0.5 + 1.5;
-        const hhPx = h * imgH * scale * 0.5 + 1.5;
-        if (Math.abs(lx) <= hwPx && Math.abs(ly) <= hhPx) {
-          return {
-            annotationId: entry.annotationId,
-            pickId: entry.pickId,
-            drawRank: entry.drawRank,
-          };
-        }
-      } else if (template.kind === "polygon") {
-        if (pointInTriangulatedCoords(normX, normY, template.triCoords)) {
-          return {
-            annotationId: entry.annotationId,
-            pickId: entry.pickId,
-            drawRank: entry.drawRank,
-          };
-        }
-        const segs = template.ringSegments;
-        const px = normX * imgW * scale;
-        const py = normY * imgH * scale;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const d2 = distanceToSegmentSq(
-            px,
-            py,
-            segs[s] * imgW * scale,
-            segs[s + 1] * imgH * scale,
-            segs[s + 2] * imgW * scale,
-            segs[s + 3] * imgH * scale,
-          );
-          if (d2 <= 9) {
-            return {
-              annotationId: entry.annotationId,
-              pickId: entry.pickId,
-              drawRank: entry.drawRank,
-            };
+      const nodeHitRadius = Math.max(
+        8.5,
+        (paint.keypointRadius ?? 4) + (paint.keypointStrokeWidth ?? paint.strokeWidth) * 0.5,
+      );
+      const hitWidth = Math.max(halfStroke, template.kind === "polygon" ? 2 : 5);
+      const margin = template.kind === "keypoint" ? Math.max(hitWidth, nodeHitRadius) : hitWidth;
+      const [minX, minY, maxX, maxY] = template.bounds;
+      if (
+        px < minX * pxW - margin ||
+        px > maxX * pxW + margin ||
+        py < minY * pxH - margin ||
+        py > maxY * pxH + margin
+      )
+        continue;
+
+      if (
+        template.kind === "polygon" &&
+        pointInTriangulatedCoords(normX, normY, template.triangles)
+      ) {
+        return { annotationId, pickId, drawRank };
+      }
+      if (template.kind === "polygon" || template.kind === "polyline") {
+        const coords = template.segments;
+        for (let j = 0; j < coords.length; j += 4) {
+          if (
+            distanceToSegmentSq(
+              px,
+              py,
+              coords[j] * pxW,
+              coords[j + 1] * pxH,
+              coords[j + 2] * pxW,
+              coords[j + 3] * pxH,
+            ) <=
+            hitWidth * hitWidth
+          ) {
+            return { annotationId, pickId, drawRank };
           }
         }
-      } else if (template.kind === "polyline") {
-        const segs = template.ringSegments;
-        const px = normX * imgW * scale;
-        const py = normY * imgH * scale;
-        for (let s = 0; s + 3 < segs.length; s += 4) {
-          const d2 = distanceToSegmentSq(
-            px,
-            py,
-            segs[s] * imgW * scale,
-            segs[s + 1] * imgH * scale,
-            segs[s + 2] * imgW * scale,
-            segs[s + 3] * imgH * scale,
-          );
-          if (d2 <= 25) {
-            return {
-              annotationId: entry.annotationId,
-              pickId: entry.pickId,
-              drawRank: entry.drawRank,
-            };
-          }
+      } else {
+        for (const p of template.points) {
+          if (!p.v) continue;
+          const dx = px - p.x * pxW;
+          const dy = py - p.y * pxH;
+          if (dx * dx + dy * dy <= nodeHitRadius * nodeHitRadius)
+            return { annotationId, pickId, drawRank };
         }
-      } else if (template.kind === "keypoint" && template.keypoints) {
-        const px = normX * imgW * scale;
-        const py = normY * imgH * scale;
-        for (const kp of template.keypoints) {
-          if (kp.v === 0) continue;
-          const dx = px - kp.x * imgW * scale;
-          const dy = py - kp.y * imgH * scale;
-          if (dx * dx + dy * dy <= 72.25) {
-            return {
-              annotationId: entry.annotationId,
-              pickId: entry.pickId,
-              drawRank: entry.drawRank,
-            };
-          }
-        }
-        for (const [from, to] of this.keypointEdges) {
-          const a = template.keypoints[from];
-          const c = template.keypoints[to];
-          if (!a || !c || a.v === 0 || c.v === 0) continue;
-          const d2 = distanceToSegmentSq(
-            px,
-            py,
-            a.x * imgW * scale,
-            a.y * imgH * scale,
-            c.x * imgW * scale,
-            c.y * imgH * scale,
-          );
-          if (d2 <= 25) {
-            return {
-              annotationId: entry.annotationId,
-              pickId: entry.pickId,
-              drawRank: entry.drawRank,
-            };
+        for (const [from, to] of edges) {
+          const a = template.points[from];
+          const b = template.points[to];
+          if (!a?.v || !b?.v) continue;
+          if (
+            distanceToSegmentSq(px, py, a.x * pxW, a.y * pxH, b.x * pxW, b.y * pxH) <=
+            hitWidth * hitWidth
+          ) {
+            return { annotationId, pickId, drawRank };
           }
         }
       }
@@ -1911,7 +1766,7 @@ export function selectDeclutteredLabels(options: {
     maxLabels = 64,
     hoveredId = null,
   } = options;
-  if (candidates.length === 0 || canvasWidth <= 0 || canvasHeight <= 0) return [];
+  if (maxLabels <= 0 || candidates.length === 0 || canvasWidth <= 0 || canvasHeight <= 0) return [];
 
   const cellW = 72;
   const cellH = 24;
@@ -1931,20 +1786,24 @@ export function selectDeclutteredLabels(options: {
     }
   }
 
-  const stride = candidates.length > 1024 ? Math.max(1, Math.floor(candidates.length / 1024)) : 1;
-  for (let i = candidates.length - 1; i >= 0; i -= stride) {
-    if (selected.length >= maxLabels) break;
-    const item = candidates[i];
-    if (item.id === hoveredId) continue;
+  const include = (item: GpuDeclutteredLabelItem) => {
+    if (item.id === hoveredId) return;
     const sx = item.anchorXNorm * imgW * scale + panX;
     const sy = item.anchorYNorm * imgH * scale + panY;
-    if (sx < -80 || sy < -24 || sx > canvasWidth + 40 || sy > canvasHeight + 24) continue;
+    if (sx < -80 || sy < -24 || sx > canvasWidth + 40 || sy > canvasHeight + 24) return;
     const gx = Math.floor(sx / cellW);
     const gy = Math.floor(sy / cellH);
     const cellKey = gy * cols + gx;
-    if (occupied.has(cellKey)) continue;
+    if (occupied.has(cellKey)) return;
     occupied.add(cellKey);
     selected.push(item);
+  };
+  for (let i = candidates.length - 1; i >= 0 && selected.length < maxLabels; i--) {
+    if (candidates[i].selected) include(candidates[i]);
+  }
+  const stride = Math.max(1, Math.floor(candidates.length / 1024));
+  for (let i = candidates.length - 1; i >= 0 && selected.length < maxLabels; i -= stride) {
+    if (!candidates[i].selected) include(candidates[i]);
   }
 
   return selected;

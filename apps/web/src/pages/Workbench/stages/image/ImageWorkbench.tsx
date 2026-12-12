@@ -1,5 +1,6 @@
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
 import type { PlaybackDockPreference } from "@/api/auth";
 import { useAuthStore } from "@/stores/authStore";
 import { ImagePlaybackDock } from "./ImagePlaybackDock";
@@ -33,7 +34,7 @@ import { ImageStage } from "../../stage/ImageStage";
 import { Minimap } from "../../stage/Minimap";
 import type { AiBox } from "../../state/transforms";
 import type { PendingDrawing, SamPolarity, SamSubTool, Tool } from "../../state/useWorkbenchState";
-import type { Viewport } from "../../state/useViewportTransform";
+import type { ImageViewportStore } from "../../state/useViewportTransform";
 import type { KeypointDraftHandle, PolygonDraftHandle } from "../../stage/tools";
 import type { UseMaskEditorReturn } from "../../state/useMaskEditor";
 import type { ImageContextMenuClipboardActions } from "../../stage/imageStageContextMenu";
@@ -78,8 +79,7 @@ export interface ImageWorkbenchProps {
   userBoxes: Annotation[];
   aiBoxes: AiBox[];
   spacePan: boolean;
-  vp: Viewport;
-  setVp: React.Dispatch<React.SetStateAction<Viewport>>;
+  imageViewport: ImageViewportStore;
   fitTick: number;
   setFitTick: React.Dispatch<React.SetStateAction<number>>;
   pendingDrawing: PendingDrawing;
@@ -209,8 +209,7 @@ export function ImageWorkbench({
   userBoxes,
   aiBoxes,
   spacePan,
-  vp,
-  setVp,
+  imageViewport,
   fitTick,
   setFitTick,
   pendingDrawing,
@@ -281,6 +280,8 @@ export function ImageWorkbench({
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ImageWorkbenchProps) {
+  const vp = useStore(imageViewport);
+  const setVp = imageViewport.setState;
   const stageRootRef = useRef<HTMLDivElement>(null);
   const imageScaleRange = useMemo(
     () =>

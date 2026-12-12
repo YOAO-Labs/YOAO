@@ -15,7 +15,8 @@ from pydantic import (
     model_validator,
 )
 
-UploadFileType = Literal["image", "video", "other"]
+from .file_types import FileType, file_type_from_mime, has_point_cloud_extension
+
 UploadState = Literal["pending", "completed", "discarded"]
 ContentHash = Annotated[
     str,
@@ -52,14 +53,6 @@ def validate_relative_file_name(value: str) -> str:
     ):
         raise ValueError("file_name must be a safe relative path")
     return value
-
-
-def _file_type(content_type: str) -> UploadFileType:
-    if content_type.startswith("image/"):
-        return "image"
-    if content_type.startswith("video/"):
-        return "video"
-    return "other"
 
 
 def canonical_content_hash(value: str | None) -> str | None:
@@ -198,7 +191,7 @@ class DatasetUploadIntent(_Value):
         min_length=1, max_length=500, json_schema_extra={"x-max-utf8-bytes": 897}
     )
     file_path: str | None = Field(max_length=1000)
-    file_type: UploadFileType
+    file_type: FileType
     content_type: str = Field(min_length=1, max_length=255)
     staging_key: str
     publication_id: UUID | None
@@ -221,8 +214,11 @@ class DatasetUploadIntent(_Value):
 
     @model_validator(mode="after")
     def check_frozen_facts(self):
-        if self.file_type != _file_type(self.content_type):
-            raise ValueError("file_type does not match content_type")
+        if self.file_type != file_type_from_mime(self.content_type) and not (
+            self.file_type == "point_cloud"
+            and has_point_cloud_extension(self.file_name)
+        ):
+            raise ValueError("file_type does not match the file name or content type")
         if self.staging_key != f"dataset-uploads/{self.item_id}/source":
             raise ValueError("staging_key does not match the reserved item")
         if (self.publication_id is None) != (self.file_path is None):

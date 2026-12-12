@@ -14,6 +14,7 @@ from app.services.media_process import run_process
 from app.workers.media_timestamps import rounded_frame_seek_seconds
 
 FFMPEG_CHUNK_TIMEOUT_SECONDS = 180
+_CHUNK_CODEC_THREADS = "2"
 
 
 def extract_video_chunk(
@@ -31,6 +32,8 @@ def extract_video_chunk(
             "-y",
             "-ss",
             rounded_frame_seek_seconds(start_ms),
+            "-threads:v",
+            _CHUNK_CODEC_THREADS,
             "-i",
             str(input_path),
             "-frames:v",
@@ -38,6 +41,8 @@ def extract_video_chunk(
             "-an",
             "-c:v",
             "libx264",
+            "-threads:v",
+            _CHUNK_CODEC_THREADS,
             "-profile:v",
             "baseline",
             "-pix_fmt",

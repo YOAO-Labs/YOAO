@@ -395,11 +395,12 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
           worker: async (signal: AbortSignal, onProgress: (pct: number) => void) => {
             if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
             if (!current()) throw new Error("导入会话已结束");
+            const contentType = file.type || "application/octet-stream";
             const init = await datasetsApi.uploadInit(
               dsId,
               {
                 file_name: file.name,
-                content_type: file.type || "application/octet-stream",
+                content_type: contentType,
               },
               { idempotencyKey: initKey },
             );
@@ -407,6 +408,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
             await putWithProgress(
               init.upload_url,
               file,
+              contentType,
               (pct) => {
                 if (current() && !signal.aborted) onProgress(pct);
               },

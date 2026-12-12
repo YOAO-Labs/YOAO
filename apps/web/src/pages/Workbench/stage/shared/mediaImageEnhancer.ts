@@ -325,7 +325,7 @@ export function applyToneAndClaheToRgba(
 export function renderMediaRasterFrameToRgba(
   frame: Extract<MediaRasterFrame, { kind: "scalar16" | "multiband" }>,
   params: Pick<MediaEnhanceFullParams, "brightness" | "contrast" | "gamma" | "invert" | "clahe">,
-): Uint8ClampedArray {
+) {
   const pixelCount = frame.width * frame.height;
   const rgba = new Uint8ClampedArray(pixelCount * 4);
   if (frame.kind === "scalar16") {

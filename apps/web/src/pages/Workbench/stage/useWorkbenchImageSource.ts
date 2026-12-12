@@ -12,11 +12,11 @@ import {
   imageTileDeviceBudget,
   parseImagePyramidManifest,
   singleImageFitsDecodedBudget,
-  type ImagePyramidManifestV1,
   type ImagePyramidResponse,
   type WorkbenchImageSource,
 } from "./imagePyramid";
 import { isClientTiffCandidateUrl, probeClientTiffManifest } from "./clientTileFallback";
+import type { ClientTiffProbe } from "./clientTileFallback.protocol";
 
 export const LARGE_IMAGE_TILES_ENABLED =
   import.meta.env.VITE_EXPERIMENTAL_LARGE_IMAGE_TILES !== "false";
@@ -339,69 +339,95 @@ export function useWorkbenchImageSource(
       sessionId,
     ],
   );
-  const needsOriginal = !reference && selection?.kind === "single";
+  const isTiff =
+    task && (isClientTiffCandidateUrl(task.file_name) || isClientTiffCandidateUrl(task.file_url));
+  const tiffUrl =
+    LARGE_IMAGE_TILES_ENABLED && isTiff ? (reference ? verified.url : task.file_url) : null;
+  const selectionIdentity = selection?.identity;
+  const [tiffResult, setTiffResult] = useState<{
+    identity: string;
+    url: string;
+    probe: ClientTiffProbe | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!tiffUrl || !selectionIdentity) return;
+    const controller = new AbortController();
+    void probeClientTiffManifest(tiffUrl, selectionIdentity, controller.signal).then((probe) => {
+      if (!controller.signal.aborted)
+        setTiffResult({ identity: selectionIdentity, url: tiffUrl, probe });
+    });
+    return () => controller.abort();
+  }, [selectionIdentity, tiffUrl]);
+  const currentTiff =
+    tiffResult && tiffResult.identity === selectionIdentity && tiffResult.url === tiffUrl
+      ? tiffResult
+      : null;
+  const tiffPending = !!tiffUrl && !!selection && !currentTiff && selection.kind === "single";
+  const clientTiff =
+    currentTiff?.probe && (selection?.kind !== "pyramid" || currentTiff.probe.scientific)
+      ? currentTiff.probe
+      : null;
+  const tiffTooLargeForSingle = !!(
+    isTiff &&
+    selection?.kind === "single" &&
+    selection.width &&
+    selection.height &&
+    !singleImageFitsDecodedBudget(selection.width, selection.height, maxSingleDecodedBytes)
+  );
+  const needsOriginal =
+    !reference &&
+    !clientTiff &&
+    !tiffPending &&
+    !tiffTooLargeForSingle &&
+    selection?.kind === "single";
   const opening = useContext(WorkbenchImageReadContext);
   const original = useOriginalImage(
     needsOriginal && task ? { kind: "task", taskId: task.id } : null,
     mediaIdentity ?? task?.dataset_item_id ?? task?.id ?? null,
     opening,
   );
-  const [clientTiffFallback, setClientTiffFallback] = useState<{
-    identity: string;
-    url: string;
-    manifest: ImagePyramidManifestV1;
-  } | null>(null);
-  const tiffFallbackUrl =
-    (selection?.kind === "pyramid-pending" || selection?.kind === "pyramid-failed") &&
-    isClientTiffCandidateUrl(task?.file_url)
-      ? task!.file_url!
-      : null;
-  useEffect(() => {
-    if (!tiffFallbackUrl || !selection) {
-      setClientTiffFallback(null);
-      return;
-    }
-    const controller = new AbortController();
-    let cancelled = false;
-    void probeClientTiffManifest(tiffFallbackUrl, selection.identity, controller.signal).then(
-      (manifest) => {
-        if (cancelled || !manifest) return;
-        setClientTiffFallback({ identity: selection.identity, url: tiffFallbackUrl, manifest });
-      },
-    );
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [selection, tiffFallbackUrl]);
 
-  const baseSource = needsOriginal
-    ? original.url && selection?.kind === "single"
+  let baseSource = selection;
+  if (tiffPending) {
+    baseSource = null;
+  } else if (needsOriginal && selection?.kind === "single") {
+    baseSource = original.url
       ? {
           ...selection,
           url: original.url,
           image: original.image,
           identity: `${selection.identity}/address/${original.version}`,
         }
-      : null
-    : selection?.kind === "single" && verified.image
-      ? { ...selection, image: verified.image }
-      : selection;
+      : null;
+  } else if (tiffTooLargeForSingle && task && selection?.kind === "single") {
+    baseSource = {
+      kind: "pyramid-failed",
+      identity: selection.identity,
+      taskId: task.id,
+      width: selection.width ?? 0,
+      height: selection.height ?? 0,
+      thumbnailUrl: selection.thumbnailUrl,
+      blurhash: selection.blurhash,
+      retryable: false,
+      errorCode: "single_decode_budget_exceeded",
+    };
+  } else if (selection?.kind === "single" && verified.image) {
+    baseSource = { ...selection, image: verified.image };
+  }
 
   const source: WorkbenchImageSource | null =
-    baseSource &&
-    (baseSource.kind === "pyramid-pending" || baseSource.kind === "pyramid-failed") &&
-    clientTiffFallback &&
-    clientTiffFallback.identity === baseSource.identity
+    task && selection && currentTiff && clientTiff
       ? {
           kind: "pyramid",
-          taskId: baseSource.taskId,
-          identity: `${baseSource.identity}/client-tiff`,
+          taskId: task.id,
+          identity: `${selection.identity}/client-tiff`,
           generation: 0,
-          manifest: clientTiffFallback.manifest,
-          thumbnailUrl: baseSource.thumbnailUrl,
-          blurhash: baseSource.blurhash,
-          clientFallbackUrl: clientTiffFallback.url,
+          manifest: clientTiff.manifest,
+          overviewUrl: selection.kind === "single" ? undefined : selection.overviewUrl,
+          thumbnailUrl: selection.thumbnailUrl,
+          blurhash: selection.blurhash,
+          clientFallbackUrl: currentTiff.url,
+          clientTiffScientific: clientTiff.scientific ?? undefined,
         }
       : baseSource;
   const refetch = query.refetch;
@@ -465,6 +491,7 @@ export function useWorkbenchImageSource(
     refresh,
     contentPending:
       pendingAdmission ||
+      tiffPending ||
       (reference
         ? !verified.ready && !verified.error
         : needsOriginal && !original.ready && !original.error),
@@ -473,11 +500,13 @@ export function useWorkbenchImageSource(
         ? "正在当前会话重新读取任务图片，请稍候"
         : pendingAdmission
           ? "正在准备任务，请稍候"
-          : reference && !verified.ready
-            ? (verified.error ?? "正在核验并读取原图，请稍候")
-            : needsOriginal && !original.ready
-              ? (original.error ?? "正在核验并读取原图，请稍候")
-              : null,
+          : tiffPending
+            ? "正在读取 TIFF 图像，请稍候"
+            : reference && !verified.ready
+              ? (verified.error ?? "正在核验并读取原图，请稍候")
+              : needsOriginal && !original.ready
+                ? (original.error ?? "正在核验并读取原图，请稍候")
+                : null,
     contentBlockedDetail:
       incomingTask?.file_type === "image" && !retainedTask
         ? null

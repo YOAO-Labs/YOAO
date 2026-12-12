@@ -35,6 +35,7 @@ import type {
 import type { PointCloudVisibleRegions } from "./PointCloudTriViewPass";
 import {
   cancelActivePointCloudFrameLoad,
+  createTaskPointCloudLodFetcher,
   loadDecodedPointCloudFrame,
 } from "./pointCloudAssetCache";
 import { markPointCloudPaint } from "./pointCloudTiming";
@@ -55,6 +56,8 @@ interface UsePointCloudSceneParams {
   persistCameraView: boolean;
   playbackActive?: boolean;
   pointCloudUrl: string | undefined;
+  pointCloudTaskId?: string;
+  pointCloudLodUrl?: string | null;
   deferPointCloudDisplay?: boolean;
   continuityKey: string | null;
   axisConvention: LidarAxisConvention;
@@ -132,6 +135,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     persistCameraView,
     playbackActive = false,
     pointCloudUrl,
+    pointCloudTaskId,
+    pointCloudLodUrl,
     deferPointCloudDisplay = false,
     continuityKey,
     axisConvention,
@@ -240,7 +245,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         onWorkbenchLayoutChangeRef.current({ pointcloudCamera: next });
       });
     },
-    [originalOwner],
+    [originalOwner, scheduleFrustumPublish],
   );
 
   const scheduleCameraViewSaveRef = useRef(scheduleCameraViewSave);
@@ -386,7 +391,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) {
-      if (pointCloudUrl) {
+      if (pointCloudUrl && !pointCloudLodUrl) {
         publishPointCloudResourceTrace(pointCloudUrl, {
           type: "waiting-renderer",
           status: "pending",
@@ -415,83 +420,99 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
       status: "pending",
       pending: true,
     });
-    const runtimeView =
+    let runtimeView =
       continuityKey !== null &&
       loadedContinuityKeyRef.current === continuityKey &&
       loadedOwnerRef.current === originalOwner
         ? scene.getViewState()
         : takeRuntimeViewTransfer(continuityKey, originalOwner);
-    let cancelled = false;
-    suspendCameraSaveRef.current = true;
-    scene
-      .loadPcd(pointCloudUrl, axisConvention, {
-        shouldCommit: () =>
-          !cancelled &&
-          originalOwner === originalOwnerKey() &&
-          loadSequence === loadSequenceRef.current,
-        visible: !deferPointCloudDisplayRef.current,
-      })
-      .then((s) => {
-        if (
-          cancelled ||
-          originalOwner !== originalOwnerKey() ||
-          loadSequence !== loadSequenceRef.current
-        ) {
-          publishPointCloudResourceTrace(pointCloudUrl, {
-            type: "load-stale-result",
-            status: cancelled ? "cancelled" : "superseded",
-            pending: false,
-          });
-          return;
-        }
-        if (runtimeView) {
-          scene.applyViewState(runtimeView);
-        } else if (persistCameraViewRef.current) {
-          scene.applyViewState(pointcloudCameraRef.current);
-        }
-        loadedContinuityKeyRef.current = continuityKey;
-        loadedOwnerRef.current = originalOwner;
-        lastSavedCameraViewRef.current = scene.getViewState();
-        onViewModeChangeRef.current(scene.getViewState().mode);
-        setLoadState({ stats: s, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
+    const controller = new AbortController();
+    const shouldCommit = () =>
+      !controller.signal.aborted &&
+      originalOwner === originalOwnerKey() &&
+      loadSequence === loadSequenceRef.current &&
+      sceneRef.current === scene;
+    const loadOptions = { shouldCommit, visible: !deferPointCloudDisplayRef.current };
+    const loadPcd = () => scene.loadPcd(pointCloudUrl, axisConvention, loadOptions);
+    const commit = (stats: PointCloudStats) => {
+      if (!shouldCommit()) {
         publishPointCloudResourceTrace(pointCloudUrl, {
-          type: "load-committed",
-          status: "success",
+          type: "load-stale-result",
+          status: controller.signal.aborted ? "cancelled" : "superseded",
           pending: false,
         });
-        markPointCloudPaint(
-          "geometry-ready",
-          pointCloudUrl,
-          () => !cancelled && loadSequence === loadSequenceRef.current,
-          (at) => onGeometryPaintedRef.current?.(pointCloudUrl, at),
-        );
-        suspendCameraSaveRef.current = false;
-      })
-      .catch((e) => {
-        if (
-          cancelled ||
-          originalOwner !== originalOwnerKey() ||
-          loadSequence !== loadSequenceRef.current
-        ) {
-          publishPointCloudResourceTrace(pointCloudUrl, {
-            type: "load-rejected-after-cancel",
-            status: cancelled ? "cancelled" : "superseded",
-            pending: false,
-          });
-          return;
-        }
-        suspendCameraSaveRef.current = false;
-        scene.clearPointCloud();
-        setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
-        setLoadError(e instanceof Error ? e.message : String(e));
-        publishPointCloudResourceTrace(pointCloudUrl, {
-          type: "load-error",
-          status: e instanceof Error ? e.name : "unknown-error",
-          pending: false,
-        });
+        return;
+      }
+      if (runtimeView) {
+        scene.applyViewState(runtimeView);
+      } else if (persistCameraViewRef.current) {
+        scene.applyViewState(pointcloudCameraRef.current);
+      }
+      loadedContinuityKeyRef.current = continuityKey;
+      loadedOwnerRef.current = originalOwner;
+      lastSavedCameraViewRef.current = scene.getViewState();
+      onViewModeChangeRef.current(scene.getViewState().mode);
+      setLoadState({ stats, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
+      publishPointCloudResourceTrace(pointCloudUrl, {
+        type: "load-committed",
+        status: "success",
+        pending: false,
       });
+      markPointCloudPaint("geometry-ready", pointCloudUrl, shouldCommit, (at) =>
+        onGeometryPaintedRef.current?.(pointCloudUrl, at),
+      );
+      suspendCameraSaveRef.current = false;
+    };
+    const fail = (e: unknown) => {
+      if (!shouldCommit()) {
+        publishPointCloudResourceTrace(pointCloudUrl, {
+          type: "load-rejected-after-cancel",
+          status: controller.signal.aborted ? "cancelled" : "superseded",
+          pending: false,
+        });
+        return;
+      }
+      suspendCameraSaveRef.current = false;
+      scene.clearPointCloud();
+      setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
+      setLoadError(e instanceof Error ? e.message : String(e));
+      publishPointCloudResourceTrace(pointCloudUrl, {
+        type: "load-error",
+        status: e instanceof Error ? e.name : "unknown-error",
+        pending: false,
+      });
+    };
+    const load = async () => {
+      if (pointCloudLodUrl && pointCloudTaskId) {
+        try {
+          return await scene.loadOctreeLodManifest(pointCloudLodUrl, {
+            ...loadOptions,
+            axisConvention,
+            signal: controller.signal,
+            fetchImpl: createTaskPointCloudLodFetcher(pointCloudLodUrl, pointCloudTaskId),
+            onRefined: (stats) => {
+              if (shouldCommit()) {
+                setLoadState({ stats, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
+              }
+            },
+            onUnavailable: () => {
+              if (!shouldCommit()) return;
+              runtimeView = scene.getViewState();
+              suspendCameraSaveRef.current = true;
+              setLoadState((previous) => ({ ...previous, isLoading: true }));
+              void loadPcd().then(commit, fail);
+            },
+          });
+        } catch (error) {
+          if (!shouldCommit()) throw error;
+        }
+      }
+      return loadPcd();
+    };
+    suspendCameraSaveRef.current = true;
+    void load().then(commit, fail);
     return () => {
-      cancelled = true;
+      controller.abort();
       publishPointCloudResourceTrace(pointCloudUrl, {
         type: "load-cancel-requested",
         status: "cancelled",
@@ -509,8 +530,11 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   }, [
     originalOwner,
     pointCloudUrl,
+    pointCloudLodUrl,
+    pointCloudTaskId,
     continuityKey,
     axisConvention,
+    pcdDecimate,
     rendererReadyVersion,
     sceneRef,
     loadAttempt,

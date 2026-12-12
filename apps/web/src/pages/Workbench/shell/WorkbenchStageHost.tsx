@@ -38,7 +38,7 @@ import type {
   VideoTool,
 } from "../state/useWorkbenchState";
 import type { WorkbenchConfigPatch, WorkbenchLayoutPatch } from "../state/useWorkbenchConfig";
-import type { Viewport } from "../state/useViewportTransform";
+import type { ImageViewportStore } from "../state/useViewportTransform";
 import type { DiffMode } from "../modes/types";
 import type { PolygonDraftHandle } from "../stage/tools";
 import type { VideoStageControls } from "../stage/videoStageControls";
@@ -258,8 +258,7 @@ interface WorkbenchStageHostImageProps {
   userBoxes: Annotation[];
   aiBoxes: AiBox[];
   spacePan: boolean;
-  vp: Viewport;
-  setVp: React.Dispatch<React.SetStateAction<Viewport>>;
+  imageViewport: ImageViewportStore;
   setFitTick: React.Dispatch<React.SetStateAction<number>>;
   onAcceptPrediction: (b: AiBox, attributeOverrides?: Record<string, unknown>) => void;
   onRejectPrediction: (b: AiBox) => void;
@@ -506,8 +505,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       userBoxes,
       aiBoxes,
       spacePan,
-      vp,
-      setVp,
+      imageViewport,
       setFitTick,
       onAcceptPrediction,
       onRejectPrediction,
@@ -733,8 +731,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             userBoxes={userBoxes}
             aiBoxes={aiBoxes}
             spacePan={spacePan}
-            vp={vp}
-            setVp={setVp}
+            imageViewport={imageViewport}
             fitTick={fitTick}
             setFitTick={setFitTick}
             pendingDrawing={pendingDrawing}

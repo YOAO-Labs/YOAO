@@ -1,4 +1,5 @@
 import type { ImagePyramidManifestV1 } from "./imagePyramid";
+import { CLIENT_TIFF_CACHE_VERSION } from "./clientTileFallback.protocol";
 
 export type HttpRangeReader = (
   offset: number,
@@ -18,6 +19,9 @@ export interface TiffTileDirectory {
   readonly bitsPerSample: number;
   readonly photometric: number;
   readonly predictor: number;
+  readonly planar: number;
+  readonly sampleFormat: number;
+  readonly alphaBand: number;
   readonly tileOffsets: readonly number[];
   readonly tileByteCounts: readonly number[];
   readonly subIfdOffsets: readonly number[];
@@ -35,12 +39,17 @@ const TAG_BITS_PER_SAMPLE = 258;
 const TAG_COMPRESSION = 259;
 const TAG_PHOTOMETRIC = 262;
 const TAG_SAMPLES_PER_PIXEL = 277;
+const TAG_PLANAR_CONFIGURATION = 284;
 const TAG_PREDICTOR = 317;
 const TAG_TILE_WIDTH = 322;
 const TAG_TILE_LENGTH = 323;
 const TAG_TILE_OFFSETS = 324;
 const TAG_TILE_BYTE_COUNTS = 325;
 const TAG_SUB_IFDS = 330;
+const TAG_EXTRA_SAMPLES = 338;
+const TAG_SAMPLE_FORMAT = 339;
+const MAX_IFDS = 32;
+const MAX_IFD_FIELD_BYTES = 8 * 1024 * 1024;
 
 const TYPE_SIZES: Record<number, number> = {
   1: 1,
@@ -155,6 +164,9 @@ async function parseSingleIfd(
       tag === TAG_COMPRESSION ||
       tag === TAG_PHOTOMETRIC ||
       tag === TAG_SAMPLES_PER_PIXEL ||
+      tag === TAG_PLANAR_CONFIGURATION ||
+      tag === TAG_EXTRA_SAMPLES ||
+      tag === TAG_SAMPLE_FORMAT ||
       tag === TAG_PREDICTOR ||
       tag === TAG_TILE_WIDTH ||
       tag === TAG_TILE_LENGTH ||
@@ -162,6 +174,7 @@ async function parseSingleIfd(
       tag === TAG_TILE_BYTE_COUNTS ||
       tag === TAG_SUB_IFDS;
     if (!needed) continue;
+    if (totalBytes > MAX_IFD_FIELD_BYTES) throw new Error("tiff_ifd_field_limit_exceeded");
 
     if (totalBytes <= inlineLimit) {
       tags.set(tag, readTypedArray(bodyView, valuePos, fieldType, count, littleEndian));
@@ -191,6 +204,12 @@ async function parseSingleIfd(
   const tileHeight = tags.get(TAG_TILE_LENGTH)?.[0] ?? 0;
   const tileOffsets = tags.get(TAG_TILE_OFFSETS) ?? [];
   const tileByteCounts = tags.get(TAG_TILE_BYTE_COUNTS) ?? [];
+  const samplesPerPixel = tags.get(TAG_SAMPLES_PER_PIXEL)?.[0] ?? 1;
+  const bits = tags.get(TAG_BITS_PER_SAMPLE) ?? [8];
+  const formats = tags.get(TAG_SAMPLE_FORMAT) ?? [1];
+  const photometric = tags.get(TAG_PHOTOMETRIC)?.[0] ?? 1;
+  const extraSamples = tags.get(TAG_EXTRA_SAMPLES) ?? [];
+  const alphaIndex = extraSamples.findIndex((value) => value === 1 || value === 2);
 
   if (
     width <= 0 ||
@@ -212,10 +231,13 @@ async function parseSingleIfd(
       tilesX: Math.ceil(width / tileWidth),
       tilesY: Math.ceil(height / tileHeight),
       compression: tags.get(TAG_COMPRESSION)?.[0] ?? 1,
-      samplesPerPixel: tags.get(TAG_SAMPLES_PER_PIXEL)?.[0] ?? 3,
-      bitsPerSample: tags.get(TAG_BITS_PER_SAMPLE)?.[0] ?? 8,
-      photometric: tags.get(TAG_PHOTOMETRIC)?.[0] ?? 2,
+      samplesPerPixel,
+      bitsPerSample: bits.every((value) => value === bits[0]) ? bits[0] : 0,
+      photometric,
       predictor: tags.get(TAG_PREDICTOR)?.[0] ?? 1,
+      planar: tags.get(TAG_PLANAR_CONFIGURATION)?.[0] ?? 1,
+      sampleFormat: formats.every((value) => value === formats[0]) ? formats[0] : 0,
+      alphaBand: alphaIndex < 0 ? -1 : samplesPerPixel - extraSamples.length + alphaIndex,
       tileOffsets,
       tileByteCounts,
       subIfdOffsets: tags.get(TAG_SUB_IFDS) ?? [],
@@ -250,7 +272,7 @@ export async function parseTiledTiffHeader(
   const levels: TiffTileDirectory[] = [];
   let offset = firstIfdOffset;
 
-  while (offset > 0 && !visited.has(offset) && levels.length < 16) {
+  while (offset > 0 && !visited.has(offset) && visited.size < MAX_IFDS && levels.length < 16) {
     visited.add(offset);
     const { dir, nextIfdOffset } = await parseSingleIfd(
       reader,
@@ -262,7 +284,12 @@ export async function parseTiledTiffHeader(
     if (dir) {
       levels.push(dir);
       for (const subOffset of dir.subIfdOffsets) {
-        if (subOffset > 0 && !visited.has(subOffset) && levels.length < 16) {
+        if (
+          subOffset > 0 &&
+          !visited.has(subOffset) &&
+          visited.size < MAX_IFDS &&
+          levels.length < 16
+        ) {
           visited.add(subOffset);
           const sub = await parseSingleIfd(reader, subOffset, isBigTiff, littleEndian, signal);
           if (sub.dir) levels.push(sub.dir);
@@ -288,7 +315,7 @@ export function buildManifestFromTiffPyramid(
     schema: "aap-image-pyramid/v1",
     generation: 0,
     sourceFingerprint,
-    normalizationVersion: "client-tiff-v1",
+    normalizationVersion: CLIENT_TIFF_CACHE_VERSION,
     width: full.width,
     height: full.height,
     tileSize: full.tileWidth,
@@ -301,6 +328,8 @@ export function buildManifestFromTiffPyramid(
       height: dir.height,
       columns: dir.tilesX,
       rows: dir.tilesY,
+      tileWidth: dir.tileWidth,
+      tileHeight: dir.tileHeight,
     })),
     overview: {
       width: smallest.width,
@@ -310,15 +339,37 @@ export function buildManifestFromTiffPyramid(
   };
 }
 
-export async function inflateDeflateBytes(compressed: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === "undefined") {
-    throw new Error("decompression_stream_unavailable");
+export async function readTiffBytes(
+  stream: ReadableStream<Uint8Array>,
+  length: number,
+  stopAtLength = false,
+) {
+  const output = new Uint8Array(length);
+  const reader = stream.getReader();
+  let used = 0;
+  try {
+    while (!stopAtLength || used < length) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (!stopAtLength && chunk.value.byteLength > length - used) {
+        throw new Error("tiff_output_limit_exceeded");
+      }
+      const bytes = chunk.value.subarray(0, length - used);
+      output.set(bytes, used);
+      used += bytes.byteLength;
+    }
+    return output.subarray(0, used);
+  } finally {
+    void reader.cancel().catch(() => undefined);
   }
-  const copy = new Uint8Array(compressed.byteLength);
-  copy.set(compressed);
-  const stream = new Blob([copy.buffer]).stream().pipeThrough(new DecompressionStream("deflate"));
-  const outBuf = await new Response(stream).arrayBuffer();
-  return new Uint8Array(outBuf);
+}
+
+export async function inflateDeflateBytes(
+  compressed: Uint8Array,
+  expectedLength: number,
+): Promise<Uint8Array> {
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate"));
+  return readTiffBytes(stream, expectedLength);
 }
 
 export function unpackTiffRawTileToRgba(

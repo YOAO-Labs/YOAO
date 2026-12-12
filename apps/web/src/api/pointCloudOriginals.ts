@@ -99,9 +99,12 @@ export async function hydratePointCloudOriginals(
     ),
   ]);
   check(owner, signal);
+  const lod = manifest.point_cloud_lod_url;
+  const lodPath = `/api/v1/tasks/${taskId}/point-cloud/lod`;
   return {
     ...manifest,
     point_cloud_url: pointCloudUrl,
+    point_cloud_lod_url: pointCloudUrl && lod?.split("?", 1)[0] === lodPath ? lod : null,
     cameras,
     expires_in: 0,
     original_error: pointCloudUrl ? null : "original_identity_unavailable",

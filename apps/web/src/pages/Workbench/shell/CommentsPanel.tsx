@@ -28,6 +28,7 @@ import {
 import { useAnnotationAuditHistory, useTaskAuditHistory } from "@/hooks/useAnnotationAuditHistory";
 import { AnnotationHistoryTimeline } from "@/components/AnnotationHistoryTimeline";
 import { CommentInput, renderCommentBody } from "./CommentInput";
+import { DiscussionSendTargetPicker } from "./DiscussionSendTargetPicker";
 import type { UserPickerOption } from "@/components/UserPicker";
 import {
   commentsApi,
@@ -501,16 +502,16 @@ export function CommentsPanel({
   const taskLocalSendTarget = targetBelongsToTask(localSendTarget, projectId, taskId)
     ? localSendTarget
     : null;
-  const sendTarget = useMemo<DiscussionTarget | null>(
+  const sendTarget = useMemo<CommentDiscussionTarget | null>(
     () =>
       (storedSendTarget ?? taskLocalSendTarget ?? taskTarget) ||
       (annotationId && !taskContext
-        ? ({
+        ? {
             projectId: projectId ?? "",
             taskId: composerTaskId ?? "",
             kind: "annotation",
             annotationId,
-          } as DiscussionTarget)
+          }
         : null),
     [
       annotationId,
@@ -601,55 +602,12 @@ export function CommentsPanel({
     ? annotationHistoryQuery.refetch
     : taskHistoryQuery.refetch;
 
-  const sendTargetOptions = useMemo(() => {
-    const options: CommentDiscussionTarget[] = [];
-    if (taskTarget) options.push(taskTarget);
-    const knownTargets: CommentDiscussionTarget[] = taskTarget
-      ? Object.keys(annotationClassById ?? {})
-          .filter(isPersistedAnnotationId)
-          .map((id) => ({ ...taskTarget, kind: "annotation", annotationId: id }))
-      : [];
-    const candidateTargets = [
-      currentAnnotationTarget,
-      ...knownTargets,
-      storedSendTarget,
-      taskLocalSendTarget,
-    ];
-    const seen = new Set<string>();
-    for (const candidate of candidateTargets) {
-      if (!candidate || candidate.kind !== "annotation") continue;
-      const key = discussionTargetKey(candidate);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      options.push(candidate);
-    }
-    return options;
-  }, [
-    annotationClassById,
-    currentAnnotationTarget,
-    storedSendTarget,
-    taskLocalSendTarget,
-    taskTarget,
-  ]);
-
-  const targetLabel = useCallback(
-    (target: CommentDiscussionTarget) => {
-      if (target.kind === "task") return "当前任务";
-      const className = annotationClassById?.[target.annotationId];
-      const isCurrent = target.annotationId === annotationId;
-      return `${isCurrent ? "当前标注" : "标注"}${className ? ` · ${className}` : ""} · ${target.annotationId.slice(0, 8)}`;
-    },
-    [annotationClassById, annotationId],
-  );
-
   const handleSendTargetChange = useCallback(
-    (value: string) => {
-      const next = sendTargetOptions.find((target) => discussionTargetKey(target) === value);
-      if (!next) return;
+    (next: CommentDiscussionTarget) => {
       setLocalSendTarget(next);
       if (draftStore && projectId && taskId) draftStore.setSendTarget(projectId, taskId, next);
     },
-    [draftStore, projectId, sendTargetOptions, taskId],
+    [draftStore, projectId, taskId],
   );
 
   const handleReturnToTask = useCallback(() => {
@@ -927,7 +885,6 @@ export function CommentsPanel({
   const commentsPanelId = `${panelId}-comments-panel`;
   const historyPanelId = `${panelId}-history-panel`;
   const contentPanelId = tab === "comments" ? commentsPanelId : historyPanelId;
-  const activeTargetKey = sendTarget ? discussionTargetKey(sendTarget) : "";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border px-3 py-2.5">
@@ -1377,22 +1334,15 @@ export function CommentsPanel({
 
       {tab === "comments" && (taskContext || annotationId) && (
         <div className="flex shrink-0 flex-col gap-1.5 border-t border-border pt-2">
-          {taskContext && sendTarget && sendTargetOptions.length > 0 && (
-            <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <span>发送到</span>
-              <select
-                aria-label="发送目标"
-                value={activeTargetKey}
-                onChange={(event) => handleSendTargetChange(event.target.value)}
-                className="min-h-7 min-w-0 flex-1 cursor-pointer rounded border border-border bg-background px-1.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                {sendTargetOptions.map((target) => (
-                  <option key={discussionTargetKey(target)} value={discussionTargetKey(target)}>
-                    {targetLabel(target)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {taskTarget && sendTarget && (
+            <DiscussionSendTargetPicker
+              key={taskScopeKey}
+              taskTarget={taskTarget}
+              currentAnnotationTarget={currentAnnotationTarget}
+              annotationClassById={annotationClassById}
+              value={sendTarget}
+              onChange={handleSendTargetChange}
+            />
           )}
           <CommentInput
             annotationId={!taskContext ? annotationId : undefined}

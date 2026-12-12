@@ -8,6 +8,7 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_storage_gateway.file_types import file_type_from_name
 
 from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
 from app.services.dataset import DatasetService, ensure_dataset_storage_name_is_writable
@@ -81,9 +82,7 @@ class DatasetIngestWorkflow:
             _safe_relpath(dest_relpath) if dest_relpath else _safe_basename(relpath)
         )
         final_name = await self.assets._unique_file_name(dataset_id, source_name)
-        base_for_ext = os.path.basename(final_name)
-        ext = base_for_ext.rsplit(".", 1)[-1].lower() if "." in base_for_ext else ""
-        file_type = _infer_file_type_from_ext(ext)
+        file_type = file_type_from_name(final_name)
         creation = None
 
         if storage_key and storage_key.lstrip("/").startswith(
@@ -268,11 +267,6 @@ class DatasetIngestWorkflow:
         return outcomes
 
 
-_IMAGE_EXTS = {"jpg", "jpeg", "png", "bmp", "webp", "tiff", "tif", "gif", "svg"}
-_VIDEO_EXTS = {"mp4", "avi", "mov", "mkv", "wmv", "flv", "webm"}
-_POINTCLOUD_EXTS = {"pcd", "bin", "las", "ply"}
-
-
 def _safe_basename(relpath: str) -> str:
     normalized = (relpath or "").replace("\\", "/").rstrip("/")
     name = os.path.basename(normalized)
@@ -286,13 +280,3 @@ def _safe_relpath(relpath: str) -> str:
     if not parts or any(p == ".." for p in parts):
         return _safe_basename(relpath)
     return "/".join(parts)
-
-
-def _infer_file_type_from_ext(ext: str) -> str:
-    if ext in _IMAGE_EXTS:
-        return "image"
-    if ext in _VIDEO_EXTS:
-        return "video"
-    if ext in _POINTCLOUD_EXTS:
-        return "point_cloud"
-    return "other"

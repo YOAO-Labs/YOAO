@@ -1199,10 +1199,12 @@ export class GpuCuboidFitCompute {
     positions: Float32Array,
     query: Brush3dComputeQuery,
     sourceKey = "",
+    signal?: AbortSignal,
   ): Promise<Brush3dComputeResult> {
-    return this.enqueueOp(() =>
-      this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey),
-    );
+    return this.enqueueOp(() => {
+      signal?.throwIfAborted();
+      return this.selectPointMaskInScreenDiscSerial(positions, query, sourceKey);
+    });
   }
 
   private async selectPointMaskInScreenDiscSerial(
@@ -1294,23 +1296,24 @@ export class GpuCuboidFitCompute {
     enc.copyBufferToBuffer(this.brushOutBuf!, 0, this.brushReadbackBuf!, 0, maxOut * 4);
     device.queue.submit([enc.finish()]);
 
-    await Promise.all([
-      this.brushCounterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
-      this.brushReadbackBuf!.mapAsync(GPU_MAP_MODE.READ, 0, maxOut * 4),
-    ]);
-
-    let pointIndices: number[] = [];
+    const readback = this.brushReadbackBuf!;
+    const pointIndices: number[] = [];
     try {
-      const countView = new Uint32Array(this.brushCounterReadbackBuf.getMappedRange(0, 16));
-      const count = Math.min(maxOut, countView[0]);
+      await Promise.all([
+        this.brushCounterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
+        readback.mapAsync(GPU_MAP_MODE.READ, 0, maxOut * 4),
+      ]);
+      const count = new Uint32Array(this.brushCounterReadbackBuf.getMappedRange(0, 16))[0];
+      if (count > maxOut) return selectPointMaskInScreenDiscCpu(positions, query);
       if (count > 0) {
-        const raw = new Uint32Array(this.brushReadbackBuf!.getMappedRange(0, count * 4));
-        pointIndices = Array.from(raw);
+        const raw = new Uint32Array(readback.getMappedRange(0, count * 4));
+        for (const index of raw) pointIndices.push(index);
         pointIndices.sort((a, b) => a - b);
       }
     } finally {
-      this.brushCounterReadbackBuf.unmap();
-      this.brushReadbackBuf!.unmap();
+      if (this.brushCounterReadbackBuf.mapState !== "unmapped")
+        this.brushCounterReadbackBuf.unmap();
+      if (readback.mapState !== "unmapped") readback.unmap();
     }
 
     return {
@@ -1332,6 +1335,8 @@ export class GpuCuboidFitCompute {
     this.chunkCapacityCount = 0;
     this.syncedPointCount = 0;
     this.syncedSourceRef = null;
+    this.fitUniform.buffer.destroy();
+    this.brushUniform.buffer.destroy();
     this.fitAtomicsBuf.destroy();
     this.fitReadbackBuf.destroy();
     this.derivedBoxBuf.destroy();

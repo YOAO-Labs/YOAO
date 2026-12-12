@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { tasksApi } from "@/api/tasks";
 import { videoApi } from "@/api/videos";
@@ -34,6 +34,7 @@ import type { PreciseFrameFallbackReason } from "./videoChunkDemux";
 
 export interface UseVideoPreciseFrameArgs {
   taskId: string | null | undefined;
+  gpuSinkScopeKey: string;
   metadataGenerationId: string | null | undefined;
   frameIndex: number;
   enabled: boolean;
@@ -104,6 +105,7 @@ export interface VideoPreciseFramePerformanceDiagnostics {
 export interface UseVideoPreciseFrameResult {
   active: boolean;
   bitmap: DecodedVideoFrameBitmap | null;
+  recoveringGpuFrame: boolean;
   sourceState: PreciseFrameSourceState;
   fallbackReason: PreciseFrameFallbackReason | null;
   diagnostics: VideoPreciseFrameDiagnostics;
@@ -120,6 +122,9 @@ const BYTES_GC_MS = 60_000;
 const MANIFEST_STALE_MS = 30_000;
 const MIN_POLL_MS = 1000;
 const MAX_POLL_MS = 10_000;
+
+const subscribeNoResidency = () => () => {};
+const isNotResident = () => false;
 
 interface ChunkBytesSource {
   targetKey: string;
@@ -156,6 +161,7 @@ function errorStatus(err: unknown): number | undefined {
 
 export function useVideoPreciseFrame({
   taskId,
+  gpuSinkScopeKey,
   metadataGenerationId,
   frameIndex,
   enabled,
@@ -208,7 +214,7 @@ export function useVideoPreciseFrame({
   const [lastDemuxMs, setLastDemuxMs] = useState<number | null>(null);
   const [lastPaintMs, setLastPaintMs] = useState<number | null>(null);
   const [lastVisibleMs, setLastVisibleMs] = useState<number | null>(null);
-  const [paintedFrameIndex, setPaintedFrameIndex] = useState<number | null>(null);
+  const [paintedFrame, setPaintedFrame] = useState<DecodedVideoFrameBitmap | null>(null);
   const visibleTimingRef = useRef<{
     taskId: string | null | undefined;
     frameIndex: number;
@@ -310,7 +316,7 @@ export function useVideoPreciseFrame({
   useEffect(() => {
     setFallbackReason(null);
     setDecoding(false);
-    setPaintedFrameIndex(null);
+    setPaintedFrame(null);
     setLastPaintMs(null);
     setLastVisibleMs(null);
   }, [taskId, metadataGenerationId, frameIndex]);
@@ -371,13 +377,21 @@ export function useVideoPreciseFrame({
   const decoderTaskId = JSON.stringify([ownerKey, taskId, metadataGenerationId]);
   const decoder = useVideoChunkDecoder({
     taskId: decoderTaskId,
-    gpuSinkScopeKey: taskId ?? null,
+    gpuSinkScopeKey,
     resourceKey: chunkReady ? chunkIdentity : null,
     enabled: decoderEnabled,
     bitmapBudgetBytes,
   });
   const decoderRef = useRef(decoder);
   decoderRef.current = decoder;
+  const pausedFrame = decoder.activeBitmap?.frameIndex === frameIndex ? decoder.activeBitmap : null;
+  const residency = pipelineEnabled && pausedFrame?.gpuResident ? pausedFrame.residency : null;
+  const gpuFrameCurrent = useSyncExternalStore(
+    residency?.subscribe ?? subscribeNoResidency,
+    residency?.isCurrent ?? isNotResident,
+    isNotResident,
+  );
+  const recoveringGpuFrame = residency !== null && !gpuFrameCurrent;
 
   useEffect(() => {
     if (!pipelineEnabled || !chunkReady) return;
@@ -672,9 +686,7 @@ export function useVideoPreciseFrame({
     if (!pipelineEnabled || !bytes || !samples || targetChunkId === null || !datasetItemId) {
       return;
     }
-    if (decoderRef.current.activeBitmap?.frameIndex === frameIndex || !canDecode) {
-      return;
-    }
+    if (!canDecode || (pausedFrame && !recoveringGpuFrame)) return;
     const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
     visibleTimingRef.current = {
       taskId,
@@ -687,6 +699,17 @@ export function useVideoPreciseFrame({
     const generation = generationRef.current;
     const abortController = new AbortController();
     let cancelled = false;
+    const isCurrent = () => {
+      const latest = latestRef.current;
+      return (
+        !cancelled &&
+        latest.taskId === taskId &&
+        latest.ownerKey === ownerKey &&
+        latest.metadataGenerationId === metadataGenerationId &&
+        latest.frameIndex === frameIndex &&
+        latest.enabled
+      );
+    };
     setDecoding(true);
     setFallbackReason(null);
     void (async () => {
@@ -705,8 +728,9 @@ export function useVideoPreciseFrame({
           generation,
           retainUncached: true,
           signal: abortController.signal,
+          isCurrent,
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         if (typeof decoded.demuxMs === "number") setLastDemuxMs(decoded.demuxMs);
         if (decoded.gopStartDecodeIndex !== undefined) {
           setPlanMeta({
@@ -724,16 +748,6 @@ export function useVideoPreciseFrame({
             targetTimestampUs: null,
             codec: null,
           });
-        }
-        const latest = latestRef.current;
-        if (
-          latest.taskId !== taskId ||
-          latest.ownerKey !== ownerKey ||
-          latest.metadataGenerationId !== metadataGenerationId ||
-          latest.frameIndex !== frameIndex ||
-          !latest.enabled
-        ) {
-          return;
         }
         if (!decoded.bitmap) {
           setFallbackReason(decoded.fallbackReason);
@@ -780,47 +794,41 @@ export function useVideoPreciseFrame({
     chunkIdentity,
     ownerKey,
     metadataGenerationId,
+    pausedFrame,
+    recoveringGpuFrame,
   ]);
 
-  const bitmap = useMemo<DecodedVideoFrameBitmap | null>(() => {
-    const ab = decoder.activeBitmap;
-    if (
-      pipelineEnabled &&
-      chunkReady &&
-      !samplesQuery.isError &&
-      !bytesQuery.isError &&
-      ab &&
-      ab.frameIndex === frameIndex
-    )
-      return ab;
-    return null;
-  }, [
-    decoder.activeBitmap,
-    frameIndex,
-    pipelineEnabled,
-    chunkReady,
-    samplesQuery.isError,
-    bytesQuery.isError,
-  ]);
+  const bitmap =
+    pipelineEnabled &&
+    chunkReady &&
+    !samplesQuery.isError &&
+    !bytesQuery.isError &&
+    !recoveringGpuFrame
+      ? pausedFrame
+      : null;
 
+  const paintedFrameIndex = paintedFrame === bitmap ? (paintedFrame?.frameIndex ?? null) : null;
   const markFramePainted = useCallback(
-    (paintedFrame: number) => {
+    (paintedFrameIndex: number) => {
       const timing = visibleTimingRef.current;
       if (
         !timing ||
+        !bitmap ||
+        bitmap.frameIndex !== paintedFrameIndex ||
+        (bitmap.gpuResident && !bitmap.residency.isCurrent()) ||
         timing.taskId !== taskId ||
-        timing.frameIndex !== paintedFrame ||
-        paintedFrame !== liveFrameIndexRef.current ||
+        timing.frameIndex !== paintedFrameIndex ||
+        paintedFrameIndex !== liveFrameIndexRef.current ||
         timing.readyAt === null
       ) {
         return;
       }
       const paintedAt = typeof performance !== "undefined" ? performance.now() : timing.readyAt;
-      setPaintedFrameIndex((current) => (current === paintedFrame ? current : paintedFrame));
+      setPaintedFrame(bitmap);
       setLastPaintMs(Math.max(0, paintedAt - timing.readyAt));
       setLastVisibleMs(Math.max(0, paintedAt - timing.startedAt));
     },
-    [taskId],
+    [bitmap, taskId],
   );
 
   useEffect(() => {
@@ -856,7 +864,7 @@ export function useVideoPreciseFrame({
     setLastChunkFetchMs(null);
     setLastPaintMs(null);
     setLastVisibleMs(null);
-    setPaintedFrameIndex(null);
+    setPaintedFrame(null);
     visibleTimingRef.current = null;
     chunkBytesCacheRef.current.clear();
     if (chunkExpiryTimerRef.current !== null) {
@@ -955,6 +963,7 @@ export function useVideoPreciseFrame({
     manifest,
     decoderTaskId,
     chunkIdentity,
+    ownerKey,
   ]);
 
   const sourceState = useMemo<PreciseFrameSourceState>(() => {
@@ -1124,6 +1133,7 @@ export function useVideoPreciseFrame({
   return {
     active,
     bitmap,
+    recoveringGpuFrame,
     sourceState,
     fallbackReason,
     diagnostics,

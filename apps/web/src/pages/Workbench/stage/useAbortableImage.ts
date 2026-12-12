@@ -17,7 +17,7 @@ export function loadAbortableImage(url: string, signal: AbortSignal): Promise<HT
     };
     const onError = () => {
       cleanup();
-      reject(new Error(`Image load failed: ${url}`));
+      reject(new Error("Image load failed"));
     };
     const onLoad = () => {
       void image
@@ -36,6 +36,7 @@ export function loadAbortableImage(url: string, signal: AbortSignal): Promise<HT
     image.addEventListener("load", onLoad);
     image.addEventListener("error", onError);
     signal.addEventListener("abort", onAbort, { once: true });
+    image.crossOrigin = "anonymous";
     image.src = url;
   });
 }

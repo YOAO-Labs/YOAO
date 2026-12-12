@@ -1,4 +1,5 @@
 import type { Viewport } from "../state/useViewportTransform";
+import type { ClientTiffScientific } from "./clientTileFallback.protocol";
 
 export interface ImagePyramidSummary {
   status: ImagePyramidResponse["status"];
@@ -24,6 +25,8 @@ export interface ImagePyramidLevel {
   height: number;
   columns: number;
   rows: number;
+  tileWidth?: number;
+  tileHeight?: number;
 }
 
 export interface ImagePyramidManifestV1 {
@@ -109,6 +112,7 @@ export type WorkbenchImageSource =
       thumbnailUrl?: string;
       blurhash?: string;
       clientFallbackUrl?: string;
+      clientTiffScientific?: ClientTiffScientific;
     }
   | {
       kind: "pyramid-pending" | "pyramid-failed";
@@ -316,20 +320,23 @@ export function imageTileGeometry(
   ) {
     throw new Error("invalid image tile coordinate");
   }
-  const coreX = coordinate.x * manifest.tileSize;
-  const coreY = coordinate.y * manifest.tileSize;
-  const coreWidth = Math.min(manifest.tileSize, level.width - coreX);
-  const coreHeight = Math.min(manifest.tileSize, level.height - coreY);
+  const tileWidth = level.tileWidth ?? manifest.tileSize;
+  const tileHeight = level.tileHeight ?? manifest.tileSize;
+  const coreX = coordinate.x * tileWidth;
+  const coreY = coordinate.y * tileHeight;
+  const coreWidth = Math.min(tileWidth, level.width - coreX);
+  const coreHeight = Math.min(tileHeight, level.height - coreY);
   const leftOverlap = coordinate.x > 0 ? manifest.overlap : 0;
   const rightOverlap = coordinate.x + 1 < level.columns ? manifest.overlap : 0;
   const topOverlap = coordinate.y > 0 ? manifest.overlap : 0;
   const bottomOverlap = coordinate.y + 1 < level.rows ? manifest.overlap : 0;
   const decodedWidth = coreWidth + leftOverlap + rightOverlap;
   const decodedHeight = coreHeight + topOverlap + bottomOverlap;
+  const scaleY = level.tileHeight ? manifest.height / level.height : level.scaleFactor;
   const worldX = coreX * level.scaleFactor;
-  const worldY = coreY * level.scaleFactor;
+  const worldY = coreY * scaleY;
   const worldRight = Math.min(manifest.width, (coreX + coreWidth) * level.scaleFactor);
-  const worldBottom = Math.min(manifest.height, (coreY + coreHeight) * level.scaleFactor);
+  const worldBottom = Math.min(manifest.height, (coreY + coreHeight) * scaleY);
   return {
     ...coordinate,
     key: `${sourceIdentity}/${coordinate.level}/${coordinate.x}/${coordinate.y}/${manifest.format}`,
@@ -359,22 +366,20 @@ export function imageTilesForRect(
 ): ImageTileCoordinate[] {
   const level = manifest.levels[levelNumber];
   if (!level) return [];
-  const scale = level.scaleFactor;
-  const left = Math.max(
-    0,
-    Math.floor(rect.x / scale / manifest.tileSize) - Math.max(0, overscanTiles),
-  );
-  const top = Math.max(
-    0,
-    Math.floor(rect.y / scale / manifest.tileSize) - Math.max(0, overscanTiles),
-  );
+  const tileWidth = (level.tileWidth ?? manifest.tileSize) * level.scaleFactor;
+  const tileHeight =
+    (level.tileHeight ?? manifest.tileSize) *
+    (level.tileHeight ? manifest.height / level.height : level.scaleFactor);
+  const overscan = Math.max(0, overscanTiles);
+  const left = Math.max(0, Math.floor(rect.x / tileWidth) - overscan);
+  const top = Math.max(0, Math.floor(rect.y / tileHeight) - overscan);
   const right = Math.min(
     level.columns - 1,
-    Math.floor((rect.x + rect.width - 1) / scale / manifest.tileSize) + Math.max(0, overscanTiles),
+    Math.ceil((rect.x + rect.width) / tileWidth) - 1 + overscan,
   );
   const bottom = Math.min(
     level.rows - 1,
-    Math.floor((rect.y + rect.height - 1) / scale / manifest.tileSize) + Math.max(0, overscanTiles),
+    Math.ceil((rect.y + rect.height) / tileHeight) - 1 + overscan,
   );
   const output: ImageTileCoordinate[] = [];
   for (let y = top; y <= bottom; y += 1) {

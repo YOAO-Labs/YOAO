@@ -106,6 +106,7 @@ export async function runUploadQueue<T>(
 export function putWithProgress(
   url: string,
   file: File,
+  contentType: string,
   onProgress: (pct: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -123,7 +124,7 @@ export function putWithProgress(
     signal?.addEventListener?.("abort", handleAbort, { once: true });
 
     xhr.open("PUT", url);
-    if (file.type) xhr.setRequestHeader("Content-Type", file.type);
+    xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress((e.loaded / e.total) * 100);
     };

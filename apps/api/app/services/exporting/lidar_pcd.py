@@ -7,7 +7,7 @@ import math
 import os
 import re
 import struct
-from typing import BinaryIO, Literal, NoReturn
+from typing import BinaryIO, Iterator, Literal, NoReturn
 
 
 MAX_PCD_BYTES = 256 * 1024 * 1024
@@ -59,7 +59,7 @@ class PcdInfo:
 
 
 @dataclass(frozen=True)
-class _Field:
+class PcdField:
     name: str
     kind: str
     size: int
@@ -90,7 +90,9 @@ def _one_integer(header: dict[str, list[bytes]], name: str) -> int:
     return _unsigned(tokens[0])
 
 
-def _read_header(file: BinaryIO, size_bytes: int) -> tuple[PcdInfo, tuple[_Field, ...]]:
+def read_pcd_header(
+    file: BinaryIO, size_bytes: int, *, max_points: int = MAX_PCD_POINTS
+) -> tuple[PcdInfo, tuple[PcdField, ...]]:
     header: dict[str, list[bytes]] = {}
     while True:
         line = file.readline(MAX_HEADER_BYTES + 1)
@@ -140,7 +142,7 @@ def _read_header(file: BinaryIO, size_bytes: int) -> tuple[PcdInfo, tuple[_Field
             _reject("pcd_field_budget_exceeded")
         if name in {"x", "y", "z"} and scalar_count != 1:
             _reject("pcd_fields_invalid")
-        layout.append(_Field(name, scalar_kind, scalar_size, scalar_count))
+        layout.append(PcdField(name, scalar_kind, scalar_size, scalar_count))
     stride = sum(field.size * field.count for field in layout)
     if (
         stride > MAX_POINT_STRIDE
@@ -149,7 +151,7 @@ def _read_header(file: BinaryIO, size_bytes: int) -> tuple[PcdInfo, tuple[_Field
         _reject("pcd_field_budget_exceeded")
     width, height = _one_integer(header, "WIDTH"), _one_integer(header, "HEIGHT")
     point_count = width * height
-    if max(width, height, point_count) > MAX_PCD_POINTS:
+    if max(width, height, point_count) > max_points:
         _reject("pcd_point_budget_exceeded")
     if "POINTS" in header and _one_integer(header, "POINTS") != point_count:
         _reject("pcd_point_count_mismatch")
@@ -175,7 +177,9 @@ def _read_header(file: BinaryIO, size_bytes: int) -> tuple[PcdInfo, tuple[_Field
     )
 
 
-def _validate_ascii(file: BinaryIO, info: PcdInfo, fields: tuple[_Field, ...]) -> None:
+def _validate_ascii(
+    file: BinaryIO, info: PcdInfo, fields: tuple[PcdField, ...]
+) -> None:
     columns = sum(field.count for field in fields)
     rows = 0
     while line := file.readline(MAX_ROW_BYTES + 1):
@@ -260,7 +264,7 @@ def _append_history(history: bytearray, produced: int, data: bytes) -> None:
     history[: len(data) - first] = data[first:]
 
 
-def _validate_lzf(file: BinaryIO, compressed: int, expected: int) -> None:
+def iter_pcd_lzf(file: BinaryIO, compressed: int, expected: int) -> Iterator[bytes]:
     source = _LzfInput(file, compressed)
     history = bytearray(_HISTORY_BYTES)
     produced = 0
@@ -285,11 +289,12 @@ def _validate_lzf(file: BinaryIO, compressed: int, expected: int) -> None:
             _reject("pcd_lzf_invalid")
         _append_history(history, produced, data)
         produced += len(data)
+        yield data
     if produced != expected:
         _reject("pcd_lzf_invalid")
 
 
-def _compressed_lengths(file: BinaryIO) -> tuple[int, int]:
+def read_pcd_compressed_lengths(file: BinaryIO) -> tuple[int, int]:
     value = bytearray()
     while len(value) < 8:
         part = file.read(8 - len(value))
@@ -314,7 +319,7 @@ def inspect_pcd(file: BinaryIO) -> PcdInfo:
         if size > MAX_PCD_BYTES:
             _reject("pcd_byte_budget_exceeded")
         file.seek(0)
-        info, fields = _read_header(file, size)
+        info, fields = read_pcd_header(file, size)
         body_size = size - info.body_offset
         expected = info.point_count * info.point_stride
         if info.data_kind == "ascii":
@@ -325,10 +330,11 @@ def inspect_pcd(file: BinaryIO) -> PcdInfo:
         else:
             if expected > MAX_DECOMPRESSED_BYTES:
                 _reject("pcd_decompressed_budget_exceeded")
-            compressed, decompressed = _compressed_lengths(file)
+            compressed, decompressed = read_pcd_compressed_lengths(file)
             if compressed + 8 != body_size or decompressed != expected:
                 _reject("pcd_compressed_length_mismatch")
-            _validate_lzf(file, compressed, expected)
+            for _ in iter_pcd_lzf(file, compressed, expected):
+                pass
         return info
     finally:
         file.seek(position)

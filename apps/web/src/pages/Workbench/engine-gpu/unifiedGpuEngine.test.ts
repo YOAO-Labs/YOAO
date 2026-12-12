@@ -240,7 +240,8 @@ describe("WorkbenchGpuRuntime lifecycle, VRAM budget, and circuit breaker", () =
 
     const session = await runtime.acquireSession();
     expect(session).not.toBeNull();
-    runtime.syncBufferVramBytes(16 * 1024 * 1024);
+    const buffers = runtime.registerBuffers();
+    buffers.sync({ kind: "media", bytes: 16 * 1024 * 1024 });
     const atlasBudget = runtime.registerTileAtlas(() => 0);
     atlasBudget.syncBytes(32 * 1024 * 1024);
     runtime.recordFrameTelemetry({ backend: "webgpu", mainSubmitMs: 0.06, gpuPassMs: 3.24 });
@@ -272,6 +273,8 @@ describe("WorkbenchGpuRuntime lifecycle, VRAM budget, and circuit breaker", () =
     expect(recovered?.generation).toBeGreaterThan(session!.generation);
     const recoveredAtlasBudget = runtime.registerTileAtlas(() => 0);
     recoveredAtlasBudget.syncBytes(64 * 1024 * 1024);
+    buffers.sync({ kind: "media", bytes: 16 * 1024 * 1024 });
+    buffers.dispose();
     atlasBudget.syncBytes(32 * 1024 * 1024);
     atlasBudget.dispose();
     expect(runtime.getStatus(true).allocatedVramBytes).toBe(64 * 1024 * 1024);
@@ -460,9 +463,10 @@ describe("WebGPU underlay atlas allocation", () => {
           },
         ],
       };
-      const bytesPerAtlas = 1024 * 1024 * 48 * 4;
       const baseline = runtime.getStatus(true).allocatedVramBytes;
       expect(still.renderFrame(tiled)).toBe(true);
+      const bytesPerAtlas = atlasCommittedBytes();
+      expect(bytesPerAtlas).toBeGreaterThan(0);
       expect(video.renderFrame(tiled)).toBe(true);
       expect(lastCompositeAtlasBinding()).toMatchObject({
         texture: { label: atlasLabel },
@@ -480,7 +484,24 @@ describe("WebGPU underlay atlas allocation", () => {
       expect(atlasAllocations()).toHaveLength(2);
       still.dispose();
       expect(atlasCommittedBytes()).toBe(bytesPerAtlas);
-      expect(runtime.getStatus(true).allocatedVramBytes).toBe(bytesPerAtlas);
+      expect(runtime.getStatus(true).allocatedVramBytes).toBe(bytesPerAtlas + baseline / 2);
+      const overflow = Array.from({ length: 103 }, (_, key) => ({
+        ...tiled.tiles[0],
+        key: `1/${key}/0`,
+      }));
+      renderPass.draw.mockClear();
+      expect(video.renderFrame({ ...frame, tiles: overflow })).toBe(true);
+      const instances = renderPass.draw.mock.calls.reduce(
+        (sum, [vertices, count]) => sum + (vertices === 6 ? count : 0),
+        0,
+      );
+      expect(instances).toBe(1 + overflow.length);
+      expect(
+        video.renderFrame({
+          ...frame,
+          tiles: [overflow[0], { ...overflow[1], decodedWidth: 65536 }],
+        }),
+      ).toBe(false);
       video.dispose();
       expect(atlasCommittedBytes()).toBe(0);
       expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
@@ -1496,14 +1517,28 @@ describe("PR-4 3D quantized octree LOD, frustum/SSE priority, and cuboidFitCompu
     const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
     const runtime = new WorkbenchGpuRuntime({ coordinator, gpu: null });
 
-    runtime.syncPointCloudVramBytes(96 * 1024 * 1024, 5, 2_400_000);
+    const cloud = runtime.registerBuffers("point-cloud");
+    cloud.sync({ kind: "point-cloud", bytes: 96 * 1024 * 1024, nodes: 5, points: 2_400_000 });
     const activeStatus = runtime.getStatus(true);
     expect(activeStatus.pointCloudVramBytes).toBe(96 * 1024 * 1024);
     expect(activeStatus.allocatedVramBytes).toBe(96 * 1024 * 1024);
     expect(activeStatus.octreeActiveNodeCount).toBe(5);
     expect(activeStatus.octreeActivePointCount).toBe(2_400_000);
 
-    runtime.syncPointCloudVramBytes(0, 0, 0);
+    const left = runtime.registerBuffers();
+    const right = runtime.registerBuffers();
+    left.sync({ kind: "vectors", bytes: 256, shapes: 2, tiles: 4 });
+    right.sync({ kind: "vectors", bytes: 1024, shapes: 3, tiles: 5 });
+    expect(runtime.getStatus(true)).toMatchObject({
+      allocatedVramBytes: activeStatus.allocatedVramBytes + 1280,
+      gpuVectorShapeCount: 5,
+      gpuMaskTileCount: 9,
+    });
+    left.dispose();
+    expect(runtime.getStatus(true).gpuVectorShapeCount).toBe(3);
+    runtime.simulateDeviceLossForTesting();
+    expect(runtime.getStatus(true).allocatedVramBytes).toBe(activeStatus.allocatedVramBytes);
+    cloud.dispose();
     expect(runtime.getStatus(true).pointCloudVramBytes).toBe(0);
     expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
 

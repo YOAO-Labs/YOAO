@@ -34,8 +34,9 @@ async def test_assets_module_registers_60s_reap_expired_media_leases_beat():
     assert float(entry.schedule) == 60.0
 
 
+@pytest.mark.parametrize("job_owned", [False, True], ids=["legacy", "native"])
 async def test_reap_expired_media_leases_reaps_pyramids_and_media_backfill_jobs(
-    db_session, super_admin
+    db_session, super_admin, job_owned
 ):
     now = datetime.now(timezone.utc)
     dataset = Dataset(
@@ -68,6 +69,8 @@ async def test_reap_expired_media_leases_reaps_pyramids_and_media_backfill_jobs(
     gen = ImagePyramidGeneration(
         asset_id=asset.id,
         generation=1,
+        job_id=uuid.uuid4() if job_owned else None,
+        job_generation=1 if job_owned else None,
         source_identity="managed:" + "a" * 64,
         source_fingerprint="sha256:" + "b" * 64,
         status="building",
@@ -112,15 +115,20 @@ async def test_reap_expired_media_leases_reaps_pyramids_and_media_backfill_jobs(
     await db_session.flush()
 
     counts = await media_worker.reap_expired_media_leases_in_session(db_session)
-    assert counts["image_pyramids"] >= 1
     assert counts["media_backfills"] >= 1
 
     await db_session.refresh(gen)
     await db_session.refresh(asset)
-    assert gen.status == "failed"
-    assert gen.error_code == "lease_expired"
-    assert gen.lease_token is None and gen.lease_expires_at is None
-    assert asset.building_generation is None
+    if job_owned:
+        assert gen.status == "building"
+        assert gen.lease_token is not None
+        assert asset.building_generation == gen.generation
+    else:
+        assert counts["image_pyramids"] >= 1
+        assert gen.status == "failed"
+        assert gen.error_code == "lease_expired"
+        assert gen.lease_token is None and gen.lease_expires_at is None
+        assert asset.building_generation is None
 
     await db_session.refresh(backfill_job)
     await db_session.refresh(fresh_backfill)

@@ -42,9 +42,10 @@ export interface ImageStageAnnotationsLayerProps {
   fadedOpacity: number;
   annotationVisual: ReturnType<typeof resolveAnnotationVisual>;
   aiBoxes: AiBox[];
+  aiBoxById: ReadonlyMap<string, AiBox>;
   fadedAiIds?: Set<string>;
   visibleSortedUserBoxes: Annotation[];
-  visibleUserBoxById: ReadonlyMap<string, Annotation>;
+  userBoxById: ReadonlyMap<string, Annotation>;
   siblingHighlightChildBoxes: Annotation[];
   displayedPredictionMaskRecords: readonly RasterMaskRenderRecord<"prediction">[];
   displayedRasterMaskRecords: readonly RasterMaskRenderRecord<"annotation">[];
@@ -64,9 +65,8 @@ export interface ImageStageAnnotationsLayerProps {
   onUserShapeClick: (id: string, evt?: Konva.KonvaEventObject<MouseEvent>) => void;
   onCommitPolygonGeometry?: (id: string, before: Pt[], after: Pt[]) => void;
   onCommitKeypointGeometry?: (id: string, before: Keypoint[], after: Keypoint[]) => void;
-  gpuActiveKonvaIds?: ReadonlySet<string> | null;
+  konvaAnnotationIds: ReadonlySet<string> | null;
   gpuCommittedLabels?: readonly GpuCommittedLabelBadge[];
-  gpuHandlesCompareTiles?: boolean;
 }
 
 export function ImageStageAnnotationsLayer({
@@ -82,9 +82,10 @@ export function ImageStageAnnotationsLayer({
   fadedOpacity,
   annotationVisual,
   aiBoxes,
+  aiBoxById,
   fadedAiIds,
   visibleSortedUserBoxes,
-  visibleUserBoxById,
+  userBoxById,
   siblingHighlightChildBoxes,
   displayedPredictionMaskRecords,
   displayedRasterMaskRecords,
@@ -104,55 +105,58 @@ export function ImageStageAnnotationsLayer({
   onUserShapeClick,
   onCommitPolygonGeometry,
   onCommitKeypointGeometry,
-  gpuActiveKonvaIds = null,
+  konvaAnnotationIds,
   gpuCommittedLabels = [],
-  gpuHandlesCompareTiles = false,
 }: ImageStageAnnotationsLayerProps) {
   const objectColorState = useObjectColorMode();
   const konvaPredMasks = useMemo(
     () =>
-      gpuActiveKonvaIds
-        ? gpuActiveKonvaIds.size === 0
+      konvaAnnotationIds
+        ? konvaAnnotationIds.size === 0
           ? []
-          : displayedPredictionMaskRecords.filter((record) => gpuActiveKonvaIds.has(record.id))
+          : displayedPredictionMaskRecords.filter((record) => konvaAnnotationIds.has(record.id))
         : displayedPredictionMaskRecords,
-    [displayedPredictionMaskRecords, gpuActiveKonvaIds],
+    [displayedPredictionMaskRecords, konvaAnnotationIds],
   );
   const konvaRasterMasks = useMemo(
     () =>
-      gpuActiveKonvaIds
-        ? gpuActiveKonvaIds.size === 0
+      konvaAnnotationIds
+        ? konvaAnnotationIds.size === 0
           ? []
-          : displayedRasterMaskRecords.filter((record) => gpuActiveKonvaIds.has(record.id))
+          : displayedRasterMaskRecords.filter((record) => konvaAnnotationIds.has(record.id))
         : displayedRasterMaskRecords,
-    [displayedRasterMaskRecords, gpuActiveKonvaIds],
+    [displayedRasterMaskRecords, konvaAnnotationIds],
   );
-  const konvaAiBoxes = useMemo(
-    () =>
-      gpuActiveKonvaIds
-        ? gpuActiveKonvaIds.size === 0
-          ? []
-          : aiBoxes.filter(
-              (box) => box.geometry?.type !== "raster_mask" && gpuActiveKonvaIds.has(box.id),
-            )
-        : aiBoxes.filter((box) => box.geometry?.type !== "raster_mask"),
-    [aiBoxes, gpuActiveKonvaIds],
-  );
+  const konvaAiBoxes = useMemo(() => {
+    if (!konvaAnnotationIds) return aiBoxes.filter(shouldRenderImageAnnotationShape);
+    if (konvaAnnotationIds.size === 0) return [];
+    if (konvaAnnotationIds.size > 64) {
+      return aiBoxes.filter(
+        (box) => konvaAnnotationIds.has(box.id) && shouldRenderImageAnnotationShape(box),
+      );
+    }
+    const picked: AiBox[] = [];
+    for (const id of konvaAnnotationIds) {
+      const box = aiBoxById.get(id);
+      if (box && shouldRenderImageAnnotationShape(box)) picked.push(box);
+    }
+    return picked;
+  }, [aiBoxById, aiBoxes, konvaAnnotationIds]);
   const konvaUserBoxes = useMemo(() => {
-    if (!gpuActiveKonvaIds) return visibleSortedUserBoxes;
-    if (gpuActiveKonvaIds.size === 0) return [];
-    if (gpuActiveKonvaIds.size <= 64) {
+    if (!konvaAnnotationIds) return visibleSortedUserBoxes;
+    if (konvaAnnotationIds.size === 0) return [];
+    if (konvaAnnotationIds.size <= 64) {
       const picked: Annotation[] = [];
-      for (const id of gpuActiveKonvaIds) {
-        const found = visibleUserBoxById.get(id);
-        if (found) picked.push(found);
+      for (const id of konvaAnnotationIds) {
+        const found = userBoxById.get(id);
+        if (found && !found.is_hidden) picked.push(found);
       }
       picked.sort((a, c) => (a.z_order ?? 0) - (c.z_order ?? 0));
       return picked;
     }
-    return visibleSortedUserBoxes.filter((box) => gpuActiveKonvaIds.has(box.id));
-  }, [gpuActiveKonvaIds, visibleSortedUserBoxes, visibleUserBoxById]);
-  const konvaSiblingBoxes = gpuActiveKonvaIds ? [] : siblingHighlightChildBoxes;
+    return visibleSortedUserBoxes.filter((box) => konvaAnnotationIds.has(box.id));
+  }, [konvaAnnotationIds, visibleSortedUserBoxes, userBoxById]);
+  const konvaSiblingBoxes = konvaAnnotationIds ? [] : siblingHighlightChildBoxes;
 
   return (
     <>
@@ -163,7 +167,7 @@ export function ImageStageAnnotationsLayer({
         imageSmoothingEnabled={false}
       >
         {konvaPredMasks.map((record) => {
-          const candidate = aiBoxes.find((box) => box.id === record.id);
+          const candidate = aiBoxById.get(record.id);
           if (!candidate) return null;
           const color = resolveObjectColorForCanvas(candidate.id, candidate.cls, objectColorState);
           return (
@@ -193,7 +197,7 @@ export function ImageStageAnnotationsLayer({
           );
         })}
         {konvaRasterMasks.map((record) => {
-          const annotation = visibleUserBoxById.get(record.id);
+          const annotation = userBoxById.get(record.id);
           const color = resolveObjectColorForCanvas(
             record.id,
             annotation?.cls ?? "mask",
@@ -231,7 +235,7 @@ export function ImageStageAnnotationsLayer({
 
       <MaskCompareTileLayer
         store={maskCompareStore}
-        enabled={!gpuHandlesCompareTiles}
+        enabled={konvaAnnotationIds === null}
         viewport={
           viewportBBox
             ? {

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { VideoChunkSamplesResponse } from "@/types";
 import {
   buildGopPlan,
-  type EncodedVideoDecodePlan,
   type PreciseFrameFallbackReason,
   type VideoGopPlan,
 } from "./videoChunkDemux";
@@ -10,8 +9,8 @@ import { ByteLru } from "./videoByteLru";
 import { VideoGopDecoderSession, type VideoGopSessionIdentity } from "./videoGopDecoderSession";
 import { VideoDecodeWorkerClient, canUseVideoDecodeWorker } from "./videoDecodeWorkerClient";
 import {
-  hasVideoFrameGpuSink,
-  ingestVideoFrameIntoGpuSink,
+  getVideoFrameGpuSink,
+  type VideoFrameGpuResidency,
 } from "../engine-gpu/videoFrameSinkRegistry";
 import { WORKBENCH_LOCAL_DEFAULTS } from "../state/workbenchLocalDefaults";
 import {
@@ -36,9 +35,16 @@ export type DecodedVideoFrameBitmap =
       frameIndex: number;
       bitmap: null;
       gpuResident: true;
+      residency: VideoFrameGpuResidency;
       width: number;
       height: number;
     };
+
+function isCurrentDecodedFrame(
+  entry: DecodedVideoFrameBitmap | undefined,
+): entry is DecodedVideoFrameBitmap {
+  return Boolean(entry && (!entry.gpuResident || entry.residency.isCurrent()));
+}
 
 interface OwnedDecodedVideoFrameBitmap {
   key: string;
@@ -245,6 +251,15 @@ export function useVideoChunkDecoder({
 
   const bumpVersion = useCallback(() => setVersion((v) => v + 1), []);
 
+  const getCurrentFrame = useCallback((key: string): DecodedVideoFrameBitmap | undefined => {
+    const activeFrame = activeBitmapRef.current;
+    if (activeFrame?.key === key && isCurrentDecodedFrame(activeFrame.entry)) {
+      return activeFrame.entry;
+    }
+    const cached = cacheRef.current.peek(key) ?? uncachedBitmapRef.current.get(key)?.entry;
+    return isCurrentDecodedFrame(cached) ? cached : undefined;
+  }, []);
+
   const ownedBitmapCount = useCallback(
     () =>
       cacheRef.current.size +
@@ -408,10 +423,7 @@ export function useVideoChunkDecoder({
       }
       const normalizedFrame = Math.max(0, Math.round(args.targetFrameIndex));
       const key = chunkDecoderCacheKey(taskId, normalizedFrame, resourceKey);
-      const cached =
-        activeBitmapRef.current?.key === key
-          ? activeBitmapRef.current.entry
-          : (cacheRef.current.peek(key) ?? uncachedBitmapRef.current.get(key)?.entry);
+      const cached = getCurrentFrame(key);
       if (cached) {
         if (args.retainUncached ?? true) {
           setDiagnostics((cur) => ({
@@ -518,8 +530,7 @@ export function useVideoChunkDecoder({
           typeof performance !== "undefined" ? Math.round(performance.now() - startedAt) : 0;
         let sessionStats = session.getStats();
         if (!outcome.ok && outcome.reason === "supplemental_cached") {
-          const supplemental =
-            cacheRef.current.peek(key) ?? uncachedBitmapRef.current.get(key)?.entry ?? null;
+          const supplemental = getCurrentFrame(key);
           if (supplemental) {
             if (args.retainUncached ?? true) {
               setDiagnostics((cur) => ({
@@ -645,7 +656,7 @@ export function useVideoChunkDecoder({
         if (inFlightRef.current.get(key) === promise) inFlightRef.current.delete(key);
       }
     },
-    [active, remember, taskId, resourceKey],
+    [active, getCurrentFrame, remember, taskId, resourceKey],
   );
 
   const decodeChunkFrame = useCallback(
@@ -660,6 +671,7 @@ export function useVideoChunkDecoder({
       retainUncached?: boolean;
       allowReset?: boolean;
       signal?: AbortSignal;
+      isCurrent?: () => boolean;
     }): Promise<
       VideoChunkDecodeResult & {
         demuxMs?: number;
@@ -673,10 +685,7 @@ export function useVideoChunkDecoder({
       }
       const normalizedFrame = Math.max(0, Math.round(args.targetFrameIndex));
       const key = chunkDecoderCacheKey(taskId, normalizedFrame, resourceKey);
-      const cached =
-        activeBitmapRef.current?.key === key
-          ? activeBitmapRef.current.entry
-          : (cacheRef.current.peek(key) ?? uncachedBitmapRef.current.get(key)?.entry);
+      const cached = getCurrentFrame(key);
       if (cached) {
         if (args.retainUncached ?? true) {
           setDiagnostics((cur) => ({
@@ -696,7 +705,21 @@ export function useVideoChunkDecoder({
         const lifecycleGeneration = lifecycleGenerationRef.current;
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const sinkScope = gpuSinkScopeKeyRef.current;
-        if ((args.retainUncached ?? true) && hasVideoFrameGpuSink(sinkScope)) {
+        const isCurrent = () =>
+          mountedRef.current &&
+          lifecycleGenerationRef.current === lifecycleGeneration &&
+          taskIdRef.current === taskId &&
+          resourceKeyRef.current === resourceKey &&
+          gpuSinkScopeKeyRef.current === sinkScope &&
+          !args.signal?.aborted &&
+          (args.isCurrent?.() ?? true);
+        const replacingResident =
+          activeBitmapRef.current?.key === key && activeBitmapRef.current.entry.gpuResident;
+        const sink =
+          (args.retainUncached ?? true) && !replacingResident
+            ? getVideoFrameGpuSink(sinkScope)
+            : undefined;
+        if (sink) {
           const directResult = await workerClient.decodeVideoFrame({
             chunkKey: args.chunkKey,
             chunkBytes: args.chunkBytes,
@@ -709,32 +732,22 @@ export function useVideoChunkDecoder({
             signal: args.signal,
           });
           if (directResult.ok) {
-            const isCurrent =
-              mountedRef.current &&
-              lifecycleGenerationRef.current === lifecycleGeneration &&
-              taskIdRef.current === taskId &&
-              resourceKeyRef.current === resourceKey;
-            let ingested = false;
-            try {
-              if (isCurrent) {
-                ingested = ingestVideoFrameIntoGpuSink(sinkScope, {
-                  frameIndex: normalizedFrame,
-                  videoFrame: directResult.videoFrame,
-                  width: directResult.width,
-                  height: directResult.height,
-                });
-              }
-            } finally {
+            if (!isCurrent()) {
               closeFrame(directResult.videoFrame);
-            }
-            if (!isCurrent) {
               return { bitmap: null, fallbackReason: "stale_request" };
             }
-            if (ingested) {
+            const residency = sink.ingest({
+              frameIndex: normalizedFrame,
+              videoFrame: directResult.videoFrame,
+              width: directResult.width,
+              height: directResult.height,
+            });
+            if (residency?.isCurrent()) {
               const entry: DecodedVideoFrameBitmap = {
                 frameIndex: normalizedFrame,
                 bitmap: null,
                 gpuResident: true,
+                residency,
                 width: directResult.width,
                 height: directResult.height,
               };
@@ -780,12 +793,7 @@ export function useVideoChunkDecoder({
           signal: args.signal,
         });
         if (workerResult.ok) {
-          const isCurrent =
-            mountedRef.current &&
-            lifecycleGenerationRef.current === lifecycleGeneration &&
-            taskIdRef.current === taskId &&
-            resourceKeyRef.current === resourceKey;
-          if (!isCurrent) {
+          if (!isCurrent()) {
             closeBitmap(workerResult.bitmap);
             return { bitmap: null, fallbackReason: "stale_request" };
           }
@@ -858,7 +866,7 @@ export function useVideoChunkDecoder({
         codec: plan.config.codec,
       };
     },
-    [active, decodePlan, getWorkerClient, remember, resourceKey, taskId],
+    [active, decodePlan, getCurrentFrame, getWorkerClient, remember, resourceKey, taskId],
   );
 
   const decodeKeyframePreview = useCallback(
@@ -885,15 +893,19 @@ export function useVideoChunkDecoder({
       const key = chunkDecoderCacheKey(taskId, normalizedFrame, resourceKey);
       const cache = cacheRef.current;
       let owned: OwnedDecodedVideoFrameBitmap | null = null;
-      if (activeBitmapRef.current?.key === key) {
-        owned = activeBitmapRef.current;
+      const activeFrame = activeBitmapRef.current;
+      if (activeFrame?.key === key && isCurrentDecodedFrame(activeFrame.entry)) {
+        owned = activeFrame;
       } else {
         const cached = cache.take(key);
         if (cached) {
           owned = { key, entry: cached.value, bytes: cached.bytes };
         } else {
-          owned = uncachedBitmapRef.current.get(key) ?? null;
-          if (owned) uncachedBitmapRef.current.delete(key);
+          const uncached = uncachedBitmapRef.current.get(key);
+          if (uncached) {
+            uncachedBitmapRef.current.delete(key);
+            if (isCurrentDecodedFrame(uncached.entry)) owned = uncached;
+          }
         }
       }
       if (owned) {

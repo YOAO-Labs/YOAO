@@ -362,13 +362,21 @@ export function useWorkbenchMaskAndVideoSam({
   const openAnnotationConversion = useCallback(
     (annotationIds: string | string[]) => {
       const ids = Array.isArray(annotationIds) ? annotationIds : [annotationIds];
-      const annotations = ids
-        .map((id) => annotationsRef.current.find((item) => item.id === id))
-        .filter((item): item is AnnotationResponse => item !== undefined);
-      if (!taskId || annotations.length !== ids.length) {
+      const needed = new Set(ids);
+      const byId = new Map<string, AnnotationResponse>();
+      for (const annotation of annotationsRef.current) {
+        if (!needed.delete(annotation.id)) continue;
+        byId.set(annotation.id, annotation);
+        if (needed.size === 0) break;
+      }
+      if (!taskId || needed.size > 0) {
         pushToast({ msg: "转换条件未就绪", sub: "请刷新标注后重试", kind: "warning" });
         return;
       }
+      const annotations = ids.flatMap((id) => {
+        const annotation = byId.get(id);
+        return annotation ? [annotation] : [];
+      });
       const sourceTypes = new Set(annotations.map((item) => item.geometry.type));
       if (sourceTypes.size !== 1) {
         pushToast({ msg: "批量转换要求来源类型一致", kind: "warning" });

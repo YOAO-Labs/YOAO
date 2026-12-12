@@ -44,6 +44,10 @@ class DatasetUploadIntent(Base):
 
     __table_args__ = (
         CheckConstraint(
+            "file_type IN ('image', 'video', 'point_cloud', 'other')",
+            name="dataset_upload_intents_file_type_check",
+        ),
+        CheckConstraint(
             "state IN ('pending', 'completed', 'discarded')",
             name="ck_dataset_upload_intents_state",
         ),

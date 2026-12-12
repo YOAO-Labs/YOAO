@@ -76,6 +76,8 @@ import {
   type SceneMeasurementPath,
 } from "./PointCloudScene";
 import { usePointCloudScene } from "./usePointCloudScene";
+import { PointMaskBrushStroke } from "./pointMaskBrushStroke";
+import type { PointCloudColorMode } from "./geometry/pointcloudFrame";
 import { ContextMenu } from "@/components/ui/ContextMenu";
 import { openCanvasMenuFromKey, useCanvasContextMenu } from "../../stage/useCanvasContextMenu";
 import {
@@ -208,7 +210,6 @@ import {
   psrToForm,
   resolveBox3dDefaultSize,
   selectDeletableThreeDAnnotations,
-  sortedIndices,
   type PsrField,
 } from "./ThreeDWorkbench.helpers";
 
@@ -452,6 +453,8 @@ export function ThreeDWorkbench({
   const [triFloatBounds, setTriFloatBounds] = useState<FloatingPanelBounds | null>(null);
   const pointSize = workbenchPointcloud.pointSize;
   const colorizeOn = workbenchPointcloud.colorizeWithCamera;
+  const [baseColorMode, setBaseColorMode] =
+    useState<Exclude<PointCloudColorMode, "camera_rgb">>("height");
   const colorAdjust: ColorAdjust = useMemo(
     () => ({
       contrast: workbenchPointcloud.colorizeContrast,
@@ -1144,6 +1147,16 @@ export function ThreeDWorkbench({
     persistCameraView: workbenchPointcloud.persistCameraView,
     playbackActive,
     pointCloudUrl: displayManifest?.point_cloud_url ?? undefined,
+    pointCloudTaskId: displayManifest?.task_id,
+    pointCloudLodUrl:
+      pointMasking ||
+      selectedPointMask ||
+      measuring ||
+      colorizeOn ||
+      depthOn ||
+      baseColorMode !== "height"
+        ? null
+        : displayManifest?.point_cloud_lod_url,
     deferPointCloudDisplay: false,
     continuityKey: displayManifest?.scene_id ?? displayManifest?.task_id ?? taskId,
     axisConvention: displayManifest?.axis_convention ?? axisConvention,
@@ -1161,6 +1174,12 @@ export function ThreeDWorkbench({
   });
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
+  const pointCloudReadyForTool =
+    !!stats &&
+    !pointCloudLoading &&
+    !!activePointCloudUrl &&
+    loadedPointCloudUrl === activePointCloudUrl &&
+    displayManifest?.task_id === taskId;
   useEffect(() => {
     if (taskId && stats && !pointCloudLoading && loadedPointCloudUrl === activePointCloudUrl) {
       markWorkbenchPrimaryAssetReady(taskId);
@@ -1530,6 +1549,7 @@ export function ThreeDWorkbench({
         !scene ||
         !selectedBox ||
         !selectedPsrEditable ||
+        !pointCloudReadyForTool ||
         !writeAllowedRef.current ||
         selectedAnn?.geometry?.type !== "box_3d" ||
         selectedAnn.version === undefined ||
@@ -1614,6 +1634,7 @@ export function ThreeDWorkbench({
       hasPendingPatch,
       historyBusy,
       isSaving,
+      pointCloudReadyForTool,
       pushHistory,
       pushToast,
       rendererMode,
@@ -1816,7 +1837,7 @@ export function ThreeDWorkbench({
 
   const applyPointMaskSelection = useCallback(
     (selected: PointMaskSelection | null, subtract: boolean) => {
-      if (!writeAllowedRef.current) return;
+      if (!writeAllowedRef.current || !pointCloudReadyForTool) return;
       if (!selected || selected.pointIndices.length === 0) return;
       const scene = sceneRef.current;
       const otherMasks = pointMasks.map((ann) => ({
@@ -1919,6 +1940,7 @@ export function ThreeDWorkbench({
       onSetThreeDTool("select");
     },
     [
+      pointCloudReadyForTool,
       selectedPointMaskEditable,
       selectedId,
       selectedPointMask,
@@ -1958,37 +1980,13 @@ export function ThreeDWorkbench({
     [applyPointMaskSelection, pointMaskDepthGate],
   );
 
-  const brushAccumulatorRef = useRef<{
-    indices: Set<number>;
-    decimateStride: number;
-    sourcePointCount: number;
-    subtract: boolean;
+  const applyPointMaskSelectionRef = useRef(applyPointMaskSelection);
+  applyPointMaskSelectionRef.current = applyPointMaskSelection;
+  const brushStrokeRef = useRef<{
+    stroke: PointMaskBrushStroke;
+    isCurrent: () => boolean;
+    last: ScreenPoint;
   } | null>(null);
-
-  const sampleBrushStroke = useCallback(
-    (clientX: number, clientY: number) => {
-      const scene = sceneRef.current;
-      const acc = brushAccumulatorRef.current;
-      if (!scene || !acc) return;
-      const res = scene.selectPointMaskInScreenDisc(
-        clientX,
-        clientY,
-        pointMaskBrushRadiusPx,
-        pointMaskDepthGate,
-      );
-      if (!res) return;
-      acc.decimateStride = res.decimateStride;
-      acc.sourcePointCount = res.sourcePointCount;
-      for (const idx of res.pointIndices) acc.indices.add(idx);
-      const preview = new Set(selectedPointMask?.point_indices ?? []);
-      for (const idx of acc.indices) {
-        if (acc.subtract) preview.delete(idx);
-        else preview.add(idx);
-      }
-      scene.highlightPointMask(sortedIndices(preview));
-    },
-    [pointMaskBrushRadiusPx, pointMaskDepthGate, selectedPointMask?.point_indices],
-  );
 
   const finishPointMaskPolygon = useCallback(
     (subtract: boolean) => {
@@ -2079,6 +2077,38 @@ export function ThreeDWorkbench({
     h: number;
   } | null>(null);
   const [previewPath, setPreviewPath] = useState<ScreenPoint[]>([]);
+  const cancelSelectionDrag = useCallback(() => {
+    boxSelectStartRef.current = null;
+    sceneRef.current?.setBoxSelecting(false);
+    setIsBoxSelecting(false);
+    setPreviewRect(null);
+    setPreviewPath([]);
+    lassoPointsRef.current = [];
+    brushStrokeRef.current?.stroke.cancel();
+    brushStrokeRef.current = null;
+  }, []);
+  useLayoutEffect(() => {
+    return () => {
+      if (brushStrokeRef.current) cancelSelectionDrag();
+    };
+  }, [
+    cancelSelectionDrag,
+    originalOwner,
+    taskId,
+    selectedId,
+    selectedAnn?.version,
+    selectedPointMask,
+    selectedPointMaskEditable,
+    pointMaskPlaceClass,
+    pointMasking,
+    pointMaskSelectMode,
+    pointMaskDrawMode,
+    pointMaskDepthGate,
+    pointMaskBrushRadiusPx,
+    pointCloudReadyForTool,
+    rendererStatus,
+    stats,
+  ]);
 
   const handleViewportMouseDown = (e: React.MouseEvent) => {
     if (e.target !== viewportRef.current && !(e.target instanceof HTMLCanvasElement)) return;
@@ -2100,21 +2130,41 @@ export function ThreeDWorkbench({
       return;
     }
     if (e.button === 0 && (placing || pointMaskDragMode)) {
-      if (placing) setBoxCreationIssue(null);
-      sceneRef.current?.setBoxSelecting(true);
-      boxSelectStartRef.current = { x: e.clientX, y: e.clientY };
+      if (pointMasking && (!pointCloudReadyForTool || !writeAllowedRef.current)) return;
       if (pointMasking && pointMaskSelectMode === "brush") {
-        brushAccumulatorRef.current = {
-          indices: new Set<number>(),
-          decimateStride: 1,
-          sourcePointCount: stats?.totalPoints ?? 0,
+        const scene = sceneRef.current;
+        const generation = scene?.getPointMaskSourceGeneration();
+        if (!scene || generation == null || brushStrokeRef.current) return;
+        const isCurrent = () =>
+          sceneRef.current === scene &&
+          scene.getPointMaskSourceGeneration() === generation &&
+          originalOwner === originalOwnerKey();
+        const stroke = new PointMaskBrushStroke({
           subtract: e.altKey,
-        };
-        sampleBrushStroke(e.clientX, e.clientY);
+          initialIndices: selectedPointMask?.point_indices ?? null,
+          sample: (x, y, signal) =>
+            isCurrent()
+              ? scene.selectPointMaskInScreenDiscAsync(
+                  x,
+                  y,
+                  pointMaskBrushRadiusPx,
+                  pointMaskDepthGate,
+                  signal,
+                )
+              : Promise.resolve(null),
+          onPreview: (indices) => {
+            if (isCurrent()) scene.highlightPointMask(indices);
+          },
+        });
+        brushStrokeRef.current = { stroke, isCurrent, last: { x: e.clientX, y: e.clientY } };
+        stroke.append(e.clientX, e.clientY);
       } else {
         lassoPointsRef.current =
           pointMaskSelectMode === "lasso" ? [{ x: e.clientX, y: e.clientY }] : [];
       }
+      if (placing) setBoxCreationIssue(null);
+      sceneRef.current?.setBoxSelecting(true);
+      boxSelectStartRef.current = { x: e.clientX, y: e.clientY };
       setIsBoxSelecting(true);
     }
   };
@@ -2128,7 +2178,21 @@ export function ThreeDWorkbench({
       const r = wrap.getBoundingClientRect();
       if (pointMasking && pointMaskSelectMode === "brush") {
         setPointMaskCursor({ x: e.clientX - r.left, y: e.clientY - r.top });
-        sampleBrushStroke(e.clientX, e.clientY);
+        const active = brushStrokeRef.current;
+        if (active) {
+          const { x, y } = active.last;
+          const dx = e.clientX - x;
+          const dy = e.clientY - y;
+          const distance = Math.hypot(dx, dy);
+          const spacing = Math.max(4, pointMaskBrushRadiusPx * 0.5);
+          if (distance >= spacing) {
+            const steps = Math.ceil(distance / spacing);
+            for (let step = 1; step <= steps; step += 1) {
+              active.stroke.append(x + (dx * step) / steps, y + (dy * step) / steps);
+            }
+            active.last = { x: e.clientX, y: e.clientY };
+          }
+        }
         return;
       }
       if (pointMasking && pointMaskSelectMode === "lasso") {
@@ -2149,63 +2213,59 @@ export function ThreeDWorkbench({
     };
     const onUp = (e: MouseEvent) => {
       const start = boxSelectStartRef.current;
-      boxSelectStartRef.current = null;
-      sceneRef.current?.setBoxSelecting(false);
-      setIsBoxSelecting(false);
-      setPreviewRect(null);
-      setPreviewPath([]);
-      if (!start) return;
-      if (pointMasking && pointMaskSelectMode === "brush") {
-        const acc = brushAccumulatorRef.current;
-        brushAccumulatorRef.current = null;
-        if (acc && acc.indices.size > 0) {
-          applyPointMaskSelection(
-            {
-              pointIndices: sortedIndices(acc.indices),
-              decimateStride: acc.decimateStride,
-              sourcePointCount: acc.sourcePointCount,
-            },
-            acc.subtract,
-          );
+      if (e.button !== 0 || !start) return;
+      const active = brushStrokeRef.current;
+      if (active) {
+        boxSelectStartRef.current = null;
+        if (active.last.x !== e.clientX || active.last.y !== e.clientY) {
+          active.stroke.append(e.clientX, e.clientY);
         }
+        void active.stroke.finish().then(
+          (selection) => {
+            if (brushStrokeRef.current !== active) return;
+            cancelSelectionDrag();
+            if (active.isCurrent()) {
+              applyPointMaskSelectionRef.current(selection, active.stroke.subtract);
+            }
+          },
+          () => {
+            if (brushStrokeRef.current !== active) return;
+            cancelSelectionDrag();
+            if (active.isCurrent()) pushToast({ msg: "未能选取笔刷范围，请重试", kind: "warning" });
+          },
+        );
         return;
       }
+      const lassoPoints = lassoPointsRef.current;
+      cancelSelectionDrag();
       const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
       if (dist <= DRAG_CLICK_TOL) {
         if (placing) handlePlace(e.clientX, e.clientY);
       } else if (placing) {
         handleBoxSelect(start, { x: e.clientX, y: e.clientY });
       } else if (pointMasking && pointMaskSelectMode === "lasso") {
-        const points = lassoPointsRef.current;
-        lassoPointsRef.current = [];
-        handlePointMaskPolygonSelect(points, e.altKey);
+        handlePointMaskPolygonSelect(lassoPoints, e.altKey);
       } else if (pointMasking) {
         handlePointMaskRectSelect(start, { x: e.clientX, y: e.clientY }, e.altKey);
       }
     };
-    const cancel = () => {
-      boxSelectStartRef.current = null;
-      sceneRef.current?.setBoxSelecting(false);
-      setIsBoxSelecting(false);
-      setPreviewRect(null);
-      setPreviewPath([]);
-      lassoPointsRef.current = [];
-      brushAccumulatorRef.current = null;
-      sceneRef.current?.highlightPointMask(selectedPointMask?.point_indices ?? null);
-    };
     const onCancelKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
-      if (e.key === "Escape") cancel();
+      if (e.key === "Escape") cancelSelectionDrag();
     };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      cancel();
+      cancelSelectionDrag();
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     window.addEventListener("keydown", onCancelKey);
     window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("blur", cancelSelectionDrag);
+    window.addEventListener("pointercancel", cancelSelectionDrag);
     return () => {
+      window.removeEventListener("pointercancel", cancelSelectionDrag);
+      window.removeEventListener("blur", cancelSelectionDrag);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("keydown", onCancelKey);
@@ -2220,9 +2280,9 @@ export function ThreeDWorkbench({
     handleBoxSelect,
     handlePointMaskRectSelect,
     handlePointMaskPolygonSelect,
-    sampleBrushStroke,
-    applyPointMaskSelection,
-    selectedPointMask?.point_indices,
+    pointMaskBrushRadiusPx,
+    cancelSelectionDrag,
+    pushToast,
   ]);
 
   const handleViewportMouseMove = (e: React.MouseEvent) => {
@@ -2319,7 +2379,7 @@ export function ThreeDWorkbench({
         return;
       }
       const hit = sceneRef.current?.pickPoint(e.clientX, e.clientY) ?? null;
-      if (!hit) {
+      if (!hit || hit.pointIndex === null || !pointCloudReadyForTool) {
         pushToast({ msg: "未命中点云，请放大后重试", kind: "" });
         return;
       }
@@ -2327,7 +2387,8 @@ export function ThreeDWorkbench({
         pushToast({ msg: "该点已经是当前路径的最后一个锚点", kind: "" });
         return;
       }
-      setMeasurementDraft((previous) => [...previous, hit]);
+      const anchor = { pointIndex: hit.pointIndex, position: hit.position };
+      setMeasurementDraft((previous) => [...previous, anchor]);
       return;
     }
     if (pointMaskPolygonMode) {
@@ -2718,10 +2779,12 @@ export function ThreeDWorkbench({
       setCalibrationSheetOpen(false);
     }
   }, [enlargedRole]);
-  const pointPositions = useMemo(
-    () => (stats ? (sceneRef.current?.getPointPositions() ?? null) : null),
-    [stats],
-  );
+  const pointPositions = useMemo(() => {
+    const scene = sceneRef.current;
+    return stats && scene?.getPointMaskSourceGeneration() != null
+      ? scene.getPointPositions()
+      : null;
+  }, [stats]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -2903,6 +2966,8 @@ export function ThreeDWorkbench({
     rendererStatus,
     stats,
     selectedBox,
+    baseColorMode,
+    setBaseColorMode,
     colorizeOn,
     cameraCount: cameras.length,
     cameraPresentation,

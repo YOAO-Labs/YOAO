@@ -286,22 +286,33 @@ export function buildWorkbenchDialogProps(params: BuildWorkbenchDialogPropsParam
   };
   const aiPopoverBatchEligibleCount = diffMode === "final" ? 0 : batchEligibleCount;
 
-  const selectedMaskJoinCandidates = [
-    ...new Set([...(selectedId ? [selectedId] : []), ...selectedIds]),
-  ]
-    .map((id) => visibleAnnotationsData.find((annotation) => annotation.id === id))
-    .filter((annotation): annotation is AnnotationResponse => !!annotation)
-    .filter((annotation) => annotation.class_name === maskToolbarSelection?.class_name)
-    .filter((annotation) => !annotation.is_locked)
-    .filter((annotation) => !nativeMaskTrackLocallyLocked(annotation))
-    .filter((annotation) =>
-      isVideoTask
-        ? annotation.geometry.type === "video_track_mask" &&
-          resolveVideoMaskTrackAtFrame(annotation.geometry, videoFrameIndex) !== null
-        : annotation.geometry.type === "raster_mask",
-    );
-  const canPrepareMaskJoin =
-    selectedMaskJoinCandidates.length >= 2 && (!isVideoTask || currentVideoSegment !== null);
+  let canPrepareMaskJoin = false;
+  if (maskToolbarSelection && selectedIds.length > 0 && (!isVideoTask || currentVideoSegment)) {
+    const selected = new Set(selectedIds);
+    if (selectedId) selected.add(selectedId);
+    if (selected.size >= 2) {
+      let eligibleCount = 0;
+      for (const annotation of visibleAnnotationsData) {
+        if (
+          !selected.has(annotation.id) ||
+          annotation.class_name !== maskToolbarSelection.class_name ||
+          annotation.is_locked ||
+          nativeMaskTrackLocallyLocked(annotation)
+        ) {
+          continue;
+        }
+        const geometry = annotation.geometry;
+        const eligible = isVideoTask
+          ? geometry.type === "video_track_mask" &&
+            resolveVideoMaskTrackAtFrame(geometry, videoFrameIndex) !== null
+          : geometry.type === "raster_mask";
+        if (eligible && ++eligibleCount === 2) {
+          canPrepareMaskJoin = true;
+          break;
+        }
+      }
+    }
+  }
 
   const propagateDialogProps: ComponentProps<typeof VideoTrackerPropagateDialog> = {
     open: Boolean(propagateDialog),

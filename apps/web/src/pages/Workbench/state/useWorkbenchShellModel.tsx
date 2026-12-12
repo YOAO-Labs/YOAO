@@ -117,7 +117,7 @@ import { useSessionStats } from "./useSessionStats";
 import { useToolBindings, classesForUnit } from "./useToolBindings";
 import { useVideoIssueNavigation } from "./useVideoIssueNavigation";
 import { useVideoToolCommands } from "./useVideoToolCommands";
-import { useViewportTransform } from "./useViewportTransform";
+import { createImageViewportStore } from "./useViewportTransform";
 import { useWorkbenchAiRequest } from "./useWorkbenchAiRequest";
 import { useWorkbenchHotkeys } from "./useWorkbenchHotkeys";
 import {
@@ -451,7 +451,8 @@ export function useWorkbenchShellModel({
   const currentTaskId = s.currentTaskId;
   const setCurrentTaskId = s.setCurrentTaskId;
   const setSelectedId = s.setSelectedId;
-  const { vp, setVp } = useViewportTransform();
+  const [imageViewport] = useState(createImageViewportStore);
+  const setVp = imageViewport.setState;
   const [fitTick, setFitTick] = useState(0);
   const cursorStore = useMemo(() => createWorkbenchCursorStore(), []);
   useEffect(() => () => cursorStore.dispose(), [cursorStore]);
@@ -1045,25 +1046,22 @@ export function useWorkbenchShellModel({
       ? videoIssueNavigation.retry
       : issuePins.retryIssueNavigation;
   const cancelVideoIssueNavigation = videoIssueNavigation.cancel;
+  const { closeIssueCreate, onSeekIssueFrame: seekIssueFrame } = issuePins;
+  const issueItems = issuePins.issuesQuery.data?.items;
   const onSeekIssueFrame = useCallback(
     async (frame: number) => {
-      const issue = issuePins.issuesQuery.data?.items.find(
+      const issue = issueItems?.find(
         (item) => item.anchor_position?.frame === frame && item.anchor_type === "pixel",
       );
       if (issue) {
-        issuePins.closeIssueCreate();
+        closeIssueCreate();
         useActiveIssueStore.getState().focusIssue(issue);
       } else {
         cancelVideoIssueNavigation();
-        await issuePins.onSeekIssueFrame(frame);
+        await seekIssueFrame(frame);
       }
     },
-    [
-      issuePins.issuesQuery.data,
-      issuePins.closeIssueCreate,
-      cancelVideoIssueNavigation,
-      issuePins.onSeekIssueFrame,
-    ],
+    [issueItems, closeIssueCreate, cancelVideoIssueNavigation, seekIssueFrame],
   );
   const submitTaskMut = useSubmitTask();
   const {
@@ -1225,14 +1223,7 @@ export function useWorkbenchShellModel({
     collectBox,
     exemplarOutputMode: s.exemplarOutputMode,
   });
-  const {
-    activeAiTool,
-    maskToolActive,
-    interactiveBackendId,
-    sam,
-    samCandidateDisplayGeom,
-    interactiveVariantSlice,
-  } = interactiveAi;
+  const { activeAiTool, maskToolActive, sam, samCandidateDisplayGeom } = interactiveAi;
 
   const { handleFillAttribute, handleEnsureAttributeFields, projectAttributeKeys } =
     useWorkbenchProjectAttributes({
@@ -1306,19 +1297,7 @@ export function useWorkbenchShellModel({
     imageReadPending: Boolean(imageReadPending),
     history,
   });
-  const {
-    online,
-    queueCount,
-    queueReady,
-    queueScope,
-    syncError,
-    enqueueOnError,
-    flushOne: executeOp,
-    flushAll: flushOffline,
-    drawerOpen: offlineDrawerOpen,
-    openDrawer: openOfflineDrawer,
-    closeDrawer: closeOfflineDrawer,
-  } = offlineQ;
+  const { online, queueCount, queueReady, syncError, enqueueOnError } = offlineQ;
 
   const businessLockedForActions =
     projectWriteBlocked ||
@@ -1622,16 +1601,10 @@ export function useWorkbenchShellModel({
   const {
     aiBoxes,
     batchEligibleCount,
-    predictionSourceFilter,
-    aiTakeoverRate,
-    dimmedAiIds,
     clipboard,
     batchChanging,
-    batchChangeToolUnitId,
     setBatchChanging,
-    batchChangeTarget,
     samPendingGeom,
-    samDefaultClass,
     handlePickMaskPendingClass,
     handleCancelMaskPendingClass,
     optimisticEnqueueCreate,
@@ -1640,39 +1613,19 @@ export function useWorkbenchShellModel({
     submitPolyline,
     handleDeleteBox: handleDeleteBoxNow,
     handlePatchShapeFlag,
-    handleCommitMove,
-    handleCommitResize,
-    handleCommitPolygonGeometry,
-    handleCommitKeypointGeometry,
     polygonDraftPoints,
     setPolygonDraftPoints,
     polygonHandle,
-    polylineHandle,
-    keypointHandle,
     handleBatchDelete: handleBatchDeleteNow,
     handleBatchPatchFlag,
     handleJoinSelectedPolygons,
-    handleCropSelectedPolygons,
     handleStartBatchChangeClass,
-    handleCommitBatchChangeClass,
-    handleCancelBatchChange,
     handleRejectPrediction,
     handleAcceptPrediction,
     handleRefinePrediction,
-    handleRefineSamCandidate,
-    handleRefineUserPolygon,
     commitMaskAsPolygon,
     cancelMaskEdit,
-    handleAcceptAll,
-    handleCommitDrawing,
-    createRotatedBbox,
-    handleCommitRotateBbox,
     handleStartChangeClass,
-    handleCommitChangeClass,
-    handleChangeClassKeepOpen,
-    handleCancelChangeClass,
-    handleSamCommitClass,
-    handleSamCancelClass,
   } = imageActions;
 
   const selectionAndContinuous = useWorkbenchSelectionAndContinuous({
@@ -2423,7 +2376,6 @@ export function useWorkbenchShellModel({
     workbenchSettingsOpen,
     navigateTask,
     handleSubmitTask,
-    currentVideoSegment,
     navigateFromNotification,
     maskEditor,
     hasPendingMaskDraft,
@@ -2463,8 +2415,7 @@ export function useWorkbenchShellModel({
     nudgeMap,
     pendingGeomMap,
     userBoxes,
-    vp,
-    setVp,
+    imageViewport,
     secondaryBarHidden,
     setSecondaryBarHidden,
     canUseSecondaryInference,

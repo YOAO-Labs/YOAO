@@ -1,23 +1,18 @@
 import { originalOwnerKey } from "@/api/originals";
 import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
-import type { ImagePyramidManifestV1 } from "./imagePyramid";
 import type { DecodedImageTile } from "./imageTileScheduler";
-
-type WorkerResponse =
-  | { id: number; ok: true; op: "probe"; manifest: ImagePyramidManifestV1 }
-  | { id: number; ok: true; op: "decodeTile"; bitmap: ImageBitmap; width: number; height: number }
-  | { id: number; ok: true; op: "ack" }
-  | { id: number; ok: false; error: string };
-
-interface PendingCall {
-  resolve: (res: WorkerResponse | null) => void;
-  cancelled: boolean;
-}
+import {
+  CLIENT_TIFF_CACHE_VERSION,
+  type ClientTiffDisplay,
+  type ClientTiffOperation,
+  type ClientTiffWorkerRequest,
+  type ClientTiffWorkerResponse,
+} from "./clientTileFallback.protocol";
 
 let workerRef: Worker | null = null;
 let workerFailed = false;
 let nextId = 1;
-const pending = new Map<number, PendingCall>();
+const pending = new Map<number, (response: ClientTiffWorkerResponse | null) => void>();
 
 function ensureWorker(): Worker | null {
   if (workerFailed || typeof window === "undefined" || typeof Worker === "undefined") return null;
@@ -26,29 +21,17 @@ function ensureWorker(): Worker | null {
     const worker = new Worker(new URL("./clientTileFallback.worker.ts", import.meta.url), {
       type: "module",
     });
-    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-      const res = event.data;
-      const call = pending.get(res.id);
-      if (!call) {
-        if (res.ok && res.op === "decodeTile") res.bitmap.close();
-        return;
-      }
-      pending.delete(res.id);
-      if (call.cancelled) {
-        if (res.ok && res.op === "decodeTile") res.bitmap.close();
-        call.resolve(null);
-        return;
-      }
-      call.resolve(res);
+    worker.onmessage = (event: MessageEvent<ClientTiffWorkerResponse>) => {
+      const response = event.data;
+      const finish = pending.get(response.id);
+      if (finish) finish(response);
+      else if (response.ok && response.op === "decodeTile") response.bitmap.close();
     };
     worker.onerror = () => {
       workerFailed = true;
       worker.terminate();
-      if (workerRef === worker) workerRef = null;
-      for (const [id, call] of pending.entries()) {
-        pending.delete(id);
-        call.resolve(null);
-      }
+      workerRef = null;
+      for (const finish of pending.values()) finish(null);
     };
     workerRef = worker;
     return worker;
@@ -59,49 +42,71 @@ function ensureWorker(): Worker | null {
 }
 
 function sendWorker(
-  payload: Record<string, unknown>,
+  operation: ClientTiffOperation,
   signal?: AbortSignal,
-): Promise<WorkerResponse | null> {
+): Promise<ClientTiffWorkerResponse | null> {
   if (signal?.aborted) return Promise.resolve(null);
   const worker = ensureWorker();
   if (!worker) return Promise.resolve(null);
   const id = nextId++;
   return new Promise((resolve) => {
-    const call: PendingCall = { resolve, cancelled: false };
-    pending.set(id, call);
     const onAbort = () => {
-      call.cancelled = true;
-      resolve(null);
+      finish(null);
+      const cancel: ClientTiffWorkerRequest = { id, op: "cancel" };
+      worker.postMessage(cancel);
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const orig = call.resolve;
-    call.resolve = (res) => {
-      signal?.removeEventListener("abort", onAbort);
-      orig(res);
-    };
-    try {
-      worker.postMessage({ ...payload, id });
-    } catch {
+    const finish = (response: ClientTiffWorkerResponse | null) => {
       pending.delete(id);
       signal?.removeEventListener("abort", onAbort);
-      resolve(null);
+      resolve(response);
+    };
+    pending.set(id, finish);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const request: ClientTiffWorkerRequest = { ...operation, id };
+      worker.postMessage(request);
+    } catch {
+      finish(null);
     }
   });
 }
 
 export function isClientTiffCandidateUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
-  return /\.(?:tif|tiff)(?:$|[?#])/i.test(url);
+  return !!url && /\.(?:tif|tiff)(?:$|[?#])/i.test(url);
 }
 
 export async function probeClientTiffManifest(
   url: string,
   sourceFingerprint: string,
   signal?: AbortSignal,
-): Promise<ImagePyramidManifestV1 | null> {
-  const res = await sendWorker({ op: "probe", url, sourceFingerprint }, signal);
-  if (!res || !res.ok || res.op !== "probe") return null;
-  return res.manifest;
+) {
+  const response = await sendWorker({ op: "probe", url, sourceFingerprint }, signal);
+  return response?.ok && response.op === "probe" ? response.probe : null;
+}
+
+export async function readClientTiffOverview(url: string, signal: AbortSignal) {
+  const response = await sendWorker({ op: "readOverview", url }, signal);
+  return response?.ok && response.op === "readOverview" ? response.samples : null;
+}
+
+function decodedBitmap(bitmap: ImageBitmap): DecodedImageTile {
+  return {
+    image: bitmap,
+    width: bitmap.width,
+    height: bitmap.height,
+    kind: "bitmap",
+    hasObjectUrl: false,
+    release: () => bitmap.close(),
+  };
+}
+
+async function cacheBitmap(bitmap: ImageBitmap, key: string) {
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.drawImage(bitmap, 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
+  await writeOpfsBinary("image-tiles-v1", key, new Uint8Array(await blob.arrayBuffer()));
 }
 
 export async function decodeClientTiffTile(args: {
@@ -110,55 +115,48 @@ export async function decodeClientTiffTile(args: {
   level: number;
   x: number;
   y: number;
+  width: number;
+  height: number;
+  display?: ClientTiffDisplay;
   signal?: AbortSignal;
 }): Promise<DecodedImageTile | null> {
-  const opfsKey = `${originalOwnerKey()}|client-tiff|${args.sourceFingerprint}|${args.level}/${args.x}/${args.y}`;
-  const cached = await readOpfsBinary("image-tiles-v1", opfsKey);
-  if (cached && !args.signal?.aborted && typeof createImageBitmap === "function") {
-    try {
-      const copy = new Uint8Array(cached.byteLength);
-      copy.set(cached);
-      const bitmap = await createImageBitmap(new Blob([copy.buffer], { type: "image/webp" }));
-      return {
-        image: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
-        kind: "bitmap",
-        hasObjectUrl: false,
-        release: () => bitmap.close(),
-      };
-    } catch {
-      void 0;
-    }
-  }
-
-  const res = await sendWorker(
-    { op: "decodeTile", url: args.url, level: args.level, x: args.x, y: args.y },
-    args.signal,
-  );
-  if (!res || !res.ok || res.op !== "decodeTile") return null;
-
-  if (typeof OffscreenCanvas !== "undefined") {
-    try {
-      const canvas = new OffscreenCanvas(res.width, res.height);
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(res.bitmap, 0, 0);
-        const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
-        const buf = await blob.arrayBuffer();
-        void writeOpfsBinary("image-tiles-v1", opfsKey, new Uint8Array(buf)).catch(() => undefined);
+  if (args.signal?.aborted) return null;
+  const opfsKey = args.display
+    ? null
+    : `${originalOwnerKey()}|${CLIENT_TIFF_CACHE_VERSION}|${args.sourceFingerprint}|${args.level}/${args.x}/${args.y}`;
+  if (opfsKey && typeof createImageBitmap === "function") {
+    const cached = await readOpfsBinary("image-tiles-v1", opfsKey);
+    if (args.signal?.aborted) return null;
+    if (cached) {
+      let bitmap: ImageBitmap | null;
+      try {
+        const copy = Uint8Array.from(cached);
+        bitmap = await createImageBitmap(new Blob([copy], { type: "image/webp" }));
+      } catch {
+        bitmap = null;
       }
-    } catch {
-      void 0;
+      if (
+        bitmap &&
+        !args.signal?.aborted &&
+        bitmap.width === args.width &&
+        bitmap.height === args.height
+      ) {
+        return decodedBitmap(bitmap);
+      }
+      bitmap?.close();
     }
   }
 
-  return {
-    image: res.bitmap,
-    width: res.width,
-    height: res.height,
-    kind: "bitmap",
-    hasObjectUrl: false,
-    release: () => res.bitmap.close(),
-  };
+  const { url, level, x, y, display, signal } = args;
+  const response = await sendWorker({ op: "decodeTile", url, level, x, y, display }, signal);
+  if (!response?.ok || response.op !== "decodeTile") return null;
+  const { bitmap } = response;
+  if (signal?.aborted || bitmap.width !== args.width || bitmap.height !== args.height) {
+    bitmap.close();
+    return null;
+  }
+  if (opfsKey && typeof OffscreenCanvas !== "undefined") {
+    void cacheBitmap(bitmap, opfsKey).catch(() => undefined);
+  }
+  return decodedBitmap(bitmap);
 }

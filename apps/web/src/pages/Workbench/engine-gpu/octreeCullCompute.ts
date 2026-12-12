@@ -126,7 +126,7 @@ const OCTREE_HEIGHT_LUT_VEC4 = (() => {
 })();
 
 function align4(bytes: number): number {
-  return (bytes + 3) & ~3;
+  return Math.ceil(bytes / 4) * 4;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -138,7 +138,7 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function parseVec3Tuple(value: unknown): readonly [number, number, number] | null {
@@ -184,14 +184,13 @@ export function parsePointCloudLodManifestV1(raw: unknown): AapPointCloudLodMani
     return null;
   }
   if (!isNonNegativeInt(raw.total_points)) return null;
-  const axisConvention: LidarAxisConvention = isValidAxisConvention(raw.axis_convention)
-    ? raw.axis_convention
-    : "iso_8855";
+  if (!isValidAxisConvention(raw.axis_convention)) return null;
+  const axisConvention = raw.axis_convention;
 
   if (!isRecord(raw.bounds)) return null;
   const minVec = parseVec3Tuple(raw.bounds.min);
   const maxVec = parseVec3Tuple(raw.bounds.max);
-  if (!minVec || !maxVec) return null;
+  if (!minVec || !maxVec || minVec.some((min, axis) => min > maxVec[axis])) return null;
 
   if (!Array.isArray(raw.attributes) || raw.attributes.length === 0) return null;
   const attributes: AapPointCloudAttribute[] = [];
@@ -219,9 +218,11 @@ export function parsePointCloudLodManifestV1(raw: unknown): AapPointCloudLodMani
 
   if (!Array.isArray(raw.nodes) || raw.nodes.length === 0) return null;
   const nodes: AapPointCloudLodNodeV1[] = [];
+  const ids = new Set<string>();
   for (const item of raw.nodes) {
     if (!isRecord(item)) return null;
-    if (typeof item.id !== "string" || item.id.length === 0) return null;
+    if (typeof item.id !== "string" || item.id.length === 0 || ids.has(item.id)) return null;
+    ids.add(item.id);
     if (item.parent !== null && typeof item.parent !== "string") return null;
     if (
       !isNonNegativeInt(item.depth) ||
@@ -229,12 +230,20 @@ export function parsePointCloudLodManifestV1(raw: unknown): AapPointCloudLodMani
       !isFiniteNumber(item.spacing) ||
       item.spacing < 0 ||
       !isNonNegativeInt(item.byte_offset) ||
-      !isNonNegativeInt(item.byte_length)
+      !isNonNegativeInt(item.byte_length) ||
+      item.byte_offset > raw.chunk_file.size_bytes - item.byte_length
     ) {
       return null;
     }
     const nodeBounds = parseBounds6Tuple(item.bounds);
-    if (!nodeBounds) return null;
+    if (
+      !nodeBounds ||
+      nodeBounds[0] > nodeBounds[3] ||
+      nodeBounds[1] > nodeBounds[4] ||
+      nodeBounds[2] > nodeBounds[5]
+    ) {
+      return null;
+    }
     nodes.push({
       id: item.id,
       parent: item.parent,
@@ -267,10 +276,10 @@ export function parsePointCloudLodManifestV1(raw: unknown): AapPointCloudLodMani
 }
 
 export function octreeNodeOpfsCacheKey(
-  manifest: Pick<AapPointCloudLodManifestV1, "source_fingerprint" | "generation">,
+  manifest: Pick<AapPointCloudLodManifestV1, "source_fingerprint" | "generation" | "chunk_file">,
   nodeId: string,
 ): string {
-  return `aap-pcnode-v1:${manifest.source_fingerprint}:g${manifest.generation}:${nodeId}`;
+  return `aap-pcnode-v1:${manifest.source_fingerprint}:g${manifest.generation}:${manifest.chunk_file.sha256}:${nodeId}`;
 }
 
 export function computePackedOctreeNodeByteLayout(
@@ -738,9 +747,11 @@ export interface GpuOctreeBatchUnpackRequest {
   readonly frustumCullPoints?: boolean;
   readonly viewProjMatrix?: Float32Array | null;
   readonly preferNativeRgb?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export interface GpuOctreeBatchUnpackResult {
+  readonly backend: "webgpu" | "cpu";
   readonly pointCount: number;
   readonly positions: Float32Array;
   readonly colors: Float32Array;
@@ -904,9 +915,12 @@ export class GpuOctreeCullUnpackPipeline {
   private async unpackBatchSerial(
     request: GpuOctreeBatchUnpackRequest,
   ): Promise<GpuOctreeBatchUnpackResult> {
+    request.signal?.throwIfAborted();
     const t0 = performance.now();
-    if (this.disposed || request.nodes.length === 0 || request.maxPoints <= 0) {
+    if (this.disposed) throw new DOMException("Octree compute was disposed", "AbortError");
+    if (request.nodes.length === 0 || request.maxPoints <= 0) {
       return {
+        backend: "webgpu",
         pointCount: 0,
         positions: new Float32Array(0),
         colors: new Float32Array(0),
@@ -919,11 +933,20 @@ export class GpuOctreeCullUnpackPipeline {
       0,
     );
     const capPoints = Math.min(request.maxPoints, Math.max(1, totalCandidatePoints));
-    if (!this.ensureOutputCapacity(capPoints)) {
+    const { device } = this.session;
+    const packedLimit = Math.min(
+      device.limits.maxStorageBufferBindingSize,
+      device.limits.maxBufferSize,
+    );
+    if (
+      request.nodes.some(
+        ({ packedBytes }) => Math.max(16, align4(packedBytes.byteLength)) > packedLimit,
+      ) ||
+      !this.ensureOutputCapacity(capPoints)
+    ) {
       return unpackSelectedOctreeNodesCpu(request);
     }
 
-    const { device } = this.session;
     const zeroCounter = new Uint32Array([0, 0, 0, 0]);
     device.queue.writeBuffer(this.counterBuf, 0, zeroCounter);
 
@@ -1032,37 +1055,34 @@ export class GpuOctreeCullUnpackPipeline {
     device.queue.submit([enc.finish()]);
     for (const buf of tempBuffers) buf.destroy();
 
-    await Promise.all([
-      this.counterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
-      this.outReadbackPosBuf!.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
-      this.outReadbackColBuf!.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
-    ]);
-
-    let actualCount = 0;
-    let positions = new Float32Array(0);
-    let colors = new Float32Array(0);
+    const readPos = this.outReadbackPosBuf!;
+    const readCol = this.outReadbackColBuf!;
     try {
-      const counterView = new Uint32Array(this.counterReadbackBuf.getMappedRange(0, 16));
-      actualCount = Math.min(capPoints, counterView[0]);
-      if (actualCount > 0) {
-        const floatLen = actualCount * 3;
-        positions = new Float32Array(
-          this.outReadbackPosBuf!.getMappedRange(0, floatLen * 4),
-        ).slice();
-        colors = new Float32Array(this.outReadbackColBuf!.getMappedRange(0, floatLen * 4)).slice();
-      }
+      await Promise.all([
+        this.counterReadbackBuf.mapAsync(GPU_MAP_MODE.READ, 0, 16),
+        readPos.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
+        readCol.mapAsync(GPU_MAP_MODE.READ, 0, copyBytes),
+      ]);
+      request.signal?.throwIfAborted();
+      const count = new Uint32Array(this.counterReadbackBuf.getMappedRange(0, 16))[0];
+      const pointCount = Math.min(capPoints, count);
+      const byteLength = pointCount * 12;
+      return {
+        backend: "webgpu",
+        pointCount,
+        positions: pointCount
+          ? new Float32Array(readPos.getMappedRange(0, byteLength)).slice()
+          : new Float32Array(0),
+        colors: pointCount
+          ? new Float32Array(readCol.getMappedRange(0, byteLength)).slice()
+          : new Float32Array(0),
+        gpuElapsedMs: performance.now() - t0,
+      };
     } finally {
-      this.counterReadbackBuf.unmap();
-      this.outReadbackPosBuf!.unmap();
-      this.outReadbackColBuf!.unmap();
+      if (this.counterReadbackBuf.mapState !== "unmapped") this.counterReadbackBuf.unmap();
+      if (readPos.mapState !== "unmapped") readPos.unmap();
+      if (readCol.mapState !== "unmapped") readCol.unmap();
     }
-
-    return {
-      pointCount: actualCount,
-      positions,
-      colors,
-      gpuElapsedMs: performance.now() - t0,
-    };
   }
 
   dispose(): void {
@@ -1087,11 +1107,13 @@ export class GpuOctreeCullUnpackPipeline {
 export function unpackSelectedOctreeNodesCpu(
   request: GpuOctreeBatchUnpackRequest,
 ): GpuOctreeBatchUnpackResult {
+  request.signal?.throwIfAborted();
   const t0 = performance.now();
   const totalCandidate = request.nodes.reduce((acc, e) => acc + e.node.point_count, 0);
   const capPoints = Math.min(request.maxPoints, Math.max(0, totalCandidate));
   if (capPoints <= 0) {
     return {
+      backend: "cpu",
       pointCount: 0,
       positions: new Float32Array(0),
       colors: new Float32Array(0),
@@ -1156,6 +1178,7 @@ export function unpackSelectedOctreeNodesCpu(
   }
 
   return {
+    backend: "cpu",
     pointCount: cursor,
     positions: cursor === capPoints ? positions : positions.subarray(0, cursor * 3),
     colors: cursor === capPoints ? colors : colors.subarray(0, cursor * 3),

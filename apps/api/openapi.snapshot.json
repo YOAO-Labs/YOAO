@@ -7709,6 +7709,50 @@
         "title": "Body_upload_avatar_api_v1_auth_me_avatar_post",
         "type": "object"
       },
+      "Bounds": {
+        "properties": {
+          "max": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Max",
+            "type": "array"
+          },
+          "min": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Min",
+            "type": "array"
+          }
+        },
+        "required": [
+          "min",
+          "max"
+        ],
+        "title": "Bounds",
+        "type": "object"
+      },
       "Box3DGeometry": {
         "additionalProperties": true,
         "description": "LiDAR 3D 框。center/size/rotation 各为长度 3 的列表\n(x,y,z 米 / 长宽高 / 绕各轴弧度)。extra=\"allow\" 容纳标定/属性等扩展字段。",
@@ -11024,6 +11068,41 @@
           "status"
         ],
         "title": "CeleryWorkerHealth",
+        "type": "object"
+      },
+      "ChunkFile": {
+        "properties": {
+          "content_id": {
+            "title": "Content Id",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "content_id",
+          "sha256",
+          "size_bytes"
+        ],
+        "title": "ChunkFile",
         "type": "object"
       },
       "ClassConfigEntry": {
@@ -35152,6 +35231,83 @@
         "title": "NeighborsResponse",
         "type": "object"
       },
+      "Node": {
+        "properties": {
+          "bounds": {
+            "maxItems": 6,
+            "minItems": 6,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds",
+            "type": "array"
+          },
+          "byte_length": {
+            "title": "Byte Length",
+            "type": "integer"
+          },
+          "byte_offset": {
+            "title": "Byte Offset",
+            "type": "integer"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "point_count": {
+            "title": "Point Count",
+            "type": "integer"
+          },
+          "spacing": {
+            "title": "Spacing",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "parent",
+          "depth",
+          "point_count",
+          "spacing",
+          "bounds",
+          "byte_offset",
+          "byte_length"
+        ],
+        "title": "Node",
+        "type": "object"
+      },
       "NormalizedCameraBbox": {
         "properties": {
           "h": {
@@ -39108,6 +39264,86 @@
           "dataset_item_id"
         ],
         "title": "PointCloudCameraOut",
+        "type": "object"
+      },
+      "PointCloudLodManifest": {
+        "properties": {
+          "attributes": {
+            "items": {
+              "enum": [
+                "xyz",
+                "intensity",
+                "rgb"
+              ],
+              "type": "string"
+            },
+            "title": "Attributes",
+            "type": "array"
+          },
+          "axis_convention": {
+            "default": "iso_8855",
+            "enum": [
+              "iso_8855",
+              "ros_rep103",
+              "kitti_camera",
+              "opencv_camera",
+              "apollo",
+              "y_forward",
+              "sustechpoints_demo",
+              "raw"
+            ],
+            "title": "Axis Convention",
+            "type": "string"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/Bounds"
+          },
+          "chunk_file": {
+            "$ref": "#/components/schemas/ChunkFile"
+          },
+          "generation": {
+            "const": 1,
+            "default": 1,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "node_format": {
+            "const": "aap-pcnode-packed-v1",
+            "default": "aap-pcnode-packed-v1",
+            "title": "Node Format",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "aap-pointcloud-lod/v1",
+            "default": "aap-pointcloud-lod/v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "source_fingerprint": {
+            "title": "Source Fingerprint",
+            "type": "string"
+          },
+          "total_points": {
+            "title": "Total Points",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_fingerprint",
+          "total_points",
+          "bounds",
+          "attributes",
+          "chunk_file",
+          "nodes"
+        ],
+        "title": "PointCloudLodManifest",
         "type": "object"
       },
       "PointCloudQualityConfig": {
@@ -59427,6 +59663,17 @@
             "default": "pcd",
             "title": "Point Cloud Format",
             "type": "string"
+          },
+          "point_cloud_lod_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point Cloud Lod Url"
           },
           "point_cloud_url": {
             "anyOf": [
@@ -120495,6 +120742,201 @@
           }
         ],
         "summary": "Patch Camera Calibration",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/point-cloud/lod": {
+      "get": {
+        "operationId": "get_point_cloud_lod_api_v1_tasks__task_id__point_cloud_lod_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Content Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Source Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointCloudLodManifest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Point Cloud Lod",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/point-cloud/lod/chunks/{chunk_sha256}": {
+      "get": {
+        "operationId": "get_point_cloud_lod_chunk_api_v1_tasks__task_id__point_cloud_lod_chunks__chunk_sha256__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chunk_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Chunk Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_content_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Content Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Source Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Range"
+            }
+          }
+        ],
+        "responses": {
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "One verified packed octree node from the immutable chunk file",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "const": "bytes",
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range does not select exactly one published node"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Point Cloud Lod Chunk",
         "tags": [
           "tasks"
         ]

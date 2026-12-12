@@ -11,23 +11,27 @@ export function LazyMediaGpuUnderlay({
   enabled,
   onPresentingChange,
   onPickControllerChange,
+  onVectorBackendChange,
   ...rest
 }: LazyMediaGpuUnderlayProps) {
   useEffect(() => {
     if (!enabled) {
       onPresentingChange?.(false, "legacy-canvas2d");
       onPickControllerChange?.(null);
+      onVectorBackendChange?.("fallback");
     }
-  }, [enabled, onPickControllerChange, onPresentingChange]);
+  }, [enabled, onPickControllerChange, onPresentingChange, onVectorBackendChange]);
 
   if (!enabled) return null;
 
   return (
     <Suspense fallback={null}>
       <AsyncMediaGpuUnderlay
+        key={rest.forceWebGl2Fallback ? "webgl2" : "auto"}
         {...rest}
         onPresentingChange={onPresentingChange}
         onPickControllerChange={onPickControllerChange}
+        onVectorBackendChange={onVectorBackendChange}
       />
     </Suspense>
   );

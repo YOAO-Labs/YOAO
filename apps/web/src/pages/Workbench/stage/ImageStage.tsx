@@ -27,6 +27,7 @@ import { usePolygonBoundaryTrace } from "./usePolygonBoundaryTrace";
 import { PolygonBoundaryTraceControls } from "./PolygonBoundaryTraceControls";
 import { usePolygonSlice } from "./usePolygonSlice";
 import { PolygonSliceControls } from "./PolygonSliceControls";
+import { ScientificRasterControls } from "./image/ScientificRasterControls";
 import { pickBoundary } from "./shared/geometry/polygonBoundaryTrace";
 import { polygonSliceUnavailableReason } from "./shared/geometry/polygonSlice";
 import { CanvasDrawingLayer } from "./CanvasDrawingLayer";
@@ -93,6 +94,7 @@ import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
 import { ImageStageAnnotationsLayer } from "./image/ImageStageAnnotationsLayer";
 import { ImageStageOverlayLayer, SamRefineButton } from "./image/ImageStageOverlayLayer";
+import { useImageGpuAnnotationBackend } from "./image/useImageGpuAnnotationBackend";
 import { useImageStageOverviewSource } from "./image/useImageStageOverviewSource";
 import { useImageStagePointerDrag } from "./image/useImageStagePointerDrag";
 import type { Geom, SamCandidateShape } from "./image/imageStageTypes";
@@ -221,6 +223,7 @@ const EMPTY_SAM_MASK_RECORDS: readonly RasterMaskRenderRecord<"interactive">[] =
 const EMPTY_RASTER_MASK_STATUS_BY_ID: ReadonlyMap<string, RasterMaskRecordStatus> = new Map();
 const EMPTY_TILED_EDITOR_TILES: readonly SparseMaskRenderableTile[] = [];
 const EMPTY_AI_BOXES: AiBox[] = [];
+const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 
 function ImageCanvasStage({
   hasSource,
@@ -318,29 +321,31 @@ export function ImageStage({
   annotationCommentCounts,
   onOpenAnnotationComments,
 }: ImageStageProps) {
-  const selSetCacheRef = useRef<{ sig: string; set: Set<string> }>({ sig: " ", set: new Set() });
-  const selSet = useMemo(() => {
-    const ids =
-      selectedIds && selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
-    if (ids.length === 0) {
-      if (selSetCacheRef.current.sig !== "") {
-        selSetCacheRef.current = { sig: "", set: new Set() };
-      }
-      return selSetCacheRef.current.set;
-    }
-    const sorted = [...ids].sort();
-    const sig = sorted.join("");
-    if (sig === selSetCacheRef.current.sig) return selSetCacheRef.current.set;
-    const set = new Set(ids);
-    selSetCacheRef.current = { sig, set };
-    return set;
-  }, [selectedIds, selectedId]);
+  const selSet = useMemo(
+    () =>
+      selectedIds?.length
+        ? new Set(selectedIds)
+        : selectedId
+          ? new Set([selectedId])
+          : EMPTY_SELECTION,
+    [selectedIds, selectedId],
+  );
+  const selectionSize = selSet.size;
+  const canonicalAiBoxes = aiBoxes.length === 0 ? EMPTY_AI_BOXES : aiBoxes;
+  const userBoxById = useMemo(() => {
+    const byId = new Map<string, Annotation>();
+    for (const box of userBoxes) byId.set(box.id, box);
+    return byId;
+  }, [userBoxes]);
+  const aiBoxById = useMemo(() => {
+    const byId = new Map<string, AiBox>();
+    for (const box of canonicalAiBoxes) byId.set(box.id, box);
+    return byId;
+  }, [canonicalAiBoxes]);
   const selectActive = tool === "select";
   const canEditSavedGeometry = !readOnly && !continuousCreation;
   const primarySelectedBox =
-    selectedId != null && selSet.size === 1
-      ? userBoxes.find((b) => b.id === selectedId)
-      : undefined;
+    selectedId != null && selectionSize === 1 ? userBoxById.get(selectedId) : undefined;
   const hasEditablePrimarySelection = !!primarySelectedBox && !primarySelectedBox.is_locked;
   const userLayerListening =
     (selectActive || (!continuousCreation && hasEditablePrimarySelection)) && !readOnly;
@@ -368,7 +373,6 @@ export function ImageStage({
     clientY: 0,
     rafId: null,
   });
-  const gpuVectorActive = gpuUnderlayPresenting && gpuPickController !== null;
   const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
   const mediaEnhanceParams = useMemo(
     () => resolveMediaEnhanceFullParams(workbenchConfig.image.cssImageFilter, mediaEnhanceAdvanced),
@@ -384,7 +388,11 @@ export function ImageStage({
     resolvedImageSource,
     imageIdentity,
     previewSourceUrl,
-    overviewAdmitted,
+    rasterFrame,
+    rasterPreview,
+    rasterRenderIdentity,
+    rasterControls,
+    pyramidNeedsRecovery,
     pyramidRetryState,
     retryImagePyramid,
     imageStatus,
@@ -427,44 +435,38 @@ export function ImageStage({
     [imgH, imgW],
   );
 
-  const visibleSortedUserBoxes = useMemo(() => {
-    const visible = userBoxes.filter((b) => !b.is_hidden);
-    return visible
-      .map((b, i) => ({ b, i }))
-      .sort((a, c) => (a.b.z_order ?? 0) - (c.b.z_order ?? 0) || a.i - c.i)
-      .map((entry) => entry.b);
-  }, [userBoxes]);
-  const visibleUserBoxById = useMemo(
-    () => new Map(visibleSortedUserBoxes.map((annotation) => [annotation.id, annotation])),
-    [visibleSortedUserBoxes],
+  const visibleSortedUserBoxes = useMemo(
+    () =>
+      userBoxes.filter((box) => !box.is_hidden).sort((a, b) => (a.z_order ?? 0) - (b.z_order ?? 0)),
+    [userBoxes],
   );
   const displayedRasterMaskRecords = useMemo(
     () =>
-      maskCompareStore?.display
-        ? rasterMaskRecords.filter(
-            (record) =>
-              visibleUserBoxById.has(record.id) &&
-              maskCompareCompanionVisible(maskCompareStore.display, {
-                source: "annotation",
-                id: record.id,
-              }),
-          )
-        : rasterMaskRecords.filter((record) => visibleUserBoxById.has(record.id)),
-    [maskCompareStore, rasterMaskRecords, visibleUserBoxById],
+      rasterMaskRecords.filter((record) => {
+        const box = userBoxById.get(record.id);
+        return (
+          box &&
+          !box.is_hidden &&
+          (!maskCompareStore?.display ||
+            maskCompareCompanionVisible(maskCompareStore.display, {
+              source: "annotation",
+              id: record.id,
+            }))
+        );
+      }),
+    [maskCompareStore, rasterMaskRecords, userBoxById],
   );
   const displayedSamMaskRecords = maskCompareCompanionVisible(maskCompareStore?.display, {
     source: "ai",
   })
     ? samMaskRecords
     : EMPTY_SAM_MASK_RECORDS;
-  const canonicalAiBoxes = aiBoxes.length === 0 ? EMPTY_AI_BOXES : aiBoxes;
   const displayedPredictionMaskRecords = useMemo(() => {
     if (!maskCompareCompanionVisible(maskCompareStore?.display, { source: "ai" })) {
       return EMPTY_PREDICTION_MASK_RECORDS;
     }
-    const visible = new Set(canonicalAiBoxes.map((box) => box.id));
-    return predictionRasterMaskRecords.filter((record) => visible.has(record.id));
-  }, [canonicalAiBoxes, maskCompareStore, predictionRasterMaskRecords]);
+    return predictionRasterMaskRecords.filter((record) => aiBoxById.has(record.id));
+  }, [aiBoxById, maskCompareStore, predictionRasterMaskRecords]);
   const maskCompareActive = !!maskCompareStore?.display;
   const rasterMaskIssues = useMemo(
     () =>
@@ -483,10 +485,10 @@ export function ImageStage({
   }, [visibleSortedUserBoxes]);
   const siblingHighlightChildBoxes = useMemo(
     () =>
-      siblingHighlightChildren(visibleSortedUserBoxes, selectedId, selSet.size).filter(
+      siblingHighlightChildren(visibleSortedUserBoxes, selectedId, selectionSize).filter(
         shouldRenderImageAnnotationShape,
       ),
-    [visibleSortedUserBoxes, selSet, selectedId],
+    [visibleSortedUserBoxes, selectionSize, selectedId],
   );
 
   const viewportBBox = useMemo(() => {
@@ -524,7 +526,7 @@ export function ImageStage({
   const rightDownRef = useRef<{ x: number; y: number } | null>(null);
   const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number } | null>(null);
   const [snapIndicator, setSnapIndicator] = useState<{ x: number; y: number } | null>(null);
-  const closeContextMenu = contextMenu.close;
+  const { close: closeContextMenu, openFor: openContextMenu } = contextMenu;
   useEffect(() => {
     setPolygonCursor(null);
     setSnapIndicator(null);
@@ -532,12 +534,6 @@ export function ImageStage({
     rightDownRef.current = null;
     closeContextMenu();
   }, [closeContextMenu, imageIdentity]);
-
-  useEffect(() => {
-    if (!gpuVectorActive || !selectActive) {
-      setHoveredGpuId(null);
-    }
-  }, [gpuVectorActive, selectActive]);
 
   useEffect(
     () => () => {
@@ -732,6 +728,28 @@ export function ImageStage({
     onCommitKeypointGeometry,
     onCanvasStrokeCommit,
   });
+
+  const {
+    backend: gpuAnnotationBackend,
+    reportBackend: reportGpuAnnotationBackend,
+    promotedIds: gpuActiveOverlayIds,
+    konvaAnnotationIds,
+  } = useImageGpuAnnotationBackend({
+    enabled: unifiedGpuEnabled && Boolean(resolvedImageSource),
+    selectedId,
+    selectedIds: selSet,
+    draggedId: drag && "id" in drag ? drag.id : undefined,
+    sliceSourceId: polygonSlice.session?.source.id,
+    nudges: nudgeMap,
+    pending: pendingGeomMap,
+  });
+  const gpuVectorActive = gpuAnnotationBackend === "active" && gpuPickController !== null;
+
+  useEffect(() => {
+    if (!gpuVectorActive || !selectActive) {
+      setHoveredGpuId(null);
+    }
+  }, [gpuVectorActive, selectActive]);
 
   const customMaskCursorActive =
     tool === "mask" &&
@@ -1013,37 +1031,48 @@ export function ImageStage({
     return null;
   };
 
-  const commentBadgeAnnotations =
-    fitted && workbenchConfig.common.showAnnotationComments && annotationCommentCounts
-      ? visibleSortedUserBoxes.flatMap((annotation) => {
-          const rawCount = annotationCommentCounts[annotation.id];
-          if (!Number.isFinite(rawCount) || Math.trunc(rawCount) <= 0) return [];
-          let geometry = annotation.geometry;
-          const boxOverride = overrideGeom(annotation.id);
-          if (boxOverride && (!geometry || geometry.type === "bbox")) {
-            geometry = { type: "bbox", ...boxOverride };
-          } else if (geometry?.type === "polygon" || geometry?.type === "polyline") {
-            const points = polyOverridePoints(annotation.id);
-            if (points) geometry = { ...geometry, points };
-          } else if (geometry?.type === "keypoint") {
-            const points = kpOverridePoints(annotation.id);
-            if (points) geometry = { ...geometry, points };
-          } else if (geometry?.type === "rotated_bbox") {
-            let liveGeometry = rotatedOverride(annotation.id) ?? geometry;
-            if (
-              drag &&
-              (drag.kind === "moveRotatedBox" || drag.kind === "resizeRotatedBox") &&
-              drag.id === annotation.id
-            ) {
-              liveGeometry = drag.cur;
-            } else if (drag?.kind === "rotateBox" && drag.id === annotation.id) {
-              liveGeometry = { ...liveGeometry, angle: drag.cur };
-            }
-            geometry = liveGeometry;
+  const commentedBoxes = useMemo(
+    () =>
+      workbenchConfig.common.showAnnotationComments && annotationCommentCounts
+        ? visibleSortedUserBoxes.filter(({ id }) => {
+            const count = annotationCommentCounts[id];
+            return Number.isFinite(count) && Math.trunc(count) > 0;
+          })
+        : [],
+    [
+      annotationCommentCounts,
+      visibleSortedUserBoxes,
+      workbenchConfig.common.showAnnotationComments,
+    ],
+  );
+  const commentBadgeAnnotations = fitted
+    ? commentedBoxes.map((annotation) => {
+        let geometry = annotation.geometry;
+        const boxOverride = overrideGeom(annotation.id);
+        if (boxOverride && (!geometry || geometry.type === "bbox")) {
+          geometry = { type: "bbox", ...boxOverride };
+        } else if (geometry?.type === "polygon" || geometry?.type === "polyline") {
+          const points = polyOverridePoints(annotation.id);
+          if (points) geometry = { ...geometry, points };
+        } else if (geometry?.type === "keypoint") {
+          const points = kpOverridePoints(annotation.id);
+          if (points) geometry = { ...geometry, points };
+        } else if (geometry?.type === "rotated_bbox") {
+          let liveGeometry = rotatedOverride(annotation.id) ?? geometry;
+          if (
+            drag &&
+            (drag.kind === "moveRotatedBox" || drag.kind === "resizeRotatedBox") &&
+            drag.id === annotation.id
+          ) {
+            liveGeometry = drag.cur;
+          } else if (drag?.kind === "rotateBox" && drag.id === annotation.id) {
+            liveGeometry = { ...liveGeometry, angle: drag.cur };
           }
-          return [{ ...annotation, geometry }];
-        })
-      : [];
+          geometry = liveGeometry;
+        }
+        return geometry === annotation.geometry ? annotation : { ...annotation, geometry };
+      })
+    : [];
 
   const handleUserShapeClick = useCallback(
     (id: string, evt?: Konva.KonvaEventObject<MouseEvent>) => {
@@ -1053,16 +1082,12 @@ export function ImageStage({
     [onSelectBox],
   );
 
-  const selectedBox = useMemo(() => {
-    if (!selectedId) return null;
-    return (
-      (userBoxes as (Annotation | AiBox)[]).concat(aiBoxes).find((b) => b.id === selectedId) ?? null
-    );
-  }, [selectedId, userBoxes, aiBoxes]);
-  const contextMenuTarget = useMemo(
-    () => userBoxes.find((annotation) => annotation.id === contextMenu.target) ?? null,
-    [contextMenu.target, userBoxes],
-  );
+  const selectedBox = selectedId
+    ? (userBoxById.get(selectedId) ?? aiBoxById.get(selectedId) ?? null)
+    : null;
+  const contextMenuTarget = contextMenu.target
+    ? (userBoxById.get(contextMenu.target) ?? null)
+    : null;
   const contextMenuSelectedAnnotations = useMemo(() => {
     if (!contextMenuTarget) return [];
     if (!selSet.has(contextMenuTarget.id)) return [contextMenuTarget];
@@ -1162,19 +1187,17 @@ export function ImageStage({
         ? pickTopRasterMaskAt(displayedRasterMaskRecords, imagePoint)
         : null;
       const targetId = hitId ?? gpuHitId ?? rasterHit?.id ?? null;
-      const target = targetId
-        ? (userBoxes.find((annotation) => annotation.id === targetId) ?? null)
-        : null;
+      const target = targetId ? userBoxById.get(targetId) : undefined;
       if (!target) {
         closeContextMenu();
         return;
       }
       if (!selSet.has(target.id)) onSelectBox(target.id);
-      contextMenu.openFor(evt.clientX, evt.clientY, target.id);
+      openContextMenu(evt.clientX, evt.clientY, target.id);
     },
     [
       closeContextMenu,
-      contextMenu.openFor,
+      openContextMenu,
       displayedRasterMaskRecords,
       gpuPickController,
       gpuVectorActive,
@@ -1183,26 +1206,9 @@ export function ImageStage({
       readOnly,
       selSet,
       toImg,
-      userBoxes,
+      userBoxById,
     ],
   );
-
-  const gpuActiveOverlayIds = useMemo(() => {
-    const ids = new Set<string>(selSet);
-    if (drag && "id" in drag && typeof drag.id === "string") {
-      ids.add(drag.id);
-    }
-    if (nudgeMap) {
-      for (const id of nudgeMap.keys()) ids.add(id);
-    }
-    if (pendingGeomMap) {
-      for (const id of pendingGeomMap.keys()) ids.add(id);
-    }
-    if (polygonSlice.session?.source.id) {
-      ids.add(polygonSlice.session.source.id);
-    }
-    return ids;
-  }, [drag, nudgeMap, pendingGeomMap, polygonSlice.session?.source.id, selSet]);
 
   const gpuCompareViewport = useMemo(
     () =>
@@ -1239,6 +1245,7 @@ export function ImageStage({
       fadedAiIds,
       visibleSortedUserBoxes,
       siblingHighlightChildBoxes,
+      selectedIds: selSet,
       excludedIds: gpuActiveOverlayIds,
     };
   }, [
@@ -1250,6 +1257,7 @@ export function ImageStage({
     imgW,
     keypointSchema,
     objectColorState,
+    selSet,
     siblingHighlightChildBoxes,
     unifiedGpuEnabled,
     visibleSortedUserBoxes,
@@ -1266,7 +1274,7 @@ export function ImageStage({
       objectColorState,
       aiBoxes: canonicalAiBoxes,
       fadedAiIds,
-      visibleUserBoxById,
+      visibleUserBoxById: userBoxById,
       predictionMaskRecords: displayedPredictionMaskRecords,
       annotationMaskRecords: displayedRasterMaskRecords,
       tiledEditorTiles: gpuHandlesTiledMaskEditor
@@ -1292,7 +1300,7 @@ export function ImageStage({
     maskEditorColor,
     objectColorState,
     unifiedGpuEnabled,
-    visibleUserBoxById,
+    userBoxById,
     workbenchConfig.image.fadedOpacity,
   ]);
 
@@ -1350,7 +1358,8 @@ export function ImageStage({
       data-media-height={imgH * vp.scale}
       data-active-class={activeClass}
       data-user-box-count={userBoxes.length}
-      data-selected-box-count={selSet.size}
+      data-selected-box-count={selectionSize}
+      data-vector-backend={gpuAnnotationBackend}
       data-ai-box-count={aiBoxes.length}
       data-sam-candidate-count={samCandidates?.length ?? 0}
       data-pending-drawing={pendingDrawing ? "true" : "false"}
@@ -1378,6 +1387,7 @@ export function ImageStage({
       }}
     >
       <PolygonSliceControls controller={polygonSlice} />
+      {rasterControls && <ScientificRasterControls {...rasterControls} />}
       {tool === "polygon" &&
         imageReady &&
         !readOnly &&
@@ -1443,17 +1453,14 @@ export function ImageStage({
         </div>
       )}
 
-      {resolvedImageSource?.kind === "pyramid" &&
-        (!overviewAdmitted ||
-          imageTiles.snapshot?.prefetchPaused ||
-          (imageTiles.snapshot?.targetCoverageRatio ?? 1) < 1) && (
-          <div className={styles.pyramidStatus} role="status">
-            <Icon name="clock" size={14} />
-            {(imageTiles.snapshot?.retryingVisibleTiles ?? 0) > 0
-              ? "高清切片请求失败，正在自动重试"
-              : "正在恢复图像清晰度"}
-          </div>
-        )}
+      {pyramidNeedsRecovery && (
+        <div className={styles.pyramidStatus} role="status">
+          <Icon name="clock" size={14} />
+          {(imageTiles.snapshot?.retryingVisibleTiles ?? 0) > 0
+            ? "高清切片请求失败，正在自动重试"
+            : "正在恢复图像清晰度"}
+        </div>
+      )}
 
       <div className={fitted ? styles.konvaHost : `${styles.konvaHost} ${styles.konvaHostHidden}`}>
         <LazyMediaGpuUnderlay
@@ -1462,13 +1469,14 @@ export function ImageStage({
             Boolean(resolvedImageSource)
           }
           forceWebGl2Fallback={!unifiedGpuEnabled}
-          sourceIdentity={imageIdentity}
+          sourceIdentity={rasterRenderIdentity}
+          rasterFrame={rasterFrame}
           canvasWidth={vpSize.w}
           canvasHeight={vpSize.h}
           panX={vp.tx}
           panY={vp.ty}
           scale={vp.scale}
-          baseImage={displayImage ?? null}
+          baseImage={rasterPreview ?? displayImage ?? null}
           imageWidth={imgW}
           imageHeight={imgH}
           scheduler={resolvedImageSource?.kind === "pyramid" ? imageTiles.scheduler : null}
@@ -1479,6 +1487,7 @@ export function ImageStage({
           maskSceneInput={gpuMaskSceneInput}
           onPresentingChange={setGpuUnderlayPresenting}
           onPickControllerChange={setGpuPickController}
+          onVectorBackendChange={reportGpuAnnotationBackend}
         />
         <ImageCanvasStage
           hasSource={!!resolvedImageSource}
@@ -1496,7 +1505,7 @@ export function ImageStage({
           {resolvedImageSource?.kind === "pyramid" ? (
             <KonvaImageTileLayer
               key={imageIdentity}
-              overviewImage={displayImage}
+              overviewImage={rasterPreview ?? displayImage}
               imageWidth={imgW}
               imageHeight={imgH}
               scheduler={imageTiles.scheduler}
@@ -1533,10 +1542,11 @@ export function ImageStage({
             hasPolygonSliceSession={Boolean(polygonSlice.session)}
             fadedOpacity={workbenchConfig.image.fadedOpacity}
             annotationVisual={annotationVisual}
-            aiBoxes={aiBoxes}
+            aiBoxes={canonicalAiBoxes}
+            aiBoxById={aiBoxById}
             fadedAiIds={fadedAiIds}
             visibleSortedUserBoxes={visibleSortedUserBoxes}
-            visibleUserBoxById={visibleUserBoxById}
+            userBoxById={userBoxById}
             siblingHighlightChildBoxes={siblingHighlightChildBoxes}
             displayedPredictionMaskRecords={displayedPredictionMaskRecords}
             displayedRasterMaskRecords={displayedRasterMaskRecords}
@@ -1556,9 +1566,8 @@ export function ImageStage({
             onUserShapeClick={handleUserShapeClick}
             onCommitPolygonGeometry={onCommitPolygonGeometry}
             onCommitKeypointGeometry={onCommitKeypointGeometry}
-            gpuActiveKonvaIds={gpuVectorActive ? gpuActiveOverlayIds : null}
+            konvaAnnotationIds={konvaAnnotationIds}
             gpuCommittedLabels={gpuCommittedLabels}
-            gpuHandlesCompareTiles={gpuVectorActive}
           />
 
           {!maskCompareActive &&
@@ -1710,9 +1719,7 @@ export function ImageStage({
             {rasterMaskIssues.map(({ id, status }) => (
               <div key={id} className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate">
-                  {userBoxes.find((annotation) => annotation.id === id)?.cls ??
-                    aiBoxes.find((box) => box.id === id)?.cls ??
-                    "Mask"}
+                  {userBoxById.get(id)?.cls ?? aiBoxById.get(id)?.cls ?? "Mask"}
                   ：
                   <CopyableError message={status.message} truncate />
                 </span>

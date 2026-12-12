@@ -31,6 +31,8 @@ describe("PointCloudScene main interaction coordinates", () => {
       pointGeometry: geometry,
       pointRaycastObject: null,
       points: null,
+      pointCloudKind: "pcd",
+      pointPositionsGeneration: 1,
       pointIndexStride: 1,
       sourcePointCount: 1,
       renderedPointCount: 1,

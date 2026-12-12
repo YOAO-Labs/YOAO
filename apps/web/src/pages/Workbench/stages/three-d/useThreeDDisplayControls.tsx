@@ -44,6 +44,8 @@ export interface UseThreeDDisplayControlsParams {
   rendererStatus: PointCloudRendererStatus | null;
   stats: PointCloudStats | null;
   selectedBox: SceneBox | null;
+  baseColorMode: Exclude<PointCloudColorMode, "camera_rgb">;
+  setBaseColorMode: (mode: Exclude<PointCloudColorMode, "camera_rgb">) => void;
   colorizeOn: boolean;
   cameraCount: number;
   cameraPresentation: CameraPresentation;
@@ -69,6 +71,8 @@ export function useThreeDDisplayControls({
   rendererStatus,
   stats,
   selectedBox,
+  baseColorMode,
+  setBaseColorMode,
   colorizeOn,
   cameraCount,
   cameraPresentation,
@@ -92,8 +96,6 @@ export function useThreeDDisplayControls({
   const [showEdgeDimensions, setShowEdgeDimensions] = useState(true);
   const [vicinityMargin, setVicinityMargin] = useState(FRAME_MARGIN);
   const [applyVicinityInMainView, setApplyVicinityInMainView] = useState(false);
-  const [baseColorMode, setBaseColorMode] =
-    useState<Exclude<PointCloudColorMode, "camera_rgb">>("height");
   const [elevationFilter, setElevationFilter] = useState<PointCloudElevationFilter>({
     hideGround: false,
     groundOffset: 0.18,
@@ -156,7 +158,7 @@ export function useThreeDDisplayControls({
         onWorkbenchConfigChange({ pointcloud: { colorizeWithCamera: false } });
       }
     },
-    [colorizeOn, onWorkbenchConfigChange],
+    [colorizeOn, onWorkbenchConfigChange, setBaseColorMode],
   );
 
   const elevationBounds = useMemo(

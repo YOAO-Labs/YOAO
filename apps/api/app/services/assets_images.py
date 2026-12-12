@@ -214,7 +214,9 @@ def _native_storage_client(prefix: str):
     return NativePyramidStorageClient(config.url, config.token)
 
 
-def image_storage(*, control: bool = False, native_writer: bool = False):
+def image_storage(
+    *, control: bool = False, native_capture_lane: asyncio.Lock | None = None
+):
     from yoao_media_images_runtime.config import ImageStorageConfig
     from yoao_media_runtime.additional_original import (
         load_additional_original_config,
@@ -243,9 +245,10 @@ def image_storage(*, control: bool = False, native_writer: bool = False):
         ),
         native_writer=(
             _native_storage_client("ASSETS_IMAGES_NATIVE_STORAGE")
-            if native_writer
+            if native_capture_lane is not None
             else None
         ),
+        native_capture_lane=native_capture_lane,
     )
 
 
@@ -323,12 +326,19 @@ def image_gateway(db: AsyncSession | None = None, *, caller_transaction: bool = 
     return ImageGateway(provider)
 
 
-def image_executor(*, session_factory=None):
+def image_executor(*, session_factory):
     from yoao_media_images_runtime.worker import ImageExecutor
 
+    native_capture_lane = asyncio.Lock()
+
+    @asynccontextmanager
+    async def capture_session():
+        async with native_capture_lane, session_factory() as session:
+            yield session
+
     return ImageExecutor(
-        _IndependentImageDatabase(session_factory),
-        image_storage(native_writer=True),
+        _IndependentImageDatabase(capture_session),
+        image_storage(native_capture_lane=native_capture_lane),
         worker_id=uuid4(),
         srgb_profile=settings.image_pyramid_srgb_profile,
     )

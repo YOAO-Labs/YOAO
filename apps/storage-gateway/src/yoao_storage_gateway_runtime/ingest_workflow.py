@@ -16,6 +16,11 @@ from yoao_storage_gateway.archive import (
     ArchiveSafetyError,
     SafeZipArchive,
 )
+from yoao_storage_gateway.file_types import (
+    FileType,
+    file_type_from_mime,
+    file_type_from_name,
+)
 from yoao_storage_gateway.frame_layout import (
     PreparedDatasetItem,
 )
@@ -69,11 +74,6 @@ from .image_admission import ImageAdmissionPort
 logger = logging.getLogger("yoao_storage_gateway_runtime.ingest_workflow")
 
 _READ_BYTES = 8 * 1024 * 1024
-_SCAN_IMAGE_EXTENSIONS = frozenset(
-    {"jpg", "jpeg", "png", "bmp", "webp", "tiff", "tif", "gif", "svg"}
-)
-_SCAN_VIDEO_EXTENSIONS = frozenset({"mp4", "avi", "mov", "mkv", "wmv", "flv", "webm"})
-_SCAN_POINT_CLOUD_EXTENSIONS = frozenset({"pcd", "bin", "las", "laz", "ply"})
 _ERROR_MESSAGES = {
     "invalid_source_object": "Invalid source object path",
     "archive_entry_read_failed": "Archive entry could not be read",
@@ -1012,15 +1012,7 @@ async def _zip_source_entry(archive: SafeZipArchive, entry) -> IngestSourceEntry
 def _scan_source_entry(relative: str, key: str, size: int | None) -> IngestSourceEntry:
     basename = PurePosixPath(relative).name
     content_type = mimetypes.guess_type(basename)[0] or "application/octet-stream"
-    extension = basename.rsplit(".", 1)[-1].lower() if "." in basename else ""
-    if extension in _SCAN_IMAGE_EXTENSIONS:
-        file_type = "image"
-    elif extension in _SCAN_VIDEO_EXTENSIONS:
-        file_type = "video"
-    elif extension in _SCAN_POINT_CLOUD_EXTENSIONS:
-        file_type = "point_cloud"
-    else:
-        file_type = "other"
+    file_type = file_type_from_name(basename)
     valid_size = size if type(size) is int and size >= 0 else 0
     return IngestSourceEntry(
         source_name=_safe_label(relative),
@@ -1038,15 +1030,10 @@ def _scan_source_entry(relative: str, key: str, size: int | None) -> IngestSourc
     )
 
 
-def _mime_file_type(content_type: str, file_name: str = "") -> str:
-    if content_type.startswith("image/"):
-        return "image"
-    if content_type.startswith("video/"):
-        return "video"
-    extension = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
-    if extension in _SCAN_POINT_CLOUD_EXTENSIONS:
+def _mime_file_type(content_type: str, file_name: str) -> FileType:
+    if file_type_from_name(file_name) == "point_cloud":
         return "point_cloud"
-    return "other"
+    return file_type_from_mime(content_type)
 
 
 def _is_hidden(relpath: str) -> bool:

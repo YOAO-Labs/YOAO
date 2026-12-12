@@ -16,6 +16,7 @@ function manifest() {
     task_id: task,
     point_cloud_url: "https://old.invalid/pcd?secret=1",
     point_cloud_format: "pcd",
+    point_cloud_lod_url: `/api/v1/tasks/${task}/point-cloud/lod?generation=1`,
     original_identity_path: `/api/v1/files/tasks/${task}/original-identity`,
     expires_in: 300,
     cameras: [
@@ -43,6 +44,7 @@ describe("point-cloud original hydration", () => {
     });
     const value = await hydratePointCloudOriginals(manifest(), task);
     expect(value.point_cloud_url).toBeNull();
+    expect(value.point_cloud_lod_url).toBeNull();
     expect(value.cameras[0]).toMatchObject({
       name: "front",
       calibration: { intrinsic: [1] },
@@ -62,6 +64,18 @@ describe("point-cloud original hydration", () => {
     expect(value.point_cloud_url).toBeNull();
     expect(value.cameras[0].image_url).toBeNull();
     expect(describeOriginal).not.toHaveBeenCalled();
+  });
+  it("only pairs the admitted original with that task's LOD manifest", async () => {
+    describeOriginal.mockResolvedValue({ download_path: "/verified.pcd" });
+    const raw = manifest();
+    const ready = await hydratePointCloudOriginals(raw, task);
+    expect(ready.point_cloud_lod_url).toBe(`/api/v1/tasks/${task}/point-cloud/lod?generation=1`);
+    const other = await hydratePointCloudOriginals(
+      { ...raw, point_cloud_lod_url: `/api/v1/tasks/${link}/point-cloud/lod?generation=1` },
+      task,
+    );
+    expect(other.point_cloud_lod_url).toBeNull();
+    expect(other.point_cloud_url).toBe("/verified.pcd");
   });
   it("rejects mismatched tasks before identity I/O", async () => {
     await expect(hydratePointCloudOriginals(manifest(), link)).rejects.toThrow("identity_mismatch");

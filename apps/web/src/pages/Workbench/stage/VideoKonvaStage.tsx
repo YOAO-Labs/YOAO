@@ -6,6 +6,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -402,7 +403,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       issuePinDropArmed,
       issueNavigationPending,
       onIssuePinDrop,
-      onSeekIssueFrame,
       visual = DEFAULT_ANNOTATION_VISUAL,
       videoTool = "select",
       isVideoToolEnabled,
@@ -442,11 +442,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onToggleLockedTrack,
       maskKeyframeActions,
       chapters = [],
-      timelineChapterControls,
       propagateRange = null,
       trackerReview,
       reviewReference,
-      onSeekReviewFrame,
       segmentRange = null,
       videoSampling = null,
       defaultPlaybackRate,
@@ -513,6 +511,11 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const { vp, vpRef, setVp: setViewport, fit, zoomAt: zoomViewportAt } = useViewportTransform();
     const sourceKey = JSON.stringify([manifest?.task_id ?? null, manifest?.video_url ?? null]);
     const logicalSourceKey = sourceContentKey ?? sourceKey;
+    const gpuSinkScopeKey = useId();
+    const gpuSourceIdentity = useMemo(
+      () => JSON.stringify([sourceKey, logicalSourceKey, manifest?.metadata_generation_id]),
+      [sourceKey, logicalSourceKey, manifest?.metadata_generation_id],
+    );
     const sourceOwnerRef = useRef({ key: sourceKey, epoch: 0 });
     if (sourceOwnerRef.current.key !== sourceKey) {
       sourceOwnerRef.current = { key: sourceKey, epoch: sourceOwnerRef.current.epoch + 1 };
@@ -688,6 +691,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
 
     const controller = useVideoPlaybackController({
       manifest,
+      gpuSinkScopeKey,
       onSourceRecover,
       onSourcePrimed,
       onPauseIntent,
@@ -723,7 +727,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const {
       frameIndex,
       isPlaybackActive,
-      isJogPlaying,
       jogPlayback,
       playbackError,
       displayBitmap,
@@ -731,21 +734,16 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       preciseSourceState,
       precisePaintedFrameIndex,
       markPreciseFramePainted,
+      getPausedNativeFrame,
+      hideUnverifiedPausedVideo,
       framePresentation,
       markFramePresented,
       cachedRanges,
-      framePreview,
-      previewFrame,
       samplingStep,
       maxFrame,
       timebase,
       globalTimelineDensity,
-      predictionDensity,
-      hasPredictedFrames,
-      seekToAdjacentPredictedFrame: seekToAdjacentPredictedFrameInternal,
       issueFrames,
-      playbackOverlayVisible,
-      highlightAction,
       bookmarks,
       loopRegion,
       showPlaybackOverlay,
@@ -796,11 +794,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (...args: Parameters<typeof seekOverlayByFramesInternal>) =>
         runViewCommand(() => seekOverlayByFramesInternal(...args)),
       [runViewCommand, seekOverlayByFramesInternal],
-    );
-    const seekToAdjacentPredictedFrame = useCallback(
-      (...args: Parameters<typeof seekToAdjacentPredictedFrameInternal>) =>
-        runViewCommand(() => seekToAdjacentPredictedFrameInternal(...args)),
-      [runViewCommand, seekToAdjacentPredictedFrameInternal],
     );
 
     const effectiveSelectedTrackTimeline = useMemo(
@@ -2846,14 +2839,6 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       },
       [pausePlayback, seekToFrame, showPlaybackOverlay],
     );
-    const handleOverlaySeekBookmark = useCallback(
-      (targetFrame: number) => seekToFrame(targetFrame, { recordHistory: true }),
-      [seekToFrame],
-    );
-    const handleOverlaySeekChapter = useCallback(
-      (_chapterId: string, frame: number) => seekToFrame(frame, { recordHistory: true }),
-      [seekToFrame],
-    );
 
     const dockSource = useVideoPlaybackDockModel({
       frameIndex,
@@ -2996,7 +2981,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             crossOrigin="anonymous"
             preload="auto"
             playsInline
-            className={`${styles.videoPlane}${videoGpuPresenting ? ` ${styles.videoPlaneGpuHidden}` : !isPlaybackActive && displayBitmap ? ` ${styles.videoPlaneHidden}` : ""}${workbenchImage?.smoothImage === false ? ` ${styles.videoPlanePixelated}` : ""}`}
+            className={`${styles.videoPlane}${videoGpuPresenting ? ` ${styles.videoPlaneGpuHidden}` : !isPlaybackActive && (displayBitmap || hideUnverifiedPausedVideo) ? ` ${styles.videoPlaneHidden}` : ""}${workbenchImage?.smoothImage === false ? ` ${styles.videoPlanePixelated}` : ""}`}
             // eslint-disable-next-line no-restricted-syntax -- GPU-composited video plane tracks viewport affine transform without 2D canvas blits.
             style={
               {
@@ -3012,14 +2997,15 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           <LazyVideoGpuUnderlay
             enabled={unifiedGpuEnabled || needsPixelEnhancementPass(mediaEnhanceParams)}
             forceWebGl2Fallback={!unifiedGpuEnabled}
-            taskId={manifest.task_id}
-            sourceIdentity={`video:${manifest.task_id}:${manifest.video_url ?? ""}`}
+            gpuSinkScopeKey={gpuSinkScopeKey}
+            sourceIdentity={gpuSourceIdentity}
             canvasWidth={viewportSize.w || 1}
             canvasHeight={viewportSize.h || 1}
             panX={vp.tx}
             panY={vp.ty}
             scale={vp.scale}
             videoEl={videoEl}
+            getPausedNativeFrame={getPausedNativeFrame}
             displayFrame={displayBitmap}
             frameIndex={frameIndex}
             preciseFrameIndex={frameSource === "webcodecs" ? frameIndex : null}

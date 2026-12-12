@@ -91,6 +91,8 @@ pnpm docs:dev
 
 ## 文档
 
+超大 PCD 可[预先生成分层点云](DEV.md#大点云按需加载)。任务点云清单提供 `point_cloud_lod_url` 时，工作台先显示概览，再按视野加载细节；未配置时仍可直接读取原件。
+
 - **[在线文档站](https://yoao-labs.github.io/YOAO-Docs/)** — 完整的用户、开发、API 与运维文档
 - **[使用指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/)** — 项目管理、数据集、多模态工作台、AI 预标注、审阅与在线学习
 - **[开发文档](https://yoao-labs.github.io/YOAO-Docs/dev/)** — 架构概念、本地开发、Python SDK 与 ML 协议

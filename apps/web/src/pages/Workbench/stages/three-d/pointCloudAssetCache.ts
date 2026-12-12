@@ -8,7 +8,7 @@ import {
   readOriginalBytes,
   type OriginalOwner,
 } from "@/api/originals";
-import { useAuthStore } from "@/stores/authStore";
+import { authSessionToken, useAuthStore } from "@/stores/authStore";
 import { createOriginalImageAddress, typedOriginalImageBlob } from "@/utils/originalImageDisplay";
 import {
   parseContentAddressedQuery,
@@ -26,6 +26,7 @@ import type { DecodedPointCloudFrame } from "./geometry/pointcloudFrame";
 import { markPointCloudStage } from "./pointCloudTiming";
 import { readOpfsBinary, writeOpfsBinary } from "@/utils/opfsBinaryCache";
 import {
+  computePackedOctreeNodeByteLayout,
   octreeNodeOpfsCacheKey,
   parsePointCloudLodManifestV1,
   type AapPointCloudLodManifestV1,
@@ -1059,17 +1060,59 @@ export function syncSceneBufferWindow(
   }
 }
 
+export type OctreeLodFetch = (
+  url: string,
+  init: RequestInit & { headers: Record<string, string> },
+) => Promise<Response>;
+
 export interface OctreeNodeLoadOptions {
   readonly chunkUrl?: string;
   readonly signal?: AbortSignal;
-  readonly fetchImpl?: typeof fetch;
+  readonly fetchImpl?: OctreeLodFetch;
+}
+
+export function createTaskPointCloudLodFetcher(
+  manifestUrl: string,
+  taskId: string,
+): OctreeLodFetch {
+  const manifest = new URL(manifestUrl, location.href);
+  const manifestPath = `/api/v1/tasks/${encodeURIComponent(taskId)}/point-cloud/lod`;
+  if (manifest.origin !== location.origin || manifest.pathname !== manifestPath) {
+    throw new Error("Invalid task point-cloud LOD URL");
+  }
+  const owner = captureOriginalOwner();
+  if (!owner) throw abortError();
+  return async (input, init) => {
+    const url = new URL(input, manifest);
+    const chunkHash = url.pathname.startsWith(`${manifestPath}/chunks/`)
+      ? url.pathname.slice(`${manifestPath}/chunks/`.length)
+      : "";
+    if (
+      url.origin !== manifest.origin ||
+      (url.href !== manifest.href && !/^[a-f0-9]{64}$/.test(chunkHash)) ||
+      url.searchParams.get("source_content_id") !==
+        manifest.searchParams.get("source_content_id") ||
+      url.searchParams.get("source_sha256") !== manifest.searchParams.get("source_sha256")
+    ) {
+      throw new Error("Invalid task point-cloud LOD resource URL");
+    }
+    const token = authSessionToken(owner);
+    if (!token) throw abortError();
+    return fetch(url.href, {
+      ...init,
+      headers: { ...init.headers, Authorization: `Bearer ${token}` },
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  };
 }
 
 export async function loadPointCloudLodManifestV1(
   manifestOrUrl: string | AapPointCloudLodManifestV1,
   signal?: AbortSignal,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: OctreeLodFetch = fetch,
 ): Promise<AapPointCloudLodManifestV1> {
+  signal?.throwIfAborted();
   if (typeof manifestOrUrl !== "string") {
     const parsed = parsePointCloudLodManifestV1(manifestOrUrl);
     if (!parsed) {
@@ -1085,11 +1128,15 @@ export async function loadPointCloudLodManifestV1(
     throw new Error(`Failed to fetch octree LOD manifest: HTTP ${response.status}`);
   }
   const raw: unknown = await response.json();
+  signal?.throwIfAborted();
   const parsed = parsePointCloudLodManifestV1(raw);
   if (!parsed) {
     throw new Error("Invalid aap-pointcloud-lod/v1 manifest JSON");
   }
-  return parsed;
+  const chunkUrl = parsed.chunk_file.url;
+  if (!chunkUrl) return parsed;
+  const base = new URL(response.url || manifestOrUrl, location.href);
+  return { ...parsed, chunk_file: { ...parsed.chunk_file, url: new URL(chunkUrl, base).href } };
 }
 
 export async function loadOctreeLodNodeBytes(
@@ -1097,11 +1144,18 @@ export async function loadOctreeLodNodeBytes(
   node: AapPointCloudLodNodeV1,
   options: OctreeNodeLoadOptions = {},
 ): Promise<{ readonly bytes: Uint8Array; readonly source: "memory" | "opfs" | "range-http" }> {
-  if (node.byte_length <= 0) {
-    return { bytes: new Uint8Array(0), source: "memory" };
+  options.signal?.throwIfAborted();
+  const { totalByteLength } = computePackedOctreeNodeByteLayout(
+    node.point_count,
+    manifest.attributes.includes("intensity"),
+    manifest.attributes.includes("rgb"),
+  );
+  if (node.byte_length !== totalByteLength) {
+    throw new Error(`Invalid packed size for octree node ${node.id}`);
   }
+  if (totalByteLength === 0) return { bytes: new Uint8Array(0), source: "memory" };
   const state = stateForOwner();
-  const opfsKey = octreeNodeOpfsCacheKey(manifest, node.id);
+  const opfsKey = `${state.owner?.userId ?? "public"}:${octreeNodeOpfsCacheKey(manifest, node.id)}`;
   const existing = state.octreeNodes.get(opfsKey);
   if (existing?.ready && existing.value) {
     touch(state.octreeNodes, opfsKey, existing);
@@ -1133,23 +1187,26 @@ export async function loadOctreeLodNodeBytes(
           Range: `bytes=${start}-${end}`,
         },
       });
-      if (response.status !== 206 && response.status !== 200) {
-        throw new Error(`Failed to stream octree node ${node.id}: HTTP ${response.status}`);
-      }
-      const arrayBuf = await response.arrayBuffer();
-      const rawBytes = new Uint8Array(arrayBuf);
-      const slice =
-        response.status === 200 && rawBytes.byteLength >= node.byte_offset + node.byte_length
-          ? rawBytes.slice(node.byte_offset, node.byte_offset + node.byte_length)
-          : rawBytes;
-      if (slice.byteLength !== node.byte_length) {
+      if (
+        response.status !== 206 ||
+        response.headers.get("Content-Range") !==
+          `bytes ${start}-${end}/${manifest.chunk_file.size_bytes}`
+      ) {
+        void response.body?.cancel().catch(() => undefined);
         throw new Error(
-          `Octree node ${node.id} byte length mismatch: expected ${node.byte_length}, got ${slice.byteLength}`,
+          `Invalid range response for octree node ${node.id}: HTTP ${response.status}`,
+        );
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      signal.throwIfAborted();
+      if (bytes.byteLength !== node.byte_length) {
+        throw new Error(
+          `Octree node ${node.id} byte length mismatch: expected ${node.byte_length}, got ${bytes.byteLength}`,
         );
       }
       resolvedSource = "range-http";
-      void writeOpfsBinary("pcd-decoded-v1", opfsKey, slice);
-      return slice;
+      void writeOpfsBinary("pcd-decoded-v1", opfsKey, bytes);
+      return bytes;
     },
     options.signal,
     "active",

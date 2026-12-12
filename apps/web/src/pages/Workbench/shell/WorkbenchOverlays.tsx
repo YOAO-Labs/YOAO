@@ -1,5 +1,6 @@
+import { useStore } from "zustand";
 import type { PendingDrawing, EditingClass, Geom } from "../state/useWorkbenchState";
-import type { Viewport } from "../state/useViewportTransform";
+import type { ImageViewportStore } from "../state/useViewportTransform";
 import {
   ClassPickerPopover,
   type ClassPickerCancelReason,
@@ -28,7 +29,7 @@ interface WorkbenchOverlaysProps {
   batchChangeTarget: BatchChangeTarget;
   imageOverlayEnabled: boolean;
   stageGeom: StageGeometry;
-  vp: Viewport;
+  imageViewport: ImageViewportStore;
   classes: string[];
   editingClassClasses: string[];
   batchChangeClasses?: string[];
@@ -68,7 +69,7 @@ export function WorkbenchOverlays({
   batchChangeTarget,
   imageOverlayEnabled,
   stageGeom,
-  vp,
+  imageViewport,
   classes,
   editingClassClasses,
   batchChangeClasses = classes,
@@ -85,6 +86,7 @@ export function WorkbenchOverlays({
   onCommitBatchChangeClass,
   onCancelBatchChange,
 }: WorkbenchOverlaysProps) {
+  const vp = useStore(imageViewport);
   const canUseImagePosition = imageOverlayEnabled && stageGeom.imgW > 0 && stageGeom.imgH > 0;
 
   return (

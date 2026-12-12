@@ -22,6 +22,7 @@ const SELECTION_ATTRIBUTE = "pointSelection";
 export interface WebGpuPointCloudLayer {
   object: THREE.Object3D;
   updatePointData(positions: Float32Array, colors: Float32Array): boolean;
+  updateColors(colors: Float32Array): void;
   setPointCount(count: number): void;
   setPointSize(size: number): void;
   setSizeAttenuation(enabled: boolean): void;
@@ -41,6 +42,7 @@ interface WebGpuPointCloudLayerOptions {
   depthWrite?: boolean;
   selection?: boolean;
   clipping?: boolean;
+  spreadPointBudget?: boolean;
 }
 
 function ensureInstancedAttribute(
@@ -71,6 +73,15 @@ function ensureSelectionAttribute(geometry: THREE.BufferGeometry, count: number)
   return attribute;
 }
 
+function dynamicInstancedAttribute(pointCapacity: number, itemSize: number) {
+  const attribute = new THREE.InstancedBufferAttribute(
+    new Float32Array(pointCapacity * itemSize),
+    itemSize,
+  );
+  attribute.setUsage(THREE.DynamicDrawUsage);
+  return attribute;
+}
+
 export function createWebGpuPointCloudLayer(
   geometry: THREE.BufferGeometry,
   options: WebGpuPointCloudLayerOptions,
@@ -84,6 +95,62 @@ export function createWebGpuPointCloudLayer(
     ? ensureSelectionAttribute(geometry, position.count)
     : null;
 
+  const drawSlot = options.spreadPointBudget ? new Uint32Array(position.count) : null;
+  const drawPosition = drawSlot ? dynamicInstancedAttribute(position.count, 3) : position;
+  const drawColor =
+    drawSlot && colorAttribute ? dynamicInstancedAttribute(position.count, 3) : colorAttribute;
+  let pointCount = Number.isFinite(geometry.drawRange.count)
+    ? Math.min(position.count, geometry.drawRange.count)
+    : position.count;
+
+  const markUpdated = (attribute: THREE.BufferAttribute, length: number) => {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, length);
+    attribute.needsUpdate = true;
+  };
+  const updateColors = (colors: Float32Array) => {
+    if (!colorAttribute || !drawColor || colors.length !== pointCount * 3) return;
+    const source = colorAttribute.array;
+    if (source.buffer !== colors.buffer || source.byteOffset !== colors.byteOffset) {
+      source.set(colors);
+    }
+    markUpdated(colorAttribute, colors.length);
+    if (drawSlot) {
+      const output = drawColor.array;
+      for (let index = 0; index < pointCount; index += 1) {
+        const from = index * 3;
+        const to = drawSlot[index] * 3;
+        output[to] = colors[from];
+        output[to + 1] = colors[from + 1];
+        output[to + 2] = colors[from + 2];
+      }
+      markUpdated(drawColor, colors.length);
+    }
+  };
+
+  const interleaveDrawOrder = () => {
+    if (!drawSlot || pointCount === 0) return;
+    const source = position.array;
+    const output = drawPosition.array;
+    let slot = 0;
+    for (let stride = 2 ** Math.floor(Math.log2(pointCount)); stride >= 1; stride /= 2) {
+      for (let index = stride - 1; index < pointCount; index += stride * 2) {
+        const from = index * 3;
+        const to = slot * 3;
+        drawSlot[index] = slot++;
+        output[to] = source[from];
+        output[to + 1] = source[from + 1];
+        output[to + 2] = source[from + 2];
+      }
+    }
+    markUpdated(drawPosition, pointCount * 3);
+  };
+
+  interleaveDrawOrder();
+  if (drawSlot && colorAttribute?.array instanceof Float32Array) {
+    updateColors(colorAttribute.array.subarray(0, pointCount * 3));
+  }
+
   const sizeNode = uniform(options.pointSize);
   const material = new PointsNodeMaterial({
     size: options.pointSize,
@@ -92,7 +159,7 @@ export function createWebGpuPointCloudLayer(
     opacity: options.opacity ?? 1,
     depthWrite: options.depthWrite ?? true,
   });
-  const positionNode = instancedBufferAttribute(position) as unknown as Node<"vec3">;
+  const positionNode = instancedBufferAttribute(drawPosition) as unknown as Node<"vec3">;
   material.positionNode = positionNode;
   material.sizeNode = sizeNode;
   const baseCustomProgramCacheKey = material.customProgramCacheKey.bind(material);
@@ -101,8 +168,8 @@ export function createWebGpuPointCloudLayer(
 
   let baseColorNode: Node<"vec3">;
   let selectionNode: Node<"float"> | null = null;
-  if (colorAttribute) {
-    baseColorNode = instancedDynamicBufferAttribute(colorAttribute) as unknown as Node<"vec3">;
+  if (drawColor) {
+    baseColorNode = instancedDynamicBufferAttribute(drawColor) as unknown as Node<"vec3">;
     selectionNode = selectionAttribute
       ? (instancedDynamicBufferAttribute(selectionAttribute) as unknown as Node<"float">)
       : null;
@@ -120,9 +187,7 @@ export function createWebGpuPointCloudLayer(
   material.colorNode = applySelection(cameraColorNode.node);
 
   const sprite = new THREE.Sprite(material as unknown as THREE.SpriteMaterial);
-  sprite.count = Number.isFinite(geometry.drawRange.count)
-    ? Math.min(position.count, geometry.drawRange.count)
-    : position.count;
+  sprite.count = pointCount;
   sprite.frustumCulled = false;
   const clippingGroup = options.clipping ? new ClippingGroup() : null;
   if (clippingGroup) clippingGroup.add(sprite);
@@ -131,37 +196,48 @@ export function createWebGpuPointCloudLayer(
   return {
     object: clippingGroup ?? sprite,
     updatePointData(positions, colors) {
-      const pointCount = positions.length / 3;
+      const nextPointCount = positions.length / 3;
       if (
-        !Number.isInteger(pointCount) ||
-        pointCount > position.count ||
+        !Number.isInteger(nextPointCount) ||
+        nextPointCount > position.count ||
         !colorAttribute ||
         colors.length !== positions.length
       ) {
         return false;
       }
-      (position.array as Float32Array).set(positions);
-      (colorAttribute.array as Float32Array).set(colors);
-      position.clearUpdateRanges();
-      position.addUpdateRange(0, positions.length);
-      position.needsUpdate = true;
-      colorAttribute.clearUpdateRanges();
-      colorAttribute.addUpdateRange(0, colors.length);
-      colorAttribute.needsUpdate = true;
+      position.array.set(positions);
+      markUpdated(position, positions.length);
       if (selectionAttribute && hasActiveSelection) {
-        (selectionAttribute.array as Float32Array).fill(0, 0, Math.max(sprite.count, pointCount));
-        selectionAttribute.clearUpdateRanges();
-        selectionAttribute.addUpdateRange(0, Math.max(sprite.count, pointCount));
-        selectionAttribute.needsUpdate = true;
+        const clearedCount = Math.max(pointCount, nextPointCount);
+        selectionAttribute.array.fill(0, 0, clearedCount);
+        markUpdated(selectionAttribute, clearedCount);
         hasActiveSelection = false;
       }
+      const countChanged = pointCount !== nextPointCount;
+      pointCount = nextPointCount;
+      if (drawSlot) {
+        if (countChanged) {
+          interleaveDrawOrder();
+        } else {
+          const output = drawPosition.array;
+          for (let index = 0; index < pointCount; index += 1) {
+            const from = index * 3;
+            const to = drawSlot[index] * 3;
+            output[to] = positions[from];
+            output[to + 1] = positions[from + 1];
+            output[to + 2] = positions[from + 2];
+          }
+          markUpdated(drawPosition, positions.length);
+        }
+      }
+      updateColors(colors);
       sprite.count = pointCount;
       geometry.setDrawRange(0, pointCount);
       return true;
     },
+    updateColors,
     setPointCount(count) {
-      sprite.count = Math.max(0, Math.min(position.count, Math.floor(count)));
-      geometry.setDrawRange(0, sprite.count);
+      sprite.count = Math.max(0, Math.min(pointCount, Math.floor(count)));
     },
     setPointSize(size) {
       sizeNode.value = size;
@@ -185,20 +261,17 @@ export function createWebGpuPointCloudLayer(
       const nextEmpty = !indices || indices.length === 0;
       if (nextEmpty && !hasActiveSelection) return;
       const values = selectionAttribute.array as Float32Array;
-      const activeCount = sprite.count;
-      values.fill(0, 0, activeCount);
+      values.fill(0, 0, pointCount);
       if (!nextEmpty && pointIndexStride > 0) {
         for (let k = 0; k < indices.length; k += 1) {
           const raw = indices[k];
           if (raw % pointIndexStride !== 0) continue;
           const idx = raw / pointIndexStride;
-          if (idx >= 0 && idx < activeCount) values[idx] = 1;
+          if (idx >= 0 && idx < pointCount) values[drawSlot?.[idx] ?? idx] = 1;
         }
       }
       hasActiveSelection = !nextEmpty;
-      selectionAttribute.clearUpdateRanges();
-      selectionAttribute.addUpdateRange(0, activeCount);
-      selectionAttribute.needsUpdate = true;
+      markUpdated(selectionAttribute, pointCount);
     },
     setCameraColorization(samples) {
       cameraColorNode.update(samples);
@@ -208,8 +281,8 @@ export function createWebGpuPointCloudLayer(
     },
     getAllocatedBufferBytes() {
       return (
-        position.array.byteLength +
-        (colorAttribute?.array.byteLength ?? 0) +
+        drawPosition.array.byteLength +
+        (drawColor?.array.byteLength ?? 0) +
         (selectionAttribute?.array.byteLength ?? 0)
       );
     },

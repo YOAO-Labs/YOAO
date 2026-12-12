@@ -21,7 +21,6 @@ import {
   ViewportUniformsSchema,
   type GpuTileDrawEntry,
   type GpuViewportTransform,
-  type TileQuadInstanceInput,
 } from "./schemas";
 import { GpuTileAtlas } from "./tileAtlas";
 import type { VectorMaskGpuPass } from "./VectorMaskGpuPass";
@@ -33,7 +32,15 @@ import {
   type VideoExternalBlitStats,
 } from "./videoExternalPipeline";
 
-const INITIAL_MAX_QUADS = 128;
+const QUAD_BYTES = d.sizeOf(TileQuadInstanceSchema);
+const FIXED_BYTES =
+  d.sizeOf(GlobalHistogramSchema) +
+  d.sizeOf(CdfTableSchema) +
+  d.sizeOf(ToneLutSchema) +
+  d.sizeOf(ViewportUniformsSchema) +
+  d.sizeOf(ClaheUniformsSchema) +
+  d.sizeOf(RasterNormalizeUniformsSchema) +
+  4;
 
 export const RASTER_NORMALIZE_WGSL = tgpu.resolve({
   externals: {
@@ -449,6 +456,7 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly context: GPUCanvasContext;
   private readonly atlas: GpuTileAtlas;
   private readonly atlasBudget: ExternalMediaCacheHandle;
+  private readonly bufferBudget;
 
   private readonly vpUniform;
   private readonly claheUniform;
@@ -457,9 +465,9 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly globalHistMutable;
   private readonly cdfTableMutable;
 
-  private quadCapacity = INITIAL_MAX_QUADS;
-  private quadBuffer;
-  private quadScratchBuffer = new ArrayBuffer(INITIAL_MAX_QUADS * 48);
+  private readonly quadBuffer;
+  private readonly quadData;
+  private readonly quadWords;
 
   private readonly linearSampler: GPUSampler;
   private readonly nearestSampler: GPUSampler;
@@ -519,8 +527,11 @@ export class WebGpuClaheSurfaceRenderer {
     this.toneLutReadonly = root.createReadonly(ToneLutSchema);
     this.globalHistMutable = root.createMutable(GlobalHistogramSchema);
     this.cdfTableMutable = root.createMutable(CdfTableSchema);
+    const quadCapacity = this.atlas.capacity + 1;
+    this.quadData = new Float32Array((quadCapacity * QUAD_BYTES) / 4);
+    this.quadWords = new Uint32Array(this.quadData.buffer);
     this.quadBuffer = root
-      .createBuffer(d.arrayOf(TileQuadInstanceSchema, this.quadCapacity))
+      .createBuffer(d.arrayOf(TileQuadInstanceSchema, quadCapacity))
       .$usage("storage");
 
     this.linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
@@ -662,14 +673,18 @@ export class WebGpuClaheSurfaceRenderer {
       compute: { module: normMod, entryPoint: "normalizeMain" },
     });
     this.atlasBudget = this.runtime.registerTileAtlas((target) => this.atlas.evictToBytes(target));
+    this.bufferBudget = this.runtime.registerBuffers();
+    this.syncTotalBufferBytes();
   }
 
   private syncTotalBufferBytes(): void {
     if (this.disposed) return;
     const viewportBytes = this.curPhysW * this.curPhysH * 4;
     const baseBytes = this.baseTex ? this.baseTexWidth * this.baseTexHeight * 4 : 0;
-    const fixedTableBytes = 256 * 256 * 4 * 2 + 256 * 4 + this.quadCapacity * 48;
-    this.runtime.syncBufferVramBytes(viewportBytes + baseBytes + fixedTableBytes);
+    this.bufferBudget.sync({
+      kind: "media",
+      bytes: viewportBytes + baseBytes + FIXED_BYTES + this.quadData.byteLength,
+    });
   }
 
   private ensureViewportSize(physW: number, physH: number): void {
@@ -698,19 +713,6 @@ export class WebGpuClaheSurfaceRenderer {
         { binding: 4, resource: { buffer: root.unwrap(this.toneLutReadonly.buffer) } },
       ],
     });
-    this.syncTotalBufferBytes();
-  }
-
-  private ensureQuadCapacity(needed: number): void {
-    if (needed <= this.quadCapacity) return;
-    let next = this.quadCapacity;
-    while (next < needed) next *= 2;
-    this.quadBuffer.destroy();
-    this.quadCapacity = next;
-    this.quadScratchBuffer = new ArrayBuffer(this.quadCapacity * 48);
-    this.quadBuffer = this.session.root
-      .createBuffer(d.arrayOf(TileQuadInstanceSchema, this.quadCapacity))
-      .$usage("storage");
     this.syncTotalBufferBytes();
   }
 
@@ -984,7 +986,7 @@ export class WebGpuClaheSurfaceRenderer {
     const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
     this.ensureViewportSize(physW, physH);
 
-    const enc = device.createCommandEncoder();
+    let enc = device.createCommandEncoder();
     let hasBaseQuad = false;
     if (externalVideo) {
       if (this.ensureExternalVideoBaseTexture(externalVideo.width, externalVideo.height)) {
@@ -1033,63 +1035,9 @@ export class WebGpuClaheSurfaceRenderer {
       );
     }
 
-    this.atlas.beginFrame();
-    const quadList: TileQuadInstanceInput[] = [];
-    if (hasBaseQuad && this.baseTex) {
-      quadList.push({
-        worldRect: d.vec4f(0, 0, imageWidth, imageHeight),
-        cropRect: d.vec4f(0, 0, this.baseTexWidth, this.baseTexHeight),
-        sourceSize: d.vec2f(this.baseTexWidth, this.baseTexHeight),
-        layerIndex: 0,
-        kind: 0,
-      });
-    }
-
-    const baseQuadCount = quadList.length;
-    for (const tile of tiles) {
-      const layer = this.atlas.ensureTileLayer(request.sourceIdentity, tile);
-      if (layer === null) continue;
-      quadList.push({
-        worldRect: d.vec4f(tile.world.x, tile.world.y, tile.world.width, tile.world.height),
-        cropRect: d.vec4f(tile.crop.x, tile.crop.y, tile.crop.width, tile.crop.height),
-        sourceSize: d.vec2f(tile.decodedWidth, tile.decodedHeight),
-        layerIndex: layer,
-        kind: 1,
-      });
-    }
-
-    if (quadList.length === 0) {
-      return null;
-    }
-
-    this.ensureQuadCapacity(quadList.length);
-    const f32 = new Float32Array(this.quadScratchBuffer, 0, quadList.length * 12);
-    const u32 = new Uint32Array(this.quadScratchBuffer, 0, quadList.length * 12);
-    for (let i = 0; i < quadList.length; i += 1) {
-      const q = quadList[i];
-      const base = i * 12;
-      f32[base] = q.worldRect[0];
-      f32[base + 1] = q.worldRect[1];
-      f32[base + 2] = q.worldRect[2];
-      f32[base + 3] = q.worldRect[3];
-      f32[base + 4] = q.cropRect[0];
-      f32[base + 5] = q.cropRect[1];
-      f32[base + 6] = q.cropRect[2];
-      f32[base + 7] = q.cropRect[3];
-      f32[base + 8] = q.sourceSize[0];
-      f32[base + 9] = q.sourceSize[1];
-      u32[base + 10] = q.layerIndex;
-      u32[base + 11] = q.kind;
-    }
-    device.queue.writeBuffer(
-      root.unwrap(this.quadBuffer),
-      0,
-      this.quadScratchBuffer,
-      0,
-      quadList.length * 48,
-    );
-
-    const atlasView = quadList.length > baseQuadCount ? this.atlas.getView() : null;
+    const batchSize = this.atlas.prepareFrame(tiles);
+    if (tiles.length ? !batchSize : !hasBaseQuad) return null;
+    const atlasView = tiles.length ? this.atlas.getView() : null;
     this.vpUniform.write({
       canvasSize: d.vec2f(physW, physH),
       pan: d.vec2f(viewport.panX * viewport.dpr, viewport.panY * viewport.dpr),
@@ -1135,20 +1083,63 @@ export class WebGpuClaheSurfaceRenderer {
       ],
     });
 
-    const tilePass = enc.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.viewportTex!.createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: "clear",
-          storeOp: "store",
-        },
-      ],
-    });
-    tilePass.setPipeline(this.tileCompositePipeline);
-    tilePass.setBindGroup(0, tileBg);
-    tilePass.draw(6, quadList.length);
-    tilePass.end();
+    const viewportView = this.viewportTex!.createView();
+    const f32 = this.quadData;
+    const u32 = this.quadWords;
+    let start = 0;
+    do {
+      let count = 0;
+      if (start === 0 && hasBaseQuad) {
+        f32[0] = f32[1] = f32[4] = f32[5] = 0;
+        f32[2] = imageWidth;
+        f32[3] = imageHeight;
+        f32[6] = f32[8] = this.baseTexWidth;
+        f32[7] = f32[9] = this.baseTexHeight;
+        u32[10] = u32[11] = 0;
+        count++;
+      }
+      const end = Math.min(tiles.length, start + batchSize);
+      for (let i = start; i < end; i++) {
+        const tile = tiles[i];
+        const layer = this.atlas.ensureTileLayer(request.sourceIdentity, tile);
+        if (layer === null) return null;
+        const offset = count * 12;
+        f32[offset] = tile.world.x;
+        f32[offset + 1] = tile.world.y;
+        f32[offset + 2] = tile.world.width;
+        f32[offset + 3] = tile.world.height;
+        f32[offset + 4] = tile.crop.x;
+        f32[offset + 5] = tile.crop.y;
+        f32[offset + 6] = tile.crop.width;
+        f32[offset + 7] = tile.crop.height;
+        f32[offset + 8] = tile.decodedWidth;
+        f32[offset + 9] = tile.decodedHeight;
+        u32[offset + 10] = layer;
+        u32[offset + 11] = 1;
+        count++;
+      }
+      device.queue.writeBuffer(root.unwrap(this.quadBuffer), 0, f32.buffer, 0, count * QUAD_BYTES);
+      const tilePass = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: viewportView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: start === 0 ? "clear" : "load",
+            storeOp: "store",
+          },
+        ],
+      });
+      tilePass.setPipeline(this.tileCompositePipeline);
+      tilePass.setBindGroup(0, tileBg);
+      tilePass.draw(6, count);
+      tilePass.end();
+      start = end;
+      if (start < tiles.length) {
+        device.queue.submit([enc.finish()]);
+        this.atlas.beginFrame();
+        enc = device.createCommandEncoder();
+      }
+    } while (start < tiles.length);
 
     if (enhanceParams.clahe.enabled) {
       const cPass = enc.beginComputePass();
@@ -1222,6 +1213,7 @@ export class WebGpuClaheSurfaceRenderer {
     } catch {
       return false;
     } finally {
+      this.atlas.beginFrame();
       this.finalizeExternalVideoSource(request.externalVideo);
     }
   }
@@ -1254,6 +1246,7 @@ export class WebGpuClaheSurfaceRenderer {
         [physW, physH],
       );
       device.queue.submit([enc.finish()]);
+      this.atlas.beginFrame();
       this.finalizeExternalVideoSource(request.externalVideo);
       closedSource = true;
       await readBuf.mapAsync(GPU_MAP_MODE.READ);
@@ -1266,6 +1259,7 @@ export class WebGpuClaheSurfaceRenderer {
       return out;
     } finally {
       if (!closedSource) {
+        this.atlas.beginFrame();
         this.finalizeExternalVideoSource(request.externalVideo);
       }
       readBuf.destroy();
@@ -1301,6 +1295,6 @@ export class WebGpuClaheSurfaceRenderer {
     this.toneLutReadonly.buffer.destroy();
     this.globalHistMutable.buffer.destroy();
     this.cdfTableMutable.buffer.destroy();
-    this.runtime.syncBufferVramBytes(0);
+    this.bufferBudget.dispose();
   }
 }

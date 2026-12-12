@@ -22,13 +22,30 @@ function alignBytesPerRow(bytes: number): number {
   return Math.ceil(Math.max(4, bytes) / 256) * 256;
 }
 
-function buildViewportPickMapKey(pass: VectorMaskGpuPass, viewport: GpuViewportTransform): string {
-  const w = Math.max(1, Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(viewport.canvasWidth)));
-  const h = Math.max(1, Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(viewport.canvasHeight)));
-  return `${pass.getSceneRevisionKey()}|${w}x${h}|${viewport.panX.toFixed(3)},${viewport.panY.toFixed(3)},${viewport.scale.toFixed(6)}`;
+function viewportKey(viewport: GpuViewportTransform): string {
+  const { canvasWidth, canvasHeight, dpr, panX, panY, scale } = viewport;
+  return `${canvasWidth},${canvasHeight},${dpr},${panX},${panY},${scale}`;
 }
 
+interface PickContext {
+  readonly pass: VectorMaskGpuPass;
+  readonly sceneKey: number;
+  readonly viewportKey: string;
+  readonly presentedKey: string | null;
+}
+
+const NO_GPU_PICK: GpuPickQueryResult = {
+  annotationId: null,
+  rawPickId: 0,
+  latencyMs: 0,
+  source: "r32uint-gpu",
+};
+
+const PIXEL_TARGET_BYTES = 8;
+const SINGLE_PICK_BYTES = PIXEL_TARGET_BYTES + 256;
+
 export class GpuR32UintPicker {
+  private readonly bufferBudget;
   private readonly runtime: WorkbenchGpuRuntime;
   private readonly device: GPUDevice;
   private readonly pickColorTex1x1: GPUTexture;
@@ -41,7 +58,8 @@ export class GpuR32UintPicker {
   private mapWidth = 0;
   private mapHeight = 0;
   private mapBytesPerRow = 0;
-  private cachedMapKey = "";
+  private context: PickContext | null = null;
+  private mapContext: PickContext | null = null;
   private cachedMapGrid: Uint32Array | null = null;
 
   private inFlight: Promise<GpuPickQueryResult> | null = null;
@@ -74,6 +92,8 @@ export class GpuR32UintPicker {
       size: 256,
       usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ,
     });
+    this.bufferBudget = runtime.registerBuffers();
+    this.bufferBudget.sync({ kind: "media", bytes: SINGLE_PICK_BYTES });
   }
 
   private ensureMapResources(width: number, height: number): void {
@@ -112,43 +132,66 @@ export class GpuR32UintPicker {
     this.mapWidth = width;
     this.mapHeight = height;
     this.mapBytesPerRow = bytesPerRow;
-    this.cachedMapKey = "";
+    this.bufferBudget.sync({
+      kind: "media",
+      bytes: SINGLE_PICK_BYTES + (width * PIXEL_TARGET_BYTES + bytesPerRow) * height,
+    });
+    this.mapContext = null;
     this.cachedMapGrid = null;
   }
 
   invalidateHoverCache(): void {
+    this.context = null;
+    this.mapContext = null;
     this.latestHoverResult = null;
-    this.cachedMapKey = "";
-    this.cachedMapGrid = null;
+  }
+
+  private isCurrent(context: PickContext): boolean {
+    if (context !== this.context || context.sceneKey !== context.pass.getSceneRevisionKey())
+      return false;
+    const presented = context.pass.getLastViewport();
+    if (!presented) return true;
+    const key = viewportKey(presented);
+    return key === context.presentedKey || key === context.viewportKey;
   }
 
   getCachedHoverPick(cssX: number, cssY: number, tolerancePx = 1.5): string | null | undefined {
     const cur = this.latestHoverResult;
-    if (!cur) return undefined;
-    if (Math.hypot(cur.cssX - cssX, cur.cssY - cssY) <= tolerancePx) {
+    if (
+      cur &&
+      this.context &&
+      this.isCurrent(this.context) &&
+      Math.hypot(cur.cssX - cssX, cur.cssY - cssY) <= tolerancePx
+    ) {
       return cur.annotationId;
     }
     return undefined;
   }
 
-  private lookupFromCachedMap(
+  private readMapId(viewport: GpuViewportTransform, cssX: number, cssY: number): number {
+    const px = Math.min(
+      this.mapWidth - 1,
+      Math.floor((cssX * this.mapWidth) / viewport.canvasWidth),
+    );
+    const py = Math.min(
+      this.mapHeight - 1,
+      Math.floor((cssY * this.mapHeight) / viewport.canvasHeight),
+    );
+    return this.cachedMapGrid?.[py * this.mapWidth + px] ?? 0;
+  }
+
+  private finishPick(
     pass: VectorMaskGpuPass,
-    viewport: GpuViewportTransform,
     cssX: number,
     cssY: number,
-  ): { rawPickId: number; annotationId: string | null } | null {
-    if (!this.cachedMapGrid || this.mapWidth <= 0 || this.mapHeight <= 0) return null;
-    const expectedKey = buildViewportPickMapKey(pass, viewport);
-    if (this.cachedMapKey !== expectedKey) return null;
-    const scaleX = this.mapWidth / Math.max(1, viewport.canvasWidth);
-    const scaleY = this.mapHeight / Math.max(1, viewport.canvasHeight);
-    const px = Math.max(0, Math.min(this.mapWidth - 1, Math.floor(cssX * scaleX)));
-    const py = Math.max(0, Math.min(this.mapHeight - 1, Math.floor(cssY * scaleY)));
-    const rawPickId = this.cachedMapGrid[py * this.mapWidth + px] ?? 0;
-    return {
-      rawPickId,
-      annotationId: pass.resolvePickId(rawPickId),
-    };
+    rawPickId: number,
+    started: number,
+  ): GpuPickQueryResult {
+    const latencyMs = performance.now() - started;
+    this.runtime.recordPickTelemetry(latencyMs);
+    const annotationId = pass.resolvePickId(rawPickId);
+    this.latestHoverResult = { cssX, cssY, annotationId, rawPickId };
+    return { annotationId, rawPickId, latencyMs, source: "r32uint-gpu" };
   }
 
   async pickAtScreenPoint(
@@ -157,164 +200,138 @@ export class GpuR32UintPicker {
     cssX: number,
     cssY: number,
   ): Promise<GpuPickQueryResult> {
-    if (this.disposed || !pass.hasDrawablePrimitives()) {
-      return { annotationId: null, rawPickId: 0, latencyMs: 0, source: "r32uint-gpu" };
+    if (
+      this.disposed ||
+      !pass.hasDrawablePrimitives() ||
+      cssX < 0 ||
+      cssY < 0 ||
+      cssX >= viewport.canvasWidth ||
+      cssY >= viewport.canvasHeight
+    ) {
+      return NO_GPU_PICK;
     }
 
-    const tFast = performance.now();
-    const fromMap = this.lookupFromCachedMap(pass, viewport, cssX, cssY);
-    if (fromMap) {
-      const latencyMs = performance.now() - tFast;
-      this.runtime.recordPickTelemetry(latencyMs);
-      this.latestHoverResult = {
-        cssX,
-        cssY,
-        annotationId: fromMap.annotationId,
-        rawPickId: fromMap.rawPickId,
+    const started = performance.now();
+    const key = viewportKey(viewport);
+    let context = this.context;
+    if (
+      !context ||
+      context.pass !== pass ||
+      context.viewportKey !== key ||
+      !this.isCurrent(context)
+    ) {
+      const presented = pass.getLastViewport();
+      context = {
+        pass,
+        viewportKey: key,
+        sceneKey: pass.getSceneRevisionKey(),
+        presentedKey: presented && viewportKey(presented),
       };
-      return {
-        annotationId: fromMap.annotationId,
-        rawPickId: fromMap.rawPickId,
-        latencyMs,
-        source: "r32uint-gpu",
-      };
+      this.context = context;
+      this.latestHoverResult = null;
     }
 
-    if (this.inFlight) {
+    while (this.inFlight) {
       await this.inFlight.catch(() => undefined);
-      if (this.disposed) {
-        return { annotationId: null, rawPickId: 0, latencyMs: 0, source: "r32uint-gpu" };
-      }
-      const afterWait = this.lookupFromCachedMap(pass, viewport, cssX, cssY);
-      if (afterWait) {
-        const latencyMs = performance.now() - tFast;
-        this.runtime.recordPickTelemetry(latencyMs);
-        this.latestHoverResult = {
-          cssX,
-          cssY,
-          annotationId: afterWait.annotationId,
-          rawPickId: afterWait.rawPickId,
-        };
-        return {
-          annotationId: afterWait.annotationId,
-          rawPickId: afterWait.rawPickId,
-          latencyMs,
-          source: "r32uint-gpu",
-        };
-      }
+      if (!this.isCurrent(context)) return NO_GPU_PICK;
+    }
+    if (this.mapContext === context) {
+      return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
     }
 
-    const job = (async (): Promise<GpuPickQueryResult> => {
-      const t0 = performance.now();
-      const mapW = Math.max(
-        1,
-        Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(viewport.canvasWidth)),
-      );
-      const mapH = Math.max(
-        1,
-        Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(viewport.canvasHeight)),
-      );
-      const scaleX = mapW / Math.max(1, viewport.canvasWidth);
-      const scaleY = mapH / Math.max(1, viewport.canvasHeight);
-
-      this.ensureMapResources(mapW, mapH);
-      const mapColorTex = this.mapColorTex!;
-      const mapDepthTex = this.mapDepthTex!;
-      const mapReadbackBuf = this.mapReadbackBuf!;
-      const bytesPerRow = this.mapBytesPerRow;
-      const expectedTotalBytes = bytesPerRow * mapH;
-      const mapKey = buildViewportPickMapKey(pass, viewport);
-
-      const enc = this.device.createCommandEncoder();
-      pass.encodeViewportPickMapPass(
-        enc,
-        mapColorTex.createView(),
-        mapDepthTex.createView(),
-        mapW,
-        mapH,
-        viewport.panX * scaleX,
-        viewport.panY * scaleY,
-        viewport.scale * scaleX,
-      );
-      enc.copyTextureToBuffer(
-        { texture: mapColorTex },
-        { buffer: mapReadbackBuf, bytesPerRow, rowsPerImage: mapH },
-        [mapW, mapH],
-      );
-      this.device.queue.submit([enc.finish()]);
-      await mapReadbackBuf.mapAsync(GPU_MAP_MODE.READ);
-
-      let rawPickId = 0;
-      let populatedMap = false;
-      try {
-        const mapped = mapReadbackBuf.getMappedRange();
-        if (mapped.byteLength >= expectedTotalBytes) {
-          const grid =
-            this.cachedMapGrid && this.cachedMapGrid.length === mapW * mapH
-              ? this.cachedMapGrid
-              : new Uint32Array(mapW * mapH);
-          const wordsPerRow = bytesPerRow >>> 2;
-          const srcWords = new Uint32Array(mapped);
-          for (let row = 0; row < mapH; row += 1) {
-            const srcStart = row * wordsPerRow;
-            grid.set(srcWords.subarray(srcStart, srcStart + mapW), row * mapW);
-          }
-          this.cachedMapGrid = grid;
-          this.cachedMapKey = mapKey;
-          const px = Math.max(0, Math.min(mapW - 1, Math.floor(cssX * scaleX)));
-          const py = Math.max(0, Math.min(mapH - 1, Math.floor(cssY * scaleY)));
-          rawPickId = grid[py * mapW + px] ?? 0;
-          populatedMap = true;
-        } else if (mapped.byteLength >= 4) {
-          rawPickId = new Uint32Array(mapped, 0, 1)[0] ?? 0;
-        }
-      } finally {
-        mapReadbackBuf.unmap();
-      }
-
-      if (!populatedMap && rawPickId === 0) {
-        const enc1x1 = this.device.createCommandEncoder();
-        pass.encodeSinglePixelPickPass(
-          enc1x1,
-          this.pickColorTex1x1.createView(),
-          this.pickDepthTex1x1.createView(),
-          viewport,
-          cssX,
-          cssY,
-        );
-        enc1x1.copyTextureToBuffer(
-          { texture: this.pickColorTex1x1 },
-          { buffer: this.readbackBuf1x1, bytesPerRow: 256, rowsPerImage: 1 },
-          [1, 1],
-        );
-        this.device.queue.submit([enc1x1.finish()]);
-        await this.readbackBuf1x1.mapAsync(GPU_MAP_MODE.READ);
-        try {
-          rawPickId = new Uint32Array(this.readbackBuf1x1.getMappedRange(0, 4))[0] ?? 0;
-        } finally {
-          this.readbackBuf1x1.unmap();
-        }
-      }
-
-      const latencyMs = performance.now() - t0;
-      this.runtime.recordPickTelemetry(latencyMs);
-      const annotationId = pass.resolvePickId(rawPickId);
-      this.latestHoverResult = { cssX, cssY, annotationId, rawPickId };
-      return {
-        annotationId,
-        rawPickId,
-        latencyMs,
-        source: "r32uint-gpu",
-      };
-    })();
-
+    const job = this.readbackPick(context, viewport, cssX, cssY, started);
     this.inFlight = job;
     try {
       return await job;
+    } catch (error) {
+      if (!this.isCurrent(context)) return NO_GPU_PICK;
+      throw error;
     } finally {
-      if (this.inFlight === job) {
-        this.inFlight = null;
+      this.inFlight = null;
+    }
+  }
+
+  private async readbackPick(
+    context: PickContext,
+    viewport: GpuViewportTransform,
+    cssX: number,
+    cssY: number,
+    started: number,
+  ): Promise<GpuPickQueryResult> {
+    const { pass } = context;
+    const { canvasWidth, canvasHeight, panX, panY, scale } = viewport;
+    const mapW = Math.max(1, Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(canvasWidth)));
+    const mapH = Math.max(1, Math.min(MAX_VIEWPORT_PICK_MAP_DIM, Math.round(canvasHeight)));
+    this.ensureMapResources(mapW, mapH);
+
+    const mapColor = this.mapColorTex!;
+    const mapDepth = this.mapDepthTex!;
+    const readback = this.mapReadbackBuf!;
+    const bytesPerRow = this.mapBytesPerRow;
+    const enc = this.device.createCommandEncoder();
+    pass.encodeViewportPickMapPass(
+      enc,
+      mapColor.createView(),
+      mapDepth.createView(),
+      canvasWidth,
+      canvasHeight,
+      panX,
+      panY,
+      scale,
+    );
+    enc.copyTextureToBuffer(
+      { texture: mapColor },
+      { buffer: readback, bytesPerRow, rowsPerImage: mapH },
+      [mapW, mapH],
+    );
+    this.device.queue.submit([enc.finish()]);
+
+    await readback.mapAsync(GPU_MAP_MODE.READ);
+    try {
+      if (!this.isCurrent(context)) return NO_GPU_PICK;
+      const mapped = readback.getMappedRange();
+      if (mapped.byteLength >= bytesPerRow * mapH) {
+        const grid = this.cachedMapGrid ?? new Uint32Array(mapW * mapH);
+        const src = new Uint32Array(mapped);
+        const wordsPerRow = bytesPerRow >>> 2;
+        if (wordsPerRow === mapW) {
+          grid.set(src.subarray(0, mapW * mapH));
+        } else {
+          for (let row = 0; row < mapH; row++) {
+            const start = row * wordsPerRow;
+            grid.set(src.subarray(start, start + mapW), row * mapW);
+          }
+        }
+        this.cachedMapGrid = grid;
+        this.mapContext = context;
+        return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
       }
+    } finally {
+      readback.unmap();
+    }
+
+    const pixel = this.device.createCommandEncoder();
+    pass.encodeSinglePixelPickPass(
+      pixel,
+      this.pickColorTex1x1.createView(),
+      this.pickDepthTex1x1.createView(),
+      viewport,
+      cssX,
+      cssY,
+    );
+    pixel.copyTextureToBuffer(
+      { texture: this.pickColorTex1x1 },
+      { buffer: this.readbackBuf1x1, bytesPerRow: 256, rowsPerImage: 1 },
+      [1, 1],
+    );
+    this.device.queue.submit([pixel.finish()]);
+    await this.readbackBuf1x1.mapAsync(GPU_MAP_MODE.READ);
+    try {
+      if (!this.isCurrent(context)) return NO_GPU_PICK;
+      const rawPickId = new Uint32Array(this.readbackBuf1x1.getMappedRange(0, 4))[0] ?? 0;
+      return this.finishPick(pass, cssX, cssY, rawPickId, started);
+    } finally {
+      this.readbackBuf1x1.unmap();
     }
   }
 
@@ -332,24 +349,32 @@ export class GpuR32UintPicker {
     readonly maskPacker: IncrementalBitMaskPacker;
   }): GpuPickQueryResult {
     const t0 = performance.now();
-    if (options.pass && options.viewport) {
-      const fromMap = this.lookupFromCachedMap(
-        options.pass,
-        options.viewport,
-        options.cssX,
-        options.cssY,
-      );
-      if (fromMap) {
-        return {
-          annotationId: fromMap.annotationId,
-          rawPickId: fromMap.rawPickId,
-          latencyMs: performance.now() - t0,
-          source: "r32uint-gpu",
-        };
-      }
+    const context = this.context;
+    const { pass, viewport, cssX, cssY } = options;
+    const matchingContext =
+      context &&
+      this.isCurrent(context) &&
+      (!pass || context.pass === pass) &&
+      (!viewport || context.viewportKey === viewportKey(viewport));
+    if (
+      matchingContext &&
+      context === this.mapContext &&
+      viewport &&
+      cssX >= 0 &&
+      cssY >= 0 &&
+      cssX < viewport.canvasWidth &&
+      cssY < viewport.canvasHeight
+    ) {
+      const rawPickId = this.readMapId(viewport, cssX, cssY);
+      return {
+        annotationId: context.pass.resolvePickId(rawPickId),
+        rawPickId,
+        latencyMs: performance.now() - t0,
+        source: "r32uint-gpu",
+      };
     }
 
-    const cached = this.getCachedHoverPick(options.cssX, options.cssY, 1.5);
+    const cached = matchingContext ? this.getCachedHoverPick(cssX, cssY) : undefined;
     if (cached !== undefined) {
       return {
         annotationId: cached,
@@ -373,8 +398,15 @@ export class GpuR32UintPicker {
       options.imgH,
     );
 
-    let winner = vecHit;
-    if (maskHit && (!winner || maskHit.drawRank >= winner.drawRank)) {
+    let winner =
+      vecHit && (!pass || pass.isActivePick("vectors", vecHit.pickId, vecHit.annotationId))
+        ? vecHit
+        : null;
+    if (
+      maskHit &&
+      (!pass || pass.isActivePick("masks", maskHit.pickId, maskHit.annotationId)) &&
+      (!winner || maskHit.drawRank >= winner.drawRank)
+    ) {
       winner = maskHit;
     }
 
@@ -390,8 +422,7 @@ export class GpuR32UintPicker {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.latestHoverResult = null;
-    this.cachedMapKey = "";
+    this.invalidateHoverCache();
     this.cachedMapGrid = null;
     this.pickColorTex1x1.destroy();
     this.pickDepthTex1x1.destroy();
@@ -402,5 +433,6 @@ export class GpuR32UintPicker {
     this.mapColorTex = null;
     this.mapDepthTex = null;
     this.mapReadbackBuf = null;
+    this.bufferBudget.dispose();
   }
 }

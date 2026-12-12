@@ -15,6 +15,17 @@
 
 **性能监控的宿主机归属**：已上报的 GPU 或 MIG UUID 唯一匹配 `GPU_ARBITER_RESOURCES_JSON` 时，性能页使用该资源的 `node_id`。对 CPU 服务或未登记的 GPU，在 `ML_STATS_BACKEND_NODES_JSON` 填写“后端注册 UUID → 节点 ID”的 JSON 对象，格式见 [`.env.example`](.env.example)。同一端点的任一绑定都可用于声明。绑定之间或声明与观测不一致时，端点保留读数，但不归入机器。修改映射后重新创建消费 `default` 队列的 `celery-worker`。
 
+## 大点云按需加载
+
+从有权限的任务点云清单读取 `original_identity`，用其 `download_path` 下载原始 PCD，并核对 `sha256`。在 `apps/api` 下运行：
+
+```sh
+uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
+  --expected-sha256 "$ORIGINAL_SHA256" --output-dir /data/point-cloud-lod
+```
+
+默认仅为超过 500 万个有效点的 PCD 生成八叉树。把输出目录以只读方式挂载给 API，设置 `POINT_CLOUD_LOD_DIR` 为挂载路径并重启 API。不要把目录公开为静态资源。原件身份匹配后，任务清单会返回 `point_cloud_lod_url`；客户端按清单中的节点范围请求数据，成功返回 `206`。未生成时继续使用原件。
+
 ## 提交前检查
 
 按改动范围选择命令，不用在日常开发库运行会迁移或写数据的测试。

@@ -55,8 +55,6 @@ export const TileQuadInstanceSchema = d.struct({
   kind: d.u32,
 });
 
-export type TileQuadInstanceInput = d.InferInput<typeof TileQuadInstanceSchema>;
-
 export const ClaheUniformsSchema = d.struct({
   width: d.u32,
   height: d.u32,
