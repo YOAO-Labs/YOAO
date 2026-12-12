@@ -26,7 +26,6 @@ from app.modules.workspace.point_quality_configuration_values import (
     PointCloudQualityConfig,
 )
 from app.modules.assets_catalog.spatial_values import SensorCalibration
-from app.services.jobs_lifecycle_data import job_lock_statement
 from app.services.point_cloud_quality import originals
 from app.services.point_cloud_quality.config import (
     load_point_cloud_quality_config,
@@ -663,20 +662,14 @@ async def claim(
     if run.status != "pending":
         return None
     context = await originals.delegated(db, run)
-    job = await db.scalar(
-        job_lock_statement(context.job_id, mode="update", populate_existing=True)
-    )
-    run = await db.scalar(
-        select(PointCloudQualityRun)
-        .where(PointCloudQualityRun.id == run_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    job, locked = await originals.lock_job_and_run(db, context.job_id, run_id)
     if (
-        run is None
-        or job is None
-        or run.status != "pending"
+        job is None
+        or locked is None
+        or locked.async_job_id != job.id
+        or locked.status != "pending"
         or job.status != "pending"
+        or job.celery_task_id != context.task_id
         or (celery_task_id is not None and celery_task_id != context.task_id)
     ):
         await db.rollback()
@@ -700,24 +693,15 @@ async def terminate(
 ) -> None:
     await db.rollback()
     result = await spatial_quality_data(db, "get_point_run", run_id=run_id)
-    located = (
-        quality_row(PointCloudQualityRun, result["row"]) if result["row"] else None
-    )
-    if located is None or located.async_job_id is None:
+    run = quality_row(PointCloudQualityRun, result["row"]) if result["row"] else None
+    if run is None or run.async_job_id is None:
         return
-    job = await db.scalar(
-        job_lock_statement(located.async_job_id, mode="update", populate_existing=True)
-    )
-    run = await db.scalar(
-        select(PointCloudQualityRun)
-        .where(PointCloudQualityRun.id == run_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    job, locked = await originals.lock_job_and_run(db, run.async_job_id, run_id)
     if (
         job is None
-        or run is None
-        or run.status not in {"pending", "running"}
+        or locked is None
+        or locked.async_job_id != job.id
+        or locked.status not in {"pending", "running"}
         or (celery_task_id is not None and job.celery_task_id != celery_task_id)
     ):
         return

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+from pathlib import Path
 from types import SimpleNamespace
 import uuid
 
 import numpy as np
 import pytest
-from sqlalchemy import event, select, update
+from sqlalchemy import event, select, text, update
 
 from app.application.quality_execution import execute_point_cloud_quality
 from app.db.models.annotation import Annotation
@@ -41,6 +42,7 @@ from app.services.point_cloud_quality.service import (
 from app.services.task_dataset_link import link_items
 from app.services.point_cloud_quality.execution import _cancel_requested
 from tests.factory import create_membership, create_project
+from tests.grant_script import read_runtime_grant_statements
 from tests.sample_evaluation_original_fixtures import Objects
 from tests.test_original_binary import request as credentials_request
 
@@ -479,6 +481,46 @@ async def test_quality_run_singleflight_and_worker_track_findings(
     project.point_cloud_quality_config = next_config
     await db_session.flush()
     assert await refresh_issue_staleness(db_session, gap) is True
+
+
+async def test_worker_with_runtime_grants_finishes_stale_scan(
+    db_session, super_admin, original_objects
+):
+    user, _token = super_admin
+    project, scene, _, _, annotations = await _seed_quality_scene(
+        db_session, owner_id=user.id, original_objects=original_objects
+    )
+    run, job, _ = await create_quality_run(
+        db_session,
+        project=project,
+        actor_id=user.id,
+        request=PointCloudQualityRunRequest(scope="scene_ids", scene_ids=[scene.id]),
+        http_request=credentials_request(user),
+    )
+    annotations[0].version += 1
+    await db_session.flush()
+    role = f"quality_worker_{uuid.uuid4().hex}"
+    await db_session.execute(text(f"CREATE ROLE {role} NOLOGIN"))
+    grants = Path(__file__).resolve().parents[3] / "infra/docker/m2b-runtime-grants.sql"
+    for statement in read_runtime_grant_statements(grants, role=role):
+        await db_session.execute(text(statement))
+    await db_session.execute(text(f"SET LOCAL ROLE {role}"))
+    await db_session.commit()
+
+    assert not await db_session.scalar(
+        text(
+            "SELECT has_any_column_privilege(current_user, "
+            "'public.point_cloud_quality_runs', 'UPDATE')"
+        )
+    )
+    await execute_point_cloud_quality(
+        db_session, run_id=run.id, celery_task_id=job.celery_task_id
+    )
+    result = await db_session.get(PointCloudQualityRun, run.id, populate_existing=True)
+    assert result.status == "stale", result.error_message
+    assert result.error_message == "quality_source_changed"
+    await db_session.refresh(job)
+    assert job.status == "completed" and job.result["status"] == "stale"
 
 
 async def test_quality_api_lists_locates_and_requires_wont_fix_reason(

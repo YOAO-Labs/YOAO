@@ -228,28 +228,26 @@ async def delegated(db, run):
     return context
 
 
+async def lock_job_and_run(db, job_id: uuid.UUID, run_id: uuid.UUID):
+    job = await db.scalar(
+        job_lock_statement(job_id, mode="update", populate_existing=True)
+    )
+    run = (
+        await db.execute(
+            text("SELECT * FROM yoao_labeling_v1.lock_point_cloud_original_run(:id)"),
+            {"id": run_id},
+        )
+    ).one_or_none()
+    return job, run
+
+
 async def guard(db, context, *, lock=False):
     from app.services import jobs_lifecycle_data as jobs
 
-    job = (
-        await db.scalar(
-            job_lock_statement(context.job_id, mode="update", populate_existing=True)
-        )
-        if lock
-        else await jobs.get_job(db, context.job_id, populate_existing=True)
-    )
     if lock:
-        if db.autoflush:
-            await db.flush()
-        run = (
-            await db.execute(
-                text(
-                    "SELECT * FROM yoao_labeling_v1.lock_point_cloud_original_run(:id)"
-                ),
-                {"id": context.run_id},
-            )
-        ).one_or_none()
+        job, run = await lock_job_and_run(db, context.job_id, context.run_id)
     else:
+        job = await jobs.get_job(db, context.job_id, populate_existing=True)
         value = await spatial_quality_data(db, "get_point_run", run_id=context.run_id)
         run = quality_record(value["row"]) if value.get("row") is not None else None
     if (
