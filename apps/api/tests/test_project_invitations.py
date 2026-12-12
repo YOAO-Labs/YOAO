@@ -15,6 +15,7 @@ from app.core.security import create_access_token
 from app.db.models.audit_log import AuditLog
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
+from app.db.models.task_batch import TaskBatch
 from app.db.models.user import User
 from app.db.models.user_invitation import UserInvitation
 from tests.factory import create_project, create_user
@@ -366,6 +367,45 @@ async def test_existing_project_member_cannot_accept_duplicate_invitation(
     assert invitation.accepted_at is None
 
 
+@pytest.mark.parametrize(
+    "role,assigned_field,available,unavailable",
+    [
+        ("annotator", "annotator_id", "rejected", "reviewing"),
+        ("reviewer", "reviewer_id", "reviewing", "approved"),
+    ],
+)
+async def test_acceptance_only_counts_actionable_assigned_work(
+    httpx_client, db_session, super_admin, role, assigned_field, available, unavailable
+):
+    admin, _ = super_admin
+    project = await create_project(db_session, owner_id=admin.id)
+    user = await create_user(db_session, "employee", "assigned@invite.test", "Worker")
+    invitation = await _target_invitation(
+        db_session, inviter=admin, email=user.email, project_id=project.id, role=role
+    )
+    for status in [available, unavailable]:
+        db_session.add(
+            TaskBatch(
+                project_id=project.id,
+                display_id=status,
+                name=status,
+                status=status,
+                **{assigned_field: user.id},
+            )
+        )
+    await db_session.commit()
+    token = create_access_token(str(user.id), user.role)
+    response = await httpx_client.post(
+        "/api/v1/auth/invitations/accept",
+        json={"token": invitation.token},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    acceptance = response.json()["acceptance"]
+    assert acceptance["active_batch_count"] == 1
+    assert acceptance["next_action"] == "start_work"
+
+
 async def test_existing_employee_accepts_different_project_role_without_platform_change(
     httpx_client: httpx.AsyncClient,
     super_admin,
@@ -452,6 +492,20 @@ async def test_deleted_project_and_transferred_project_fail_closed(
         await db_session.scalar(select(User.id).where(User.email == invitation_email))
         is None
     )
+
+    path = f"/api/v1/invitations/{invitation.id}/resend"
+    new_owner_token = create_access_token(str(other_owner.id), other_owner.role)
+    forbidden = await httpx_client.post(
+        path, headers={"Authorization": f"Bearer {new_owner_token}"}
+    )
+    assert forbidden.status_code == 404
+    renewed = await httpx_client.post(path, headers=_headers(project_admin))
+    assert renewed.status_code == 200
+    old = await httpx_client.get(f"/api/v1/auth/invitations/{invitation_token}")
+    assert old.status_code == 404
+    invitation_token = renewed.json()["token"]
+    invalid = await httpx_client.get(f"/api/v1/auth/invitations/{invitation_token}")
+    assert invalid.status_code == 410
 
     await db_session.refresh(project)
     project.owner_id = owner_id
@@ -679,15 +733,9 @@ async def test_register_http_transaction_rolls_back_account_membership_invite_an
 
 
 async def test_concurrent_acceptance_on_independent_postgres_sessions_returns_one_409(
-    test_engine,
+    test_engine, app_module, monkeypatch
 ):
-    from app.modules.identity.invitation_contract import (
-        InvitationFailure,
-        decode_invitation_request,
-    )
-    from app.services.identity_gateway import get_identity_gateway
-    from app.services.identity_invitation_commands import IdentityInvitationCommands
-    from uuid import uuid4
+    from app.deps import get_db
 
     maker = async_sessionmaker(test_engine, expire_on_commit=False)
     async with maker() as setup:
@@ -720,47 +768,33 @@ async def test_concurrent_acceptance_on_independent_postgres_sessions_returns_on
     try:
         barrier = asyncio.Barrier(2)
 
-        async def accept(token: str) -> tuple[int, int]:
-            async with maker() as db:
-                backend_pid = int(await db.scalar(text("SELECT pg_backend_pid()")))
-                await barrier.wait()
-                try:
-                    command = decode_invitation_request(
-                        {
-                            "schema": "aap-identity-invitations/v1",
-                            "operation": "accept_invitation",
-                            "operation_id": str(uuid4()),
-                            "token": credential,
-                            "payload": {"invitation_token": token},
-                            "audit_context": {
-                                "method": "POST",
-                                "path": "/api/v1/auth/invitations/accept",
-                                "ip": None,
-                                "request_id": None,
-                            },
-                        }
-                    )
-                    await IdentityInvitationCommands(
-                        db, get_identity_gateway()
-                    ).execute(command)
-                    status_code = 200
-                except InvitationFailure as error:
-                    await db.rollback()
-                    assert error.code in {
-                        "already_member",
-                        "policy_rejected",
-                        "current_scope_busy",
-                        "credential_busy",
-                    }
-                    status_code = error.status_code
-                return backend_pid, status_code
+        backend_pids = set()
 
-        results = await asyncio.wait_for(
-            asyncio.gather(*(accept(token) for token in invitation_tokens)),
-            timeout=20,
-        )
-        assert len({backend_pid for backend_pid, _ in results}) == 2
-        assert sorted(status_code for _, status_code in results) == [200, 409]
+        async def request_db():
+            async with maker() as db:
+                backend_pids.add(await db.scalar(text("SELECT pg_backend_pid()")))
+                await barrier.wait()
+                yield db
+
+        monkeypatch.setitem(app_module.dependency_overrides, get_db, request_db)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app_module),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {credential}"},
+        ) as client:
+            results = await asyncio.wait_for(
+                asyncio.gather(
+                    *(
+                        client.post(
+                            "/api/v1/auth/invitations/accept", json={"token": token}
+                        )
+                        for token in invitation_tokens
+                    )
+                ),
+                timeout=20,
+            )
+        assert len(backend_pids) == 2
+        assert sorted(response.status_code for response in results) == [200, 409]
 
         async with maker() as observer:
             member = await observer.scalar(
@@ -789,12 +823,6 @@ async def test_concurrent_acceptance_on_independent_postgres_sessions_returns_on
         async with maker() as cleanup:
             await cleanup.execute(text("SET LOCAL app.allow_audit_update='true'"))
             user_ids = [admin_id, target_id]
-            await cleanup.execute(
-                text(
-                    "DELETE FROM public.identity_invitation_operation_receipts WHERE actor_id=ANY(CAST(:ids AS uuid[]))"
-                ),
-                {"ids": user_ids},
-            )
             await cleanup.execute(
                 delete(AuditLog).where(AuditLog.actor_id.in_(user_ids))
             )

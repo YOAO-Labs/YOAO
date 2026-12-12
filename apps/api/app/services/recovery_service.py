@@ -8,7 +8,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from cryptography.fernet import Fernet
 from fastapi import HTTPException, Request
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -18,7 +17,7 @@ from app.config import settings
 from app.core.password import validate_password_strength
 from app.core.security import (
     create_access_token,
-    embedded_signing_secret,
+    encrypt_credential_mail_token,
     hash_password,
 )
 from app.db.enums import PlatformRole
@@ -27,11 +26,7 @@ from app.db.models.email_verification_token import EmailVerificationToken
 from app.db.models.password_reset_token import PasswordResetToken
 from app.db.models.user import User
 from app.middleware.request_id import request_id_var
-from app.modules.identity.recovery_crypto import (
-    mail_encryption_id,
-    mail_key_from_secret,
-    token_hash,
-)
+from app.modules.identity.recovery_crypto import token_hash
 from app.schemas.invitation import OpenRegisterRequest, RegisterResponse
 from app.schemas.user import UserOut
 from app.services.audit import audit_origin_from_request
@@ -72,10 +67,7 @@ async def _queue_credential_mail(
     expires_at: datetime,
 ) -> None:
     base_url = await SystemSettingsService.frontend_base_url(db)
-    key = settings.identity_recovery_mail_key or mail_key_from_secret(
-        embedded_signing_secret()
-    )
-    ciphertext = Fernet(key.encode("ascii")).encrypt(raw_token.encode("ascii"))
+    ciphertext, encryption_id = encrypt_credential_mail_token(raw_token)
     await db.execute(
         text(
             "INSERT INTO public.identity_credential_mail_outbox ("
@@ -93,8 +85,8 @@ async def _queue_credential_mail(
             "email": email,
             "base_url": base_url,
             "token_hash": token_hash(raw_token),
-            "ciphertext": ciphertext.decode("ascii"),
-            "enc_id": mail_encryption_id(key),
+            "ciphertext": ciphertext,
+            "enc_id": encryption_id,
             "expires_at": expires_at,
         },
     )

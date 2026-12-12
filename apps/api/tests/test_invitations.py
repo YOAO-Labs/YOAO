@@ -7,13 +7,17 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from fastapi import HTTPException, Request
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.group import Group
 from app.db.models.user import User
 from app.db.models.user_invitation import UserInvitation
 from app.schemas.invitation import InvitationCreate
+from app.services.identity_contracts import IdentityActorFacts
+from app.services.invitation_service import resend_invitation_direct
+from tests.factory import create_user
 
 pytestmark = pytest.mark.asyncio
 
@@ -330,6 +334,68 @@ async def test_resend_normalizes_legacy_staff_role(
     user = await db_session.scalar(select(User).where(User.email == invitation.email))
     assert user is not None
     assert user.role == "employee"
+
+
+async def test_demotion_after_admission_blocks_cross_issuer_resend(
+    db_session, super_admin
+):
+    manager = await create_user(
+        db_session, "super_admin", "demoted@invite.test", "Former admin"
+    )
+    admitted = IdentityActorFacts(
+        id=manager.id,
+        name=manager.name,
+        email=manager.email,
+        role=manager.role,
+        is_active=True,
+    )
+    invitation = await _invitation(
+        db_session,
+        invited_by=super_admin[0],
+        email="other-admin@invite.test",
+        revoked=True,
+    )
+    old_token = invitation.token
+    await db_session.execute(
+        update(User)
+        .where(User.id == manager.id)
+        .values(role="project_admin")
+        .execution_options(synchronize_session=False)
+    )
+    with pytest.raises(HTTPException) as error:
+        await resend_invitation_direct(
+            db_session,
+            admitted,
+            invitation.id,
+            Request(
+                {"type": "http", "method": "POST", "path": "/resend", "headers": []}
+            ),
+        )
+    assert error.value.status_code == 403
+    await db_session.refresh(invitation)
+    assert invitation.token == old_token and invitation.revoked_at is not None
+
+
+async def test_regenerating_revoked_invitation_only_reopens_the_new_link(
+    httpx_client, project_admin, db_session
+):
+    invitation = await _invitation(
+        db_session,
+        invited_by=project_admin[0],
+        email="reissued@invite.test",
+        revoked=True,
+    )
+    old_token = invitation.token
+    response = await httpx_client.post(
+        f"/api/v1/invitations/{invitation.id}/resend", headers=_headers(project_admin)
+    )
+    assert response.status_code == 200
+    new_token = response.json()["token"]
+    old = await httpx_client.get(f"/api/v1/auth/invitations/{old_token}")
+    new = await httpx_client.get(f"/api/v1/auth/invitations/{new_token}")
+    assert old.status_code == 404
+    assert new.status_code == 200
+    assert new.json()["email"] == invitation.email
 
 
 async def test_accept_refuses_unconverted_legacy_role(

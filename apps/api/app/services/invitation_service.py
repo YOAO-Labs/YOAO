@@ -6,19 +6,34 @@ import asyncio
 import json
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, Request
 from sqlalchemy import and_, case, func, or_, select, text, tuple_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from yoao_workspace_contract.access import membership_role_compatible
 
 from app.config import settings
 from app.core.cursor import (
     decode_created_uuid_cursor,
     encode_created_cursor,
     should_include_total,
+)
+from app.core.security import (
+    create_access_token,
+    encrypt_credential_mail_token,
+    hash_password,
+)
+from app.db.enums import (
+    LEGACY_PLATFORM_STAFF_ROLES,
+    MANAGER_PLATFORM_ROLES,
+    PLATFORM_ROLES,
+    PROJECT_ROLES,
+    WORK_PROJECT_ROLES,
 )
 from app.db.models.audit_log import AuditLog
 from app.db.models.group import Group
@@ -27,14 +42,9 @@ from app.db.models.project_member import ProjectMember
 from app.db.models.task_batch import TaskBatch
 from app.db.models.user import User
 from app.db.models.user_invitation import UserInvitation
-from app.db.pg_errors import is_pg_contention_error
+from app.db.pg_errors import raise_for_pg_contention
 from app.middleware.request_id import request_id_var
-from app.modules.identity.recovery_crypto import (
-    mail_encryption_id,
-    mail_key_from_secret,
-    token_hash,
-)
-from app.modules.identity.security import create_access_token, hash_password
+from app.modules.identity.recovery_crypto import token_hash
 from app.schemas.invitation import (
     AcceptInvitationRequest,
     AcceptInvitationResponse,
@@ -59,11 +69,11 @@ from app.schemas.user import UserOut
 from app.services.audit import audit_origin_from_request
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.identity_helpers import serialize_user_out
+from app.services.scheduler import (
+    ANNOTATOR_VISIBLE_BATCH_STATUSES,
+    REVIEWER_VISIBLE_BATCH_STATUSES,
+)
 from app.services.system_settings_service import SystemSettingsService
-from cryptography.fernet import Fernet
-
-_ALLOWED_PLATFORM_ROLES = {"super_admin", "project_admin", "employee", "viewer"}
-_ALLOWED_PROJECT_ROLES = {"annotator", "reviewer", "viewer"}
 
 
 def _invite_url(base_url: str, token: str) -> str:
@@ -97,7 +107,7 @@ def _effective_project_role(inv: UserInvitation) -> str | None:
         return None
     if inv.project_role:
         return inv.project_role
-    if inv.role in _ALLOWED_PROJECT_ROLES:
+    if inv.role in PROJECT_ROLES:
         return inv.role
     return None
 
@@ -110,20 +120,6 @@ def _mail_error_message(code: str | None) -> str:
     if code:
         return f"SMTP 发送失败: {code}"
     return "邀请邮件发送结果暂未确认，请稍后重试"
-
-
-def _mail_key() -> str:
-    configured = (settings.identity_mail_encryption_key or "").strip()
-    if configured:
-        return configured
-    return mail_key_from_secret(settings.secret_key)
-
-
-async def _frontend_base_url(db: AsyncSession) -> str:
-    value = await SystemSettingsService.get(db, "frontend_base_url")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return settings.frontend_base_url
 
 
 def _record_audit(
@@ -200,8 +196,7 @@ async def _serialize_invitations(
     ]
 
 
-async def _invitation_filter_conditions(
-    db: AsyncSession,
+def _invitation_filter_conditions(
     actor: IdentityActorFacts,
     *,
     status_filter: str = "all",
@@ -216,20 +211,10 @@ async def _invitation_filter_conditions(
     now = datetime.now(timezone.utc)
     actor_role = getattr(actor.role, "value", actor.role)
     conditions: list[Any] = []
-    if scope == "me" or actor_role != "super_admin":
-        if actor_role == "super_admin":
-            conditions.append(UserInvitation.invited_by == actor.id)
-        else:
-            owned_pids = select(Project.id).where(Project.owner_id == actor.id)
-            if scope == "all":
-                conditions.append(
-                    or_(
-                        UserInvitation.invited_by == actor.id,
-                        UserInvitation.project_id.in_(owned_pids),
-                    )
-                )
-            else:
-                conditions.append(UserInvitation.invited_by == actor.id)
+    if scope == "me":
+        conditions.append(UserInvitation.invited_by == actor.id)
+    elif actor_role != "super_admin":
+        raise HTTPException(status_code=403, detail="只有超级管理员可以查看全部邀请")
 
     if status_filter == "pending":
         conditions.append(
@@ -278,6 +263,28 @@ async def _invitation_filter_conditions(
     return conditions
 
 
+async def _invitation_project(
+    db: AsyncSession, project_id: uuid.UUID, *, lock: bool
+) -> tuple[Project, str] | None:
+    query = (
+        select(Project, User.name)
+        .join(User, User.id == Project.owner_id)
+        .where(
+            Project.id == project_id,
+            User.is_active,
+            User.role.in_(MANAGER_PLATFORM_ROLES),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(read=True, nowait=True)
+    try:
+        return (await db.execute(query)).tuples().one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="目标项目正在更新，请稍后重试")
+        raise
+
+
 async def _validate_invitation_item(
     db: AsyncSession,
     actor: IdentityActorFacts,
@@ -291,37 +298,25 @@ async def _validate_invitation_item(
     actor_role = getattr(actor.role, "value", actor.role)
     normalized_email = _normalize_email(email)
     normalized_group = _normalize_group_name(group_name)
-    if role not in _ALLOWED_PLATFORM_ROLES:
+    if role not in PLATFORM_ROLES:
         raise ValueError(f"无效的平台角色: {role}")
-    if actor_role == "project_admin" and role in {"super_admin", "project_admin"}:
+    if actor_role == "project_admin" and role in MANAGER_PLATFORM_ROLES:
         raise PermissionError("项目管理员不能邀请管理员角色")
 
     project: Project | None = None
-    effective_project_role: str | None = None
     if project_id is not None:
-        if role in {"super_admin", "project_admin"}:
-            raise ValueError(
-                "账号平台角色与项目职责不兼容：员工可持有标注员/质检员/观察者，"
-                "平台观察者仅可持有观察者，管理员通过项目负责人身份管理项目"
-            )
-        effective_project_role = project_member_role or (
-            "viewer" if role == "viewer" else "annotator"
-        )
-        if effective_project_role not in _ALLOWED_PROJECT_ROLES:
-            raise ValueError(
-                "目标项目只能分配标注员、审核员或观察者角色；超级管理员和项目管理员是全局角色"
-            )
-        if role == "viewer" and effective_project_role != "viewer":
-            raise ValueError("平台观察者仅可分配项目观察者职责")
-        project = (
-            await db.execute(select(Project).where(Project.id == project_id))
-        ).scalar_one_or_none()
-        if project is None:
-            raise LookupError("目标项目不存在")
+        if project_member_role not in PROJECT_ROLES:
+            raise ValueError("目标项目必须指定标注员、质检员或观察者职责")
+        if not membership_role_compatible(role, project_member_role):
+            raise ValueError("账号平台角色与项目职责不兼容")
+        target = await _invitation_project(db, project_id, lock=True)
+        if target is None:
+            raise LookupError("目标项目不存在或负责人已失效")
+        project, _ = target
         if actor_role == "project_admin" and project.owner_id != actor.id:
             raise PermissionError("仅能邀请用户加入自己负责的项目")
-    elif actor_role == "project_admin":
-        raise PermissionError("项目管理员邀请成员时必须指定自己负责的项目")
+    elif project_member_role is not None:
+        raise ValueError("账号级邀请不得包含项目职责")
 
     existing_user = (
         await db.execute(select(User).where(User.email == normalized_email))
@@ -331,10 +326,7 @@ async def _validate_invitation_item(
             raise ValueError(
                 f"邮箱 {normalized_email} 已注册，请选择目标项目后邀请该用户加入"
             )
-        existing_role = getattr(existing_user.role, "value", existing_user.role)
-        if existing_role not in {"employee", "viewer"} or (
-            existing_role == "viewer" and effective_project_role != "viewer"
-        ):
+        if not membership_role_compatible(existing_user.role, project_member_role):
             raise ValueError("该账号当前平台角色与目标项目职责不兼容")
         already_member = (
             await db.execute(
@@ -352,13 +344,30 @@ async def _validate_invitation_item(
         role,
         normalized_group,
         project,
-        effective_project_role,
+        project_member_role,
     )
 
 
-async def _check_daily_quota(
-    db: AsyncSession, actor_id: uuid.UUID, needed: int = 1
+async def _lock_invitation_manager(
+    db: AsyncSession, actor: IdentityActorFacts, *, issuing: bool
 ) -> None:
+    try:
+        current = await db.scalar(
+            select(User.role)
+            .where(User.id == actor.id, User.is_active)
+            .with_for_update(read=not issuing, nowait=True)
+        )
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="管理员账号正在更新，请稍后重试")
+        raise
+    if current not in MANAGER_PLATFORM_ROLES or current != actor.role:
+        raise HTTPException(status_code=403, detail="邀请权限已变更，请刷新后重试")
+
+
+async def _check_daily_quota(
+    db: AsyncSession, actor: IdentityActorFacts, needed: int = 1
+) -> None:
+    await _lock_invitation_manager(db, actor, issuing=True)
     limit = settings.max_invitations_per_day
     if limit <= 0:
         return
@@ -369,7 +378,7 @@ async def _check_daily_quota(
                 select(func.count())
                 .select_from(UserInvitation)
                 .where(
-                    UserInvitation.invited_by == actor_id,
+                    UserInvitation.invited_by == actor.id,
                     UserInvitation.created_at >= since,
                 )
             )
@@ -385,7 +394,10 @@ async def _check_daily_quota(
 async def _active_batch_count(
     db: AsyncSession, project_id: uuid.UUID, user_id: uuid.UUID, role: str
 ) -> int:
-    col = TaskBatch.annotator_id if role == "annotator" else TaskBatch.reviewer_id
+    if role == "annotator":
+        col, statuses = TaskBatch.annotator_id, ANNOTATOR_VISIBLE_BATCH_STATUSES
+    else:
+        col, statuses = TaskBatch.reviewer_id, REVIEWER_VISIBLE_BATCH_STATUSES
     return int(
         (
             await db.execute(
@@ -394,19 +406,71 @@ async def _active_batch_count(
                 .where(
                     TaskBatch.project_id == project_id,
                     col == user_id,
-                    TaskBatch.status != "archived",
+                    TaskBatch.status.in_(statuses),
                 )
             )
         ).scalar_one()
     )
 
 
-async def resolve_invitation_direct(db: AsyncSession, token: str) -> InvitationResolve:
+@dataclass(frozen=True, slots=True)
+class _InvitationScope:
+    inviter_name: str
+    project_name: str | None = None
+    project_role: str | None = None
+    owner_name: str | None = None
+
+
+async def _invitation_scope(
+    db: AsyncSession, inv: UserInvitation, *, lock: bool = True
+) -> _InvitationScope:
+    query = select(User.name, User.role).where(
+        User.id == inv.invited_by,
+        User.is_active,
+        User.role.in_(MANAGER_PLATFORM_ROLES),
+    )
+    if lock:
+        query = query.with_for_update(read=True, nowait=True)
+    try:
+        issuer = (await db.execute(query)).one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="邀请人正在更新，请稍后重试")
+        raise
+    if issuer is None:
+        raise HTTPException(status_code=410, detail="邀请人已停用或不再具备管理权限")
+    if inv.role not in PLATFORM_ROLES and inv.role not in LEGACY_PLATFORM_STAFF_ROLES:
+        raise HTTPException(status_code=410, detail="该邀请的账号角色已失效")
+    if inv.role in MANAGER_PLATFORM_ROLES and issuer.role != "super_admin":
+        raise HTTPException(status_code=410, detail="该邀请权限已失效")
+    if inv.project_id is None:
+        return _InvitationScope(issuer.name)
+
+    target = await _invitation_project(db, inv.project_id, lock=lock)
+    if target is None:
+        raise HTTPException(status_code=410, detail="目标项目或负责人已失效")
+    project, owner_name = target
+    if issuer.role == "project_admin" and project.owner_id != inv.invited_by:
+        raise HTTPException(status_code=410, detail="邀请人已不再管理目标项目")
+    role = _effective_project_role(inv)
+    platform_role = "employee" if inv.role in LEGACY_PLATFORM_STAFF_ROLES else inv.role
+    if role is None or not membership_role_compatible(platform_role, role):
+        raise HTTPException(status_code=410, detail="邀请中的项目职责已失效")
+    return _InvitationScope(issuer.name, project.name, role, owner_name)
+
+
+async def _pending_invitation(
+    db: AsyncSession, token: str, *, consume: bool
+) -> tuple[UserInvitation, _InvitationScope]:
     if not 1 <= len(token) <= 64:
         raise HTTPException(status_code=404, detail="邀请链接无效")
-    inv = (
-        await db.execute(select(UserInvitation).where(UserInvitation.token == token))
-    ).scalar_one_or_none()
+    query = select(UserInvitation).where(UserInvitation.token == token)
+    if consume:
+        query = query.with_for_update(nowait=True)
+    try:
+        inv = await db.scalar(query.execution_options(populate_existing=True))
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="邀请正在处理中，请稍后重试")
+        raise
     if inv is None:
         raise HTTPException(status_code=404, detail="邀请链接无效")
     if inv.accepted_at is not None:
@@ -415,224 +479,154 @@ async def resolve_invitation_direct(db: AsyncSession, token: str) -> InvitationR
         raise HTTPException(status_code=410, detail="该邀请已撤销")
     if inv.expires_at <= datetime.now(timezone.utc):
         raise HTTPException(status_code=410, detail="该邀请已过期")
+    return inv, await _invitation_scope(db, inv, lock=consume)
 
-    project_name: str | None = None
-    if inv.project_id is not None:
-        project_name = (
-            await db.execute(select(Project.name).where(Project.id == inv.project_id))
-        ).scalar_one_or_none()
-    inviter_name = (
-        await db.execute(select(User.name).where(User.id == inv.invited_by))
-    ).scalar_one_or_none()
+
+async def resolve_invitation_direct(db: AsyncSession, token: str) -> InvitationResolve:
+    inv, scope = await _pending_invitation(db, token, consume=False)
     return InvitationResolve(
         email=inv.email,
         role=inv.role,
         group_name=inv.group_name,
         project_id=inv.project_id,
-        project_name=project_name,
-        project_member_role=_effective_project_role(inv),
+        project_name=scope.project_name,
+        project_member_role=scope.project_role,
         expires_at=inv.expires_at,
-        invited_by_name=inviter_name,
+        invited_by_name=scope.inviter_name,
     )
+
+
+async def _consume_invitation(
+    db: AsyncSession, inv: UserInvitation, scope: _InvitationScope, user: User
+) -> InvitationAcceptance:
+    active_batches = 0
+    role = scope.project_role
+    if role is not None:
+        if not membership_role_compatible(user.role, role):
+            raise HTTPException(
+                status_code=409, detail="当前账号平台角色与目标项目职责不兼容"
+            )
+        member_id = await db.scalar(
+            insert(ProjectMember)
+            .values(
+                project_id=inv.project_id,
+                user_id=user.id,
+                role=role,
+                assigned_by=inv.invited_by,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[ProjectMember.project_id, ProjectMember.user_id]
+            )
+            .returning(ProjectMember.id)
+        )
+        if member_id is None:
+            raise HTTPException(status_code=409, detail="该账号已是目标项目成员")
+        if role in WORK_PROJECT_ROLES:
+            active_batches = await _active_batch_count(
+                db, inv.project_id, user.id, role
+            )
+
+    inv.accepted_at = datetime.now(timezone.utc)
+    inv.accepted_user_id = user.id
+    label = "等待管理员分配项目" if inv.project_id is None else "等待分派"
+    return InvitationAcceptance(
+        project_id=inv.project_id,
+        project_name=scope.project_name,
+        project_member_role=scope.project_role,
+        next_action="start_work" if active_batches else "wait_for_allocation",
+        next_action_label="开始工作" if active_batches else label,
+        responsible_person_name=scope.owner_name,
+        active_batch_count=active_batches,
+    )
+
+
+async def _invitation_group_id(db: AsyncSession, name: str) -> uuid.UUID:
+    group_id = await db.scalar(
+        insert(Group)
+        .values(name=name)
+        .on_conflict_do_nothing(index_elements=[Group.name])
+        .returning(Group.id)
+    )
+    if group_id is None:
+        group_id = await db.scalar(
+            select(Group.id).where(Group.name == name).with_for_update(read=True)
+        )
+        if group_id is None:
+            raise HTTPException(status_code=409, detail="数据组已变更，请重新接受邀请")
+    return group_id
 
 
 async def register_via_invitation_direct(
     db: AsyncSession, payload: RegisterRequest, request: Request
 ) -> RegisterResponse:
-    if not 1 <= len(payload.token) <= 64:
-        raise HTTPException(status_code=404, detail="邀请链接无效")
+    inv, scope = await _pending_invitation(db, payload.token, consume=True)
+    if inv.role not in PLATFORM_ROLES:
+        raise HTTPException(
+            status_code=410, detail="该邀请包含已失效的账号角色，请联系管理员重发"
+        )
     try:
-        inv = (
-            await db.execute(
-                select(UserInvitation)
-                .where(UserInvitation.token == payload.token)
-                .with_for_update(nowait=True)
-            )
-        ).scalar_one_or_none()
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="邀请正在处理中，请稍后重试"
-            ) from None
-        raise
-    if inv is None:
-        raise HTTPException(status_code=404, detail="邀请链接无效")
+        group_name = _normalize_group_name(inv.group_name)
+    except ValueError:
+        raise HTTPException(
+            status_code=409, detail="邀请中的数据组名称无效，请联系管理员重发邀请"
+        ) from None
+    group_id = await _invitation_group_id(db, group_name) if group_name else None
     now = datetime.now(timezone.utc)
-    if inv.accepted_at is not None:
-        raise HTTPException(status_code=410, detail="该邀请已被使用")
-    if inv.revoked_at is not None:
-        raise HTTPException(status_code=410, detail="该邀请已撤销")
-    if inv.expires_at <= now:
-        raise HTTPException(status_code=410, detail="该邀请已过期")
-
-    inviter = (
-        await db.execute(select(User).where(User.id == inv.invited_by))
-    ).scalar_one_or_none()
-    inviter_role = getattr(inviter.role, "value", inviter.role) if inviter else None
-    if (
-        inviter is None
-        or not inviter.is_active
-        or inviter_role not in {"super_admin", "project_admin"}
-    ):
-        raise HTTPException(status_code=403, detail="邀请人已停用或不再具备管理权限")
-    if inv.role in {"super_admin", "project_admin"} and inviter_role != "super_admin":
-        raise HTTPException(status_code=403, detail="该邀请权限已失效")
-
-    project: Project | None = None
-    owner: User | None = None
-    if inv.project_id is not None:
-        project = (
-            await db.execute(select(Project).where(Project.id == inv.project_id))
-        ).scalar_one_or_none()
-        if project is None:
-            raise HTTPException(status_code=409, detail="目标项目已删除，无法接受邀请")
-        if inviter_role == "project_admin" and project.owner_id != inv.invited_by:
-            raise HTTPException(status_code=403, detail="邀请人已不再管理目标项目")
-        if project.owner_id is not None:
-            owner = (
-                await db.execute(select(User).where(User.id == project.owner_id))
-            ).scalar_one_or_none()
-        owner_role = getattr(owner.role, "value", owner.role) if owner else None
-        if (
-            owner is None
-            or not owner.is_active
-            or owner_role not in {"super_admin", "project_admin"}
-        ):
-            raise HTTPException(status_code=409, detail="目标项目当前没有可用的负责人")
-
-    if inv.role not in _ALLOWED_PLATFORM_ROLES:
-        raise HTTPException(
-            status_code=400, detail="该邀请包含已失效的账号角色，请联系管理员重发"
+    user = await db.scalar(
+        insert(User)
+        .values(
+            email=inv.email,
+            name=payload.name.strip(),
+            password_hash=hash_password(payload.password),
+            role=inv.role,
+            group_name=group_name,
+            group_id=group_id,
+            account_status="active",
+            email_verified_at=now,
         )
-    if inv.project_id is not None and inv.role in {"super_admin", "project_admin"}:
-        raise HTTPException(
-            status_code=400,
-            detail="账号平台角色与项目职责不兼容：员工可持有标注员/质检员/观察者，"
-            "平台观察者仅可持有观察者，管理员通过项目负责人身份管理项目",
-        )
-    existing = (
-        await db.execute(select(User.id).where(User.email == inv.email))
-    ).scalar_one_or_none()
-    if existing is not None:
-        raise HTTPException(
-            status_code=409, detail="该邮箱已注册，请让该用户登录后确认项目邀请"
-        )
-
-    group_id: uuid.UUID | None = None
-    group_name = (inv.group_name or "").strip() or None
-    if group_name is not None:
-        if len(group_name) > 100:
-            raise HTTPException(
-                status_code=400, detail="邀请中的数据组名称无效，请联系管理员重发邀请"
-            )
-        group = (
-            await db.execute(select(Group).where(Group.name == group_name))
-        ).scalar_one_or_none()
-        if group is None:
-            group = Group(name=group_name, created_by=inv.invited_by)
-            db.add(group)
-            await db.flush()
-        group_id = group.id
-        group_name = group.name
-        inv.group_name = group_name
-
-    user = User(
-        email=inv.email,
-        name=payload.name.strip(),
-        password_hash=hash_password(payload.password),
-        credential_generation=0,
-        role=inv.role,
-        group_name=group_name,
-        group_id=group_id,
-        is_active=True,
-        account_status="active",
-        email_verified_at=now,
+        .on_conflict_do_nothing(index_elements=[User.email])
+        .returning(User)
     )
-    db.add(user)
-    await db.flush()
+    if user is None:
+        raise HTTPException(
+            status_code=409, detail="该邮箱已注册，请登录后确认项目邀请"
+        )
 
+    inv.group_name = group_name
     await db.execute(
         text(
-            "INSERT INTO public.identity_account_presence (user_id, status, last_seen_at) "
-            "VALUES (:uid, 'online', :now) "
-            "ON CONFLICT (user_id) DO UPDATE SET status = 'online', last_seen_at = :now"
+            "UPDATE public.identity_account_presence SET status = 'online', last_seen_at = :now "
+            "WHERE user_id = :uid"
         ),
         {"uid": user.id, "now": now},
     )
-
-    project_role = _effective_project_role(inv)
-    if project is not None and project_role is not None:
-        db.add(
-            ProjectMember(
-                project_id=project.id,
-                user_id=user.id,
-                role=project_role,
-                invited_by=inv.invited_by,
-            )
-        )
-
-    inv.accepted_at = now
-    inv.accepted_user_id = user.id
-
-    active_batches = 0
-    if project is not None and project_role in {"annotator", "reviewer"}:
-        active_batches = await _active_batch_count(
-            db, project.id, user.id, project_role
-        )
-    if project is None:
-        next_action = "wait_for_allocation"
-        next_action_label = "等待管理员分配项目"
-    elif active_batches > 0:
-        next_action = "start_work"
-        next_action_label = "开始工作"
-    else:
-        next_action = "wait_for_allocation"
-        next_action_label = "等待分派"
-
-    acceptance = InvitationAcceptance(
-        project_id=project.id if project else None,
-        project_name=project.name if project else None,
-        project_member_role=project_role,
-        next_action=next_action,
-        next_action_label=next_action_label,
-        responsible_person_name=owner.name if owner else None,
-        active_batch_count=active_batches,
-    )
-
+    acceptance = await _consume_invitation(db, inv, scope, user)
     _record_audit(
         db,
         action="user.register",
         actor_id=user.id,
         actor_email=user.email,
-        actor_role=inv.role,
+        actor_role=user.role,
         target_type="user",
         target_id=str(user.id),
         request=request,
         status_code=201,
         detail={
             "email": user.email,
-            "role": inv.role,
+            "role": user.role,
             "invitation_id": str(inv.id),
             "project_id": str(inv.project_id) if inv.project_id else None,
         },
     )
-
-    user_out = await serialize_user_out(db, user)
-    await db.commit()
-    access_token = create_access_token(
-        str(user.id),
-        inv.role,
-        secret=settings.secret_key,
-        expire_minutes=settings.access_token_expire_minutes,
-        gen=0,
-    )
-    return RegisterResponse(
-        access_token=access_token,
-        token_type="bearer",
-        user=UserOut(**user_out),
-        email_verification_required=False,
+    response = RegisterResponse(
+        access_token=create_access_token(
+            str(user.id), user.role, gen=user.credential_generation
+        ),
+        user=UserOut(**await serialize_user_out(db, user)),
         acceptance=acceptance,
     )
+    await db.commit()
+    return response
 
 
 async def accept_invitation_direct(
@@ -641,131 +635,45 @@ async def accept_invitation_direct(
     payload: AcceptInvitationRequest,
     request: Request,
 ) -> AcceptInvitationResponse:
-    if not 1 <= len(payload.token) <= 64:
-        raise HTTPException(status_code=404, detail="邀请链接无效")
-    try:
-        inv = (
-            await db.execute(
-                select(UserInvitation)
-                .where(UserInvitation.token == payload.token)
-                .with_for_update(nowait=True)
-            )
-        ).scalar_one_or_none()
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="邀请正在处理中，请稍后重试"
-            ) from None
-        raise
-    if inv is None:
-        raise HTTPException(status_code=404, detail="邀请链接无效")
-    now = datetime.now(timezone.utc)
-    if inv.accepted_at is not None:
-        raise HTTPException(status_code=410, detail="该邀请已被使用")
-    if inv.revoked_at is not None:
-        raise HTTPException(status_code=410, detail="该邀请已撤销")
-    if inv.expires_at <= now:
-        raise HTTPException(status_code=410, detail="该邀请已过期")
-
+    inv, scope = await _pending_invitation(db, payload.token, consume=True)
     if inv.project_id is None:
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail="该邀请仅用于创建新账号，已有账号只能接受带目标项目的邀请",
         )
-    project_role = _effective_project_role(inv)
-    if project_role not in _ALLOWED_PROJECT_ROLES:
-        raise HTTPException(
-            status_code=400,
-            detail="目标项目只能分配标注员、审核员或观察者角色；超级管理员和项目管理员是全局角色",
+    try:
+        user = await db.scalar(
+            select(User)
+            .where(User.id == actor.id, User.is_active)
+            .with_for_update(read=True, nowait=True)
+            .execution_options(populate_existing=True)
         )
-    if actor.email != inv.email:
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="当前账号正在更新，请稍后重试")
+        raise
+    if user is None or user.email != inv.email:
         raise HTTPException(
             status_code=403,
             detail="当前登录邮箱与邀请邮箱不一致，请使用被邀请邮箱登录",
         )
-    actor_role = getattr(actor.role, "value", actor.role)
-    if actor_role not in {"employee", "viewer"} or (
-        actor_role == "viewer" and project_role != "viewer"
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="当前账号平台角色与目标项目职责不兼容",
-        )
-
-    project = (
-        await db.execute(select(Project).where(Project.id == inv.project_id))
-    ).scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=409, detail="目标项目已删除，无法接受邀请")
-    owner = (
-        (
-            await db.execute(select(User).where(User.id == project.owner_id))
-        ).scalar_one_or_none()
-        if project.owner_id
-        else None
-    )
-    owner_role = getattr(owner.role, "value", owner.role) if owner else None
-    if (
-        owner is None
-        or not owner.is_active
-        or owner_role not in {"super_admin", "project_admin"}
-    ):
-        raise HTTPException(status_code=409, detail="目标项目当前没有可用的负责人")
-
-    existing_member = (
-        await db.execute(
-            select(ProjectMember.id).where(
-                ProjectMember.project_id == project.id,
-                ProjectMember.user_id == actor.id,
-            )
-        )
-    ).scalar_one_or_none()
-    if existing_member is not None:
-        raise HTTPException(status_code=409, detail="该账号已是目标项目成员")
-
-    db.add(
-        ProjectMember(
-            project_id=project.id,
-            user_id=actor.id,
-            role=project_role,
-            invited_by=inv.invited_by,
-        )
-    )
-    inv.accepted_at = now
-    inv.accepted_user_id = actor.id
-
-    active_batches = 0
-    if project_role in {"annotator", "reviewer"}:
-        active_batches = await _active_batch_count(
-            db, project.id, actor.id, project_role
-        )
-    acceptance = InvitationAcceptance(
-        project_id=project.id,
-        project_name=project.name,
-        project_member_role=project_role,
-        next_action="start_work" if active_batches > 0 else "wait_for_allocation",
-        next_action_label="开始工作" if active_batches > 0 else "等待分派",
-        responsible_person_name=owner.name,
-        active_batch_count=active_batches,
-    )
+    acceptance = await _consume_invitation(db, inv, scope, user)
     _record_audit(
         db,
         action="user.invite_accept_existing",
-        actor_id=actor.id,
-        actor_email=actor.email,
-        actor_role=actor_role,
+        actor_id=user.id,
+        actor_email=user.email,
+        actor_role=user.role,
         target_type="invitation",
         target_id=str(inv.id),
         request=request,
-        detail={"email": actor.email, "project_id": str(project.id)},
+        detail={"email": user.email, "project_id": str(inv.project_id)},
     )
-    user_row = (await db.execute(select(User).where(User.id == actor.id))).scalar_one()
-    user_out = await serialize_user_out(db, user_row)
-    await db.commit()
-    return AcceptInvitationResponse(
-        user=UserOut(**user_out),
+    response = AcceptInvitationResponse(
+        user=UserOut(**await serialize_user_out(db, user)),
         acceptance=acceptance,
     )
+    await db.commit()
+    return response
 
 
 async def list_invitations_direct(
@@ -775,8 +683,8 @@ async def list_invitations_direct(
     status_filter: str = "all",
     scope: str = "me",
 ) -> list[InvitationOut]:
-    conditions = await _invitation_filter_conditions(
-        db, actor, status_filter=status_filter, scope=scope
+    conditions = _invitation_filter_conditions(
+        actor, status_filter=status_filter, scope=scope
     )
     rows = list(
         (
@@ -809,8 +717,7 @@ async def query_invitations_direct(
     created_from: datetime | None = None,
     created_to: datetime | None = None,
 ) -> InvitationPage:
-    conditions = await _invitation_filter_conditions(
-        db,
+    conditions = _invitation_filter_conditions(
         actor,
         status_filter=status_filter,
         scope=scope,
@@ -877,8 +784,7 @@ async def invitation_stats_direct(
     created_from: datetime | None = None,
     created_to: datetime | None = None,
 ) -> InvitationStats:
-    conditions = await _invitation_filter_conditions(
-        db,
+    conditions = _invitation_filter_conditions(
         actor,
         status_filter=status_filter,
         scope=scope,
@@ -979,8 +885,7 @@ async def export_invitations_direct(
     created_from: datetime | None = None,
     created_to: datetime | None = None,
 ) -> list[InvitationOut]:
-    conditions = await _invitation_filter_conditions(
-        db,
+    conditions = _invitation_filter_conditions(
         actor,
         status_filter=status_filter,
         scope=scope,
@@ -1048,7 +953,7 @@ async def create_invitation_direct(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
-    await _check_daily_quota(db, actor.id, needed=1)
+    await _check_daily_quota(db, actor)
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=settings.invitation_ttl_days)
     token = _new_token()
@@ -1081,7 +986,7 @@ async def create_invitation_direct(
             "project_member_role": project_role,
         },
     )
-    base_url = await _frontend_base_url(db)
+    base_url = await SystemSettingsService.frontend_base_url(db)
     await db.commit()
     return InvitationCreated(
         invite_url=_invite_url(base_url, token),
@@ -1142,10 +1047,10 @@ async def _run_batch(
         valid_items.append((idx, email, role, group_name, project, project_role))
 
     if apply and valid_items:
-        await _check_daily_quota(db, actor.id, needed=len(valid_items))
+        await _check_daily_quota(db, actor, needed=len(valid_items))
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(days=settings.invitation_ttl_days)
-        base_url = await _frontend_base_url(db)
+        base_url = await SystemSettingsService.frontend_base_url(db)
         for idx, email, role, group_name, project, project_role in valid_items:
             token = _new_token()
             inv = UserInvitation(
@@ -1230,26 +1135,19 @@ async def apply_invitation_batch_direct(
 async def _load_managed_invitation(
     db: AsyncSession, actor: IdentityActorFacts, invitation_id: uuid.UUID
 ) -> UserInvitation:
-    inv = (
-        await db.execute(
-            select(UserInvitation)
-            .where(UserInvitation.id == invitation_id)
-            .with_for_update(nowait=True)
+    await _lock_invitation_manager(db, actor, issuing=False)
+    query = select(UserInvitation).where(UserInvitation.id == invitation_id)
+    if actor.role != "super_admin":
+        query = query.where(UserInvitation.invited_by == actor.id)
+    try:
+        inv = await db.scalar(
+            query.with_for_update(nowait=True).execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail="邀请正在更新，请稍后重试")
+        raise
     if inv is None:
         raise HTTPException(status_code=404, detail="邀请不存在")
-    actor_role = getattr(actor.role, "value", actor.role)
-    if actor_role != "super_admin" and inv.invited_by != actor.id:
-        if inv.project_id is None:
-            raise HTTPException(status_code=403, detail="无权操作该邀请")
-        owner_id = (
-            await db.execute(
-                select(Project.owner_id).where(Project.id == inv.project_id)
-            )
-        ).scalar_one_or_none()
-        if owner_id != actor.id:
-            raise HTTPException(status_code=403, detail="无权操作该邀请")
     return inv
 
 
@@ -1259,18 +1157,12 @@ async def revoke_invitation_direct(
     invitation_id: uuid.UUID,
     request: Request,
 ) -> None:
-    try:
-        inv = await _load_managed_invitation(db, actor, invitation_id)
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="邀请正在更新，请稍后重试"
-            ) from None
-        raise
+    inv = await _load_managed_invitation(db, actor, invitation_id)
     if inv.accepted_at is not None:
         raise HTTPException(status_code=400, detail="已接受的邀请无法撤销")
     if inv.revoked_at is None:
         inv.revoked_at = datetime.now(timezone.utc)
+        inv.expires_at = inv.revoked_at
         _record_audit(
             db,
             action="invitation.revoke",
@@ -1292,20 +1184,19 @@ async def resend_invitation_direct(
     invitation_id: uuid.UUID,
     request: Request,
 ) -> InvitationResendResponse:
-    try:
-        inv = await _load_managed_invitation(db, actor, invitation_id)
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="邀请正在更新，请稍后重试"
-            ) from None
-        raise
+    inv = await _load_managed_invitation(db, actor, invitation_id)
     if inv.accepted_at is not None:
         raise HTTPException(status_code=400, detail="该邀请已被使用，无法重发")
-    if inv.revoked_at is not None:
-        raise HTTPException(status_code=400, detail="该邀请已撤销，无法重发")
+    if actor.role == "project_admin" and inv.role not in {"employee", "viewer"}:
+        raise HTTPException(status_code=403, detail="项目管理员不能重发高权限邀请")
+    if inv.role in LEGACY_PLATFORM_STAFF_ROLES:
+        inv.project_role = _effective_project_role(inv)
+        inv.role = "employee"
+    elif inv.role not in PLATFORM_ROLES:
+        raise HTTPException(status_code=410, detail="该邀请的账号角色已失效")
 
     now = datetime.now(timezone.utc)
+    inv.revoked_at = None
     inv.token = _new_token()
     inv.expires_at = now + timedelta(days=settings.invitation_ttl_days)
     _record_audit(
@@ -1319,7 +1210,7 @@ async def resend_invitation_direct(
         request=request,
         detail={"email": inv.email},
     )
-    base_url = await _frontend_base_url(db)
+    base_url = await SystemSettingsService.frontend_base_url(db)
     await db.commit()
     return InvitationResendResponse(
         invite_url=_invite_url(base_url, inv.token),
@@ -1334,14 +1225,7 @@ async def send_invitation_email_direct(
     invitation_id: uuid.UUID,
     request: Request,
 ) -> InvitationSendEmailResponse:
-    try:
-        inv = await _load_managed_invitation(db, actor, invitation_id)
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="邀请正在更新，请稍后重试"
-            ) from None
-        raise
+    inv = await _load_managed_invitation(db, actor, invitation_id)
     now = datetime.now(timezone.utc)
     if inv.accepted_at is not None:
         raise HTTPException(status_code=400, detail="该邀请已被使用")
@@ -1350,21 +1234,14 @@ async def send_invitation_email_direct(
     if inv.expires_at <= now:
         raise HTTPException(status_code=400, detail="该邀请已过期，请先重新生成链接")
 
-    project_name: str | None = None
-    if inv.project_id is not None:
-        project_name = (
-            await db.execute(select(Project.name).where(Project.id == inv.project_id))
-        ).scalar_one_or_none()
-    base_url = await _frontend_base_url(db)
-    key = _mail_key()
-    ciphertext = (
-        Fernet(key.encode("ascii")).encrypt(inv.token.encode("utf-8")).decode("ascii")
-    )
+    scope = await _invitation_scope(db, inv)
+    base_url = await SystemSettingsService.frontend_base_url(db)
+    ciphertext, encryption_id = encrypt_credential_mail_token(inv.token)
     origin = audit_origin_from_request(request)
     outbox_id = uuid.uuid4()
     mail_context = {
-        "project_name": project_name,
-        "project_member_role": _effective_project_role(inv),
+        "project_name": scope.project_name,
+        "project_member_role": scope.project_role,
         "sender_actor": {
             "actor_id": str(actor.id),
             "email": actor.email,
@@ -1395,7 +1272,7 @@ async def send_invitation_email_direct(
             "base_url": base_url,
             "token_hash": token_hash(inv.token),
             "ciphertext": ciphertext,
-            "enc_id": mail_encryption_id(key),
+            "enc_id": encryption_id,
             "expires_at": inv.expires_at,
             "invitation_id": inv.id,
             "context": json.dumps(mail_context, ensure_ascii=False),
@@ -1414,7 +1291,7 @@ async def send_invitation_email_direct(
                 row = (
                     await db.execute(
                         text(
-                            "SELECT status, last_error_code "
+                            "SELECT status, last_reason "
                             "FROM public.identity_credential_mail_outbox "
                             "WHERE id = :id"
                         ),
@@ -1422,7 +1299,7 @@ async def send_invitation_email_direct(
                     )
                 ).first()
                 await db.rollback()
-                if row is not None and row[0] != "pending":
+                if row is not None and row[0] not in {"pending", "leased"}:
                     mail_status = str(row[0])
                     failure_code = row[1]
                     break
@@ -1431,7 +1308,7 @@ async def send_invitation_email_direct(
     except TimeoutError:
         pass
 
-    if mail_status != "sent":
+    if mail_status != "delivered":
         raise HTTPException(
             status_code=502,
             detail={

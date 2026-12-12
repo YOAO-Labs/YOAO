@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from cryptography.fernet import Fernet
+
 from app.modules.identity.contract import IdentityUnavailable
+from app.modules.identity.recovery_crypto import (
+    mail_encryption_id,
+    mail_key_from_secret,
+)
 from app.modules.identity.security import (
     ALGORITHM as _ALGORITHM,
     create_access_token as _create_access_token,
@@ -28,6 +34,14 @@ def embedded_signing_secret() -> str:
     if not secret:
         raise IdentityUnavailable()
     return secret
+
+
+def encrypt_credential_mail_token(token: str) -> tuple[str, str]:
+    key = settings.identity_recovery_mail_key or mail_key_from_secret(
+        embedded_signing_secret()
+    )
+    ciphertext = Fernet(key.encode("ascii")).encrypt(token.encode("utf-8"))
+    return ciphertext.decode("ascii"), mail_encryption_id(key)
 
 
 def create_access_token(
