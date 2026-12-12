@@ -104,7 +104,7 @@
 
 ## Notes
 
-- 实施路线：见 [训练器插件化架构与实施计划](../../plans/1795600466_trainer-pluginization.md)（T0 契约冻结 -> T1 Learning Owner 收口与 SQL 泛化 -> T2 注册表与 `training-supervisor` -> T3 官方训练器拆仓至 `YOAO-Plugins` 并删除旧实现 -> T4 单卡 GPU 实测与回流验证）。
+- 实施路线：见 [训练器插件化架构与实施计划](../../plans/archive/1795600466_trainer-pluginization.md)（T0 契约冻结 -> T1 Learning Owner 收口与 SQL 泛化 -> T2 注册表与 `training-supervisor` -> T3 官方训练器拆仓至 `YOAO-Plugins` 并删除旧实现 -> T4 单卡 GPU 实测与回流验证）。
 - T0 契约实现位置：
   - 平台侧：`packages/python-sdk/src/training_contract/trainer_plugin.py`、`packages/python-sdk/tests/contracts/training_contract/test_trainer_plugin.py`
   - 独立插件 SDK：`YOAO-Labs/Plugin-SDK` 仓内 `packages/python/src/yoao_plugin_sdk/trainer/__init__.py`、`packages/js/src/trainer.mjs`、`packages/js/src/index.d.ts`

@@ -2,7 +2,7 @@
 
 > Status: accepted
 > Created: 2026-10-14
-> Parent: [Online learning roadmap](../backlog/1791971285_online-learning-closed-loop.md)
+> Parent: [Online learning roadmap](1791971285_online-learning-closed-loop.md)
 
 ## Outcome and approval boundary
 

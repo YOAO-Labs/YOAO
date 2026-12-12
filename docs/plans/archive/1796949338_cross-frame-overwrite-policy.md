@@ -1,6 +1,6 @@
 # Cross-Frame Task `conflict_policy: "overwrite"` Full-Stack Plan
 
-> Status: Phase 0–2 implemented (Phase 3 deferred)
+> Status: Archived · Phases 0–2 implemented in `81e017286`. [Phase 3](../backlog/1797087140_cross-frame-job-rollback.md) remains unscheduled.
 > Release milestone: Not yet determined
 
 ## Goal
@@ -27,7 +27,7 @@ In scope:
 
 Out of scope:
 
-- Extending async `cross_frame_jobs` to 2D image scenes or `point_mask_3d` (image scenes currently use synchronous `propagate-to-task` / `propagate-batch` without `SceneTrack` records; see [1796914552_point-cloud-workbench-optimization.md](archive/1796914552_point-cloud-workbench-optimization.md) and [1796949339_scene-workbench-video-ui-alignment.md](1796949339_scene-workbench-video-ui-alignment.md)).
+- Extending async `cross_frame_jobs` to 2D image scenes or `point_mask_3d` (image scenes currently use synchronous `propagate-to-task` / `propagate-batch` without `SceneTrack` records; see [1796914552_point-cloud-workbench-optimization.md](1796914552_point-cloud-workbench-optimization.md) and [1796949339_scene-workbench-video-ui-alignment.md](../1796949339_scene-workbench-video-ui-alignment.md)).
 - Mutating or re-projecting manually curated 2D camera member boxes (`sensor_role LIKE 'camera_%'`) when a 3D box is overwritten (2D camera members remain independent human truth linked to the same `scene_track_id`).
 - Editing historical Alembic migrations (`0344`, `0465`, `0474`); all routine updates ship in a new forward migration using the repository's `_routine_ddl()` pattern.
 
@@ -143,8 +143,8 @@ For `"overwrite"` / `"overwrite_derived"`, record bounded pre-overwrite snapshot
   - **Phase 0**: Alembic migration `bo0547` (`apps/api/alembic/versions/0547_cross_frame_overwrite_policy.py` + forward/previous SQL) updating `yoao_assets_v1._cross_frame_dataset_scope` and `yoao_labeling_v1.cross_frame_write_command` for in-place `box_3d` overwrite with unified ID-sorted locking, `expected_version`/`expected_temporal_role` fencing, `is_locked` & `track_class_conflict` enforcement, attribute preserve-or-seed semantics, `confidence = NULL`, and `temporal_role = 'derived'`; extended `cross_frame_write_contract.py` and `labeling_cross_frame_writes.py` (`_load_overwritten` keeps SQLAlchemy `session.dirty` clean).
   - **Phase 1**: Expanded `CrossFrameJobCreate.conflict_policy` to `"skip_existing" | "overwrite_derived" | "overwrite"`, fixed `retry-failed` policy inheritance, hardened `apps/api/app/workers/cross_frame_job.py` (`was_cancelled = false`, `TaskLock`, `is_locked`, `keyframe` + `sample` protection under `overwrite_derived`, duplicate-member guard, atomic progress + `effective_source_versions` checkpointing for redelivery idempotency, per-annotation `AuditLog`, notification summary telemetry), and added `apps/api/tests/test_cross_frame_jobs.py` (8 integration tests).
   - **Phase 2**: Regenerated `apps/api/openapi.snapshot.json` and `apps/web/src/api/generated/types.gen.ts`; updated Python SDK `CrossFrameJobCreateRequest`, CLI destructive confirmation prompts, and added `packages/python-sdk/tests/test_cross_frame_jobs.py`; enabled 3-tier policy selection, 2D camera non-sync notice, `overwrite` confirmation gate, and overwrite/protection counters in `CrossFrameJobCenter.tsx` and `asyncJobPresentation.ts` with Vitest and Playwright coverage.
-- User documentation: `YOAO-Labs/YOAO-Docs` (separate repository — pending sync to `user-guide/workbench/pointcloud-crossframe.md` and `user-guide/workbench/pointcloud-view.md`)
-- Developer documentation: `YOAO-Labs/YOAO-Docs` (separate repository — pending sync to `dev/reference/point-cloud-data-model.md` and API reference)
+- User documentation: `YOAO-Labs/YOAO-Docs` (local checkout, `user-guide/workbench/pointcloud-crossframe.md` and `user-guide/workbench/pointcloud-view.md`)
+- Developer documentation: `YOAO-Labs/YOAO-Docs` (local checkout, `dev/reference/point-cloud-data-model.md` and `api/guides/tasks-and-annotations.md`)
 - ADR: N/A
 - CHANGELOG: Unreleased `Added` entry added in `CHANGELOG.md`
-- Remaining work: Phase 3 (`POST /api/v1/tasks/{task_id}/cross-frame-jobs/{job_id}/revert` with `cross_frame_job_mutations` snapshot table) deferred by approval; sync external `YOAO-Labs/YOAO-Docs` repository pages.
+- Remaining work: [Job rollback](../backlog/1797087140_cross-frame-job-rollback.md) requires separate approval. Documentation changes are local and unpublished.

@@ -19,7 +19,7 @@ At draft creation, the working tree contained the initial [A–E delivery](17920
 
 ### Existing delivery
 
-See [the original closed-loop draft](../backlog/1791971285_online-learning-closed-loop.md) and its completed [data](1791972267_online-learning-phase-a.md), [training](1791975133_online-learning-phase-b.md), [model return](1791979058_online-learning-phase-c.md), [automatic policy](1791982370_online-learning-phase-d.md), and [LibreYOLO](1791983290_online-learning-phase-e.md) records. The new drafts extend those contracts rather than recreate them.
+See [the original closed-loop draft](1791971285_online-learning-closed-loop.md) and its completed [data](1791972267_online-learning-phase-a.md), [training](1791975133_online-learning-phase-b.md), [model return](1791979058_online-learning-phase-c.md), [automatic policy](1791982370_online-learning-phase-d.md), and [LibreYOLO](1791983290_online-learning-phase-e.md) records. The new drafts extend those contracts rather than recreate them.
 
 ## Delivery map
 

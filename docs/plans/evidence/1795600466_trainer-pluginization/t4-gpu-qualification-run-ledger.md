@@ -3,7 +3,7 @@
 - **日期**：2026-11-26
 - **分支与提交基线**：`plugin/plugin-opt`（平台仓，起始 `74c206e80`）、`main`（`YOAO-Plugins` `8dae414`、`Plugin-SDK` `253d7fc`）
 - **架构决定**：[ADR-0189](../../../adr/archive/0189-trainer-extension-point.md)（Accepted）
-- **实施计划**：[训练器插件化架构与实施计划](../../1795600466_trainer-pluginization.md)
+- **实施计划**：[训练器插件化架构与实施计划](../../archive/1795600466_trainer-pluginization.md)
 
 ## 1. 硬件与不可变镜像基线
 

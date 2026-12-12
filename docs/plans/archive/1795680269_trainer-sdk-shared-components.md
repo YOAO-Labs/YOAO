@@ -43,7 +43,7 @@ Plugin-SDK (main)
 | `PR-4`   | `YOAO-Labs/YOAO-Plugins`                                                | `main`                  | `GATE-A`                       | No           | `plugins/trainer/libreyolo/**`                                                                                                                                                                                                                                                                                                       |
 | `PR-5`   | `YOAO-Labs/YOAO-Plugins`                                                | `main`                  | `GATE-A`                       | No           | `plugins/trainer/ultralytics/**`                                                                                                                                                                                                                                                                                                     |
 | `PR-6`   | `YOAO-Labs/YOAO-Plugins`                                                | `main`                  | `PR-4`, `PR-5`                 | No           | `.github/workflows/plugin-trainer.yml`, `README.md`                                                                                                                                                                                                                                                                                  |
-| `PR-7`   | `YOAO-Labs/YOAO-Docs`, `YOAO-Labs/Plugin-SDK`, `ai-annotation-platform` | Respective trunks       | `PR-3`, `PR-4`, `PR-5`, `PR-6` | Yes          | `YOAO-Docs/dev/how-to/trainer-plugins.md`, affected links in `YOAO-Docs/dev/concepts/training-datasets.md` and `YOAO-Docs/user-guide/online-learning/{ultralytics,libreyolo}.md`, `Plugin-SDK/{README.md,packages/python/README.md}`, `ai-annotation-platform/docs/plans/1795680269_trainer-sdk-shared-components.md` (`## Outcome`) |
+| `PR-7`   | `YOAO-Labs/YOAO-Docs`, `YOAO-Labs/Plugin-SDK`, `ai-annotation-platform` | Respective trunks       | `PR-3`, `PR-4`, `PR-5`, `PR-6` | Yes          | `YOAO-Docs/dev/how-to/trainer-plugins.md`, affected links in `YOAO-Docs/dev/concepts/training-datasets.md` and `YOAO-Docs/user-guide/online-learning/{ultralytics,libreyolo}.md`, `Plugin-SDK/{README.md,packages/python/README.md}`, `ai-annotation-platform/docs/plans/archive/1795680269_trainer-sdk-shared-components.md` (`## Outcome`) |
 
 ## Architectural sketch and rejected shape
 
@@ -280,7 +280,7 @@ All baselines below were measured directly on the clean repository heads (`Plugi
 - [ ] **Files edited:**
   - [ ] `YOAO-Labs/Plugin-SDK`: `README.md` and `packages/python/README.md`
   - [ ] `YOAO-Labs/YOAO-Docs`: `dev/how-to/trainer-plugins.md` (new authoring guide covering `yoao_plugin_sdk.trainer`, `yoao-plugin init --type trainer --example`, `yoao-plugin trainer check`, and the non-ML dependency boundary) plus cross-links in `dev/concepts/training-datasets.md` and `user-guide/online-learning/{ultralytics,libreyolo}.md`
-  - [ ] `YOAO-Labs/ai-annotation-platform`: append `## Outcome` to `docs/plans/1795680269_trainer-sdk-shared-components.md`
+  - [ ] `YOAO-Labs/ai-annotation-platform`: append `## Outcome` to `docs/plans/archive/1795680269_trainer-sdk-shared-components.md`
 - [ ] **The one change built.** Document the shared `yoao_plugin_sdk.trainer` API, example template workflow, offline contract verifier, and exact boundary between SDK helpers and framework-private plugin code.
 - [ ] **Visible result.** Third-party trainer authors have one authoritative guide and a verified CLI walkthrough matching both official trainers.
 - [ ] **Verification (Unit):**
@@ -317,6 +317,6 @@ All baselines below were measured directly on the clean repository heads (`Plugi
 - Release milestone: Not yet determined.
 - User documentation: No end-user UI or workflow change.
 - Developer documentation: `YOAO-Labs/YOAO-Docs:dev/how-to/trainer-plugins.md`, `YOAO-Labs/Plugin-SDK:README.md`, `YOAO-Labs/Plugin-SDK:README.zh-CN.md`, `YOAO-Labs/Plugin-SDK:packages/python/README.md`, `YOAO-Labs/Plugin-SDK:packages/python/README.zh-CN.md`.
-- ADR: Extends existing [ADR-0189](../adr/archive/0189-trainer-extension-point.md) without changing wire protocol or dependency boundaries.
+- ADR: Extends existing [ADR-0189](../../adr/archive/0189-trainer-extension-point.md) without changing wire protocol or dependency boundaries.
 - CHANGELOG: Not applicable in `ai-annotation-platform` (zero core platform runtime change).
 - Remaining work: None for this plan. Follow-up if desired: publish a new `Plugin-SDK` release tag from `43fb6ce` when ready to ship the `check.py` CI process-group cleanup in the release wheel (runtime trainer modules are byte-identical to `python-sdk-958b8ade47d7`).

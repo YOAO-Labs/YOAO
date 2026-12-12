@@ -1,14 +1,16 @@
 # 语义 / 全景分割 Mask 工作流
 
-> Status: Deferred · Epic Phase 8
+> Status: trigger-gated research-draft · Epic Phase 8
 >
-> 父 Epic：[图像 / 视频栅格 Mask 能力统一](2026-07-21-raster-mask-workbench-unification-epic.md)
+> Implementation requires a fresh [promotion review](README.md#promotion-gate) and approval.
 >
-> 硬前置：[Mask 质检、审阅与格式生态](archive/2026-07-21-v0.23.11-mask-quality-review-format-ecosystem.md)
+> 父 Epic：[图像 / 视频栅格 Mask 能力统一](../archive/2026-07-21-raster-mask-workbench-unification-epic.md)
+>
+> 硬前置：[Mask 质检、审阅与格式生态](../archive/2026-07-21-v0.23.11-mask-quality-review-format-ecosystem.md)
 >
 > 排期：当前不占用发布版本；在 3D 标注工作台优化完成且出现明确项目需求后重新评估。
 >
-> 这是新的数据语义，不把 instance Mask 字段复用成 class-map；进入实现前必须新增 ADR-0055。
+> 这是新的数据语义，不把 instance Mask 字段复用成 class-map；进入实现前必须为分割图另立 ADR（现有 [ADR-0055](../../adr/archive/0055-mask-quality-and-format-contracts.md) 规定 Mask 质检与格式合同）。
 
 ## 1. 目标
 
@@ -18,7 +20,7 @@
 - instance annotation 保持独立，可以显式合成为 panoptic map，但不能被隐式改写。
 - 支持 8-bit / 16-bit indexed map 和超过 255 类 / 实例的数据集。
 
-## 2. P0 · ADR-0055 与数据模型
+## 2. P0 · 分割图 ADR 与数据模型
 
 ADR 至少比较：
 
@@ -137,6 +139,6 @@ ADR 至少比较：
 ## 9. 文档与 Epic 完成门
 
 - 新增 semantic / panoptic 用户教程、项目 schema、AI、QC、格式与运维文档。
-- ADR-0055 Accepted；更新 annotation module、API schema boundary 与共享内容层 ADR 关系。
+- 分割图 ADR 获批准；更新 annotation module、API schema boundary 与共享内容层 ADR 关系。
 - CHANGELOG 按 Added / Changed / Fixed 记录；发布时同步全部版本源。
 - Epic 完成前回填总纲 Outcome：全部子版本 release、性能、安全、格式 consumer 与真实浏览器证据。

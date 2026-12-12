@@ -1,6 +1,6 @@
 # Experimental unified cross-modal WebGPU rendering and compute engine plan
 
-> Status: completed on branch `render-typygpu` (`PR-1` through `PR-6` implemented, benchmarked, and verified across hardware WebGPU and SwiftShader WebGL2 fallback; disposable `e2e` worktree environment retired; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
+> Status: completed on branch `render-typygpu` (`PR-1` through `PR-6` implemented, benchmarked, and verified across hardware WebGPU and SwiftShader WebGL2 fallback; disposable `e2e` worktree environment retired; run evidence in [experimental-unified-webgpu-engine-run-ledger.md](../evidence/1796958412_experimental-unified-webgpu-engine/experimental-unified-webgpu-engine-run-ledger.md))
 > Release milestone: Not yet determined
 
 ## Goal and summary of changes
@@ -253,3 +253,9 @@ flowchart TD
 2. **Server-side `aap-pointcloud-lod/v1` builder**: `PR-4` implements and verifies the client-side `ADR-0208` GPU octree streaming consumer against fixture manifests; server-side asynchronous octree packing in `apps/media` remains governed separately by `ADR-0208` once target dataset max single-frame point counts are confirmed.
 3. **Earclipping upload cost on ultra-complex single polygons (`> 10,000` vertices in one ring)**: `PR-3` packs committed polygons incrementally on change; if pathology contours exceed 10,000 vertices in a single polygon edit commit, tessellation will move to an existing worker pool task before GPU buffer upload.
 4. **Future De-Konva tactile feel experiment (post-`PR-6` separate evaluation)**: Whether an `<svg>` + `rbush` active-draft handle overlay matches `react-konva`'s pointer capture, sub-pixel snap feel, and custom resize/slice ergonomics well enough to justify retiring `konva` (`320 KB`) completely will be tested in an isolated tactile A/B prototype after Route 1 ships.
+
+## Outcome
+
+- PR-1 through PR-6 shipped the shared rendering and compute engine. Commit `cf1e61698` enabled it by default and retired the legacy 3D and CPU CLAHE paths.
+- See [ADR-0209](../../adr/0209-experimental-unified-webgpu-engine.md), the [qualification report](../../research/53-unified-webgpu-engine-qualification.md) and the [changelog](../../../CHANGELOG.md).
+- The recorded runs cover hardware WebGPU and SwiftShader fallback. They do not establish Safari stability or qualify the server-side LOD builder.

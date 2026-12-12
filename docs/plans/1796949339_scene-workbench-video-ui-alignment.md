@@ -30,7 +30,7 @@ Out of scope:
 - Replacing `WorkbenchDockWorkspace` (`dockview-react`) or the 3D shared single-canvas scissor architecture (ADR-0070/0072).
 - Converting 3D Scene or Image Scene backend storage into single-task compact video tracks (N Tasks = N frames with per-task locks, review states, and batch visibility remains authoritative).
 - Backend `SceneTrack` ledger (`split`/`merge`/`mark_absent`/`revert`) or async cross-frame jobs for 2D Image Scenes (optional future backend follow-up; tracked cleanly as an explicit non-goal in Phases 0–4 and separated into an optional Phase 5 note).
-- Backend `conflict_policy: "overwrite"` for 3D cross-frame jobs (owned by [1796949338_cross-frame-overwrite-policy.md](1796949338_cross-frame-overwrite-policy.md)).
+- Backend `conflict_policy: "overwrite"` for 3D cross-frame jobs (owned by [1796949338_cross-frame-overwrite-policy.md](archive/1796949338_cross-frame-overwrite-policy.md)).
 
 ## Hard architectural guardrails (boundaries that MUST NOT be blurred)
 

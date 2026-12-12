@@ -1,6 +1,6 @@
 # Experimental unified WebGPU engine run ledger
 
-- **Plan**: [1796958412_experimental-unified-webgpu-engine.md](../../1796958412_experimental-unified-webgpu-engine.md)
+- **Plan**: [1796958412_experimental-unified-webgpu-engine.md](../../archive/1796958412_experimental-unified-webgpu-engine.md)
 - **Branch**: `render-typygpu` (base `dev` `6e1ce043d`)
 - **Host hardware**: 112 logical CPU cores (Linux), dual NVIDIA GeForce RTX 3090 (24576 MiB VRAM, driver `595.99.02`)
 

@@ -155,5 +155,5 @@
 
 ## Notes
 
-- 实施计划与完整验收留痕见 [推理插件机制升级实施计划](../../plans/1795617883_inference-plugin-upgrade.md)（I0–I3 均已实施并通过真实双轨端到端与 `agent-browser` 验收；I4 作为可选后续切片保留）。
+- 实施计划与完整验收留痕见 [推理插件机制升级实施计划](../../plans/archive/1795617883_inference-plugin-upgrade.md)（I0–I3 均已实施并通过真实双轨端到端与 `agent-browser` 验收；I4 作为可选后续切片保留）。
 - 已按本 ADR 的双轨与共享运行器口径同步修订 [ADR-0189](0189-trainer-extension-point.md)，准备转入训练器插件化 **T2**。

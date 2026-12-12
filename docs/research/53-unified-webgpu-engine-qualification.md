@@ -1,6 +1,6 @@
 # 跨模态统一 WebGPU 媒体计算与渲染引擎资格实测（`ADR-0209`）
 
-> 完成日期：2026-12-11 · 隶属计划：[1796958412_experimental-unified-webgpu-engine.md](../plans/1796958412_experimental-unified-webgpu-engine.md) · 架构决策：[ADR-0209](../adr/0209-experimental-unified-webgpu-engine.md)
+> 完成日期：2026-12-11 · 隶属计划：[1796958412_experimental-unified-webgpu-engine.md](../plans/archive/1796958412_experimental-unified-webgpu-engine.md) · 架构决策：[ADR-0209](../adr/0209-experimental-unified-webgpu-engine.md)
 > 分支：`render-typygpu`（基线 `dev` `6e1ce043d`）
 > 可重跑资格入口：`pnpm --dir apps/web gpu:unified-bench`（`apps/web/scripts/benchmark-unified-webgpu.mjs`）
 >

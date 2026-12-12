@@ -1,11 +1,11 @@
 # 在线学习闭环多阶段计划草案
 
-> Status: initial-scope-accepted
+> Status: Archived · initial scope A–E accepted
 > 创建日期：2026-10-14
 > 范围：基于用户手绘方案的产品与架构规划；具体阶段由独立实施计划确认，不分配发布版本。
-> 用户已委托实施代理逐阶段确认与验收。阶段 A–E 的首批范围已完成，验收记录见 [A 数据版本](../archive/1791972267_online-learning-phase-a.md)、[B 平台训练](../archive/1791975133_online-learning-phase-b.md)、[C 模型回流](../archive/1791979058_online-learning-phase-c.md)、[D 自动触发](../archive/1791982370_online-learning-phase-d.md)、[E LibreYOLO](../archive/1791983290_online-learning-phase-e.md)。
+> 用户已委托实施代理逐阶段确认与验收。阶段 A–E 的首批范围已完成，验收记录见 [A 数据版本](1791972267_online-learning-phase-a.md)、[B 平台训练](1791975133_online-learning-phase-b.md)、[C 模型回流](1791979058_online-learning-phase-c.md)、[D 自动触发](1791982370_online-learning-phase-d.md)、[E LibreYOLO](1791983290_online-learning-phase-e.md)。
 
-后续训练参数、配置体验、实验分析与能力扩展的交付记录见 [已归档的训练体验总览](../archive/1792035920_online-learning-experience-roadmap.md)。T01–T14 已完成各自范围的验收；本文保留初始规划与尚未完成资格验证的任务边界，不将首批 A–E 的授权扩展至新增能力。
+后续训练参数、配置体验、实验分析与能力扩展的交付记录见 [已归档的训练体验总览](1792035920_online-learning-experience-roadmap.md)。T01–T14 已完成各自范围的验收；本文保留初始规划与尚未完成资格验证的任务边界，不将首批 A–E 的授权扩展至新增能力。
 
 在线学习围绕“标注完成 → 数据版本 → 训练 → 模型评估 → 回流预标注 → 人工修正”展开。采用按批次迭代的训练方式，每轮固定数据、参数和模型来源，先支持人工触发与人工发布，再扩展自动触发和其他训练框架。
 
@@ -25,7 +25,7 @@
 
 ## 当前基础与新增边界
 
-以下为草案编写时核对的代码入口。实施前需依照 [草案转实施规则](README.md#promotion-gate) 重新核对。
+以下为草案编写时核对的代码入口。实施前需依照 [草案转实施规则](../backlog/README.md#promotion-gate) 重新核对。
 
 | 已有能力              | 依据                                                                                                                                                                                                         | 复用方式与限制                                                     |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
@@ -264,13 +264,18 @@ Bridge 只负责转换冻结快照、校验与生成报告。Ultralytics 产物�
 
 ## 转为实施计划的条件
 
-每个阶段开始前重新核对当前代码、活动计划和迁移状态，列出该阶段的精确文件清单、数据迁移及兼容策略、运行环境、测试命令和人工验收步骤；按照 [promotion gate](README.md#promotion-gate) 将相应计划转到活动目录。
+每个阶段开始前重新核对当前代码、活动计划和迁移状态，列出该阶段的精确文件清单、数据迁移及兼容策略、运行环境、测试命令和人工验收步骤；按照 [promotion gate](../backlog/README.md#promotion-gate) 将相应计划转到活动目录。
 
 阶段 A 前需要确认真实审核语义、首批图片检测样本和素材保留策略；阶段 B 前需要核实独立 GPU 资源、容器启动与认证方式；阶段 C 前需要核实当前模型选择协议、服务池路由和项目类别绑定；阶段 D 前需要项目负责人明确自动触发参数；阶段 E 前需要确认第二训练器及输入输出合同。各条件有明确负责方和所影响阶段，不阻塞已满足条件的独立交付。
 
 ## 参考
 
 - 用户手绘设计及本轮讨论：项目导出、专用训练存储、训练器 Bridge、模型下载与回流注册。
-- [项目导出 API](../../../docs-site/api/guides/export.md)：现有导出行为和格式边界。
+- [项目导出 API](https://yoao-labs.github.io/YOAO-Docs/api/guides/export)：现有导出行为和格式边界。
 - [Ultralytics 训练文档](https://docs.ultralytics.com/modes/train/)：框架原生训练和断点恢复能力；执行器应固定经过验证的依赖版本。
 - [计划管理约定](../README.md)：命名、排期、实施后文档与归档要求。
+
+## Outcome
+
+- The five accepted phase plans linked above cover frozen training data, platform training, model return, automatic triggers and LibreYOLO training. The [training roadmap](1792035920_online-learning-experience-roadmap.md) records T01–T14, including LibreYOLO model return.
+- See `YOAO-Labs/YOAO-Docs:user-guide/online-learning/index.md`. Additional task types still require independent qualification.

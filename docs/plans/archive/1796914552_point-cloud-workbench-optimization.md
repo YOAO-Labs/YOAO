@@ -173,4 +173,4 @@ At each phase boundary:
 - Developer documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`dev/concepts/workbench-shell.md`, `dev/reference/point-cloud-data-model.md`)
 - ADR: None (preserves ADR-0070 and ADR-0072)
 - CHANGELOG: Unreleased `Added` and `Changed` entries added
-- Remaining work: Backend `conflict_policy: "overwrite"` for `cross_frame_jobs` handed off to [1796949338_cross-frame-overwrite-policy.md](../1796949338_cross-frame-overwrite-policy.md).
+- Remaining work: Backend `conflict_policy: "overwrite"` for `cross_frame_jobs` handed off to [1796949338_cross-frame-overwrite-policy.md](1796949338_cross-frame-overwrite-policy.md).
