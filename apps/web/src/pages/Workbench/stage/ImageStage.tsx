@@ -112,6 +112,7 @@ interface ImageStageProps {
   maskReadOnly?: boolean;
   fileUrl: string | null;
   imageSource?: WorkbenchImageSource | null;
+  onImageLoadedIdentityChange?: (identity: string | null) => void;
   onRetryImagePyramid?: () => Promise<void>;
   mediaKey?: string | null;
   blurhash?: string | null;
@@ -252,6 +253,7 @@ export function ImageStage({
   tiledMaskOverviewRecord,
   fileUrl,
   imageSource,
+  onImageLoadedIdentityChange,
   onRetryImagePyramid,
   mediaKey,
   blurhash,
@@ -423,6 +425,9 @@ export function ImageStage({
     vpSize,
     resourceCoordinator,
   });
+  useEffect(() => {
+    onImageLoadedIdentityChange?.(imageLoaded && imageIdentity ? imageIdentity : null);
+  }, [imageIdentity, imageLoaded, onImageLoadedIdentityChange]);
   const maskCursorNodeRef = useRef<Konva.Circle>(null);
   const maskCursorVisibleRef = useRef(false);
   const [maskCursorVisible, setMaskCursorVisible] = useState(false);

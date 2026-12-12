@@ -3,7 +3,10 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { SceneTimelineFrameSummary, SceneTimelineTrackSummary } from "@/api/generated";
 import { tasksApi } from "@/api/tasks";
-import type { SceneTrackOrderEntry } from "../stages/three-d/geometry/sceneTrackNumbers";
+import {
+  syncStableSceneTrackNumbers,
+  type SceneTrackOrderEntry,
+} from "../stages/three-d/geometry/sceneTrackNumbers";
 import { SCENE_TIMELINE_QUERY_KEY, useSceneTimeline } from "@/hooks/useSceneTimeline";
 import type { TaskStatus } from "@/types";
 import {
@@ -732,6 +735,22 @@ export function useScenePlaybackDockModel({
     return ranges;
   }, [bufferRevision, data?.frames, mediaAdapter, sceneEnd, sceneStart]);
 
+  const trackNumberRegistryRef = useRef<{ sceneId: string | null; map: Map<string, number> }>({
+    sceneId: null,
+    map: new Map(),
+  });
+  const trackNumbers = useMemo(() => {
+    const nextSceneId = data?.scene_id ?? null;
+    if (trackNumberRegistryRef.current.sceneId !== nextSceneId) {
+      trackNumberRegistryRef.current = { sceneId: nextSceneId, map: new Map() };
+    }
+    return syncStableSceneTrackNumbers(
+      trackNumberRegistryRef.current.map,
+      data?.tracks,
+      selectedTrack ? [selectedTrack] : [],
+    );
+  }, [data?.scene_id, data?.tracks, selectedTrack]);
+
   const lanes = useMemo<TimelineLane[]>(() => {
     if (!data?.frames?.length || frameCount <= 1) return [];
     const result: TimelineLane[] = [];
@@ -796,7 +815,12 @@ export function useScenePlaybackDockModel({
     }
 
     if (data.tracks && data.tracks.length > 0) {
-      for (const track of data.tracks) {
+      const orderedTracks = [...data.tracks].sort((a, b) => {
+        const numA = trackNumbers.get(a.track_id) ?? Number.POSITIVE_INFINITY;
+        const numB = trackNumbers.get(b.track_id) ?? Number.POSITIVE_INFINITY;
+        return numA !== numB ? numA - numB : a.track_id.localeCompare(b.track_id);
+      });
+      for (const track of orderedTracks) {
         const segments: FrameRange[] = [];
         for (const span of track.spans ?? []) {
           const from = Math.max(0, Math.min(frameCount - 1, span.start_frame - sceneStart));
@@ -807,10 +831,14 @@ export function useScenePlaybackDockModel({
           .map((fi) => fi - sceneStart)
           .filter((local) => local >= 0 && local < frameCount)
           .map(asFrame);
+        const trackNum = trackNumbers.get(track.track_id);
         result.push({
           kind: "object",
           trackId: track.track_id,
-          label: `${track.class_name} #${shortTrackId(track.track_id)}`,
+          label:
+            trackNum != null
+              ? `#${trackNum} ${track.class_name}`
+              : `${track.class_name} #${shortTrackId(track.track_id)}`,
           color: getTrackColor(track.track_id, track.class_name),
           selected: track.track_id === selectedTrack,
           segments,
@@ -818,10 +846,14 @@ export function useScenePlaybackDockModel({
         });
       }
     } else if (selectedTrack) {
+      const trackNum = trackNumbers.get(selectedTrack);
       result.push({
         kind: "object",
         trackId: selectedTrack,
-        label: selectedTrackLabel || "当前对象",
+        label:
+          trackNum != null
+            ? `#${trackNum} ${selectedTrackLabel || "对象"}`
+            : selectedTrackLabel || "当前对象",
         color: SELECTED_TRACK_COLOR,
         selected: true,
         segments: trackSegments,
@@ -859,6 +891,7 @@ export function useScenePlaybackDockModel({
     sceneStart,
     selectedTrack,
     selectedTrackLabel,
+    trackNumbers,
   ]);
 
   const source = useMemo<PlaybackDockSource | null>(() => {

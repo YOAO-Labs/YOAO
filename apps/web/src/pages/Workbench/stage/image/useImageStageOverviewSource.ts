@@ -94,6 +94,7 @@ export function useImageStageOverviewSource({
 
   const clientTiff = resolvedImageSource?.kind === "pyramid" ? resolvedImageSource : null;
   const scientific = clientTiff?.clientTiffScientific;
+  const preloadedSamples = clientTiff?.clientTiffSamples ?? null;
   const rasterUrl = scientific ? clientTiff?.clientFallbackUrl : undefined;
   const [rasterData, setRasterData] = useState<{
     identity: string;
@@ -106,7 +107,7 @@ export function useImageStageOverviewSource({
   } | null>(null);
   useEffect(() => {
     setRasterData(null);
-    if (!rasterUrl) return;
+    if (!rasterUrl || preloadedSamples) return;
     const controller = new AbortController();
     void readClientTiffOverview(rasterUrl, controller.signal).then((samples) => {
       if (!controller.signal.aborted && samples) {
@@ -114,11 +115,12 @@ export function useImageStageOverviewSource({
       }
     });
     return () => controller.abort();
-  }, [imageIdentity, rasterUrl]);
+  }, [imageIdentity, preloadedSamples, rasterUrl]);
   const samples =
-    rasterData?.identity === imageIdentity && rasterData.url === rasterUrl
+    preloadedSamples ??
+    (rasterData?.identity === imageIdentity && rasterData.url === rasterUrl
       ? rasterData.samples
-      : null;
+      : null);
   const defaultDisplay = useMemo(() => {
     if (!scientific) return undefined;
     const display = scientific.display;

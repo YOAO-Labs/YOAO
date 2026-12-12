@@ -58,7 +58,10 @@ import type { RasterMaskRenderRecord } from "../../stage/shared/rasterMaskRender
 import type { RasterMaskRecordStatus } from "../../stage/shared/useRasterMaskRecords";
 import type { MaskCompareTileStore } from "../../stage/shared/maskCompareTileStore";
 import type { WorkbenchImageSource } from "../../stage/imagePyramid";
-import { workbenchImagePreviewUrl } from "../../stage/useWorkbenchImageSource";
+import {
+  useWorkbenchImageSource,
+  workbenchImagePreviewUrl,
+} from "../../stage/useWorkbenchImageSource";
 import type { RasterResourceCoordinator } from "../../stage/shared/rasterResourceCoordinator";
 import type { BboxCreationMode } from "../../stage/ImageStage.helpers";
 
@@ -310,6 +313,12 @@ export function ImageWorkbench({
   const setVp = imageViewport.setState;
   const stageRootRef = useRef<HTMLDivElement>(null);
   const mediaAdapter = useImageSceneMediaAdapter();
+  const [mediaBufferVersion, setMediaBufferVersion] = useState(0);
+  useEffect(
+    () => mediaAdapter.subscribeBufferUpdates(() => setMediaBufferVersion((v) => v + 1)),
+    [mediaAdapter],
+  );
+  const [loadedImageIdentity, setLoadedImageIdentity] = useState<string | null>(null);
   const [sceneTimelineSnapshot, setSceneTimelineSnapshot] = useState<SceneTimelineSnapshot | null>(
     null,
   );
@@ -515,38 +524,69 @@ export function ImageWorkbench({
     staleTime: 60_000,
   });
 
-  const cachedPreviewImg =
-    isPreviewFrame && effectiveTaskId ? mediaAdapter.getBufferedImage(effectiveTaskId) : null;
-  const previewImageSource = useMemo<WorkbenchImageSource | null | undefined>(() => {
-    if (!isPreviewFrame) return imageSource;
-    const url = previewTaskQuery.data?.file_url ?? cachedPreviewImg?.src ?? null;
-    if (!url) return imageSource;
-    return {
-      kind: "single",
-      identity: previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId ?? url,
-      url,
-      image: cachedPreviewImg ?? undefined,
-      width:
-        previewTaskQuery.data?.image_width ??
-        cachedPreviewImg?.naturalWidth ??
-        imageWidth ??
-        undefined,
-      height:
-        previewTaskQuery.data?.image_height ??
-        cachedPreviewImg?.naturalHeight ??
-        imageHeight ??
-        undefined,
-      blurhash: previewTaskQuery.data?.blurhash ?? undefined,
-    };
+  const cachedPreviewImg = useMemo(() => {
+    void mediaBufferVersion;
+    return isPreviewFrame && effectiveTaskId
+      ? mediaAdapter.getBufferedImage(effectiveTaskId)
+      : null;
+  }, [effectiveTaskId, isPreviewFrame, mediaAdapter, mediaBufferVersion]);
+  const bufferedPreviewTiff = useMemo(() => {
+    void mediaBufferVersion;
+    return isPreviewFrame && effectiveTaskId ? mediaAdapter.getBufferedTiff(effectiveTaskId) : null;
+  }, [effectiveTaskId, isPreviewFrame, mediaAdapter, mediaBufferVersion]);
+  const previewResolvedImage = useWorkbenchImageSource(
+    isPreviewFrame && !bufferedPreviewTiff && !cachedPreviewImg ? previewTaskQuery.data : undefined,
+    previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId ?? null,
+    effectiveTaskId,
+  );
+  const resolvedPreviewSource = useMemo<WorkbenchImageSource | null>(() => {
+    if (!isPreviewFrame || !effectiveTaskId) return null;
+    const identityBase = previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId;
+    if (bufferedPreviewTiff) {
+      return {
+        kind: "pyramid",
+        taskId: effectiveTaskId,
+        identity: `${identityBase}/client-tiff`,
+        generation: 0,
+        manifest: bufferedPreviewTiff.probe.manifest,
+        thumbnailUrl: previewTaskQuery.data?.thumbnail_url ?? undefined,
+        blurhash: previewTaskQuery.data?.blurhash ?? undefined,
+        clientFallbackUrl: bufferedPreviewTiff.url,
+        clientTiffScientific: bufferedPreviewTiff.probe.scientific ?? undefined,
+        clientTiffSamples: bufferedPreviewTiff.samples ?? undefined,
+      };
+    }
+    if (cachedPreviewImg) {
+      return {
+        kind: "single",
+        identity: identityBase,
+        url: cachedPreviewImg.src,
+        image: cachedPreviewImg,
+        width:
+          previewTaskQuery.data?.image_width ??
+          cachedPreviewImg.naturalWidth ??
+          imageWidth ??
+          undefined,
+        height:
+          previewTaskQuery.data?.image_height ??
+          cachedPreviewImg.naturalHeight ??
+          imageHeight ??
+          undefined,
+        blurhash: previewTaskQuery.data?.blurhash ?? undefined,
+      };
+    }
+    return previewResolvedImage.source;
   }, [
+    bufferedPreviewTiff,
     cachedPreviewImg,
     effectiveTaskId,
     imageHeight,
-    imageSource,
     imageWidth,
     isPreviewFrame,
+    previewResolvedImage.source,
     previewTaskQuery.data,
   ]);
+  const previewImageSource = isPreviewFrame ? (resolvedPreviewSource ?? imageSource) : imageSource;
   const previewUserBoxes = useMemo<Annotation[]>(() => {
     if (!isPreviewFrame) return userBoxes;
     return (previewAnnotationsQuery.data ?? []).map((ann) => annotationToBox(ann));
@@ -561,10 +601,16 @@ export function ImageWorkbench({
     ? (previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId ?? mediaKey)
     : mediaKey;
   const effectiveImageWidth = isPreviewFrame
-    ? (previewTaskQuery.data?.image_width ?? cachedPreviewImg?.naturalWidth ?? imageWidth)
+    ? (previewTaskQuery.data?.image_width ??
+      bufferedPreviewTiff?.probe.manifest.width ??
+      cachedPreviewImg?.naturalWidth ??
+      imageWidth)
     : imageWidth;
   const effectiveImageHeight = isPreviewFrame
-    ? (previewTaskQuery.data?.image_height ?? cachedPreviewImg?.naturalHeight ?? imageHeight)
+    ? (previewTaskQuery.data?.image_height ??
+      bufferedPreviewTiff?.probe.manifest.height ??
+      cachedPreviewImg?.naturalHeight ??
+      imageHeight)
     : imageHeight;
 
   const selectedBoxForDock = useMemo(
@@ -626,21 +672,49 @@ export function ImageWorkbench({
     },
     [onSelectBox, userBoxes],
   );
+  const previewFrameError = isPreviewFrame
+    ? previewTaskQuery.isError
+      ? "目标帧任务读取失败，请重试"
+      : !previewResolvedImage.contentPending && previewResolvedImage.contentBlockedReason
+        ? previewResolvedImage.contentBlockedReason
+        : resolvedPreviewSource?.kind === "pyramid-failed"
+          ? "目标帧影像暂不可用，请重试"
+          : null
+    : null;
   const previewFrameReady = Boolean(
-    cachedPreviewImg || (previewTaskQuery.data?.file_url && stageGeom.imgW > 0),
+    resolvedPreviewSource &&
+    resolvedPreviewSource.kind !== "pyramid-pending" &&
+    resolvedPreviewSource.kind !== "pyramid-failed" &&
+    (Boolean(cachedPreviewImg) ||
+      Boolean(
+        bufferedPreviewTiff &&
+        (!bufferedPreviewTiff.probe.scientific || bufferedPreviewTiff.samples),
+      ) ||
+      loadedImageIdentity === resolvedPreviewSource.identity),
   );
   const playbackFrameState = useMemo<ScenePlaybackFrameState>(
     () => ({
       taskId: effectiveTaskId,
-      status: isPreviewFrame
-        ? previewFrameReady
-          ? "ready"
-          : "loading"
-        : stageGeom.imgW > 0
-          ? "ready"
-          : "loading",
+      status: previewFrameError
+        ? "error"
+        : isPreviewFrame
+          ? previewFrameReady
+            ? "ready"
+            : "loading"
+          : stageGeom.imgW > 0 && (!imageSource || loadedImageIdentity === imageSource.identity)
+            ? "ready"
+            : "loading",
+      error: previewFrameError,
     }),
-    [effectiveTaskId, isPreviewFrame, previewFrameReady, stageGeom.imgW],
+    [
+      effectiveTaskId,
+      imageSource,
+      isPreviewFrame,
+      loadedImageIdentity,
+      previewFrameError,
+      previewFrameReady,
+      stageGeom.imgW,
+    ],
   );
   const imageScaleRange = useMemo(
     () =>
@@ -974,6 +1048,7 @@ export function ImageWorkbench({
           readOnly={effectiveReadOnly}
           fileUrl={effectiveFileUrl}
           imageSource={previewImageSource}
+          onImageLoadedIdentityChange={setLoadedImageIdentity}
           onRetryImagePyramid={onRetryImagePyramid}
           mediaKey={effectiveMediaKey}
           blurhash={isPreviewFrame ? (previewTaskQuery.data?.blurhash ?? null) : blurhash}

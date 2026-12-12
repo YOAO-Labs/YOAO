@@ -1,5 +1,5 @@
 import type { Viewport } from "../state/useViewportTransform";
-import type { ClientTiffScientific } from "./clientTileFallback.protocol";
+import type { ClientTiffSamples, ClientTiffScientific } from "./clientTileFallback.protocol";
 
 export interface ImagePyramidSummary {
   status: ImagePyramidResponse["status"];
@@ -113,6 +113,7 @@ export type WorkbenchImageSource =
       blurhash?: string;
       clientFallbackUrl?: string;
       clientTiffScientific?: ClientTiffScientific;
+      clientTiffSamples?: ClientTiffSamples;
     }
   | {
       kind: "pyramid-pending" | "pyramid-failed";
