@@ -1395,6 +1395,7 @@ export function useWorkbenchShellModel({
   const maskEditor = useMaskEditorSession({
     ...maskEditorSize,
     sessionKey: maskSessionKey,
+    suspended: isVideoTask && s.videoPlaybackActive,
     workerPool: rasterMaskWorkerPool,
     resourceCoordinator: rasterResources,
   });

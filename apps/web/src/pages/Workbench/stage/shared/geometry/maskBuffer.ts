@@ -23,7 +23,7 @@ export interface MaskBufferChange {
 export class MaskBuffer {
   readonly width: number;
   readonly height: number;
-  readonly data: Uint8Array;
+  readonly #data: Uint8Array;
   private _dirty: DirtyRect | null = null;
 
   constructor({ width, height }: MaskBufferOptions) {
@@ -31,7 +31,11 @@ export class MaskBuffer {
     if (!Number.isInteger(height) || height <= 0) throw new Error("MaskBuffer: height 必须正整数");
     this.width = width;
     this.height = height;
-    this.data = new Uint8Array(width * height);
+    this.#data = new Uint8Array(width * height);
+  }
+
+  get data(): Uint8Array {
+    return this.#data;
   }
 
   static fromRle(rle: CocoRle): MaskBuffer {
@@ -88,10 +92,11 @@ export class MaskBuffer {
     let minY = this.height;
     let maxX = -1;
     let maxY = -1;
+    const data = this.#data;
     for (let index = 0; index < alpha.length; index += 1) {
       const value = alpha[index];
-      if (this.data[index] === value) continue;
-      this.data[index] = value;
+      if (data[index] === value) continue;
+      data[index] = value;
       changedPixels += 1;
       const x = index % this.width;
       const y = Math.floor(index / this.width);
@@ -134,13 +139,14 @@ export class MaskBuffer {
     let minY = this.height;
     let maxX = -1;
     let maxY = -1;
+    const data = this.#data;
     for (let y = 0; y < height; y += 1) {
       const targetRow = (y0 + y) * this.width + x0;
       const patchRow = y * width;
       for (let x = 0; x < width; x += 1) {
         const bitIndex = patchRow + x;
         if ((xorBits[bitIndex >> 3] & (1 << (bitIndex & 7))) === 0) continue;
-        this.data[targetRow + x] = this.data[targetRow + x] === 0 ? 255 : 0;
+        data[targetRow + x] = data[targetRow + x] === 0 ? 255 : 0;
         changedPixels += 1;
         minX = Math.min(minX, x0 + x);
         minY = Math.min(minY, y0 + y);
@@ -155,7 +161,8 @@ export class MaskBuffer {
 
   countSet(): number {
     let n = 0;
-    for (let i = 0; i < this.data.length; i++) if (this.data[i]) n++;
+    const data = this.#data;
+    for (let i = 0; i < data.length; i++) if (data[i]) n++;
     return n;
   }
 
@@ -206,8 +213,9 @@ export class MaskBuffer {
 
   toAlphaImageData(): Uint8ClampedArray {
     const out = new Uint8ClampedArray(this.width * this.height * 4);
-    for (let i = 0; i < this.data.length; i++) {
-      out[i * 4 + 3] = this.data[i];
+    const data = this.#data;
+    for (let i = 0; i < data.length; i++) {
+      out[i * 4 + 3] = data[i];
     }
     return out;
   }
@@ -218,11 +226,12 @@ export class MaskBuffer {
     const h = y1 - y0;
     if (w <= 0 || h <= 0) return new Uint8ClampedArray(0);
     const out = new Uint8ClampedArray(w * h * 4);
+    const data = this.#data;
     for (let y = 0; y < h; y++) {
       const srcRow = (y0 + y) * this.width + x0;
       const dstRow = y * w;
       for (let x = 0; x < w; x++) {
-        out[(dstRow + x) * 4 + 3] = this.data[srcRow + x];
+        out[(dstRow + x) * 4 + 3] = data[srcRow + x];
       }
     }
     return out;

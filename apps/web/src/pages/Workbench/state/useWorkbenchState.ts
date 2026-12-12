@@ -167,6 +167,7 @@ export function useWorkbenchState() {
   }, []);
   const [threeDTool, setThreeDTool] = useState<ThreeDTool>("select");
   const [videoFrameIndex, setVideoFrameIndex] = useState(0);
+  const [videoPlaybackActive, setVideoPlaybackActive] = useState(false);
   const [hiddenVideoTrackIds, setHiddenVideoTrackIds] = useState<Set<string>>(() => new Set());
   const [lockedVideoTrackIds, setLockedVideoTrackIds] = useState<Set<string>>(() => new Set());
   const [trackColorOverrides, setTrackColorOverrides] = useState<Record<string, string>>(
@@ -346,6 +347,7 @@ export function useWorkbenchState() {
   }, []);
   const resetVideoStageUi = useCallback(() => {
     setVideoFrameIndex(0);
+    setVideoPlaybackActive(false);
     setHiddenVideoTrackIds(new Set());
     setLockedVideoTrackIds(new Set());
     setTrackColorOverrides({});
@@ -517,6 +519,8 @@ export function useWorkbenchState() {
     setThreeDTool,
     videoFrameIndex,
     setVideoFrameIndex,
+    videoPlaybackActive,
+    setVideoPlaybackActive,
     hiddenVideoTrackIds,
     lockedVideoTrackIds,
     toggleHiddenVideoTrack,

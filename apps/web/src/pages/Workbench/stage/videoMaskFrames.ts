@@ -51,6 +51,8 @@ interface MaskDescriptor {
   load: () => Promise<CocoRle>;
 }
 
+const NO_MASKS: readonly MaskDescriptor[] = [];
+
 interface CachedMask {
   image: CanvasImageSource;
   alpha: Uint8Array;
@@ -148,7 +150,7 @@ export function useVideoMaskFrames(params: {
     return () => window.clearTimeout(timer);
   }, [records]);
 
-  const descriptors = useMemo<MaskDescriptor[]>(() => {
+  const descriptors = useMemo<readonly MaskDescriptor[]>(() => {
     const committed = annotations.flatMap((annotation) => {
       if (annotation.id.startsWith("tmp_")) return [];
       if (isVideoMask(annotation)) {
@@ -237,6 +239,7 @@ export function useVideoMaskFrames(params: {
         },
       ];
     });
+    if (!committed.length && !staged.length && !imported.length) return NO_MASKS;
     return [...committed, ...staged, ...imported];
   }, [
     annotations,

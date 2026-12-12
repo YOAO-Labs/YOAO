@@ -83,6 +83,8 @@ export interface VideoWorkbenchProps {
   activeClass: string;
   keypointSchema?: KeypointSchema | null;
   frameIndex: number;
+  playbackActive: boolean;
+  onPlaybackActiveChange: (active: boolean) => void;
   selectedIds?: string[];
   reviewDisplayMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
@@ -182,6 +184,8 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       activeClass,
       keypointSchema,
       frameIndex,
+      playbackActive,
+      onPlaybackActiveChange,
       selectedIds = [],
       reviewDisplayMode,
       onSetReviewDiffMode,
@@ -262,7 +266,6 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     }, [currentManifest]);
     const manifest = currentManifest ?? confirmedManifest.current;
     const [video, setVideo] = useState<HTMLVideoElement | null>(null);
-    const [playbackActive, setPlaybackActive] = useState(false);
     const playbackIdentityPath = manifest ? manifest.original_identity_path : originalIdentityPath;
     const original = useOriginalVideoPlayback({
       resource: taskId ? { kind: "task", taskId } : null,
@@ -308,7 +311,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           ref={ref}
           manifest={playbackManifest}
           onVideoNode={setVideo}
-          onPlaybackActiveChange={setPlaybackActive}
+          onPlaybackActiveChange={onPlaybackActiveChange}
           sourceStatus={original.status}
           sourceContentKey={original.contentKey}
           sourceError={

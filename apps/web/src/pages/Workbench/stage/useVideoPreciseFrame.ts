@@ -297,10 +297,11 @@ export function useVideoPreciseFrame({
     Number.isInteger(manifest.chunk_size_frames) &&
     manifest.chunk_size_frames > 0;
 
+  const targetFrameIndex = pipelineEnabled ? frameIndex : null;
   const targetChunkId = useMemo(() => {
-    if (!manifestValid || !manifest) return null;
-    return Math.floor(Math.max(0, frameIndex) / manifest.chunk_size_frames);
-  }, [manifestValid, manifest, frameIndex]);
+    if (targetFrameIndex === null || !manifestValid || !manifest) return null;
+    return Math.floor(Math.max(0, targetFrameIndex) / manifest.chunk_size_frames);
+  }, [manifestValid, manifest, targetFrameIndex]);
   const targetKey =
     datasetItemId && targetChunkId !== null
       ? JSON.stringify([
@@ -319,7 +320,7 @@ export function useVideoPreciseFrame({
     setPaintedFrame(null);
     setLastPaintMs(null);
     setLastVisibleMs(null);
-  }, [taskId, metadataGenerationId, frameIndex]);
+  }, [taskId, metadataGenerationId, targetFrameIndex]);
 
   useEffect(() => {
     refreshedKeyRef.current = null;

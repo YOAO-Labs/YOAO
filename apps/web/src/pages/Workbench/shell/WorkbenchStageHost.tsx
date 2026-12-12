@@ -198,6 +198,8 @@ interface WorkbenchStageHostVideoProps {
   spacePan: boolean;
   onSpacePanDragStart: () => void;
   videoFrameIndex: number;
+  videoPlaybackActive: boolean;
+  onVideoPlaybackActiveChange: (active: boolean) => void;
   videoReviewDisplayMode?: DiffMode;
   hiddenVideoTrackIds: Set<string>;
   lockedVideoTrackIds: Set<string>;
@@ -459,6 +461,8 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       spacePan: videoSpacePan,
       onSpacePanDragStart: onVideoSpacePanDragStart,
       videoFrameIndex,
+      videoPlaybackActive,
+      onVideoPlaybackActiveChange,
       videoReviewDisplayMode,
       hiddenVideoTrackIds,
       lockedVideoTrackIds,
@@ -622,6 +626,8 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             activeClass={activeClass}
             keypointSchema={videoKeypointSchema}
             frameIndex={videoFrameIndex}
+            playbackActive={videoPlaybackActive}
+            onPlaybackActiveChange={onVideoPlaybackActiveChange}
             reviewDisplayMode={videoReviewDisplayMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
             playbackDock={workbenchLayout.playbackDock?.video}

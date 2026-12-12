@@ -45,6 +45,7 @@ export async function promptMaskLeaveChoice(): Promise<MaskSessionGuardChoice> {
 
 export interface UseMaskEditorSessionOptions extends UseMaskEditorOptions {
   sessionKey: MaskSessionKey;
+  suspended: boolean;
   onLeaveDirty?: (key: MaskSessionKey, nextKey: MaskSessionKey) => Promise<MaskSessionGuardChoice>;
 }
 
@@ -77,6 +78,7 @@ function serializeKey(key: MaskSessionKey): string {
 
 export function useMaskEditorSession({
   sessionKey,
+  suspended,
   onLeaveDirty,
   ...editorOpts
 }: UseMaskEditorSessionOptions): UseMaskEditorSessionReturn {
@@ -114,8 +116,9 @@ export function useMaskEditorSession({
   editorDirtyRef.current = hasPendingDraft;
   const requestedKeyRef = useRef(sessionKey);
   requestedKeyRef.current = sessionKey;
-  const requestedSessionIdRef = useRef(sessionId);
-  requestedSessionIdRef.current = sessionId;
+  const requestedSessionId = suspended ? null : sessionId;
+  const requestedSessionIdRef = useRef(requestedSessionId);
+  requestedSessionIdRef.current = requestedSessionId;
   const acceptedKeyRef = useRef<MaskSessionKey | null>(null);
 
   const acceptTransition = useCallback(
@@ -129,8 +132,8 @@ export function useMaskEditorSession({
   );
 
   useEffect(() => {
-    const serialized = sessionId;
-    if (lastKeyRef.current === serialized) return;
+    const serialized = requestedSessionId;
+    if (serialized === null || lastKeyRef.current === serialized) return;
     const nextKey = requestedKeyRef.current;
     if (lastKeyRef.current === null) {
       acceptTransition(serialized, nextKey);
@@ -157,7 +160,7 @@ export function useMaskEditorSession({
         if (choice === "discard") editorCancel();
         acceptTransition(serialized, requestedKeyRef.current);
       });
-  }, [acceptTransition, editorCancel, sessionId]);
+  }, [acceptTransition, editorCancel, requestedSessionId]);
 
   const loadRle = useCallback(
     (gen: number, rle: CocoRle) => {
@@ -227,20 +230,26 @@ export function useMaskEditorSession({
   );
 
   const runOperation = useCallback(
-    (name: string, operation: MaskOperationSpec) =>
-      editorRunOperation(name, operation, {
-        sessionId: requestedSessionIdRef.current,
+    (name: string, operation: MaskOperationSpec) => {
+      const id = requestedSessionIdRef.current;
+      if (id === null) return Promise.resolve(false);
+      return editorRunOperation(name, operation, {
+        sessionId: id,
         generation: sessionStateRef.current.generation,
-      }),
+      });
+    },
     [editorRunOperation],
   );
 
   const runInstanceOperation = useCallback(
-    (name: string, operation: MaskInstanceOperationSpec) =>
-      editorRunInstanceOperation(name, operation, {
-        sessionId: requestedSessionIdRef.current,
+    (name: string, operation: MaskInstanceOperationSpec) => {
+      const id = requestedSessionIdRef.current;
+      if (id === null) return Promise.resolve(false);
+      return editorRunInstanceOperation(name, operation, {
+        sessionId: id,
         generation: sessionStateRef.current.generation,
-      }),
+      });
+    },
     [editorRunInstanceOperation],
   );
 
@@ -323,7 +332,7 @@ export function useMaskEditorSession({
     runInstanceOperation,
     cancel,
     sessionState,
-    phase: publicPhase,
+    phase: suspended && publicPhase !== "saving" && publicPhase !== "error" ? "idle" : publicPhase,
     sessionId,
     acceptedSessionId: sessionState.acceptedSessionId,
     generation: sessionState.generation,

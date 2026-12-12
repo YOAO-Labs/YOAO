@@ -868,7 +868,8 @@ export function buildWorkbenchLayoutProps(
               ? dialogProps.candidateBoxesThisFrame
               : undefined,
         videoMaskCandidates: isVideoTask ? dialogProps.candidateMasksThisFrame : undefined,
-        videoMaskEditor: isVideoTask ? maskDomain.stageMaskEditor : undefined,
+        videoMaskEditor:
+          isVideoTask && !s.videoPlaybackActive ? maskDomain.stageMaskEditor : undefined,
         videoMaskKeyframeActions: isVideoTask ? maskMutations.videoMaskKeyframeActions : undefined,
         onVideoMaskCommit: isVideoTask ? () => void maskDomain.maskPrimary.runPrimary() : undefined,
         onVideoMaskCancel: isVideoTask
@@ -877,6 +878,8 @@ export function buildWorkbenchLayoutProps(
         spacePan,
         onSpacePanDragStart: markSpacePanDrag,
         videoFrameIndex: s.videoFrameIndex,
+        videoPlaybackActive: s.videoPlaybackActive,
+        onVideoPlaybackActiveChange: s.setVideoPlaybackActive,
         videoReviewDisplayMode: mode === "review" ? modeState.diffMode : undefined,
         hiddenVideoTrackIds: s.hiddenVideoTrackIds,
         lockedVideoTrackIds: s.lockedVideoTrackIds,

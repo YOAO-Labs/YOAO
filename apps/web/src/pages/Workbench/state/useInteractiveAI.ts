@@ -383,10 +383,13 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
       if (deleteCached && activeCacheKeyRef.current) {
         cache.delete(activeCacheKeyRef.current);
       }
-      activeCacheKeyRef.current = null;
-      if (resetPhase && (inferencePhaseRef.current.kind !== "idle" || abortRef.current !== null)) {
+      if (
+        resetPhase &&
+        (inferencePhaseRef.current.kind !== "idle" || abortRef.current || activeCacheKeyRef.current)
+      ) {
         dispatchInference({ type: "RESET" });
       }
+      activeCacheKeyRef.current = null;
     },
     [cache],
   );
@@ -820,6 +823,7 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     cache.clearAll();
     cancelPendingTimers();
     abortRef.current?.abort();
+    abortRef.current = null;
     if (warmupAbortRef.current) {
       warmupAbortRef.current.abort();
       warmupAbortRef.current = null;
@@ -827,7 +831,6 @@ export function useInteractiveAI(args: UseInteractiveAIArgs): UseInteractiveAIRe
     }
     inflightRef.current++;
     lastFailedRequestRef.current = null;
-    dispatchInference({ type: "RESET" });
   }, [cancelPendingTimers, resetRefinementSession, resetExemplarSession, cache, retireCandidates]);
 
   const warmup = useCallback(() => {

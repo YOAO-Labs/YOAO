@@ -1380,8 +1380,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       (keypointSchema?.nodes.length ?? 0) > 0 &&
       (!isVideoToolEnabled || isVideoToolEnabled(videoTool));
     useEffect(() => {
+      if (!keypointOwnerRef.current) return;
       keypointOwnerRef.current = null;
-      setKeypointDraft((prev) => (prev.length === 0 ? prev : []));
+      setKeypointDraft([]);
     }, [frameIndex, keypointSchema?.nodes.length, videoTool]);
 
     useEffect(() => {
