@@ -137,7 +137,7 @@ For `"overwrite"` / `"overwrite_derived"`, record bounded pre-overwrite snapshot
 
 ## Outcome
 
-- Landed commits: `feat(cross-frame): add conflict_policy overwrite modes` (Phase 0–2 on `dev`; see `git log`)
+- Landed commits: `81e017286` (Phase 0–2 on `dev`)
 - Release milestone: Not yet determined
 - Implemented slices:
   - **Phase 0**: Alembic migration `bo0547` (`apps/api/alembic/versions/0547_cross_frame_overwrite_policy.py` + forward/previous SQL) updating `yoao_assets_v1._cross_frame_dataset_scope` and `yoao_labeling_v1.cross_frame_write_command` for in-place `box_3d` overwrite with unified ID-sorted locking, `expected_version`/`expected_temporal_role` fencing, `is_locked` & `track_class_conflict` enforcement, attribute preserve-or-seed semantics, `confidence = NULL`, and `temporal_role = 'derived'`; extended `cross_frame_write_contract.py` and `labeling_cross_frame_writes.py` (`_load_overwritten` keeps SQLAlchemy `session.dirty` clean).
@@ -147,4 +147,4 @@ For `"overwrite"` / `"overwrite_derived"`, record bounded pre-overwrite snapshot
 - Developer documentation: `YOAO-Labs/YOAO-Docs` (separate repository — pending sync to `dev/reference/point-cloud-data-model.md` and API reference)
 - ADR: N/A
 - CHANGELOG: Unreleased `Added` entry added in `CHANGELOG.md`
-- Remaining work: Phase 3 (`POST /api/v1/tasks/{task_id}/cross-frame-jobs/{job_id}/revert` with `cross_frame_job_mutations` snapshot table) deferred by approval; sync external `YOAO-Labs/YOAO-Docs` repository pages; classify pre-existing unrelated `GET /api/v1/tasks/{task_id}/point-cloud/lod*` endpoints in `packages/python-sdk/api-coverage.toml` outside this task's scope.
+- Remaining work: Phase 3 (`POST /api/v1/tasks/{task_id}/cross-frame-jobs/{job_id}/revert` with `cross_frame_job_mutations` snapshot table) deferred by approval; sync external `YOAO-Labs/YOAO-Docs` repository pages.

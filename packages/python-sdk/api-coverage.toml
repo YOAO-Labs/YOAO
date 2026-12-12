@@ -102,6 +102,8 @@ watched_tags = ["*"]
 "GET /api/v1/tasks/{task_id}/participant-presence" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/point-cloud/camera-members" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/point-cloud/cameras/{camera_role}/calibration" = { status = "covered" }
+"GET /api/v1/tasks/{task_id}/point-cloud/lod" = { status = "uncovered", reason = "not-implemented" }
+"GET /api/v1/tasks/{task_id}/point-cloud/lod/chunks/{chunk_sha256}" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/tasks/{task_id}/point-cloud/manifest" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/predictions" = { status = "covered" }
 "GET /api/v1/tasks/{task_id}/predictions/{prediction_id}/mask-content/{shape_index}/{frame_index}" = { status = "covered" }

@@ -317,7 +317,7 @@ export function TrainingComparisonResults({
         >
           <table className={`${tableClass} min-w-xl`}>
             <caption className="sr-only">实验冻结输入差异</caption>
-            <thead className="sticky top-0 z-10 bg-muted">
+            <thead className="sticky top-0 z-base bg-muted">
               <tr>
                 <th scope="col">输入</th>
                 {experiments.map((e) => (

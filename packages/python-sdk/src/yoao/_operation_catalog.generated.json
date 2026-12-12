@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 801,
+  "operation_count": 803,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -27475,6 +27475,190 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/tasks/{task_id}/point-cloud/lod",
+      "method": "GET",
+      "path": "/api/v1/tasks/{task_id}/point-cloud/lod",
+      "operation_id": "get_point_cloud_lod_api_v1_tasks__task_id__point_cloud_lod_get",
+      "summary": "Get Point Cloud Lod",
+      "description": null,
+      "tags": [
+        "tasks"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Task Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "source_content_id",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Source Content Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "source_sha256",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Source Sha256",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PointCloudLodManifest"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/tasks/{task_id}/point-cloud/lod/chunks/{chunk_sha256}",
+      "method": "GET",
+      "path": "/api/v1/tasks/{task_id}/point-cloud/lod/chunks/{chunk_sha256}",
+      "operation_id": "get_point_cloud_lod_chunk_api_v1_tasks__task_id__point_cloud_lod_chunks__chunk_sha256__get",
+      "summary": "Get Point Cloud Lod Chunk",
+      "description": null,
+      "tags": [
+        "tasks"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Task Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "chunk_sha256",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Chunk Sha256",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "name": "source_content_id",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Source Content Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "source_sha256",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Source Sha256",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "name": "Range",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "Range",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "if-range",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "title": "If-Range",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "206": {
+          "description": "One verified packed octree node from the immutable chunk file",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "416": {
+          "description": "The range does not select exactly one published node"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/tasks/{task_id}/point-cloud/manifest",
