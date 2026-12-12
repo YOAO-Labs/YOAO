@@ -6,25 +6,28 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import jwt
 from fastapi import HTTPException, Request
+from jose import JWTError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.security import create_access_token, decode_access_token, verify_password
 from app.db.models.audit_log import AuditLog
 from app.db.models.user import User
 from app.db.pg_errors import is_pg_contention_error
 from app.middleware.request_id import request_id_var
-from app.modules.identity.contract import REFRESH_GRACE_SECONDS
-from app.modules.identity.security import (
-    create_access_token,
-    decode_access_token,
-    verify_password,
+from app.modules.identity.authenticator import CredentialDecodeFailure
+from app.modules.identity.contract import (
+    REFRESH_GRACE_SECONDS,
+    IdentityFailure,
+    IdentityUnavailable,
 )
 from app.services import login_failed_counter
-from app.services.audit import audit_origin_from_request
+from app.services.audit import AuditAction, AuditService, audit_origin_from_request
+from app.services.identity_contracts import IdentityGatewayUnavailable
+from app.services.identity_gateway import get_identity_gateway
 from app.services.identity_helpers import retire_account_credentials
 
 
@@ -69,7 +72,23 @@ async def login_direct(
         await db.execute(select(User).where(User.email == normalized))
     ).scalar_one_or_none()
     if user is None or not verify_password(password, user.password_hash):
-        failed = await login_failed_counter.record_failure(client_ip)
+        failed = await login_failed_counter.increment(client_ip)
+        await AuditService.log(
+            db,
+            actor=None,
+            action=AuditAction.AUTH_LOGIN,
+            target_type="user",
+            target_id=normalized[:64],
+            status_code=401,
+            request=request,
+            detail={
+                "email": normalized,
+                "result": "invalid_credentials",
+                "user_agent": request.headers.get("user-agent", "")[:256],
+                "ip_failed_count": failed,
+            },
+        )
+        await db.commit()
         raise HTTPException(
             status_code=401,
             detail="邮箱或密码错误",
@@ -101,23 +120,33 @@ async def login_direct(
     )
     _record_audit(
         db,
-        action="user.login",
+        action=AuditAction.AUTH_LOGIN.value,
         user=user,
         request=request,
-        detail={"email": user.email},
+        detail={"email": user.email, "result": "success"},
     )
-    user_role = getattr(user.role, "value", user.role)
-    gen = int(user.credential_generation or 0)
-    user_id_str = str(user.id)
+    token = create_access_token(str(user.id), user.role, gen=user.credential_generation)
     await db.commit()
     await login_failed_counter.reset(client_ip)
-    return create_access_token(
-        user_id_str,
-        user_role,
-        secret=settings.secret_key,
-        expire_minutes=settings.access_token_expire_minutes,
-        gen=gen,
-    )
+    return token
+
+
+async def _lock_session_user(
+    db: AsyncSession, actor_id: uuid.UUID, *, read: bool = False
+) -> User | None:
+    try:
+        return await db.scalar(
+            select(User)
+            .where(User.id == actor_id)
+            .with_for_update(nowait=True, read=read)
+            .execution_options(populate_existing=True)
+        )
+    except DBAPIError as exc:
+        if is_pg_contention_error(exc):
+            raise HTTPException(
+                status_code=409, detail="账号正在更新，请刷新后重试"
+            ) from None
+        raise
 
 
 async def logout_direct(
@@ -127,8 +156,8 @@ async def logout_direct(
     request: Request,
 ) -> None:
     try:
-        claims = decode_access_token(token, secret=settings.secret_key, verify_exp=True)
-    except jwt.PyJWTError:
+        claims = decode_access_token(token)
+    except JWTError:
         raise HTTPException(
             status_code=401,
             detail="无效的认证凭据",
@@ -143,6 +172,7 @@ async def logout_direct(
             detail="无效的认证凭据",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    user = await _lock_session_user(db, uuid.UUID(sub))
     retain_until = datetime.fromtimestamp(float(exp), tz=timezone.utc) + timedelta(
         seconds=REFRESH_GRACE_SECONDS
     )
@@ -153,9 +183,6 @@ async def logout_direct(
         ),
         {"jti": uuid.UUID(str(jti)), "expires_at": retain_until},
     )
-    user = (
-        await db.execute(select(User).where(User.id == uuid.UUID(str(sub))))
-    ).scalar_one_or_none()
     if user is not None:
         now = datetime.now(timezone.utc)
         await db.execute(
@@ -184,76 +211,53 @@ async def refresh_token_direct(
     request: Request,
 ) -> str:
     try:
-        claims = decode_access_token(
-            token, secret=settings.secret_key, verify_exp=False
-        )
-    except jwt.PyJWTError:
+        authenticator = get_identity_gateway().embedded_authenticator(db)
+        verified = await authenticator.authenticate_bound(token, for_refresh=True)
+    except CredentialDecodeFailure as exc:
         raise HTTPException(
             status_code=401,
-            detail="invalid_token",
-            headers={"WWW-Authenticate": "Bearer"},
+            detail=exc.reason,
+            headers={"WWW-Authenticate": "Bearer"}
+            if exc.reason == "invalid_token"
+            else None,
         ) from None
-    jti_raw = claims.get("jti")
-    sub_raw = claims.get("sub")
-    exp_raw = claims.get("exp")
-    gen_raw = claims.get("gen", 0)
-    if not jti_raw or not sub_raw or exp_raw is None:
-        raise HTTPException(
-            status_code=401,
-            detail="invalid_token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    try:
-        jti_uuid = uuid.UUID(str(jti_raw))
-        user_uuid = uuid.UUID(str(sub_raw))
-        exp_dt = datetime.fromtimestamp(float(exp_raw), tz=timezone.utc)
-        token_gen = int(gen_raw)
-    except (ValueError, TypeError):
-        raise HTTPException(
-            status_code=401,
-            detail="invalid_token",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from None
+    except IdentityFailure as exc:
+        if exc.code == "credential_busy":
+            raise HTTPException(status_code=503, detail=exc.code) from None
+        reason = {
+            "credential_invalid": "user_inactive",
+            "credential_revoked": "token_revoked",
+            "token_expired": "grace_expired",
+        }.get(exc.code, exc.code)
+        raise HTTPException(status_code=401, detail=reason) from None
+    except (IdentityGatewayUnavailable, IdentityUnavailable):
+        raise HTTPException(status_code=503, detail="identity_unavailable") from None
 
-    now = datetime.now(timezone.utc)
-    if exp_dt + timedelta(seconds=REFRESH_GRACE_SECONDS) <= now:
-        raise HTTPException(status_code=401, detail="grace_expired")
-
-    revoked = (
-        await db.execute(
-            text("SELECT 1 FROM public.identity_revoked_jtis WHERE jti = :jti LIMIT 1"),
-            {"jti": jti_uuid},
-        )
-    ).scalar_one_or_none()
-    if revoked is not None:
-        raise HTTPException(status_code=401, detail="token_revoked")
-
-    user = (
-        await db.execute(select(User).where(User.id == user_uuid))
-    ).scalar_one_or_none()
+    principal = verified.principal
+    assert principal.expires_at is not None and principal.generation is not None
+    user = await _lock_session_user(db, principal.actor_id, read=True)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="user_inactive")
-    current_gen = int(user.credential_generation or 0)
-    if token_gen != current_gen:
+    if user.credential_generation != principal.generation:
         raise HTTPException(status_code=401, detail="generation_outdated")
-
-    retain_until = exp_dt + timedelta(seconds=REFRESH_GRACE_SECONDS)
-    await db.execute(
+    revoked = await db.scalar(
         text(
             "INSERT INTO public.identity_revoked_jtis (jti, expires_at) "
-            "VALUES (:jti, :expires_at) ON CONFLICT (jti) DO NOTHING"
+            "VALUES (:jti, :expires_at) ON CONFLICT (jti) DO NOTHING RETURNING jti"
         ),
-        {"jti": jti_uuid, "expires_at": retain_until},
+        {
+            "jti": principal.credential_id,
+            "expires_at": principal.expires_at
+            + timedelta(seconds=REFRESH_GRACE_SECONDS),
+        },
     )
-    user_role = getattr(user.role, "value", user.role)
+    if revoked is None:
+        raise HTTPException(status_code=401, detail="token_revoked")
+    replacement = create_access_token(
+        str(user.id), user.role, gen=user.credential_generation
+    )
     await db.commit()
-    return create_access_token(
-        str(user.id),
-        user_role,
-        secret=settings.secret_key,
-        expire_minutes=settings.access_token_expire_minutes,
-        gen=current_gen,
-    )
+    return replacement
 
 
 async def logout_all_direct(
@@ -262,18 +266,7 @@ async def logout_all_direct(
     actor_id: uuid.UUID,
     request: Request,
 ) -> str:
-    try:
-        user = (
-            await db.execute(
-                select(User).where(User.id == actor_id).with_for_update(nowait=True)
-            )
-        ).scalar_one_or_none()
-    except DBAPIError as exc:
-        if is_pg_contention_error(exc):
-            raise HTTPException(
-                status_code=409, detail="账号正在更新，请刷新后重试"
-            ) from None
-        raise
+    user = await _lock_session_user(db, actor_id)
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=401,
@@ -288,13 +281,6 @@ async def logout_all_direct(
         request=request,
         detail={"credential_generation": new_gen},
     )
-    user_role = getattr(user.role, "value", user.role)
-    user_id_str = str(user.id)
+    token = create_access_token(str(user.id), user.role, gen=new_gen)
     await db.commit()
-    return create_access_token(
-        user_id_str,
-        user_role,
-        secret=settings.secret_key,
-        expire_minutes=settings.access_token_expire_minutes,
-        gen=new_gen,
-    )
+    return token

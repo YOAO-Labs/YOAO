@@ -11,6 +11,8 @@ def validate_password_strength(password: str) -> list[str]:
     errors: list[str] = []
     if len(password) < MIN_LENGTH:
         errors.append(f"密码长度至少 {MIN_LENGTH} 位")
+    if len(password.encode("utf-8")) > 72:
+        errors.append("密码的 UTF-8 编码不能超过 72 字节")
     if not re.search(r"[A-Z]", password):
         errors.append("密码需包含大写字母")
     if not re.search(r"[a-z]", password):

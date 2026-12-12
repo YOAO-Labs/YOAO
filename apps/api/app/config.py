@@ -317,8 +317,8 @@ class Settings(BaseSettings):
     identity_presence_database_url_file: str = ""
     identity_recovery_database_url: str = Field(default="", repr=False)
     identity_recovery_database_url_file: str = ""
-    identity_recovery_mail_key: str = Field(default="", repr=False)
-    identity_recovery_mail_key_file: str = ""
+    identity_recovery_mail_key_file: str = Field(default="", repr=False, exclude=True)
+    identity_recovery_mail_key: str = Field(default="", repr=False, exclude=True)
 
     workspace_membership_timeout_seconds: float = Field(default=30, gt=0, le=3600)
 
@@ -416,6 +416,32 @@ class Settings(BaseSettings):
     image_pyramid_max_temp_bytes: int = 12 * 1024 * 1024 * 1024
     image_pyramid_job_timeout_seconds: int = Field(default=1_800, gt=0)
     image_pyramid_lease_seconds: int = Field(default=2_100, gt=0)
+
+    @field_validator("identity_recovery_mail_key")
+    @classmethod
+    def load_recovery_mail_key(cls, key: str, info: ValidationInfo) -> str:
+        path = info.data.get("identity_recovery_mail_key_file")
+        if path:
+            if key:
+                raise RuntimeError(
+                    "Configure only one Identity recovery mail key source"
+                )
+            try:
+                key = Path(path).read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                raise RuntimeError(
+                    "Cannot read IDENTITY_RECOVERY_MAIL_KEY_FILE"
+                ) from None
+            if not key:
+                raise RuntimeError("IDENTITY_RECOVERY_MAIL_KEY_FILE must not be empty")
+        if key:
+            from app.modules.identity.recovery_crypto import mail_encryption_id
+
+            try:
+                mail_encryption_id(key)
+            except ValueError:
+                raise RuntimeError("Invalid IDENTITY_RECOVERY_MAIL_KEY") from None
+        return key
 
     @field_validator("identity_embedded_signing_secret")
     @classmethod

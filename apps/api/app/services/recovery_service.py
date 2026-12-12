@@ -11,10 +11,17 @@ from typing import Any
 from cryptography.fernet import Fernet
 from fastapi import HTTPException, Request
 from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.password import validate_password_strength
+from app.core.security import (
+    create_access_token,
+    embedded_signing_secret,
+    hash_password,
+)
+from app.db.enums import PlatformRole
 from app.db.models.audit_log import AuditLog
 from app.db.models.email_verification_token import EmailVerificationToken
 from app.db.models.password_reset_token import PasswordResetToken
@@ -25,7 +32,6 @@ from app.modules.identity.recovery_crypto import (
     mail_key_from_secret,
     token_hash,
 )
-from app.modules.identity.security import create_access_token, hash_password
 from app.schemas.invitation import OpenRegisterRequest, RegisterResponse
 from app.schemas.user import UserOut
 from app.services.audit import audit_origin_from_request
@@ -55,20 +61,6 @@ async def is_open_registration_enabled(db: AsyncSession) -> bool:
     return result["data"]["allow_open_registration"]
 
 
-def _mail_key() -> str:
-    configured = (settings.identity_mail_encryption_key or "").strip()
-    if configured:
-        return configured
-    return mail_key_from_secret(settings.secret_key)
-
-
-async def _frontend_base_url(db: AsyncSession) -> str:
-    value = await SystemSettingsService.get(db, "frontend_base_url")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return settings.frontend_base_url
-
-
 async def _queue_credential_mail(
     db: AsyncSession,
     *,
@@ -79,11 +71,11 @@ async def _queue_credential_mail(
     raw_token: str,
     expires_at: datetime,
 ) -> None:
-    base_url = await _frontend_base_url(db)
-    key = _mail_key()
-    ciphertext = (
-        Fernet(key.encode("ascii")).encrypt(raw_token.encode("utf-8")).decode("ascii")
+    base_url = await SystemSettingsService.frontend_base_url(db)
+    key = settings.identity_recovery_mail_key or mail_key_from_secret(
+        embedded_signing_secret()
     )
+    ciphertext = Fernet(key.encode("ascii")).encrypt(raw_token.encode("ascii"))
     await db.execute(
         text(
             "INSERT INTO public.identity_credential_mail_outbox ("
@@ -101,7 +93,7 @@ async def _queue_credential_mail(
             "email": email,
             "base_url": base_url,
             "token_hash": token_hash(raw_token),
-            "ciphertext": ciphertext,
+            "ciphertext": ciphertext.decode("ascii"),
             "enc_id": mail_encryption_id(key),
             "expires_at": expires_at,
         },
@@ -147,7 +139,7 @@ async def request_password_reset_direct(
         return
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=_RESET_TTL_MINUTES)
-    raw_token = secrets.token_urlsafe(32)
+    raw_token = secrets.token_hex(32)
     await db.execute(
         update(PasswordResetToken)
         .where(
@@ -267,7 +259,7 @@ async def resend_email_verification_direct(
         return
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(hours=_VERIFY_TTL_HOURS)
-    raw_token = secrets.token_urlsafe(32)
+    raw_token = secrets.token_hex(32)
     await db.execute(
         update(EmailVerificationToken)
         .where(
@@ -314,45 +306,27 @@ async def register_open_direct(
         raise HTTPException(status_code=403, detail="开放注册未启用")
     if not captcha_verified:
         raise HTTPException(status_code=400, detail="captcha_failed")
-    existing = (
-        await db.execute(select(User.id).where(User.email == payload.email))
-    ).scalar_one_or_none()
-    if existing is not None:
-        raise HTTPException(status_code=409, detail="该邮箱已被注册")
 
     now = datetime.now(timezone.utc)
-    smtp_host = await SystemSettingsService.get(db, "smtp_host")
-    smtp_from = await SystemSettingsService.get(db, "smtp_from")
-    require_verification = bool(
-        isinstance(smtp_host, str)
-        and smtp_host.strip()
-        and isinstance(smtp_from, str)
-        and smtp_from.strip()
+    require_verification = settings.email_verification_required
+    user = await db.scalar(
+        insert(User)
+        .values(
+            email=payload.email,
+            name=payload.name.strip(),
+            password_hash=hash_password(payload.password),
+            role=PlatformRole.VIEWER.value,
+            email_verified_at=None if require_verification else now,
+        )
+        .on_conflict_do_nothing(index_elements=[User.email])
+        .returning(User)
     )
+    if user is None:
+        raise HTTPException(status_code=409, detail="该邮箱已被注册")
 
-    user = User(
-        email=payload.email,
-        name=payload.name.strip(),
-        password_hash=hash_password(payload.password),
-        credential_generation=0,
-        role="employee",
-        is_active=True,
-        account_status="active",
-        email_verified_at=None if require_verification else now,
-    )
-    db.add(user)
-    await db.flush()
-    await db.execute(
-        text(
-            "INSERT INTO public.identity_account_presence (user_id, status, last_seen_at) "
-            "VALUES (:uid, 'online', :now) "
-            "ON CONFLICT (user_id) DO UPDATE SET status = 'online', last_seen_at = :now"
-        ),
-        {"uid": user.id, "now": now},
-    )
     if require_verification:
         expires_at = now + timedelta(hours=_VERIFY_TTL_HOURS)
-        raw_token = secrets.token_urlsafe(32)
+        raw_token = secrets.token_hex(32)
         challenge = EmailVerificationToken(
             user_id=user.id,
             token_hash=token_hash(raw_token),
@@ -370,6 +344,14 @@ async def register_open_direct(
             raw_token=raw_token,
             expires_at=expires_at,
         )
+    else:
+        await db.execute(
+            text(
+                "UPDATE public.identity_account_presence "
+                "SET status = 'online', last_seen_at = :now WHERE user_id = :uid"
+            ),
+            {"uid": user.id, "now": now},
+        )
 
     _record_audit(
         db,
@@ -383,18 +365,14 @@ async def register_open_direct(
         },
     )
     user_out = await serialize_user_out(db, user)
-    await db.commit()
     access_token = (
         None
         if require_verification
         else create_access_token(
-            str(user.id),
-            "employee",
-            secret=settings.secret_key,
-            expire_minutes=settings.access_token_expire_minutes,
-            gen=0,
+            str(user.id), user.role, gen=user.credential_generation
         )
     )
+    await db.commit()
     return RegisterResponse(
         access_token=access_token,
         token_type="bearer",

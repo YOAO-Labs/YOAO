@@ -417,6 +417,15 @@ class SystemSettingsService:
         )
 
     @staticmethod
+    async def frontend_base_url(db: AsyncSession) -> str:
+        """Never use a cached origin for links containing one-time credentials."""
+        await _flush(db)
+        raw = await db.scalar(_RUNTIME_KNOB, {"key": "frontend_base_url"})
+        return (
+            _effective("frontend_base_url", raw).strip() or settings.frontend_base_url
+        )
+
+    @staticmethod
     async def connector_allowlist_state(db: AsyncSession) -> tuple[Any, bool]:
         await _flush(db)
         raw = await db.scalar(_CONNECTOR_OVERRIDE)

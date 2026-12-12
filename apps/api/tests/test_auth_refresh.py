@@ -234,32 +234,20 @@ async def test_refresh_missing_current_account_is_inactive(httpx_client):
     assert "www-authenticate" not in response.headers
 
 
-@pytest.mark.parametrize(
-    "code,status", [("account_busy", 409), ("credential_busy", 503)]
-)
-async def test_refresh_preserves_busy_source_status(
-    httpx_client, app_module, code, status
-):
-    from app.modules.identity.session_contract import SessionFailure
-    from app.api.v1.auth import get_session_commands
+async def test_refresh_rejects_busy_credential(httpx_client, monkeypatch):
+    from app.modules.identity.contract import failure_reply
+    from app.services.identity_session_data import IdentitySessionData
 
-    class Owner:
-        async def execute(self, _command):
-            raise SessionFailure(code)
+    async def busy(self, *args, **kwargs):
+        return failure_reply("credential_busy")
 
-    previous = app_module.dependency_overrides.get(get_session_commands)
-    app_module.dependency_overrides[get_session_commands] = lambda: Owner()
-    try:
-        response = await httpx_client.post(
-            "/api/v1/auth/refresh", headers={"Authorization": "Bearer fixture-only"}
-        )
-        assert response.status_code == status
-        assert "www-authenticate" not in response.headers
-    finally:
-        if previous is None:
-            app_module.dependency_overrides.pop(get_session_commands, None)
-        else:
-            app_module.dependency_overrides[get_session_commands] = previous
+    monkeypatch.setattr(IdentitySessionData, "read_jwt_principal", busy)
+    token = create_access_token(str(uuid.uuid4()), "employee")
+    response = await httpx_client.post(
+        "/api/v1/auth/refresh", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 503
+    assert "www-authenticate" not in response.headers
 
 
 async def test_refresh_rejects_an_owner_reply_for_another_actor(

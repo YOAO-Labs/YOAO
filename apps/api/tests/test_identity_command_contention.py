@@ -191,8 +191,10 @@ async def test_busy_logout_does_not_revoke_token_before_account_admission(
                 await writer.execute(
                     select(User).where(User.id == user_id).with_for_update()
                 )
-                busy = await client.post("/api/v1/auth/logout", headers=headers)
-                assert busy.status_code == 409, busy.text
+                for action in ("refresh", "logout"):
+                    busy = await client.post(f"/api/v1/auth/{action}", headers=headers)
+                    assert busy.status_code == 409, busy.text
+                    assert "www-authenticate" not in busy.headers
                 await writer.rollback()
             heartbeat = await client.post("/api/v1/auth/me/heartbeat", headers=headers)
             assert heartbeat.status_code == 204, heartbeat.text

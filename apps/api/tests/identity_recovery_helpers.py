@@ -61,15 +61,10 @@ class CredentialMailCapture:
 def credential_mail_capture(db_session, monkeypatch):
     import app.modules.mail_transport
     from app.config import settings
-    from app.core.security import embedded_signing_secret
-    from app.services.identity_recovery_commands import recovery_mail_key
+    from cryptography.fernet import Fernet
 
-    for name in (
-        "identity_url",
-        "identity_recovery_database_url",
-        "identity_recovery_database_url_file",
-    ):
-        monkeypatch.setattr(settings, name, "")
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(settings, "identity_recovery_mail_key", key)
 
     class TransactionMailV2Data(MailV2PostgresData):
         """Bind the real native client to this test's outer savepoint."""
@@ -92,7 +87,7 @@ def credential_mail_capture(db_session, monkeypatch):
         MailExecutor(
             TransactionMailV2Data(""),
             policy,
-            recovery_mail_key(embedded_signing_secret()),
+            key,
         )
     )
 
