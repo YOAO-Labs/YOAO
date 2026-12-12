@@ -28,7 +28,7 @@ export interface CameraDockPanelProps {
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
   bestRole?: string | null;
-  pointPositions?: Float32Array | null;
+  getPointPositions?: () => Float32Array;
   showDepth?: boolean;
   pointDensity?: number;
   onCyclePointDensity?: () => void;
@@ -64,7 +64,7 @@ export function CameraDockPanel({
   highlightedIds,
   onSelectBox,
   bestRole,
-  pointPositions,
+  getPointPositions,
   showDepth,
   pointDensity = 0,
   onCyclePointDensity,
@@ -209,7 +209,7 @@ export function CameraDockPanel({
                   highlightedIds={highlightedIds}
                   onSelectBox={onSelectBox}
                   bestForSelected={camera.role === bestRole}
-                  pointPositions={pointPositions}
+                  getPointPositions={getPointPositions}
                   showDepth={showDepth}
                   pointDensity={pointDensity}
                   enhanceContrast={enhanceContrast}

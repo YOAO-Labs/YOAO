@@ -84,7 +84,7 @@ export interface ThreeDCameraOverlayLayerProps {
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
   bestCameraRole: string | null;
-  pointPositions: Float32Array | null;
+  getPointPositions?: () => Float32Array;
   depthOn: boolean;
   cameraPointDensity?: number;
   onCycleCameraPointDensity?: () => void;
@@ -146,7 +146,7 @@ export function ThreeDCameraOverlayLayer({
   highlightedIds,
   onSelectBox,
   bestCameraRole,
-  pointPositions,
+  getPointPositions,
   depthOn,
   cameraPointDensity = 0,
   onCycleCameraPointDensity,
@@ -206,7 +206,7 @@ export function ThreeDCameraOverlayLayer({
       highlightedIds={highlightedIds}
       onSelectBox={onSelectBox}
       bestForSelected={cam.role === bestCameraRole}
-      pointPositions={pointPositions}
+      getPointPositions={getPointPositions}
       showDepth={depthOn}
       pointDensity={cameraPointDensity}
       onCyclePointDensity={onCycleCameraPointDensity}
@@ -514,7 +514,7 @@ export function ThreeDCameraOverlayLayer({
                 highlightedIds={highlightedIds}
                 onSelectBox={onSelectBox}
                 bestForSelected={enlargedCam.role === bestCameraRole}
-                pointPositions={pointPositions}
+                getPointPositions={getPointPositions}
                 showDepth={depthOn}
                 pointDensity={cameraPointDensity}
                 enhanceContrast={cameraEnhanceContrast}

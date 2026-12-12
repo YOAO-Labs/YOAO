@@ -2841,12 +2841,6 @@ export function ThreeDWorkbench({
       setCalibrationSheetOpen(false);
     }
   }, [enlargedRole]);
-  const pointPositions = useMemo(() => {
-    const scene = sceneRef.current;
-    return stats && scene?.getPointMaskSourceGeneration() != null
-      ? scene.getPointPositions()
-      : null;
-  }, [stats]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -3051,6 +3045,14 @@ export function ThreeDWorkbench({
     onToggleLockCamera: () => setLockCameraOnObject((prev) => !prev),
     onToggleFollowObject: () => setFollowObject((prev) => !prev),
   });
+  const showCameraPoints = depthOn || cameraPointDensity > 0;
+  const getPointPositions = useMemo(() => {
+    const scene = sceneRef.current;
+    if (!showCameraPoints || !stats || scene?.getPointMaskSourceGeneration() == null) return;
+    const positions = scene.getPointPositions();
+    return positions ? () => positions : undefined;
+  }, [showCameraPoints, stats]);
+
   useEffect(() => {
     if (!playbackActive || !playbackTrackId || !annotationsQuery.isSuccess) return;
     const member = annotations?.find((annotation) => annotation.track_id === playbackTrackId);
@@ -3387,26 +3389,23 @@ export function ThreeDWorkbench({
 
   useEffect(() => () => onViewportStatusChange?.(null), [onViewportStatusChange]);
 
-  const activeLoopTrackId =
-    playObjectLoop && playbackActive ? (playbackTrackId ?? selectedTrackId) : null;
-  const trackActionsStateRef = useRef({
-    onSelectBox,
-    handlePlaybackActiveChange,
-    setPlayObjectLoop,
-    playObjectLoop,
-    playbackActive,
-    playbackTrackId,
-    selectedTrackId,
-  });
-  trackActionsStateRef.current = {
-    onSelectBox,
-    handlePlaybackActiveChange,
-    setPlayObjectLoop,
-    playObjectLoop,
-    playbackActive,
-    playbackTrackId,
-    selectedTrackId,
-  };
+  const activeLoopTrackId = playObjectLoop && playbackActive ? playbackTrackId : null;
+  const trackActionsStateRef = useRef({ onSelectBox, handlePlaybackActiveChange, playbackActive });
+  trackActionsStateRef.current = { onSelectBox, handlePlaybackActiveChange, playbackActive };
+  const togglePlayObjectLoop = useCallback(
+    (targetTrackId: string) => {
+      const actions = trackActionsStateRef.current;
+      if (activeLoopTrackId === targetTrackId) {
+        actions.handlePlaybackActiveChange(false);
+        setPlayObjectLoop(false);
+        return;
+      }
+      setPlaybackTrackId(targetTrackId);
+      setPlayObjectLoop(true);
+      if (!actions.playbackActive) actions.handlePlaybackActiveChange(true);
+    },
+    [activeLoopTrackId, setPlayObjectLoop],
+  );
 
   useEffect(() => {
     if (!onTrackActionsBridgeChange) return;
@@ -3420,25 +3419,10 @@ export function ThreeDWorkbench({
           trackOperation: "mark_absent",
         }));
       },
-      togglePlayObjectLoop: (targetTrackId: string) => {
-        const st = trackActionsStateRef.current;
-        const activeTrack = st.playbackActive
-          ? (st.playbackTrackId ?? st.selectedTrackId)
-          : st.selectedTrackId;
-        if (st.playObjectLoop && st.playbackActive && activeTrack === targetTrackId) {
-          st.handlePlaybackActiveChange(false);
-          st.setPlayObjectLoop(false);
-          return;
-        }
-        const match = (annotationsRef.current ?? []).find((a) => a.track_id === targetTrackId);
-        if (match) st.onSelectBox(match.id);
-        setPlaybackTrackId(targetTrackId);
-        st.setPlayObjectLoop(true);
-        if (!st.playbackActive) st.handlePlaybackActiveChange(true);
-      },
+      togglePlayObjectLoop,
       activeLoopTrackId,
     });
-  }, [activeLoopTrackId, onTrackActionsBridgeChange]);
+  }, [activeLoopTrackId, onTrackActionsBridgeChange, togglePlayObjectLoop]);
 
   useEffect(() => () => onTrackActionsBridgeChange?.(null), [onTrackActionsBridgeChange]);
 
@@ -3515,32 +3499,22 @@ export function ThreeDWorkbench({
     if (selectedTrackId && selectedTrackSpansMultipleFrames) {
       actions.push({
         id: "play-object-loop",
-        label: playObjectLoop && playbackActive ? "停止播目标" : "播目标",
-        active: playObjectLoop && playbackActive,
-        onClick: () => {
-          if (playObjectLoop && playbackActive) {
-            handlePlaybackActiveChange(false);
-            setPlayObjectLoop(false);
-            return;
-          }
-          setPlayObjectLoop(true);
-          if (!playbackActive) handlePlaybackActiveChange(true);
-        },
+        label: activeLoopTrackId === selectedTrackId ? "停止播目标" : "播目标",
+        active: activeLoopTrackId === selectedTrackId,
+        onClick: () => togglePlayObjectLoop(selectedTrackId),
       });
     }
     return actions;
   }, [
+    activeLoopTrackId,
     handleFlipHeading,
-    handlePlaybackActiveChange,
     onCrossFramePropagate,
-    playObjectLoop,
-    playbackActive,
     readOnly,
     selectedAnn,
     selectedBox,
     selectedTrackId,
     selectedTrackSpansMultipleFrames,
-    setPlayObjectLoop,
+    togglePlayObjectLoop,
   ]);
 
   return (
@@ -3898,7 +3872,7 @@ export function ThreeDWorkbench({
               highlightedIds={highlightedIds}
               onSelectBox={onSelectBox}
               bestRole={bestCameraRole}
-              pointPositions={pointPositions}
+              getPointPositions={getPointPositions}
               showDepth={depthOn}
               pointDensity={cameraPointDensity}
               onCyclePointDensity={handleCycleCameraPointDensity}
@@ -3927,7 +3901,7 @@ export function ThreeDWorkbench({
           highlightedIds={highlightedIds}
           onSelectBox={onSelectBox}
           bestCameraRole={bestCameraRole}
-          pointPositions={pointPositions}
+          getPointPositions={getPointPositions}
           depthOn={depthOn}
           cameraPointDensity={cameraPointDensity}
           onCycleCameraPointDensity={handleCycleCameraPointDensity}

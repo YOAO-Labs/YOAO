@@ -150,24 +150,17 @@ export function useScenePlaybackDockModel({
   const manualRequestRef = useRef<AbortController | null>(null);
   const confirmedSceneRef = useRef<string | null | undefined>(undefined);
 
-  const selectedTrack = playbackActive ? followedTrackId : trackId;
+  const selectedTrack = playbackActive && !playObjectLoop ? followedTrackId : trackId;
 
   const timelineAnchorRef = useRef<{
-    taskId: string | null;
-    sceneId: string | null;
-    knownTaskIds: Set<string>;
-  }>({ taskId, sceneId: null, knownTaskIds: new Set() });
-  if (
-    taskId &&
-    (!timelineAnchorRef.current.taskId || !timelineAnchorRef.current.knownTaskIds.has(taskId))
-  ) {
-    timelineAnchorRef.current = {
-      taskId,
-      sceneId: null,
-      knownTaskIds: new Set([taskId]),
-    };
+    taskId: string;
+    sceneId: string;
+    frameIndices: ReadonlyMap<string, number>;
+  } | null>(null);
+  if (taskId && !timelineAnchorRef.current?.frameIndices.has(taskId)) {
+    timelineAnchorRef.current = null;
   }
-  const timelineQueryTaskId = timelineAnchorRef.current.taskId ?? taskId;
+  const timelineQueryTaskId = timelineAnchorRef.current?.taskId ?? taskId;
   const query = useSceneTimeline(
     timelineQueryTaskId,
     range.startFrame,
@@ -176,28 +169,25 @@ export function useScenePlaybackDockModel({
     true,
   );
   const data = query.data;
-  if (data?.scene_id && !query.isPlaceholderData) {
-    const known = new Set<string>();
+  const timelineWindow = useMemo(() => {
+    if (!timelineQueryTaskId || !data?.scene_id || query.isPlaceholderData) return null;
+    const frameIndices = new Map<string, number>();
     for (const frame of data.frames ?? []) {
-      if (frame.task_id) known.add(frame.task_id);
+      if (frame.task_id) frameIndices.set(frame.task_id, frame.frame_index);
     }
-    if (taskId && known.has(taskId)) {
-      timelineAnchorRef.current.sceneId = data.scene_id;
-      timelineAnchorRef.current.knownTaskIds = known;
-    }
+    return { taskId: timelineQueryTaskId, sceneId: data.scene_id, frameIndices };
+  }, [data?.frames, data?.scene_id, query.isPlaceholderData, timelineQueryTaskId]);
+  if (taskId && timelineWindow?.frameIndices.has(taskId)) {
+    timelineAnchorRef.current = timelineWindow;
   }
 
   const sceneStart = data?.scene_start_frame ?? 0;
   const sceneEnd = data?.scene_end_frame ?? -1;
   const frameCount = sceneEnd >= sceneStart ? sceneEnd - sceneStart + 1 : 0;
-
-  const currentFrame = useMemo(() => {
-    if (taskId && data?.frames) {
-      const matched = data.frames.find((frame) => frame.task_id === taskId);
-      if (matched) return matched.frame_index;
-    }
-    return data?.current_frame_index ?? null;
-  }, [data?.current_frame_index, data?.frames, taskId]);
+  const currentFrame =
+    (taskId ? timelineAnchorRef.current?.frameIndices.get(taskId) : null) ??
+    data?.current_frame_index ??
+    null;
 
   const frameByIndex = useMemo(
     () => new Map((data?.frames ?? []).map((frame) => [frame.frame_index, frame])),
@@ -417,15 +407,15 @@ export function useScenePlaybackDockModel({
   );
 
   const resolveAccessible = useCallback(
-    async (start: number, direction: 1 | -1, signal: AbortSignal) => {
+    async (start: number, direction: 1 | -1, signal: AbortSignal, lastFrame = sceneEnd) => {
       let index = start;
       let skipped = 0;
       let frames = frameByIndex;
-      while (index >= sceneStart && index <= sceneEnd) {
+      while (index >= sceneStart && index <= lastFrame) {
         if (signal.aborted) throw new DOMException("Aborted", "AbortError");
         let frame = frames.get(index);
         if (!frame) {
-          const end = Math.min(sceneEnd, index + SCENE_TIMELINE_MAX_WINDOW - 1);
+          const end = Math.min(lastFrame, index + SCENE_TIMELINE_MAX_WINDOW - 1);
           const begin = Math.max(sceneStart, index - SCENE_TIMELINE_MAX_WINDOW + 1);
           frames = new Map(
             (
@@ -498,11 +488,11 @@ export function useScenePlaybackDockModel({
         const loopEnd = sceneStart + effectiveLoop.to;
         const cur = currentFrame ?? loopStart;
         const targetStart = restart || cur < loopStart || cur >= loopEnd ? loopStart : cur + 1;
-        const candidate = await resolveAccessible(targetStart, 1, signal);
         const frame =
-          candidate && candidate.frame_index <= loopEnd
-            ? candidate
-            : await resolveAccessible(loopStart, 1, signal);
+          (await resolveAccessible(targetStart, 1, signal, loopEnd)) ??
+          (targetStart !== loopStart
+            ? await resolveAccessible(loopStart, 1, signal, loopEnd)
+            : null);
         return frame?.task_id
           ? {
               taskId: frame.task_id,
@@ -527,12 +517,13 @@ export function useScenePlaybackDockModel({
     [currentFrame, effectiveLoop, resolveAccessible, sceneStart],
   );
 
+  const playbackEnd = effectiveLoop ? sceneStart + effectiveLoop.to : sceneEnd;
   const isNextBuffered = useCallback(
     (currentTaskId: string) => {
       const curIdx =
         data?.frames?.find((frame) => frame.task_id === currentTaskId)?.frame_index ?? currentFrame;
       if (curIdx == null) return false;
-      for (let index = curIdx + 1; index <= sceneEnd; index += 1) {
+      for (let index = curIdx + 1; index <= playbackEnd; index += 1) {
         const next = frameByIndex.get(index);
         if (!next) return false;
         if (next.state === "available" && next.task_id) {
@@ -541,7 +532,7 @@ export function useScenePlaybackDockModel({
       }
       return false;
     },
-    [currentFrame, data?.frames, frameByIndex, mediaAdapter, sceneEnd],
+    [currentFrame, data?.frames, frameByIndex, mediaAdapter, playbackEnd],
   );
 
   const handleActiveChange = useCallback(
@@ -556,8 +547,15 @@ export function useScenePlaybackDockModel({
     active: playbackActive,
     onActiveChange: handleActiveChange,
     taskId,
-    sceneId: !taskId || query.isPlaceholderData || !data ? undefined : data.scene_id,
-    frameState: frameState ?? { taskId, status: "loading" },
+    sceneId: !taskId
+      ? undefined
+      : query.isPlaceholderData
+        ? timelineAnchorRef.current?.sceneId
+        : data?.scene_id,
+    frameState:
+      !frameState || (query.isPlaceholderData && frameState.status === "ready")
+        ? { taskId, status: "loading" }
+        : frameState,
     rate,
     visible,
     blocker: playbackBlockedReason ?? (query.isError ? "Scene 摘要加载失败，请重试" : null),
@@ -600,7 +598,7 @@ export function useScenePlaybackDockModel({
     }
     for (
       let index = currentFrame + 1;
-      index <= sceneEnd && windowSummaries.length <= windowAhead;
+      index <= playbackEnd && windowSummaries.length <= windowAhead;
       index += 1
     ) {
       const candidate = frameByIndex.get(index);
@@ -618,9 +616,9 @@ export function useScenePlaybackDockModel({
     frameByIndex,
     mediaAdapter,
     playbackActive,
+    playbackEnd,
     query.isPlaceholderData,
     rate,
-    sceneEnd,
     taskId,
   ]);
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -27,9 +27,17 @@ function createWrapper() {
   );
 }
 
-describe("useScenePlaybackDockModel track lane labels", () => {
-  it("formats object lanes with stable #N numbers ordered by first frame", () => {
-    useSceneTimelineMock.mockReturnValue({
+describe("useScenePlaybackDockModel", () => {
+  const mediaAdapter = {
+    prefetchFrame: async () => {},
+    syncWindow: () => {},
+    isBuffered: () => false,
+    subscribeBufferUpdates: () => () => {},
+    clearWindow: () => {},
+  };
+
+  function timeline() {
+    return {
       isError: false,
       isFetching: false,
       isPlaceholderData: false,
@@ -80,8 +88,11 @@ describe("useScenePlaybackDockModel track lane labels", () => {
           },
         ],
       },
-    });
+    };
+  }
 
+  it("formats object lanes with stable #N numbers ordered by first frame", () => {
+    useSceneTimelineMock.mockReturnValue(timeline());
     const { result } = renderHook(
       () =>
         useScenePlaybackDockModel({
@@ -89,13 +100,7 @@ describe("useScenePlaybackDockModel track lane labels", () => {
           trackId: "trk_early_car",
           selectedTrackLabel: "car",
           onNavigateFrame: async () => true,
-          mediaAdapter: {
-            prefetchFrame: async () => {},
-            syncWindow: () => {},
-            isBuffered: () => false,
-            subscribeBufferUpdates: () => () => {},
-            clearWindow: () => {},
-          },
+          mediaAdapter,
         }),
       { wrapper: createWrapper() },
     );
@@ -109,5 +114,54 @@ describe("useScenePlaybackDockModel track lane labels", () => {
       { id: "trk_early_car", label: "#1 car" },
       { id: "trk_late_ped", label: "#2 pedestrian" },
     ]);
+  });
+
+  it("waits for a loop started outside the dock and wraps at the track end", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+    try {
+      const loaded = timeline();
+      const display = vi.fn(async () => true);
+      const changeActive = vi.fn();
+      useSceneTimelineMock.mockReturnValue(loaded);
+      const { result, rerender } = renderHook(
+        (active: boolean) =>
+          useScenePlaybackDockModel({
+            taskId: "task-1",
+            frameState: { taskId: "task-1", status: "ready" },
+            trackId: active ? "trk_early_car" : null,
+            playbackActive: active,
+            playObjectLoop: active,
+            onPlaybackActiveChange: changeActive,
+            onDisplayPlaybackFrame: display,
+            onNavigateFrame: async () => true,
+            mediaAdapter,
+          }),
+        { initialProps: false, wrapper: createWrapper() },
+      );
+
+      useSceneTimelineMock.mockReturnValue({
+        ...loaded,
+        isPlaceholderData: true,
+        data: { ...loaded.data, frames: [] },
+      });
+      rerender(true);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(result.current.currentFrame).toBe(1);
+      expect(changeActive).not.toHaveBeenCalledWith(false);
+      expect(display).not.toHaveBeenCalled();
+
+      useSceneTimelineMock.mockReturnValue(loaded);
+      rerender(true);
+      expect(result.current.source).toMatchObject({
+        kind: "ready",
+        model: { phase: { kind: "playing" }, loop: { from: 0, to: 1 } },
+      });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(display).toHaveBeenCalledWith({ taskId: "task-0", frameIndex: 0, annotationId: null });
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

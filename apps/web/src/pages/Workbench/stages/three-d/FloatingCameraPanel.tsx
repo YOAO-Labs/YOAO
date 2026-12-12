@@ -40,7 +40,7 @@ interface FloatingCameraPanelProps {
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
   bestForSelected?: boolean;
-  pointPositions?: Float32Array | null;
+  getPointPositions?: () => Float32Array;
   showDepth?: boolean;
   pointDensity?: number;
   onCyclePointDensity?: () => void;

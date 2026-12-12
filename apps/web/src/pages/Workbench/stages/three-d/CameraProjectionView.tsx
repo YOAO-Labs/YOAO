@@ -59,7 +59,7 @@ interface CameraProjectionViewProps {
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
   bestForSelected?: boolean;
-  pointPositions?: Float32Array | null;
+  getPointPositions?: () => Float32Array;
   showDepth?: boolean;
   pointDensity?: number;
   enhanceContrast?: boolean;
@@ -206,7 +206,7 @@ export function CameraProjectionView({
   highlightedIds,
   onSelectBox,
   bestForSelected = false,
-  pointPositions = null,
+  getPointPositions,
   showDepth = false,
   pointDensity = 0,
   enhanceContrast = false,
@@ -225,6 +225,7 @@ export function CameraProjectionView({
   fitToPanel = false,
   visible = true,
 }: CameraProjectionViewProps) {
+  const pointPositions = getPointPositions?.();
   const imgRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const seedStartRef = useRef<{ x: number; y: number } | null>(null);
