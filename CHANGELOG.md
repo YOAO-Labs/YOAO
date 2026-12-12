@@ -40,6 +40,7 @@
 
 ### Added
 
+- 3D 跨帧异步传播任务（`point_cloud_cross_frame`）支持三档冲突策略 `conflict_policy`（`skip_existing` 跳过已有、`overwrite_derived` 仅原地覆盖派生框并保护关键帧与导入样本框、`overwrite` 原地覆盖全部未锁定框且在工作台要求二次确认），原地更新目标 3D 框几何并保留框 ID、评论、目标帧属性与关联 2D 相机框；同步补齐任务锁保护、同帧重复轨迹保护、Worker 重投幂等、逐框 `AuditLog` 记录、`retry-failed` 策略继承及 Python SDK/CLI 与 3D 跨帧任务中心覆盖计数展示。
 - 图像、视频、掩码与 3D 点云工作台新增跨模态统一 WebGPU 媒体计算与渲染引擎（`ADR-0209`）：图片、超大图金字塔与 3D 相机投影面板通过 WebGPU 计算着色器（及无 WebGPU 环境的 WebGL2 回退层）实时执行隔离式 `8×8` CLAHE、Gamma、亮度/对比度/反色及 16-bit 窗宽窗位与多波段遥感拉伸，不再阻塞主线程或污染标注语义色；视频工作台在 WebCodecs 精确帧与播放态下直连 `GPUExternalTexture` 零拷贝底图并确定性回收 `VideoFrame` 句柄；二维画布采用底层 GPU 实例化已提交矢量/32-bit 位打包稀疏掩码加离屏 `r32uint` 硬件拾取、顶层薄 `react-konva` 活动编辑层的双层架构，在万级对象密集场景下保持流畅平移缩放与原有手柄吸附/切割手感；3D 点云工作台新增 `aap-pointcloud-lod/v1`（`ADR-0208`）量化八叉树 HTTP Range 流式 GPU 计算剔除解包与百万点级并行归约 3D 框自动贴合/深度门控笔刷；同时为客户端 TIFF HTTP Range 回退与压缩 PCD 原生补齐按需加载的 ZSTD、LZW（含 Predictor `2`/`3`）与 LZF 解码支持。
 - 超大图与 3D 点云工作台新增渐进式客户端回退与自适应渲染预算：当服务端高分辨率图像金字塔处于生成中或失败态时，支持由独立 Worker 通过 HTTP Range 直接解析 Classic TIFF / BigTIFF / COG 的 IFD/SubIFD 切片并在本地 OPFS 缓存渲染（待服务端金字塔就绪后无感切回）；3D 点云在 WebGL2 与 WebGPU 路径统一升级为基于 10 帧滑动帧耗时的自适应渲染点预算（`Auto Point Budget`），并在视口显示栏「点云点大小」弹层提供「自动自适应 / 手动上限（25万–300万）」即时切换；同时落地未来超大规模点云分块八叉树清单架构方案（`ADR-0208`）。
 - 图片、视频与 3D 相机面板新增隔离式画面增强管线：移除原先作用于图片容器 `.root` 的全局 CSS 滤镜污染，将亮度、对比度、Gamma（`0.4–2.5`）、反色与实时局部对比度增强（CLAHE，支持裁剪上限与 `4×4 / 8×8 / 12×12` 分块网格）严格隔离在底层影像图层，确保矢量框、掩码、选中手柄与界面控件始终保持原始语义色；同时建立面向 16-bit 标量窗宽窗位与多波段遥感影像的 `MediaRasterFrame` 渲染契约。

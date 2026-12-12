@@ -220,6 +220,9 @@ class ImagePyramidRetryResult(_TaskWorkflowResponse):
     job_id: UUID | None = None
 
 
+CrossFrameConflictPolicy = Literal["skip_existing", "overwrite_derived", "overwrite"]
+
+
 class CrossFrameJobCreateRequest(_TaskWorkflowRequest):
     operation: Literal["propagate"] = "propagate"
     scope: Literal["selected", "all"]
@@ -227,7 +230,7 @@ class CrossFrameJobCreateRequest(_TaskWorkflowRequest):
     direction: Literal["forward", "backward"]
     start_frame: int = Field(ge=0)
     end_frame: int = Field(ge=0)
-    conflict_policy: Literal["skip_existing"] = "skip_existing"
+    conflict_policy: CrossFrameConflictPolicy = "skip_existing"
 
     @model_validator(mode="after")
     def validate_scope_and_range(self) -> CrossFrameJobCreateRequest:

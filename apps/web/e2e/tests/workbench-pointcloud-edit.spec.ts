@@ -343,6 +343,46 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     });
     await expect(dialog.getByText("已完成", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(dialog.getByText("成功 1 · 跳过 0 · 失败 0 · 过期 0")).toBeVisible();
+
+    await dialog.getByLabel("冲突策略").selectOption("overwrite");
+    await expect(dialog.getByRole("alert")).toContainText("已关联的 2D 相机框不会同步更新");
+    await expect(dialog.getByRole("button", { name: "启动任务" })).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "我已确认覆盖目标帧中的关键帧与样本框" }).check();
+    await expect(dialog.getByRole("button", { name: "启动任务" })).toBeEnabled();
+
+    jobs = [
+      {
+        ...completedJob,
+        id: "33333333-3333-4333-8333-333333333333",
+        payload: { ...completedJob.payload, conflict_policy: "overwrite" },
+        result: {
+          ...completedJob.result,
+          updated_annotation_count: 2,
+          locked_skipped_count: 1,
+        },
+      },
+    ];
+    await page.unroute("**/api/v1/tasks/*/cross-frame-jobs");
+    await page.route("**/api/v1/tasks/*/cross-frame-jobs", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      capturedBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ ...jobs[0], status: "pending", progress_pct: 0, result: {} }),
+      });
+    });
+
+    await dialog.getByRole("button", { name: "启动任务" }).click();
+    await expect.poll(() => capturedBodies.length).toBe(2);
+    expect(capturedBodies[1]?.conflict_policy).toBe("overwrite");
+    await expect(dialog.getByText("覆盖全部")).toBeVisible({ timeout: 10_000 });
+    await expect(
+      dialog.getByText("成功 1 · 覆盖 2 · 跳过 0 · 锁定跳过 1 · 失败 0 · 过期 0"),
+    ).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
 

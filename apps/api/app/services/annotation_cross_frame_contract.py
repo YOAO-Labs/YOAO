@@ -14,6 +14,10 @@ from app.schemas.annotation import (
     PropagateResponse,
 )
 from app.services.audit_origin_contract import AuditOriginContext
+from app.services.labeling_cross_frame_writes import (
+    CrossFrameBatchStageResult,
+    CrossFrameOverwriteSpec,
+)
 
 
 class AnnotationCrossFramePort(Protocol):
@@ -56,6 +60,7 @@ class CrossFrameBatchStager(Protocol):
         *,
         source_task_id: UUID,
         target_task_id: UUID,
-        annotation_ids: list[UUID],
+        create_source_ids: list[UUID],
+        overwrite_specs: list[CrossFrameOverwriteSpec],
         actor_id: UUID,
-    ) -> int: ...
+    ) -> CrossFrameBatchStageResult: ...

@@ -34,6 +34,11 @@ from app.services.audit import AuditAction, AuditService
 from app.services.audit_origin_contract import AuditOriginContext
 from app.services import task_access
 from app.services.task_lock import TaskLockService
+from app.services.labeling_cross_frame_writes import (
+    CrossFrameBatchStageResult,
+    CrossFrameOverwriteSpec,
+    LabelingCrossFrameWriteService,
+)
 from app.services.labeling_core_read_relations import (
     annotation_row,
     get_core_row,
@@ -350,19 +355,20 @@ class _CrossFrameBatchSqlStager(CrossFrameBatchStager):
         *,
         source_task_id: UUID,
         target_task_id: UUID,
-        annotation_ids: list[UUID],
+        create_source_ids: list[UUID],
+        overwrite_specs: list[CrossFrameOverwriteSpec],
         actor_id: UUID,
-    ) -> int:
+    ) -> CrossFrameBatchStageResult:
         try:
-            results, _motion_compensated = await AnnotationService(
+            return await LabelingCrossFrameWriteService(
                 self._db
-            )._propagate_batch(
+            )._propagate_and_overwrite_batch(
                 source_task_id=source_task_id,
                 target_task_id=target_task_id,
-                annotation_ids=annotation_ids,
+                create_source_ids=create_source_ids,
+                overwrite_specs=overwrite_specs,
                 user_id=actor_id,
             )
-            return len(results)
         except HTTPException as exc:
             raise AnnotationMutationError(
                 status_code=exc.status_code,

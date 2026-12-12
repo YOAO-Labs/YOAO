@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 import json
 import uuid
 
@@ -21,6 +22,7 @@ from app.modules.labeling.cross_frame_write_contract import (
     CrossFrameSourceFence,
     CrossFrameSourceSnapshot,
     CrossFrameTaskFence,
+    CrossFrameTargetOverwrite,
     CrossFrameTargetWrite,
     CrossFrameWriteCommand,
     CrossFrameWriteData,
@@ -93,6 +95,21 @@ def _native_error_fields(error: BaseException):
     return None, None, None
 
 
+@dataclass(frozen=True)
+class CrossFrameOverwriteSpec:
+    source_annotation_id: uuid.UUID
+    target_annotation_id: uuid.UUID
+    expected_version: int
+    expected_temporal_role: str
+
+
+@dataclass(frozen=True)
+class CrossFrameBatchStageResult:
+    created: list[tuple[uuid.UUID, Annotation]]
+    overwritten: list[tuple[uuid.UUID, Annotation, str]]
+    motion_compensated: bool
+
+
 class LabelingCrossFrameWriteService:
     """Keep the legacy AnnotationService tuple results and caller transaction."""
 
@@ -148,6 +165,25 @@ class LabelingCrossFrameWriteService:
             annotation = Annotation(**snapshot.model_dump(mode="python"))
             make_transient_to_detached(annotation)
             annotations.append(await self.db.merge(annotation, load=False))
+        return annotations
+
+    async def _load_overwritten(
+        self, snapshots: list[CrossFrameAnnotationSnapshot]
+    ) -> list[Annotation]:
+        annotations: list[Annotation] = []
+        for snapshot in snapshots:
+            data = snapshot.model_dump(mode="python")
+            existing = self.db.sync_session.identity_map.get(
+                identity_key(Annotation, ident=snapshot.id)
+            )
+            if existing is not None:
+                for field, value in data.items():
+                    set_committed_value(existing, field, value)
+                annotations.append(existing)
+            else:
+                annotation = Annotation(**data)
+                make_transient_to_detached(annotation)
+                annotations.append(await self.db.merge(annotation, load=False))
         return annotations
 
     def _sync_sources(
@@ -241,7 +277,8 @@ class LabelingCrossFrameWriteService:
         sources: list[CrossFrameSourceFence],
         targets: list[CrossFrameTargetWrite],
         scene_tracks: list[CrossFrameSceneTrackEnsure],
-    ) -> list[Annotation]:
+        overwrites: list[CrossFrameTargetOverwrite] | None = None,
+    ) -> tuple[list[Annotation], list[Annotation]]:
         unique_tasks = {task.id: task for task in tasks}
         request = cross_frame_write_command(
             operation,
@@ -249,6 +286,7 @@ class LabelingCrossFrameWriteService:
             task_fences=[self._task_fence(task) for task in unique_tasks.values()],
             source_annotations=sources,
             target_annotations=targets,
+            target_overwrites=list(overwrites or ()),
             scene_tracks=scene_tracks,
         )
         result = await self._command(request, flush_before=bool(scene_tracks))
@@ -259,7 +297,9 @@ class LabelingCrossFrameWriteService:
                 snapshot.track,
                 changed_fields=("revision", "updated_at") if snapshot.changed else (),
             )
-        return await self._load_created(result.annotations)
+        created = await self._load_created(result.annotations)
+        overwritten = await self._load_overwritten(result.overwritten_annotations)
+        return created, overwritten
 
     async def _resolve_axis_convention(self, task: Task) -> str | None:
         """Read the target dataset convention through Assets' public spatial API."""
@@ -341,25 +381,14 @@ class LabelingCrossFrameWriteService:
         )
         ctx._box3d_resolved = True
 
-    async def _propagate_one(
+    async def _build_propagated_geometry(
         self,
         *,
         src: Annotation,
         ctx: _PropagateContext,
-        user_id: uuid.UUID,
         override_psr: dict | None = None,
-    ) -> tuple[Annotation, bool]:
-        if src is None or not src.is_active:
-            raise HTTPException(status_code=404, detail="source annotation not found")
-
+    ) -> tuple[dict, bool]:
         geometry_type = (src.geometry or {}).get("type")
-        if geometry_type not in PROPAGATABLE_GEOMETRY_TYPES:
-            raise HTTPException(
-                status_code=422,
-                detail=f"geometry type '{geometry_type}' 不支持跨帧 propagate",
-            )
-
-        track_id = src.track_id if src.track_id is not None else _new_track_id()
         geometry = copy.deepcopy(src.geometry or {})
         motion_compensated = False
         if geometry_type == "box_3d":
@@ -381,6 +410,30 @@ class LabelingCrossFrameWriteService:
                 )
                 if motion_compensated:
                     geometry.update(psr)
+        return geometry, motion_compensated
+
+    async def _propagate_one(
+        self,
+        *,
+        src: Annotation,
+        ctx: _PropagateContext,
+        user_id: uuid.UUID,
+        override_psr: dict | None = None,
+    ) -> tuple[Annotation, bool]:
+        if src is None or not src.is_active or src.was_cancelled:
+            raise HTTPException(status_code=404, detail="source annotation not found")
+
+        geometry_type = (src.geometry or {}).get("type")
+        if geometry_type not in PROPAGATABLE_GEOMETRY_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"geometry type '{geometry_type}' 不支持跨帧 propagate",
+            )
+
+        track_id = src.track_id if src.track_id is not None else _new_track_id()
+        geometry, motion_compensated = await self._build_propagated_geometry(
+            src=src, ctx=ctx, override_psr=override_psr
+        )
 
         return (
             Annotation(
@@ -447,7 +500,7 @@ class LabelingCrossFrameWriteService:
             if geometry_type == "box_3d"
             else []
         )
-        created = await self._execute_write(
+        created, _ = await self._execute_write(
             operation="propagate",
             actor_id=user_id,
             tasks=[src_task, target_task],
@@ -478,6 +531,8 @@ class LabelingCrossFrameWriteService:
                         select(annotation_row)
                         .where(annotation_row.task_id == source_task_id)
                         .where(annotation_row.is_active.is_(True))
+                        .where(annotation_row.was_cancelled.is_(False))
+                        .where(annotation_row.sensor_role.is_(None))
                         .where(annotation_row.geometry["type"].astext == "box_3d")
                         .order_by(annotation_row.created_at, annotation_row.id)
                         .execution_options(populate_existing=True)
@@ -506,6 +561,7 @@ class LabelingCrossFrameWriteService:
                 for annotation_id in annotation_ids
                 if annotation_id not in by_id
                 or not by_id[annotation_id].is_active
+                or by_id[annotation_id].was_cancelled
                 or by_id[annotation_id].task_id != source_task_id
             ]
             if missing:
@@ -562,7 +618,7 @@ class LabelingCrossFrameWriteService:
                     )
                 )
 
-        created = await self._execute_write(
+        created, _ = await self._execute_write(
             operation="propagate_batch",
             actor_id=user_id,
             tasks=[src_task, target_task],
@@ -576,6 +632,172 @@ class LabelingCrossFrameWriteService:
             (source_id, annotation)
             for (source_id, _), annotation in zip(staged, created, strict=True)
         ], compensated_any
+
+    async def _propagate_and_overwrite_batch(
+        self,
+        *,
+        source_task_id: uuid.UUID,
+        target_task_id: uuid.UUID,
+        create_source_ids: list[uuid.UUID],
+        overwrite_specs: list[CrossFrameOverwriteSpec],
+        user_id: uuid.UUID,
+    ) -> CrossFrameBatchStageResult:
+        requested_source_ids = list(
+            dict.fromkeys(
+                [
+                    *create_source_ids,
+                    *(spec.source_annotation_id for spec in overwrite_specs),
+                ]
+            )
+        )
+        if not requested_source_ids:
+            raise HTTPException(status_code=422, detail="annotation_ids 不能为空")
+        rows = list(
+            (
+                await self.db.execute(
+                    select(annotation_row)
+                    .where(annotation_row.id.in_(requested_source_ids))
+                    .execution_options(populate_existing=True)
+                )
+            ).scalars()
+        )
+        by_id = {row.id: row for row in rows}
+        missing = [
+            str(annotation_id)
+            for annotation_id in requested_source_ids
+            if annotation_id not in by_id
+            or not by_id[annotation_id].is_active
+            or by_id[annotation_id].was_cancelled
+            or by_id[annotation_id].task_id != source_task_id
+        ]
+        if missing:
+            raise HTTPException(
+                status_code=404,
+                detail=f"annotations 不存在/不属于源 task: {', '.join(missing)}",
+            )
+
+        src_task = await get_core_row(self.db, task_row, source_task_id)
+        if src_task is None:
+            raise HTTPException(status_code=404, detail="source task not found")
+        target_task = await get_core_row(self.db, task_row, target_task_id)
+        if target_task is None:
+            raise HTTPException(status_code=404, detail="target task not found")
+        await record_annotation_actor(self.db, target_task, user_id)
+        context = await self._resolve_propagate_context(
+            src_task=src_task, target_task=target_task
+        )
+
+        staged_creates: list[tuple[uuid.UUID, Annotation]] = []
+        staged_overwrites: list[tuple[uuid.UUID, str]] = []
+        compensated_any = False
+        sources_by_id: dict[uuid.UUID, CrossFrameSourceFence] = {}
+        track_id_by_source: dict[uuid.UUID, str | None] = {}
+        writes: list[CrossFrameTargetWrite] = []
+        overwrites: list[CrossFrameTargetOverwrite] = []
+        create_scene_tracks: list[CrossFrameSceneTrackEnsure] = []
+        overwrite_scene_tracks: list[CrossFrameSceneTrackEnsure] = []
+
+        for source_id in create_source_ids:
+            src = by_id[source_id]
+            new_annotation, compensated = await self._propagate_one(
+                src=src, ctx=context, user_id=user_id
+            )
+            compensated_any = compensated_any or compensated
+            if src.id in track_id_by_source:
+                new_annotation.track_id = track_id_by_source[src.id]
+            else:
+                track_id_by_source[src.id] = new_annotation.track_id
+                sources_by_id[src.id] = self._source_fence(
+                    src, target_track_id=new_annotation.track_id
+                )
+            writes.append(
+                self._target_write(new_annotation, source_annotation_id=src.id)
+            )
+            staged_creates.append((src.id, new_annotation))
+            if (src.geometry or {}).get("type") == "box_3d":
+                assert context.src_frame_index is not None
+                assert context.target_frame_index is not None
+                assert context.target_scene_id is not None
+                assert new_annotation.track_id is not None
+                create_scene_tracks.append(
+                    self._scene_track_ensure(
+                        project_id=target_task.project_id,
+                        scene_id=context.target_scene_id,
+                        track_id=new_annotation.track_id,
+                        class_name=src.class_name,
+                        frames={context.src_frame_index, context.target_frame_index},
+                    )
+                )
+
+        for spec in overwrite_specs:
+            src = by_id[spec.source_annotation_id]
+            if (src.geometry or {}).get("type") != "box_3d" or not src.track_id:
+                raise HTTPException(
+                    status_code=422, detail="仅支持带 track_id 的 box_3d 覆盖"
+                )
+            geometry, compensated = await self._build_propagated_geometry(
+                src=src, ctx=context
+            )
+            compensated_any = compensated_any or compensated
+            if src.id not in sources_by_id:
+                track_id_by_source[src.id] = src.track_id
+                sources_by_id[src.id] = self._source_fence(
+                    src, target_track_id=src.track_id
+                )
+            overwrites.append(
+                CrossFrameTargetOverwrite(
+                    annotation_id=spec.target_annotation_id,
+                    source_annotation_id=src.id,
+                    task_id=target_task.id,
+                    project_id=target_task.project_id,
+                    expected_version=spec.expected_version,
+                    expected_temporal_role=spec.expected_temporal_role,
+                    class_name=src.class_name,
+                    geometry=geometry,
+                    track_id=src.track_id,
+                    temporal_role="derived",
+                )
+            )
+            staged_overwrites.append((src.id, spec.expected_temporal_role))
+            assert context.src_frame_index is not None
+            assert context.target_frame_index is not None
+            assert context.target_scene_id is not None
+            overwrite_scene_tracks.append(
+                self._scene_track_ensure(
+                    project_id=target_task.project_id,
+                    scene_id=context.target_scene_id,
+                    track_id=src.track_id,
+                    class_name=src.class_name,
+                    frames={context.src_frame_index, context.target_frame_index},
+                )
+            )
+
+        created, overwritten = await self._execute_write(
+            operation="propagate_batch",
+            actor_id=user_id,
+            tasks=[src_task, target_task],
+            sources=list(sources_by_id.values()),
+            targets=writes,
+            overwrites=overwrites,
+            scene_tracks=[*create_scene_tracks, *overwrite_scene_tracks],
+        )
+        await self.db.flush()
+        await update_annotation_statistics(self.db, target_task_id)
+        return CrossFrameBatchStageResult(
+            created=[
+                (source_id, annotation)
+                for (source_id, _), annotation in zip(
+                    staged_creates, created, strict=True
+                )
+            ],
+            overwritten=[
+                (source_id, annotation, prev_role)
+                for (source_id, prev_role), annotation in zip(
+                    staged_overwrites, overwritten, strict=True
+                )
+            ],
+            motion_compensated=compensated_any,
+        )
 
     async def _interpolate_range(
         self,
@@ -760,7 +982,7 @@ class LabelingCrossFrameWriteService:
             class_name=box_from.class_name,
             frames=set(range(from_frame, to_frame + 1)),
         )
-        created = await self._execute_write(
+        created, _ = await self._execute_write(
             operation="interpolate_range",
             actor_id=user_id,
             tasks=[
@@ -782,4 +1004,8 @@ class LabelingCrossFrameWriteService:
         return created, motion_compensated and bool(created), skipped_frames
 
 
-__all__ = ["LabelingCrossFrameWriteService"]
+__all__ = [
+    "CrossFrameBatchStageResult",
+    "CrossFrameOverwriteSpec",
+    "LabelingCrossFrameWriteService",
+]

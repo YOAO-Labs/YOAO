@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import uuid
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -13,13 +14,100 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.annotation import Annotation
 from app.services.labeling_core_read_relations import annotation_row
+from app.services.labeling_cross_frame_writes import CrossFrameOverwriteSpec
 
 
 CONTRACT_VERSION = 1
 JOB_KIND = "point_cloud_cross_frame"
 ACTIVE_STATUSES = ("pending", "running")
 RETRYABLE_ITEM_STATUSES = frozenset({"failed", "stale"})
+CONFLICT_POLICIES = frozenset({"skip_existing", "overwrite_derived", "overwrite"})
 MAX_SOURCE_ANNOTATIONS = 500
+
+
+@dataclass(frozen=True)
+class CrossFrameTargetPlan:
+    create_source_ids: list[uuid.UUID]
+    overwrite_specs: list[CrossFrameOverwriteSpec]
+    skipped_count: int
+    locked_skipped_count: int
+    keyframe_skipped_count: int
+    sample_skipped_count: int
+    duplicate_track_ids: list[str]
+
+
+def plan_frame_conflicts(
+    *,
+    source_ids: list[uuid.UUID],
+    source_by_id: Mapping[uuid.UUID, Annotation],
+    existing_by_track: Mapping[str, list[Annotation]],
+    conflict_policy: str,
+) -> CrossFrameTargetPlan:
+    if conflict_policy not in CONFLICT_POLICIES:
+        raise ValueError(f"unsupported conflict_policy: {conflict_policy}")
+    create_source_ids: list[uuid.UUID] = []
+    overwrite_specs: list[CrossFrameOverwriteSpec] = []
+    seen_overwrite_targets: set[uuid.UUID] = set()
+    duplicate_track_ids: list[str] = []
+    skipped_count = 0
+    locked_skipped_count = 0
+    keyframe_skipped_count = 0
+    sample_skipped_count = 0
+
+    for source_id in source_ids:
+        src = source_by_id[source_id]
+        track_id = src.track_id
+        matches = existing_by_track.get(track_id, []) if track_id else []
+        if not matches:
+            create_source_ids.append(source_id)
+            continue
+        if conflict_policy == "skip_existing":
+            skipped_count += 1
+            continue
+        if len(matches) > 1:
+            assert track_id is not None
+            if track_id not in duplicate_track_ids:
+                duplicate_track_ids.append(track_id)
+            continue
+        target = matches[0]
+        if target.id in seen_overwrite_targets:
+            assert track_id is not None
+            if track_id not in duplicate_track_ids:
+                duplicate_track_ids.append(track_id)
+            continue
+        if target.is_locked:
+            skipped_count += 1
+            locked_skipped_count += 1
+            continue
+        role = str(target.temporal_role or "sample")
+        if conflict_policy == "overwrite_derived":
+            if role == "keyframe":
+                skipped_count += 1
+                keyframe_skipped_count += 1
+                continue
+            if role != "derived":
+                skipped_count += 1
+                sample_skipped_count += 1
+                continue
+        seen_overwrite_targets.add(target.id)
+        overwrite_specs.append(
+            CrossFrameOverwriteSpec(
+                source_annotation_id=source_id,
+                target_annotation_id=target.id,
+                expected_version=int(target.version or 1),
+                expected_temporal_role=role,
+            )
+        )
+
+    return CrossFrameTargetPlan(
+        create_source_ids=create_source_ids,
+        overwrite_specs=overwrite_specs,
+        skipped_count=skipped_count,
+        locked_skipped_count=locked_skipped_count,
+        keyframe_skipped_count=keyframe_skipped_count,
+        sample_skipped_count=sample_skipped_count,
+        duplicate_track_ids=duplicate_track_ids,
+    )
 
 
 async def load_source_annotations(
@@ -33,6 +121,8 @@ async def load_source_annotations(
         select(annotation_row)
         .where(annotation_row.task_id == source_task_id)
         .where(annotation_row.is_active.is_(True))
+        .where(annotation_row.was_cancelled.is_(False))
+        .where(annotation_row.sensor_role.is_(None))
         .where(annotation_row.geometry["type"].astext == "box_3d")
     )
     if scope == "selected":
@@ -106,7 +196,11 @@ def singleflight_key(payload: dict[str, Any]) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def summarize_items(items: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_items(
+    items: list[dict[str, Any]],
+    *,
+    effective_source_versions: Mapping[uuid.UUID | str, int] | None = None,
+) -> dict[str, Any]:
     counts = {
         "success": 0,
         "skipped": 0,
@@ -115,12 +209,20 @@ def summarize_items(items: list[dict[str, Any]]) -> dict[str, Any]:
         "cancelled": 0,
     }
     created_annotation_count = 0
+    updated_annotation_count = 0
+    locked_skipped_count = 0
+    keyframe_skipped_count = 0
+    sample_skipped_count = 0
     for item in items:
         status = str(item.get("status") or "")
         if status in counts:
             counts[status] += 1
         created_annotation_count += int(item.get("created_count") or 0)
-    return {
+        updated_annotation_count += int(item.get("updated_count") or 0)
+        locked_skipped_count += int(item.get("locked_skipped_count") or 0)
+        keyframe_skipped_count += int(item.get("keyframe_skipped_count") or 0)
+        sample_skipped_count += int(item.get("sample_skipped_count") or 0)
+    summary: dict[str, Any] = {
         "contract_version": CONTRACT_VERSION,
         "total_count": len(items),
         "success_count": counts["success"],
@@ -129,8 +231,17 @@ def summarize_items(items: list[dict[str, Any]]) -> dict[str, Any]:
         "stale_count": counts["stale"],
         "cancelled_count": counts["cancelled"],
         "created_annotation_count": created_annotation_count,
+        "updated_annotation_count": updated_annotation_count,
+        "locked_skipped_count": locked_skipped_count,
+        "keyframe_skipped_count": keyframe_skipped_count,
+        "sample_skipped_count": sample_skipped_count,
         "items": items,
     }
+    if effective_source_versions is not None:
+        summary["effective_source_versions"] = {
+            str(key): int(val) for key, val in effective_source_versions.items()
+        }
+    return summary
 
 
 def cancelled_result(payload: dict[str, Any]) -> dict[str, Any]:
@@ -142,7 +253,11 @@ def cancelled_result(payload: dict[str, Any]) -> dict[str, Any]:
             "task_id": target.get("task_id"),
             "status": "cancelled",
             "created_count": 0,
+            "updated_count": 0,
             "skipped_count": 0,
+            "locked_skipped_count": 0,
+            "keyframe_skipped_count": 0,
+            "sample_skipped_count": 0,
             "reason": "cancelled_by_user",
         }
         for target in targets

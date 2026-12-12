@@ -22,13 +22,20 @@ from app.services import task_access
 from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
 from app.services.annotation_mutation_contract import AnnotationMutationError
-from app.services.cross_frame_job import JOB_KIND, summarize_items
+from app.services.audit import AuditAction, AuditService
+from app.services.cross_frame_job import (
+    CONFLICT_POLICIES,
+    JOB_KIND,
+    plan_frame_conflicts,
+    summarize_items,
+)
 from app.services.labeling_core_read_relations import (
     annotation_row,
     lock_annotation_rows_for_core_read,
     lock_task_rows_for_core_read,
     task_row,
 )
+from app.services.task_lock import TaskLockService
 from app.workers.celery_app import celery_app
 
 
@@ -84,7 +91,11 @@ def _preflight_item(target: dict[str, Any]) -> dict[str, Any] | None:
         "task_id": None,
         "status": "skipped",
         "created_count": 0,
+        "updated_count": 0,
         "skipped_count": 0,
+        "locked_skipped_count": 0,
+        "keyframe_skipped_count": 0,
+        "sample_skipped_count": 0,
         "reason": state
         if state in {"missing", "unavailable", "not_editable"}
         else "invalid_target",
@@ -97,14 +108,22 @@ def _terminal_item(
     status: str,
     reason: str | None,
     created_count: int = 0,
+    updated_count: int = 0,
     skipped_count: int = 0,
+    locked_skipped_count: int = 0,
+    keyframe_skipped_count: int = 0,
+    sample_skipped_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "frame_index": int(target["frame_index"]),
         "task_id": target.get("task_id"),
         "status": status,
         "created_count": created_count,
+        "updated_count": updated_count,
         "skipped_count": skipped_count,
+        "locked_skipped_count": locked_skipped_count,
+        "keyframe_skipped_count": keyframe_skipped_count,
+        "sample_skipped_count": sample_skipped_count,
         "reason": reason,
     }
 
@@ -139,7 +158,11 @@ def _scope_changed_items(targets: list[Any]) -> list[dict[str, Any]]:
                 "task_id": target.get("task_id"),
                 "status": "failed",
                 "created_count": 0,
+                "updated_count": 0,
                 "skipped_count": 0,
+                "locked_skipped_count": 0,
+                "keyframe_skipped_count": 0,
+                "sample_skipped_count": 0,
                 "reason": "dataset_scope_changed",
             }
         )
@@ -190,20 +213,59 @@ async def _cancel_requested(db: AsyncSession, job_id: uuid.UUID) -> bool:
     )
 
 
-async def _persist_progress(
+_SETTLED_REDELIVERY_STATUSES = frozenset({"success", "skipped", "failed", "stale"})
+_KNOWN_FAILURE_REASONS = frozenset(
+    {
+        "task_missing",
+        "source_task_locked",
+        "target_task_locked",
+        "target_task_locked_by_other",
+        "target_task_busy",
+        "permission_changed",
+        "dataset_scope_changed",
+        "duplicate_frame_member",
+        "track_class_conflict",
+        "annotation_locked",
+        "annotation_version_conflict",
+        "target_annotation_changed",
+    }
+)
+
+
+async def _stage_progress_in_tx(
     db: AsyncSession,
     *,
     job_id: uuid.UUID,
     ordered_items: list[dict[str, Any]],
     total: int,
+    effective_source_versions: dict[uuid.UUID, int],
 ) -> None:
-    result = summarize_items(ordered_items)
+    result = summarize_items(
+        ordered_items, effective_source_versions=effective_source_versions
+    )
     pct = round((len(ordered_items) / max(1, total)) * 100)
     job = await async_job_svc.get_job(db, job_id)
     if job is None:
         return
     if job.status != AsyncJobStatus.CANCELLED.value:
         await async_job_svc.update_progress(db, job_id, pct, result=result)
+
+
+async def _persist_progress(
+    db: AsyncSession,
+    *,
+    job_id: uuid.UUID,
+    ordered_items: list[dict[str, Any]],
+    total: int,
+    effective_source_versions: dict[uuid.UUID, int],
+) -> None:
+    await _stage_progress_in_tx(
+        db,
+        job_id=job_id,
+        ordered_items=ordered_items,
+        total=total,
+        effective_source_versions=effective_source_versions,
+    )
     await db.commit()
 
 
@@ -270,11 +332,21 @@ async def execute_cross_frame_job(
         await db.commit()
         return
     source_task_id = uuid.UUID(str(payload["source_task_id"]))
+    conflict_policy = str(payload.get("conflict_policy") or "skip_existing")
+    if conflict_policy not in CONFLICT_POLICIES:
+        raise ValueError(f"unsupported cross-frame conflict_policy: {conflict_policy}")
     source_ids = [uuid.UUID(str(source["annotation_id"])) for source in sources]
     expected_versions = {
         uuid.UUID(str(source["annotation_id"])): int(source["version"])
         for source in sources
     }
+    prior_result = job.result if isinstance(job.result, dict) else {}
+    prior_versions = prior_result.get("effective_source_versions")
+    if isinstance(prior_versions, dict):
+        for source_id in source_ids:
+            saved_version = prior_versions.get(str(source_id))
+            if isinstance(saved_version, int) and saved_version >= 1:
+                expected_versions[source_id] = saved_version
     actor_user_id = job.user_id
     if actor_user_id is None:
         raise ValueError("cross-frame job actor not found")
@@ -284,22 +356,47 @@ async def execute_cross_frame_job(
     if actor_status is None or not actor_status.is_active:
         raise ValueError("cross-frame job actor not found")
 
+    target_frame_set = {int(target["frame_index"]) for target in targets}
     completed_by_frame: dict[int, dict[str, Any]] = {}
+    prior_items = prior_result.get("items")
+    if isinstance(prior_items, list):
+        for item in prior_items:
+            if not isinstance(item, dict):
+                continue
+            item_frame = item.get("frame_index")
+            item_status = str(item.get("status") or "")
+            if (
+                isinstance(item_frame, int)
+                and item_frame in target_frame_set
+                and item_status in _SETTLED_REDELIVERY_STATUSES
+            ):
+                completed_by_frame[item_frame] = dict(item)
+    had_new_preflight = False
     for target in targets:
+        frame_index = int(target["frame_index"])
+        if frame_index in completed_by_frame:
+            continue
         item = _preflight_item(target)
         if item is not None:
-            completed_by_frame[int(target["frame_index"])] = item
+            completed_by_frame[frame_index] = item
+            had_new_preflight = True
     ordered_items = [
         completed_by_frame[int(target["frame_index"])]
         for target in targets
         if int(target["frame_index"]) in completed_by_frame
     ]
-    if ordered_items:
+    if had_new_preflight and ordered_items:
         await _persist_progress(
-            db, job_id=job_id, ordered_items=ordered_items, total=len(targets)
+            db,
+            job_id=job_id,
+            ordered_items=ordered_items,
+            total=len(targets),
+            effective_source_versions=expected_versions,
         )
 
-    source_stale = False
+    source_stale = any(
+        item.get("status") == "stale" for item in completed_by_frame.values()
+    )
     cross_frame_batch_stager = bind_cross_frame_batch_stager(db)
     for target_index, target in enumerate(targets):
         frame_index = int(target["frame_index"])
@@ -321,7 +418,9 @@ async def execute_cross_frame_job(
             await _finish_cancelled(
                 db,
                 job_id=job_id,
-                result=summarize_items(final_items),
+                result=summarize_items(
+                    final_items, effective_source_versions=expected_versions
+                ),
             )
             return
         if source_stale:
@@ -334,11 +433,16 @@ async def execute_cross_frame_job(
                 if int(row["frame_index"]) in completed_by_frame
             ]
             await _persist_progress(
-                db, job_id=job_id, ordered_items=ordered_items, total=len(targets)
+                db,
+                job_id=job_id,
+                ordered_items=ordered_items,
+                total=len(targets),
+                effective_source_versions=expected_versions,
             )
             continue
 
         target_task_id = uuid.UUID(str(target["task_id"]))
+        progress_committed = False
         try:
             from app.services.project_write_guard import (
                 lock_actor_account_facts,
@@ -406,6 +510,15 @@ async def execute_cross_frame_job(
                 )
             except HTTPException as exc:
                 raise RuntimeError("target_task_locked") from exc
+            try:
+                await TaskLockService(db).assert_final_write_available(
+                    target_task_id, actor.id, allow_own=True
+                )
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                if detail.get("reason") == "task_locked_for_editing":
+                    raise RuntimeError("target_task_locked_by_other") from exc
+                raise RuntimeError("target_task_busy") from exc
 
             source_rows = list(
                 (
@@ -423,6 +536,7 @@ async def execute_cross_frame_job(
                 for source_id in source_ids
                 if source_id not in source_by_id
                 or not source_by_id[source_id].is_active
+                or source_by_id[source_id].was_cancelled
                 or source_by_id[source_id].task_id != source_task_id
                 or (source_by_id[source_id].geometry or {}).get("type") != "box_3d"
                 or int(source_by_id[source_id].version or 1)
@@ -436,41 +550,71 @@ async def execute_cross_frame_job(
                 )
             else:
                 track_ids = [row.track_id for row in source_rows if row.track_id]
-                existing_tracks = set()
+                existing_by_track: dict[str, list[Any]] = {}
                 if track_ids:
-                    existing_tracks = set(
+                    existing_rows = list(
                         (
                             await db.execute(
-                                select(annotation_row.track_id)
+                                select(annotation_row)
                                 .where(annotation_row.task_id == target_task_id)
                                 .where(annotation_row.is_active.is_(True))
+                                .where(annotation_row.was_cancelled.is_(False))
+                                .where(annotation_row.sensor_role.is_(None))
                                 .where(
                                     annotation_row.geometry["type"].astext == "box_3d"
                                 )
                                 .where(annotation_row.track_id.in_(track_ids))
+                                .order_by(annotation_row.created_at, annotation_row.id)
                             )
                         ).scalars()
                     )
-                propagate_ids = [
-                    source_id
-                    for source_id in source_ids
-                    if source_by_id[source_id].track_id not in existing_tracks
-                ]
-                skipped_count = len(source_ids) - len(propagate_ids)
-                if not propagate_ids:
-                    await db.commit()
+                    for row in existing_rows:
+                        if row.track_id:
+                            existing_by_track.setdefault(row.track_id, []).append(row)
+                plan = plan_frame_conflicts(
+                    source_ids=source_ids,
+                    source_by_id=source_by_id,
+                    existing_by_track=existing_by_track,
+                    conflict_policy=conflict_policy,
+                )
+                if plan.duplicate_track_ids:
+                    raise RuntimeError("duplicate_frame_member")
+                if not plan.create_source_ids and not plan.overwrite_specs:
+                    skip_reason = (
+                        "all_tracks_exist"
+                        if conflict_policy == "skip_existing"
+                        else "all_tracks_protected"
+                    )
                     completed_by_frame[frame_index] = _terminal_item(
                         target,
                         status="skipped",
-                        reason="all_tracks_exist",
-                        skipped_count=skipped_count,
+                        reason=skip_reason,
+                        skipped_count=plan.skipped_count,
+                        locked_skipped_count=plan.locked_skipped_count,
+                        keyframe_skipped_count=plan.keyframe_skipped_count,
+                        sample_skipped_count=plan.sample_skipped_count,
                     )
+                    ordered_items = [
+                        completed_by_frame[int(row["frame_index"])]
+                        for row in targets
+                        if int(row["frame_index"]) in completed_by_frame
+                    ]
+                    await _stage_progress_in_tx(
+                        db,
+                        job_id=job_id,
+                        ordered_items=ordered_items,
+                        total=len(targets),
+                        effective_source_versions=expected_versions,
+                    )
+                    await db.commit()
+                    progress_committed = True
                 else:
                     try:
-                        created_count = await cross_frame_batch_stager.stage_batch(
+                        stage_result = await cross_frame_batch_stager.stage_batch(
                             source_task_id=source_task_id,
                             target_task_id=target_task_id,
-                            annotation_ids=propagate_ids,
+                            create_source_ids=plan.create_source_ids,
+                            overwrite_specs=plan.overwrite_specs,
                             actor_id=actor.id,
                         )
                     except AnnotationMutationError as exc:
@@ -479,31 +623,86 @@ async def execute_cross_frame_job(
                             detail=exc.detail,
                             headers=exc.headers,
                         ) from exc
+                    if stage_result.created:
+                        await AuditService.log_many(
+                            db,
+                            actor=actor,
+                            action=AuditAction.ANNOTATION_CREATE,
+                            target_type="annotation",
+                            items=[
+                                {
+                                    "target_id": str(ann.id),
+                                    "detail": {
+                                        "task_id": str(target_task_id),
+                                        "source_task_id": str(source_task_id),
+                                        "source_annotation_id": str(src_id),
+                                        "cross_frame_job_id": str(job_id),
+                                        "conflict_policy": conflict_policy,
+                                        "track_id": ann.track_id,
+                                        "class_name": ann.class_name,
+                                        "propagated": True,
+                                    },
+                                }
+                                for src_id, ann in stage_result.created
+                            ],
+                        )
+                    if stage_result.overwritten:
+                        await AuditService.log_many(
+                            db,
+                            actor=actor,
+                            action=AuditAction.ANNOTATION_UPDATE,
+                            target_type="annotation",
+                            items=[
+                                {
+                                    "target_id": str(ann.id),
+                                    "detail": {
+                                        "task_id": str(target_task_id),
+                                        "source_task_id": str(source_task_id),
+                                        "source_annotation_id": str(src_id),
+                                        "cross_frame_job_id": str(job_id),
+                                        "conflict_policy": conflict_policy,
+                                        "track_id": ann.track_id,
+                                        "class_name": ann.class_name,
+                                        "overwritten": True,
+                                        "previous_temporal_role": prev_role,
+                                    },
+                                }
+                                for src_id, ann, prev_role in stage_result.overwritten
+                            ],
+                        )
                     for source_id in source_ids:
                         expected_versions[source_id] = int(
                             source_by_id[source_id].version or 1
                         )
-                    await db.commit()
                     completed_by_frame[frame_index] = _terminal_item(
                         target,
                         status="success",
                         reason=None,
-                        created_count=created_count,
-                        skipped_count=skipped_count,
+                        created_count=len(stage_result.created),
+                        updated_count=len(stage_result.overwritten),
+                        skipped_count=plan.skipped_count,
+                        locked_skipped_count=plan.locked_skipped_count,
+                        keyframe_skipped_count=plan.keyframe_skipped_count,
+                        sample_skipped_count=plan.sample_skipped_count,
                     )
+                    ordered_items = [
+                        completed_by_frame[int(row["frame_index"])]
+                        for row in targets
+                        if int(row["frame_index"]) in completed_by_frame
+                    ]
+                    await _stage_progress_in_tx(
+                        db,
+                        job_id=job_id,
+                        ordered_items=ordered_items,
+                        total=len(targets),
+                        effective_source_versions=expected_versions,
+                    )
+                    await db.commit()
+                    progress_committed = True
         except Exception as exc:  # noqa: BLE001
             await db.rollback()
             reason = (
-                str(exc)
-                if str(exc)
-                in {
-                    "task_missing",
-                    "source_task_locked",
-                    "target_task_locked",
-                    "permission_changed",
-                    "dataset_scope_changed",
-                }
-                else _failure_reason(exc)
+                str(exc) if str(exc) in _KNOWN_FAILURE_REASONS else _failure_reason(exc)
             )
             log.exception(
                 "cross-frame target failed job=%s frame=%s", job_id, frame_index
@@ -512,17 +711,22 @@ async def execute_cross_frame_job(
                 target, status="failed", reason=reason
             )
 
-        ordered_items = [
-            completed_by_frame[int(row["frame_index"])]
-            for row in targets
-            if int(row["frame_index"]) in completed_by_frame
-        ]
-        await _persist_progress(
-            db, job_id=job_id, ordered_items=ordered_items, total=len(targets)
-        )
+        if not progress_committed:
+            ordered_items = [
+                completed_by_frame[int(row["frame_index"])]
+                for row in targets
+                if int(row["frame_index"]) in completed_by_frame
+            ]
+            await _persist_progress(
+                db,
+                job_id=job_id,
+                ordered_items=ordered_items,
+                total=len(targets),
+                effective_source_versions=expected_versions,
+            )
 
     final_items = [completed_by_frame[int(target["frame_index"])] for target in targets]
-    result = summarize_items(final_items)
+    result = summarize_items(final_items, effective_source_versions=expected_versions)
     await async_job_svc.update_progress(db, job_id, 100)
     if result["failed_count"] or result["stale_count"]:
         await async_job_svc.mark_failed(

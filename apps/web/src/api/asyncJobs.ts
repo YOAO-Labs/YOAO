@@ -1,4 +1,5 @@
 import { apiClient } from "./client";
+import type { CrossFrameJobCreate as GeneratedCrossFrameJobCreate } from "./generated/types.gen";
 
 export type AsyncJobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
@@ -104,6 +105,8 @@ export interface AsyncJobListParams {
   signal?: AbortSignal;
 }
 
+export type CrossFrameConflictPolicy = NonNullable<GeneratedCrossFrameJobCreate["conflict_policy"]>;
+
 export interface CrossFrameJobCreate {
   operation: "propagate";
   scope: "selected" | "all";
@@ -111,7 +114,7 @@ export interface CrossFrameJobCreate {
   direction: "forward" | "backward";
   start_frame: number;
   end_frame: number;
-  conflict_policy: "skip_existing";
+  conflict_policy: CrossFrameConflictPolicy;
 }
 
 export const asyncJobsApi = {

@@ -8,6 +8,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+CrossFrameConflictPolicy = Literal["skip_existing", "overwrite_derived", "overwrite"]
+
+
 class CrossFrameJobCreate(BaseModel):
     operation: Literal["propagate"] = "propagate"
     scope: Literal["selected", "all"]
@@ -15,7 +18,7 @@ class CrossFrameJobCreate(BaseModel):
     direction: Literal["forward", "backward"]
     start_frame: int = Field(ge=0)
     end_frame: int = Field(ge=0)
-    conflict_policy: Literal["skip_existing"] = "skip_existing"
+    conflict_policy: CrossFrameConflictPolicy = "skip_existing"
 
     @model_validator(mode="after")
     def validate_scope_and_range(self):

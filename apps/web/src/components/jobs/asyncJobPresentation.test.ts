@@ -197,3 +197,30 @@ it("原件核验只报告本次观测，取消请求等待实际读取收尾", (
   );
   expect(jobResultSummary({ kind: job.kind, result: { outcome: "unrecognized" } })).toBeNull();
 });
+
+it("3D 跨帧传播在存在覆盖数量时报告覆盖计数", () => {
+  expect(
+    jobResultSummary({
+      kind: "point_cloud_cross_frame",
+      result: {
+        success_count: 2,
+        updated_annotation_count: 4,
+        skipped_count: 1,
+        failed_count: 0,
+        stale_count: 0,
+      },
+    }),
+  ).toBe("成功 2 / 覆盖 4 / 跳过 1 / 失败 0");
+  expect(
+    jobResultSummary({
+      kind: "point_cloud_cross_frame",
+      result: {
+        success_count: 1,
+        updated_annotation_count: 0,
+        skipped_count: 0,
+        failed_count: 0,
+        stale_count: 1,
+      },
+    }),
+  ).toBe("成功 1 / 跳过 0 / 失败 0 / 过期 1");
+});

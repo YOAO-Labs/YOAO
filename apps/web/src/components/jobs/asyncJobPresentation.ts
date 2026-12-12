@@ -168,6 +168,21 @@ export function jobResultSummary(job: Pick<AsyncJob, "kind" | "result">): string
     };
     return labels[jobString(result, "outcome") ?? ""] ?? null;
   }
+  if (job.kind === "point_cloud_cross_frame") {
+    const success = jobNumber(result, "success_count");
+    const updated = jobNumber(result, "updated_annotation_count");
+    const skipped = jobNumber(result, "skipped_count");
+    const failed = jobNumber(result, "failed_count");
+    const stale = jobNumber(result, "stale_count");
+    const parts = [
+      success === null ? null : `成功 ${success}`,
+      updated !== null && updated > 0 ? `覆盖 ${updated}` : null,
+      skipped === null ? null : `跳过 ${skipped}`,
+      failed === null ? null : `失败 ${failed}`,
+      stale !== null && stale > 0 ? `过期 ${stale}` : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(" / ") : null;
+  }
   const fields =
     job.kind === "dataset_quality_review"
       ? { applied_count: "已复核", conflict_count: "冲突", blocked_count: "已阻止" }

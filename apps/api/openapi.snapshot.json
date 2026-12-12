@@ -11616,8 +11616,12 @@
             "type": "array"
           },
           "conflict_policy": {
-            "const": "skip_existing",
             "default": "skip_existing",
+            "enum": [
+              "skip_existing",
+              "overwrite_derived",
+              "overwrite"
+            ],
             "title": "Conflict Policy",
             "type": "string"
           },

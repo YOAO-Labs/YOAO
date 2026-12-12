@@ -1,6 +1,6 @@
 # Cross-Frame Task `conflict_policy: "overwrite"` Full-Stack Plan
 
-> Status: awaiting approval
+> Status: Phase 0–2 implemented (Phase 3 deferred)
 > Release milestone: Not yet determined
 
 ## Goal
@@ -53,11 +53,11 @@ Audited from repository source on 2026-12-11.
 
 Expand `conflict_policy` to a closed three-value enum:
 
-| Policy value          | Behavior when target frame already has an active `box_3d` for the same `track_id`                                                                                                                                  | Default / safety posture                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| `"skip_existing"`     | Skip the track on that target frame (current behavior).                                                                                                                                                            | Default; non-destructive.                                                    |
-| `"overwrite_derived"` | Overwrite target in place **only if** `temporal_role IN ('derived', 'sample')` and `is_locked = false`. Human-curated `temporal_role = 'keyframe'` boxes are preserved and counted under `keyframe_skipped_count`. | Recommended overwrite mode for re-running propagation after an upstream fix. |
-| `"overwrite"`         | Overwrite target in place for **any** `temporal_role` (including `'keyframe'`) when `is_locked = false`. Locked boxes (`is_locked = true`) are still skipped and counted under `locked_skipped_count`.             | Explicit destructive mode; requires explicit confirmation prompt in UI.      |
+| Policy value          | Behavior when target frame already has an active `box_3d` for the same `track_id`                                                                                                                                                                                                                                                 | Default / safety posture                                                     |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `"skip_existing"`     | Skip the track on that target frame (current behavior).                                                                                                                                                                                                                                                                           | Default; non-destructive.                                                    |
+| `"overwrite_derived"` | Overwrite target in place **only if** `temporal_role = 'derived'` and `is_locked = false`. Human-curated `temporal_role = 'keyframe'` and imported/legacy `temporal_role = 'sample'` boxes are preserved and counted under `keyframe_skipped_count` / `sample_skipped_count` (matching `SceneTrackCommand` protection semantics). | Recommended overwrite mode for re-running propagation after an upstream fix. |
+| `"overwrite"`         | Overwrite target in place for **any** `temporal_role` (including `'keyframe'`) when `is_locked = false`. Locked boxes (`is_locked = true`) are still skipped and counted under `locked_skipped_count`.                                                                                                                            | Explicit destructive mode; requires explicit confirmation prompt in UI.      |
 
 > Why three values instead of `"overwrite"` + `protect_keyframes: bool`? `singleflight_key` (`services/cross_frame_job.py:97`) and `yoao_assets_v1._cross_frame_dataset_scope` already inspect `conflict_policy` directly as a single canonical scalar. A self-describing three-value enum makes illegal combinations unrepresentable in Pydantic, OpenAPI, SQL, SDK, CLI, and UI.
 
@@ -73,12 +73,12 @@ Instead, add a new Alembic migration (`apps/api/alembic/versions/<next>_cross_fr
 2. **`yoao_labeling_v1.cross_frame_write_command`**:
    - Extend the closed JSON contract (`apps/api/app/modules/labeling/cross_frame_write_contract.py`) with an optional `target_overwrites` array (default empty, preserving 100% backward compatibility with existing sync `propagate` / `propagate_batch` / `interpolate_range` callers).
    - For each entry in `target_overwrites`:
-     - Lock the target `annotations` row `FOR UPDATE` and verify `task_id = target_task_id`, `is_active = true`, `was_cancelled = false`, `sensor_role IS NULL`, `geometry ->> 'type' = 'box_3d'`, `is_locked = false`, `version = expected_version`, `class_name = source_class_name`, and `track_id = expected_track_id`.
+     - Lock the target `annotations` row `FOR UPDATE` (in the same ID-sorted lock pass as source annotations to avoid cross-frame deadlocks) and verify `task_id = target_task_id`, `is_active = true`, `was_cancelled = false`, `sensor_role IS NULL`, `geometry ->> 'type' = 'box_3d'`, `is_locked = false`, `version = expected_version`, `temporal_role = expected_temporal_role`, `class_name = source_class_name` (failing with `track_class_conflict` on mismatch), and `track_id = expected_track_id`.
      - Execute an **in-place `UPDATE public.annotations`**:
-       - Update `geometry` (ego-compensated PSR + `convention_at_create`), `updated_at = now()`, `version = version + 1`.
-       - Explicitly set `temporal_role = 'derived'` (never auto-promoting to `'keyframe'`) and keep `source = 'manual'` (matching existing propagated `box_3d` semantics).
-       - **Attribute policy (default)**: preserve target's existing `attributes` and `attributes_meta` so frame-specific attributes (e.g., `occlusion`, `truncation`) are not wiped by a geometric re-propagation; if target `attributes` is empty/null, seed from source. _(See Open Decision #2 if full attribute overwrite is preferred.)_
-       - Preserve `id`, `scene_track_id`, `track_id`, `class_name`, `is_hidden`, `z_order`, `ground_truth`, `confidence`, and all linked 2D camera members and foreign-key records.
+       - Update `geometry` (ego-compensated PSR + `convention_at_create`), `updated_at = transaction_timestamp()`, `version = version + 1`.
+       - Explicitly set `temporal_role = 'derived'` (never auto-promoting to `'keyframe'`), `source = 'manual'` (matching existing propagated `box_3d` semantics), and `confidence = NULL` (clearing stale model confidence after geometry overwrite).
+       - **Attribute policy (approved)**: preserve target's existing `attributes` and `attributes_meta` so frame-specific attributes (e.g., `occlusion`, `truncation`) are not wiped by a geometric re-propagation; if target `attributes` is empty (`{}`) or `NULL`, seed `attributes` from source.
+       - Preserve `id`, `user_id` (original creator; overwrite actor is recorded in `AuditLog`), `scene_track_id`, `track_id`, `class_name`, `is_hidden`, `z_order`, `ground_truth`, and all linked 2D camera members and foreign-key records.
      - Touch `scene_tracks` via `scene_track_domain_command('ensure')` so track revision/timestamps stay coherent without triggering `track_class_conflict`.
 
 ### 3. Worker concurrency, guardrails, idempotency, and audit
@@ -93,16 +93,17 @@ Inside `apps/api/app/workers/cross_frame_job.py`:
    - Present & `target.is_locked` -> skip (`locked_skipped_count`).
    - Present & `conflict_policy == "skip_existing"` -> skip (`skipped_count`).
    - Present & `conflict_policy == "overwrite_derived"` & `target.temporal_role == "keyframe"` -> skip (`keyframe_skipped_count`).
-   - Otherwise -> `target_overwrites` with `expected_version = target.version` (`updated_count`).
+   - Present & `conflict_policy == "overwrite_derived"` & `target.temporal_role == "sample"` -> skip (`sample_skipped_count`).
+   - Otherwise -> `target_overwrites` with `expected_version = target.version`, `expected_temporal_role = target.temporal_role` (`updated_count`).
 5. **Worker redelivery idempotency**:
-   - Before entering the per-frame loop, read existing settled `items` in `job.result` and skip any `target_index` already marked `succeeded`, `skipped`, `missing`, `unavailable`, or `not_editable`.
-   - Persist `effective_source_versions` into `job.result` whenever frame 0 promotes a source box (`track_id` assignment or `temporal_role = 'keyframe'` bump), so a Celery redelivery after crash does not falsely mark remaining frames `stale` or double-overwrite already-committed frames.
+   - Before entering the per-frame loop, read existing settled `items` in `job.result` and skip any `frame_index` already marked `"success"`, `"skipped"`, `"failed"`, or `"stale"` (including preflight `"missing"` / `"unavailable"` / `"not_editable"`, which are stored under `status = "skipped"`).
+   - Persist `effective_source_versions` and the frame's settled item into `job.result` inside the same database transaction as the frame commit whenever a frame commits, so a Celery redelivery after crash does not falsely mark remaining frames `stale` or double-overwrite already-committed frames.
 6. **Audit trail**:
    - Emit `AuditService.log` (`AuditAction.ANNOTATION_CREATE` / `AuditAction.ANNOTATION_UPDATE`) per created/overwritten annotation with `{ "cross_frame_job_id": str(job_id), "conflict_policy": conflict_policy, "source_task_id": str(source_task_id), "previous_temporal_role": ... }` so `/annotations/{id}/history` shows exact batch provenance.
 7. **`retry-failed` propagation**:
    - Fix `apps/api/app/api/v1/tasks/cross_frame_jobs.py:349` to read `payload.get("conflict_policy", "skip_existing")` rather than hardcoding `"skip_existing"`.
 8. **Result & notification schema**:
-   - Extend per-frame item and aggregate summary (`services/cross_frame_job.py:summarize_items`, `services/async_job_notify.py`) with `updated_count`, `updated_annotation_count`, `locked_skipped_count`, `keyframe_skipped_count` while keeping all existing fields (`created_count`, `skipped_count`, `succeeded`, `skipped`, `failed`, `stale`) backward-compatible.
+   - Extend per-frame item and aggregate summary (`services/cross_frame_job.py:summarize_items`, `services/async_job_notify.py`) with `updated_count`, `updated_annotation_count`, `locked_skipped_count`, `keyframe_skipped_count`, `sample_skipped_count` while keeping all existing fields (`created_count`, `skipped_count`, `success_count`, `failed_count`, `stale_count`) backward-compatible.
 
 ### 4. Optional reversible rollback (Phase 3)
 
@@ -117,11 +118,15 @@ For `"overwrite"` / `"overwrite_derived"`, record bounded pre-overwrite snapshot
 | **Phase 2**            | OpenAPI, Python SDK/CLI & 3D Workbench UI                   | `apps/api/openapi.snapshot.json`, `packages/python-sdk/src/yoao/task_workflow_models.py`, `packages/python-sdk/src/yoao/_operation_catalog.generated.json`, `packages/python-sdk/tests/test_cross_frame_jobs.py`, `apps/web/src/api/generated/types.gen.ts`, `apps/web/src/api/asyncJobs.ts`, `apps/web/src/pages/Workbench/stages/three-d/CrossFrameJobCenter.tsx`, `CrossFrameJobCenter.test.tsx`, `apps/web/e2e/tests/workbench-pointcloud-edit.spec.ts` | (1) OpenAPI snapshot, SDK catalog, and `yoao-sdk-contracts` coverage manifest pass cleanly. (2) `CrossFrameJobCenter` enables policy selection (`跳过已有同轨迹框` / `仅覆盖派生框（保护关键帧）` / `覆盖全部（含关键帧）`), displays inline destructive warning + explicit confirmation when `overwrite` is selected, and shows `覆盖 N` in job summaries. (3) Vitest, Playwright mock E2E, and live Chromium verification against refreshed API + Celery confirm end-to-end overwrite without disturbing 2D camera members or comments.                                             |
 | **Phase 3 (Optional)** | Reversible job rollback                                     | New migration for `cross_frame_job_mutations`, `POST /api/v1/tasks/{task_id}/cross-frame-jobs/{job_id}/revert`, SDK method, `CrossFrameJobCenter` revert button                                                                                                                                                                                                                                                                                             | One-click rollback restores overwritten boxes and removes created boxes when target versions have not drifted, returning structured conflict report otherwise.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-## Open decisions (confirm before implementation)
+## Approved decisions (2026-12-12)
 
-1. **Policy granularity**: Confirm the three-tier enum `"skip_existing" | "overwrite_derived" | "overwrite"` (recommended so users can safely re-propagate without wiping hand-edited keyframes), vs. a binary `"skip_existing" | "overwrite"` where `"overwrite"` always overwrites keyframes.
-2. **Per-frame attributes on overwrite**: When overwriting an existing target `box_3d`, should we **preserve the target frame's existing `attributes`/`attributes_meta`** (recommended, because occlusion/truncation vary per frame) and only seed from source when target attributes are empty, OR overwrite target attributes with source attributes?
-3. **Phase 3 rollback scope**: Should Phase 3 (`POST /cross-frame-jobs/{job_id}/revert` with `cross_frame_job_mutations` snapshot table) ship in the same wave as Phase 0–2, or stay deferred until core overwrite + `AuditLog` provenance is verified?
+1. **Policy granularity**: Three-tier enum `"skip_existing" | "overwrite_derived" | "overwrite"` (`skip_existing` default; `overwrite_derived` protects `keyframe` and `sample`; `overwrite` requires explicit confirmation in UI).
+2. **Per-frame attributes on overwrite**: Preserve target `attributes` and `attributes_meta`; seed `attributes` from source only when target `attributes` is empty or `NULL`.
+3. **Phase 3 rollback scope**: Deferred to a later wave; ship Phase 0–2 with per-annotation `AuditLog` provenance first.
+4. **`temporal_role = 'sample'` protection**: Under `overwrite_derived`, protect both `'keyframe'` and `'sample'` (overwrite `'derived'` only), aligned with `SceneTrackCommand`.
+5. **Post-overwrite metadata**: Demote overwritten target to `temporal_role = 'derived'`, set `source = 'manual'`, clear `confidence = NULL`, preserve `user_id` (record overwrite actor in `AuditLog`) and `ground_truth`, reject `class_name` mismatch with `track_class_conflict`.
+6. **2D camera & sync endpoint boundary**: Out of scope; UI overwrite notice explicitly states that linked 2D camera boxes are not synced.
+7. **Lock & protected-frame status**: Active `TaskLock` by another user fails the frame (`target_task_locked_by_other`, retryable); `is_locked` or protected `temporal_role` counts as skipped (all-protected frames finish as `skipped`, not retryable).
 
 ## Verification & documentation checklist
 
@@ -129,3 +134,17 @@ For `"overwrite"` / `"overwrite_derived"`, record bounded pre-overwrite snapshot
 - **Contracts & SDK**: Regenerate `apps/api/openapi.snapshot.json`, `packages/python-sdk` catalog, and `apps/web/src/api/generated/types.gen.ts` per `.agents/skills/yoao-sdk-contracts/SKILL.md`.
 - **Frontend**: `pnpm --filter web typecheck`, `pnpm --filter web lint:css-tokens`, Vitest (`CrossFrameJobCenter`), live `agent-browser` verification against running API + Celery.
 - **Docs**: Update `CHANGELOG.md`, `YOAO-Labs/YOAO-Docs` (`user-guide/workbench/pointcloud-crossframe.md`, `user-guide/workbench/pointcloud-view.md`, `dev/reference/point-cloud-data-model.md`, API reference sync).
+
+## Outcome
+
+- Landed commits: `feat(cross-frame): add conflict_policy overwrite modes` (Phase 0–2 on `dev`; see `git log`)
+- Release milestone: Not yet determined
+- Implemented slices:
+  - **Phase 0**: Alembic migration `bo0547` (`apps/api/alembic/versions/0547_cross_frame_overwrite_policy.py` + forward/previous SQL) updating `yoao_assets_v1._cross_frame_dataset_scope` and `yoao_labeling_v1.cross_frame_write_command` for in-place `box_3d` overwrite with unified ID-sorted locking, `expected_version`/`expected_temporal_role` fencing, `is_locked` & `track_class_conflict` enforcement, attribute preserve-or-seed semantics, `confidence = NULL`, and `temporal_role = 'derived'`; extended `cross_frame_write_contract.py` and `labeling_cross_frame_writes.py` (`_load_overwritten` keeps SQLAlchemy `session.dirty` clean).
+  - **Phase 1**: Expanded `CrossFrameJobCreate.conflict_policy` to `"skip_existing" | "overwrite_derived" | "overwrite"`, fixed `retry-failed` policy inheritance, hardened `apps/api/app/workers/cross_frame_job.py` (`was_cancelled = false`, `TaskLock`, `is_locked`, `keyframe` + `sample` protection under `overwrite_derived`, duplicate-member guard, atomic progress + `effective_source_versions` checkpointing for redelivery idempotency, per-annotation `AuditLog`, notification summary telemetry), and added `apps/api/tests/test_cross_frame_jobs.py` (8 integration tests).
+  - **Phase 2**: Regenerated `apps/api/openapi.snapshot.json` and `apps/web/src/api/generated/types.gen.ts`; updated Python SDK `CrossFrameJobCreateRequest`, CLI destructive confirmation prompts, and added `packages/python-sdk/tests/test_cross_frame_jobs.py`; enabled 3-tier policy selection, 2D camera non-sync notice, `overwrite` confirmation gate, and overwrite/protection counters in `CrossFrameJobCenter.tsx` and `asyncJobPresentation.ts` with Vitest and Playwright coverage.
+- User documentation: `YOAO-Labs/YOAO-Docs` (separate repository — pending sync to `user-guide/workbench/pointcloud-crossframe.md` and `user-guide/workbench/pointcloud-view.md`)
+- Developer documentation: `YOAO-Labs/YOAO-Docs` (separate repository — pending sync to `dev/reference/point-cloud-data-model.md` and API reference)
+- ADR: N/A
+- CHANGELOG: Unreleased `Added` entry added in `CHANGELOG.md`
+- Remaining work: Phase 3 (`POST /api/v1/tasks/{task_id}/cross-frame-jobs/{job_id}/revert` with `cross_frame_job_mutations` snapshot table) deferred by approval; sync external `YOAO-Labs/YOAO-Docs` repository pages; classify pre-existing unrelated `GET /api/v1/tasks/{task_id}/point-cloud/lod*` endpoints in `packages/python-sdk/api-coverage.toml` outside this task's scope.

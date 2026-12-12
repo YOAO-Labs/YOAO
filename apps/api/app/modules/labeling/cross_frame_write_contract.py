@@ -72,6 +72,19 @@ class CrossFrameTargetWrite(_ClosedModel):
     temporal_role: Literal["derived", "sample"]
 
 
+class CrossFrameTargetOverwrite(_ClosedModel):
+    annotation_id: uuid.UUID
+    source_annotation_id: uuid.UUID
+    task_id: uuid.UUID
+    project_id: uuid.UUID
+    expected_version: StrictInt = Field(ge=1)
+    expected_temporal_role: Literal["keyframe", "derived", "sample"]
+    class_name: StrictStr
+    geometry: dict[str, object]
+    track_id: StrictStr = Field(min_length=1)
+    temporal_role: Literal["derived"]
+
+
 class CrossFrameSceneTrackEnsure(_ClosedModel):
     project_id: uuid.UUID
     scene_id: uuid.UUID
@@ -92,18 +105,27 @@ class CrossFrameWriteCommand(_Command):
     task_fences: list[CrossFrameTaskFence]
     source_annotations: list[CrossFrameSourceFence]
     target_annotations: list[CrossFrameTargetWrite]
+    target_overwrites: list[CrossFrameTargetOverwrite] = Field(default_factory=list)
     scene_tracks: list[CrossFrameSceneTrackEnsure]
 
     @model_validator(mode="after")
     def check_scope(self):
         tasks = {item.task_id: item for item in self.task_fences}
         sources = {item.annotation_id: item for item in self.source_annotations}
+        target_ids = {item.annotation_id for item in self.target_annotations}
+        overwrite_ids = {item.annotation_id for item in self.target_overwrites}
         if not tasks or len(tasks) != len(self.task_fences):
             raise ValueError("task fences must be non-empty and unique")
         if len({item.project_id for item in self.task_fences}) != 1:
             raise ValueError("cross-frame task fences must share a project")
         if not sources or len(sources) != len(self.source_annotations):
             raise ValueError("source annotations must be non-empty and unique")
+        if len(overwrite_ids) != len(self.target_overwrites):
+            raise ValueError("target overwrite annotations must be unique")
+        if (overwrite_ids & set(sources)) or (overwrite_ids & target_ids):
+            raise ValueError(
+                "target overwrite annotations must be disjoint from sources and creates"
+            )
         if any(
             source.task_id not in tasks
             or source.geometry_type not in PROPAGATABLE_GEOMETRY_TYPES
@@ -118,19 +140,34 @@ class CrossFrameWriteCommand(_Command):
         ):
             raise ValueError("target annotation write is outside the task scope")
         if any(
+            overwrite.task_id not in tasks
+            or overwrite.source_annotation_id not in sources
+            or overwrite.project_id != tasks[overwrite.task_id].project_id
+            or (overwrite.geometry.get("type") or "") != "box_3d"
+            for overwrite in self.target_overwrites
+        ):
+            raise ValueError("target annotation overwrite is outside the task scope")
+        if any(
             track.project_id != next(iter(tasks.values())).project_id
             for track in self.scene_tracks
         ):
             raise ValueError("scene track ensure is outside the project scope")
         if self.operation == "propagate":
-            if len(sources) != 1 or len(self.target_annotations) != 1:
+            if (
+                len(sources) != 1
+                or len(self.target_annotations) != 1
+                or self.target_overwrites
+            ):
                 raise ValueError("propagate requires one source and one target")
         elif self.operation == "propagate_batch":
-            if not self.target_annotations or {
+            covered_sources = {
                 item.source_annotation_id for item in self.target_annotations
-            } != set(sources):
+            } | {item.source_annotation_id for item in self.target_overwrites}
+            if not (self.target_annotations or self.target_overwrites) or (
+                covered_sources != set(sources)
+            ):
                 raise ValueError("propagate_batch requires targets for every source")
-        elif len(sources) != 2:
+        elif len(sources) != 2 or self.target_overwrites:
             raise ValueError("interpolate_range requires two endpoint annotations")
 
         if self.operation in {"propagate", "propagate_batch"}:
@@ -143,17 +180,32 @@ class CrossFrameWriteCommand(_Command):
                     raise ValueError("propagated geometry type must match its source")
                 if target.track_id != source.target_track_id:
                     raise ValueError("propagated track id must match its source")
+            for overwrite in self.target_overwrites:
+                source = source_by_id[overwrite.source_annotation_id]
+                if source.geometry_type != "box_3d":
+                    raise ValueError("overwrite source must be a box_3d annotation")
+                if (
+                    source.expected_track_id is None
+                    or source.expected_track_id != source.target_track_id
+                    or overwrite.track_id != source.target_track_id
+                ):
+                    raise ValueError("overwritten track id must match its source")
+                if overwrite.class_name != source.class_name:
+                    raise ValueError("overwritten class name must match its source")
             expected_track_ids = [
                 target.track_id
                 for target in self.target_annotations
                 if target.geometry.get("type") == "box_3d"
-            ]
+            ] + [overwrite.track_id for overwrite in self.target_overwrites]
             if [track.track_id for track in self.scene_tracks] != expected_track_ids:
                 raise ValueError("SceneTrack ensures must follow box_3d target order")
             expected_tracks = [
                 source_by_id[target.source_annotation_id]
                 for target in self.target_annotations
                 if target.geometry.get("type") == "box_3d"
+            ] + [
+                source_by_id[overwrite.source_annotation_id]
+                for overwrite in self.target_overwrites
             ]
             if any(
                 track.track_id != source.target_track_id
@@ -242,6 +294,9 @@ class CrossFrameSceneTrackSnapshot(_ClosedModel):
 
 class CrossFrameWriteData(_ClosedModel):
     annotations: list[CrossFrameAnnotationSnapshot]
+    overwritten_annotations: list[CrossFrameAnnotationSnapshot] = Field(
+        default_factory=list
+    )
     sources: list[CrossFrameSourceSnapshot]
     scene_tracks: list[CrossFrameSceneTrackSnapshot]
 
@@ -327,6 +382,7 @@ def decode_cross_frame_write_reply(
     if (
         len(reply.data.sources) != len(request.source_annotations)
         or len(reply.data.annotations) != len(request.target_annotations)
+        or len(reply.data.overwritten_annotations) != len(request.target_overwrites)
         or len(reply.data.scene_tracks) != len(request.scene_tracks)
     ):
         raise CrossFrameWriteUnavailable()
@@ -335,6 +391,8 @@ def decode_cross_frame_write_reply(
         != [item.annotation_id for item in request.source_annotations]
         or [item.id for item in reply.data.annotations]
         != [item.annotation_id for item in request.target_annotations]
+        or [item.id for item in reply.data.overwritten_annotations]
+        != [item.annotation_id for item in request.target_overwrites]
         or any(
             snapshot.track.track_id != expected.track_id
             or snapshot.track.project_id != expected.project_id
@@ -416,6 +474,10 @@ def cross_frame_write_schema() -> dict[str, object]:
                         "attributes",
                     ],
                     "update": [
+                        "geometry",
+                        "source",
+                        "confidence",
+                        "attributes",
                         "track_id",
                         "scene_track_id",
                         "temporal_role",
@@ -443,6 +505,7 @@ __all__ = [
     "CrossFrameSourceFence",
     "CrossFrameSourceSnapshot",
     "CrossFrameTaskFence",
+    "CrossFrameTargetOverwrite",
     "CrossFrameTargetWrite",
     "CrossFrameWriteCommand",
     "CrossFrameWriteData",

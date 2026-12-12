@@ -4,7 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 const LazyCrossFrameViewTabs = lazy(() => import("./CrossFrameViewTabs"));
 
-import { asyncJobsApi, type AsyncJob, type CrossFrameJobCreate } from "@/api/asyncJobs";
+import {
+  asyncJobsApi,
+  type AsyncJob,
+  type CrossFrameConflictPolicy,
+  type CrossFrameJobCreate,
+} from "@/api/asyncJobs";
 import { tasksApi } from "@/api/tasks";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -33,6 +38,42 @@ type Scope = "selected" | "all";
 type Direction = "forward" | "backward";
 type CenterView = "propagate" | "track";
 
+const CONFLICT_POLICY_META: ReadonlyArray<{
+  value: CrossFrameConflictPolicy;
+  label: string;
+  badgeLabel: string | null;
+  hint: string;
+}> = [
+  {
+    value: "skip_existing",
+    label: "跳过已有同轨迹框",
+    badgeLabel: null,
+    hint: "目标帧已有同轨迹 3D 框时保持不变，仅补充缺失帧。",
+  },
+  {
+    value: "overwrite_derived",
+    label: "仅覆盖派生框（保护关键帧）",
+    badgeLabel: "仅覆盖派生",
+    hint: "原地更新自动传播或插值生成的派生 3D 框，保留人工关键帧、导入样本框、锁定框及目标帧属性；已关联的 2D 相机框不会同步更新。",
+  },
+  {
+    value: "overwrite",
+    label: "覆盖全部（含关键帧）",
+    badgeLabel: "覆盖全部",
+    hint: "原地覆盖目标帧未锁定同轨迹 3D 框并降级为派生框，保留目标帧已有属性。",
+  },
+];
+
+function isCrossFrameConflictPolicy(value: string): value is CrossFrameConflictPolicy {
+  return value === "skip_existing" || value === "overwrite_derived" || value === "overwrite";
+}
+
+function conflictPolicyBadge(job: AsyncJob): string | null {
+  const raw = job.payload.conflict_policy;
+  if (typeof raw !== "string" || !isCrossFrameConflictPolicy(raw)) return null;
+  return CONFLICT_POLICY_META.find((item) => item.value === raw)?.badgeLabel ?? null;
+}
+
 const STATUS_LABEL: Record<AsyncJob["status"], string> = {
   pending: "排队中",
   running: "运行中",
@@ -54,9 +95,18 @@ function frameRange(job: AsyncJob): string {
 function jobSummary(job: AsyncJob): string {
   const result = job.result;
   if (!result || Object.keys(result).length === 0) return "等待执行";
+  const updated = numberField(result, "updated_annotation_count");
+  const lockedSkipped = numberField(result, "locked_skipped_count");
+  const protectedSkipped =
+    numberField(result, "keyframe_skipped_count") + numberField(result, "sample_skipped_count");
+  const policy = job.payload.conflict_policy;
+  const showUpdated = updated > 0 || policy === "overwrite_derived" || policy === "overwrite";
   return [
     `成功 ${numberField(result, "success_count")}`,
+    ...(showUpdated ? [`覆盖 ${updated}`] : []),
     `跳过 ${numberField(result, "skipped_count")}`,
+    ...(protectedSkipped > 0 ? [`保护跳过 ${protectedSkipped}`] : []),
+    ...(lockedSkipped > 0 ? [`锁定跳过 ${lockedSkipped}`] : []),
     `失败 ${numberField(result, "failed_count")}`,
     `过期 ${numberField(result, "stale_count")}`,
   ].join(" · ");
@@ -90,6 +140,8 @@ export function CrossFrameJobCenter({
   const [scope, setScope] = useState<Scope>(selectedAnnotationIds.length > 0 ? "selected" : "all");
   const [view, setView] = useState<CenterView>(initialView ?? "propagate");
   const [direction, setDirection] = useState<Direction>(defaultDirection);
+  const [conflictPolicy, setConflictPolicy] = useState<CrossFrameConflictPolicy>("skip_existing");
+  const [confirmOverwriteAll, setConfirmOverwriteAll] = useState(false);
   const [targetEnd, setTargetEnd] = useState(() =>
     defaultDirection === "forward"
       ? Math.min(sceneEndFrame, currentFrame + 10)
@@ -116,6 +168,8 @@ export function CrossFrameJobCenter({
         : Math.max(sceneStartFrame, currentFrame - 5),
     );
     setScope(selectedAnnotationIds.length > 0 ? "selected" : "all");
+    setConflictPolicy("skip_existing");
+    setConfirmOverwriteAll(false);
   }, [
     currentFrame,
     initialView,
@@ -212,7 +266,15 @@ export function CrossFrameJobCenter({
     range.end <= sceneEndFrame;
   const sourceCount = scope === "all" ? boxCount : selectedAnnotationIds.length;
   const scopeValid = sourceCount > 0 && sourceCount <= 500;
-  const canStart = !readOnly && targetValid && scopeValid && !createMutation.isPending;
+  const requiresOverwriteConfirm = conflictPolicy === "overwrite";
+  const canStart =
+    !readOnly &&
+    targetValid &&
+    scopeValid &&
+    (!requiresOverwriteConfirm || confirmOverwriteAll) &&
+    !createMutation.isPending;
+  const activePolicyMeta =
+    CONFLICT_POLICY_META.find((item) => item.value === conflictPolicy) ?? CONFLICT_POLICY_META[0];
 
   const setNextDirection = (next: Direction) => {
     setDirection(next);
@@ -231,7 +293,7 @@ export function CrossFrameJobCenter({
       direction,
       start_frame: range.start,
       end_frame: range.end,
-      conflict_policy: "skip_existing",
+      conflict_policy: conflictPolicy,
     });
   };
 
@@ -309,17 +371,60 @@ export function CrossFrameJobCenter({
               </label>
             </div>
 
-            <label className="block space-y-1 text-sm text-muted-foreground">
-              冲突策略
-              <select
-                aria-label="冲突策略"
-                value="skip_existing"
-                disabled
-                className="h-8 w-full rounded-md border border-border bg-muted px-2 text-sm text-foreground"
+            <div className="space-y-1.5">
+              <label
+                htmlFor="cross-frame-conflict-policy"
+                className="block text-sm text-muted-foreground"
               >
-                <option value="skip_existing">跳过已有同轨迹框</option>
+                冲突策略
+              </label>
+              <select
+                id="cross-frame-conflict-policy"
+                aria-label="冲突策略"
+                aria-describedby="cross-frame-conflict-policy-hint"
+                value={conflictPolicy}
+                disabled={readOnly}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (isCrossFrameConflictPolicy(next)) {
+                    setConflictPolicy(next);
+                    setConfirmOverwriteAll(false);
+                  }
+                }}
+                className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground disabled:bg-muted"
+              >
+                {CONFLICT_POLICY_META.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
-            </label>
+              <p
+                id="cross-frame-conflict-policy-hint"
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                {activePolicyMeta.hint}
+              </p>
+              {requiresOverwriteConfirm && (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-md border border-status-danger/30 bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
+                >
+                  <p className="leading-relaxed">
+                    高风险覆盖：将覆盖人工确认的关键帧与导入样本框，已关联的 2D 相机框不会同步更新。
+                  </p>
+                  <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-status-danger">
+                    <input
+                      type="checkbox"
+                      checked={confirmOverwriteAll}
+                      onChange={(event) => setConfirmOverwriteAll(event.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>我已确认覆盖目标帧中的关键帧与样本框</span>
+                  </label>
+                </div>
+              )}
+            </div>
 
             <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               目标 F{range.start}–F{range.end} · {Math.max(0, range.count)} 个逻辑帧
@@ -396,6 +501,7 @@ export function CrossFrameJobCenter({
               <ScrollArea className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
                 {jobs.map((job) => {
                   const active = job.status === "pending" || job.status === "running";
+                  const policyLabel = conflictPolicyBadge(job);
                   return (
                     <article
                       key={job.id}
@@ -408,6 +514,7 @@ export function CrossFrameJobCenter({
                         <Badge variant={job.status === "failed" ? "warning" : "outline"}>
                           {STATUS_LABEL[job.status]}
                         </Badge>
+                        {policyLabel && <Badge variant="outline">{policyLabel}</Badge>}
                         <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                           {job.progress_pct}%
                         </span>

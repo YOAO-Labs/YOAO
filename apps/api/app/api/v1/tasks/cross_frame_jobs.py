@@ -346,7 +346,7 @@ async def retry_cross_frame_job(
             direction=str(payload["direction"]),
             start_frame=min(frames),
             end_frame=max(frames),
-            conflict_policy="skip_existing",
+            conflict_policy=str(payload.get("conflict_policy") or "skip_existing"),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(

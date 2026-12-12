@@ -84,6 +84,7 @@ _PAYLOAD_SUMMARY_KEYS = (
     "plan_digest",
     "scene_name",
     "scope",
+    "conflict_policy",
 )
 
 _RESULT_SUMMARY_KEYS = (
@@ -125,6 +126,10 @@ _RESULT_SUMMARY_KEYS = (
     "rolled_back_count",
     "stale_count",
     "created_annotation_count",
+    "updated_annotation_count",
+    "locked_skipped_count",
+    "keyframe_skipped_count",
+    "sample_skipped_count",
 )
 
 

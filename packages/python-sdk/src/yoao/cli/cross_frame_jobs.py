@@ -50,7 +50,20 @@ def create(
     """Queue a bounded job after server validation of visible editable targets."""
     with cli_errors(json_output):
         body = read_json_body(body_path, CrossFrameJobCreateRequest)
-        confirm_destructive("Queue this cross-frame propagation job?", yes, json_output)
+        if body.conflict_policy == "overwrite":
+            prompt = (
+                "Queue cross-frame propagation with conflict_policy='overwrite' "
+                "(overwrites existing 3D boxes including keyframes and samples; "
+                "linked 2D camera boxes are not synced)?"
+            )
+        elif body.conflict_policy == "overwrite_derived":
+            prompt = (
+                "Queue cross-frame propagation with conflict_policy='overwrite_derived' "
+                "(overwrites derived 3D boxes while protecting keyframes, samples, and locked boxes)?"
+            )
+        else:
+            prompt = "Queue this cross-frame propagation job?"
+        confirm_destructive(prompt, yes, json_output)
         with get_client(json_output) as client:
             job = client.cross_frame_jobs.create(task_id, body)
     data = job.model_dump(mode="json", by_alias=True)
