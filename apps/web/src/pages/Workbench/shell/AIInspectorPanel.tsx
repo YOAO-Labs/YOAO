@@ -189,6 +189,8 @@ interface AIInspectorPanelProps {
   onChangeUserBoxClass?: (id: string) => void;
   onToggleUserBoxFlag?: (id: string, flag: "is_locked" | "is_hidden") => void;
   readOnly?: boolean;
+  trackNumbers?: ReadonlyMap<string, number>;
+  filterScopeKey?: string | null;
   videoTrackPanel?: React.ReactNode | ((frameFilter: FrameFilter) => React.ReactNode);
   onDetach?: () => void;
   floating?: boolean;
@@ -243,6 +245,8 @@ export function AIInspectorPanel({
   onChangeUserBoxClass,
   onToggleUserBoxFlag,
   readOnly = false,
+  trackNumbers,
+  filterScopeKey,
   videoTrackPanel,
   onDetach,
   floating = false,
@@ -432,6 +436,8 @@ export function AIInspectorPanel({
         onDeleteUserBox={onDeleteUserBox}
         onChangeUserBoxClass={onChangeUserBoxClass}
         onToggleUserBoxFlag={onToggleUserBoxFlag}
+        trackNumbers={trackNumbers}
+        filterScopeKey={filterScopeKey}
         videoTrackPanel={videoTrackPanel}
         aiSectionCollapsed={aiSectionCollapsed}
         onToggleAiSection={onToggleAiSection}
@@ -450,7 +456,7 @@ export function AIInspectorPanel({
       />
 
       {multiCount > 1 &&
-        !videoTrackPanel &&
+        !isVideoTask &&
         selectedAnnotation &&
         attributeSchema &&
         onUpdateAttributes && (
@@ -512,6 +518,7 @@ interface AIPredictionPopoverProps {
   onCancelRequest?: () => void;
   onReviewCandidates?: () => void;
   isVideoTask?: boolean;
+  isSceneTask?: boolean;
   confThreshold: number;
   aiTakeoverRate: number;
   onClose: () => void;
@@ -593,6 +600,7 @@ export function AIPredictionPopover({
   onCancelRequest,
   onReviewCandidates,
   isVideoTask,
+  isSceneTask,
   confThreshold,
   aiTakeoverRate,
   onClose,
@@ -616,7 +624,7 @@ export function AIPredictionPopover({
   projectMlBackendId,
 }: AIPredictionPopoverProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const aiPanelTitle = `${workbenchAiScopeLabel(!!isVideoTask)} AI`;
+  const aiPanelTitle = `${workbenchAiScopeLabel(!!isVideoTask || !!isSceneTask)} AI`;
   const advancedId = useId();
   const running = request ? request.status === "running" : aiRunning;
   const batchEligibleCount = batchEligibleCountProp ?? aiBoxCount;
@@ -1096,11 +1104,20 @@ const SORT_OPTIONS: ReadonlyArray<{ value: InspectorSortMode; label: string }> =
   { value: "class-asc", label: "类别名称：A → Z" },
 ];
 
-function matchesInspectorQuery(box: Annotation | AiBox, query: string): boolean {
+function matchesInspectorQuery(
+  box: Annotation | AiBox,
+  query: string,
+  trackNumbers?: ReadonlyMap<string, number>,
+): boolean {
   if (!query) return true;
   const q = query.toLowerCase();
   if (displayClassName(box.cls).toLowerCase().includes(q) || box.cls.toLowerCase().includes(q)) {
     return true;
+  }
+  if ("track_id" in box && box.track_id) {
+    if (box.track_id.toLowerCase().includes(q)) return true;
+    const num = trackNumbers?.get(box.track_id);
+    if (num != null && `#${num}`.includes(q)) return true;
   }
   if (box.attributes) {
     for (const value of Object.values(box.attributes)) {
@@ -1183,6 +1200,8 @@ interface BoxesListProps {
   onChangeUserBoxClass?: (id: string) => void;
   onToggleUserBoxFlag?: (id: string, flag: "is_locked" | "is_hidden") => void;
   onSeekFrame?: (frameIndex: number) => void;
+  trackNumbers?: ReadonlyMap<string, number>;
+  filterScopeKey?: string | null;
   videoTrackPanel?: React.ReactNode | ((frameFilter: FrameFilter) => React.ReactNode);
   aiSectionCollapsed?: boolean;
   onToggleAiSection?: () => void;
@@ -1231,6 +1250,8 @@ function BoxesList({
   onDeleteUserBox,
   onChangeUserBoxClass,
   onToggleUserBoxFlag,
+  trackNumbers,
+  filterScopeKey,
   videoTrackPanel,
   aiSectionCollapsed = false,
   onToggleAiSection,
@@ -1274,13 +1295,14 @@ function BoxesList({
     });
   }, []);
 
+  const resetScopeKey = filterScopeKey ?? taskId;
   useEffect(() => {
     setFrameFilter("current");
     setSearchQuery("");
     setClassFilters([]);
     setSortMode("default");
     setActivePanel(null);
-  }, [taskId]);
+  }, [resetScopeKey]);
 
   useEffect(() => {
     if (activePanel === "search") {
@@ -1323,7 +1345,8 @@ function BoxesList({
   const filteredAiBoxes = useMemo(() => {
     let list = filterBoxesByFrame(aiBoxes, currentFrameIndex, frameFilter);
     if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
-    if (trimmedQuery) list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery));
+    if (trimmedQuery)
+      list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery, trackNumbers));
     if (sortMode === "conf-desc") return [...list].sort((a, b) => b.conf - a.conf);
     if (sortMode === "conf-asc") return [...list].sort((a, b) => a.conf - b.conf);
     if (sortMode === "class-asc") {
@@ -1332,7 +1355,15 @@ function BoxesList({
       );
     }
     return list;
-  }, [aiBoxes, classFilterSet, currentFrameIndex, frameFilter, sortMode, trimmedQuery]);
+  }, [
+    aiBoxes,
+    classFilterSet,
+    currentFrameIndex,
+    frameFilter,
+    sortMode,
+    trackNumbers,
+    trimmedQuery,
+  ]);
 
   const filteredUserBoxes = useMemo(() => {
     let list = filterBoxesByFrame(userBoxes, currentFrameIndex, frameFilter);
@@ -1340,7 +1371,8 @@ function BoxesList({
       list = list.filter((b) => viewportVisibleIds.has(b.id) || selSet.has(b.id));
     }
     if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
-    if (trimmedQuery) list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery));
+    if (trimmedQuery)
+      list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery, trackNumbers));
     if (sortMode === "class-asc") {
       return [...list].sort((a, b) =>
         displayClassName(a.cls).localeCompare(displayClassName(b.cls), "zh-CN"),
@@ -1354,6 +1386,7 @@ function BoxesList({
     onScreenOnly,
     selSet,
     sortMode,
+    trackNumbers,
     trimmedQuery,
     userBoxes,
     viewportVisibleIds,
@@ -1574,12 +1607,13 @@ function BoxesList({
               title={onScreenOnly ? "显示全部 3D 对象" : "仅显示当前 3D 视锥视野内的对象"}
               onClick={() => setOnScreenOnly((prev) => !prev)}
               className={cn(
-                "inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-1 rounded-sm border border-transparent px-1.5 text-xs leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                "inline-flex h-(--sc-ctrl-h-sm) shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent text-xs leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                showTopFrameBar ? "w-(--sc-ctrl-h-sm)" : "px-1.5",
                 onScreenOnly && "border-border bg-selected text-foreground",
               )}
             >
-              <ScanEye className="size-3.5" aria-hidden="true" />
-              <span>视野内</span>
+              <ScanEye className="size-3.5 shrink-0" aria-hidden="true" />
+              {!showTopFrameBar && <span>视野内</span>}
             </button>
           )}
         </div>
@@ -1963,7 +1997,7 @@ function BoxesList({
                         : null;
                       const canShowManualAttrs =
                         isExpandedManual &&
-                        !videoTrackPanel &&
+                        !isVideoTask &&
                         Boolean(selectedAnnotation && selectedAnnotation.id === box.id) &&
                         Boolean(attributeSchema && onUpdateAttributes);
 
@@ -1984,6 +2018,9 @@ function BoxesList({
                           <div className={depth ? "ml-4 border-l-2 border-border/60" : undefined}>
                             <BoxListItem
                               b={box}
+                              trackNumber={
+                                box.track_id ? (trackNumbers?.get(box.track_id) ?? null) : null
+                              }
                               rasterMaskStatus={rasterMaskStatusById?.get(box.id)}
                               onRetryRasterMask={
                                 onRetryRasterMask ? () => onRetryRasterMask(box.id) : undefined

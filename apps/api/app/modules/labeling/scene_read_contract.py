@@ -161,6 +161,7 @@ class TimelineTask(_Closed):
 class TimelineAnnotationSummary(_Closed):
     task_id: uuid.UUID
     annotation_count: StrictInt
+    class_counts: dict[StrictStr, StrictInt] = Field(default_factory=dict)
     selected_annotation_id: uuid.UUID | None
     selected_source: StrictStr | None
     selected_class_name: StrictStr | None

@@ -13,6 +13,7 @@ import type { VideoSegment } from "@/api/videoTracker";
 import type { GuardedNavigate } from "@/utils/workbenchNavigation";
 import type { WorkspaceSide, WorkspaceSideState } from "../layout/workbenchLayoutExecutor";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
+import type { SceneHeaderContext } from "../playback/playbackDockModel";
 import { TaskParticipantAvatars } from "./TaskParticipantAvatars";
 
 const NotificationsPopover = lazy(() =>
@@ -43,6 +44,8 @@ interface TopbarProps {
   aiDisabled?: boolean;
   aiDisabledReason?: string;
   isVideoTask?: boolean;
+  isSceneTask?: boolean;
+  sceneContext?: SceneHeaderContext | null;
   onToggleTracker?: () => void;
   trackerOpen?: boolean;
   trackerRunning?: boolean;
@@ -114,6 +117,8 @@ export function Topbar({
   aiDisabled = false,
   aiDisabledReason,
   isVideoTask = false,
+  isSceneTask = false,
+  sceneContext = null,
   onToggleTracker,
   trackerOpen = false,
   trackerRunning = false,
@@ -202,7 +207,7 @@ export function Topbar({
   }, [confThreshold]);
 
   const indexLabel = taskTotal > 0 && taskIdx >= 0 ? `${taskIdx + 1} / ${taskTotal}` : "";
-  const aiLabel = workbenchAiScopeLabel(isVideoTask);
+  const aiLabel = workbenchAiScopeLabel(isVideoTask || isSceneTask || Boolean(sceneContext));
 
   const smartItems: DropdownItem[] = [];
   if (onSmartNextOpen)
@@ -324,10 +329,33 @@ export function Topbar({
             >
               {task?.file_name ?? "—"}
             </span>
-            {indexLabel && (
-              <span className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
-                {indexLabel}
+            {sceneContext ? (
+              <span
+                data-testid="topbar-scene-context"
+                className="inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium text-foreground @max-[900px]:hidden"
+                title={[
+                  sceneContext.sceneName ? `场景 ${sceneContext.sceneName}` : "场景任务",
+                  `帧 F${sceneContext.currentFrame} / ${sceneContext.frameCount}`,
+                  indexLabel ? `队列 ${indexLabel}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                {sceneContext.sceneName && (
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    {sceneContext.sceneName}
+                  </span>
+                )}
+                <span className="shrink-0 tabular-nums">
+                  F{sceneContext.currentFrame}/{sceneContext.frameCount}
+                </span>
               </span>
+            ) : (
+              indexLabel && (
+                <span className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
+                  {indexLabel}
+                </span>
+              )
             )}
             {batchStatus === "pre_annotated" && (
               <div className="flex shrink-0 items-center @max-[1400px]:hidden">

@@ -230,18 +230,32 @@ describe("dispatchKey · 上下文相关", () => {
       dy: 10,
     });
   });
-  it("Alt + → / ← (有选中) → crossFramePropagate", () => {
-    expect(dispatch({ key: "ArrowRight", altKey: true }, { hasSelection: true })).toEqual({
+  it("图片场景：Shift + → / ← (有选中，无 Alt) → crossFramePropagate，Alt + 方向键微调", () => {
+    const sceneSelected = { sceneMode: true, hasSelection: true };
+    expect(dispatch({ key: "ArrowRight", shiftKey: true }, sceneSelected)).toEqual({
       type: "crossFramePropagate",
       dir: "next",
     });
-    expect(dispatch({ key: "ArrowLeft", altKey: true }, { hasSelection: true })).toEqual({
+    expect(dispatch({ key: "ArrowLeft", shiftKey: true }, sceneSelected)).toEqual({
       type: "crossFramePropagate",
       dir: "prev",
     });
+    expect(dispatch({ key: "ArrowRight", altKey: true }, sceneSelected)).toEqual({
+      type: "arrowNudge",
+      dx: 1,
+      dy: 0,
+    });
+    expect(dispatch({ key: "ArrowLeft", altKey: true, shiftKey: true }, sceneSelected)).toEqual({
+      type: "arrowNudge",
+      dx: -10,
+      dy: 0,
+    });
+    expect(dispatch({ key: "ArrowRight" }, sceneSelected)).toBeNull();
+    expect(dispatch({ key: "ArrowLeft" }, sceneSelected)).toBeNull();
+    expect(dispatch({ key: " " }, sceneSelected)).toEqual({ type: "sceneSpaceDown" });
   });
-  it("Alt + → 无选中 → 不触发跨帧", () => {
-    expect(dispatch({ key: "ArrowRight", altKey: true })).toBeNull();
+  it("图片场景：无选中时 Shift + → 不触发跨帧", () => {
+    expect(dispatch({ key: "ArrowRight", shiftKey: true }, { sceneMode: true })).toBeNull();
   });
 });
 
@@ -541,17 +555,19 @@ describe("dispatchKey · 属性 hotkey 绑定 (D.1)", () => {
 });
 
 describe("shape 状态位快捷键", () => {
-  it("选中态 [ → bumpZOrder -1", () => {
-    expect(dispatch({ key: "[" }, { hasSelection: true })).toEqual({
+  it("选中态 Alt+[ → bumpZOrder -1，裸 [ 留给时间轴", () => {
+    expect(dispatch({ key: "[", altKey: true }, { hasSelection: true })).toEqual({
       type: "bumpZOrder",
       delta: -1,
     });
+    expect(dispatch({ key: "[" }, { hasSelection: true })).toBeNull();
   });
-  it("选中态 ] → bumpZOrder +1", () => {
-    expect(dispatch({ key: "]" }, { hasSelection: true })).toEqual({
+  it("选中态 Alt+] → bumpZOrder +1，裸 ] 留给时间轴", () => {
+    expect(dispatch({ key: "]", altKey: true }, { hasSelection: true })).toEqual({
       type: "bumpZOrder",
       delta: 1,
     });
+    expect(dispatch({ key: "]" }, { hasSelection: true })).toBeNull();
   });
   it("选中态 L → toggleShapeFlag is_locked", () => {
     expect(dispatch({ key: "l" }, { hasSelection: true })).toEqual({
@@ -772,8 +788,6 @@ describe("dispatchKey · threed stage isolation", () => {
       { key: "t" },
       { key: "Delete" },
       { key: "Backspace" },
-      { key: "Tab" },
-      { code: "Backquote", key: "`" },
       { key: "ArrowRight", altKey: true },
       { key: "z", ctrlKey: true },
       { key: "y", ctrlKey: true },
@@ -801,6 +815,18 @@ describe("dispatchKey · threed stage isolation", () => {
     expect(dispatch({ key: "Escape" }, threeDCtx)).toEqual({ type: "cancel" });
     expect(dispatch({ key: "2" }, threeDCtx)).toEqual({ type: "setClassByDigit", idx: 1 });
     expect(dispatch({ key: "2" }, { ...threeDCtx, pendingActive: true })).toBeNull();
+    expect(dispatch({ key: "Tab" }, threeDCtx)).toEqual({
+      type: "imageCycleInCategory",
+      dir: 1,
+    });
+    expect(dispatch({ key: "Tab", shiftKey: true }, threeDCtx)).toEqual({
+      type: "imageCycleInCategory",
+      dir: -1,
+    });
+    expect(dispatch({ code: "Backquote", key: "`" }, threeDCtx)).toEqual({
+      type: "imageStepCategory",
+      dir: 1,
+    });
   });
 
   it("advertises Blender-style G / R / T gizmo shortcuts in HOTKEYS", () => {

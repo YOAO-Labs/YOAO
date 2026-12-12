@@ -216,18 +216,20 @@ export function resolveThreeDTransformModeKey(
 }
 
 export function isReadOnlyBlockedThreeDKey(
-  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey">,
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey"> & { altKey?: boolean },
 ): boolean {
   const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey) {
     return (
       ["z", "y", "v", "d", "enter"].includes(key) ||
-      (event.shiftKey && (key === "arrowleft" || key === "arrowright"))
+      (!event.altKey && event.shiftKey && (key === "arrowleft" || key === "arrowright"))
     );
   }
   return (
-    ["b", "p", "g", "r", "t", "q", "l", "h", "enter", "delete", "backspace"].includes(key) ||
-    (event.shiftKey && (key === "arrowleft" || key === "arrowright" || key === "f"))
+    ["b", "p", "g", "r", "t", "q", "l", "h", "o", "enter", "delete", "backspace"].includes(key) ||
+    (!event.altKey &&
+      event.shiftKey &&
+      (key === "arrowleft" || key === "arrowright" || key === "f"))
   );
 }
 

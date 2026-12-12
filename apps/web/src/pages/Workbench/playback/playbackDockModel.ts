@@ -122,6 +122,13 @@ export interface PlaybackDockLayout {
   height: number;
 }
 
+export interface SceneHeaderContext {
+  sceneId: string;
+  sceneName: string | null;
+  currentFrame: number;
+  frameCount: number;
+}
+
 export type TimelineDetailTab = "annotations" | "tracks";
 export type TimelineTab = "overview" | TimelineDetailTab;
 

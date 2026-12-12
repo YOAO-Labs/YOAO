@@ -16,6 +16,15 @@ import type { VideoStageControls } from "../../stage/videoStageControls";
 import type { TrackFilter } from "../../stage/VideoTrackPanel";
 import type { VideoTimelineChapterControls } from "../../stage/videoTimelineTypes";
 import { TOOL_REGISTRY } from "../../stage/tools";
+import { videoToolMeta } from "../../shell/ToolDock";
+import { SceneTracksSection } from "../../shell/SceneTracksSection";
+import type { SceneHeaderContext } from "../../playback/playbackDockModel";
+import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
+import type {
+  ThreeDHistoryBridge,
+  ThreeDTrackActionsBridge,
+} from "../../stages/three-d/ThreeDWorkbench";
+import type { ThreeDViewportStatusProps } from "../../stages/three-d/ThreeDViewportStatus";
 import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
 import type { ToolUnitId } from "@/constants/toolUnits";
 import type { StageKind } from "../../stages/types";
@@ -122,6 +131,23 @@ export interface BuildWorkbenchLayoutPropsParams {
   isLockedForActions: boolean;
   scenePlaybackActive: boolean;
   setScenePlayback: (active: boolean) => void;
+  sceneHeaderContext: SceneHeaderContext | null;
+  onSceneContextChange: (ctx: SceneHeaderContext | null) => void;
+  sceneTimelineSnapshot: SceneTimelineSnapshot | null;
+  onSceneTimelineSnapshotChange: (snapshot: SceneTimelineSnapshot | null) => void;
+  sceneTrackNumbers: ReadonlyMap<string, number>;
+  sceneQueueContext: {
+    sceneName: string | null;
+    frameCount: number;
+    frameIndexByTaskId: ReadonlyMap<string, number>;
+  } | null;
+  onImagePlaybackToggleChange: (toggle: (() => void) | null) => void;
+  threeDHistoryBridge: ThreeDHistoryBridge | null;
+  onThreeDHistoryBridgeChange: (bridge: ThreeDHistoryBridge | null) => void;
+  threeDTrackActionsBridge: ThreeDTrackActionsBridge | null;
+  onThreeDTrackActionsBridgeChange: (bridge: ThreeDTrackActionsBridge | null) => void;
+  threeDViewportStatus: ThreeDViewportStatusProps | null;
+  onThreeDViewportStatusChange: (status: ThreeDViewportStatusProps | null) => void;
   scenePropagationPending: boolean;
   pendingWorkbenchWrites: number;
   pendingAnnotationWrites: number;
@@ -343,6 +369,19 @@ export function buildWorkbenchLayoutProps(
     isLockedForActions,
     scenePlaybackActive,
     setScenePlayback,
+    sceneHeaderContext,
+    onSceneContextChange,
+    sceneTimelineSnapshot,
+    onSceneTimelineSnapshotChange,
+    sceneTrackNumbers,
+    sceneQueueContext,
+    onImagePlaybackToggleChange,
+    threeDHistoryBridge,
+    onThreeDHistoryBridgeChange,
+    threeDTrackActionsBridge,
+    onThreeDTrackActionsBridgeChange,
+    threeDViewportStatus,
+    onThreeDViewportStatusChange,
     scenePropagationPending,
     pendingWorkbenchWrites,
     pendingAnnotationWrites,
@@ -466,7 +505,9 @@ export function buildWorkbenchLayoutProps(
             : s.threeDTool === "measure"
               ? "测量"
               : "3D 框"
-          : TOOL_REGISTRY[s.tool].label,
+          : stageKind === "video"
+            ? videoToolMeta(s.videoTool).label
+            : TOOL_REGISTRY[s.tool].label,
       toolIcon:
         stageKind === "3d"
           ? s.threeDTool === "point-mask"
@@ -474,7 +515,9 @@ export function buildWorkbenchLayoutProps(
             : s.threeDTool === "measure"
               ? "ruler"
               : "cube"
-          : TOOL_REGISTRY[s.tool].icon,
+          : stageKind === "video"
+            ? videoToolMeta(s.videoTool).icon
+            : TOOL_REGISTRY[s.tool].icon,
       activeClass: continuousCreation ? continuousCreation.className : s.activeClass,
       recentClasses,
       tasks,
@@ -493,6 +536,7 @@ export function buildWorkbenchLayoutProps(
       onGoToBatchSettings: () => {
         if (projectId) navigate(`/projects/${projectId}/settings?section=batches`);
       },
+      sceneQueueContext,
       width: workspaceUi.leftPx,
       onResize: noopResize,
       widthMin: SIDEBAR_MIN_PX,
@@ -572,6 +616,8 @@ export function buildWorkbenchLayoutProps(
       aiDisabled: dialogProps.aiEntryDisabled,
       aiDisabledReason: aiRouting.aiUnavailableReason,
       isVideoTask,
+      isSceneTask: Boolean(sceneHeaderContext),
+      sceneContext: sceneHeaderContext,
       onToggleTracker: isVideoTask ? seedCollection.toggleDialog : undefined,
       trackerOpen: workspaceUi.workspaceState.videoTrackerVisible,
       trackerRunning: Boolean(seedCollection.trackingJobId),
@@ -606,19 +652,19 @@ export function buildWorkbenchLayoutProps(
       reviewInfoSlot: topbarActions.reviewInfoSlot,
       canUndo:
         stageKind === "3d"
-          ? false
+          ? (threeDHistoryBridge?.canUndo ?? false)
           : interactiveAi.maskToolActive
             ? maskEditor.canUndo
             : history.canUndo,
       canRedo:
         stageKind === "3d"
-          ? false
+          ? (threeDHistoryBridge?.canRedo ?? false)
           : interactiveAi.maskToolActive
             ? maskEditor.canRedo
             : history.canRedo,
       onUndo:
         stageKind === "3d"
-          ? undefined
+          ? threeDHistoryBridge?.undo
           : () => {
               if (interactiveAi.maskToolActive && maskEditor.canUndo) {
                 maskEditor.undo();
@@ -628,7 +674,7 @@ export function buildWorkbenchLayoutProps(
             },
       onRedo:
         stageKind === "3d"
-          ? undefined
+          ? threeDHistoryBridge?.redo
           : () => {
               if (interactiveAi.maskToolActive && maskEditor.canRedo) {
                 maskEditor.redo();
@@ -673,6 +719,12 @@ export function buildWorkbenchLayoutProps(
         onNavigateSceneFrame: navigateScenePreview,
         scenePlaybackActive,
         onScenePlaybackActiveChange: setScenePlayback,
+        onSceneContextChange,
+        onSceneTimelineSnapshotChange,
+        onImagePlaybackToggleChange,
+        onThreeDHistoryBridgeChange,
+        onThreeDTrackActionsBridgeChange,
+        onThreeDViewportStatusChange,
         scenePlaybackBlockedReason: scenePropagationPending
           ? "跨帧操作正在保存，请稍候"
           : !scenePlaybackActive && pendingWorkbenchWrites > 0
@@ -939,6 +991,7 @@ export function buildWorkbenchLayoutProps(
         userBoxes: modeState.diffMode === "raw" ? [] : userBoxes,
         aiBoxes: modeState.diffMode === "final" ? [] : imageActions.aiBoxes,
         spacePan,
+        onSpacePanDragStart: markSpacePanDrag,
         imageViewport,
         setFitTick,
         onAcceptPrediction: imageActions.handleAcceptPrediction,
@@ -1080,6 +1133,7 @@ export function buildWorkbenchLayoutProps(
         ? videoDomain.activeVideoSegment
         : null,
       segmentLeaseError: videoDomain.segmentLeaseError,
+      threeDStatus: stageKind === "3d" ? threeDViewportStatus : null,
     },
     inspector: {
       open: workspaceUi.rightOpen,
@@ -1145,8 +1199,16 @@ export function buildWorkbenchLayoutProps(
       hasMorePredictions,
       isFetchingMorePredictions,
       onFetchMorePredictions,
-      currentFrameIndex: isVideoTask ? s.videoFrameIndex : undefined,
-      onSeekFrame: isVideoTask ? s.setVideoFrameIndex : undefined,
+      currentFrameIndex: isVideoTask
+        ? s.videoFrameIndex
+        : (sceneTimelineSnapshot?.currentFrame ?? undefined),
+      onSeekFrame: isVideoTask
+        ? s.setVideoFrameIndex
+        : sceneTimelineSnapshot
+          ? (frame) => sceneTimelineSnapshot.seekToFrame(frame)
+          : undefined,
+      trackNumbers: sceneTrackNumbers,
+      filterScopeKey: sceneTimelineSnapshot?.sceneId ?? taskId ?? null,
       videoTrackPanel: isVideoTask
         ? (frameFilter) => (
             <div className="contents">
@@ -1160,7 +1222,28 @@ export function buildWorkbenchLayoutProps(
               )}
             </div>
           )
-        : undefined,
+        : sceneTimelineSnapshot
+          ? (frameFilter) => (
+              <SceneTracksSection
+                snapshot={sceneTimelineSnapshot}
+                trackNumbers={sceneTrackNumbers}
+                selectedTrackId={selectedAnnotationForPanel?.track_id ?? null}
+                frameFilter={frameFilter}
+                collapsed={s.trackSectionCollapsed}
+                onToggleCollapsed={() => s.setTrackSectionCollapsed(!s.trackSectionCollapsed)}
+                readOnly={isLockedForActions}
+                onOpenTrackOps={
+                  stageKind === "3d" ? threeDTrackActionsBridge?.openTrackOps : undefined
+                }
+                onPlayObjectLoop={
+                  stageKind === "3d" ? threeDTrackActionsBridge?.togglePlayObjectLoop : undefined
+                }
+                activeLoopTrackId={
+                  stageKind === "3d" ? (threeDTrackActionsBridge?.activeLoopTrackId ?? null) : null
+                }
+              />
+            )
+          : undefined,
     },
     videoChapters: isVideoTask
       ? {
@@ -1194,6 +1277,7 @@ export function buildWorkbenchLayoutProps(
       onCancelRequest: aiRequest.cancel,
       onReviewCandidates: () => workspaceCommands.current?.show("inspector"),
       isVideoTask,
+      isSceneTask: Boolean(sceneHeaderContext),
       confThreshold: s.confThreshold,
       aiTakeoverRate: imageActions.aiTakeoverRate,
       onClose: () => {

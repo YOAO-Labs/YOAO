@@ -468,6 +468,9 @@ export interface Annotation extends AIBox {
   z_order?: number;
   is_locked?: boolean;
   is_hidden?: boolean;
+  track_id?: string | null;
+  scene_track_id?: string | null;
+  temporal_role?: "keyframe" | "derived" | "sample";
   version?: number;
   occluded?: boolean;
   render_key?: string;

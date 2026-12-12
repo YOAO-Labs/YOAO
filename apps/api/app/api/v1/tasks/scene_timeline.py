@@ -131,6 +131,7 @@ async def get_task_scene_timeline(
                 task_id=frame_task.task_id,
                 task_status=frame_task.status,
                 annotation_count=summary.annotation_count if summary else 0,
+                class_counts=summary.class_counts if summary else {},
                 selected_track=occurrence,
                 selected_track_present=selected_track_present,
             )

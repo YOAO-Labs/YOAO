@@ -78,13 +78,16 @@ describe("viewportDisplayRegistry", () => {
     for (const c of controls) allPinned[c.id] = true;
 
     const visible = selectVisibleControlIds(controls, allPinned, 3);
-    expect(visible).toEqual(["pointSize", "pointColor", "threeDView"]);
+    expect(visible).toEqual(["pointSize", "pointColor", "cameraPanels"]);
   });
 
-  it("exposes objectColorMode across all surfaces and media/pixel controls on video", () => {
+  it("exposes objectColorMode across all surfaces (pinned by default), keeps gridOverlay image-only, and excludes trailing navigation placeholders", () => {
     expect(controlsForSurface("image").some((c) => c.id === "objectColorMode")).toBe(true);
     expect(controlsForSurface("video").some((c) => c.id === "objectColorMode")).toBe(true);
     expect(controlsForSurface("3d").some((c) => c.id === "objectColorMode")).toBe(true);
+    expect(defaultPinsForSurface("3d").objectColorMode).toBe(true);
+    expect(controlsForSurface("video").some((c) => c.id === "gridOverlay")).toBe(false);
+    expect(controlsForSurface("image").some((c) => c.id === "gridOverlay")).toBe(true);
     expect(controlsForSurface("video").some((c) => c.id === "mediaEnhance")).toBe(true);
     expect(controlsForSurface("video").some((c) => c.id === "pixelSampling")).toBe(true);
   });

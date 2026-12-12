@@ -9,7 +9,11 @@ import type { SceneMediaAdapter } from "../../playback/sceneMediaAdapter";
 
 const MAX_CACHED_IMAGES = 32;
 
-export function useImageSceneMediaAdapter(): SceneMediaAdapter {
+export interface ImageSceneMediaAdapter extends SceneMediaAdapter {
+  getBufferedImage: (taskId: string) => HTMLImageElement | null;
+}
+
+export function useImageSceneMediaAdapter(): ImageSceneMediaAdapter {
   const queryClient = useQueryClient();
   const loadedRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const inFlightRef = useRef<Set<string>>(new Set());
@@ -115,6 +119,11 @@ export function useImageSceneMediaAdapter(): SceneMediaAdapter {
     inFlightRef.current.clear();
   }, []);
 
+  const getBufferedImage = useCallback(
+    (targetTaskId: string) => loadedRef.current.get(targetTaskId) ?? null,
+    [],
+  );
+
   return useMemo(
     () => ({
       syncWindow,
@@ -122,7 +131,8 @@ export function useImageSceneMediaAdapter(): SceneMediaAdapter {
       isBuffered,
       subscribeBufferUpdates,
       clearWindow,
+      getBufferedImage,
     }),
-    [clearWindow, isBuffered, prefetchFrame, subscribeBufferUpdates, syncWindow],
+    [clearWindow, getBufferedImage, isBuffered, prefetchFrame, subscribeBufferUpdates, syncWindow],
   );
 }

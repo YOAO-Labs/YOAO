@@ -191,7 +191,6 @@ export function useThreeDNavigation({
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const basePsr: Psr =

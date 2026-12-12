@@ -179,6 +179,7 @@ interface BoxListItemProps {
   onChangeClass?: () => void;
   onToggleFlag?: (flag: "is_locked" | "is_hidden") => void;
   orphan?: boolean;
+  trackNumber?: number | null;
   rasterMaskStatus?: RasterMaskRecordStatus;
   onRetryRasterMask?: () => void;
 }
@@ -198,6 +199,7 @@ export function BoxListItem({
   onChangeClass,
   onToggleFlag,
   orphan = false,
+  trackNumber = null,
   rasterMaskStatus,
   onRetryRasterMask,
 }: BoxListItemProps) {
@@ -282,6 +284,9 @@ export function BoxListItem({
     : b.source === "prediction_based"
       ? "AI 采纳"
       : "手动";
+  const temporalRole = !isAi && "temporal_role" in b ? b.temporal_role : undefined;
+  const temporalRoleLabel =
+    temporalRole === "keyframe" ? "关键帧" : temporalRole === "derived" ? "派生" : null;
   return (
     <QueueRow
       data-testid={`box-list-item-${b.id}`}
@@ -294,6 +299,14 @@ export function BoxListItem({
         <circle cx="5" cy="5" r="5" fill={color} />
       </svg>
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5" title={details.join(" · ")}>
+        {!isAi && trackNumber != null && (
+          <span
+            data-testid="box-list-track-number"
+            className="shrink-0 font-mono text-xs leading-none font-medium text-muted-foreground"
+          >
+            #{trackNumber}
+          </span>
+        )}
         <QueueText
           text={displayClassName(b.cls)}
           className={cn(
@@ -301,6 +314,17 @@ export function BoxListItem({
             selected ? "font-semibold" : "font-medium",
           )}
         />
+        {temporalRoleLabel && (
+          <span
+            data-testid="box-list-temporal-role"
+            className={cn(
+              "shrink-0 rounded bg-muted px-1 py-0.5 text-xs leading-none font-medium",
+              temporalRole === "keyframe" ? "text-chart-emerald" : "text-status-info",
+            )}
+          >
+            {temporalRoleLabel}
+          </span>
+        )}
         <span className="hidden shrink-0 text-xs text-muted-foreground @min-[220px]:inline">
           {toolMeta.label}
         </span>

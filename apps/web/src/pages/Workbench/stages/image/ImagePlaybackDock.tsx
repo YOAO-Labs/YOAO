@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { PlaybackDockPreference } from "@/api/auth";
 
@@ -8,42 +8,68 @@ import {
   usePlaybackDockConstraints,
 } from "../../playback/PlaybackDock";
 import {
+  isRunning,
   OVERVIEW_ONLY,
   type PlaybackDockLayout,
+  type SceneHeaderContext,
   type TimelineTabs,
 } from "../../playback/playbackDockModel";
+import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import { usePlaybackShortcuts } from "../../playback/usePlaybackShortcuts";
 import { useScenePlaybackDockModel } from "../../playback/useScenePlaybackDockModel";
 import type { TimelineWindow } from "../../stage/timelineCoords";
-import type { ScenePlaybackFrameState } from "../three-d/useScenePlayback";
-import { useImageSceneMediaAdapter } from "./useImageSceneMediaAdapter";
+import type { ScenePlaybackFrameState, ScenePlaybackTarget } from "../three-d/useScenePlayback";
+import {
+  useImageSceneMediaAdapter,
+  type ImageSceneMediaAdapter,
+} from "./useImageSceneMediaAdapter";
 
 export interface ImagePlaybackDockProps {
   stageRootRef: RefObject<HTMLElement | null>;
   taskId: string | null;
-  hasSelection: boolean;
-  frameReady: boolean;
+  trackId: string | null;
+  selectedTrackLabel?: string | null;
+  frameState: ScenePlaybackFrameState;
   playbackActive?: boolean;
+  committingTarget?: { taskId: string; annotationId: string | null } | null;
   onPlaybackActiveChange?: (active: boolean) => void;
+  onDisplayPlaybackFrame?: (target: ScenePlaybackTarget) => Promise<boolean>;
   playbackBlockedReason?: string | null;
-  onNavigateSceneFrame?: (targetTaskId: string) => Promise<boolean>;
+  onNavigateFrame?: (
+    targetTaskId: string,
+    annotationId: string | null,
+    trackId?: string | null,
+  ) => Promise<boolean>;
+  onSelectTrack?: (trackId: string) => boolean;
   onRetryFrame?: () => void;
+  mediaAdapter?: ImageSceneMediaAdapter;
   dockPreference?: PlaybackDockPreference;
   onDockPreferenceChange?: (next: PlaybackDockPreference) => void;
+  onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
+  onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
+  onPlaybackToggleChange?: (toggle: (() => void) | null) => void;
 }
 
 export function ImagePlaybackDock({
   stageRootRef,
   taskId,
-  hasSelection,
-  frameReady,
+  trackId,
+  selectedTrackLabel,
+  frameState,
   playbackActive = false,
+  committingTarget = null,
   onPlaybackActiveChange,
+  onDisplayPlaybackFrame,
   playbackBlockedReason,
-  onNavigateSceneFrame,
+  onNavigateFrame,
+  onSelectTrack,
   onRetryFrame,
+  mediaAdapter: externalMediaAdapter,
   dockPreference,
   onDockPreferenceChange,
+  onSceneContextChange,
+  onSceneTimelineSnapshotChange,
+  onPlaybackToggleChange,
 }: ImagePlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -56,32 +82,119 @@ export function ImagePlaybackDock({
 
   const [tabs, setTabs] = useState<TimelineTabs>(OVERVIEW_ONLY);
   const [visibleWindow, setVisibleWindow] = useState<TimelineWindow | null>(null);
-  const mediaAdapter = useImageSceneMediaAdapter();
-
-  const frameState = useMemo<ScenePlaybackFrameState>(
-    () => ({ taskId, status: frameReady ? "ready" : "loading" }),
-    [frameReady, taskId],
-  );
+  const fallbackMediaAdapter = useImageSceneMediaAdapter();
+  const mediaAdapter = externalMediaAdapter ?? fallbackMediaAdapter;
 
   const scene = useScenePlaybackDockModel({
     taskId,
-    trackId: null,
+    trackId,
+    selectedTrackLabel,
     frameState,
     playbackActive,
+    committingTarget,
     onPlaybackActiveChange,
+    onDisplayPlaybackFrame,
     playbackBlockedReason,
-    onNavigateFrame: async (targetTaskId) =>
-      onNavigateSceneFrame ? onNavigateSceneFrame(targetTaskId) : false,
+    onNavigateFrame: async (targetTaskId, annotationId, preferredTrackId) =>
+      onNavigateFrame ? onNavigateFrame(targetTaskId, annotationId, preferredTrackId) : false,
+    onSelectTrack,
     onRetryFrame,
     mediaAdapter,
     visibleWindow,
     emitNavigationTrace: false,
   });
 
+  const readyModel = scene.source?.kind === "ready" ? scene.source.model : null;
+  const readyModelRef = useRef(readyModel);
+  readyModelRef.current = readyModel;
+
+  useEffect(() => {
+    if (!onSceneContextChange) return;
+    if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
+      onSceneContextChange({
+        sceneId: scene.sceneId,
+        sceneName: scene.sceneName,
+        currentFrame: scene.currentFrame,
+        frameCount: scene.frameCount,
+      });
+    } else {
+      onSceneContextChange(null);
+    }
+  }, [onSceneContextChange, scene.currentFrame, scene.frameCount, scene.sceneId, scene.sceneName]);
+
+  useEffect(() => () => onSceneContextChange?.(null), [onSceneContextChange]);
+
+  const seekToFrameRef = useRef(scene.seekToFrame);
+  seekToFrameRef.current = scene.seekToFrame;
+  const selectTrackRef = useRef(scene.selectTrack);
+  selectTrackRef.current = scene.selectTrack;
+  const stableSeekToFrame = useCallback(
+    (frameIndex: number, preferredTrackId?: string | null) =>
+      seekToFrameRef.current(frameIndex, preferredTrackId),
+    [],
+  );
+  const stableSelectTrack = useCallback(
+    (targetTrackId: string) => selectTrackRef.current(targetTrackId),
+    [],
+  );
+
+  useEffect(() => {
+    if (!onSceneTimelineSnapshotChange) return;
+    if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
+      onSceneTimelineSnapshotChange({
+        sceneId: scene.sceneId,
+        sceneName: scene.sceneName,
+        currentFrame: scene.currentFrame,
+        sceneStart: scene.sceneStart,
+        sceneEnd: scene.sceneEnd,
+        frameCount: scene.frameCount,
+        frames: scene.timelineFrames,
+        tracks: scene.timelineTracks,
+        seekToFrame: stableSeekToFrame,
+        selectTrack: stableSelectTrack,
+      });
+    } else {
+      onSceneTimelineSnapshotChange(null);
+    }
+  }, [
+    onSceneTimelineSnapshotChange,
+    scene.currentFrame,
+    scene.frameCount,
+    scene.sceneEnd,
+    scene.sceneId,
+    scene.sceneName,
+    scene.sceneStart,
+    scene.timelineFrames,
+    scene.timelineTracks,
+    stableSeekToFrame,
+    stableSelectTrack,
+  ]);
+
+  useEffect(() => () => onSceneTimelineSnapshotChange?.(null), [onSceneTimelineSnapshotChange]);
+
+  useEffect(() => {
+    if (!onPlaybackToggleChange) return;
+    if (!readyModel) {
+      onPlaybackToggleChange(null);
+      return;
+    }
+    onPlaybackToggleChange(() => {
+      const model = readyModelRef.current;
+      if (!model) return;
+      if (isRunning(model.phase)) {
+        model.commands.pause();
+      } else if (model.playBlockedReason === null && model.error?.stopsPlayback !== true) {
+        model.commands.play();
+      }
+    });
+    return () => onPlaybackToggleChange(null);
+  }, [onPlaybackToggleChange, Boolean(readyModel)]);
+
   usePlaybackShortcuts({
-    model: scene.source?.kind === "ready" ? scene.source.model : null,
-    enabled: scene.source?.kind === "ready",
-    allowArrowStep: !hasSelection,
+    model: readyModel,
+    enabled: Boolean(readyModel),
+    allowArrowStep: true,
+    handleSpace: false,
   });
 
   const { maxTimelineHeight, constrainedReason } = usePlaybackDockConstraints(stageRootRef);

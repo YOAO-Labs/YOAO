@@ -1,6 +1,6 @@
 # Scene-Mode Workbenches (3D & Image) Alignment with Video Workbench UI Language
 
-> Status: awaiting approval
+> Status: implemented (Phases 0–3; optional Phase 4 deferred)
 > Release milestone: Not yet determined
 
 ## Goal
@@ -29,7 +29,7 @@ Out of scope:
 
 - Replacing `WorkbenchDockWorkspace` (`dockview-react`) or the 3D shared single-canvas scissor architecture (ADR-0070/0072).
 - Converting 3D Scene or Image Scene backend storage into single-task compact video tracks (N Tasks = N frames with per-task locks, review states, and batch visibility remains authoritative).
-- Backend `SceneTrack` ledger (`split`/`merge`/`mark_absent`/`revert`) or async cross-frame jobs for 2D Image Scenes (optional future backend follow-up; tracked cleanly as an explicit non-goal in Phases 0–4 and separated into an optional Phase 5 note).
+- Backend `SceneTrack` ledger (`split`/`merge`/`mark_absent`/`revert`) or async cross-frame jobs for 2D Image Scenes (optional future backend follow-up; tracked cleanly as an explicit non-goal in Phases 0–3 and separated into an optional Phase 4 note).
 - Backend `conflict_policy: "overwrite"` for 3D cross-frame jobs (owned by [1796949338_cross-frame-overwrite-policy.md](archive/1796949338_cross-frame-overwrite-policy.md)).
 
 ## Hard architectural guardrails (boundaries that MUST NOT be blurred)
@@ -73,12 +73,12 @@ Generalize `VideoTrackContextBar`'s proven compact strip (`h-(--sc-ctrl-h-sm)`, 
    - Enable shared `LoopControls` (`设为起点 / 设为终点 / 清除循环`) in `PlaybackTimeline` for both 3D Scene and Image Scene.
    - Express 3D's `播目标` through the same loop-range primitive (setting loop `[trackFirstFrame, trackLastFrame]` + activating object follow) so Video, 3D Scene, and Image Scene share ONE loop visual band on the Scrubber instead of ad-hoc toggles.
 2. **Populate `class` breakdown lanes for Scene modes**:
-   - Extend `GET /{task_id}/scene-timeline` (or aggregate per-frame class counts already available in the scene timeline window payload) to populate `kind: "class"` lanes so the `标注` tab works identically across Video, 3D Scene, and Image Scene.
+   - Extend `GET /{task_id}/scene-timeline` (and SQL `scene_read_query`) to return per-frame `class_counts` across all active annotations (tracked and untracked) so the `标注` tab works identically and accurately across Video, 3D Scene, and Image Scene.
 3. **Fix `ImagePlaybackDock.tsx` track wiring & local-preview playback**:
    - Pass real `trackId` + `selectedTrackLabel` from the currently selected 2D annotation into `useScenePlaybackDockModel`, enabling selected track highlight, Scrubber frame markers, and `,`/`.`/`[`/`]` track jumps.
    - Adopt 3D's `onDisplayPlaybackFrame` + `committingTarget` pattern in `ImageWorkbench`: during playback, render prefetched `ImageBitmap`/cached frames from `useImageSceneMediaAdapter` locally without calling `selectTask` per tick; commit `selectTask` + reacquire `TaskLock` once on pause (`phase: "committing"`).
 4. **Normalize `trailing` slot**:
-   - Move 3D's `质检` and `跨帧任务` triggers to a clean, uniform right-aligned tool group (or Dockview/topbar entry), keeping transport + frame field + scrubber + rate + loop visually identical across all three modes.
+   - Keep 3D's `质检` and `跨帧任务` triggers in a compact right-aligned `PlaybackDock` trailing tool group (with `播目标` absorbed into the shared loop-range primitive and `TrackContextBar` / track list), keeping transport + frame field + scrubber + rate + loop visually identical across all three modes without crowding `Topbar`.
 
 ### 3. Unified Right & Left Sidebars (`AIInspectorPanel`, `TaskQueuePanel`, `ClassPalette`)
 
@@ -101,25 +101,26 @@ Generalize `VideoTrackContextBar`'s proven compact strip (`h-(--sc-ctrl-h-sm)`, 
    - For 3D Scene and Image Scene tasks, show `scene_name` + `F{frame_index} / {sceneFrameCount}` alongside task navigation (replacing raw queue index alone), and use `"单帧 AI"` instead of `"单图"` when in Image Scene mode.
 3. **Resolve dead / inconsistent `ViewportDisplayHeader` controls**:
    - **Image Scene `neighborOverlay`**: Wire `useNeighborAnnotations` ghost overlays onto `ImageStage` when `isScene && crossFrameOverlayEnabled`, and hide `neighborOverlay` (`return null`) on non-scene single images so users never see a dead control.
-   - **Video `gridOverlay`**: Either implement lightweight grid overlay on `VideoKonvaStage` or remove `"video"` from `gridOverlay.surfaces` in `viewportDisplayRegistry.ts`.
-   - Remove unrendered placeholder entries (`zoomFit`, `threeDView`) from the pin-config popover (or mark them non-pinnable trailing controls) and align default pins (`objectColorMode` pinned across all 3 modes).
+   - **Video `gridOverlay`**: Remove `"video"` from `gridOverlay.surfaces` in `viewportDisplayRegistry.ts` (`gridOverlay` controls 2D image `snapToGrid`, which Video does not have).
+   - Remove unrendered trailing placeholder entries (`zoomFit`, `threeDView`) from the pinnable `viewportDisplayRegistry.ts` specs (they remain permanent `trailingSlot` navigation controls) and align default pins (`objectColorMode` pinned across all 3 modes).
    - Unify 3D Undo/Redo into the standard `Topbar` history hook contract instead of the sideband `threeDHistoryBridge` override in `WorkbenchLayout.tsx`.
 
 ### 5. Unified Temporal Shortcut Matrix
 
 Fix all active keybinding conflicts and align muscle memory across Video, 3D Scene, and Image Scene:
 
-| Key                 | Unified behavior across Video / 3D Scene / Image Scene                                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`Space`**         | Short tap toggles play/pause whenever a timeline dock is active (Video, 3D Scene, Image Scene); hold + drag pans 2D canvas (reuse Video's `videoSpaceDown` + `markSpacePanDrag` in Image Scene). |
-| **`← / →`**         | Step previous / next frame (or sampling grid in Video; camera cycle when 3D enlarged camera modal is open). _(See Open Decision #2 for Image Scene when an annotation is selected.)_             |
-| **`, / .`**         | Jump to previous / next track keyframe (Video & 3D Scene) or previous / next frame containing the selected track (Image Scene).                                                                  |
-| **`Home / End`**    | Jump to first / last frame of selected track when a track is selected; otherwise jump to first / last frame of the video or scene (fixing Video's current unselected no-op).                     |
-| **`[ / ]`**         | Jump to selected track segment start / end boundaries across Video, 3D Scene, and Image Scene (moving 2D z-order bump to `Alt+[/]` or scoping bare `[/]` cleanly when in a scene).               |
-| **`Alt + ← / →`**   | Canonical cross-frame propagate (previous / next scene frame) in **both** Image Scene and 3D Scene (resolving the current `Shift` vs `Alt` inversion; see Open Decision #1).                     |
-| **`Tab` / `` ` ``** | Cycle annotations within section / across sections (`AI 待审 → 人工 → 轨迹`) across **all three** stages (adding 3D Scene support).                                                              |
-| **`O`**             | Toggle outside / absent on selected track (Video toggles `outside`; 3D Scene opens `TrackOperationsPanel` pre-targeted to `mark_absent` / `resume` when a `SceneTrack` is selected).             |
-| **DOM guards**      | Replace stale `[data-scene-timeline]` selectors in `useWorkbenchHotkeys.ts:154` and `hotkeys.ts:54` with `[data-playback-dock]`.                                                                 |
+| Key                 | Unified behavior across Video / 3D Scene / Image Scene                                                                                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Space`**         | Short tap toggles play/pause whenever a timeline dock is active (Video, 3D Scene, Image Scene); hold + drag pans 2D canvas (reuse Video's `videoSpaceDown` + `markSpacePanDrag` in Image Scene).                                    |
+| **`← / →`**         | Step previous / next frame across Video, 3D Scene, and Image Scene even when an object is selected (sampling grid in Video; camera cycle when 3D enlarged camera modal is open). Non-scene single images keep bare `←/→` 1px nudge. |
+| **`, / .`**         | Jump to previous / next track keyframe (Video & 3D Scene) or previous / next frame containing the selected track (Image Scene).                                                                                                     |
+| **`Home / End`**    | Jump to first / last frame of selected track when a track is selected; otherwise jump to first / last frame of the video or scene (fixing Video's current unselected no-op).                                                        |
+| **`[ / ]`**         | Jump to selected track segment start / end boundaries across Video, 3D Scene, and Image Scene (when a tracked object is selected); move 2D z-order bump to `Alt+[/]`; keep bare `[/]` for AI confidence threshold when unselected.  |
+| **`Shift + ← / →`** | Canonical cross-frame propagate (previous / next scene frame, without `Alt`) in **both** 3D Scene and Image Scene (3D batch propagate stays `Mod+Shift+←/→`; fixes existing 3D `Alt+Shift+←/→` collision).                          |
+| **`Alt + Arrows`**  | Canonical 4-way fine box nudge in **both** 3D Scene (`0.05m`) and Image Scene (`1px`); **`Alt + Shift + Arrows`** = coarse nudge (`0.25m` in 3D, `10px` in Image Scene). Non-scene single images keep bare/`Shift` arrows.          |
+| **`Tab` / `` ` ``** | Cycle annotations within section / across sections (`AI 待审 → 人工 → 轨迹`) across **all three** stages (adding 3D Scene support).                                                                                                 |
+| **`O`**             | Toggle outside / absent on selected track (Video toggles `outside`; 3D Scene opens `TrackOperationsPanel` pre-targeted to `mark_absent` / `resume` when a `SceneTrack` is selected).                                                |
+| **DOM guards**      | Replace stale `[data-scene-timeline]` selectors in `useWorkbenchHotkeys.ts:154` and `hotkeys.ts:54` with `[data-playback-dock]`.                                                                                                    |
 
 ## Staged execution plan
 
@@ -131,21 +132,33 @@ Fix all active keybinding conflicts and align muscle memory across Video, 3D Sce
 | **Phase 3**                    | Unified `Inspector` (`AI 待审 / 人工 / 轨迹`), `#N` badges, 2D neighbor ghosts & `TaskQueue` scene cues | `state/transforms.ts`, `shell/BoxListItem.tsx`, `shell/AIInspectorPanel.tsx`, new `shell/SceneTracksSection.tsx`, `shell/TaskQueuePanel.tsx`, `stages/image/ImageWorkbench.tsx`, `stage/ImageStage.tsx`, `stages/three-d/ThreeDWorkbench.tsx`                                                                                                        | (1) `annotationToBox` preserves `track_id`, `scene_track_id`, `temporal_role`. (2) 3D Scene and Image Scene Inspectors display `#N` + `temporal_role` chips, `全部 / 当前帧` filter, and collapsible `轨迹` section with jump/select/lifecycle entry. (3) Image Scene `neighborOverlay` renders real ghost boxes from neighbor frames (and hides cleanly on non-scene images). (4) `TaskQueuePanel` displays scene/frame indicators without breaking virtualized row height; 3D gains `Tab`/`` ` `` object cycling. |
 | **Phase 4 (Optional backend)** | First-class 2D Image Scene `SceneTrack` & batch propagate/interpolate                                   | `apps/api/app/services/labeling_cross_frame_writes.py`, `apps/api/app/api/v1/tasks/track_operations.py`, OpenAPI + SDK                                                                                                                                                                                                                               | Extends `SceneTrack` creation (`temporal_role: keyframe/derived`), batch propagate, and track lifecycle operations (`split`/`merge`/`mark_absent`/`terminate`) to 2D Image Scene geometries. Kept strictly optional and decoupled from Phases 0–3.                                                                                                                                                                                                                                                                  |
 
-## Open decisions (confirm before implementation)
+## Confirmed decisions (2026-12-12)
 
-1. **`Alt + ←/→` vs. `Shift + ←/→` between 3D Scene and Image Scene**:
-   - Currently Image Scene uses `Alt+←/→` to propagate and `Shift+←/→` for 10px nudge, while 3D Scene uses `Shift+←/→` to propagate and `Alt+←/→` for 3D box nudge.
-   - **Recommendation**: Standardize **`Alt+←/→`** as cross-frame propagate in both Image Scene and 3D Scene (matching the user guide), move 3D box fine nudge to `Shift+Arrow` (or keep `Alt+Arrow` for 3D nudge when `Shift` is not held and use `Shift+←/→` for propagate in BOTH Image Scene and 3D Scene while moving 2D 10px nudge to `Alt+Arrow`!). Which pair do you want as the canonical cross-modal rule?
-2. **Bare `← / →` in Image Scene when an annotation is selected**:
-   - In Video and 3D Scene, `← / →` always steps frames even when an object is selected. In Image Scene today, `← / →` nudges the selected 2D box by `1px`, forcing users to press `Esc` before stepping frames.
-   - **Recommendation**: Make bare `← / →` step frames in Image Scene (matching Video & 3D Scene), and keep box nudging on modifier + arrows (`Shift` / `Alt` per Decision #1), while preserving bare `← / →` 1px nudge on non-scene single images. Confirm?
-3. **`ThreeDViewportStatus` placement**:
-   - Moving renderer backend (`WebGPU` / `Legacy WebGL2`) and point/box counts from `ViewportDisplayHeader.trailingSlot` into `StatusBar` frees `ViewportDisplayHeader` for display controls and matches Video/Image telemetry layout. Confirm this move (it touches the uncommitted `ThreeDViewportStatus.tsx` currently in your working tree)?
-4. **Phase 4 (Backend `SceneTrack` for Image Scene)**:
-   - Should we keep this initiative focused on **Phases 0–3** (pure frontend + lightweight `scene-timeline` class counts) first, and treat backend 2D `SceneTrack` lifecycle operations as a separate follow-up?
+1. **Cross-frame propagate vs. box nudge**: Standardize **`Shift + ←/→`** (without `Alt`) as cross-frame propagate in both 3D Scene and Image Scene (preserving 3D's `Mod+Shift+←/→` batch propagate), and standardize **`Alt + Arrows`** as fine box nudge / **`Alt + Shift + Arrows`** as coarse box nudge across both 3D Scene and Image Scene (fixing the existing 3D `Alt+Shift+←/→` collision).
+2. **Bare `← / →` in Image Scene when selected**: Always step frames in Image Scene (matching Video & 3D Scene); route Image Scene 4-way nudge through `Alt + Arrows` / `Alt + Shift + Arrows`, while keeping non-scene single images unchanged (bare `1px` / `Shift 10px`).
+3. **`ThreeDViewportStatus` placement**: Move renderer backend (`WebGPU` / `WebGL2 fallback`) and point/box/neighbor telemetry from `ViewportDisplayHeader.trailingSlot` into `StatusBar`, keeping `ThreeDViewportNotice` inside the viewport for errors.
+4. **Phase 4 scope**: Execute **Phases 0–3** in this initiative; defer backend 2D `SceneTrack` ledger and batch propagate/lifecycle operations (Phase 4) to a separate follow-up.
+5. **Scene timeline `标注` (`class`) lanes data source**: Extend `GET /{task_id}/scene-timeline` and SQL `scene_read_query` to return per-frame `class_counts` across all active annotations (tracked and untracked) so totals match the overview density lane.
+6. **Image Scene `[ / ]` conflict**: When a tracked object is selected in Image Scene, bare `[ / ]` jumps track segment boundaries; move 2D z-order bump to **`Alt + [ / ]`** across 2D image editing; keep bare `[ / ]` for AI confidence threshold adjustment when nothing is selected.
+7. **3D `PlaybackDock` trailing controls**: Fold `播目标` into the shared loop-range primitive and `TrackContextBar`/track list; keep `质检` and `跨帧任务` as a compact 2-button right-aligned trailing group on 3D `PlaybackDock` instead of crowding `Topbar`.
+8. **`ViewportDisplayHeader` registry cleanup**: Remove `"video"` from `gridOverlay.surfaces` (since `gridOverlay` binds `image.snapToGrid`) and remove unrendered `zoomFit` and `threeDView` placeholder entries from the pinnable registry (keeping them fixed in `trailingSlot`).
 
 ## Verification & documentation checklist
 
 - **Automated checks**: `pnpm --filter web typecheck`, `pnpm --filter web lint:css-tokens`, targeted Vitest suites (`playback/`, `shell/TrackContextBar`, `shell/ViewportDisplayHeader`, `shell/AIInspectorPanel`, `state/useWorkbenchHotkeys`, `stages/image/`, `stages/three-d/`), plus backend `pytest` for any `scene-timeline` class-count extension.
 - **Live browser verification (`agent-browser`)**: Side-by-side visual & interactive verification across **Video**, **3D Scene (`nuScenes mini`)**, and **Image Scene** projects covering `PlaybackDock` (loop, track lane select, local-preview playback), `TrackContextBar`, `Inspector` (`AI 待审 / 人工 / 轨迹`), `ViewportDisplayHeader`, and unified hotkeys — plus the `AGENTS.md` Design Gate (zero nested cards, single-row idle bars).
 - **Documentation**: Update `CHANGELOG.md`, `YOAO-Labs/YOAO-Docs` (`user-guide/workbench/index.md`, `3d-box.md`, `pointcloud-view.md`, `pointcloud-crossframe.md`, `video-track.md`, `dev/concepts/workbench-shell.md`, and `pnpm gen` for `hotkeys.generated.md`).
+
+## Outcome
+
+- **Implemented scope (Phases 0–3)**:
+  - **Phase 0**: Cleaned up `viewportDisplayRegistry.ts` (v7 pin migration, `objectColorMode` default-pinned across all 3 surfaces, removed `"video"` from `gridOverlay` and unrendered `zoomFit`/`threeDView` placeholders), fixed Video `ClassPalette` active tool sync and unselected `Home`/`End` fallback, moved `ThreeDViewportStatus` into `StatusBar`, added `SceneHeaderContext` to `Topbar` (with `"单帧"` AI label for Image Scene), replaced stale `[data-scene-timeline]` guards with `[data-playback-dock]`, and aligned temporal shortcuts (`Space` tap=play / hold=pan in Image Scene, `Shift+←/→` propagate without `Alt`, `Alt+Arrows` / `Alt+Shift+Arrows` box nudge in 3D & Image Scene, bare `←/→` frame step and `[ / ]` track jumps in Image Scene, `Alt+[ / ]` 2D z-order, 3D `O` absent/track-ops shortcut and `Tab`/`` ` `` cycling).
+  - **Phase 1**: Added Alembic migration `bo0548` + `class_counts` on `GET /api/v1/tasks/{task_id}/scene-timeline` (regenerated OpenAPI snapshot + web client), wired `class` breakdown lanes, `commands.selectObject`, unified `commands.setLoop` (`LoopControls` + 3D `playObjectLoop`), compact 2-button 3D `PlaybackDock` trailing group (`质检` + `跨帧任务`), and `ImagePlaybackDock` real `trackId` + local-preview-then-commit playback (`onDisplayPlaybackFrame`).
+  - **Phase 2**: Extracted shared single-row `TrackContextBar` (`shell/TrackContextBar.tsx`) + `resolveSceneTrackJumpTargets`, refactored `VideoTrackContextBar` onto it, mounted `TrackContextBar` beneath `ViewportDisplayHeader` in `ThreeDWorkbench` and `ImageWorkbench` (hidden on non-scene single images), and added cross-frame propagate actions to the Image Scene canvas context menu.
+  - **Phase 3**: Preserved `track_id` / `scene_track_id` / `temporal_role` in `annotationToBox`, added `#N` + `temporal_role` badges to `BoxListItem`, built collapsible `SceneTracksSection` (`轨迹`) and `全部 / 当前帧` filtering in `AIInspectorPanel`, added scene/frame (`F{n}`) badges to `TaskQueuePanel`, and wired 2D neighbor ghost boxes (`useNeighborAnnotations` + Konva non-listening layer) behind `neighborOverlay` in Image Scene (hidden on non-scene images).
+- **Deferred**: Optional Phase 4 (first-class backend 2D Image Scene `SceneTrack` ledger & async batch propagate/lifecycle ops).
+- **Verification**:
+  - Frontend typecheck, full ESLint + CSS token + filter/shell/async/pagination checks, comment ratchet, Python ruff, OpenAPI check, Alembic migration policy suite, and Vitest Workbench suites passed.
+  - Live `agent-browser` verification + `AGENTS.md` Design Gate passed with zero runtime/console errors across 3D Scene (`P-PC-DEV` nuScenes mini), Video (`P-VIDEO-DEV`), Image Scene (`P-6`), and non-scene Image (`P-COCO8`). Live testing caught and resolved two runtime bugs (conditional `useMemo` hooks after early returns in `useWorkbenchShellModel.tsx` and bridge callback identity churn causing infinite re-renders in `ThreeDWorkbench`/`useScenePlaybackDockModel`) plus two Design Gate polish fixes (single-row `TrackContextBar` overflow and non-wrapping `视野内` icon toggle in `AIInspectorPanel`).
+  - **Local dev environment & docs sync**: Applied Alembic migration `bo0548` to local dev DB (`alembic_version = bo0548`, verified `yoao_dev_app` `EXECUTE` grant and live `scene_read_query` returning per-frame `class_counts`), restarted `local.ai-annotation-platform.api` (`/health/db`, `/health/redis`, `/health/minio` healthy, live OpenAPI serving `class_counts`), and synchronized user/developer docs + regenerated `hotkeys.generated.md`, `openapi.json`, and `changelog` in `YOAO-Docs`.
+  - **Remaining follow-up**: Database-backed backend `pytest` (`apps/api/tests/test_scene_timeline_endpoint.py`) still requires disposable test DB credentials (`TEST_DATABASE_URL` / `MIGRATION_DATABASE_URL`) when run outside CI.

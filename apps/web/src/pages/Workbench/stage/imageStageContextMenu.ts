@@ -35,6 +35,8 @@ interface BuildImageContextMenuItemsArgs {
   ) => void;
   secondaryBarHidden?: boolean;
   onToggleSecondaryBar?: () => void;
+  canCrossFramePropagate?: boolean;
+  onCrossFramePropagate?: (direction: "next" | "prev") => void;
 }
 
 export function didImageContextMenuDrag(
@@ -86,6 +88,8 @@ export function buildImageContextMenuItems({
   onPatchFlag,
   secondaryBarHidden,
   onToggleSecondaryBar,
+  canCrossFramePropagate = false,
+  onCrossFramePropagate,
 }: BuildImageContextMenuItemsArgs): DropdownItem[] {
   const locked = Boolean(annotation.is_locked);
   const hidden = Boolean(annotation.is_hidden);
@@ -110,7 +114,31 @@ export function buildImageContextMenuItems({
     joinableSelected.length < 2 ||
     !joinableSelected.some((item) => item.id === annotation.id);
 
-  const items: DropdownItem[] = [
+  const items: DropdownItem[] = [];
+
+  if (canCrossFramePropagate && onCrossFramePropagate) {
+    items.push(
+      {
+        id: "propagate-next",
+        label: "延续到下一帧",
+        icon: "chevRight",
+        kbd: "Shift+→",
+        disabled: shapeMutationDisabled,
+        onSelect: () => onCrossFramePropagate("next"),
+      },
+      {
+        id: "propagate-prev",
+        label: "延续到上一帧",
+        icon: "chevLeft",
+        kbd: "Shift+←",
+        disabled: shapeMutationDisabled,
+        onSelect: () => onCrossFramePropagate("prev"),
+      },
+      { id: "propagate-divider", divider: true, label: "" },
+    );
+  }
+
+  items.push(
     {
       id: "class",
       label: "改类别",
@@ -148,7 +176,7 @@ export function buildImageContextMenuItems({
       disabled: cropDisabled,
       onSelect: () => onCropSelected?.(annotation.id),
     },
-  ];
+  );
 
   if (
     onSlicePolygon &&

@@ -2143,7 +2143,11 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     useEffect(() => {
       const isInputFocused = (el: EventTarget | null) =>
         el instanceof HTMLElement &&
-        (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable ||
+          Boolean(el.closest('[role="slider"], [role="combobox"], [role="listbox"]')));
       const onKeyDown = (e: KeyboardEvent) => {
         if (isWorkbenchInteractionBlocked(e)) return;
         if (isInputFocused(e.target)) return;
@@ -2165,29 +2169,28 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           return;
         }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key !== "Home" && e.key !== "End") return;
         const track = selectedManagedTrack;
-        if (!track) return;
-        const frames =
-          track.geometry.type === "video_track_mask"
+        const frames = track
+          ? track.geometry.type === "video_track_mask"
             ? visibleKeyframesForTimeline(track.geometry).map((keyframe) => keyframe.frame_index)
-            : track.geometry.keyframes.map((keyframe) => keyframe.frame_index);
+            : track.geometry.keyframes.map((keyframe) => keyframe.frame_index)
+          : [];
         if (e.key === "Home") {
-          const frame = frames.length > 0 ? Math.min(...frames) : null;
-          if (frame == null) return;
+          const fallback = segmentRange ? segmentRange.workStartFrame : 0;
+          const frame = frames.length > 0 ? Math.min(...frames) : fallback;
           e.preventDefault();
           seekToFrame(frame, { recordHistory: true });
           return;
         }
-        if (e.key === "End") {
-          const frame = frames.length > 0 ? Math.max(...frames) : null;
-          if (frame == null) return;
-          e.preventDefault();
-          seekToFrame(frame, { recordHistory: true });
-        }
+        const fallback = segmentRange ? segmentRange.workEndFrame : maxFrame;
+        const frame = frames.length > 0 ? Math.max(...frames) : fallback;
+        e.preventDefault();
+        seekToFrame(frame, { recordHistory: true });
       };
       window.addEventListener("keydown", onKeyDown, true);
       return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [fitViewport, seekToFrame, selectedManagedTrack, setActualSize]);
+    }, [fitViewport, maxFrame, seekToFrame, segmentRange, selectedManagedTrack, setActualSize]);
 
     const seekManagedKeyframe = useCallback(
       (dir: -1 | 1, options?: { recordHistory?: boolean }) => {

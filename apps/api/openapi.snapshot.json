@@ -49685,6 +49685,13 @@
             "title": "Annotation Count",
             "type": "integer"
           },
+          "class_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Class Counts",
+            "type": "object"
+          },
           "frame_index": {
             "title": "Frame Index",
             "type": "integer"

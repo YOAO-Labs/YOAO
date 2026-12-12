@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -68,6 +68,7 @@ class SceneFrameIndexInconsistent(ValueError):
 @dataclass(frozen=True)
 class SceneTimelineAnnotationSummary:
     annotation_count: int
+    class_counts: dict[str, int] = field(default_factory=dict)
     selected_annotation_id: uuid.UUID | None = None
     selected_source: str | None = None
     selected_class_name: str | None = None
@@ -120,6 +121,7 @@ async def get_scene_timeline_annotation_summaries(
     return {
         row.task_id: SceneTimelineAnnotationSummary(
             annotation_count=row.annotation_count,
+            class_counts=dict(row.class_counts),
             selected_annotation_id=row.selected_annotation_id,
             selected_source=row.selected_source,
             selected_class_name=row.selected_class_name,

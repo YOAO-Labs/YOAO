@@ -86,6 +86,7 @@ async def _add_annotation(
     project,
     user_id,
     annotation_type="box_3d",
+    class_name="car",
     track_id=None,
     active=True,
     cancelled=False,
@@ -97,7 +98,7 @@ async def _add_annotation(
         source="manual",
         annotation_type=annotation_type,
         tool_unit_id="lidar_box_3d",
-        class_name="car",
+        class_name=class_name,
         geometry=_box3d(),
         track_id=track_id,
         is_active=active,
@@ -135,6 +136,7 @@ async def test_scene_timeline_returns_window_density_and_selected_track(
         project=project,
         user_id=user.id,
         annotation_type="bbox",
+        class_name="pedestrian",
     )
     await _add_annotation(
         db_session,
@@ -161,6 +163,7 @@ async def test_scene_timeline_returns_window_density_and_selected_track(
     assert body["populated_frame_count"] == 5
     assert [frame["frame_index"] for frame in body["frames"]] == [1, 2, 3]
     assert body["frames"][0]["annotation_count"] == 3
+    assert body["frames"][0]["class_counts"] == {"car": 2, "pedestrian": 1}
     assert body["frames"][0]["selected_track"] == {
         "annotation_id": str(selected.id),
         "source": "manual",
@@ -169,6 +172,7 @@ async def test_scene_timeline_returns_window_density_and_selected_track(
     }
     assert body["frames"][0]["selected_track_present"] is False
     assert body["frames"][1]["annotation_count"] == 0
+    assert body["frames"][1]["class_counts"] == {}
     assert body["frames"][1]["selected_track"] is None
 
 

@@ -70,6 +70,7 @@ class SceneTimelineFrameSummary(BaseModel):
     task_id: UUID | None = None
     task_status: str | None = None
     annotation_count: int = 0
+    class_counts: dict[str, int] = Field(default_factory=dict)
     selected_track: SceneTimelineTrackOccurrence | None = None
     selected_track_present: bool | None = None
 

@@ -1,9 +1,25 @@
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import type { PlaybackDockPreference } from "@/api/auth";
+import { tasksApi } from "@/api/tasks";
+import { useNeighborAnnotations } from "@/hooks/useNeighborAnnotations";
+import { taskOptions } from "@/hooks/workbenchOpeningQueries";
 import { useAuthStore } from "@/stores/authStore";
 import { ImagePlaybackDock } from "./ImagePlaybackDock";
+import { useImageSceneMediaAdapter } from "./useImageSceneMediaAdapter";
+import type { SceneHeaderContext } from "../../playback/playbackDockModel";
+import {
+  resolveSceneTrackJumpTargets,
+  type SceneTimelineSnapshot,
+} from "../../playback/sceneTrackContext";
+import { TrackContextBar, type TrackContextAction } from "../../shell/TrackContextBar";
+import { classColor, getTrackColor } from "../../stage/colors";
+import { shortTrackId } from "../../stage/videoStageGeometry";
+import { syncStableSceneTrackNumbers } from "../three-d/geometry/sceneTrackNumbers";
+import type { ScenePlaybackFrameState, ScenePlaybackTarget } from "../three-d/useScenePlayback";
+import { annotationToBox } from "../../state/transforms";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import type { CommentCanvasDrawing } from "@/api/comments";
 import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
@@ -79,6 +95,7 @@ export interface ImageWorkbenchProps {
   userBoxes: Annotation[];
   aiBoxes: AiBox[];
   spacePan: boolean;
+  onSpacePanDragStart?: () => void;
   imageViewport: ImageViewportStore;
   fitTick: number;
   setFitTick: React.Dispatch<React.SetStateAction<number>>;
@@ -173,8 +190,12 @@ export interface ImageWorkbenchProps {
   onPlaybackActiveChange?: (active: boolean) => void;
   playbackBlockedReason?: string | null;
   onNavigateSceneFrame?: (targetTaskId: string) => Promise<boolean>;
+  onCrossFramePropagate?: (direction: "next" | "prev") => void;
   playbackDock?: PlaybackDockPreference;
   onPlaybackDockChange?: (next: PlaybackDockPreference) => void;
+  onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
+  onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
+  onPlaybackToggleChange?: (toggle: (() => void) | null) => void;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
@@ -209,6 +230,7 @@ export function ImageWorkbench({
   userBoxes,
   aiBoxes,
   spacePan,
+  onSpacePanDragStart,
   imageViewport,
   fitTick,
   setFitTick,
@@ -275,14 +297,351 @@ export function ImageWorkbench({
   onPlaybackActiveChange,
   playbackBlockedReason,
   onNavigateSceneFrame,
+  onCrossFramePropagate,
   playbackDock,
   onPlaybackDockChange,
+  onSceneContextChange,
+  onSceneTimelineSnapshotChange,
+  onPlaybackToggleChange,
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ImageWorkbenchProps) {
   const vp = useStore(imageViewport);
   const setVp = imageViewport.setState;
   const stageRootRef = useRef<HTMLDivElement>(null);
+  const mediaAdapter = useImageSceneMediaAdapter();
+  const [sceneTimelineSnapshot, setSceneTimelineSnapshot] = useState<SceneTimelineSnapshot | null>(
+    null,
+  );
+  const trackNumberRegistryRef = useRef<{ sceneId: string | null; map: Map<string, number> }>({
+    sceneId: null,
+    map: new Map(),
+  });
+  const handleSceneTimelineSnapshotChange = useCallback(
+    (snapshot: SceneTimelineSnapshot | null) => {
+      setSceneTimelineSnapshot(snapshot);
+      onSceneTimelineSnapshotChange?.(snapshot);
+    },
+    [onSceneTimelineSnapshotChange],
+  );
+  const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const playbackDisplayTargetRef = useRef<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const [committingTarget, setCommittingTarget] = useState<{
+    taskId: string;
+    annotationId: string | null;
+  } | null>(null);
+  const pendingTimelineSelectionRef = useRef<{
+    taskId: string;
+    annotationId: string | null;
+    trackId?: string | null;
+  } | null>(null);
+  const pauseCommitIdRef = useRef(0);
+  const committingPauseRef = useRef(false);
+  const onPlaybackActiveChangeRef = useRef(onPlaybackActiveChange);
+  onPlaybackActiveChangeRef.current = onPlaybackActiveChange;
+  useEffect(
+    () => () => {
+      if (committingPauseRef.current) {
+        committingPauseRef.current = false;
+        onPlaybackActiveChangeRef.current?.(false);
+      }
+    },
+    [],
+  );
+
+  const handlePlaybackActiveChange = useCallback(
+    (nextActive: boolean) => {
+      if (nextActive) {
+        pauseCommitIdRef.current += 1;
+        committingPauseRef.current = false;
+        setCommittingTarget(null);
+        onPlaybackActiveChange?.(true);
+        return;
+      }
+      const target = playbackDisplayTargetRef.current;
+      playbackDisplayTargetRef.current = null;
+      setPlaybackDisplayTarget(null);
+      if (target && target.taskId !== taskId && onNavigateSceneFrame) {
+        const commitId = ++pauseCommitIdRef.current;
+        committingPauseRef.current = true;
+        setCommittingTarget(target);
+        pendingTimelineSelectionRef.current = target;
+        void onNavigateSceneFrame(target.taskId).then(
+          (allowed) => {
+            if (!allowed && pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              committingPauseRef.current = false;
+              if (!allowed) {
+                setCommittingTarget((current) => (current === target ? null : current));
+              }
+              onPlaybackActiveChange?.(false);
+            }
+          },
+          () => {
+            if (pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              committingPauseRef.current = false;
+              setCommittingTarget((current) => (current === target ? null : current));
+              onPlaybackActiveChange?.(false);
+            }
+          },
+        );
+        return;
+      }
+      if (!committingPauseRef.current) {
+        onPlaybackActiveChange?.(false);
+      }
+    },
+    [onNavigateSceneFrame, onPlaybackActiveChange, taskId],
+  );
+
+  const handleDisplayPlaybackFrame = useCallback(async (target: ScenePlaybackTarget) => {
+    const nextTarget = { taskId: target.taskId, annotationId: target.annotationId };
+    playbackDisplayTargetRef.current = nextTarget;
+    setPlaybackDisplayTarget(nextTarget);
+    return true;
+  }, []);
+
+  const handleTimelineNavigate = useCallback(
+    async (targetTaskId: string, annotationId: string | null, preferredTrackId?: string | null) => {
+      if (!onNavigateSceneFrame) return false;
+      const commitId = ++pauseCommitIdRef.current;
+      playbackDisplayTargetRef.current = null;
+      setPlaybackDisplayTarget(null);
+      const nextTarget = {
+        taskId: targetTaskId,
+        annotationId,
+        trackId: preferredTrackId ?? null,
+      };
+      if (playbackActive) {
+        committingPauseRef.current = true;
+        setCommittingTarget(targetTaskId !== taskId ? nextTarget : null);
+      } else {
+        setCommittingTarget(null);
+      }
+      pendingTimelineSelectionRef.current = nextTarget;
+      try {
+        const allowed = await onNavigateSceneFrame(targetTaskId);
+        if (!allowed && pendingTimelineSelectionRef.current === nextTarget) {
+          pendingTimelineSelectionRef.current = null;
+        }
+        return allowed;
+      } finally {
+        if (pauseCommitIdRef.current === commitId) {
+          committingPauseRef.current = false;
+          setCommittingTarget((current) => (current === nextTarget ? null : current));
+          if (playbackActive) onPlaybackActiveChange?.(false);
+        }
+      }
+    },
+    [onNavigateSceneFrame, onPlaybackActiveChange, playbackActive, taskId],
+  );
+
+  const prevPlaybackActiveRef = useRef(playbackActive);
+  useEffect(() => {
+    const wasPlaying = prevPlaybackActiveRef.current;
+    prevPlaybackActiveRef.current = playbackActive;
+    if (wasPlaying && !playbackActive) {
+      const target = playbackDisplayTargetRef.current ?? playbackDisplayTarget;
+      playbackDisplayTargetRef.current = null;
+      if (playbackDisplayTarget) setPlaybackDisplayTarget(null);
+      if (target && target.taskId !== taskId && onNavigateSceneFrame) {
+        const commitId = ++pauseCommitIdRef.current;
+        setCommittingTarget(target);
+        pendingTimelineSelectionRef.current = target;
+        void onNavigateSceneFrame(target.taskId).then(
+          (allowed) => {
+            if (!allowed && pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (!allowed && pauseCommitIdRef.current === commitId) {
+              setCommittingTarget((current) => (current === target ? null : current));
+            }
+          },
+          () => {
+            if (pendingTimelineSelectionRef.current === target) {
+              pendingTimelineSelectionRef.current = null;
+            }
+            if (pauseCommitIdRef.current === commitId) {
+              setCommittingTarget((current) => (current === target ? null : current));
+            }
+          },
+        );
+      }
+    }
+  }, [onNavigateSceneFrame, playbackActive, playbackDisplayTarget, taskId]);
+
+  useEffect(() => {
+    if (committingTarget && taskId === committingTarget.taskId) {
+      setCommittingTarget(null);
+    }
+  }, [committingTarget, taskId]);
+
+  useEffect(() => {
+    const pending = pendingTimelineSelectionRef.current;
+    if (!pending || pending.taskId !== taskId) return;
+    if (pending.annotationId && userBoxes.some((b) => b.id === pending.annotationId)) {
+      pendingTimelineSelectionRef.current = null;
+      onSelectBox(pending.annotationId);
+    } else if (pending.trackId) {
+      const matched = userBoxes.find((b) => b.track_id === pending.trackId);
+      if (matched) {
+        pendingTimelineSelectionRef.current = null;
+        onSelectBox(matched.id);
+      }
+    }
+  }, [onSelectBox, taskId, userBoxes]);
+
+  const effectiveTaskId = playbackDisplayTarget?.taskId ?? committingTarget?.taskId ?? taskId;
+  const isPreviewFrame = Boolean(effectiveTaskId && effectiveTaskId !== taskId);
+  const previewTaskQuery = useQuery({
+    ...taskOptions(effectiveTaskId ?? ""),
+    enabled: isPreviewFrame,
+  });
+  const previewAnnotationsQuery = useQuery({
+    queryKey: ["annotations", effectiveTaskId],
+    queryFn: ({ signal }) => tasksApi.getAnnotations(effectiveTaskId!, undefined, { signal }),
+    enabled: isPreviewFrame,
+    staleTime: 60_000,
+  });
+
+  const cachedPreviewImg =
+    isPreviewFrame && effectiveTaskId ? mediaAdapter.getBufferedImage(effectiveTaskId) : null;
+  const previewImageSource = useMemo<WorkbenchImageSource | null | undefined>(() => {
+    if (!isPreviewFrame) return imageSource;
+    const url = previewTaskQuery.data?.file_url ?? cachedPreviewImg?.src ?? null;
+    if (!url) return imageSource;
+    return {
+      kind: "single",
+      identity: previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId ?? url,
+      url,
+      image: cachedPreviewImg ?? undefined,
+      width:
+        previewTaskQuery.data?.image_width ??
+        cachedPreviewImg?.naturalWidth ??
+        imageWidth ??
+        undefined,
+      height:
+        previewTaskQuery.data?.image_height ??
+        cachedPreviewImg?.naturalHeight ??
+        imageHeight ??
+        undefined,
+      blurhash: previewTaskQuery.data?.blurhash ?? undefined,
+    };
+  }, [
+    cachedPreviewImg,
+    effectiveTaskId,
+    imageHeight,
+    imageSource,
+    imageWidth,
+    isPreviewFrame,
+    previewTaskQuery.data,
+  ]);
+  const previewUserBoxes = useMemo<Annotation[]>(() => {
+    if (!isPreviewFrame) return userBoxes;
+    return (previewAnnotationsQuery.data ?? []).map((ann) => annotationToBox(ann));
+  }, [isPreviewFrame, previewAnnotationsQuery.data, userBoxes]);
+  const effectiveReadOnly = readOnly || playbackActive || committingTarget !== null;
+  const effectiveUserBoxes = isPreviewFrame ? previewUserBoxes : userBoxes;
+  const effectiveAiBoxes = isPreviewFrame ? [] : aiBoxes;
+  const effectiveFileUrl = isPreviewFrame
+    ? (previewTaskQuery.data?.file_url ?? cachedPreviewImg?.src ?? fileUrl)
+    : fileUrl;
+  const effectiveMediaKey = isPreviewFrame
+    ? (previewTaskQuery.data?.dataset_item_id ?? effectiveTaskId ?? mediaKey)
+    : mediaKey;
+  const effectiveImageWidth = isPreviewFrame
+    ? (previewTaskQuery.data?.image_width ?? cachedPreviewImg?.naturalWidth ?? imageWidth)
+    : imageWidth;
+  const effectiveImageHeight = isPreviewFrame
+    ? (previewTaskQuery.data?.image_height ?? cachedPreviewImg?.naturalHeight ?? imageHeight)
+    : imageHeight;
+
+  const selectedBoxForDock = useMemo(
+    () => userBoxes.find((b) => b.id === selectedId) ?? null,
+    [selectedId, userBoxes],
+  );
+  const selectedTrackId = selectedBoxForDock?.track_id ?? null;
+  const selectedTrackLabel = selectedBoxForDock?.cls ?? null;
+  const sceneTrackNumbers = useMemo(() => {
+    const nextSceneId = sceneTimelineSnapshot?.sceneId ?? null;
+    if (trackNumberRegistryRef.current.sceneId !== nextSceneId) {
+      trackNumberRegistryRef.current = { sceneId: nextSceneId, map: new Map() };
+    }
+    return syncStableSceneTrackNumbers(
+      trackNumberRegistryRef.current.map,
+      sceneTimelineSnapshot?.tracks,
+      userBoxes.map((box) => box.track_id ?? "").filter(Boolean),
+    );
+  }, [sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks, userBoxes]);
+  const selectedTimelineTrack = useMemo(
+    () =>
+      selectedTrackId && sceneTimelineSnapshot
+        ? (sceneTimelineSnapshot.tracks.find((item) => item.track_id === selectedTrackId) ?? null)
+        : null,
+    [sceneTimelineSnapshot, selectedTrackId],
+  );
+  const selectedTrackJumps = useMemo(
+    () =>
+      resolveSceneTrackJumpTargets(
+        selectedTimelineTrack,
+        sceneTimelineSnapshot?.currentFrame ?? null,
+      ),
+    [sceneTimelineSnapshot?.currentFrame, selectedTimelineTrack],
+  );
+  const imageTrackContextActions = useMemo<TrackContextAction[]>(() => {
+    if (!selectedBoxForDock || effectiveReadOnly || selectedBoxForDock.is_locked) return [];
+    if (!onCrossFramePropagate) return [];
+    return [
+      {
+        id: "propagate-prev",
+        label: "延续到上帧",
+        shortcut: "Shift+←",
+        onClick: () => onCrossFramePropagate("prev"),
+      },
+      {
+        id: "propagate-next",
+        label: "延续到下帧",
+        shortcut: "Shift+→",
+        onClick: () => onCrossFramePropagate("next"),
+      },
+    ];
+  }, [effectiveReadOnly, onCrossFramePropagate, selectedBoxForDock]);
+  const handleSelectTimelineTrack = useCallback(
+    (targetTrackId: string) => {
+      const matched = userBoxes.find((b) => b.track_id === targetTrackId);
+      if (!matched) return false;
+      onSelectBox(matched.id);
+      return true;
+    },
+    [onSelectBox, userBoxes],
+  );
+  const previewFrameReady = Boolean(
+    cachedPreviewImg || (previewTaskQuery.data?.file_url && stageGeom.imgW > 0),
+  );
+  const playbackFrameState = useMemo<ScenePlaybackFrameState>(
+    () => ({
+      taskId: effectiveTaskId,
+      status: isPreviewFrame
+        ? previewFrameReady
+          ? "ready"
+          : "loading"
+        : stageGeom.imgW > 0
+          ? "ready"
+          : "loading",
+    }),
+    [effectiveTaskId, isPreviewFrame, previewFrameReady, stageGeom.imgW],
+  );
   const imageScaleRange = useMemo(
     () =>
       fitAwareScaleRange(stageGeom.vpSize.w, stageGeom.vpSize.h, stageGeom.imgW, stageGeom.imgH),
@@ -309,6 +668,38 @@ export function ImageWorkbench({
     setFields: onWorkbenchConfigChange,
     lockedFields,
   } = useWorkbenchConfig(projectRenderingConfig);
+  const { byTask: neighborAnnotationsByTask } = useNeighborAnnotations(
+    effectiveTaskId,
+    workbenchConfig.common.crossFrameOverlayK,
+    selectedTrackId,
+    Boolean(sceneTimelineSnapshot) &&
+      workbenchConfig.common.crossFrameOverlayEnabled &&
+      !isPreviewFrame,
+  );
+  const neighborGhostBoxes = useMemo<Annotation[]>(() => {
+    if (
+      !sceneTimelineSnapshot ||
+      !workbenchConfig.common.crossFrameOverlayEnabled ||
+      isPreviewFrame
+    ) {
+      return [];
+    }
+    const ghosts: Annotation[] = [];
+    for (const [neighborTaskId, anns] of Object.entries(neighborAnnotationsByTask)) {
+      if (neighborTaskId === effectiveTaskId) continue;
+      for (const ann of anns) {
+        if (ann.is_hidden) continue;
+        ghosts.push(annotationToBox(ann));
+      }
+    }
+    return ghosts;
+  }, [
+    effectiveTaskId,
+    isPreviewFrame,
+    neighborAnnotationsByTask,
+    sceneTimelineSnapshot,
+    workbenchConfig.common.crossFrameOverlayEnabled,
+  ]);
   const [showMinimap, setShowMinimap] = useState(true);
   const focusSelectionEnabled = workbenchConfig.common.focusSelectionEnabled;
   const focusSelectionBehavior = useFocusSelectionBehavior();
@@ -385,6 +776,7 @@ export function ImageWorkbench({
             />
           );
         case "neighborOverlay":
+          if (!sceneTimelineSnapshot) return null;
           return (
             <NeighborOverlayDisplayControl
               common={workbenchConfig.common}
@@ -430,6 +822,7 @@ export function ImageWorkbench({
     [
       lockedFields,
       onWorkbenchConfigChange,
+      sceneTimelineSnapshot,
       showMinimap,
       workbenchConfig.common,
       workbenchConfig.image,
@@ -512,6 +905,60 @@ export function ImageWorkbench({
           />
         }
       />
+      {sceneTimelineSnapshot && (
+        <TrackContextBar
+          testId="image-scene-track-context-bar"
+          ariaLabel="当前图片场景轨迹"
+          frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
+          frameTestId="image-scene-track-context-frame"
+          frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
+          track={
+            selectedBoxForDock
+              ? {
+                  numberLabel:
+                    selectedTrackId && sceneTrackNumbers.has(selectedTrackId)
+                      ? `#${sceneTrackNumbers.get(selectedTrackId)}`
+                      : null,
+                  className: selectedBoxForDock.cls,
+                  shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
+                  color: selectedTrackId
+                    ? getTrackColor(selectedTrackId, selectedBoxForDock.cls)
+                    : classColor(selectedBoxForDock.cls),
+                  stateLabel: selectedTrackId ? "跨帧轨迹" : "单帧",
+                  stateTone: selectedTrackId ? "info" : "muted",
+                  occluded: Boolean(selectedBoxForDock.occluded),
+                  locked: Boolean(selectedBoxForDock.is_locked),
+                  hidden: Boolean(selectedBoxForDock.is_hidden),
+                  readOnly: effectiveReadOnly,
+                }
+              : null
+          }
+          emptySummary={
+            sceneTimelineSnapshot.tracks.length > 0
+              ? `选择标注查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
+              : "选择标注查看跨帧状态"
+          }
+          previousTarget={
+            selectedBoxForDock && selectedTrackId
+              ? {
+                  label: "上一轨迹帧",
+                  frame: selectedTrackJumps.previousFrame,
+                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                }
+              : null
+          }
+          nextTarget={
+            selectedBoxForDock && selectedTrackId
+              ? {
+                  label: "下一轨迹帧",
+                  frame: selectedTrackJumps.nextFrame,
+                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                }
+              : null
+          }
+          actions={imageTrackContextActions}
+        />
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ImageStage
           continuousCreation={continuousCreation}
@@ -523,25 +970,27 @@ export function ImageWorkbench({
           tiledMaskOverviewRecord={editingRasterMaskRecord}
           rasterMaskStatusById={rasterMaskStatusById}
           onRetryRasterMask={onRetryRasterMask}
-          maskReadOnly={maskReadOnly || !!maskEditor?.tiledReadOnly}
-          readOnly={readOnly}
-          fileUrl={fileUrl}
-          imageSource={imageSource}
+          maskReadOnly={maskReadOnly || !!maskEditor?.tiledReadOnly || effectiveReadOnly}
+          readOnly={effectiveReadOnly}
+          fileUrl={effectiveFileUrl}
+          imageSource={previewImageSource}
           onRetryImagePyramid={onRetryImagePyramid}
-          mediaKey={mediaKey}
-          blurhash={blurhash}
-          imageWidth={imageWidth}
-          imageHeight={imageHeight}
+          mediaKey={effectiveMediaKey}
+          blurhash={isPreviewFrame ? (previewTaskQuery.data?.blurhash ?? null) : blurhash}
+          imageWidth={effectiveImageWidth}
+          imageHeight={effectiveImageHeight}
           tool={tool}
           activeClass={activeClass}
-          selectedId={selectedId}
-          selectedIds={selectedIds}
+          selectedId={isPreviewFrame ? (playbackDisplayTarget?.annotationId ?? null) : selectedId}
+          selectedIds={isPreviewFrame ? [] : selectedIds}
           fadedAiIds={fadedAiIds}
           nudgeMap={nudgeMap}
           pendingGeomMap={pendingGeomMap}
-          userBoxes={userBoxes}
-          aiBoxes={aiBoxes}
+          userBoxes={effectiveUserBoxes}
+          neighborGhostBoxes={neighborGhostBoxes}
+          aiBoxes={effectiveAiBoxes}
           spacePan={spacePan}
+          onSpacePanDragStart={onSpacePanDragStart}
           vp={vp}
           setVp={setVp}
           fitTick={fitTick}
@@ -552,6 +1001,8 @@ export function ImageWorkbench({
           onDeleteUserBox={onDeleteUserBox}
           secondaryBarHidden={secondaryBarHidden}
           onToggleSecondaryBar={onToggleSecondaryBar}
+          canCrossFramePropagate={Boolean(sceneTimelineSnapshot)}
+          onCrossFramePropagate={onCrossFramePropagate}
           onCommitDrawing={onCommitDrawing}
           onPatchShapeFlag={onPatchShapeFlag}
           clipboardActions={clipboardActions}
@@ -629,16 +1080,24 @@ export function ImageWorkbench({
       </div>
       <ImagePlaybackDock
         stageRootRef={stageRootRef}
-        taskId={taskId}
-        hasSelection={selectedId !== null || selectedIds.length > 0}
-        frameReady={stageGeom.imgW > 0}
-        playbackActive={playbackActive}
-        onPlaybackActiveChange={onPlaybackActiveChange}
+        taskId={effectiveTaskId}
+        trackId={selectedTrackId}
+        selectedTrackLabel={selectedTrackLabel}
+        frameState={playbackFrameState}
+        playbackActive={playbackActive && committingTarget === null}
+        committingTarget={committingTarget}
+        onPlaybackActiveChange={handlePlaybackActiveChange}
+        onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
         playbackBlockedReason={playbackBlockedReason}
-        onNavigateSceneFrame={onNavigateSceneFrame}
+        onNavigateFrame={handleTimelineNavigate}
+        onSelectTrack={handleSelectTimelineTrack}
         onRetryFrame={onRetryImagePyramid ? () => void onRetryImagePyramid() : undefined}
+        mediaAdapter={mediaAdapter}
         dockPreference={playbackDock}
         onDockPreferenceChange={onPlaybackDockChange}
+        onSceneContextChange={onSceneContextChange}
+        onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
+        onPlaybackToggleChange={onPlaybackToggleChange}
       />
     </div>
   );

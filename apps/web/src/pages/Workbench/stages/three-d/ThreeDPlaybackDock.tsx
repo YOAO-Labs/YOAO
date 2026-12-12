@@ -1,5 +1,5 @@
-import { useEffect, useState, type RefObject } from "react";
-import { Layers, Repeat, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Layers, ShieldAlert } from "lucide-react";
 
 import type { PlaybackDockPreference } from "@/api/auth";
 import type { SceneTrackOrderEntry } from "./geometry/sceneTrackNumbers";
@@ -14,8 +14,10 @@ import {
 import {
   OVERVIEW_ONLY,
   type PlaybackDockLayout,
+  type SceneHeaderContext,
   type TimelineTabs,
 } from "../../playback/playbackDockModel";
+import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import { usePlaybackShortcuts } from "../../playback/usePlaybackShortcuts";
 import { useScenePlaybackDockModel } from "../../playback/useScenePlaybackDockModel";
 import type { TimelineWindow } from "../../stage/timelineCoords";
@@ -35,7 +37,12 @@ export interface ThreeDPlaybackDockProps {
   selectedAnnotationIds?: string[];
   boxCount?: number;
   readOnly?: boolean;
-  onNavigateFrame: (taskId: string, annotationId: string | null) => Promise<boolean>;
+  onNavigateFrame: (
+    taskId: string,
+    annotationId: string | null,
+    trackId?: string | null,
+  ) => Promise<boolean>;
+  onSelectTrack?: (trackId: string) => boolean;
   qualityMarkers?: Record<number, "blocker" | "warning" | "info">;
   qualityIssueCount?: number;
   onOpenQuality?: () => void;
@@ -52,6 +59,8 @@ export interface ThreeDPlaybackDockProps {
   dockPreference?: PlaybackDockPreference;
   onDockPreferenceChange?: (next: PlaybackDockPreference) => void;
   onSceneTracksChange?: (tracks: readonly SceneTrackOrderEntry[] | null) => void;
+  onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
+  onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
   playObjectLoop?: boolean;
   onPlayObjectLoopChange?: (loop: boolean) => void;
   jobCenterRequest?: {
@@ -73,6 +82,7 @@ export function ThreeDPlaybackDock({
   boxCount = 0,
   readOnly = false,
   onNavigateFrame,
+  onSelectTrack,
   qualityMarkers,
   qualityIssueCount = 0,
   onOpenQuality,
@@ -89,6 +99,8 @@ export function ThreeDPlaybackDock({
   dockPreference,
   onDockPreferenceChange,
   onSceneTracksChange,
+  onSceneContextChange,
+  onSceneTimelineSnapshotChange,
   playObjectLoop = false,
   onPlayObjectLoopChange,
   jobCenterRequest = null,
@@ -138,6 +150,7 @@ export function ThreeDPlaybackDock({
     onPlaybackTrackChange,
     visible,
     onNavigateFrame,
+    onSelectTrack,
     onRetryFrame,
     qualityMarkers,
     mediaAdapter,
@@ -150,6 +163,70 @@ export function ThreeDPlaybackDock({
   useEffect(() => {
     onSceneTracksChange?.(scene.sceneTracks);
   }, [onSceneTracksChange, scene.sceneTracks]);
+
+  useEffect(() => {
+    if (!onSceneContextChange) return;
+    if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
+      onSceneContextChange({
+        sceneId: scene.sceneId,
+        sceneName: scene.sceneName,
+        currentFrame: scene.currentFrame,
+        frameCount: scene.frameCount,
+      });
+    } else {
+      onSceneContextChange(null);
+    }
+  }, [onSceneContextChange, scene.currentFrame, scene.frameCount, scene.sceneId, scene.sceneName]);
+
+  useEffect(() => () => onSceneContextChange?.(null), [onSceneContextChange]);
+
+  const seekToFrameRef = useRef(scene.seekToFrame);
+  seekToFrameRef.current = scene.seekToFrame;
+  const selectTrackRef = useRef(scene.selectTrack);
+  selectTrackRef.current = scene.selectTrack;
+  const stableSeekToFrame = useCallback(
+    (frameIndex: number, preferredTrackId?: string | null) =>
+      seekToFrameRef.current(frameIndex, preferredTrackId),
+    [],
+  );
+  const stableSelectTrack = useCallback(
+    (targetTrackId: string) => selectTrackRef.current(targetTrackId),
+    [],
+  );
+
+  useEffect(() => {
+    if (!onSceneTimelineSnapshotChange) return;
+    if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
+      onSceneTimelineSnapshotChange({
+        sceneId: scene.sceneId,
+        sceneName: scene.sceneName,
+        currentFrame: scene.currentFrame,
+        sceneStart: scene.sceneStart,
+        sceneEnd: scene.sceneEnd,
+        frameCount: scene.frameCount,
+        frames: scene.timelineFrames,
+        tracks: scene.timelineTracks,
+        seekToFrame: stableSeekToFrame,
+        selectTrack: stableSelectTrack,
+      });
+    } else {
+      onSceneTimelineSnapshotChange(null);
+    }
+  }, [
+    onSceneTimelineSnapshotChange,
+    scene.currentFrame,
+    scene.frameCount,
+    scene.sceneEnd,
+    scene.sceneId,
+    scene.sceneName,
+    scene.sceneStart,
+    scene.timelineFrames,
+    scene.timelineTracks,
+    stableSeekToFrame,
+    stableSelectTrack,
+  ]);
+
+  useEffect(() => () => onSceneTimelineSnapshotChange?.(null), [onSceneTimelineSnapshotChange]);
 
   usePlaybackShortcuts({
     model: scene.source?.kind === "ready" ? scene.source.model : null,
@@ -176,50 +253,7 @@ export function ThreeDPlaybackDock({
         onTimelineWindowChange={setVisibleWindow}
         testId="three-d-scene-timeline"
         trailing={
-          <div className="flex items-center gap-1">
-            {scene.source.kind === "ready" &&
-              scene.selectedTrack &&
-              scene.selectedTrackRange &&
-              scene.selectedTrackRange.end > scene.selectedTrackRange.start &&
-              onPlayObjectLoopChange && (
-                <Tooltip
-                  name={
-                    playObjectLoop && playbackActive
-                      ? "停止循环播放目标"
-                      : `循环播放当前目标（帧 ${scene.selectedTrackRange.start}–${scene.selectedTrackRange.end}，自动视角跟随）`
-                  }
-                  side="top"
-                >
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={playObjectLoop && playbackActive ? "secondary" : "ghost"}
-                    aria-pressed={playObjectLoop && playbackActive}
-                    aria-label="循环播放目标"
-                    data-testid="scene-play-object"
-                    disabled={
-                      !playbackActive &&
-                      (scene.source.model.playBlockedReason !== null ||
-                        scene.source.model.error?.stopsPlayback === true)
-                    }
-                    onClick={() => {
-                      if (scene.source?.kind !== "ready") return;
-                      if (playObjectLoop && playbackActive) {
-                        scene.source.model.commands.pause();
-                        onPlayObjectLoopChange(false);
-                        return;
-                      }
-                      onPlayObjectLoopChange(true);
-                      if (!playbackActive) {
-                        scene.source.model.commands.play();
-                      }
-                    }}
-                  >
-                    <Repeat aria-hidden="true" className="size-3.5" />
-                    <span className="hidden @min-[480px]:inline">播目标</span>
-                  </Button>
-                </Tooltip>
-              )}
+          <div className="flex items-center gap-1 border-l border-border pl-1.5">
             {onOpenQuality && (
               <Tooltip name={qualityLabel} side="top">
                 <Button

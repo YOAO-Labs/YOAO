@@ -51,7 +51,7 @@ export function isMaskContextHotkey(event: KeyboardEvent): boolean {
 
 const blockedMaskEvents = new WeakSet<KeyboardEvent>();
 const maskControlSelector =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"], [role^="menuitem"], [role="dialog"], [role="alertdialog"], [role="tab"], [data-workbench-layout-control], [data-scene-timeline]';
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"], [role^="menuitem"], [role="dialog"], [role="alertdialog"], [role="tab"], [data-workbench-layout-control], [data-playback-dock]';
 const maskPopupSelector =
   '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], dialog[open]';
 
@@ -377,8 +377,8 @@ export const HOTKEYS: HotkeyDef[] = [
     keys: ["Tab"],
     desc: "同类流转：下一个",
     category: "selection",
-    stages: ["image"],
-    note: "在 AI 待审与人工标注间按当前类别循环",
+    stages: ["image", "threed"],
+    note: "按 AI 待审 / 人工 / 轨迹分区在当前类内循环",
     common: true,
     actionType: "imageCycleInCategory",
   },
@@ -387,7 +387,7 @@ export const HOTKEYS: HotkeyDef[] = [
     keys: ["Shift", "Tab"],
     desc: "同类流转：上一个",
     category: "selection",
-    stages: ["image"],
+    stages: ["image", "threed"],
     actionType: "imageCycleInCategory",
   },
   {
@@ -395,8 +395,8 @@ export const HOTKEYS: HotkeyDef[] = [
     keys: ["`"],
     desc: "跨类跳转：下一类首个对象",
     category: "selection",
-    stages: ["image"],
-    note: "AI 待审 → 人工；Shift+` 反向",
+    stages: ["image", "threed"],
+    note: "AI 待审 → 人工 → 轨迹；Shift+` 反向",
     actionType: "imageStepCategory",
   },
   {
@@ -404,7 +404,7 @@ export const HOTKEYS: HotkeyDef[] = [
     keys: ["Shift", "`"],
     desc: "跨类跳转：上一类首个对象",
     category: "selection",
-    stages: ["image"],
+    stages: ["image", "threed"],
     actionType: "imageStepCategory",
   },
   {
@@ -430,7 +430,7 @@ export const HOTKEYS: HotkeyDef[] = [
     category: "selection",
     stages: ["image"],
     applies: "已选中对象时",
-    note: "1px；Shift = 10px",
+    note: "单图：方向键 1px / Shift 10px；场景：Alt+方向键 1px / Alt+Shift 10px",
     actionType: "arrowNudge",
   },
   {
@@ -453,20 +453,20 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "image.selection.propagate.next",
-    keys: ["Alt", "→"],
+    keys: ["Shift", "→"],
     desc: "跨帧延续选中框到同 scene 邻帧",
     category: "selection",
     stages: ["image"],
-    applies: "已选中对象时",
+    applies: "图片场景；已选中对象时",
     actionType: "crossFramePropagate",
   },
   {
     id: "image.selection.propagate.prev",
-    keys: ["Alt", "←"],
+    keys: ["Shift", "←"],
     desc: "跨帧延续选中框到同 scene 邻帧",
     category: "selection",
     stages: ["image"],
-    applies: "已选中对象时",
+    applies: "图片场景；已选中对象时",
     actionType: "crossFramePropagate",
   },
   {
@@ -525,7 +525,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "image.zorder.down",
-    keys: ["["],
+    keys: ["Alt", "["],
     desc: "选中对象下移一层",
     category: "selection",
     stages: ["image"],
@@ -534,7 +534,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "image.zorder.up",
-    keys: ["]"],
+    keys: ["Alt", "]"],
     desc: "选中对象上移一层",
     category: "selection",
     stages: ["image"],
@@ -964,7 +964,7 @@ export const HOTKEYS: HotkeyDef[] = [
     desc: "上一帧",
     category: "playback",
     stages: ["video", "threed", "image"],
-    note: "视频采样开启时按网格退；图像未选中标注时有效",
+    note: "视频采样开启时按网格退；图片场景选中对象时同样切帧",
     actionType: "videoSeek",
   },
   {
@@ -973,7 +973,7 @@ export const HOTKEYS: HotkeyDef[] = [
     desc: "下一帧",
     category: "playback",
     stages: ["video", "threed", "image"],
-    note: "视频采样开启时按网格跳；图像未选中标注时有效",
+    note: "视频采样开启时按网格跳；图片场景选中对象时同样切帧",
     actionType: "videoSeek",
   },
   {
@@ -1041,9 +1041,9 @@ export const HOTKEYS: HotkeyDef[] = [
   {
     id: "video.track.outside",
     keys: ["O"],
-    desc: "标记 / 恢复当前帧消失",
+    desc: "标记 / 恢复当前帧消失（缺席）",
     category: "playback",
-    stages: ["video"],
+    stages: ["video", "threed"],
     applies: "已选中轨迹时",
     actionType: "videoToggleOutside",
   },
@@ -1299,6 +1299,7 @@ export type HotkeyAction =
   | { type: "cancel" }
   | { type: "showHotkeys" }
   | { type: "spacePanOn" }
+  | { type: "sceneSpaceDown" }
   | { type: "arrowNudge"; dx: number; dy: number }
   | { type: "thresholdAdjust"; delta: number }
   | { type: "cycleUser"; dir: 1 | -1; loop: boolean }
@@ -1382,6 +1383,8 @@ export interface DispatchCtx {
   pendingActive: boolean;
   attributeHotkey?: (digit: string) => AttributeHotkeyHit | null;
   videoMode?: boolean;
+  sceneMode?: boolean;
+  hasSelectedSceneTrack?: boolean;
   stage?: HotkeyStage;
   hasSelectedVideoTrack?: boolean;
   samplingActive?: boolean;
@@ -1486,6 +1489,12 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
     if (e.key === "?" && !e.altKey) return { type: "showHotkeys" };
     if (e.key === "Escape" && !e.altKey && !e.shiftKey) return { type: "cancel" };
     if (ctx.pendingActive) return null;
+    if (!e.altKey && e.key === "Tab") {
+      return { type: "imageCycleInCategory", dir: e.shiftKey ? -1 : 1 };
+    }
+    if (!e.altKey && e.code === "Backquote") {
+      return { type: "imageStepCategory", dir: e.shiftKey ? -1 : 1 };
+    }
     if (!e.altKey && !e.shiftKey && ((e.key >= "1" && e.key <= "9") || e.key === "0")) {
       if (ctx.attributeHotkey) {
         const hit = ctx.attributeHotkey(e.key);
@@ -1572,14 +1581,32 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
     return null;
   }
 
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-    if (ctx.hasSelection && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
-      return { type: "crossFramePropagate", dir: e.key === "ArrowRight" ? "next" : "prev" };
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (!e.shiftKey && ctx.hasSelection) {
+      if (e.key === "[") return { type: "bumpZOrder", delta: -1 };
+      if (e.key === "]") return { type: "bumpZOrder", delta: 1 };
+    }
+    if (ctx.sceneMode && ctx.hasSelection) {
+      const ARR: Record<string, [number, number]> = {
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+      };
+      if (e.key in ARR) {
+        const step = e.shiftKey ? 10 : 1;
+        const [ux, uy] = ARR[e.key];
+        return { type: "arrowNudge", dx: ux * step, dy: uy * step };
+      }
     }
     return null;
   }
 
-  if (ctx.hasSelection) {
+  if (ctx.sceneMode) {
+    if (e.shiftKey && ctx.hasSelection && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      return { type: "crossFramePropagate", dir: e.key === "ArrowRight" ? "next" : "prev" };
+    }
+  } else if (ctx.hasSelection) {
     const ARR: Record<string, [number, number]> = {
       ArrowUp: [0, -1],
       ArrowDown: [0, 1],
@@ -1593,19 +1620,21 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
     }
   }
 
-  if (e.key === " " && !e.altKey && !e.shiftKey) return { type: "spacePanOn" };
+  if (e.key === " " && !e.altKey && !e.shiftKey) {
+    return ctx.sceneMode ? { type: "sceneSpaceDown" } : { type: "spacePanOn" };
+  }
   if (e.key === "?") return { type: "showHotkeys" };
   if (e.key === "Escape") return { type: "cancel" };
 
   if (ctx.pendingActive) return null;
 
   if (e.key === "[") {
-    if (ctx.hasSelection) return { type: "bumpZOrder", delta: -1 };
-    return { type: "thresholdAdjust", delta: -0.05 };
+    if (!ctx.hasSelection) return { type: "thresholdAdjust", delta: -0.05 };
+    return null;
   }
   if (e.key === "]") {
-    if (ctx.hasSelection) return { type: "bumpZOrder", delta: 1 };
-    return { type: "thresholdAdjust", delta: 0.05 };
+    if (!ctx.hasSelection) return { type: "thresholdAdjust", delta: 0.05 };
+    return null;
   }
 
   if (e.key === "+" || e.key === "=") return { type: "samPolarity", polarity: "positive" };

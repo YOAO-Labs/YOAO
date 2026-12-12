@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
-import { cn } from "@/lib/utils";
+import { TrackContextBar, type TrackContextTone } from "../shell/TrackContextBar";
 import { VideoStickyTrackHint } from "./VideoStickyTrackHint";
 
 export interface VideoTrackContextBarProps {
@@ -45,12 +44,12 @@ const STATE_LABELS: Record<FrameContext["state"], string> = {
   unavailable: "本帧无几何",
 };
 
-const STATE_CLASSES: Record<FrameContext["state"], string> = {
-  keyframe: "text-chart-emerald",
-  interpolated: "text-status-info",
-  held: "text-chart-amber",
-  outside: "text-chart-rose",
-  unavailable: "text-muted-foreground",
+const STATE_TONES: Record<FrameContext["state"], TrackContextTone> = {
+  keyframe: "emerald",
+  interpolated: "info",
+  held: "amber",
+  outside: "rose",
+  unavailable: "muted",
 };
 
 const SOURCE_LABELS: Record<FrameContext["source"], string> = {
@@ -61,8 +60,6 @@ const SOURCE_LABELS: Record<FrameContext["source"], string> = {
 };
 
 const BUTTON_CLASS = "hover:translate-y-0 transition-none";
-const KEY_CLASS =
-  "inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 font-mono text-xs leading-none text-muted-foreground";
 
 export function VideoTrackContextBar({
   frameIndex,
@@ -80,190 +77,99 @@ export function VideoTrackContextBar({
   const previousFrame = context?.previousFrame ?? null;
   const nextFrame = context?.nextFrame ?? null;
   const writableActions = track && !track.locked && !track.readOnly ? actions : [];
-
   const hasSecondaryContent = Boolean(trackerReview || (track && stickyHint));
 
   return (
-    <div
+    <TrackContextBar
       id="video-track-context-bar"
-      data-testid="video-track-context-bar"
-      className={cn(
-        "relative z-local-5 flex min-w-0 shrink-0 border-b border-border bg-background",
-        hasSecondaryContent ? "min-h-12" : "min-h-(--sc-ctrl-h-sm)",
-      )}
-    >
-      <div
-        data-workbench-track-context
-        role="group"
-        aria-label="当前视频轨迹"
-        className="flex w-full min-w-0 flex-col justify-center gap-1 px-2.5 py-1 text-xs text-foreground"
-        onPointerDown={(event) => event.stopPropagation()}
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span
-            data-testid="video-track-context-frame"
-            className="whitespace-nowrap font-medium tabular-nums"
-          >
-            源帧 F{frameIndex}
-          </span>
-          {track ? (
-            <>
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-                <svg className="size-2 shrink-0" aria-hidden="true" viewBox="0 0 10 10">
-                  <circle cx="5" cy="5" r="5" fill={track.color} />
-                </svg>
-                <span className="min-w-0 break-all text-xs font-medium">{track.className}</span>
-              </span>
-              <span className="break-all text-muted-foreground">{track.shortId}</span>
-              <span
-                data-testid="video-track-context-state"
-                data-state={state}
-                className={cn(
-                  "whitespace-nowrap rounded bg-muted px-1.5 py-0.5 leading-none font-medium",
-                  STATE_CLASSES[state],
-                )}
+      testId="video-track-context-bar"
+      ariaLabel="当前视频轨迹"
+      frameLabel={`源帧 F${frameIndex}`}
+      frameTestId="video-track-context-frame"
+      track={
+        track
+          ? {
+              className: track.className,
+              shortId: track.shortId,
+              color: track.color,
+              stateLabel: STATE_LABELS[state],
+              stateDataAttr: state,
+              stateTone: STATE_TONES[state],
+              stateTestId: "video-track-context-state",
+              sourceLabel: SOURCE_LABELS[source],
+              sourceDetail:
+                state === "held" && context?.sourceFrame != null
+                  ? `保持自 F${context.sourceFrame}`
+                  : null,
+              sourceTestId: "video-track-context-source",
+              occluded: context?.occluded,
+              locked: track.locked,
+              hidden: track.hidden,
+              readOnly: track.readOnly,
+            }
+          : null
+      }
+      emptySummary="选择轨迹查看当前帧状态"
+      previousTarget={
+        track ? { label: "上一关键帧", frame: previousFrame, onJump: onSeekFrame } : null
+      }
+      nextTarget={track ? { label: "下一关键帧", frame: nextFrame, onJump: onSeekFrame } : null}
+      actions={writableActions}
+      shortcuts={shortcuts}
+      secondaryContent={
+        hasSecondaryContent ? (
+          <>
+            {trackerReview && (
+              <div
+                data-workbench-tracker-review
+                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
               >
-                {STATE_LABELS[state]}
-              </span>
-              <span
-                data-testid="video-track-context-source"
-                className="inline-flex flex-wrap items-center gap-x-1.5 text-muted-foreground"
-              >
-                <span className="whitespace-nowrap">{SOURCE_LABELS[source]}</span>
-                {state === "held" && context?.sourceFrame != null && (
-                  <span className="whitespace-nowrap tabular-nums">
-                    保持自 F{context.sourceFrame}
-                  </span>
-                )}
-              </span>
-              {context?.occluded && (
-                <span className="whitespace-nowrap text-status-caution">遮挡</span>
-              )}
-              {track.locked && (
-                <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground">
-                  <Icon name="lock" size={12} />
-                  已锁定
+                <span
+                  data-testid="video-track-review-scope"
+                  data-review-job-id={trackerReview.jobId}
+                  className="text-foreground"
+                >
+                  审阅 {trackerReview.scope.instanceIds.length} 个目标 · F
+                  {trackerReview.scope.fromFrame}–F{trackerReview.scope.toFrame} · 所选待审{" "}
+                  {trackerReview.selectedPending} · 全部待审 {trackerReview.jobPending}
                 </span>
-              )}
-              {track.hidden && (
-                <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground">
-                  <Icon name="eyeOff" size={12} />
-                  已隐藏
-                </span>
-              )}
-              {track.readOnly && (
-                <span className="whitespace-nowrap text-muted-foreground">只读</span>
-              )}
-            </>
-          ) : (
-            <span className="text-xs text-muted-foreground">选择轨迹查看当前帧状态</span>
-          )}
-          {track && (
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                aria-label="上一关键帧"
-                disabled={previousFrame === null}
-                onClick={() => previousFrame !== null && onSeekFrame(previousFrame)}
-                className={BUTTON_CLASS}
-              >
-                <Icon name="chevLeft" size={12} />
-                上一关键帧
-                {previousFrame !== null && <span className="tabular-nums">F{previousFrame}</span>}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                aria-label="下一关键帧"
-                disabled={nextFrame === null}
-                onClick={() => nextFrame !== null && onSeekFrame(nextFrame)}
-                className={BUTTON_CLASS}
-              >
-                下一关键帧
-                {nextFrame !== null && <span className="tabular-nums">F{nextFrame}</span>}
-                <Icon name="chevRight" size={12} />
-              </Button>
-              {writableActions.map((action) => (
                 <Button
-                  key={action.id}
                   type="button"
                   size="xs"
-                  aria-label={action.label}
-                  onClick={action.onClick}
+                  variant="ghost"
+                  disabled={!reviewReference?.instanceIds.length}
+                  onClick={reviewReference?.onAdd}
                   className={BUTTON_CLASS}
                 >
-                  {action.label}
-                  {action.shortcut && <kbd className={KEY_CLASS}>{action.shortcut}</kbd>}
+                  加入审阅目标
                 </Button>
-              ))}
-            </div>
-          )}
-          {shortcuts.length > 0 && (
-            <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-              {shortcuts.slice(0, 5).map((shortcut) => (
-                <span
-                  key={`${shortcut.key}:${shortcut.label}`}
-                  className="inline-flex items-center gap-1"
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={!reviewReference?.instanceIds.length}
+                  onClick={reviewReference?.onReplace}
+                  className={BUTTON_CLASS}
                 >
-                  <kbd className={KEY_CLASS}>{shortcut.key}</kbd>
-                  <span>{shortcut.label}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        {trackerReview && (
-          <div
-            data-workbench-tracker-review
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-          >
-            <span
-              data-testid="video-track-review-scope"
-              data-review-job-id={trackerReview.jobId}
-              className="text-foreground"
-            >
-              审阅 {trackerReview.scope.instanceIds.length} 个目标 · F
-              {trackerReview.scope.fromFrame}–F{trackerReview.scope.toFrame} · 所选待审{" "}
-              {trackerReview.selectedPending} · 全部待审 {trackerReview.jobPending}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={!reviewReference?.instanceIds.length}
-              onClick={reviewReference?.onAdd}
-              className={BUTTON_CLASS}
-            >
-              加入审阅目标
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={!reviewReference?.instanceIds.length}
-              onClick={reviewReference?.onReplace}
-              className={BUTTON_CLASS}
-            >
-              替换审阅目标
-            </Button>
-            {!reviewReference?.instanceIds.length && (
-              <span className="text-muted-foreground">
-                {track ? "当前参考轨迹没有可加入的待审目标" : "选择参考轨迹以加入或替换审阅目标"}
-              </span>
+                  替换审阅目标
+                </Button>
+                {!reviewReference?.instanceIds.length && (
+                  <span className="text-muted-foreground">
+                    {track
+                      ? "当前参考轨迹没有可加入的待审目标"
+                      : "选择参考轨迹以加入或替换审阅目标"}
+                  </span>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        {track && stickyHint && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-            <VideoStickyTrackHint {...stickyHint} inline />
-          </div>
-        )}
-      </div>
-    </div>
+            {track && stickyHint && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                <VideoStickyTrackHint {...stickyHint} inline />
+              </div>
+            )}
+          </>
+        ) : undefined
+      }
+    />
   );
 }

@@ -94,7 +94,7 @@ import TriViewPanel from "./TriViewPanel";
 import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
 import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
-import { ThreeDViewportNotice, ThreeDViewportStatus } from "./ThreeDViewportStatus";
+import { ThreeDViewportNotice, type ThreeDViewportStatusProps } from "./ThreeDViewportStatus";
 import { useThreeDDisplayControls } from "./useThreeDDisplayControls";
 import { useThreeDNavigation } from "./useThreeDNavigation";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
@@ -161,7 +161,15 @@ import { usePsrPatchPipeline } from "./usePsrPatchPipeline";
 import { useCameraPanels } from "./useCameraPanels";
 import { resolveWorkbenchPerformanceTier } from "../../state/performanceTier";
 import { useElementStyle } from "@/components/ui/useElementStyle";
+import type { SceneHeaderContext } from "../../playback/playbackDockModel";
+import {
+  resolveSceneTrackJumpTargets,
+  type SceneTimelineSnapshot,
+} from "../../playback/sceneTrackContext";
+import { TrackContextBar, type TrackContextAction } from "../../shell/TrackContextBar";
+import { shortTrackId } from "../../stage/videoStageGeometry";
 import { ThreeDPlaybackDock } from "./ThreeDPlaybackDock";
+import type { TrackPanelOperation } from "./TrackOperationsPanel";
 import {
   emitPointCloudFrameDisplayed,
   extractOriginalContentId,
@@ -226,6 +234,12 @@ export interface ThreeDHistoryBridge {
   redo: () => void;
 }
 
+export interface ThreeDTrackActionsBridge {
+  openTrackOps: (trackId: string) => void;
+  togglePlayObjectLoop: (trackId: string) => void;
+  activeLoopTrackId: string | null;
+}
+
 interface ThreeDWorkbenchProps {
   taskId: string | null;
   readOnly?: boolean;
@@ -258,6 +272,10 @@ interface ThreeDWorkbenchProps {
   box3dDefaultSize?: [number, number, number] | null;
   petDock?: WorkbenchPetDock;
   onHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
+  onTrackActionsBridgeChange?: (bridge: ThreeDTrackActionsBridge | null) => void;
+  onViewportStatusChange?: (status: ThreeDViewportStatusProps | null) => void;
+  onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
+  onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
@@ -291,6 +309,10 @@ export function ThreeDWorkbench({
   box3dDefaultSize,
   petDock,
   onHistoryBridgeChange,
+  onTrackActionsBridgeChange,
+  onViewportStatusChange,
+  onSceneContextChange,
+  onSceneTimelineSnapshotChange,
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ThreeDWorkbenchProps) {
@@ -311,6 +333,7 @@ export function ThreeDWorkbench({
   const pendingTimelineSelectionRef = useRef<{
     taskId: string;
     annotationId: string | null;
+    trackId?: string | null;
   } | null>(null);
   const pauseCommitIdRef = useRef(0);
   const committingPauseRef = useRef(false);
@@ -653,7 +676,7 @@ export function ThreeDWorkbench({
   const [jobCenterRequest, setJobCenterRequest] = useState<{
     id: number;
     view: "propagate" | "track";
-    trackOperation?: "terminate";
+    trackOperation?: TrackPanelOperation;
   } | null>(null);
   const pointMaskPlaceClass =
     activeClass && pointMaskClasses.includes(activeClass)
@@ -744,6 +767,16 @@ export function ThreeDWorkbench({
   }, [pointMasking]);
 
   const [sceneTracks, setSceneTracks] = useState<readonly SceneTrackOrderEntry[] | null>(null);
+  const [sceneTimelineSnapshot, setSceneTimelineSnapshot] = useState<SceneTimelineSnapshot | null>(
+    null,
+  );
+  const handleSceneTimelineSnapshotChange = useCallback(
+    (snapshot: SceneTimelineSnapshot | null) => {
+      setSceneTimelineSnapshot(snapshot);
+      onSceneTimelineSnapshotChange?.(snapshot);
+    },
+    [onSceneTimelineSnapshotChange],
+  );
   const trackRegistryRef = useRef<{ sceneKey: string; map: Map<string, number> }>({
     sceneKey: "",
     map: new Map(),
@@ -856,11 +889,15 @@ export function ThreeDWorkbench({
   );
   const pendingQualityLocatorRef = useRef<PointCloudQualityIssue | null>(null);
   const handleTimelineNavigate = useCallback(
-    async (targetTaskId: string, annotationId: string | null) => {
+    async (targetTaskId: string, annotationId: string | null, preferredTrackId?: string | null) => {
       const commitId = ++pauseCommitIdRef.current;
       playbackDisplayTargetRef.current = null;
       setPlaybackDisplayTarget(null);
-      const nextTarget = { taskId: targetTaskId, annotationId };
+      const nextTarget = {
+        taskId: targetTaskId,
+        annotationId,
+        trackId: preferredTrackId ?? null,
+      };
       if (playbackActive) {
         committingPauseRef.current = true;
         setCommittingTarget(targetTaskId !== taskId ? nextTarget : null);
@@ -970,6 +1007,15 @@ export function ThreeDWorkbench({
     },
     [applyQualityLocatorView, handleTimelineNavigate, onSelectBox, pushToast, taskId],
   );
+  const handleSelectTimelineTrack = useCallback(
+    (targetTrackId: string) => {
+      const match = (annotations ?? []).find((ann) => ann.track_id === targetTrackId);
+      if (!match) return false;
+      onSelectBox(match.id);
+      return true;
+    },
+    [annotations, onSelectBox],
+  );
   useEffect(() => {
     const pending = pendingTimelineSelectionRef.current;
     if (!pending || pending.taskId !== taskId || !annotations) return;
@@ -979,6 +1025,9 @@ export function ThreeDWorkbench({
       annotations.some((annotation) => annotation.id === pending.annotationId)
     ) {
       onSelectBox(pending.annotationId);
+    } else if (pending.trackId) {
+      const matched = annotations.find((annotation) => annotation.track_id === pending.trackId);
+      if (matched) onSelectBox(matched.id);
     }
     const qualityIssue = pendingQualityLocatorRef.current;
     if (qualityIssue?.locator.task_id === taskId) {
@@ -1191,9 +1240,22 @@ export function ThreeDWorkbench({
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.repeat) return;
-      if (!e.shiftKey || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "o") {
+        const ann = selectedAnnRef.current;
+        if (ann?.geometry?.type === "box_3d" && ann.track_id) {
+          e.preventDefault();
+          e.stopPropagation();
+          setJobCenterRequest((prev) => ({
+            id: (prev?.id ?? 0) + 1,
+            view: "track",
+            trackOperation: "mark_absent",
+          }));
+        }
+        return;
+      }
+      if (e.altKey || !e.shiftKey || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
       e.preventDefault();
       e.stopPropagation();
       const dir = e.key === "ArrowRight" ? "next" : "prev";
@@ -3285,6 +3347,202 @@ export function ThreeDWorkbench({
         .join(" · ")
     : null;
 
+  useEffect(() => {
+    if (!onViewportStatusChange) return;
+    onViewportStatusChange({
+      taskId,
+      activePointCloudUrl,
+      loadedPointCloudUrl,
+      rendererStatus,
+      rendererError,
+      stats,
+      colorizing,
+      manifestLoading: isLoading,
+      pointCloudLoading,
+      boxCount: boxes.length,
+      pointMaskCount: pointMasks.length,
+      measurementCount: completedMeasurements.length,
+      neighborCulledCount,
+      neighborMovedCount,
+      selectedSummary: selectedStatusSummary,
+    });
+  }, [
+    activePointCloudUrl,
+    boxes.length,
+    colorizing,
+    completedMeasurements.length,
+    isLoading,
+    loadedPointCloudUrl,
+    neighborCulledCount,
+    neighborMovedCount,
+    onViewportStatusChange,
+    pointCloudLoading,
+    pointMasks.length,
+    rendererError,
+    rendererStatus,
+    selectedStatusSummary,
+    stats,
+    taskId,
+  ]);
+
+  useEffect(() => () => onViewportStatusChange?.(null), [onViewportStatusChange]);
+
+  const activeLoopTrackId =
+    playObjectLoop && playbackActive ? (playbackTrackId ?? selectedTrackId) : null;
+  const trackActionsStateRef = useRef({
+    onSelectBox,
+    handlePlaybackActiveChange,
+    setPlayObjectLoop,
+    playObjectLoop,
+    playbackActive,
+    playbackTrackId,
+    selectedTrackId,
+  });
+  trackActionsStateRef.current = {
+    onSelectBox,
+    handlePlaybackActiveChange,
+    setPlayObjectLoop,
+    playObjectLoop,
+    playbackActive,
+    playbackTrackId,
+    selectedTrackId,
+  };
+
+  useEffect(() => {
+    if (!onTrackActionsBridgeChange) return;
+    onTrackActionsBridgeChange({
+      openTrackOps: (targetTrackId: string) => {
+        const match = (annotationsRef.current ?? []).find((a) => a.track_id === targetTrackId);
+        if (match) trackActionsStateRef.current.onSelectBox(match.id);
+        setJobCenterRequest((prev) => ({
+          id: (prev?.id ?? 0) + 1,
+          view: "track",
+          trackOperation: "mark_absent",
+        }));
+      },
+      togglePlayObjectLoop: (targetTrackId: string) => {
+        const st = trackActionsStateRef.current;
+        const activeTrack = st.playbackActive
+          ? (st.playbackTrackId ?? st.selectedTrackId)
+          : st.selectedTrackId;
+        if (st.playObjectLoop && st.playbackActive && activeTrack === targetTrackId) {
+          st.handlePlaybackActiveChange(false);
+          st.setPlayObjectLoop(false);
+          return;
+        }
+        const match = (annotationsRef.current ?? []).find((a) => a.track_id === targetTrackId);
+        if (match) st.onSelectBox(match.id);
+        setPlaybackTrackId(targetTrackId);
+        st.setPlayObjectLoop(true);
+        if (!st.playbackActive) st.handlePlaybackActiveChange(true);
+      },
+      activeLoopTrackId,
+    });
+  }, [activeLoopTrackId, onTrackActionsBridgeChange]);
+
+  useEffect(() => () => onTrackActionsBridgeChange?.(null), [onTrackActionsBridgeChange]);
+
+  const selectedTimelineTrack = useMemo(
+    () =>
+      selectedTrackId && sceneTimelineSnapshot
+        ? (sceneTimelineSnapshot.tracks.find((item) => item.track_id === selectedTrackId) ?? null)
+        : null,
+    [sceneTimelineSnapshot, selectedTrackId],
+  );
+  const selectedTrackJumps = useMemo(
+    () =>
+      resolveSceneTrackJumpTargets(
+        selectedTimelineTrack,
+        sceneTimelineSnapshot?.currentFrame ?? null,
+      ),
+    [sceneTimelineSnapshot?.currentFrame, selectedTimelineTrack],
+  );
+  const selectedTrackSpansMultipleFrames = useMemo(() => {
+    const spans = selectedTimelineTrack?.spans ?? [];
+    if (spans.length === 0) return false;
+    let minF = Infinity;
+    let maxF = -Infinity;
+    for (const span of spans) {
+      if (span.start_frame < minF) minF = span.start_frame;
+      if (span.end_frame > maxF) maxF = span.end_frame;
+    }
+    return Number.isFinite(minF) && maxF > minF;
+  }, [selectedTimelineTrack]);
+  const threeDTrackContextActions = useMemo<TrackContextAction[]>(() => {
+    if (!selectedBox || !selectedAnn) return [];
+    const actions: TrackContextAction[] = [];
+    if (!readOnly && !selectedAnn.is_locked) {
+      actions.push({
+        id: "propagate-next",
+        label: "延续到下帧",
+        shortcut: "Shift+→",
+        onClick: () => onCrossFramePropagate("next"),
+      });
+      if (selectedTrackId) {
+        actions.push({
+          id: "interpolate",
+          label: "插值填充…",
+          onClick: () => {
+            const rect = viewportRef.current?.getBoundingClientRect();
+            setFramePicker({
+              mode: "interpolate",
+              anchor: {
+                left: rect ? Math.round(rect.left + rect.width / 2) : 400,
+                top: rect ? Math.round(rect.top + 48) : 160,
+              },
+            });
+          },
+        });
+        actions.push({
+          id: "track-ops",
+          label: "轨迹操作…",
+          shortcut: "O",
+          onClick: () =>
+            setJobCenterRequest((prev) => ({
+              id: (prev?.id ?? 0) + 1,
+              view: "track",
+              trackOperation: "mark_absent",
+            })),
+        });
+      }
+      actions.push({
+        id: "flip-heading",
+        label: "翻转 180°",
+        shortcut: "Shift+F",
+        onClick: handleFlipHeading,
+      });
+    }
+    if (selectedTrackId && selectedTrackSpansMultipleFrames) {
+      actions.push({
+        id: "play-object-loop",
+        label: playObjectLoop && playbackActive ? "停止播目标" : "播目标",
+        active: playObjectLoop && playbackActive,
+        onClick: () => {
+          if (playObjectLoop && playbackActive) {
+            handlePlaybackActiveChange(false);
+            setPlayObjectLoop(false);
+            return;
+          }
+          setPlayObjectLoop(true);
+          if (!playbackActive) handlePlaybackActiveChange(true);
+        },
+      });
+    }
+    return actions;
+  }, [
+    handleFlipHeading,
+    handlePlaybackActiveChange,
+    onCrossFramePropagate,
+    playObjectLoop,
+    playbackActive,
+    readOnly,
+    selectedAnn,
+    selectedBox,
+    selectedTrackId,
+    selectedTrackSpansMultipleFrames,
+    setPlayObjectLoop,
+  ]);
+
   return (
     <div
       ref={stageRootRef}
@@ -3310,33 +3568,74 @@ export function ThreeDWorkbench({
           ) : undefined
         }
         trailingSlot={
-          <>
-            <ThreeDViewportStatus
-              taskId={taskId}
-              activePointCloudUrl={activePointCloudUrl}
-              loadedPointCloudUrl={loadedPointCloudUrl}
-              rendererStatus={rendererStatus}
-              rendererError={rendererError}
-              stats={stats}
-              colorizing={colorizing}
-              manifestLoading={isLoading}
-              pointCloudLoading={pointCloudLoading}
-              boxCount={boxes.length}
-              pointMaskCount={pointMasks.length}
-              measurementCount={completedMeasurements.length}
-              neighborCulledCount={neighborCulledCount}
-              neighborMovedCount={neighborMovedCount}
-              selectedSummary={selectedStatusSummary}
-            />
-            <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-            <ThreeDViewTrailingControls
-              viewMode={pointCloudViewMode}
-              onBevView={handleBevView}
-              onResetView={handleResetView}
-            />
-          </>
+          <ThreeDViewTrailingControls
+            viewMode={pointCloudViewMode}
+            onBevView={handleBevView}
+            onResetView={handleResetView}
+          />
         }
       />
+      {sceneTimelineSnapshot && (
+        <TrackContextBar
+          testId="three-d-track-context-bar"
+          ariaLabel="当前 3D 场景轨迹"
+          frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
+          frameTestId="three-d-track-context-frame"
+          frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
+          track={
+            selectedBox && selectedAnn
+              ? {
+                  numberLabel:
+                    selectedTrackId && trackRegistryRef.current.map.has(selectedTrackId)
+                      ? `#${trackRegistryRef.current.map.get(selectedTrackId)}`
+                      : null,
+                  className: selectedClass ?? selectedAnn.class_name,
+                  shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
+                  color: selectedBox.color,
+                  stateLabel:
+                    selectedAnn.temporal_role === "keyframe"
+                      ? "关键帧"
+                      : selectedAnn.temporal_role === "derived"
+                        ? "派生"
+                        : "样本",
+                  stateTone:
+                    selectedAnn.temporal_role === "keyframe"
+                      ? "emerald"
+                      : selectedAnn.temporal_role === "derived"
+                        ? "info"
+                        : "muted",
+                  locked: Boolean(selectedAnn.is_locked),
+                  hidden: Boolean(selectedAnn.is_hidden),
+                  readOnly,
+                }
+              : null
+          }
+          emptySummary={
+            sceneTimelineSnapshot.tracks.length > 0
+              ? `选择 3D 框查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
+              : "选择 3D 框查看跨帧状态"
+          }
+          previousTarget={
+            selectedBox && selectedTrackId
+              ? {
+                  label: selectedTrackJumps.usesKeyframes ? "上一关键帧" : "上一轨迹帧",
+                  frame: selectedTrackJumps.previousFrame,
+                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                }
+              : null
+          }
+          nextTarget={
+            selectedBox && selectedTrackId
+              ? {
+                  label: selectedTrackJumps.usesKeyframes ? "下一关键帧" : "下一轨迹帧",
+                  frame: selectedTrackJumps.nextFrame,
+                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                }
+              : null
+          }
+          actions={threeDTrackContextActions}
+        />
+      )}
       <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
         <div
           ref={viewportRef}
@@ -3736,6 +4035,7 @@ export function ThreeDWorkbench({
         boxCount={boxes.length}
         readOnly={readOnly}
         onNavigateFrame={handleTimelineNavigate}
+        onSelectTrack={handleSelectTimelineTrack}
         qualityMarkers={qualityMarkers}
         qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
         onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
@@ -3743,6 +4043,8 @@ export function ThreeDWorkbench({
         dockPreference={playbackDock}
         onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
         onSceneTracksChange={setSceneTracks}
+        onSceneContextChange={onSceneContextChange}
+        onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
         playObjectLoop={playObjectLoop}
         onPlayObjectLoopChange={setPlayObjectLoop}
         jobCenterRequest={jobCenterRequest}

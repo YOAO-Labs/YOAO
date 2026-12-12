@@ -6,6 +6,7 @@ export interface UsePlaybackShortcutsOptions {
   model: PlaybackDockModel | null;
   enabled: boolean;
   allowArrowStep?: boolean;
+  handleSpace?: boolean;
 }
 
 const INTERACTIVE_SELECTOR =
@@ -15,6 +16,7 @@ export function usePlaybackShortcuts({
   model,
   enabled,
   allowArrowStep = true,
+  handleSpace = true,
 }: UsePlaybackShortcutsOptions) {
   useEffect(() => {
     if (!enabled || !model) return;
@@ -34,7 +36,7 @@ export function usePlaybackShortcuts({
       const maxFrame = model.axis.frameCount - 1;
       const selectedObject = model.lanes.find((lane) => lane.kind === "object" && lane.selected);
 
-      if (event.key === " ") {
+      if (event.key === " " && handleSpace) {
         event.preventDefault();
         if (isRunning(model.phase)) {
           model.commands.pause();
@@ -93,6 +95,8 @@ export function usePlaybackShortcuts({
         event.preventDefault();
         if (selectedObject?.kind === "object" && selectedObject.keyframes.length > 0) {
           model.commands.seek(selectedObject.keyframes[0]);
+        } else if (selectedObject?.kind === "object" && selectedObject.segments.length > 0) {
+          model.commands.seek(selectedObject.segments[0].from);
         } else {
           model.commands.seek(asFrame(0));
         }
@@ -103,6 +107,8 @@ export function usePlaybackShortcuts({
         event.preventDefault();
         if (selectedObject?.kind === "object" && selectedObject.keyframes.length > 0) {
           model.commands.seek(selectedObject.keyframes[selectedObject.keyframes.length - 1]);
+        } else if (selectedObject?.kind === "object" && selectedObject.segments.length > 0) {
+          model.commands.seek(selectedObject.segments[selectedObject.segments.length - 1].to);
         } else {
           model.commands.seek(asFrame(maxFrame));
         }
@@ -110,5 +116,5 @@ export function usePlaybackShortcuts({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [allowArrowStep, enabled, model]);
+  }, [allowArrowStep, enabled, handleSpace, model]);
 }

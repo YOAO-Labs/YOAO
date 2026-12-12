@@ -14,14 +14,14 @@ describe("ViewportDisplayHeader", () => {
         renderControl={(id) => {
           if (id === "fillOpacity") return <span data-testid="ctrl-opacity">Opacity</span>;
           if (id === "gridOverlay") return <span data-testid="ctrl-grid">Grid</span>;
-          if (id === "zoomFit") return <span data-testid="ctrl-zoom">Zoom</span>;
+          if (id === "labelOverlay") return <span data-testid="ctrl-label">Labels</span>;
           return null;
         }}
       />,
     );
 
     expect(screen.getByTestId("ctrl-opacity")).toBeInTheDocument();
-    expect(screen.getByTestId("ctrl-zoom")).toBeInTheDocument();
+    expect(screen.getByTestId("ctrl-label")).toBeInTheDocument();
     expect(screen.queryByTestId("ctrl-grid")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("viewport-display-pin-trigger"));
@@ -36,7 +36,7 @@ describe("ViewportDisplayHeader", () => {
         renderControl={(id) => {
           if (id === "fillOpacity") return <span data-testid="ctrl-opacity">Opacity</span>;
           if (id === "gridOverlay") return <span data-testid="ctrl-grid">Grid</span>;
-          if (id === "zoomFit") return <span data-testid="ctrl-zoom">Zoom</span>;
+          if (id === "labelOverlay") return <span data-testid="ctrl-label">Labels</span>;
           return null;
         }}
       />,

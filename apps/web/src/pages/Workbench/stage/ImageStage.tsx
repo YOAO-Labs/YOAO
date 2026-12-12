@@ -10,7 +10,7 @@ import {
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { Stage, Layer, Image as KonvaImage, Line } from "react-konva";
+import { Stage, Layer, Image as KonvaImage, Line, Rect } from "react-konva";
 import type Konva from "konva";
 import type { Annotation, Geometry, RotatedBboxGeometry, Keypoint, KeypointSchema } from "@/types";
 import { ContextMenu } from "@/components/ui/ContextMenu";
@@ -123,8 +123,10 @@ interface ImageStageProps {
   selectedId: string | null;
   selectedIds?: string[];
   userBoxes: Annotation[];
+  neighborGhostBoxes?: readonly Annotation[];
   aiBoxes: AiBox[];
   spacePan: boolean;
+  onSpacePanDragStart?: () => void;
   vp: Viewport;
   setVp: React.Dispatch<React.SetStateAction<Viewport>>;
   fitTick: number;
@@ -150,6 +152,8 @@ interface ImageStageProps {
   clipboardActions?: ImageContextMenuClipboardActions | null;
   secondaryBarHidden?: boolean;
   onToggleSecondaryBar?: () => void;
+  canCrossFramePropagate?: boolean;
+  onCrossFramePropagate?: (direction: "next" | "prev") => void;
   onCommitDrawing?: (geo: Geom) => void;
   onCommitRotatedBbox?: (geo: Geom) => void;
   onCommitRotateBbox?: (
@@ -259,8 +263,10 @@ export function ImageStage({
   selectedId,
   selectedIds,
   userBoxes,
+  neighborGhostBoxes,
   aiBoxes,
   spacePan,
+  onSpacePanDragStart,
   vp,
   setVp,
   fitTick,
@@ -282,6 +288,8 @@ export function ImageStage({
   clipboardActions,
   secondaryBarHidden,
   onToggleSecondaryBar,
+  canCrossFramePropagate = false,
+  onCrossFramePropagate,
   onCommitDrawing,
   onCommitRotatedBbox,
   onCommitRotateBbox,
@@ -834,6 +842,7 @@ export function ImageStage({
       }
     }
     const effective = spacePan ? TOOL_REGISTRY.hand : TOOL_REGISTRY[tool];
+    if (spacePan && e.evt.button === 0) onSpacePanDragStart?.();
     const init = effective.onPointerDown?.({
       pt,
       evt: e.evt,
@@ -1128,12 +1137,16 @@ export function ImageStage({
       onPatchFlag: onPatchShapeFlag,
       secondaryBarHidden,
       onToggleSecondaryBar,
+      canCrossFramePropagate,
+      onCrossFramePropagate,
     });
   }, [
+    canCrossFramePropagate,
     clipboardActions,
     contextMenuTarget,
     contextMenuSelectedAnnotations,
     onChangeUserBoxClass,
+    onCrossFramePropagate,
     onJoinSelected,
     onCropSelected,
     onCommitPolygonSlice,
@@ -1527,6 +1540,80 @@ export function ImageStage({
                   imageSmoothingEnabled={workbenchConfig.image.smoothImage}
                 />
               )}
+            </Layer>
+          )}
+
+          {neighborGhostBoxes && neighborGhostBoxes.length > 0 && imgW > 0 && imgH > 0 && (
+            <Layer name="neighbor-ghosts" listening={false} opacity={0.45}>
+              {neighborGhostBoxes.map((ghost, idx) => {
+                const stroke = classColorForCanvas(ghost.cls);
+                const dash = [6 / vp.scale, 4 / vp.scale];
+                const strokeWidth = Math.max(1.25, annotationVisual.strokeWidth) / vp.scale;
+                const geom = ghost.geometry;
+                if (geom?.type === "polygon" && geom.points.length >= 2) {
+                  return (
+                    <Line
+                      key={`ng-${ghost.id}-${idx}`}
+                      points={geom.points.flatMap(([px, py]) => [px * imgW, py * imgH])}
+                      closed
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      dash={dash}
+                      perfectDrawEnabled={false}
+                      shadowForStrokeEnabled={false}
+                    />
+                  );
+                }
+                if (geom?.type === "polyline" && geom.points.length >= 2) {
+                  return (
+                    <Line
+                      key={`ng-${ghost.id}-${idx}`}
+                      points={geom.points.flatMap(([px, py]) => [px * imgW, py * imgH])}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      dash={dash}
+                      perfectDrawEnabled={false}
+                      shadowForStrokeEnabled={false}
+                    />
+                  );
+                }
+                if (geom?.type === "rotated_bbox") {
+                  return (
+                    <Rect
+                      key={`ng-${ghost.id}-${idx}`}
+                      x={geom.cx * imgW}
+                      y={geom.cy * imgH}
+                      width={geom.w * imgW}
+                      height={geom.h * imgH}
+                      offsetX={(geom.w * imgW) / 2}
+                      offsetY={(geom.h * imgH) / 2}
+                      rotation={geom.angle}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      dash={dash}
+                      perfectDrawEnabled={false}
+                      shadowForStrokeEnabled={false}
+                    />
+                  );
+                }
+                if (ghost.w > 0 && ghost.h > 0) {
+                  return (
+                    <Rect
+                      key={`ng-${ghost.id}-${idx}`}
+                      x={ghost.x * imgW}
+                      y={ghost.y * imgH}
+                      width={ghost.w * imgW}
+                      height={ghost.h * imgH}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      dash={dash}
+                      perfectDrawEnabled={false}
+                      shadowForStrokeEnabled={false}
+                    />
+                  );
+                }
+                return null;
+              })}
             </Layer>
           )}
 

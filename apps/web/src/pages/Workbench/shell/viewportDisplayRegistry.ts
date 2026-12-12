@@ -23,8 +23,6 @@ export type ViewportDisplayControlId =
   | "threeDGridAxis"
   | "followObject"
   | "cameraPanels"
-  | "threeDView"
-  | "zoomFit"
   | "minimap"
   | "cameraDepthHint"
   | "cameraMoveToPose"
@@ -70,7 +68,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     label: "对象着色",
     group: "annotation",
     surfaces: ["image", "video", "3d"],
-    defaultPinned: { image: true, video: true, "3d": false },
+    defaultPinned: { image: true, video: true, "3d": true },
     priority: 82,
   },
   {
@@ -157,8 +155,8 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "gridOverlay",
     label: "参考网格",
     group: "media",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: false, video: false },
+    surfaces: ["image"],
+    defaultPinned: { image: false },
     priority: 52,
   },
   {
@@ -194,28 +192,12 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     priority: 90,
   },
   {
-    id: "threeDView",
-    label: "视角与三视图",
-    group: "navigation",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 100,
-  },
-  {
     id: "minimap",
     label: "缩略导航图",
     group: "navigation",
     surfaces: ["image", "video"],
     defaultPinned: { image: false, video: false },
     priority: 58,
-  },
-  {
-    id: "zoomFit",
-    label: "缩放与适应",
-    group: "navigation",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: true, video: true },
-    priority: 100,
   },
   {
     id: "cameraDepthHint",
@@ -243,7 +225,7 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
   },
 ];
 
-export const VIEWPORT_DISPLAY_PIN_VERSION = 6;
+export const VIEWPORT_DISPLAY_PIN_VERSION = 7;
 
 export interface ViewportDisplayPinMigration {
   readonly version: number;
@@ -258,6 +240,7 @@ export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigrati
   { version: 5, surface: "3d", addDefaultPins: ["aoiBox"] },
   { version: 6, surface: "image", addDefaultPins: ["objectColorMode"] },
   { version: 6, surface: "video", addDefaultPins: ["objectColorMode"] },
+  { version: 7, surface: "3d", addDefaultPins: ["objectColorMode"] },
 ];
 
 export type ViewportDisplayPinMap = Partial<Record<ViewportDisplayControlId, boolean>>;

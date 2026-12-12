@@ -8,6 +8,10 @@ import type { VideoSegment } from "@/api/videoTracker";
 import { formatDuration } from "../state/useSessionStats";
 import type { WorkbenchCursorStore } from "../state/workbenchCursorStore";
 import { ToolGestureHintPill, type ToolGestureHintPillProps } from "./ToolGestureHintPill";
+import {
+  ThreeDViewportStatus,
+  type ThreeDViewportStatusProps,
+} from "../stages/three-d/ThreeDViewportStatus";
 
 interface PreannotationProgress {
   current: number;
@@ -41,6 +45,7 @@ interface StatusBarProps {
   saveState?: WorkbenchSaveState;
   saveError?: string | null;
   toolHint?: ToolGestureHintPillProps | null;
+  threeDStatus?: ThreeDViewportStatusProps | null;
 }
 
 function formatLockTime(ms: number): string {
@@ -119,6 +124,7 @@ export function StatusBar({
   saveState = "saved",
   saveError,
   toolHint,
+  threeDStatus = null,
 }: StatusBarProps) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -277,10 +283,14 @@ export function StatusBar({
           ETA <span className="font-sans font-medium tabular-nums text-foreground">{etaText}</span>
         </span>
         <Sep />
-        <span>
-          分辨率 <span className="tabular-nums text-foreground">{dimText}</span>
-        </span>
-        {Boolean(imageWidth && imageHeight) && (
+        {threeDStatus ? (
+          <ThreeDViewportStatus {...threeDStatus} />
+        ) : (
+          <span>
+            分辨率 <span className="tabular-nums text-foreground">{dimText}</span>
+          </span>
+        )}
+        {!threeDStatus && Boolean(imageWidth && imageHeight) && (
           <>
             <Sep />
             <span>

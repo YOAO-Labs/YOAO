@@ -64,7 +64,13 @@ import type { MaskCompareTileStore } from "../stage/shared/maskCompareTileStore"
 import type { WorkbenchImageSource } from "../stage/imagePyramid";
 import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCoordinator";
 import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
-import type { ThreeDHistoryBridge } from "../stages/three-d/ThreeDWorkbench";
+import type {
+  ThreeDHistoryBridge,
+  ThreeDTrackActionsBridge,
+} from "../stages/three-d/ThreeDWorkbench";
+import type { ThreeDViewportStatusProps } from "../stages/three-d/ThreeDViewportStatus";
+import type { SceneHeaderContext } from "../playback/playbackDockModel";
+import type { SceneTimelineSnapshot } from "../playback/sceneTrackContext";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
 
 import {
@@ -150,6 +156,12 @@ interface WorkbenchStageHostCommonProps {
   scenePlaybackActive?: boolean;
   onScenePlaybackActiveChange?: (active: boolean) => void;
   scenePlaybackBlockedReason?: string | null;
+  onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
+  onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
+  onImagePlaybackToggleChange?: (toggle: (() => void) | null) => void;
+  onThreeDHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
+  onThreeDTrackActionsBridgeChange?: (bridge: ThreeDTrackActionsBridge | null) => void;
+  onThreeDViewportStatusChange?: (status: ThreeDViewportStatusProps | null) => void;
   rightSidebarOpen: boolean;
   rightSidebarWidth: number;
   workbenchLayout: WorkbenchLayoutPreferences;
@@ -260,6 +272,7 @@ interface WorkbenchStageHostImageProps {
   userBoxes: Annotation[];
   aiBoxes: AiBox[];
   spacePan: boolean;
+  onSpacePanDragStart?: () => void;
   imageViewport: ImageViewportStore;
   setFitTick: React.Dispatch<React.SetStateAction<number>>;
   onAcceptPrediction: (b: AiBox, attributeOverrides?: Record<string, unknown>) => void;
@@ -363,7 +376,6 @@ interface WorkbenchStageHostProps {
   ai?: WorkbenchStageHostAiProps;
   editors?: WorkbenchStageHostEditorProps;
   petDock?: WorkbenchPetDock;
-  onThreeDHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
 }
 
 function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind: StageKind): T {
@@ -373,7 +385,7 @@ function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind
 
 export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageHostProps>(
   function WorkbenchStageHost(props, ref) {
-    const { common, video, image, ai, editors, petDock, onThreeDHistoryBridgeChange } = props;
+    const { common, video, image, ai, editors, petDock } = props;
     const {
       stageKind,
       maskCompareStore,
@@ -400,6 +412,12 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       scenePlaybackActive,
       onScenePlaybackActiveChange,
       scenePlaybackBlockedReason,
+      onSceneContextChange,
+      onSceneTimelineSnapshotChange,
+      onImagePlaybackToggleChange,
+      onThreeDHistoryBridgeChange,
+      onThreeDTrackActionsBridgeChange,
+      onThreeDViewportStatusChange,
       rightSidebarOpen,
       rightSidebarWidth,
       workbenchLayout,
@@ -509,6 +527,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       userBoxes,
       aiBoxes,
       spacePan,
+      onSpacePanDragStart,
       imageViewport,
       setFitTick,
       onAcceptPrediction,
@@ -605,6 +624,10 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             box3dDefaultSize={stageProjectRenderingConfig?.box3dDefaultSize ?? null}
             petDock={petDock}
             onHistoryBridgeChange={onThreeDHistoryBridgeChange}
+            onTrackActionsBridgeChange={onThreeDTrackActionsBridgeChange}
+            onViewportStatusChange={onThreeDViewportStatusChange}
+            onSceneContextChange={onSceneContextChange}
+            onSceneTimelineSnapshotChange={onSceneTimelineSnapshotChange}
             reviewDiffMode={reviewDiffMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
           />
@@ -702,10 +725,14 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onPlaybackActiveChange={onScenePlaybackActiveChange}
             playbackBlockedReason={scenePlaybackBlockedReason}
             onNavigateSceneFrame={onNavigateSceneFrame}
+            onCrossFramePropagate={onCrossFramePropagate}
             playbackDock={workbenchLayout.playbackDock?.image}
             onPlaybackDockChange={(next) =>
               onWorkbenchLayoutChange({ playbackDock: { image: next } })
             }
+            onSceneContextChange={onSceneContextChange}
+            onSceneTimelineSnapshotChange={onSceneTimelineSnapshotChange}
+            onPlaybackToggleChange={onImagePlaybackToggleChange}
             reviewDiffMode={reviewDiffMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
             continuousCreation={continuousCreation}
@@ -737,6 +764,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             userBoxes={userBoxes}
             aiBoxes={aiBoxes}
             spacePan={spacePan}
+            onSpacePanDragStart={onSpacePanDragStart}
             imageViewport={imageViewport}
             fitTick={fitTick}
             setFitTick={setFitTick}

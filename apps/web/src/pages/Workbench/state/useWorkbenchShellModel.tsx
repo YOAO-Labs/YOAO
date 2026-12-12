@@ -56,6 +56,14 @@ import { useAnnotateMode } from "../modes/useAnnotateMode";
 import { useReviewMode } from "../modes/useReviewMode";
 import type { WorkbenchWorkspaceCommands } from "../layout/workbenchPanelRegistry";
 import { WorkbenchLayout } from "../shell/WorkbenchLayout";
+import type { SceneHeaderContext } from "../playback/playbackDockModel";
+import type { SceneTimelineSnapshot } from "../playback/sceneTrackContext";
+import { syncStableSceneTrackNumbers } from "../stages/three-d/geometry/sceneTrackNumbers";
+import type {
+  ThreeDHistoryBridge,
+  ThreeDTrackActionsBridge,
+} from "../stages/three-d/ThreeDWorkbench";
+import type { ThreeDViewportStatusProps } from "../stages/three-d/ThreeDViewportStatus";
 import { setActiveClassesConfig, UNKNOWN_CLASS } from "../stage/colors";
 import type { VideoStageControls } from "../stage/videoStageControls";
 import type { VideoTimelineChapterControls } from "../stage/videoTimelineTypes";
@@ -541,6 +549,71 @@ export function useWorkbenchShellModel({
   };
   const taskIdx = tasks.findIndex((t) => t.id === taskId);
   const [scenePlaybackActive, setScenePlaybackActive] = useState(false);
+  const [sceneHeaderContext, setSceneHeaderContextState] = useState<SceneHeaderContext | null>(
+    null,
+  );
+  const setSceneHeaderContext = useCallback((next: SceneHeaderContext | null) => {
+    setSceneHeaderContextState((prev) => {
+      if (prev === next) return prev;
+      if (
+        prev &&
+        next &&
+        prev.sceneId === next.sceneId &&
+        prev.sceneName === next.sceneName &&
+        prev.currentFrame === next.currentFrame &&
+        prev.frameCount === next.frameCount
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+  const [sceneTimelineSnapshot, setSceneTimelineSnapshot] = useState<SceneTimelineSnapshot | null>(
+    null,
+  );
+  const sceneTrackRegistryRef = useRef<{ sceneId: string | null; map: Map<string, number> }>({
+    sceneId: null,
+    map: new Map(),
+  });
+  const [threeDHistoryBridge, setThreeDHistoryBridge] = useState<ThreeDHistoryBridge | null>(null);
+  const [threeDTrackActionsBridge, setThreeDTrackActionsBridge] =
+    useState<ThreeDTrackActionsBridge | null>(null);
+  const [threeDViewportStatus, setThreeDViewportStatusState] =
+    useState<ThreeDViewportStatusProps | null>(null);
+  const setThreeDViewportStatus = useCallback((next: ThreeDViewportStatusProps | null) => {
+    setThreeDViewportStatusState((prev) => {
+      if (prev === next) return prev;
+      if (
+        prev &&
+        next &&
+        prev.taskId === next.taskId &&
+        prev.activePointCloudUrl === next.activePointCloudUrl &&
+        prev.loadedPointCloudUrl === next.loadedPointCloudUrl &&
+        prev.rendererStatus === next.rendererStatus &&
+        prev.rendererError === next.rendererError &&
+        prev.stats === next.stats &&
+        prev.colorizing === next.colorizing &&
+        prev.manifestLoading === next.manifestLoading &&
+        prev.pointCloudLoading === next.pointCloudLoading &&
+        prev.boxCount === next.boxCount &&
+        prev.pointMaskCount === next.pointMaskCount &&
+        prev.measurementCount === next.measurementCount &&
+        prev.neighborCulledCount === next.neighborCulledCount &&
+        prev.neighborMovedCount === next.neighborMovedCount &&
+        prev.selectedSummary === next.selectedSummary
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+  const imagePlaybackToggleRef = useRef<(() => void) | null>(null);
+  const handleImagePlaybackToggleChange = useCallback((toggle: (() => void) | null) => {
+    imagePlaybackToggleRef.current = toggle;
+  }, []);
+  const handleToggleImageScenePlayback = useCallback(() => {
+    imagePlaybackToggleRef.current?.();
+  }, []);
   const settledTaskIdRef = useRef<string | undefined>(taskId);
   if (!scenePlaybackActive) settledTaskIdRef.current = taskId;
   const sidePanelTaskId = scenePlaybackActive ? settledTaskIdRef.current : taskId;
@@ -2031,6 +2104,15 @@ export function useWorkbenchShellModel({
     classPickerActive: !!samPendingGeom || !!videoSamPendingAccept,
     stage: stageKind === "3d" ? "threed" : stageKind,
     videoMode: isVideoTask,
+    sceneMode: stageKind === "image" && Boolean(sceneHeaderContext),
+    hasSelectedSceneTrack:
+      stageKind === "image" &&
+      Boolean(sceneHeaderContext) &&
+      Boolean(
+        s.selectedId &&
+        visibleAnnotationsData.some((ann) => ann.id === s.selectedId && Boolean(ann.track_id)),
+      ),
+    onToggleScenePlayback: handleToggleImageScenePlayback,
     requestVideoTool,
     samplingActive,
     videoControlsRef,
@@ -2205,6 +2287,31 @@ export function useWorkbenchShellModel({
     handleSelectBox,
   });
 
+  const sceneTrackNumbers = useMemo(() => {
+    const nextSceneId = sceneTimelineSnapshot?.sceneId ?? null;
+    if (sceneTrackRegistryRef.current.sceneId !== nextSceneId) {
+      sceneTrackRegistryRef.current = { sceneId: nextSceneId, map: new Map() };
+    }
+    return syncStableSceneTrackNumbers(
+      sceneTrackRegistryRef.current.map,
+      sceneTimelineSnapshot?.tracks,
+      visibleAnnotationsData.map((ann) => ann.track_id ?? "").filter(Boolean),
+    );
+  }, [sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks, visibleAnnotationsData]);
+
+  const sceneQueueContext = useMemo(() => {
+    if (!sceneTimelineSnapshot) return null;
+    const frameIndexByTaskId = new Map<string, number>();
+    for (const frame of sceneTimelineSnapshot.frames) {
+      if (frame.task_id) frameIndexByTaskId.set(frame.task_id, frame.frame_index);
+    }
+    return {
+      sceneName: sceneTimelineSnapshot.sceneName,
+      frameCount: sceneTimelineSnapshot.frameCount,
+      frameIndexByTaskId,
+    };
+  }, [sceneTimelineSnapshot]);
+
   if (
     isProjectLoading ||
     waitingForTaskList ||
@@ -2363,6 +2470,19 @@ export function useWorkbenchShellModel({
     isLockedForActions,
     scenePlaybackActive,
     setScenePlayback,
+    sceneHeaderContext,
+    onSceneContextChange: setSceneHeaderContext,
+    sceneTimelineSnapshot,
+    onSceneTimelineSnapshotChange: setSceneTimelineSnapshot,
+    sceneTrackNumbers,
+    sceneQueueContext,
+    onImagePlaybackToggleChange: handleImagePlaybackToggleChange,
+    threeDHistoryBridge,
+    onThreeDHistoryBridgeChange: setThreeDHistoryBridge,
+    threeDTrackActionsBridge,
+    onThreeDTrackActionsBridgeChange: setThreeDTrackActionsBridge,
+    threeDViewportStatus,
+    onThreeDViewportStatusChange: setThreeDViewportStatus,
     scenePropagationPending,
     pendingWorkbenchWrites,
     pendingAnnotationWrites,

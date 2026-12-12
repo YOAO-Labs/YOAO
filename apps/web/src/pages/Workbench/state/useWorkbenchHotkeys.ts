@@ -112,6 +112,9 @@ export interface UseWorkbenchHotkeysArgs {
   disabled?: boolean;
   ignoredKeys?: Set<string>;
   videoMode?: boolean;
+  sceneMode?: boolean;
+  hasSelectedSceneTrack?: boolean;
+  onToggleScenePlayback?: () => void;
   stage?: HotkeyStage;
   requestVideoTool?: (tool: VideoTool) => void;
   samplingActive?: boolean;
@@ -151,7 +154,7 @@ export function isWorkbenchInputFocused(el: EventTarget | null): boolean {
     el.isContentEditable ||
     Boolean(
       el.closest(
-        '[data-workbench-layout-control], [data-scene-timeline], [role="tab"], [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
+        '[data-workbench-layout-control], [data-playback-dock], [role="tab"], [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
       ),
     )
   );
@@ -202,6 +205,9 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     disabled = false,
     ignoredKeys,
     videoMode = false,
+    sceneMode = false,
+    hasSelectedSceneTrack = false,
+    onToggleScenePlayback,
     stage = videoMode ? "video" : "image",
     requestVideoTool,
     samplingActive = false,
@@ -508,6 +514,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
         pendingActive: !!s.pendingDrawing || !!s.editingClass || batchChanging || classPickerActive,
         attributeHotkey,
         videoMode,
+        sceneMode,
+        hasSelectedSceneTrack,
         stage,
         matchCommand: matcher?.match,
         commandBindingConflict: matcher?.conflict ?? false,
@@ -696,6 +704,14 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           setSpacePan(true);
           return;
+        case "sceneSpaceDown":
+          e.preventDefault();
+          if (!e.repeat) {
+            videoSpaceDownRef.current = true;
+            videoSpaceDraggedRef.current = false;
+          }
+          setSpacePan(true);
+          return;
         case "showHotkeys":
           e.preventDefault();
           setShowHotkeys(true);
@@ -782,8 +798,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           const cats = {
             ai: aiBoxes.map((b) => b.id),
-            user: annotationsRef.current.map((a) => a.id),
-            track: [] as string[],
+            user: annotationsRef.current.filter((a) => !a.track_id).map((a) => a.id),
+            track: annotationsRef.current.filter((a) => Boolean(a.track_id)).map((a) => a.id),
           };
           const next = nextInCategory(cats, s.selectedId, action.dir);
           if (next) s.setSelectedId(next);
@@ -793,8 +809,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           const cats = {
             ai: aiBoxes.map((b) => b.id),
-            user: annotationsRef.current.map((a) => a.id),
-            track: [] as string[],
+            user: annotationsRef.current.filter((a) => !a.track_id).map((a) => a.id),
+            track: annotationsRef.current.filter((a) => Boolean(a.track_id)).map((a) => a.id),
           };
           const next = nextCategory(cats, s.selectedId, action.dir);
           if (next) s.setSelectedId(next);
@@ -935,9 +951,13 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === " ") {
         setSpacePan(false);
-        if (videoMode && videoSpaceDownRef.current) {
+        if ((videoMode || sceneMode) && videoSpaceDownRef.current) {
           if (!videoSpaceDraggedRef.current && !isWorkbenchInteractionBlocked(e)) {
-            videoControlsRef?.current?.togglePlayback();
+            if (videoMode) {
+              videoControlsRef?.current?.togglePlayback();
+            } else {
+              onToggleScenePlayback?.();
+            }
           }
           videoSpaceDownRef.current = false;
           videoSpaceDraggedRef.current = false;
@@ -956,6 +976,9 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     disabled,
     ignoredKeys,
     videoMode,
+    sceneMode,
+    hasSelectedSceneTrack,
+    onToggleScenePlayback,
     stage,
     requestVideoTool,
     samplingActive,

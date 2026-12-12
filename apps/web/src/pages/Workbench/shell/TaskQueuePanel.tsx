@@ -61,6 +61,11 @@ interface TaskQueuePanelProps {
   floatingSection?: "queue" | "palette";
   classPickable?: boolean;
   onPickClass?: (cls: string) => void;
+  sceneQueueContext?: {
+    sceneName: string | null;
+    frameCount: number;
+    frameIndexByTaskId: ReadonlyMap<string, number>;
+  } | null;
 }
 
 function cn(...classes: Array<string | false | null | undefined>): string {
@@ -86,10 +91,12 @@ function statusClassName(task: TaskResponse): string {
 function TaskItem({
   task,
   isActive,
+  frameIndex,
   onSelect,
 }: {
   task: TaskResponse;
   isActive: boolean;
+  frameIndex?: number;
   onSelect: () => void;
 }) {
   const isLocked = task.status === "review" || task.status === "completed";
@@ -115,6 +122,15 @@ function TaskItem({
     >
       <Thumbnail src={task.thumbnail_url} blurhash={task.blurhash} width={16} height={16} />
       <div className="flex min-w-0 flex-1 items-baseline gap-0.5 @min-[240px]:gap-1">
+        {frameIndex !== undefined && (
+          <span
+            data-testid="task-queue-frame-badge"
+            className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-xs leading-none text-muted-foreground"
+            title={`场景帧 F${frameIndex}`}
+          >
+            F{frameIndex}
+          </span>
+        )}
         <QueueText
           text={task.display_id}
           className="max-w-[18%] shrink-0 font-mono text-xs text-muted-foreground @min-[240px]:max-w-[36%]"
@@ -220,6 +236,7 @@ export function TaskQueuePanel({
   floatingSection,
   classPickable = false,
   onPickClass,
+  sceneQueueContext = null,
 }: TaskQueuePanelProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [paletteHeight, setPaletteHeight] = useState(readPaletteHeight);
@@ -357,6 +374,22 @@ export function TaskQueuePanel({
 
           <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
             <div className="flex min-w-0 items-center gap-1.5">
+              {sceneQueueContext && (
+                <span
+                  data-testid="task-queue-scene-badge"
+                  className="inline-flex max-w-[150px] shrink-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-xs leading-none text-foreground"
+                  title={
+                    sceneQueueContext.sceneName
+                      ? `场景 ${sceneQueueContext.sceneName} · 共 ${sceneQueueContext.frameCount} 帧`
+                      : `当前场景 · 共 ${sceneQueueContext.frameCount} 帧`
+                  }
+                >
+                  <span className="truncate">{sceneQueueContext.sceneName ?? "场景"}</span>
+                  <span className="shrink-0 font-sans tabular-nums text-muted-foreground">
+                    {sceneQueueContext.frameCount}帧
+                  </span>
+                </span>
+              )}
               {selectedBatchId && batches && (
                 <span className="text-muted-foreground text-xs font-normal">当前批次</span>
               )}
@@ -410,6 +443,7 @@ export function TaskQueuePanel({
                     <TaskItem
                       task={t}
                       isActive={t.id === taskId}
+                      frameIndex={sceneQueueContext?.frameIndexByTaskId.get(t.id)}
                       onSelect={() => onSelectTask(t.id)}
                     />
                   </VirtualRow>

@@ -215,6 +215,11 @@ const VIDEO_TOOLS: Array<{
   },
 ];
 
+export function videoToolMeta(tool: VideoTool): { label: string; icon: IconName } {
+  const found = VIDEO_TOOLS.find((entry) => entry.id === tool);
+  return found ? { label: found.label, icon: found.icon } : { label: "选择", icon: "cursor" };
+}
+
 const THREE_D_TOOLS: Array<{
   id: ThreeDTool;
   hotkey: string;
