@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,9 @@ from app.services.system_settings_service import SystemSettingsService
 
 _RESET_TTL_MINUTES = 60
 _VERIFY_TTL_HOURS = 24
+_REGISTRATION_STATUS = text(
+    "SELECT yoao_identity_recovery_v1.read_registration_status(CAST(:fallbacks AS jsonb))"
+)
 
 
 def get_registration_default() -> bool:
@@ -43,10 +47,12 @@ def get_registration_default() -> bool:
 
 
 async def is_open_registration_enabled(db: AsyncSession) -> bool:
-    value = await SystemSettingsService.get(db, "allow_open_registration")
-    if isinstance(value, bool):
-        return value
-    return bool(settings.allow_open_registration)
+    fallbacks = {
+        "allow_open_registration": get_registration_default(),
+        "frontend_base_url": settings.frontend_base_url,
+    }
+    result = await db.scalar(_REGISTRATION_STATUS, {"fallbacks": json.dumps(fallbacks)})
+    return result["data"]["allow_open_registration"]
 
 
 def _mail_key() -> str:
