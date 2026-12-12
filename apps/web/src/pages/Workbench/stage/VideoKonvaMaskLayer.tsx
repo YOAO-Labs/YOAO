@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { Layer } from "react-konva";
+import { Group } from "react-konva";
 import type { AnnotationVisualConfig } from "./annotationVisual";
 import { RasterMaskVisual } from "./RasterMaskVisual";
 import type { VideoPixelSize } from "./videoKonvaCoordinates";
@@ -14,7 +14,7 @@ function VideoKonvaMaskLayerComponent(props: {
   const { records, size, scale, visual } = props;
   const sorted = useMemo(() => [...records].sort((a, b) => a.zOrder - b.zOrder), [records]);
   return (
-    <Layer name="video-mask-layer" listening={false}>
+    <Group name="video-mask-layer" listening={false}>
       {sorted.map((record) => (
         <RasterMaskVisual
           key={record.cacheKey}
@@ -29,7 +29,7 @@ function VideoKonvaMaskLayerComponent(props: {
           visual={visual}
         />
       ))}
-    </Layer>
+    </Group>
   );
 }
 

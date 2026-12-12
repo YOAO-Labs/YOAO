@@ -1314,7 +1314,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         color: entry.color,
       };
     }, [frameViews.entries, pointDrag]);
-    const polyVertexLayerRef = useRef<Konva.Layer>(null);
+    const editLayerRef = useRef<Konva.Layer>(null);
     const polyVertexRefs = useRef<(Konva.Circle | null)[]>([]);
     const creationScopeHintRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -1329,7 +1329,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               node.setAttrs({ x: pts[i][0] * size.w, y: pts[i][1] * size.h });
             }
           }
-          polyVertexLayerRef.current?.batchDraw();
+          editLayerRef.current?.batchDraw();
           return;
         }
         if (live.kind === "draw" && creationScopeHintRef.current) {
@@ -2831,6 +2831,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           : displayedMaskRecords,
       [displayedMaskRecords, videoGpuExcludedIds, videoGpuVectorActive],
     );
+    const showMaskEditor = !maskCompareActive && maskToolActive;
+    const activeMaskEditor = maskEditor?.active ? maskEditor : null;
     const handleAiSelect = useCallback((id: string) => onSelect?.(id), [onSelect]);
     const handleOverlaySeek = useCallback(
       (frame: number) => {
@@ -3048,71 +3050,138 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               mediaFilter={workbenchImage?.cssImageFilter?.trim() || ""}
               externalGpuPresenting={videoGpuPresenting}
             />
-            <VideoKonvaTracksLayer
-              entries={konvaTrackEntries}
-              hiddenEntryId={polyEditPreview?.id ?? null}
-              previews={
-                !videoGpuVectorActive && showTrackTrajectories ? frameViews.previews : EMPTY_ENTRIES
-              }
-              ghost={videoGpuVectorActive ? null : frameViews.ghost}
-              carryOverGhosts={videoGpuVectorActive ? EMPTY_ENTRIES : frameViews.carryOverGhosts}
-              size={size}
-              scale={vp.scale}
-              visual={visual}
-              keypointSchema={keypointSchema}
-              isPlaybackActive={isPlaybackActive}
-            />
-            <VideoKonvaMaskLayer
-              records={konvaVideoMaskRecords}
-              size={size}
-              scale={vp.scale}
-              visual={visual}
-            />
-            <MaskCompareTileLayer
-              store={maskCompareStore}
-              viewport={maskCompareViewport}
-              enabled={!videoGpuVectorActive}
-            />
-            {!maskCompareActive &&
-              maskToolActive &&
-              maskEditor?.active &&
-              maskEditor.buffer &&
-              !maskOperationPreviewBuffer && (
-                <MaskOverlayLayer
-                  buffer={maskEditor.buffer}
-                  revision={maskEditor.revision}
-                  imgW={size.w}
-                  imgH={size.h}
-                  opacity={visual.fillOpacitySelected}
-                  color={maskEditorColor}
-                  visible
+            <Layer name="video-annotations" listening={false}>
+              <VideoKonvaTracksLayer
+                entries={konvaTrackEntries}
+                hiddenEntryId={polyEditPreview?.id ?? null}
+                previews={
+                  !videoGpuVectorActive && showTrackTrajectories
+                    ? frameViews.previews
+                    : EMPTY_ENTRIES
+                }
+                ghost={videoGpuVectorActive ? null : frameViews.ghost}
+                carryOverGhosts={videoGpuVectorActive ? EMPTY_ENTRIES : frameViews.carryOverGhosts}
+                size={size}
+                scale={vp.scale}
+                visual={visual}
+                keypointSchema={keypointSchema}
+                isPlaybackActive={isPlaybackActive}
+              />
+              {konvaVideoMaskRecords.length > 0 && (
+                <VideoKonvaMaskLayer
+                  records={konvaVideoMaskRecords}
+                  size={size}
+                  scale={vp.scale}
+                  visual={visual}
                 />
               )}
-            {!maskCompareActive && maskToolActive && maskOperationPreviewBuffer && (
-              <MaskOverlayLayer
-                buffer={maskOperationPreviewBuffer}
-                revision={maskEditor?.operationPreview?.id ?? 0}
-                imgW={size.w}
-                imgH={size.h}
-                opacity={visual.fillOpacitySelected}
-                color={MASK_OPERATION_PREVIEW_COLOR}
-                visible
+              {!videoGpuVectorActive && maskCompareStore && (
+                <MaskCompareTileLayer
+                  as={Group}
+                  store={maskCompareStore}
+                  viewport={maskCompareViewport}
+                />
+              )}
+            </Layer>
+            {showMaskEditor &&
+              (activeMaskEditor?.buffer ||
+                maskOperationPreviewBuffer ||
+                maskInstancePreviewBuffer) && (
+                <Layer name="video-mask-editor" listening={false}>
+                  {activeMaskEditor?.buffer && !maskOperationPreviewBuffer && (
+                    <MaskOverlayLayer
+                      as={Group}
+                      buffer={activeMaskEditor.buffer}
+                      revision={activeMaskEditor.revision}
+                      imgW={size.w}
+                      imgH={size.h}
+                      opacity={visual.fillOpacitySelected}
+                      color={maskEditorColor}
+                      visible
+                    />
+                  )}
+                  {maskOperationPreviewBuffer && (
+                    <MaskOverlayLayer
+                      as={Group}
+                      buffer={maskOperationPreviewBuffer}
+                      revision={maskEditor?.operationPreview?.id ?? 0}
+                      imgW={size.w}
+                      imgH={size.h}
+                      opacity={visual.fillOpacitySelected}
+                      color={MASK_OPERATION_PREVIEW_COLOR}
+                      visible
+                    />
+                  )}
+                  {maskInstancePreviewBuffer && (
+                    <MaskOverlayLayer
+                      as={Group}
+                      buffer={maskInstancePreviewBuffer}
+                      revision={maskEditor?.instanceOperationPreview?.id ?? 0}
+                      imgW={size.w}
+                      imgH={size.h}
+                      opacity={visual.fillOpacitySelected}
+                      color={MASK_INSTANCE_PREVIEW_COLOR}
+                      visible
+                    />
+                  )}
+                </Layer>
+              )}
+            <Layer name="video-labels" listening={frameAiBoxes.length > 0}>
+              <VideoKonvaOverlayLayer
+                pendingDraft={pendingDraft}
+                labels={combinedOverlayLabels}
+                size={size}
+                scale={vp.scale}
+                visual={visual}
+                isPlaybackActive={isPlaybackActive}
+                useBatchLabels={videoGpuVectorActive}
               />
-            )}
-            {!maskCompareActive && maskToolActive && maskInstancePreviewBuffer && (
-              <MaskOverlayLayer
-                buffer={maskInstancePreviewBuffer}
-                revision={maskEditor?.instanceOperationPreview?.id ?? 0}
-                imgW={size.w}
-                imgH={size.h}
-                opacity={visual.fillOpacitySelected}
-                color={MASK_INSTANCE_PREVIEW_COLOR}
-                visible
+              <VideoKonvaAiLayer
+                boxes={frameAiBoxes}
+                size={size}
+                scale={vp.scale}
+                selectedId={selectedId}
+                listening={videoTool === "select" && !readOnly && !isDragging && !isPlaybackActive}
+                visual={visual}
+                onSelect={handleAiSelect}
               />
-            )}
-            {!maskCompareActive && maskToolActive && maskLassoPoints.length > 1 && (
-              <Layer name="mask-lasso-preview" listening={false}>
+              {displayedSamMaskRecords.length > 0 && (
+                <Group name="sam-native-mask-candidates" listening={false}>
+                  {[...displayedSamMaskRecords]
+                    .sort((left, right) => left.zOrder - right.zOrder)
+                    .map((record) => (
+                      <Group key={record.cacheKey} id={record.id} listening={false}>
+                        <KonvaImage
+                          image={record.image}
+                          x={record.bounds.x * size.w}
+                          y={record.bounds.y * size.h}
+                          width={record.bounds.w * size.w}
+                          height={record.bounds.h * size.h}
+                          opacity={record.selected ? 0.58 : 0.28}
+                          imageSmoothingEnabled={false}
+                          listening={false}
+                        />
+                        {record.selected && (
+                          <Rect
+                            x={record.bounds.x * size.w}
+                            y={record.bounds.y * size.h}
+                            width={record.bounds.w * size.w}
+                            height={record.bounds.h * size.h}
+                            stroke={SAM_PROBE_STROKE}
+                            strokeWidth={2 / vp.scale}
+                            dash={[6 / vp.scale, 4 / vp.scale]}
+                            listening={false}
+                          />
+                        )}
+                      </Group>
+                    ))}
+                </Group>
+              )}
+            </Layer>
+            <Layer ref={editLayerRef} name="video-edit">
+              {showMaskEditor && maskLassoPoints.length > 1 && (
                 <Line
+                  name="mask-lasso-preview"
                   points={maskLassoPoints.flatMap(([x, y]) => [x, y])}
                   stroke={maskEditor?.tool === "lasso_subtract" ? "#f97316" : "#22c55e"}
                   strokeWidth={2 / vp.scale}
@@ -3121,49 +3190,29 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                   lineJoin="round"
                   listening={false}
                 />
-              </Layer>
-            )}
-            <VideoKonvaOverlayLayer
-              pendingDraft={pendingDraft}
-              labels={combinedOverlayLabels}
-              size={size}
-              scale={vp.scale}
-              visual={visual}
-              isPlaybackActive={isPlaybackActive}
-              useBatchLabels={videoGpuVectorActive}
-            />
-            <VideoKonvaAiLayer
-              boxes={frameAiBoxes}
-              size={size}
-              scale={vp.scale}
-              selectedId={selectedId}
-              listening={videoTool === "select" && !readOnly && !isDragging && !isPlaybackActive}
-              visual={visual}
-              onSelect={handleAiSelect}
-            />
-            <VideoKonvaInteractionLayer
-              size={size}
-              scale={vp.scale}
-              drag={drag}
-              subscribeLiveDrag={subscribeLiveDrag}
-              handleBox={handleBox}
-              preview={preview}
-              handleObb={handleObb}
-              previewObb={previewObb}
-              handleKeypoints={handleKeypoints}
-              polyEditPreview={polyEditPreview}
-              onResizeHandlePointerDown={interaction.onResizeHandlePointerDown}
-              onObbResizePointerDown={interaction.onObbResizePointerDown}
-              onObbRotatePointerDown={interaction.onObbRotatePointerDown}
-              onKeypointPointerDown={interaction.onKeypointPointerDown}
-            />
-            {!maskCompareActive &&
-              maskToolActive &&
-              maskCursor &&
-              maskEditor &&
-              (maskEditor.tool === "brush" || maskEditor.tool === "erase") && (
-                <Layer name="video-mask-cursor" listening={false}>
+              )}
+              <VideoKonvaInteractionLayer
+                size={size}
+                scale={vp.scale}
+                drag={drag}
+                subscribeLiveDrag={subscribeLiveDrag}
+                handleBox={handleBox}
+                preview={preview}
+                handleObb={handleObb}
+                previewObb={previewObb}
+                handleKeypoints={handleKeypoints}
+                polyEditPreview={polyEditPreview}
+                onResizeHandlePointerDown={interaction.onResizeHandlePointerDown}
+                onObbResizePointerDown={interaction.onObbResizePointerDown}
+                onObbRotatePointerDown={interaction.onObbRotatePointerDown}
+                onKeypointPointerDown={interaction.onKeypointPointerDown}
+              />
+              {showMaskEditor &&
+                maskCursor &&
+                maskEditor &&
+                (maskEditor.tool === "brush" || maskEditor.tool === "erase") && (
                   <Circle
+                    name="video-mask-cursor"
                     x={maskCursor.x * size.w}
                     y={maskCursor.y * size.h}
                     radius={maskEditor.radius}
@@ -3172,234 +3221,206 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                     dash={[4 / vp.scale, 3 / vp.scale]}
                     listening={false}
                   />
-                </Layer>
-              )}
-            {pointsDraft.draft &&
-              pointsDraft.draft.points.length > 0 &&
-              (() => {
-                const hex = colorToHex(classColor(activeClass));
-                const isPolyline = !pointsDraft.draft.closed;
-                const ps = pointsDraft.draft.points;
-                const flat = ps.flatMap(([px, py]) => [px * size.w, py * size.h]);
-                if (pointsCursor) flat.push(pointsCursor.x * size.w, pointsCursor.y * size.h);
-                const canClose =
-                  !isPolyline &&
-                  ps.length >= 3 &&
-                  !!pointsCursor &&
-                  Math.hypot(pointsCursor.x - ps[0][0], pointsCursor.y - ps[0][1]) <=
-                    CLOSE_DISTANCE;
-                return (
-                  <Layer name="points-draft" listening={false}>
-                    <Line
-                      points={flat}
-                      closed={!isPolyline}
-                      stroke={hex}
-                      strokeWidth={1.5 / vp.scale}
-                      dash={[6 / vp.scale, 4 / vp.scale]}
-                      lineCap="round"
-                      lineJoin="round"
-                      fill={isPolyline ? undefined : hexToRgba(hex, visual.fillOpacity)}
-                      listening={false}
-                    />
-                    {ps.map(([px, py], i) => (
-                      <Circle
-                        key={i}
-                        x={px * size.w}
-                        y={py * size.h}
-                        radius={(i === 0 ? 4.5 : 3) / vp.scale}
-                        fill={i === 0 && canClose ? hex : "white"}
+                )}
+              {pointsDraft.draft &&
+                pointsDraft.draft.points.length > 0 &&
+                (() => {
+                  const hex = colorToHex(classColor(activeClass));
+                  const isPolyline = !pointsDraft.draft.closed;
+                  const ps = pointsDraft.draft.points;
+                  const flat = ps.flatMap(([px, py]) => [px * size.w, py * size.h]);
+                  if (pointsCursor) flat.push(pointsCursor.x * size.w, pointsCursor.y * size.h);
+                  const canClose =
+                    !isPolyline &&
+                    ps.length >= 3 &&
+                    !!pointsCursor &&
+                    Math.hypot(pointsCursor.x - ps[0][0], pointsCursor.y - ps[0][1]) <=
+                      CLOSE_DISTANCE;
+                  return (
+                    <Group name="points-draft" listening={false}>
+                      <Line
+                        points={flat}
+                        closed={!isPolyline}
                         stroke={hex}
                         strokeWidth={1.5 / vp.scale}
+                        dash={[6 / vp.scale, 4 / vp.scale]}
+                        lineCap="round"
+                        lineJoin="round"
+                        fill={isPolyline ? undefined : hexToRgba(hex, visual.fillOpacity)}
                         listening={false}
                       />
-                    ))}
-                  </Layer>
-                );
-              })()}
-            {pendingPointsDraft &&
-              (() => {
-                const hex = colorToHex(classColor(activeClass));
-                return (
-                  <Layer name="pending-points-draft" listening={false}>
-                    <Line
-                      points={pendingPointsDraft.points.flatMap(([px, py]) => [
-                        px * size.w,
-                        py * size.h,
-                      ])}
-                      closed={pendingPointsDraft.closed}
-                      stroke={hex}
-                      strokeWidth={2 / vp.scale}
-                      dash={[6 / vp.scale, 4 / vp.scale]}
-                      lineCap="round"
-                      lineJoin="round"
-                      fill={
-                        pendingPointsDraft.closed ? hexToRgba(hex, visual.fillOpacity) : undefined
-                      }
-                      listening={false}
-                    />
-                    {pendingPointsDraft.points.map(([px, py], index) => (
-                      <Circle
-                        key={`pending-video-point-${index}`}
-                        x={px * size.w}
-                        y={py * size.h}
-                        radius={3 / vp.scale}
-                        fill="white"
-                        stroke={hex}
-                        strokeWidth={1.5 / vp.scale}
-                        listening={false}
-                      />
-                    ))}
-                  </Layer>
-                );
-              })()}
-            {(keypointDraft.length > 0 || pendingKeypoints) &&
-              (() => {
-                const points = pendingKeypoints ?? keypointDraft;
-                const pending = !!pendingKeypoints;
-                return (
-                  <Layer
-                    name={pending ? "pending-keypoint-draft" : "keypoint-draft"}
-                    listening={false}
-                  >
-                    {(keypointSchema?.edges ?? []).map(([from, to], index) => {
-                      const a = points[from];
-                      const b = points[to];
-                      if (!a || !b || a.v === 0 || b.v === 0) return null;
-                      return (
-                        <Line
-                          key={`keypoint-draft-edge-${index}`}
-                          points={[a.x * size.w, a.y * size.h, b.x * size.w, b.y * size.h]}
-                          stroke={colorToHex(classColor(activeClass))}
-                          strokeWidth={1.5 / vp.scale}
-                          dash={pending ? [6 / vp.scale, 4 / vp.scale] : undefined}
-                          opacity={a.v === 1 || b.v === 1 ? 0.6 : 1}
-                        />
-                      );
-                    })}
-                    {points.map((point, index) => {
-                      const color = keypointColorByIndex(index, keypointSchema);
-                      return (
+                      {ps.map(([px, py], i) => (
                         <Circle
-                          key={`keypoint-draft-${index}`}
-                          x={point.x * size.w}
-                          y={point.y * size.h}
-                          radius={(point.v === 0 ? 2.5 : 4) / vp.scale}
-                          fill={
-                            point.v === 2 ? color : point.v === 1 ? "white" : hexToRgba(color, 0.25)
-                          }
-                          stroke={point.v === 0 ? undefined : color}
+                          key={i}
+                          x={px * size.w}
+                          y={py * size.h}
+                          radius={(i === 0 ? 4.5 : 3) / vp.scale}
+                          fill={i === 0 && canClose ? hex : "white"}
+                          stroke={hex}
                           strokeWidth={1.5 / vp.scale}
-                        />
-                      );
-                    })}
-                  </Layer>
-                );
-              })()}
-            {!readOnly &&
-              !isPlaybackActive &&
-              selectedId &&
-              (() => {
-                const entry = frameViews.entries.find((e) => e.id === selectedId);
-                if (!entry?.points) return null;
-                const ann = annotations.find((a) => a.id === selectedId);
-                const editablePoly =
-                  ann &&
-                  (isVideoPolygon(ann) ||
-                    isVideoPolyline(ann) ||
-                    isVideoPolygonTrack(ann) ||
-                    isVideoPolylineTrack(ann));
-                if (!ann || !editablePoly) return null;
-                const livePoints = pointDrag?.current ?? entry.points;
-                const hex = colorToHex(entry.color);
-                return (
-                  <Layer ref={polyVertexLayerRef} name="poly-edit" listening={!isDragging}>
-                    {livePoints.map(([px, py], i) => (
-                      <Circle
-                        key={i}
-                        ref={(el) => {
-                          polyVertexRefs.current[i] = el;
-                        }}
-                        x={px * size.w}
-                        y={py * size.h}
-                        radius={5 / vp.scale}
-                        hitStrokeWidth={10 / vp.scale}
-                        fill="white"
-                        stroke={hex}
-                        strokeWidth={1.5 / vp.scale}
-                        perfectDrawEnabled={false}
-                        shadowForStrokeEnabled={false}
-                        onPointerDown={(e) =>
-                          interaction.onVertexPointerDown(selectedId, i, livePoints, e)
-                        }
-                      />
-                    ))}
-                  </Layer>
-                );
-              })()}
-            {displayedSamMaskRecords.length > 0 && (
-              <Layer name="sam-native-mask-candidates" listening={false}>
-                {[...displayedSamMaskRecords]
-                  .sort((left, right) => left.zOrder - right.zOrder)
-                  .map((record) => (
-                    <Group key={record.cacheKey} id={record.id} listening={false}>
-                      <KonvaImage
-                        image={record.image}
-                        x={record.bounds.x * size.w}
-                        y={record.bounds.y * size.h}
-                        width={record.bounds.w * size.w}
-                        height={record.bounds.h * size.h}
-                        opacity={record.selected ? 0.58 : 0.28}
-                        imageSmoothingEnabled={false}
-                        listening={false}
-                      />
-                      {record.selected && (
-                        <Rect
-                          x={record.bounds.x * size.w}
-                          y={record.bounds.y * size.h}
-                          width={record.bounds.w * size.w}
-                          height={record.bounds.h * size.h}
-                          stroke={SAM_PROBE_STROKE}
-                          strokeWidth={2 / vp.scale}
-                          dash={[6 / vp.scale, 4 / vp.scale]}
                           listening={false}
                         />
-                      )}
+                      ))}
                     </Group>
-                  ))}
-              </Layer>
-            )}
-            {(samCandidates.length > 0 ||
-              samSessionPoints.length > 0 ||
-              samSessionBoxes.length > 0) && (
-              <Layer name="sam-candidates" listening={false}>
-                <VideoSamCandidateOverlay
-                  candidates={samCandidates}
-                  activeIdx={samActiveIdx}
-                  previewAsBbox={videoTool === "magic-box"}
-                  sessionPoints={samSessionPoints}
-                  sessionBoxes={samSessionBoxes}
-                  width={size.w}
-                  height={size.h}
+                  );
+                })()}
+              {pendingPointsDraft &&
+                (() => {
+                  const hex = colorToHex(classColor(activeClass));
+                  return (
+                    <Group name="pending-points-draft" listening={false}>
+                      <Line
+                        points={pendingPointsDraft.points.flatMap(([px, py]) => [
+                          px * size.w,
+                          py * size.h,
+                        ])}
+                        closed={pendingPointsDraft.closed}
+                        stroke={hex}
+                        strokeWidth={2 / vp.scale}
+                        dash={[6 / vp.scale, 4 / vp.scale]}
+                        lineCap="round"
+                        lineJoin="round"
+                        fill={
+                          pendingPointsDraft.closed ? hexToRgba(hex, visual.fillOpacity) : undefined
+                        }
+                        listening={false}
+                      />
+                      {pendingPointsDraft.points.map(([px, py], index) => (
+                        <Circle
+                          key={`pending-video-point-${index}`}
+                          x={px * size.w}
+                          y={py * size.h}
+                          radius={3 / vp.scale}
+                          fill="white"
+                          stroke={hex}
+                          strokeWidth={1.5 / vp.scale}
+                          listening={false}
+                        />
+                      ))}
+                    </Group>
+                  );
+                })()}
+              {(keypointDraft.length > 0 || pendingKeypoints) &&
+                (() => {
+                  const points = pendingKeypoints ?? keypointDraft;
+                  const pending = !!pendingKeypoints;
+                  return (
+                    <Group
+                      name={pending ? "pending-keypoint-draft" : "keypoint-draft"}
+                      listening={false}
+                    >
+                      {(keypointSchema?.edges ?? []).map(([from, to], index) => {
+                        const a = points[from];
+                        const b = points[to];
+                        if (!a || !b || a.v === 0 || b.v === 0) return null;
+                        return (
+                          <Line
+                            key={`keypoint-draft-edge-${index}`}
+                            points={[a.x * size.w, a.y * size.h, b.x * size.w, b.y * size.h]}
+                            stroke={colorToHex(classColor(activeClass))}
+                            strokeWidth={1.5 / vp.scale}
+                            dash={pending ? [6 / vp.scale, 4 / vp.scale] : undefined}
+                            opacity={a.v === 1 || b.v === 1 ? 0.6 : 1}
+                          />
+                        );
+                      })}
+                      {points.map((point, index) => {
+                        const color = keypointColorByIndex(index, keypointSchema);
+                        return (
+                          <Circle
+                            key={`keypoint-draft-${index}`}
+                            x={point.x * size.w}
+                            y={point.y * size.h}
+                            radius={(point.v === 0 ? 2.5 : 4) / vp.scale}
+                            fill={
+                              point.v === 2
+                                ? color
+                                : point.v === 1
+                                  ? "white"
+                                  : hexToRgba(color, 0.25)
+                            }
+                            stroke={point.v === 0 ? undefined : color}
+                            strokeWidth={1.5 / vp.scale}
+                          />
+                        );
+                      })}
+                    </Group>
+                  );
+                })()}
+              {!readOnly &&
+                !isPlaybackActive &&
+                selectedId &&
+                (() => {
+                  const entry = frameViews.entries.find((e) => e.id === selectedId);
+                  if (!entry?.points) return null;
+                  const ann = annotations.find((a) => a.id === selectedId);
+                  const editablePoly =
+                    ann &&
+                    (isVideoPolygon(ann) ||
+                      isVideoPolyline(ann) ||
+                      isVideoPolygonTrack(ann) ||
+                      isVideoPolylineTrack(ann));
+                  if (!ann || !editablePoly) return null;
+                  const livePoints = pointDrag?.current ?? entry.points;
+                  const hex = colorToHex(entry.color);
+                  return (
+                    <Group name="poly-edit" listening={!isDragging}>
+                      {livePoints.map(([px, py], i) => (
+                        <Circle
+                          key={i}
+                          ref={(el) => {
+                            polyVertexRefs.current[i] = el;
+                          }}
+                          x={px * size.w}
+                          y={py * size.h}
+                          radius={5 / vp.scale}
+                          hitStrokeWidth={10 / vp.scale}
+                          fill="white"
+                          stroke={hex}
+                          strokeWidth={1.5 / vp.scale}
+                          perfectDrawEnabled={false}
+                          shadowForStrokeEnabled={false}
+                          onPointerDown={(e) =>
+                            interaction.onVertexPointerDown(selectedId, i, livePoints, e)
+                          }
+                        />
+                      ))}
+                    </Group>
+                  );
+                })()}
+              {(samCandidates.length > 0 ||
+                samSessionPoints.length > 0 ||
+                samSessionBoxes.length > 0) && (
+                <Group name="sam-candidates" listening={false}>
+                  <VideoSamCandidateOverlay
+                    candidates={samCandidates}
+                    activeIdx={samActiveIdx}
+                    previewAsBbox={videoTool === "magic-box"}
+                    sessionPoints={samSessionPoints}
+                    sessionBoxes={samSessionBoxes}
+                    width={size.w}
+                    height={size.h}
+                    scale={vp.scale}
+                  />
+                </Group>
+              )}
+              {((issuePixelFeedbacks?.length ?? 0) > 0 ||
+                issuePinDropArmed ||
+                issueNavigationPending) && (
+                <VideoKonvaIssueLayer
+                  pixelIssues={(issuePixelFeedbacks ?? []).filter(
+                    (f) => f.kind === "issue" && f.anchor_type === "pixel" && !!f.anchor_position,
+                  )}
+                  frameIndex={frameIndex}
+                  size={size}
                   scale={vp.scale}
+                  highlightId={issueHighlightId}
+                  onPinClick={onIssuePinClick}
+                  dropArmed={issuePinDropArmed || issueNavigationPending}
+                  onDrop={issueNavigationPending ? undefined : onIssuePinDrop}
                 />
-              </Layer>
-            )}
-            {((issuePixelFeedbacks?.length ?? 0) > 0 ||
-              issuePinDropArmed ||
-              issueNavigationPending) && (
-              <VideoKonvaIssueLayer
-                pixelIssues={(issuePixelFeedbacks ?? []).filter(
-                  (f) => f.kind === "issue" && f.anchor_type === "pixel" && !!f.anchor_position,
-                )}
-                frameIndex={frameIndex}
-                size={size}
-                scale={vp.scale}
-                highlightId={issueHighlightId}
-                onPinClick={onIssuePinClick}
-                dropArmed={issuePinDropArmed || issueNavigationPending}
-                onDrop={issueNavigationPending ? undefined : onIssuePinDrop}
-              />
-            )}
+              )}
+            </Layer>
           </Stage>
           {creationScopeHint && (
             <div

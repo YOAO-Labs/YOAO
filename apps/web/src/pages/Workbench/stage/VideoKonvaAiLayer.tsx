@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { Layer, Rect, Label, Line, Tag, Text } from "react-konva";
+import { Group, Rect, Label, Line, Tag, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { classColorForCanvas, colorToHex, displayClassName, hexToRgba } from "./colors";
 import {
@@ -50,7 +50,7 @@ function VideoKonvaAiLayerComponent({
   const labelFontSize = visual.labelFontSize / scale;
   const aiDash = useMemo(() => [4 / scale, 3 / scale], [scale]);
   return (
-    <Layer name="ai" listening={listening}>
+    <Group name="ai" listening={listening}>
       {boxes.map((b) => {
         const color = classColorForCanvas(b.cls);
         const selected = selectedId === b.id;
@@ -130,7 +130,7 @@ function VideoKonvaAiLayerComponent({
           </Label>
         );
       })}
-    </Layer>
+    </Group>
   );
 }
 

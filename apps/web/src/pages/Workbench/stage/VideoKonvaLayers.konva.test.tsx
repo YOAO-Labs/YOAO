@@ -172,9 +172,6 @@ describe("VideoKonvaTracksLayer", () => {
         visual={DEFAULT_ANNOTATION_VISUAL}
       />,
     );
-    expect(document.querySelector('[data-konva="Layer"]')!.getAttribute("data-testid")).toBe(
-      "tracks",
-    );
     expect(document.querySelectorAll('[data-konva="Line"]').length).toBe(1);
     expect(document.querySelectorAll('[data-konva="Circle"]').length).toBe(0);
     expect(document.querySelectorAll('[data-konva="Rect"]').length).toBe(1);
@@ -247,9 +244,6 @@ describe("VideoKonvaOverlayLayer", () => {
         visual={DEFAULT_ANNOTATION_VISUAL}
       />,
     );
-    expect(document.querySelector('[data-konva="Layer"]')!.getAttribute("data-testid")).toBe(
-      "overlay",
-    );
     const draft = document.querySelector('[data-testid="video-pending-draft"]')!;
     expect(draft.getAttribute("data-dash")).toBe(JSON.stringify([6, 4]));
     expect(document.querySelector('[data-konva="Label"]')).not.toBeNull();
@@ -300,7 +294,7 @@ describe("VideoKonvaIssueLayer", () => {
     render(
       <VideoKonvaIssueLayer pixelIssues={[issue("i1", 9)]} frameIndex={0} size={size} scale={1} />,
     );
-    expect(document.querySelector('[data-konva="Layer"]')).toBeNull();
+    expect(document.querySelector('[data-testid^="video-issue-pin-"]')).toBeNull();
   });
 
   it("3D 质量锚点没有 x/y 时不进入二维图钉层", () => {
@@ -312,7 +306,7 @@ describe("VideoKonvaIssueLayer", () => {
     render(
       <VideoKonvaIssueLayer pixelIssues={[pointCloudIssue]} frameIndex={0} size={size} scale={1} />,
     );
-    expect(document.querySelector('[data-konva="Layer"]')).toBeNull();
+    expect(document.querySelector('[data-testid^="video-issue-pin-"]')).toBeNull();
   });
 
   it("keeps pin radius and symbol screen-constant across zoom", () => {

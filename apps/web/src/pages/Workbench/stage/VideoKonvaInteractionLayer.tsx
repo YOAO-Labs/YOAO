@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Layer, Rect, Group, Circle, Line } from "react-konva";
+import { Rect, Group, Circle, Line } from "react-konva";
 import type Konva from "konva";
 import type { Keypoint, VideoPolygonGeometry, VideoRotatedBboxGeometry } from "@/types";
 import { colorToHex, hexToRgba } from "./colors";
@@ -88,7 +88,7 @@ function VideoKonvaInteractionLayerComponent({
   onObbRotatePointerDown,
   onKeypointPointerDown,
 }: VideoKonvaInteractionLayerProps) {
-  const layerRef = useRef<Konva.Layer>(null);
+  const groupRef = useRef<Konva.Group>(null);
   const previewRectRef = useRef<Konva.Rect>(null);
   const handleRectRefs = useRef<(Konva.Rect | null)[]>([]);
   const previewObbGroupRef = useRef<Konva.Group>(null);
@@ -118,7 +118,7 @@ function VideoKonvaInteractionLayerComponent({
     if (!subscribeLiveDrag || !isDragging) return;
     return subscribeLiveDrag((live) => {
       if (!live) return;
-      const layer = layerRef.current;
+      const layer = groupRef.current?.getLayer();
       if (!layer) return;
 
       if (live.kind === "move" || live.kind === "resize") {
@@ -240,7 +240,7 @@ function VideoKonvaInteractionLayerComponent({
   ]);
 
   return (
-    <Layer ref={layerRef} name="interaction" listening={!isDragging}>
+    <Group ref={groupRef} name="interaction" listening={!isDragging}>
       {preview && (
         <Rect
           ref={previewRectRef}
@@ -456,7 +456,7 @@ function VideoKonvaInteractionLayerComponent({
           />
         ),
       )}
-    </Layer>
+    </Group>
   );
 }
 

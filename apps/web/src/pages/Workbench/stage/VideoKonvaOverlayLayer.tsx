@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Layer, Rect, Label, Tag, Text, Shape } from "react-konva";
+import { Group, Rect, Label, Tag, Text, Shape } from "react-konva";
 import type Konva from "konva";
 import { classColor, colorToHex, hexToRgba } from "./colors";
 import { fillAlpha, strokeWidthFor, type AnnotationVisualConfig } from "./annotationVisual";
@@ -42,20 +42,20 @@ function VideoKonvaOverlayLayerComponent({
 }: VideoKonvaOverlayLayerProps) {
   const labelFontSize = visual.labelFontSize / scale;
   const draftDash = useMemo(() => [6 / scale, 4 / scale], [scale]);
-  const playbackLayerRef = useRef<Konva.Layer>(null);
+  const playbackGroupRef = useRef<Konva.Group>(null);
   const playbackDataRef = useRef({ labels, size, scale, visual, labelFontSize });
   playbackDataRef.current = { labels, size, scale, visual, labelFontSize };
   const batchActive = isPlaybackActive || useBatchLabels;
 
   useEffect(() => {
     if (batchActive) {
-      playbackLayerRef.current?.batchDraw();
+      playbackGroupRef.current?.getLayer()?.batchDraw();
     }
   }, [batchActive, labels, size, scale, visual, labelFontSize]);
 
   if (batchActive) {
     return (
-      <Layer ref={playbackLayerRef} name="overlay" listening={false}>
+      <Group ref={playbackGroupRef} name="overlay" listening={false}>
         {!isPlaybackActive &&
           pendingDraft &&
           (() => {
@@ -116,12 +116,12 @@ function VideoKonvaOverlayLayerComponent({
             ctx.restore();
           }}
         />
-      </Layer>
+      </Group>
     );
   }
 
   return (
-    <Layer name="overlay" listening={false}>
+    <Group name="overlay" listening={false}>
       {pendingDraft &&
         (() => {
           const hex = colorToHex(classColor(pendingDraft.className));
@@ -167,7 +167,7 @@ function VideoKonvaOverlayLayerComponent({
           </Label>
         );
       })}
-    </Layer>
+    </Group>
   );
 }
 

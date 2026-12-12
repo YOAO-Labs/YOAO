@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type Konva from "konva";
-import { Image as KonvaImage, Layer } from "react-konva";
+import { Image as KonvaImage, Layer, type Group } from "react-konva";
 import {
   MaskCompareStaleGenerationError,
   type MaskCompareRenderableTile,
@@ -125,10 +125,12 @@ export function useMaskCompareViewportTiles(
 }
 
 export function MaskCompareTileLayer({
+  as: Container = Layer,
   store,
   viewport,
   enabled = true,
 }: {
+  as?: typeof Layer | typeof Group;
   store: MaskCompareTileStore | null | undefined;
   viewport: MaskCompareViewportRect | null | undefined;
   enabled?: boolean;
@@ -136,10 +138,10 @@ export function MaskCompareTileLayer({
   const tiles = useMaskCompareViewportTiles(store, viewport, enabled);
   if (tiles.length === 0) return null;
   return (
-    <Layer name="mask-compare" listening={false}>
+    <Container name="mask-compare" listening={false}>
       {tiles.map((tile) => (
         <TileImage key={tile.key} tile={tile} />
       ))}
-    </Layer>
+    </Container>
   );
 }

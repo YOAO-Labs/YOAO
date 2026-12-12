@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Layer, Circle, Text, Rect } from "react-konva";
+import { Group, Circle, Text, Rect } from "react-konva";
 import type Konva from "konva";
 import { useTheme } from "@/hooks/useTheme";
 import { cssVarToHex } from "./colors";
@@ -70,7 +70,7 @@ export function VideoKonvaIssueLayer({
     if (stage) stage.container().style.cursor = cursor;
   };
   return (
-    <Layer name="issue" listening={clickable || dropArmed}>
+    <Group name="issue" listening={clickable || dropArmed}>
       {onFrame.map((issue) => {
         if (highlightId !== issue.id) return null;
         const x = issue.anchor_position.x * size.w;
@@ -163,6 +163,6 @@ export function VideoKonvaIssueLayer({
           }}
         />
       )}
-    </Layer>
+    </Group>
   );
 }

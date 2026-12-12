@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Layer, Line, Circle, Rect, Ellipse, Group, Text, Shape } from "react-konva";
+import { Line, Circle, Rect, Ellipse, Group, Text, Shape } from "react-konva";
 import type Konva from "konva";
 import type { KeypointSchema } from "@/types";
 import { useTheme } from "@/hooks/useTheme";
@@ -47,7 +47,7 @@ function VideoKonvaTracksLayerComponent({
   const previewDash = useMemo(() => [4 / scale, 4 / scale], [scale]);
   const ghostDash = useMemo(() => [6 / scale, 4 / scale], [scale]);
   const uncertaintyDash = useMemo(() => [3 / scale, 5 / scale], [scale]);
-  const playbackLayerRef = useRef<Konva.Layer>(null);
+  const playbackGroupRef = useRef<Konva.Group>(null);
   const playbackDataRef = useRef({
     entries,
     previews,
@@ -69,7 +69,7 @@ function VideoKonvaTracksLayerComponent({
 
   useEffect(() => {
     if (isPlaybackActive) {
-      playbackLayerRef.current?.batchDraw();
+      playbackGroupRef.current?.getLayer()?.batchDraw();
     }
   }, [isPlaybackActive, entries, previews, size, scale, visual, keypointSchema, occludedDotFill]);
 
@@ -86,7 +86,7 @@ function VideoKonvaTracksLayerComponent({
 
   if (isPlaybackActive) {
     return (
-      <Layer ref={playbackLayerRef} name="tracks" listening={false}>
+      <Group ref={playbackGroupRef} name="tracks" listening={false}>
         <Shape
           name="video-playback-tracks-batch"
           listening={false}
@@ -231,12 +231,12 @@ function VideoKonvaTracksLayerComponent({
             }
           }}
         />
-      </Layer>
+      </Group>
     );
   }
 
   return (
-    <Layer name="tracks" listening={false}>
+    <Group name="tracks" listening={false}>
       {flattenedPreviews.map(({ preview, flatPoints }) => {
         if (preview.points.length === 0) return null;
         if (preview.points.length === 1 && !preview.selected) return null;
@@ -483,7 +483,7 @@ function VideoKonvaTracksLayerComponent({
           />
         );
       })}
-    </Layer>
+    </Group>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Layer, Image as KonvaImage } from "react-konva";
+import { Layer, Image as KonvaImage, type Group } from "react-konva";
 import type Konva from "konva";
 import { VISUAL_DEFAULTS } from "../annotationVisual";
 import type { MaskBuffer } from "../shared/geometry/maskBuffer";
@@ -7,6 +7,7 @@ import type { MaskBuffer } from "../shared/geometry/maskBuffer";
 const DEFAULT_FILL: readonly [number, number, number] = [220, 38, 38];
 
 interface MaskOverlayLayerProps {
+  as?: typeof Layer | typeof Group;
   buffer: MaskBuffer | null;
   revision: number;
   imgW: number;
@@ -17,6 +18,7 @@ interface MaskOverlayLayerProps {
 }
 
 export function MaskOverlayLayer({
+  as: Container = Layer,
   buffer,
   revision,
   imgW,
@@ -72,7 +74,7 @@ export function MaskOverlayLayer({
   if (!visible || !buffer || !canvas) return null;
 
   return (
-    <Layer name="mask-overlay" listening={false}>
+    <Container name="mask-overlay" listening={false}>
       <KonvaImage
         ref={imageRef}
         image={canvas}
@@ -82,6 +84,6 @@ export function MaskOverlayLayer({
         height={imgH}
         listening={false}
       />
-    </Layer>
+    </Container>
   );
 }

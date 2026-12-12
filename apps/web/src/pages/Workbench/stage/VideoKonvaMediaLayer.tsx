@@ -158,8 +158,9 @@ function VideoKonvaMediaLayerComponent({
     viewport.h,
   ]);
 
+  if (!renderOnCanvas) return null;
   return (
-    <Layer name="media-bg" listening={false} visible={renderOnCanvas} ref={layerRef}>
+    <Layer name="media-bg" listening={false} ref={layerRef}>
       {imageSource && (
         <KonvaImage
           ref={imageRef}

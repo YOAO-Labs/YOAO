@@ -5,7 +5,7 @@ import { VideoKonvaIssueLayer } from "./VideoKonvaIssueLayer";
 
 const captured = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
 vi.mock("react-konva", () => ({
-  Layer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  Group: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Circle: () => null,
   Text: () => null,
   Rect: (props: Record<string, unknown>) => {
