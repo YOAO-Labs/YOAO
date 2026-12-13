@@ -86,12 +86,16 @@ export function resolveMaskEditorSize(
 }
 
 export function shouldShowInManualAnnotationSection(
-  annotation: { geometry: { type: string } },
+  annotation: { geometry: { type: string }; track_id?: string | null },
   isVideoTask: boolean,
+  isSceneTask = false,
 ): boolean {
-  if (!isVideoTask) return true;
-  const geometryType = annotation.geometry.type;
-  return geometryType !== "video_track_bbox" && geometryType !== "video_track_mask";
+  if (isVideoTask) {
+    const geometryType = annotation.geometry.type;
+    return geometryType !== "video_track_bbox" && geometryType !== "video_track_mask";
+  }
+  if (isSceneTask && annotation.track_id) return false;
+  return true;
 }
 
 function omitVariantFields(value: Record<string, unknown> | undefined): Record<string, unknown> {

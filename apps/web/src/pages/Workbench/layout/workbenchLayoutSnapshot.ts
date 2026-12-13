@@ -10,6 +10,7 @@ export const PANEL_IDS = [
   "ai-task",
   "video-tracker",
   "video-chapters",
+  "track-workbench",
   "tri-view",
   "camera-view",
 ] as const;
@@ -27,6 +28,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   "ai-task": "单图 AI",
   "video-tracker": "视频追踪",
   "video-chapters": "章节",
+  "track-workbench": "轨迹操作",
   "tri-view": "三视图精修",
   "camera-view": "相机视图",
 };
@@ -79,9 +81,9 @@ export interface WorkspaceSnapshot {
   visibilityIntent: Record<ToolPanelId, "shown" | "hidden">;
   cameraPresentation: CameraPresentation;
 }
-export type WorkspaceEnvelope = { schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7; snapshot: unknown };
+export type WorkspaceEnvelope = { schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; snapshot: unknown };
 export type WorkspaceReadOnlyReason = "invalid" | "newer-schema";
-export const WORKSPACE_SCHEMA_VERSION = 7 as const;
+export const WORKSPACE_SCHEMA_VERSION = 8 as const;
 
 const LIMIT = 64 * 1024;
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -166,7 +168,7 @@ export function sanitizeWorkspaceSnapshot(
     if (!Array.isArray(item.views) || item.views.some((p) => !isPanelId(p)))
       throw new Error("Unknown panel");
     const views = item.views as PanelId[];
-    if (views.length > 11) throw new Error("Too many group panels");
+    if (views.length > 12) throw new Error("Too many group panels");
     if (floating && views.includes("camera-view"))
       throw new Error("Camera gallery must remain docked");
     for (const panel of views) {
@@ -193,7 +195,7 @@ export function sanitizeWorkspaceSnapshot(
     };
   }
   function parseNode(value: unknown, path: number[] = [], parentVisible = true): WorkspaceNode {
-    if (++nodes > 48 || path.length >= 12) throw new Error("Layout tree exceeds limits");
+    if (++nodes > 52 || path.length >= 12) throw new Error("Layout tree exceeds limits");
     const node = record(value);
     if (node.visible !== undefined && typeof node.visible !== "boolean")
       throw new Error("Invalid visibility");
@@ -232,7 +234,7 @@ export function sanitizeWorkspaceSnapshot(
   };
   if (raw.floatingGroups !== undefined && !Array.isArray(raw.floatingGroups))
     throw new Error("Invalid floating groups");
-  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > 11)
+  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > 12)
     throw new Error("Too many floating groups");
   const floatingGroups = (raw.floatingGroups as unknown[] | undefined)?.map((entry) => {
     const group = record(entry);
@@ -241,9 +243,9 @@ export function sanitizeWorkspaceSnapshot(
   });
   if (!canvasPath || panels.size !== PANEL_IDS.length || PANEL_IDS.some((p) => !panels.has(p)))
     throw new Error("Missing core panel");
-  if (ids.size - (ids.has("parking") ? 1 : 0) > 11) throw new Error("Too many layout groups");
+  if (ids.size - (ids.has("parking") ? 1 : 0) > 12) throw new Error("Too many layout groups");
   const rawPanels = record(raw.panels);
-  if (Object.keys(rawPanels).length > 11) throw new Error("Too many panels");
+  if (Object.keys(rawPanels).length > 12) throw new Error("Too many panels");
   const cleanPanels = Object.fromEntries(
     PANEL_IDS.map((id) => {
       if (record(rawPanels[id]).id !== id) throw new Error("Invalid panel identity");
@@ -257,7 +259,8 @@ export function sanitizeWorkspaceSnapshot(
             id === "task-queue" ||
             id === "class-palette" ||
             id === "history" ||
-            id === "video-chapters"
+            id === "video-chapters" ||
+            id === "track-workbench"
               ? ("onlyWhenVisible" as const)
               : ("always" as const),
         },
@@ -295,7 +298,7 @@ export function sanitizeWorkspaceSnapshot(
         throw new Error("Camera gallery cannot return to a native float");
       const group = groupId(entry.group);
       const index = finite(entry.index);
-      if (["canvas", "parking"].includes(group) || !Number.isInteger(index) || index > 10)
+      if (["canvas", "parking"].includes(group) || !Number.isInteger(index) || index > 11)
         throw new Error("Invalid return position");
       let dock: PanelReturn["dock"];
       if (entry.dock !== undefined) {
@@ -309,7 +312,7 @@ export function sanitizeWorkspaceSnapshot(
         if (
           !Array.isArray(destination.anchors) ||
           !destination.anchors.length ||
-          destination.anchors.length > 10 ||
+          destination.anchors.length > 11 ||
           destination.anchors.some((anchor) => !isPanelId(anchor) || anchor === id) ||
           new Set(destination.anchors).size !== destination.anchors.length ||
           !destination.anchors.includes(destination.reference)
@@ -388,7 +391,8 @@ function upgradeLegacySnapshot(value: unknown, version: number): unknown {
   const panels = record(layout.panels);
   const expected = PANEL_IDS.filter(
     (id) =>
-      id !== "video-chapters" &&
+      id !== "track-workbench" &&
+      (version >= 7 || id !== "video-chapters") &&
       (version >= 6 || id !== "history") &&
       (version >= 5 || (id !== "tri-view" && id !== "camera-view")) &&
       (version >= 3 || (id !== "ai-task" && id !== "video-tracker")),
@@ -399,8 +403,10 @@ function upgradeLegacySnapshot(value: unknown, version: number): unknown {
     version >= 5 ? [] : version >= 3 ? ["tri-view", "camera-view"] : [...TOOL_PANEL_IDS];
   const needsHistory = version < 6;
   const needsChapters = version < 7;
+  const needsTrackWorkbench = version < 8;
   if (needsHistory) panels.history = { id: "history" };
   if (needsChapters) panels["video-chapters"] = { id: "video-chapters" };
+  if (needsTrackWorkbench) panels["track-workbench"] = { id: "track-workbench" };
   for (const id of toolIds) panels[id] = { id };
 
   const insertAfter = (
@@ -483,6 +489,7 @@ function upgradeLegacySnapshot(value: unknown, version: number): unknown {
   const parkedAdditions: PanelId[] = [
     ...toolIds,
     ...(needsChapters && !chaptersInserted ? (["video-chapters"] as const) : []),
+    ...(needsTrackWorkbench ? (["track-workbench"] as const) : []),
   ];
 
   if (parkedAdditions.length > 0) {
@@ -515,7 +522,7 @@ function upgradeLegacySnapshot(value: unknown, version: number): unknown {
     if (existingParking) {
       if (!Array.isArray(existingParking.views)) throw new Error("Invalid parking group");
       for (const id of parkedAdditions) {
-        if (id === "video-chapters") {
+        if (id === "video-chapters" || id === "track-workbench") {
           const triIdx = existingParking.views.indexOf("tri-view");
           if (triIdx !== -1) existingParking.views.splice(triIdx, 0, id);
           else existingParking.views.push(id);
@@ -567,7 +574,8 @@ export function readWorkspaceEnvelope(
       envelope.schemaVersion !== 4 &&
       envelope.schemaVersion !== 5 &&
       envelope.schemaVersion !== 6 &&
-      envelope.schemaVersion !== 7
+      envelope.schemaVersion !== 7 &&
+      envelope.schemaVersion !== 8
     )
       throw new Error("Unsupported layout schema");
     if (envelope.schemaVersion >= 5) {

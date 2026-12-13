@@ -16,6 +16,7 @@ export type AsyncJobKind =
   | "dataset_import"
   | "create_tasks"
   | "point_cloud_cross_frame"
+  | "scene_cross_frame"
   | string;
 
 export const CANCELLABLE_ASYNC_JOB_KINDS = new Set<AsyncJobKind>([
@@ -36,6 +37,7 @@ export const CANCELLABLE_ASYNC_JOB_KINDS = new Set<AsyncJobKind>([
   "mask_repair",
   "mask_format_import",
   "point_cloud_cross_frame",
+  "scene_cross_frame",
 ]);
 
 export interface StorageJobProgressObservation {

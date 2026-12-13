@@ -19,10 +19,16 @@ import {
   manualImageTool,
   type ManualCreationDraft,
 } from "./manualImageCreation";
-import type { PendingDrawing } from "./useWorkbenchState";
+import {
+  SCENE_TRACK_2D_GEOMETRY_TYPES,
+  type PendingDrawing,
+  type SceneTemporalScope,
+  type StickySceneTrack,
+  type useWorkbenchState,
+} from "./useWorkbenchState";
+import { ApiError } from "@/api/client";
 import { usePolygonDraftPoints } from "./usePolygonDraftPoints";
 import { POLYGON_AUTO_POINT_LIMIT } from "../stage/polygonAutoPoints";
-import type { useWorkbenchState } from "../state/useWorkbenchState";
 import type { useAnnotationHistory } from "../state/useAnnotationHistory";
 import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
 import { tasksApi } from "@/api/tasks";
@@ -81,6 +87,9 @@ export interface UseWorkbenchAnnotationActionsArgs {
   toolBindings?: ToolBindings;
   createAnnotationAsync?: (payload: AnnotationPayload) => Promise<AnnotationResponse>;
   markPendingGeom?: (id: string, geom: Geometry) => void;
+  sceneMode?: boolean;
+  sceneTemporalScope?: SceneTemporalScope;
+  activeStickyTrack?: StickySceneTrack | null;
 }
 
 export interface UseWorkbenchAnnotationActionsReturn {
@@ -141,6 +150,9 @@ export function useWorkbenchAnnotationActions({
   toolBindings,
   createAnnotationAsync,
   markPendingGeom,
+  sceneMode = false,
+  sceneTemporalScope = "frame",
+  activeStickyTrack = null,
 }: UseWorkbenchAnnotationActionsArgs): UseWorkbenchAnnotationActionsReturn {
   const setQ = queryClient.setQueryData.bind(queryClient);
   const sessionId = useAuthStore((state) => state.sessionId);
@@ -325,7 +337,22 @@ export function useWorkbenchAnnotationActions({
         });
         return;
       }
-      const payload = { ...manualDrawingPayload(drawing, draft), client_request_id: draft.id };
+      const basePayload = manualDrawingPayload(drawing, draft);
+      const supportsSceneTrack =
+        sceneMode && SCENE_TRACK_2D_GEOMETRY_TYPES.has(basePayload.geometry.type);
+      const stickyTrackId =
+        supportsSceneTrack &&
+        sceneTemporalScope === "track" &&
+        activeStickyTrack &&
+        draft.className === activeStickyTrack.className
+          ? activeStickyTrack.trackId
+          : undefined;
+      const payload: AnnotationPayload = {
+        ...basePayload,
+        client_request_id: draft.id,
+        ...(supportsSceneTrack ? { temporal_scope: sceneTemporalScope } : {}),
+        ...(stickyTrackId ? { track_id: stickyTrackId } : {}),
+      };
       publishManualDraft({ ...drawing, creation: { ...draft, phase: "saving", error: undefined } });
       const owns = () =>
         currentOwner.current === owner &&
@@ -350,7 +377,7 @@ export function useWorkbenchAnnotationActions({
             await enqueueDurably(
               {
                 kind: "create",
-                id: payload.client_request_id,
+                id: payload.client_request_id ?? draft.id,
                 tmpId,
                 taskId,
                 payload,
@@ -401,11 +428,21 @@ export function useWorkbenchAnnotationActions({
             return;
           }
         }
-        if (owns())
+        if (owns()) {
+          const detailReason = err instanceof ApiError ? (err.reason ?? "") : "";
+          const errorText =
+            detailReason === "track_frame_absent"
+              ? "该轨迹在当前帧已标记缺席，请先在轨迹操作中恢复后再绘制。"
+              : detailReason === "track_duplicate_frame"
+                ? "当前帧已存在该轨迹成员，请按 Esc 脱离轨迹后新建。"
+                : detailReason === "track_class_conflict"
+                  ? "所选类别与粘附轨迹类别不一致，请按 Esc 脱离轨迹后新建。"
+                  : "保存失败，草稿已保留。请重试。";
           publishManualDraft({
             ...drawing,
-            creation: { ...draft, phase: "error", error: "保存失败，草稿已保留。请重试。" },
+            creation: { ...draft, phase: "error", error: errorText },
           });
+        }
       };
       if (createAnnotationAsync)
         void createAnnotationAsync(payload).then((created) => accepted(created.id), failed);
@@ -432,6 +469,9 @@ export function useWorkbenchAnnotationActions({
       pushToast,
       createAnnotationAsync,
       mutations.create,
+      sceneMode,
+      sceneTemporalScope,
+      activeStickyTrack,
     ],
   );
 
@@ -453,8 +493,17 @@ export function useWorkbenchAnnotationActions({
         pushToast({ msg: "请先为当前工具选择连续创建类别", kind: "warning" });
         return false;
       }
+      const stickyClass =
+        sceneMode &&
+        sceneTemporalScope === "track" &&
+        activeStickyTrack &&
+        drawing.kind !== "polyline"
+          ? activeStickyTrack.className
+          : null;
       const className =
-        intent?.className ?? (!activeToolHasOwnClasses ? UNKNOWN_CLASS : (cls ?? ""));
+        intent?.className ??
+        stickyClass ??
+        (!activeToolHasOwnClasses ? UNKNOWN_CLASS : (cls ?? ""));
       const draft: ManualCreationDraft = {
         id: randomId(),
         taskId,
@@ -481,6 +530,9 @@ export function useWorkbenchAnnotationActions({
       publishManualDraft,
       submitManual,
       pushToast,
+      sceneMode,
+      sceneTemporalScope,
+      activeStickyTrack,
     ],
   );
 

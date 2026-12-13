@@ -43,7 +43,11 @@ import {
   useWorkbenchAnnotationActions,
   type AnnotationMutations,
 } from "../../state/useWorkbenchAnnotationActions";
-import type { useWorkbenchState } from "../../state/useWorkbenchState";
+import type {
+  SceneTemporalScope,
+  StickySceneTrack,
+  useWorkbenchState,
+} from "../../state/useWorkbenchState";
 import {
   buildPolygonJoinPayload,
   canJoinPolygonAnnotation,
@@ -138,6 +142,9 @@ interface UseImageAnnotationActionsArgs {
   maskEditor?: UseMaskEditorSessionReturn;
   maskPersistenceMode?: "native" | "legacy" | "blocked";
   markPendingGeom?: (id: string, geom: import("@/types").Geometry) => void;
+  sceneMode?: boolean;
+  sceneTemporalScope?: SceneTemporalScope;
+  activeStickyTrack?: StickySceneTrack | null;
 }
 
 export function getBatchChangeTarget(
@@ -252,6 +259,9 @@ export function useImageAnnotationActions({
   maskEditor,
   maskPersistenceMode = "blocked",
   markPendingGeom,
+  sceneMode = false,
+  sceneTemporalScope = "frame",
+  activeStickyTrack = null,
 }: UseImageAnnotationActionsArgs) {
   const sessionId = useAuthStore((state) => state.sessionId);
   const owner = useMemo(
@@ -291,6 +301,9 @@ export function useImageAnnotationActions({
     toolBindings,
     createAnnotationAsync,
     markPendingGeom,
+    sceneMode,
+    sceneTemporalScope,
+    activeStickyTrack,
   });
   const { createBboxWithClass, submitPolygon } = annotationActions;
   const acceptPredictionMut = useAcceptPrediction(taskId ?? "", videoSegmentId);

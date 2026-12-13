@@ -284,7 +284,7 @@ class JobsDomainQueryPostgresData:
         result = await self.db.execute(
             select(AsyncJob)
             .where(
-                AsyncJob.kind == "point_cloud_cross_frame",
+                AsyncJob.kind.in_(("point_cloud_cross_frame", "scene_cross_frame")),
                 AsyncJob.user_id == actor_id,
                 AsyncJob.status.in_(("pending", "running")),
                 AsyncJob.payload["singleflight_key"].astext == singleflight_key,
@@ -300,7 +300,7 @@ class JobsDomainQueryPostgresData:
         result = await self.db.execute(
             select(AsyncJob)
             .where(
-                AsyncJob.kind == "point_cloud_cross_frame",
+                AsyncJob.kind.in_(("point_cloud_cross_frame", "scene_cross_frame")),
                 AsyncJob.user_id == actor_id,
                 AsyncJob.payload["scene_id"].astext == scene_id,
             )
@@ -314,7 +314,7 @@ class JobsDomainQueryPostgresData:
             select(func.count())
             .select_from(AsyncJob)
             .where(
-                AsyncJob.kind == "point_cloud_cross_frame",
+                AsyncJob.kind.in_(("point_cloud_cross_frame", "scene_cross_frame")),
                 AsyncJob.user_id == actor_id,
                 AsyncJob.payload["scene_id"].astext == scene_id,
             )

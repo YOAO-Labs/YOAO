@@ -1433,9 +1433,10 @@ function BoxesList({
       searchQuery: trimmedQuery,
       classFilters,
       sortMode,
+      onScreenOnly,
       registerExtraClasses,
     }),
-    [classFilters, registerExtraClasses, sortMode, trimmedQuery],
+    [classFilters, onScreenOnly, registerExtraClasses, sortMode, trimmedQuery],
   );
 
   const showTopFrameBar =

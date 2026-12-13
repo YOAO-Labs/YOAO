@@ -27,6 +27,9 @@ describe("workbench panel contract", () => {
     expect(WORKBENCH_PANEL_REGISTRY["ai-task"].modes).toEqual(["annotate"]);
     expect(WORKBENCH_PANEL_REGISTRY["ai-task"].stages).toEqual(["image", "video"]);
     expect(WORKBENCH_PANEL_REGISTRY["video-tracker"].stages).toEqual(["video"]);
+    expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].renderer).toBe("onlyWhenVisible");
+    expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].stages).toEqual(["image", "video", "3d"]);
+    expect(WORKBENCH_PANEL_REGISTRY["track-workbench"].modes).toEqual(["annotate", "review"]);
     expect(panelSupportsContext("ai-task", "annotate:image")).toBe(true);
     expect(panelSupportsContext("ai-task", "review:image")).toBe(false);
     expect(panelSupportsContext("video-tracker", "annotate:video")).toBe(true);

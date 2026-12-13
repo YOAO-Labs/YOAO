@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Layers } from "lucide-react";
 
 import type { PlaybackDockPreference } from "@/api/auth";
+import { Button } from "@/components/shadcn/ui/button";
+import { Tooltip } from "@/components/ui/Tooltip";
+import type { TrackWorkbenchOpenRequest } from "../../shell/TrackWorkbenchPanel";
 
 import {
   DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -48,6 +52,10 @@ export interface ImagePlaybackDockProps {
   onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
   onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
   onPlaybackToggleChange?: (toggle: (() => void) | null) => void;
+  playObjectLoop?: boolean;
+  onPlayObjectLoopChange?: (loop: boolean) => void;
+  onPlaybackTrackChange?: (trackId: string | null) => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
 }
 
 export function ImagePlaybackDock({
@@ -70,6 +78,10 @@ export function ImagePlaybackDock({
   onSceneContextChange,
   onSceneTimelineSnapshotChange,
   onPlaybackToggleChange,
+  playObjectLoop = false,
+  onPlayObjectLoopChange,
+  onPlaybackTrackChange,
+  onOpenTrackWorkbench,
 }: ImagePlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -95,6 +107,7 @@ export function ImagePlaybackDock({
     onPlaybackActiveChange,
     onDisplayPlaybackFrame,
     playbackBlockedReason,
+    onPlaybackTrackChange,
     onNavigateFrame: async (targetTaskId, annotationId, preferredTrackId) =>
       onNavigateFrame ? onNavigateFrame(targetTaskId, annotationId, preferredTrackId) : false,
     onSelectTrack,
@@ -102,6 +115,8 @@ export function ImagePlaybackDock({
     mediaAdapter,
     visibleWindow,
     emitNavigationTrace: false,
+    playObjectLoop,
+    onPlayObjectLoopChange,
   });
 
   const readyModel = scene.source?.kind === "ready" ? scene.source.model : null;
@@ -212,6 +227,25 @@ export function ImagePlaybackDock({
       constrainedReason={constrainedReason}
       onTimelineWindowChange={setVisibleWindow}
       testId="image-scene-playback-dock"
+      trailing={
+        onOpenTrackWorkbench ? (
+          <div className="flex items-center gap-1 border-l border-border pl-1.5">
+            <Tooltip name="跨帧任务" side="top">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label="跨帧任务"
+                data-testid="scene-cross-frame-job-center"
+                onClick={() => onOpenTrackWorkbench({ view: "propagate" })}
+              >
+                <Layers aria-hidden="true" className="size-3.5" />
+                <span className="hidden @min-[480px]:inline">跨帧任务</span>
+              </Button>
+            </Tooltip>
+          </div>
+        ) : undefined
+      }
     />
   );
 }

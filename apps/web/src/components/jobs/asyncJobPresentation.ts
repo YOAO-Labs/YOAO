@@ -40,6 +40,7 @@ export const JOB_KIND_LABEL: Record<string, string> = {
   mask_repair_rollback: "Mask 修复回滚",
   mask_format_import: "Mask 格式导入",
   point_cloud_cross_frame: "3D 跨帧传播",
+  scene_cross_frame: "场景跨帧传播",
   point_cloud_quality: "点云质量检查",
 };
 
@@ -168,7 +169,7 @@ export function jobResultSummary(job: Pick<AsyncJob, "kind" | "result">): string
     };
     return labels[jobString(result, "outcome") ?? ""] ?? null;
   }
-  if (job.kind === "point_cloud_cross_frame") {
+  if (job.kind === "point_cloud_cross_frame" || job.kind === "scene_cross_frame") {
     const success = jobNumber(result, "success_count");
     const updated = jobNumber(result, "updated_annotation_count");
     const skipped = jobNumber(result, "skipped_count");

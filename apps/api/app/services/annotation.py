@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import datetime
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Literal
 
 from fastapi import HTTPException
 from sqlalchemy import inspect, or_, select
@@ -31,6 +32,7 @@ from app.modules.labeling.annotation_bulk_contract import (
 )
 from app.modules.labeling.cross_frame_write_policy import (
     PROPAGATABLE_GEOMETRY_TYPES as PROPAGATABLE_GEOMETRY_TYPES,
+    SCENE_TRACK_GEOMETRY_TYPES,
 )
 from app.modules.labeling.annotation_prediction_contract import (
     ApplySecondaryAttributes,
@@ -413,6 +415,8 @@ class AnnotationService:
         attributes: dict | None = None,
         tool_unit_id: str = "bbox",
         video_segment_id: uuid.UUID | None = None,
+        temporal_scope: Literal["frame", "track"] | None = None,
+        track_id: str | None = None,
         verified_mask_content: _VerifiedMaskContent | None = None,
         require_verified_mask_content: bool = False,
         native_original_receipt=None,
@@ -450,12 +454,50 @@ class AnnotationService:
             ),
             native_original_receipt=native_original_receipt,
         )
-        geometry, track_id = prepare_compact_track_identity(geometry)
-        if geometry.get("type") == "box_3d" and track_id is None:
-            track_id = _new_track_id()
+        requested_track_id = track_id
+        geometry, compact_track_id = prepare_compact_track_identity(geometry)
+        geometry_type = geometry.get("type")
+        scene_frame = None
+        wants_scene_track = False
+
+        if compact_track_id is not None:
+            resolved_track_id: str | None = compact_track_id
+        elif temporal_scope == "frame":
+            if requested_track_id is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="temporal_scope='frame' cannot specify track_id",
+                )
+            resolved_track_id = None
+        elif temporal_scope == "track":
+            if geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"geometry type '{geometry_type}' 不支持场景轨迹 (SceneTrack)",
+                )
+            from app.services.labeling_scene import resolve_task_scene_frames
+
+            scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[task_id]
+            if scene_frame.scene_id is None or scene_frame.frame_index is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="temporal_scope='track' 仅支持场景任务",
+                )
+            resolved_track_id = requested_track_id or _new_track_id()
+            wants_scene_track = True
+        else:
+            if requested_track_id is not None:
+                resolved_track_id = requested_track_id
+                wants_scene_track = geometry_type in SCENE_TRACK_GEOMETRY_TYPES
+            elif geometry_type == "box_3d":
+                resolved_track_id = _new_track_id()
+                wants_scene_track = True
+            else:
+                resolved_track_id = None
+
         annotation_id = uuid.uuid4()
         project_id = task.project_id
-        resolved_annotation_type = str(geometry.get("type") or annotation_type)
+        resolved_annotation_type = str(geometry_type or annotation_type)
 
         await annotation_write_command(
             self.db,
@@ -476,13 +518,16 @@ class AnnotationService:
                 video_segment_id=video_segment_id,
                 lead_time=lead_time,
                 attributes=attributes or {},
-                track_id=track_id,
+                track_id=resolved_track_id,
             ),
         )
-        if geometry.get("type") == "box_3d":
-            from app.services.labeling_scene import resolve_task_scene_frames
+        if wants_scene_track and resolved_track_id is not None:
+            if scene_frame is None:
+                from app.services.labeling_scene import resolve_task_scene_frames
 
-            scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[task_id]
+                scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[
+                    task_id
+                ]
             if scene_frame.scene_id is not None and scene_frame.frame_index is not None:
                 await annotation_write_command(
                     self.db,
@@ -1667,8 +1712,6 @@ class AnnotationService:
         else:
             next_track_id = annotation.track_id
         next_geometry = geometry if geometry is not None else annotation.geometry
-        if (next_geometry or {}).get("type") == "box_3d" and next_track_id is None:
-            next_track_id = _new_track_id()
 
         project_id = annotation.project_id
         if project_id is None:
@@ -1724,7 +1767,12 @@ class AnnotationService:
                 await self._refresh_loaded_scene_track_cameras(scene_track_id)
 
         scene_track_bound = False
-        if scene_track_id is None and (next_geometry or {}).get("type") == "box_3d":
+        if (
+            scene_track_id is None
+            and next_track_id is not None
+            and annotation.sensor_role is None
+            and (next_geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
+        ):
             from app.services.labeling_scene import resolve_task_scene_frames
 
             scene_frame = (
@@ -1754,10 +1802,6 @@ class AnnotationService:
         cache_fields = {"version", "updated_at"}
         if geometry is not None:
             cache_fields.update(("geometry", "annotation_type", "track_id"))
-        elif (annotation.geometry or {}).get(
-            "type"
-        ) == "box_3d" and annotation.track_id is None:
-            cache_fields.add("track_id")
         if class_name is not None:
             cache_fields.add("class_name")
         if confidence is not None:

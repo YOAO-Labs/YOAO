@@ -18,6 +18,11 @@ import type { VideoTimelineChapterControls } from "../../stage/videoTimelineType
 import { TOOL_REGISTRY } from "../../stage/tools";
 import { videoToolMeta } from "../../shell/ToolDock";
 import { SceneTracksSection } from "../../shell/SceneTracksSection";
+import type {
+  TrackWorkbenchOpenRequest,
+  TrackWorkbenchRequest,
+} from "../../shell/TrackWorkbenchPanel";
+import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDSelectionCardContent";
 import type { SceneHeaderContext } from "../../playback/playbackDockModel";
 import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import type {
@@ -32,7 +37,10 @@ import type { useImageAnnotationActions } from "../../stages/image/useImageAnnot
 import type { useVideoAnnotationActions } from "../../stages/video/useVideoAnnotationActions";
 import { useActiveIssueStore } from "../useActiveIssueStore";
 import { attributeSchemaForUnit } from "../useToolBindings";
-import { buildPredictParams } from "../useWorkbenchShellModel.helpers";
+import {
+  buildPredictParams,
+  shouldShowInManualAnnotationSection,
+} from "../useWorkbenchShellModel.helpers";
 import type { useWorkbenchState } from "../useWorkbenchState";
 import type { useDiscussionDraftStore } from "../DiscussionDraftProvider";
 import type { useWorkbenchAiRequest } from "../useWorkbenchAiRequest";
@@ -136,6 +144,10 @@ export interface BuildWorkbenchLayoutPropsParams {
   sceneTimelineSnapshot: SceneTimelineSnapshot | null;
   onSceneTimelineSnapshotChange: (snapshot: SceneTimelineSnapshot | null) => void;
   sceneTrackNumbers: ReadonlyMap<string, number>;
+  activeSceneTemporalScope: WorkbenchStoreState["threeDTemporalScope"];
+  onSetActiveSceneTemporalScope: (scope: WorkbenchStoreState["threeDTemporalScope"]) => void;
+  activeStickySceneTrack: WorkbenchStoreState["stickySceneTrack"];
+  onDetachStickySceneTrack: () => void;
   sceneQueueContext: {
     sceneName: string | null;
     frameCount: number;
@@ -146,8 +158,11 @@ export interface BuildWorkbenchLayoutPropsParams {
   onThreeDHistoryBridgeChange: (bridge: ThreeDHistoryBridge | null) => void;
   threeDTrackActionsBridge: ThreeDTrackActionsBridge | null;
   onThreeDTrackActionsBridgeChange: (bridge: ThreeDTrackActionsBridge | null) => void;
+  onThreeDSelectionCardChange: (model: ThreeDSelectionCardModel | null) => void;
   threeDViewportStatus: ThreeDViewportStatusProps | null;
   onThreeDViewportStatusChange: (status: ThreeDViewportStatusProps | null) => void;
+  trackWorkbenchRequest: TrackWorkbenchRequest | null;
+  onOpenTrackWorkbench: (request?: TrackWorkbenchOpenRequest) => void;
   scenePropagationPending: boolean;
   pendingWorkbenchWrites: number;
   pendingAnnotationWrites: number;
@@ -279,7 +294,10 @@ export interface BuildWorkbenchLayoutPropsParams {
   hasMorePredictions: boolean;
   isFetchingMorePredictions: boolean;
   onFetchMorePredictions: () => void;
-  renderVideoTrackSidebar: (frameFilter: TrackFilter, view?: "roster" | "card") => ReactNode;
+  renderVideoTrackSidebar: (
+    frameFilter: TrackFilter,
+    view?: "roster" | "card" | "panel",
+  ) => ReactNode;
   selectionCard: SelectedAnnotationCardProps | null;
   aiRequest: ReturnType<typeof useWorkbenchAiRequest>;
   aiRunning: boolean;
@@ -374,14 +392,21 @@ export function buildWorkbenchLayoutProps(
     sceneTimelineSnapshot,
     onSceneTimelineSnapshotChange,
     sceneTrackNumbers,
+    activeSceneTemporalScope,
+    onSetActiveSceneTemporalScope,
+    activeStickySceneTrack,
+    onDetachStickySceneTrack,
     sceneQueueContext,
     onImagePlaybackToggleChange,
     threeDHistoryBridge,
     onThreeDHistoryBridgeChange,
     threeDTrackActionsBridge,
     onThreeDTrackActionsBridgeChange,
+    onThreeDSelectionCardChange,
     threeDViewportStatus,
     onThreeDViewportStatusChange,
+    trackWorkbenchRequest,
+    onOpenTrackWorkbench,
     scenePropagationPending,
     pendingWorkbenchWrites,
     pendingAnnotationWrites,
@@ -584,6 +609,9 @@ export function buildWorkbenchLayoutProps(
       threeDMode: stageKind === "3d",
       threeDTool: s.threeDTool,
       onSetThreeDTool: s.setThreeDTool,
+      sceneMode: Boolean(sceneHeaderContext || sceneTimelineSnapshot),
+      sceneTemporalScope: activeSceneTemporalScope,
+      onSetSceneTemporalScope: onSetActiveSceneTemporalScope,
     },
     banners: {
       mode,
@@ -712,6 +740,9 @@ export function buildWorkbenchLayoutProps(
         onChangeUserBoxClass: imageActions.handleStartChangeClass,
         threeDTool: s.threeDTool,
         onSetThreeDTool: s.setThreeDTool,
+        sceneTemporalScope: activeSceneTemporalScope,
+        activeStickySceneTrack,
+        onDetachStickySceneTrack,
         onCrossFramePropagate: crossFramePropagate,
         onCrossFramePropagateBatch: crossFramePropagateBatch,
         onCrossFramePropagateToTask: crossFramePropagateToTask,
@@ -724,7 +755,9 @@ export function buildWorkbenchLayoutProps(
         onImagePlaybackToggleChange,
         onThreeDHistoryBridgeChange,
         onThreeDTrackActionsBridgeChange,
+        onThreeDSelectionCardChange,
         onThreeDViewportStatusChange,
+        onOpenTrackWorkbench,
         scenePlaybackBlockedReason: scenePropagationPending
           ? "跨帧操作正在保存，请稍候"
           : !scenePlaybackActive && pendingWorkbenchWrites > 0
@@ -1154,7 +1187,16 @@ export function buildWorkbenchLayoutProps(
       onFillAttribute: handleFillAttribute,
       aiBoxes: modeState.diffMode !== "final" ? imageActions.aiBoxes : [],
       predictionSourceFilter: imageActions.predictionSourceFilter,
-      userBoxes,
+      userBoxes:
+        !isVideoTask && sceneTimelineSnapshot
+          ? userBoxes.filter((box) =>
+              shouldShowInManualAnnotationSection(
+                { geometry: { type: box.geometry?.type ?? "bbox" }, track_id: box.track_id },
+                isVideoTask,
+                true,
+              ),
+            )
+          : userBoxes,
       orphanUserBoxIds: orphanAnnotationIds,
       rasterMaskStatusById: imageRasterMasksStatusById,
       onRetryRasterMask: imageRasterMasksRetry,
@@ -1228,19 +1270,26 @@ export function buildWorkbenchLayoutProps(
                 snapshot={sceneTimelineSnapshot}
                 trackNumbers={sceneTrackNumbers}
                 selectedTrackId={selectedAnnotationForPanel?.track_id ?? null}
+                selectedId={s.selectedId}
+                selectedIds={s.selectedIds}
+                currentFrameAnnotations={visibleAnnotationsData}
                 frameFilter={frameFilter}
                 collapsed={s.trackSectionCollapsed}
                 onToggleCollapsed={() => s.setTrackSectionCollapsed(!s.trackSectionCollapsed)}
                 readOnly={isLockedForActions}
-                onOpenTrackOps={
-                  stageKind === "3d" ? threeDTrackActionsBridge?.openTrackOps : undefined
-                }
-                onPlayObjectLoop={
-                  stageKind === "3d" ? threeDTrackActionsBridge?.togglePlayObjectLoop : undefined
-                }
-                activeLoopTrackId={
-                  stageKind === "3d" ? (threeDTrackActionsBridge?.activeLoopTrackId ?? null) : null
-                }
+                attributeSchema={toolView.attributeSchema}
+                onSelectAnnotation={selectionAndContinuous.handleSelectBox}
+                onToggleFlag={(id, flag) => {
+                  const ann = userBoxes.find((b) => b.id === id);
+                  if (!ann) return;
+                  imageActions.handlePatchShapeFlag(id, flag, !ann[flag]);
+                }}
+                onChangeClass={imageActions.handleStartChangeClass}
+                onDeleteAnnotation={selectionAndContinuous.handleDeleteBox}
+                onUpdateAttributes={handleUpdateAttributes}
+                onOpenTrackOps={threeDTrackActionsBridge?.openTrackOps}
+                onPlayObjectLoop={threeDTrackActionsBridge?.togglePlayObjectLoop}
+                activeLoopTrackId={threeDTrackActionsBridge?.activeLoopTrackId ?? null}
               />
             )
           : undefined,
@@ -1261,6 +1310,39 @@ export function buildWorkbenchLayoutProps(
           onHoverChapter: videoDomain.setHoveredChapterId,
         }
       : null,
+    trackWorkbench: (() => {
+      const eligible2D = new Set(["bbox", "rotated_bbox", "polygon", "multi_polygon", "keypoint"]);
+      const isEligible = (ann: AnnotationResponse) => {
+        if (stageKind === "3d") {
+          return ann.geometry?.type === "box_3d";
+        }
+        if (stageKind === "image") {
+          return eligible2D.has(ann.geometry?.type ?? "");
+        }
+        return false;
+      };
+      const eligibleAnns = visibleAnnotationsData.filter(isEligible);
+      const eligibleIdSet = new Set(eligibleAnns.map((ann) => ann.id));
+      const excludedCount =
+        stageKind === "image" ? visibleAnnotationsData.filter((ann) => !isEligible(ann)).length : 0;
+      const selectedEligibleIds = s.selectedIds.filter((id) => eligibleIdSet.has(id));
+      return {
+        stageKind,
+        taskId: sidePanelTaskId ?? taskId ?? null,
+        readOnly: isLockedForActions || scenePlaybackActive,
+        sceneTimeline: sceneTimelineSnapshot,
+        sceneTrackNumbers,
+        selectedAnnotationIds: selectedEligibleIds,
+        selectedTrackId: selectedAnnotationForPanel?.track_id ?? null,
+        selectedGeometryType: selectedAnnotationForPanel?.geometry?.type ?? null,
+        eligibleAnnotationCount: eligibleAnns.length,
+        excludedAnnotationCount: excludedCount,
+        request: trackWorkbenchRequest,
+        renderVideoTrackWorkbench: isVideoTask
+          ? () => renderVideoTrackSidebar("current", "panel")
+          : undefined,
+      };
+    })(),
     floatingSelection: selectionCard,
     pet: {
       enabled: s.workbenchConfig.common.petEnabled,

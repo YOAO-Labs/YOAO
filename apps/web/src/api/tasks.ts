@@ -105,6 +105,8 @@ export interface AnnotationPayload {
   parent_prediction_id?: string;
   lead_time?: number;
   attributes?: Record<string, unknown>;
+  temporal_scope?: "frame" | "track";
+  track_id?: string | null;
 }
 
 export interface AnnotationUpdatePayload {

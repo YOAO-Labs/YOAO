@@ -37,6 +37,11 @@ export interface BuildSelectionCardParams {
   rasterMaskRetry: ComponentProps<typeof SelectionCardContent>["rasterMaskRetry"];
   videoMaskKeyframeActions: ComponentProps<typeof SelectionCardContent>["videoMaskKeyframeActions"];
   renderTrackCard: ReactNode;
+  threeDSelectionCard?: ComponentProps<typeof SelectionCardContent>["threeDSelectionCard"];
+  sceneTrackNumbers?: ComponentProps<typeof SelectionCardContent>["sceneTrackNumbers"];
+  onOpenSceneTrackWorkbench?: ComponentProps<
+    typeof SelectionCardContent
+  >["onOpenSceneTrackWorkbench"];
   setSelectedId: ComponentProps<typeof SelectionCardContent>["setSelectedId"];
   handleSelectBox: ComponentProps<typeof SelectionCardContent>["handleSelectBox"];
   requestVideoTool: ComponentProps<typeof SelectionCardContent>["requestVideoTool"];
@@ -102,6 +107,9 @@ export function buildSelectionCard(
     rasterMaskRetry,
     videoMaskKeyframeActions,
     renderTrackCard,
+    threeDSelectionCard,
+    sceneTrackNumbers,
+    onOpenSceneTrackWorkbench,
     setSelectedId,
     handleSelectBox,
     requestVideoTool,
@@ -139,10 +147,17 @@ export function buildSelectionCard(
   } = params;
 
   if (!selectionCardEligible || selectionCount < 1) return null;
+  if (stageKind === "3d" && !threeDSelectionCard && !selectedAiBox) return null;
   const multi = selectionCount > 1;
+  const trackNum = selectedAnnotationForPanel?.track_id
+    ? sceneTrackNumbers?.get(selectedAnnotationForPanel.track_id)
+    : undefined;
+  const baseTitle = selectedAiBox?.cls ?? selectedAnnotationForPanel?.class_name ?? "选中标注";
   const title = multi
     ? `${selectionCount} 个已选中 · 批量`
-    : (selectedAiBox?.cls ?? selectedAnnotationForPanel?.class_name ?? "选中标注");
+    : trackNum != null
+      ? `#${trackNum} ${baseTitle}`
+      : baseTitle;
 
   const children = (
     <SelectionCardContent
@@ -175,6 +190,9 @@ export function buildSelectionCard(
       rasterMaskRetry={rasterMaskRetry}
       videoMaskKeyframeActions={videoMaskKeyframeActions}
       renderTrackCard={renderTrackCard}
+      threeDSelectionCard={threeDSelectionCard}
+      sceneTrackNumbers={sceneTrackNumbers}
+      onOpenSceneTrackWorkbench={onOpenSceneTrackWorkbench}
       setSelectedId={setSelectedId}
       handleSelectBox={handleSelectBox}
       requestVideoTool={requestVideoTool}
@@ -253,6 +271,7 @@ export interface UseWorkbenchSelectionCardParams extends Omit<
     typeof VideoTrackSidebarView
   >["onUpdateKeyframeAttributes"];
   handlePropagateKeyframe: ComponentProps<typeof VideoTrackSidebarView>["onPropagateKeyframe"];
+  onOpenTrackWorkbench?: () => void;
   samplingStep: number;
   propagateOverwrite: ComponentProps<typeof VideoTrackSidebarView>["propagateOverwrite"];
 }
@@ -276,13 +295,14 @@ export function useWorkbenchSelectionCard(params: UseWorkbenchSelectionCardParam
     handleUpdateTrackAttributes,
     handleUpdateKeyframeAttributes,
     handlePropagateKeyframe,
+    onOpenTrackWorkbench,
     samplingStep,
     propagateOverwrite,
     ...cardParams
   } = params;
 
   const renderVideoTrackSidebar = useCallback(
-    (frameFilter: TrackFilter, view: "roster" | "card" = "roster") => (
+    (frameFilter: TrackFilter, view: "roster" | "card" | "panel" = "roster") => (
       <VideoTrackSidebarView
         annotations={cardParams.visibleAnnotations}
         selectedId={selectedId}
@@ -291,6 +311,7 @@ export function useWorkbenchSelectionCard(params: UseWorkbenchSelectionCardParam
         userId={meUserId ?? null}
         trackFilter={frameFilter}
         view={view}
+        onOpenTrackWorkbench={onOpenTrackWorkbench}
         fps={cardParams.videoFps}
         imageWidth={cardParams.imageWidth}
         imageHeight={cardParams.imageHeight}
@@ -360,6 +381,7 @@ export function useWorkbenchSelectionCard(params: UseWorkbenchSelectionCardParam
       handleUpdateTrackAttributes,
       handleUpdateKeyframeAttributes,
       handlePropagateKeyframe,
+      onOpenTrackWorkbench,
       samplingStep,
       propagateOverwrite,
       cardParams.videoFps,

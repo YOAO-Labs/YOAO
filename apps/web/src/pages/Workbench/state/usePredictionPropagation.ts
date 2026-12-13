@@ -165,7 +165,11 @@ export function usePredictionPropagation({
         } catch (e) {
           const msg = e instanceof Error ? e.message : "";
           pushToast({
-            msg: msg.includes("box_3d") ? "当前帧没有可延续的 3D 框" : "批量延续失败",
+            msg: msg.includes("box_3d")
+              ? "当前帧没有可延续的 3D 框"
+              : msg.includes("可传播")
+                ? "当前帧没有可延续的跨帧标注"
+                : "批量延续失败",
             kind: "error",
           });
         }

@@ -21,7 +21,11 @@ from pydantic import (
     model_validator,
 )
 
-from .cross_frame_write_policy import PROPAGATABLE_GEOMETRY_TYPES
+from .cross_frame_write_policy import (
+    INTERPOLATABLE_GEOMETRY_TYPES,
+    PROPAGATABLE_GEOMETRY_TYPES,
+    SCENE_TRACK_GEOMETRY_TYPES,
+)
 from .scene_track_domain_contract import SceneTrackRecord
 
 CROSS_FRAME_WRITE_PROTOCOL = "aap-labeling-cross-frame-writes/v1"
@@ -143,7 +147,7 @@ class CrossFrameWriteCommand(_Command):
             overwrite.task_id not in tasks
             or overwrite.source_annotation_id not in sources
             or overwrite.project_id != tasks[overwrite.task_id].project_id
-            or (overwrite.geometry.get("type") or "") != "box_3d"
+            or (overwrite.geometry.get("type") or "") not in SCENE_TRACK_GEOMETRY_TYPES
             for overwrite in self.target_overwrites
         ):
             raise ValueError("target annotation overwrite is outside the task scope")
@@ -182,8 +186,12 @@ class CrossFrameWriteCommand(_Command):
                     raise ValueError("propagated track id must match its source")
             for overwrite in self.target_overwrites:
                 source = source_by_id[overwrite.source_annotation_id]
-                if source.geometry_type != "box_3d":
-                    raise ValueError("overwrite source must be a box_3d annotation")
+                if source.geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
+                    raise ValueError(
+                        "overwrite source must be a SceneTrack geometry annotation"
+                    )
+                if (overwrite.geometry.get("type") or "") != source.geometry_type:
+                    raise ValueError("overwritten geometry type must match its source")
                 if (
                     source.expected_track_id is None
                     or source.expected_track_id != source.target_track_id
@@ -195,14 +203,14 @@ class CrossFrameWriteCommand(_Command):
             expected_track_ids = [
                 target.track_id
                 for target in self.target_annotations
-                if target.geometry.get("type") == "box_3d"
+                if target.geometry.get("type") in SCENE_TRACK_GEOMETRY_TYPES
             ] + [overwrite.track_id for overwrite in self.target_overwrites]
             if [track.track_id for track in self.scene_tracks] != expected_track_ids:
-                raise ValueError("SceneTrack ensures must follow box_3d target order")
+                raise ValueError("SceneTrack ensures must follow target order")
             expected_tracks = [
                 source_by_id[target.source_annotation_id]
                 for target in self.target_annotations
-                if target.geometry.get("type") == "box_3d"
+                if target.geometry.get("type") in SCENE_TRACK_GEOMETRY_TYPES
             ] + [
                 source_by_id[overwrite.source_annotation_id]
                 for overwrite in self.target_overwrites
@@ -216,15 +224,18 @@ class CrossFrameWriteCommand(_Command):
             ):
                 raise ValueError("SceneTrack ensure does not match its source")
         else:
-            if any(
-                source.geometry_type != "box_3d"
+            endpoint_type = self.source_annotations[0].geometry_type
+            if endpoint_type not in INTERPOLATABLE_GEOMETRY_TYPES or any(
+                source.geometry_type != endpoint_type
                 or source.expected_track_id != source.target_track_id
                 for source in self.source_annotations
             ):
-                raise ValueError("interpolation endpoints must share a box_3d track")
+                raise ValueError(
+                    "interpolation endpoints must share an interpolatable track"
+                )
             if len(self.scene_tracks) != 1 or any(
                 target.track_id != self.source_annotations[0].target_track_id
-                or target.geometry.get("type") != "box_3d"
+                or target.geometry.get("type") != endpoint_type
                 for target in self.target_annotations
             ):
                 raise ValueError("interpolation writes require their SceneTrack")

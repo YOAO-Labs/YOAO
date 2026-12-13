@@ -93,7 +93,10 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     expect(boxPostCount).toBe(20);
     await expect(page.getByText(/·\s*21\s*框/)).toBeVisible({ timeout: 10_000 });
 
-    await expect(page.getByLabel("展开详情")).toBeVisible();
+    const selectionCard = page.locator("[data-floating-panel]").filter({
+      has: page.getByText("选中对象", { exact: true }),
+    });
+    await expect(selectionCard).toBeVisible();
     await page.keyboard.press("v");
     await expect(creationStatus).toHaveCount(0);
     await expect(page.getByTestId("three-d-tool-btn-select")).toHaveAttribute(
@@ -343,11 +346,11 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     };
     expect(body.annotation_type).toBe("point_mask_3d");
     expect(body.geometry?.type).toBe("point_mask_3d");
-    await expect(page.getByTestId("three-d-selection-panel")).toHaveAttribute(
-      "data-pet-linked",
-      "true",
-    );
-    await expect(page.getByTestId("three-d-selection-panel-handle")).toBeVisible();
+    const selectionCard = page.locator("[data-floating-panel]").filter({
+      has: page.getByText("选中对象", { exact: true }),
+    });
+    await expect(selectionCard).toHaveAttribute("data-pet-linked", "true");
+    await expect(selectionCard.locator("[data-floating-panel-handle]")).toBeVisible();
   });
 
   test("point-mask 多边形双击优先完成绘制，不触发框聚焦", async ({ page, owned: data, seed }) => {

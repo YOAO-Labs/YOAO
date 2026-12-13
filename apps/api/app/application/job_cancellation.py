@@ -45,6 +45,7 @@ CANCELLABLE_KINDS = {
     "mask_repair",
     "mask_format_import",
     "point_cloud_cross_frame",
+    "scene_cross_frame",
     "point_cloud_quality",
     "storage_usage",
     "managed_original_verification",
@@ -64,6 +65,7 @@ _REVOKE_KINDS = {
     "mask_format_import",
     "batch_predict",
     "point_cloud_cross_frame",
+    "scene_cross_frame",
 }
 
 
@@ -332,7 +334,11 @@ class SqlJobCancellation(JobCancellationPort):
                     ) from exc
 
             pending = job.status == AsyncJobStatus.PENDING.value
-            if job.kind in {"batch_predict", "point_cloud_cross_frame"}:
+            if job.kind in {
+                "batch_predict",
+                "point_cloud_cross_frame",
+                "scene_cross_frame",
+            }:
                 if job.kind == "batch_predict" or not pending:
                     await jobs.request_cancel(db, job.id)
                 if pending:

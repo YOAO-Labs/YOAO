@@ -56,6 +56,11 @@ import { useAnnotateMode } from "../modes/useAnnotateMode";
 import { useReviewMode } from "../modes/useReviewMode";
 import type { WorkbenchWorkspaceCommands } from "../layout/workbenchPanelRegistry";
 import { WorkbenchLayout } from "../shell/WorkbenchLayout";
+import type {
+  TrackWorkbenchOpenRequest,
+  TrackWorkbenchRequest,
+} from "../shell/TrackWorkbenchPanel";
+import type { ThreeDSelectionCardModel } from "../shell/selectionCard/ThreeDSelectionCardContent";
 import type { SceneHeaderContext } from "../playback/playbackDockModel";
 import type { SceneTimelineSnapshot } from "../playback/sceneTrackContext";
 import { syncStableSceneTrackNumbers } from "../stages/three-d/geometry/sceneTrackNumbers";
@@ -578,6 +583,20 @@ export function useWorkbenchShellModel({
   const [threeDHistoryBridge, setThreeDHistoryBridge] = useState<ThreeDHistoryBridge | null>(null);
   const [threeDTrackActionsBridge, setThreeDTrackActionsBridge] =
     useState<ThreeDTrackActionsBridge | null>(null);
+  const [threeDSelectionCard, setThreeDSelectionCard] = useState<ThreeDSelectionCardModel | null>(
+    null,
+  );
+  const [trackWorkbenchRequest, setTrackWorkbenchRequest] = useState<TrackWorkbenchRequest | null>(
+    null,
+  );
+  const openTrackWorkbench = useCallback((request?: TrackWorkbenchOpenRequest) => {
+    setTrackWorkbenchRequest((prev) => ({
+      id: (prev?.id ?? 0) + 1,
+      view: request?.view ?? "propagate",
+      trackOperation: request?.trackOperation,
+    }));
+    workspaceCommands.current?.show("track-workbench");
+  }, []);
   const [threeDViewportStatus, setThreeDViewportStatusState] =
     useState<ThreeDViewportStatusProps | null>(null);
   const setThreeDViewportStatus = useCallback((next: ThreeDViewportStatusProps | null) => {
@@ -840,6 +859,87 @@ export function useWorkbenchShellModel({
   );
   const annotationsRef = useRef<AnnotationResponse[]>([]);
   annotationsRef.current = annotationsData ?? [];
+  const activeSceneId = sceneTimelineSnapshot?.sceneId ?? sceneHeaderContext?.sceneId ?? null;
+  const activeSceneTemporalScope =
+    stageKind === "3d" ? s.threeDTemporalScope : s.imageSceneTemporalScope;
+  const setActiveSceneTemporalScope =
+    stageKind === "3d" ? s.setThreeDTemporalScope : s.setImageSceneTemporalScope;
+  const currentSceneMode = (stageKind === "3d" || stageKind === "image") && Boolean(activeSceneId);
+
+  useEffect(() => {
+    if (!activeSceneId) {
+      if (s.stickySceneTrack !== null) s.setStickySceneTrack(null);
+      return;
+    }
+    if (s.stickySceneTrack && s.stickySceneTrack.sceneId !== activeSceneId) {
+      s.setStickySceneTrack(null);
+    }
+  }, [activeSceneId, s]);
+
+  const activeStickySceneTrack = useMemo(() => {
+    if (!currentSceneMode || activeSceneTemporalScope !== "track") return null;
+    const sticky = s.stickySceneTrack;
+    if (!sticky || sticky.sceneId !== activeSceneId) return null;
+    const existsOnCurrentFrame = (annotationsData ?? []).some(
+      (ann) => ann.is_active !== false && ann.track_id === sticky.trackId,
+    );
+    return existsOnCurrentFrame ? null : sticky;
+  }, [
+    activeSceneId,
+    activeSceneTemporalScope,
+    annotationsData,
+    currentSceneMode,
+    s.stickySceneTrack,
+  ]);
+
+  useEffect(() => {
+    if (!currentSceneMode || mode === "review") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "t"
+      ) {
+        event.preventDefault();
+        setActiveSceneTemporalScope(activeSceneTemporalScope === "track" ? "frame" : "track");
+        return;
+      }
+      if (
+        event.key === "Escape" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        activeStickySceneTrack &&
+        !s.pendingDrawing &&
+        !s.editingClass &&
+        !s.selectedId
+      ) {
+        s.setStickySceneTrack(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeSceneTemporalScope,
+    activeStickySceneTrack,
+    currentSceneMode,
+    mode,
+    s,
+    setActiveSceneTemporalScope,
+  ]);
   const { pendingGeomMap, markPendingGeom, clearPendingGeom } = usePendingGeom(annotationsData);
   const [hideOrphanAnnotations, setHideOrphanAnnotations] = useState(false);
   const { hidden: secondaryBarHidden, setHidden: setSecondaryBarHidden } =
@@ -1671,6 +1771,9 @@ export function useWorkbenchShellModel({
       delete: { mutate: (id, opts) => deleteAnnotationMut.mutate(id, opts) },
     },
     markPendingGeom,
+    sceneMode: stageKind === "image" && Boolean(activeSceneId),
+    sceneTemporalScope: s.imageSceneTemporalScope,
+    activeStickyTrack: stageKind === "image" ? activeStickySceneTrack : null,
   });
   const {
     aiBoxes,
@@ -2077,6 +2180,12 @@ export function useWorkbenchShellModel({
     smartNext,
     setFitTick,
     onCrossFramePropagate: crossFramePropagate,
+    onCrossFramePropagateBatch: crossFramePropagateBatch,
+    onOpenSceneTrackOps: () =>
+      openTrackWorkbench({
+        view: "track",
+        trackOperation: "mark_absent",
+      }),
     recordRecentClass,
     handleDeleteBox,
     handleBatchDelete,
@@ -2132,12 +2241,35 @@ export function useWorkbenchShellModel({
     maskInteractionFrozen: maskCompareInteractionBlocked,
   });
 
-  const selectionCardEligible = stageKind === "image" || stageKind === "video";
+  const sceneTrackNumbers = useMemo(() => {
+    const nextSceneId = sceneTimelineSnapshot?.sceneId ?? null;
+    if (sceneTrackRegistryRef.current.sceneId !== nextSceneId) {
+      sceneTrackRegistryRef.current = { sceneId: nextSceneId, map: new Map() };
+    }
+    return syncStableSceneTrackNumbers(
+      sceneTrackRegistryRef.current.map,
+      sceneTimelineSnapshot?.tracks,
+      visibleAnnotationsData.map((ann) => ann.track_id ?? "").filter(Boolean),
+    );
+  }, [sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks, visibleAnnotationsData]);
+
+  const selectionCardEligible =
+    stageKind === "image" || stageKind === "video" || stageKind === "3d";
   const canConfigureSecondaryInference = mode === "annotate" && hasPermission("task.annotate");
   const canUseSecondaryInference = stageKind === "image" && canConfigureSecondaryInference;
   const selectedIds = s.selectedIds;
   const selectionCount = selectedIds.length;
   const trackerDialogOpen = Boolean(propagateDialog);
+  const handleOpenSceneTrackWorkbenchFromCard = useCallback(
+    (targetTrackId: string) => {
+      if (threeDTrackActionsBridge?.openTrackOps) {
+        threeDTrackActionsBridge.openTrackOps(targetTrackId);
+        return;
+      }
+      openTrackWorkbench({ view: "track", trackOperation: "mark_absent" });
+    },
+    [openTrackWorkbench, threeDTrackActionsBridge],
+  );
   const { renderVideoTrackSidebar, selectionCard } = useWorkbenchSelectionCard({
     mode,
     selectedId: s.selectedId,
@@ -2156,6 +2288,7 @@ export function useWorkbenchShellModel({
     handleUpdateTrackAttributes: videoActions.handleUpdateTrackAttributes,
     handleUpdateKeyframeAttributes: videoActions.handleUpdateKeyframeAttributes,
     handlePropagateKeyframe: videoActions.handlePropagateKeyframe,
+    onOpenTrackWorkbench: () => openTrackWorkbench(),
     samplingStep,
     propagateOverwrite: currentProject?.rendering_config?.propagateOverwrite ?? null,
     selectionCardEligible,
@@ -2182,6 +2315,10 @@ export function useWorkbenchShellModel({
     rasterMaskStatusById: imageRasterMasks.statusById,
     rasterMaskRetry: imageRasterMasks.retry,
     videoMaskKeyframeActions: maskMutations.videoMaskKeyframeActions,
+    threeDSelectionCard,
+    sceneTrackNumbers,
+    onOpenSceneTrackWorkbench:
+      !isVideoTask && sceneTimelineSnapshot ? handleOpenSceneTrackWorkbenchFromCard : undefined,
     setSelectedId,
     handleSelectBox,
     requestVideoTool,
@@ -2287,17 +2424,29 @@ export function useWorkbenchShellModel({
     handleSelectBox,
   });
 
-  const sceneTrackNumbers = useMemo(() => {
-    const nextSceneId = sceneTimelineSnapshot?.sceneId ?? null;
-    if (sceneTrackRegistryRef.current.sceneId !== nextSceneId) {
-      sceneTrackRegistryRef.current = { sceneId: nextSceneId, map: new Map() };
-    }
-    return syncStableSceneTrackNumbers(
-      sceneTrackRegistryRef.current.map,
-      sceneTimelineSnapshot?.tracks,
-      visibleAnnotationsData.map((ann) => ann.track_id ?? "").filter(Boolean),
+  useEffect(() => {
+    if (!currentSceneMode || !activeSceneId || !s.selectedId) return;
+    const selected = visibleAnnotationsData.find(
+      (ann) => ann.id === s.selectedId && Boolean(ann.track_id),
     );
-  }, [sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks, visibleAnnotationsData]);
+    const trackId = selected?.track_id;
+    if (!selected || !trackId) return;
+    const nextNumber = sceneTrackNumbers.get(trackId) ?? null;
+    s.setStickySceneTrack((prev) =>
+      prev &&
+      prev.sceneId === activeSceneId &&
+      prev.trackId === trackId &&
+      prev.className === selected.class_name &&
+      prev.trackNumber === nextNumber
+        ? prev
+        : {
+            sceneId: activeSceneId,
+            trackId,
+            className: selected.class_name,
+            trackNumber: nextNumber,
+          },
+    );
+  }, [activeSceneId, currentSceneMode, s, sceneTrackNumbers, visibleAnnotationsData]);
 
   const sceneQueueContext = useMemo(() => {
     if (!sceneTimelineSnapshot) return null;
@@ -2475,14 +2624,21 @@ export function useWorkbenchShellModel({
     sceneTimelineSnapshot,
     onSceneTimelineSnapshotChange: setSceneTimelineSnapshot,
     sceneTrackNumbers,
+    activeSceneTemporalScope,
+    onSetActiveSceneTemporalScope: setActiveSceneTemporalScope,
+    activeStickySceneTrack,
+    onDetachStickySceneTrack: () => s.setStickySceneTrack(null),
     sceneQueueContext,
     onImagePlaybackToggleChange: handleImagePlaybackToggleChange,
     threeDHistoryBridge,
     onThreeDHistoryBridgeChange: setThreeDHistoryBridge,
     threeDTrackActionsBridge,
     onThreeDTrackActionsBridgeChange: setThreeDTrackActionsBridge,
+    onThreeDSelectionCardChange: setThreeDSelectionCard,
     threeDViewportStatus,
     onThreeDViewportStatusChange: setThreeDViewportStatus,
+    trackWorkbenchRequest,
+    onOpenTrackWorkbench: openTrackWorkbench,
     scenePropagationPending,
     pendingWorkbenchWrites,
     pendingAnnotationWrites,

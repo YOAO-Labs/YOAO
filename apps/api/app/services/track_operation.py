@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import attributes
 from sqlalchemy.orm.util import identity_key
 
+from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
 from app.modules.labeling.scene_read_contract import SceneAnnotationRecord
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task
@@ -140,14 +141,19 @@ def _validate_track(
     track_id: str,
     rows: list[SceneAnnotationRecord],
 ) -> ValidatedTrack:
-    track_rows = [row for row in rows if row.track_id == track_id]
+    track_rows = [
+        row for row in rows if row.track_id == track_id and row.sensor_role is None
+    ]
     if not track_rows:
-        raise _error(404, "track_not_found", "3D track was not found")
-    if any((row.geometry or {}).get("type") != "box_3d" for row in track_rows):
+        raise _error(404, "track_not_found", "Scene track was not found")
+    if any(
+        (row.geometry or {}).get("type") not in SCENE_TRACK_GEOMETRY_TYPES
+        for row in track_rows
+    ):
         raise _error(
             409,
             "track_geometry_unsupported",
-            "track contains a non-box_3d annotation",
+            "track contains an unsupported geometry type",
         )
     if any(row.is_locked for row in track_rows):
         raise _error(

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import attributes, make_transient_to_detached
 from sqlalchemy.orm.util import identity_key
 
+from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
 from app.modules.labeling.scene_track_domain_contract import (
     SCENE_TRACK_DOMAIN_FUNCTION,
     SceneTrackDomainFailure,
@@ -162,7 +163,10 @@ async def bind_annotation_to_scene_track(
     interval_source: str,
     actor_id: uuid.UUID | None,
 ) -> SceneTrackBinding | None:
-    if (annotation.geometry or {}).get("type") != "box_3d":
+    if (
+        annotation.sensor_role is not None
+        or (annotation.geometry or {}).get("type") not in SCENE_TRACK_GEOMETRY_TYPES
+    ):
         return None
     if annotation.track_id is None:
         return None

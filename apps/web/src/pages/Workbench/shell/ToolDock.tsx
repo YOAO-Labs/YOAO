@@ -5,7 +5,8 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { DeferredPopup } from "@/components/ui/DeferredPopup";
 import { ALL_TOOLS, type CanvasTool, type ToolId } from "../stage/tools";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
-import type { ThreeDTool, VideoTool } from "../state/useWorkbenchState";
+import type { SceneTemporalScope, ThreeDTool, VideoTool } from "../state/useWorkbenchState";
+import { SCENE_TRACK_IMAGE_TOOLS } from "../state/useWorkbenchState";
 import { videoToolScopeForTool, type VideoToolScope } from "../stage/videoToolUnits";
 import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolDockOverflow";
 import {
@@ -50,6 +51,9 @@ interface ToolDockProps {
   threeDMode?: boolean;
   threeDTool?: ThreeDTool;
   onSetThreeDTool?: (t: ThreeDTool) => void;
+  sceneMode?: boolean;
+  sceneTemporalScope?: SceneTemporalScope;
+  onSetSceneTemporalScope?: (scope: SceneTemporalScope) => void;
   toolHotkeys?: Record<string, { label: string; alt?: string } | null>;
 }
 
@@ -231,7 +235,7 @@ const THREE_D_TOOLS: Array<{
     id: "select",
     hotkey: "V",
     label: "选择",
-    icon: "move",
+    icon: "cursor",
     desc: "点选 3D 框 · G/R/T 平移旋转缩放 · Alt+方向键微调 · Shift+F 翻转朝向",
   },
   {
@@ -676,6 +680,9 @@ export function ToolDock({
   threeDMode = false,
   threeDTool = "select",
   onSetThreeDTool,
+  sceneMode = false,
+  sceneTemporalScope,
+  onSetSceneTemporalScope,
   toolHotkeys,
 }: ToolDockProps) {
   const effectiveHotkey = (
@@ -686,13 +693,37 @@ export function ToolDock({
     return toolHotkeys[commandId] ?? { label: "" };
   };
   if (threeDMode) {
+    const scope: SceneTemporalScope = sceneTemporalScope ?? "track";
     const visibleThreeDTools = THREE_D_TOOLS.filter((t) => {
       const unit = unitForThreeDTool(t.id);
-      if (!unit || !enabledToolUnits) return true;
-      return enabledToolUnits.has(unit);
+      if (unit && enabledToolUnits && !enabledToolUnits.has(unit)) return false;
+      if (sceneMode && !reviewMode && scope === "track") {
+        return t.id === "select" || t.id === "box";
+      }
+      return true;
+    }).map((t) => {
+      if (t.id === "box" && sceneMode && !reviewMode) {
+        return scope === "track"
+          ? {
+              ...t,
+              label: "3D 框轨迹",
+              desc: "在轨迹模式建框 · 自动创建或粘附当前 3D 轨迹 · Alt+T 切换单帧/轨迹",
+            }
+          : {
+              ...t,
+              label: "3D 框（单帧）",
+              desc: "仅在当前帧建 3D 框（不建轨迹，可后续延续）· Alt+T 切换单帧/轨迹",
+            };
+      }
+      return t;
     });
-    return (
-      <div className={ROOT_CLASS}>
+    const dockBody = (
+      <div
+        className={cn(
+          ROOT_CLASS,
+          sceneMode && !reviewMode && onSetSceneTemporalScope && "flex-1 border-r-0",
+        )}
+      >
         {visibleThreeDTools.map((t) => (
           <ThreeDToolButton
             key={t.id}
@@ -701,6 +732,36 @@ export function ToolDock({
             onSelect={() => onSetThreeDTool?.(t.id)}
           />
         ))}
+      </div>
+    );
+    if (!sceneMode || reviewMode || !onSetSceneTemporalScope) {
+      return dockBody;
+    }
+    return (
+      <div className="flex h-full min-h-0 shrink-0 flex-col border-r border-border bg-card">
+        <SegmentedControl
+          orientation="vertical"
+          value={scope}
+          onValueChange={(next) => {
+            if (next !== null) onSetSceneTemporalScope(next);
+          }}
+          aria-label="3D 场景作用范围"
+          data-testid="scene-tool-scope"
+          data-scope={scope}
+          className="mx-auto mt-2 shrink-0"
+        >
+          {(["frame", "track"] as const).map((targetScope) => (
+            <SegmentedControlItem
+              key={targetScope}
+              value={targetScope}
+              aria-label={targetScope === "frame" ? "单帧范围" : "轨迹范围"}
+              className="h-7 w-9 px-1"
+            >
+              {targetScope === "frame" ? "单帧" : "轨迹"}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+        {dockBody}
       </div>
     );
   }
@@ -778,22 +839,45 @@ export function ToolDock({
     );
   }
 
+  const imageSceneScope: SceneTemporalScope =
+    sceneMode && !reviewMode ? (sceneTemporalScope ?? "frame") : "frame";
   const visibleTools = reviewMode
     ? ALL_TOOLS.filter((t) => t.id === "select")
     : ALL_TOOLS.filter((t) => {
         if (t.id === "select") return true;
+        if (sceneMode && imageSceneScope === "track" && !SCENE_TRACK_IMAGE_TOOLS.has(t.id)) {
+          return false;
+        }
         if (t.requiredPrompt && aiInteractiveEnabled === false) return false;
         if (!enabledToolUnits) return true;
         return enabledToolUnits.has(toolUnitForTool(t.id));
       });
 
   const isAITool = (t: CanvasTool) => !!t.requiredPrompt;
-  const groupOf = (t: CanvasTool): "select" | "draw" | "ai" | "view" =>
-    t.id === "select" ? "select" : t.id === "hand" ? "view" : isAITool(t) ? "ai" : "draw";
+  const groupOf = (t: CanvasTool): "select" | "draw" | "ai" | "view" | "track" => {
+    if (t.id === "select") return "select";
+    if (t.id === "hand") return "view";
+    if (isAITool(t)) return "ai";
+    if (sceneMode && imageSceneScope === "track") return "track";
+    return "draw";
+  };
+
+  const trackLabelForImageTool = (t: CanvasTool): string => {
+    if (!sceneMode || imageSceneScope !== "track") return t.label;
+    if (t.id === "box") return "矩形框轨迹";
+    if (t.id === "rotated-box") return "旋转框轨迹";
+    if (t.id === "polygon") return "多边形轨迹";
+    if (t.id === "keypoint") return "关键点轨迹";
+    return t.label;
+  };
 
   const tools: DockTool[] = visibleTools.map((t) => {
     const descriptor = TOOL_DESCRIPTORS[t.id];
-    const desc = descriptor?.desc ?? "";
+    const baseDesc = descriptor?.desc ?? "";
+    const desc =
+      sceneMode && imageSceneScope === "track" && groupOf(t) === "track"
+        ? `${baseDesc} · 轨迹模式（创建或粘附场景轨迹，Alt+T 切换单帧/轨迹）`
+        : baseDesc;
     const supported =
       !t.requiredPrompt || !isPromptSupported || isPromptSupported(t.requiredPrompt);
     const disabledReason =
@@ -807,7 +891,7 @@ export function ToolDock({
     return {
       id: t.id,
       group: groupOf(t),
-      label: t.label,
+      label: trackLabelForImageTool(t),
       icon: t.icon as IconName,
       hotkey: h ? h.label : t.hotkey.toUpperCase(),
       description: h?.alt
@@ -820,5 +904,38 @@ export function ToolDock({
       onSelect: () => onSetTool(t.id),
     };
   });
+  if (sceneMode && !reviewMode && onSetSceneTemporalScope) {
+    return (
+      <div className="flex h-full min-h-0 shrink-0 flex-col">
+        <div className="flex shrink-0 justify-center border-r border-border bg-card pt-2">
+          <SegmentedControl
+            orientation="vertical"
+            value={imageSceneScope}
+            onValueChange={(next) => {
+              if (next !== null) onSetSceneTemporalScope(next);
+            }}
+            aria-label="图像场景作用范围"
+            data-testid="scene-tool-scope"
+            data-scope={imageSceneScope}
+            className="shrink-0"
+          >
+            {(["frame", "track"] as const).map((targetScope) => (
+              <SegmentedControlItem
+                key={targetScope}
+                value={targetScope}
+                aria-label={targetScope === "frame" ? "单帧范围" : "轨迹范围"}
+                className="h-7 w-9 px-1"
+              >
+                {targetScope === "frame" ? "单帧" : "轨迹"}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </div>
+        <div className="min-h-0 flex-1">
+          <AdaptiveToolDock tools={tools} activeId={tool} />
+        </div>
+      </div>
+    );
+  }
   return <AdaptiveToolDock tools={tools} activeId={tool} />;
 }

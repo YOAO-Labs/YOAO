@@ -174,4 +174,4 @@ At each phase boundary:
 - Developer documentation: `YOAO-Labs/YOAO-Docs@eb74956` (`dev/concepts/workbench-shell.md`)
 - ADR: None
 - CHANGELOG: Unreleased `Added` and `Changed` entries added
-- Remaining work: Further Scene-mode UI convergence with Video workbench tracked in [1796949339_scene-workbench-video-ui-alignment.md](../1796949339_scene-workbench-video-ui-alignment.md).
+- Remaining work: Further Scene-mode UI convergence with Video workbench tracked in [1796949339_scene-workbench-video-ui-alignment.md](1796949339_scene-workbench-video-ui-alignment.md).

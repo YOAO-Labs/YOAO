@@ -13,16 +13,23 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.annotation import Annotation
+from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
 from app.services.labeling_core_read_relations import annotation_row
 from app.services.labeling_cross_frame_writes import CrossFrameOverwriteSpec
 
 
 CONTRACT_VERSION = 1
 JOB_KIND = "point_cloud_cross_frame"
+SCENE_JOB_KIND = "scene_cross_frame"
+CROSS_FRAME_JOB_KINDS = frozenset({JOB_KIND, SCENE_JOB_KIND})
 ACTIVE_STATUSES = ("pending", "running")
 RETRYABLE_ITEM_STATUSES = frozenset({"failed", "stale"})
 CONFLICT_POLICIES = frozenset({"skip_existing", "overwrite_derived", "overwrite"})
 MAX_SOURCE_ANNOTATIONS = 500
+
+
+def cross_frame_job_kind_for_project(data_type: str | None) -> str:
+    return JOB_KIND if data_type == "lidar" else SCENE_JOB_KIND
 
 
 @dataclass(frozen=True)
@@ -123,7 +130,7 @@ async def load_source_annotations(
         .where(annotation_row.is_active.is_(True))
         .where(annotation_row.was_cancelled.is_(False))
         .where(annotation_row.sensor_role.is_(None))
-        .where(annotation_row.geometry["type"].astext == "box_3d")
+        .where(annotation_row.geometry["type"].astext.in_(SCENE_TRACK_GEOMETRY_TYPES))
     )
     if scope == "selected":
         stmt = stmt.where(annotation_row.id.in_(annotation_ids))
@@ -151,12 +158,13 @@ async def load_source_annotations(
         if missing:
             raise HTTPException(
                 status_code=404,
-                detail=f"box_3d annotations not found in source task: {', '.join(missing)}",
+                detail=f"propagatable scene annotations not found in source task: {', '.join(missing)}",
             )
         rows = [by_id[annotation_id] for annotation_id in annotation_ids]
     if not rows:
         raise HTTPException(
-            status_code=422, detail="source task has no active box_3d annotations"
+            status_code=422,
+            detail="source task has no active propagatable scene annotations",
         )
     return rows
 

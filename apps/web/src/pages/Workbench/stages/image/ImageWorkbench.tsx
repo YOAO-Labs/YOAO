@@ -15,6 +15,8 @@ import {
   type SceneTimelineSnapshot,
 } from "../../playback/sceneTrackContext";
 import { TrackContextBar, type TrackContextAction } from "../../shell/TrackContextBar";
+import type { TrackWorkbenchOpenRequest } from "../../shell/TrackWorkbenchPanel";
+import type { ThreeDTrackActionsBridge } from "../three-d/ThreeDWorkbench";
 import { classColor, getTrackColor } from "../../stage/colors";
 import { shortTrackId } from "../../stage/videoStageGeometry";
 import { syncStableSceneTrackNumbers } from "../three-d/geometry/sceneTrackNumbers";
@@ -49,7 +51,13 @@ import {
 import { ImageStage } from "../../stage/ImageStage";
 import { Minimap } from "../../stage/Minimap";
 import type { AiBox } from "../../state/transforms";
-import type { PendingDrawing, SamPolarity, SamSubTool, Tool } from "../../state/useWorkbenchState";
+import type {
+  PendingDrawing,
+  SamPolarity,
+  SamSubTool,
+  StickySceneTrack,
+  Tool,
+} from "../../state/useWorkbenchState";
 import type { ImageViewportStore } from "../../state/useViewportTransform";
 import type { KeypointDraftHandle, PolygonDraftHandle } from "../../stage/tools";
 import type { UseMaskEditorReturn } from "../../state/useMaskEditor";
@@ -199,6 +207,10 @@ export interface ImageWorkbenchProps {
   onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
   onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
   onPlaybackToggleChange?: (toggle: (() => void) | null) => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
+  onTrackActionsBridgeChange?: (bridge: ThreeDTrackActionsBridge | null) => void;
+  activeStickyTrack?: StickySceneTrack | null;
+  onDetachStickyTrack?: () => void;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
@@ -306,6 +318,10 @@ export function ImageWorkbench({
   onSceneContextChange,
   onSceneTimelineSnapshotChange,
   onPlaybackToggleChange,
+  onOpenTrackWorkbench,
+  onTrackActionsBridgeChange,
+  activeStickyTrack = null,
+  onDetachStickyTrack,
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ImageWorkbenchProps) {
@@ -619,6 +635,58 @@ export function ImageWorkbench({
   );
   const selectedTrackId = selectedBoxForDock?.track_id ?? null;
   const selectedTrackLabel = selectedBoxForDock?.cls ?? null;
+  const [playObjectLoop, setPlayObjectLoop] = useState(false);
+  const [playbackTrackId, setPlaybackTrackId] = useState<string | null>(null);
+  const activeLoopTrackId =
+    playObjectLoop && playbackActive ? (playbackTrackId ?? selectedTrackId) : null;
+  const userBoxesRef = useRef(userBoxes);
+  userBoxesRef.current = userBoxes;
+  const trackActionsStateRef = useRef({
+    onSelectBox,
+    handlePlaybackActiveChange,
+    playbackActive,
+  });
+  trackActionsStateRef.current = { onSelectBox, handlePlaybackActiveChange, playbackActive };
+  const togglePlayObjectLoop = useCallback(
+    (targetTrackId: string) => {
+      const actions = trackActionsStateRef.current;
+      if (activeLoopTrackId === targetTrackId) {
+        actions.handlePlaybackActiveChange(false);
+        setPlayObjectLoop(false);
+        return;
+      }
+      setPlaybackTrackId(targetTrackId);
+      setPlayObjectLoop(true);
+      if (!actions.playbackActive) actions.handlePlaybackActiveChange(true);
+    },
+    [activeLoopTrackId],
+  );
+  useEffect(() => {
+    if (!onTrackActionsBridgeChange) return;
+    if (!sceneTimelineSnapshot) {
+      onTrackActionsBridgeChange(null);
+      return;
+    }
+    onTrackActionsBridgeChange({
+      openTrackOps: (targetTrackId: string) => {
+        const match = userBoxesRef.current.find((b) => b.track_id === targetTrackId);
+        if (match) trackActionsStateRef.current.onSelectBox(match.id);
+        onOpenTrackWorkbench?.({
+          view: "track",
+          trackOperation: "mark_absent",
+        });
+      },
+      togglePlayObjectLoop,
+      activeLoopTrackId,
+    });
+  }, [
+    activeLoopTrackId,
+    onOpenTrackWorkbench,
+    onTrackActionsBridgeChange,
+    sceneTimelineSnapshot,
+    togglePlayObjectLoop,
+  ]);
+  useEffect(() => () => onTrackActionsBridgeChange?.(null), [onTrackActionsBridgeChange]);
   const sceneTrackNumbers = useMemo(() => {
     const nextSceneId = sceneTimelineSnapshot?.sceneId ?? null;
     if (trackNumberRegistryRef.current.sceneId !== nextSceneId) {
@@ -645,24 +713,85 @@ export function ImageWorkbench({
       ),
     [sceneTimelineSnapshot?.currentFrame, selectedTimelineTrack],
   );
+  const selectedTrackSpansMultipleFrames = useMemo(() => {
+    const spans = selectedTimelineTrack?.spans ?? [];
+    if (spans.length === 0) return false;
+    let minF = Infinity;
+    let maxF = -Infinity;
+    for (const span of spans) {
+      if (span.start_frame < minF) minF = span.start_frame;
+      if (span.end_frame > maxF) maxF = span.end_frame;
+    }
+    return Number.isFinite(minF) && maxF > minF;
+  }, [selectedTimelineTrack]);
   const imageTrackContextActions = useMemo<TrackContextAction[]>(() => {
-    if (!selectedBoxForDock || effectiveReadOnly || selectedBoxForDock.is_locked) return [];
-    if (!onCrossFramePropagate) return [];
-    return [
-      {
-        id: "propagate-prev",
-        label: "延续到上帧",
-        shortcut: "Shift+←",
-        onClick: () => onCrossFramePropagate("prev"),
-      },
-      {
-        id: "propagate-next",
-        label: "延续到下帧",
-        shortcut: "Shift+→",
-        onClick: () => onCrossFramePropagate("next"),
-      },
-    ];
-  }, [effectiveReadOnly, onCrossFramePropagate, selectedBoxForDock]);
+    if (!selectedBoxForDock) return [];
+    const actions: TrackContextAction[] = [];
+    const geomType = selectedBoxForDock.geometry?.type ?? "bbox";
+    const supportsTrack =
+      geomType === "bbox" ||
+      geomType === "rotated_bbox" ||
+      geomType === "polygon" ||
+      geomType === "multi_polygon" ||
+      geomType === "keypoint";
+    const supportsInterpolate =
+      geomType === "bbox" || geomType === "rotated_bbox" || geomType === "keypoint";
+    if (!effectiveReadOnly && !selectedBoxForDock.is_locked) {
+      if (onCrossFramePropagate && supportsTrack) {
+        actions.push(
+          {
+            id: "propagate-prev",
+            label: "延续到上帧",
+            shortcut: "Shift+←",
+            onClick: () => onCrossFramePropagate("prev"),
+          },
+          {
+            id: "propagate-next",
+            label: "延续到下帧",
+            shortcut: "Shift+→",
+            onClick: () => onCrossFramePropagate("next"),
+          },
+        );
+      }
+      if (selectedTrackId && supportsInterpolate && onOpenTrackWorkbench) {
+        actions.push({
+          id: "interpolate",
+          label: "插值填充…",
+          onClick: () => onOpenTrackWorkbench({ view: "propagate" }),
+        });
+      }
+      if (selectedTrackId && supportsTrack && onOpenTrackWorkbench) {
+        actions.push({
+          id: "track-ops",
+          label: "轨迹操作…",
+          shortcut: "O",
+          onClick: () =>
+            onOpenTrackWorkbench({
+              view: "track",
+              trackOperation: "mark_absent",
+            }),
+        });
+      }
+    }
+    if (selectedTrackId && selectedTrackSpansMultipleFrames) {
+      actions.push({
+        id: "play-object-loop",
+        label: activeLoopTrackId === selectedTrackId ? "停止播目标" : "播目标",
+        active: activeLoopTrackId === selectedTrackId,
+        onClick: () => togglePlayObjectLoop(selectedTrackId),
+      });
+    }
+    return actions;
+  }, [
+    activeLoopTrackId,
+    effectiveReadOnly,
+    onCrossFramePropagate,
+    onOpenTrackWorkbench,
+    selectedBoxForDock,
+    selectedTrackId,
+    selectedTrackSpansMultipleFrames,
+    togglePlayObjectLoop,
+  ]);
   const handleSelectTimelineTrack = useCallback(
     (targetTrackId: string) => {
       const matched = userBoxes.find((b) => b.track_id === targetTrackId);
@@ -998,14 +1127,41 @@ export function ImageWorkbench({
                   color: selectedTrackId
                     ? getTrackColor(selectedTrackId, selectedBoxForDock.cls)
                     : classColor(selectedBoxForDock.cls),
-                  stateLabel: selectedTrackId ? "跨帧轨迹" : "单帧",
-                  stateTone: selectedTrackId ? "info" : "muted",
+                  stateLabel:
+                    selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
+                      ? "关键帧"
+                      : selectedTrackId && selectedBoxForDock.temporal_role === "derived"
+                        ? "派生"
+                        : selectedTrackId
+                          ? "跨帧轨迹"
+                          : "单帧",
+                  stateTone:
+                    selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
+                      ? "emerald"
+                      : selectedTrackId
+                        ? "info"
+                        : "muted",
                   occluded: Boolean(selectedBoxForDock.occluded),
                   locked: Boolean(selectedBoxForDock.is_locked),
                   hidden: Boolean(selectedBoxForDock.is_hidden),
                   readOnly: effectiveReadOnly,
                 }
-              : null
+              : activeStickyTrack
+                ? {
+                    numberLabel:
+                      activeStickyTrack.trackNumber != null
+                        ? `#${activeStickyTrack.trackNumber}`
+                        : sceneTrackNumbers.has(activeStickyTrack.trackId)
+                          ? `#${sceneTrackNumbers.get(activeStickyTrack.trackId)}`
+                          : null,
+                    className: activeStickyTrack.className,
+                    shortId: shortTrackId(activeStickyTrack.trackId),
+                    color: getTrackColor(activeStickyTrack.trackId, activeStickyTrack.className),
+                    stateLabel: "粘轨迹",
+                    stateTone: "info",
+                    readOnly: effectiveReadOnly,
+                  }
+                : null
           }
           emptySummary={
             sceneTimelineSnapshot.tracks.length > 0
@@ -1030,7 +1186,18 @@ export function ImageWorkbench({
                 }
               : null
           }
-          actions={imageTrackContextActions}
+          actions={
+            !selectedBoxForDock && activeStickyTrack && onDetachStickyTrack
+              ? [
+                  {
+                    id: "detach-sticky",
+                    label: "脱离轨迹",
+                    shortcut: "Esc",
+                    onClick: onDetachStickyTrack,
+                  },
+                ]
+              : imageTrackContextActions
+          }
         />
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1078,6 +1245,7 @@ export function ImageWorkbench({
           onToggleSecondaryBar={onToggleSecondaryBar}
           canCrossFramePropagate={Boolean(sceneTimelineSnapshot)}
           onCrossFramePropagate={onCrossFramePropagate}
+          onOpenTrackWorkbench={onOpenTrackWorkbench}
           onCommitDrawing={onCommitDrawing}
           onPatchShapeFlag={onPatchShapeFlag}
           clipboardActions={clipboardActions}
@@ -1156,7 +1324,7 @@ export function ImageWorkbench({
       <ImagePlaybackDock
         stageRootRef={stageRootRef}
         taskId={effectiveTaskId}
-        trackId={selectedTrackId}
+        trackId={playbackActive ? (playbackTrackId ?? selectedTrackId) : selectedTrackId}
         selectedTrackLabel={selectedTrackLabel}
         frameState={playbackFrameState}
         playbackActive={playbackActive && committingTarget === null}
@@ -1173,6 +1341,10 @@ export function ImageWorkbench({
         onSceneContextChange={onSceneContextChange}
         onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
         onPlaybackToggleChange={onPlaybackToggleChange}
+        playObjectLoop={playObjectLoop}
+        onPlayObjectLoopChange={setPlayObjectLoop}
+        onPlaybackTrackChange={setPlaybackTrackId}
+        onOpenTrackWorkbench={onOpenTrackWorkbench}
       />
     </div>
   );

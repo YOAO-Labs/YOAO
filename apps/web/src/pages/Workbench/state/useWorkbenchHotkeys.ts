@@ -71,6 +71,8 @@ export interface UseWorkbenchHotkeysArgs {
   smartNext: (mode: "open" | "uncertain") => void;
   setFitTick: React.Dispatch<React.SetStateAction<number>>;
   onCrossFramePropagate?: (dir: "next" | "prev") => void;
+  onCrossFramePropagateBatch?: (dir: "next" | "prev") => void;
+  onOpenSceneTrackOps?: () => void;
 
   recordRecentClass: (cls: string) => void;
   handleDeleteBox: (id: string) => void;
@@ -178,6 +180,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     smartNext,
     setFitTick,
     onCrossFramePropagate,
+    onCrossFramePropagateBatch,
+    onOpenSceneTrackOps,
     recordRecentClass,
     handleDeleteBox,
     handleBatchDelete,
@@ -559,6 +563,16 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           if (e.repeat) return;
           onCrossFramePropagate?.(action.dir);
+          return;
+        case "crossFramePropagateBatch":
+          e.preventDefault();
+          if (e.repeat) return;
+          onCrossFramePropagateBatch?.(action.dir);
+          return;
+        case "sceneTrackMarkAbsent":
+          e.preventDefault();
+          if (e.repeat) return;
+          onOpenSceneTrackOps?.();
           return;
 
         case "videoTogglePlayback":
@@ -1000,6 +1014,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     smartNext,
     setFitTick,
     onCrossFramePropagate,
+    onCrossFramePropagateBatch,
+    onOpenSceneTrackOps,
     recordRecentClass,
     handleDeleteBox,
     handleBatchDelete,

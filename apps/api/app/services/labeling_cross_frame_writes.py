@@ -31,8 +31,11 @@ from app.modules.labeling.cross_frame_write_contract import (
 )
 from app.modules.labeling.cross_frame_write_data import CrossFrameWriteDataClient
 from app.modules.labeling.cross_frame_write_policy import (
+    INTERPOLATABLE_GEOMETRY_TYPES,
     PROPAGATABLE_GEOMETRY_TYPES,
+    SCENE_TRACK_GEOMETRY_TYPES,
     compensate_psr,
+    interpolate_2d_geometry,
     interpolate_psr,
 )
 
@@ -449,7 +452,12 @@ class LabelingCrossFrameWriteService:
                 geometry=geometry,
                 track_id=track_id,
                 attributes=copy.deepcopy(src.attributes or {}),
-                temporal_role="derived" if geometry_type == "box_3d" else "sample",
+                temporal_role=(
+                    "derived"
+                    if geometry_type in SCENE_TRACK_GEOMETRY_TYPES
+                    and src.sensor_role is None
+                    else "sample"
+                ),
             ),
             motion_compensated,
         )
@@ -483,7 +491,10 @@ class LabelingCrossFrameWriteService:
         )
         geometry_type = (src.geometry or {}).get("type")
         source = self._source_fence(src, target_track_id=new_annotation.track_id)
-        if geometry_type == "box_3d":
+        needs_scene_track = (
+            geometry_type in SCENE_TRACK_GEOMETRY_TYPES and src.sensor_role is None
+        )
+        if needs_scene_track:
             assert context.src_frame_index is not None
             assert context.target_frame_index is not None
             assert context.target_scene_id is not None
@@ -497,7 +508,7 @@ class LabelingCrossFrameWriteService:
                     frames={context.src_frame_index, context.target_frame_index},
                 )
             ]
-            if geometry_type == "box_3d"
+            if needs_scene_track
             else []
         )
         created, _ = await self._execute_write(
@@ -533,16 +544,18 @@ class LabelingCrossFrameWriteService:
                         .where(annotation_row.is_active.is_(True))
                         .where(annotation_row.was_cancelled.is_(False))
                         .where(annotation_row.sensor_role.is_(None))
-                        .where(annotation_row.geometry["type"].astext == "box_3d")
+                        .where(
+                            annotation_row.geometry["type"].astext.in_(
+                                SCENE_TRACK_GEOMETRY_TYPES
+                            )
+                        )
                         .order_by(annotation_row.created_at, annotation_row.id)
                         .execution_options(populate_existing=True)
                     )
                 ).scalars()
             )
             if not rows:
-                raise HTTPException(
-                    status_code=422, detail="源 task 没有可延续的 box_3d 标注"
-                )
+                raise HTTPException(status_code=422, detail="源 task 没有可延续的标注")
         else:
             if not annotation_ids:
                 raise HTTPException(status_code=422, detail="annotation_ids 不能为空")
@@ -604,7 +617,9 @@ class LabelingCrossFrameWriteService:
                 self._target_write(new_annotation, source_annotation_id=src.id)
             )
             staged.append((src.id, new_annotation))
-            if (src.geometry or {}).get("type") == "box_3d":
+            if (src.geometry or {}).get(
+                "type"
+            ) in SCENE_TRACK_GEOMETRY_TYPES and src.sensor_role is None:
                 assert context.src_frame_index is not None
                 assert context.target_frame_index is not None
                 assert context.target_scene_id is not None
@@ -714,7 +729,9 @@ class LabelingCrossFrameWriteService:
                 self._target_write(new_annotation, source_annotation_id=src.id)
             )
             staged_creates.append((src.id, new_annotation))
-            if (src.geometry or {}).get("type") == "box_3d":
+            if (src.geometry or {}).get(
+                "type"
+            ) in SCENE_TRACK_GEOMETRY_TYPES and src.sensor_role is None:
                 assert context.src_frame_index is not None
                 assert context.target_frame_index is not None
                 assert context.target_scene_id is not None
@@ -731,9 +748,13 @@ class LabelingCrossFrameWriteService:
 
         for spec in overwrite_specs:
             src = by_id[spec.source_annotation_id]
-            if (src.geometry or {}).get("type") != "box_3d" or not src.track_id:
+            if (
+                src.sensor_role is not None
+                or (src.geometry or {}).get("type") not in SCENE_TRACK_GEOMETRY_TYPES
+                or not src.track_id
+            ):
                 raise HTTPException(
-                    status_code=422, detail="仅支持带 track_id 的 box_3d 覆盖"
+                    status_code=422, detail="仅支持带 track_id 的场景轨迹标注覆盖"
                 )
             geometry, compensated = await self._build_propagated_geometry(
                 src=src, ctx=context
@@ -855,7 +876,7 @@ class LabelingCrossFrameWriteService:
                 status_code=422, detail="插值区间无中间帧(两端帧需间隔 ≥ 2)"
             )
 
-        async def endpoint_box(task_id: uuid.UUID) -> Annotation:
+        async def endpoint_annotation(task_id: uuid.UUID) -> Annotation:
             rows = list(
                 (
                     await self.db.execute(
@@ -863,7 +884,13 @@ class LabelingCrossFrameWriteService:
                         .where(annotation_row.task_id == task_id)
                         .where(annotation_row.track_id == track_id)
                         .where(annotation_row.is_active.is_(True))
-                        .where(annotation_row.geometry["type"].astext == "box_3d")
+                        .where(annotation_row.was_cancelled.is_(False))
+                        .where(annotation_row.sensor_role.is_(None))
+                        .where(
+                            annotation_row.geometry["type"].astext.in_(
+                                SCENE_TRACK_GEOMETRY_TYPES
+                            )
+                        )
                         .execution_options(populate_existing=True)
                     )
                 ).scalars()
@@ -872,17 +899,29 @@ class LabelingCrossFrameWriteService:
                 raise HTTPException(
                     status_code=422,
                     detail=(
-                        f"task {task_id} 上 track {track_id} 的 active box_3d "
+                        f"task {task_id} 上 track {track_id} 的 active 轨迹标注 "
                         f"数量为 {len(rows)},插值要求恰好 1 个"
                     ),
                 )
             return rows[0]
 
-        box_from = await endpoint_box(from_task_id)
-        box_to = await endpoint_box(to_task_id)
+        box_from = await endpoint_annotation(from_task_id)
+        box_to = await endpoint_annotation(to_task_id)
         if from_frame > to_frame:
             from_frame, to_frame = to_frame, from_frame
             box_from, box_to = box_to, box_from
+
+        geom_type = (box_from.geometry or {}).get("type")
+        if geom_type != (box_to.geometry or {}).get("type"):
+            raise HTTPException(
+                status_code=422,
+                detail="插值两端关键帧的几何类型不一致，无法执行插值",
+            )
+        if geom_type not in INTERPOLATABLE_GEOMETRY_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"geometry type '{geom_type}' 不支持关键帧插值（仅支持 box_3d / bbox / rotated_bbox / keypoint）",
+            )
 
         frame_to_task = await get_scene_frame_task_map(self.db, from_scene)
         mid_frames = sorted(
@@ -904,27 +943,33 @@ class LabelingCrossFrameWriteService:
                 assert_task_editable(task)
             mid_tasks[frame] = task
 
-        trajectory = {
-            pose.frame_index: pose
-            for pose in await AssetsSpatialGateway(self.db).read_poses(
-                ReadPosesRequest(actor_id=None, scene_id=from_scene)
-            )
-        }
-        psr_a = {
-            "center": box_from.geometry["center"],
-            "size": box_from.geometry["size"],
-            "rotation": box_from.geometry["rotation"],
-        }
-        psr_b = {
-            "center": box_to.geometry["center"],
-            "size": box_to.geometry["size"],
-            "rotation": box_to.geometry["rotation"],
-        }
-        convention = await self._resolve_axis_convention(from_task)
+        is_box_3d = geom_type == "box_3d"
+        trajectory = {}
+        psr_a = None
+        psr_b = None
+        convention = None
+        if is_box_3d:
+            trajectory = {
+                pose.frame_index: pose
+                for pose in await AssetsSpatialGateway(self.db).read_poses(
+                    ReadPosesRequest(actor_id=None, scene_id=from_scene)
+                )
+            }
+            psr_a = {
+                "center": box_from.geometry["center"],
+                "size": box_from.geometry["size"],
+                "rotation": box_from.geometry["rotation"],
+            }
+            psr_b = {
+                "center": box_to.geometry["center"],
+                "size": box_to.geometry["size"],
+                "rotation": box_to.geometry["rotation"],
+            }
+            convention = await self._resolve_axis_convention(from_task)
 
         created_writes: list[CrossFrameTargetWrite] = []
         skipped_frames: list[int] = []
-        motion_compensated = True
+        motion_compensated = is_box_3d
         for frame, mid_task in mid_tasks.items():
             existing = await self.db.scalar(
                 select(func.count())
@@ -932,6 +977,8 @@ class LabelingCrossFrameWriteService:
                 .where(annotation_row.task_id == mid_task.id)
                 .where(annotation_row.track_id == track_id)
                 .where(annotation_row.is_active.is_(True))
+                .where(annotation_row.was_cancelled.is_(False))
+                .where(annotation_row.sensor_role.is_(None))
             )
             if existing:
                 skipped_frames.append(frame)
@@ -941,18 +988,27 @@ class LabelingCrossFrameWriteService:
             await record_annotation_actor(self.db, mid_task, user_id, nowait=True)
 
             t = (frame - from_frame) / (to_frame - from_frame)
-            psr, compensated = interpolate_psr(
-                psr_a,
-                psr_b,
-                t,
-                pose_a=trajectory.get(from_frame),
-                pose_b=trajectory.get(to_frame),
-                pose_mid=trajectory.get(frame),
-            )
-            motion_compensated = motion_compensated and compensated
-            geometry = copy.deepcopy(box_from.geometry or {})
-            geometry.update(psr)
-            geometry["convention_at_create"] = convention
+            if is_box_3d:
+                assert psr_a is not None and psr_b is not None
+                psr, compensated = interpolate_psr(
+                    psr_a,
+                    psr_b,
+                    t,
+                    pose_a=trajectory.get(from_frame),
+                    pose_b=trajectory.get(to_frame),
+                    pose_mid=trajectory.get(frame),
+                )
+                motion_compensated = motion_compensated and compensated
+                geometry = copy.deepcopy(box_from.geometry or {})
+                geometry.update(psr)
+                geometry["convention_at_create"] = convention
+            else:
+                try:
+                    geometry = interpolate_2d_geometry(
+                        box_from.geometry or {}, box_to.geometry or {}, t
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
             annotation = Annotation(
                 id=uuid.uuid4(),
                 task_id=mid_task.id,

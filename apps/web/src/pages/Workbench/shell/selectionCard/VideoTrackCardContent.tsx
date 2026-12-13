@@ -79,6 +79,9 @@ const DANGER_BUTTON_CLASS = "text-status-danger!";
 const COMPACT_BADGE_CLASS = "[&_span]:px-1.5!";
 
 export interface VideoTrackCardContentProps {
+  mode?: "card" | "panel";
+  trackNumber?: number | null;
+  onOpenTrackWorkbench?: () => void;
   selectedTrack: VideoTrackAnnotation;
   selectedTrackGhost: VideoTrackGhost | null;
   selectedTrackLocked: boolean;
@@ -147,6 +150,9 @@ function formatTimecode(sec: number): string {
 }
 
 export function VideoTrackCardContent({
+  mode = "panel",
+  trackNumber = null,
+  onOpenTrackWorkbench,
   selectedTrack,
   selectedTrackGhost,
   selectedTrackLocked,
@@ -317,13 +323,118 @@ export function VideoTrackCardContent({
   const hasAttributes = Boolean(
     attributeSchema && (onUpdateTrackAttributes || onUpdateKeyframeAttributes),
   );
+  const trackNumberTag =
+    trackNumber != null ? (
+      <span className="font-mono text-xs leading-none font-medium text-muted-foreground">
+        #{trackNumber}
+      </span>
+    ) : undefined;
+
+  if (mode === "card") {
+    return (
+      <ScrollArea className={BODY_CLASS}>
+        <IdentityHeader
+          className={selectedTrack.class_name}
+          source={selectedTrack.source === "prediction_based" ? "accepted" : "manual"}
+          dotColor={trackColor}
+          trailing={trackNumberTag}
+        />
+
+        <div className={SECTION_HEADER_CLASS}>
+          {frameChip}
+          <div className={HEADER_ACTIONS_CLASS}>
+            <span className={cn("font-mono", SECTION_COUNT_CLASS)}>
+              {shortTrackId(geom.track_id)}
+            </span>
+            <Button
+              size="sm"
+              className={ICON_BUTTON_CLASS}
+              title="复制轨迹 ID"
+              aria-label="复制轨迹 ID"
+              onClick={copyTrackId}
+            >
+              <Icon name="copy" size={13} />
+            </Button>
+          </div>
+        </div>
+
+        <MetricGrid metrics={[...trackMetrics, ...currentMetrics]} />
+
+        {trackerJob && (
+          <div data-testid="video-tracker-job-row" className={TRACKER_JOB_ROW_CLASS}>
+            <VideoTrackerJobBadge job={trackerJob} onCancel={onCancelTrackerJob} />
+          </div>
+        )}
+
+        {onOpenTrackWorkbench && (
+          <Button
+            size="sm"
+            variant="default"
+            data-testid="video-open-track-workbench"
+            className="w-full justify-center"
+            onClick={onOpenTrackWorkbench}
+          >
+            <Icon name="layers" size={13} />
+            轨迹操作…
+          </Button>
+        )}
+
+        <ActionBar label="轨迹操作">
+          <Button
+            variant="ghost"
+            size="sm"
+            title={selectedTrackHidden ? "显示轨迹" : "隐藏轨迹"}
+            aria-label={selectedTrackHidden ? "显示轨迹" : "隐藏轨迹"}
+            aria-pressed={selectedTrackHidden}
+            onClick={onToggleHidden}
+          >
+            <Icon name={selectedTrackHidden ? "eyeOff" : "eye"} size={14} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            title={selectedTrackLocked ? "解锁轨迹" : "锁定轨迹"}
+            aria-label={selectedTrackLocked ? "解锁轨迹" : "锁定轨迹"}
+            aria-pressed={selectedTrackLocked}
+            onClick={onToggleLock}
+          >
+            <Icon name={selectedTrackLocked ? "lock" : "unlock"} size={14} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            title="修改类别"
+            aria-label="修改类别"
+            disabled={readOnly || !onChangeClass}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onChangeClass?.({ left: rect.left, top: rect.bottom + 6 });
+            }}
+          >
+            <Icon name="tag" size={14} />
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            title="删除整条轨迹"
+            aria-label="删除整条轨迹"
+            disabled={readOnly || selectedTrackLocked || !onDeleteTrack}
+            onClick={onDeleteTrack}
+          >
+            <Icon name="trash" size={14} />
+          </Button>
+        </ActionBar>
+      </ScrollArea>
+    );
+  }
 
   return (
-    <ScrollArea className={BODY_CLASS}>
+    <ScrollArea className={cn(BODY_CLASS, "pb-3")}>
       <IdentityHeader
         className={selectedTrack.class_name}
         source={selectedTrack.source === "prediction_based" ? "accepted" : "manual"}
         dotColor={trackColor}
+        trailing={trackNumberTag}
       />
 
       <div className={SECTION_CLASS}>

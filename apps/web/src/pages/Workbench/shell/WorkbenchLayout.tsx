@@ -19,6 +19,7 @@ import { AIInspectorPanel, AIPredictionPopover } from "./AIInspectorPanel";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
 import type { DiscussionPanel as DiscussionPanelComponent } from "./DiscussionPanel";
 import type { HistoryPanel as HistoryPanelComponent } from "./HistoryPanel";
+import type { TrackWorkbenchPanel as TrackWorkbenchPanelComponent } from "./TrackWorkbenchPanel";
 import type { FloatingPanelRect } from "./FloatingPanelShell";
 import { clampFloatingPosition, type FloatingPanelPoint } from "./useDragMove";
 import { SelectedAnnotationCard, type SelectedAnnotationCardProps } from "./SelectedAnnotationCard";
@@ -35,7 +36,6 @@ import {
   WORKBENCH_PET_SIZE,
   readWorkbenchPetPosition,
   writeWorkbenchPetPosition,
-  type WorkbenchPetDock,
   type WorkbenchPetProps,
 } from "./pet/WorkbenchPet";
 import { GuidePanel, guidePanelScopeKey } from "../sidebar/GuidePanel";
@@ -68,6 +68,11 @@ const VideoChapterSidebar = lazy(() =>
     default: module.VideoChapterSidebar,
   })),
 );
+const TrackWorkbenchPanel = lazy(() =>
+  import("./TrackWorkbenchPanel").then((module) => ({
+    default: module.TrackWorkbenchPanel,
+  })),
+);
 
 const PET_CARRY_VISIBLE_HEIGHT = WORKBENCH_PET_SIZE.h / 2;
 
@@ -85,6 +90,7 @@ interface WorkbenchLayoutProps {
   aiPopover: ComponentProps<typeof AIPredictionPopover>;
   videoTracker: ComponentProps<typeof VideoTrackerPropagateDialogComponent>;
   videoChapters?: ComponentProps<typeof VideoChapterSidebarComponent> | null;
+  trackWorkbench: ComponentProps<typeof TrackWorkbenchPanelComponent>;
   hotkeys: ComponentProps<typeof HotkeyCheatSheet>;
   offlineQueue: ComponentProps<typeof OfflineQueueDrawer>;
   workbenchSettings: ComponentProps<typeof WorkbenchSettingsDialog>;
@@ -134,6 +140,7 @@ export function WorkbenchLayout({
   aiPopover,
   videoTracker,
   videoChapters,
+  trackWorkbench,
   hotkeys,
   offlineQueue,
   workbenchSettings,
@@ -147,7 +154,6 @@ export function WorkbenchLayout({
 }: WorkbenchLayoutProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [petPosition, setPetPositionState] = useState(readWorkbenchPetPosition);
-  const [threeDDetailsVisible, setThreeDDetailsVisible] = useState(false);
   const linkedFloatingSelection =
     pet?.enabled && floatingSelection && !floatingSelection.collapsed
       ? carriedSelectionFromPet(floatingSelection.position, petPosition)
@@ -158,16 +164,6 @@ export function WorkbenchLayout({
     setPetPositionState(clamped);
     writeWorkbenchPetPosition(clamped);
   }, []);
-
-  const petDock = useMemo<WorkbenchPetDock>(
-    () => ({
-      enabled: Boolean(pet?.enabled),
-      position: petPosition,
-      onPositionChange: setPetPosition,
-      onDetailsVisibleChange: setThreeDDetailsVisible,
-    }),
-    [pet?.enabled, petPosition, setPetPosition],
-  );
 
   const linkedSelectionPositionChange = useCallback(
     (patch: Partial<FloatingPanelRect>) => {
@@ -228,7 +224,6 @@ export function WorkbenchLayout({
                   <WorkbenchStageHost
                     ref={videoControlsRef}
                     {...stageHost}
-                    petDock={petDock}
                     common={
                       stageHost.common.stageKind === "video"
                         ? {
@@ -295,6 +290,11 @@ export function WorkbenchLayout({
               </Suspense>
             </ScrollArea>
           ) : null,
+          "track-workbench": (
+            <Suspense fallback={null}>
+              <TrackWorkbenchPanel {...trackWorkbench} />
+            </Suspense>
+          ),
           "tri-view": null,
           "camera-view": null,
         }}
@@ -317,10 +317,7 @@ export function WorkbenchLayout({
           context={pet.context}
           position={petPosition}
           onPositionChange={setPetPosition}
-          detailsVisible={
-            Boolean(linkedFloatingSelection) ||
-            (stageHost.common.stageKind === "3d" && threeDDetailsVisible)
-          }
+          detailsVisible={Boolean(linkedFloatingSelection)}
           onExpand={pet.onExpand}
         />
       )}

@@ -573,7 +573,10 @@ export function createWorkbenchLayoutExecutor(
     removeEmptyGroups(["parking"]);
   }
   function defaultGroup(id: SidePanelId) {
-    if ((id === "ai-task" || id === "video-chapters") && panel("inspector").group.id !== "parking")
+    if (
+      (id === "ai-task" || id === "video-chapters" || id === "track-workbench") &&
+      panel("inspector").group.id !== "parking"
+    )
       return panel("inspector").group;
     if (id === "history" && panel("discussion").group.id !== "parking")
       return panel("discussion").group;

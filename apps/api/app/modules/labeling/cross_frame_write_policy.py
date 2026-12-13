@@ -18,6 +18,28 @@ PROPAGATABLE_GEOMETRY_TYPES = frozenset(
     }
 )
 
+SCENE_TRACK_2D_GEOMETRY_TYPES = frozenset(
+    {
+        "bbox",
+        "rotated_bbox",
+        "polygon",
+        "multi_polygon",
+        "keypoint",
+    }
+)
+
+SCENE_TRACK_GEOMETRY_TYPES = frozenset({"box_3d"}) | SCENE_TRACK_2D_GEOMETRY_TYPES
+
+INTERPOLATABLE_2D_GEOMETRY_TYPES = frozenset(
+    {
+        "bbox",
+        "rotated_bbox",
+        "keypoint",
+    }
+)
+
+INTERPOLATABLE_GEOMETRY_TYPES = frozenset({"box_3d"}) | INTERPOLATABLE_2D_GEOMETRY_TYPES
+
 Mat3 = tuple[
     float,
     float,
@@ -264,12 +286,91 @@ def interpolate_psr(
     }, False
 
 
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def interpolate_bbox(geom_a: dict, geom_b: dict, t: float) -> dict:
+    return {
+        "type": "bbox",
+        "x": _lerp(float(geom_a["x"]), float(geom_b["x"]), t),
+        "y": _lerp(float(geom_a["y"]), float(geom_b["y"]), t),
+        "w": _lerp(float(geom_a["w"]), float(geom_b["w"]), t),
+        "h": _lerp(float(geom_a["h"]), float(geom_b["h"]), t),
+    }
+
+
+def interpolate_rotated_bbox(geom_a: dict, geom_b: dict, t: float) -> dict:
+    angle_a = float(geom_a["angle"]) % 360.0
+    angle_b = float(geom_b["angle"]) % 360.0
+    delta = ((angle_b - angle_a + 180.0) % 360.0) - 180.0
+    angle = (angle_a + delta * t) % 360.0
+    if angle >= 360.0 or angle < 0.0:
+        angle = 0.0
+    return {
+        "type": "rotated_bbox",
+        "cx": _lerp(float(geom_a["cx"]), float(geom_b["cx"]), t),
+        "cy": _lerp(float(geom_a["cy"]), float(geom_b["cy"]), t),
+        "w": _lerp(float(geom_a["w"]), float(geom_b["w"]), t),
+        "h": _lerp(float(geom_a["h"]), float(geom_b["h"]), t),
+        "angle": angle,
+    }
+
+
+def interpolate_keypoint(geom_a: dict, geom_b: dict, t: float) -> dict:
+    points_a = geom_a.get("points")
+    points_b = geom_b.get("points")
+    if (
+        not isinstance(points_a, list)
+        or not isinstance(points_b, list)
+        or len(points_a) == 0
+        or len(points_a) != len(points_b)
+    ):
+        raise ValueError("keypoint endpoints must have the same non-empty point count")
+    out_points: list[dict] = []
+    for pt_a, pt_b in zip(points_a, points_b, strict=True):
+        va = int(pt_a["v"])
+        vb = int(pt_b["v"])
+        if va > 0 and vb > 0:
+            out_points.append(
+                {
+                    "x": _lerp(float(pt_a["x"]), float(pt_b["x"]), t),
+                    "y": _lerp(float(pt_a["y"]), float(pt_b["y"]), t),
+                    "v": min(va, vb),
+                }
+            )
+        else:
+            out_points.append({"x": 0.0, "y": 0.0, "v": 0})
+    return {"type": "keypoint", "points": out_points}
+
+
+def interpolate_2d_geometry(geom_a: dict, geom_b: dict, t: float) -> dict:
+    gtype = geom_a.get("type")
+    if gtype != geom_b.get("type"):
+        raise ValueError("interpolation endpoints must share the same geometry type")
+    if gtype == "bbox":
+        return interpolate_bbox(geom_a, geom_b, t)
+    if gtype == "rotated_bbox":
+        return interpolate_rotated_bbox(geom_a, geom_b, t)
+    if gtype == "keypoint":
+        return interpolate_keypoint(geom_a, geom_b, t)
+    raise ValueError(f"geometry type '{gtype}' 不支持 2D 关键帧插值")
+
+
 __all__ = [
+    "INTERPOLATABLE_2D_GEOMETRY_TYPES",
+    "INTERPOLATABLE_GEOMETRY_TYPES",
     "PROPAGATABLE_GEOMETRY_TYPES",
+    "SCENE_TRACK_2D_GEOMETRY_TYPES",
+    "SCENE_TRACK_GEOMETRY_TYPES",
     "PsrDict",
     "Vec3",
     "box_ego_to_world",
     "box_world_to_ego",
     "compensate_psr",
+    "interpolate_2d_geometry",
+    "interpolate_bbox",
+    "interpolate_keypoint",
     "interpolate_psr",
+    "interpolate_rotated_bbox",
 ]

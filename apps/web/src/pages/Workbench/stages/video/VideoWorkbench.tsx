@@ -152,6 +152,7 @@ export interface VideoWorkbenchProps {
   onToggleHiddenTrack?: (trackId: string) => void;
   onToggleLockedTrack?: (trackId: string) => void;
   onPropagateTrack?: (annotation: VideoManagedTrackAnnotation) => void;
+  onOpenTrackWorkbench?: () => void;
   onCursorMove: (pt: { x: number; y: number } | null) => void;
   issuePixelFeedbacks?: AnnotationFeedback[];
   issueHighlightId?: string | null;
@@ -239,6 +240,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
       onToggleHiddenTrack,
       onToggleLockedTrack,
       onPropagateTrack,
+      onOpenTrackWorkbench,
       onCursorMove,
       issuePixelFeedbacks,
       issueHighlightId,
@@ -392,6 +394,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
           onRejectPrediction={onRejectPrediction}
           onDelete={(ann) => onDeleteUserBox(ann.id)}
           onPropagateTrack={onPropagateTrack}
+          onOpenTrackWorkbench={onOpenTrackWorkbench}
           onToggleHiddenTrack={onToggleHiddenTrack}
           onToggleLockedTrack={onToggleLockedTrack}
           chapters={chapters}

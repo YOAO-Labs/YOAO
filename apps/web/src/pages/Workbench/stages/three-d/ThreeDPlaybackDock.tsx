@@ -21,8 +21,7 @@ import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import { usePlaybackShortcuts } from "../../playback/usePlaybackShortcuts";
 import { useScenePlaybackDockModel } from "../../playback/useScenePlaybackDockModel";
 import type { TimelineWindow } from "../../stage/timelineCoords";
-import { CrossFrameJobCenter } from "./CrossFrameJobCenter";
-import type { TrackPanelOperation } from "./TrackOperationsPanel";
+import type { TrackWorkbenchOpenRequest } from "../../shell/TrackWorkbenchPanel";
 import { usePointCloudSceneMediaAdapter } from "./usePointCloudSceneMediaAdapter";
 import type { ScenePlaybackFrameState, ScenePlaybackTarget } from "./useScenePlayback";
 
@@ -34,9 +33,6 @@ export interface ThreeDPlaybackDockProps {
   prefetchDepthRasters?: boolean;
   prefetchDecimateThreshold?: number;
   visibleCameraRoles?: ReadonlySet<string>;
-  selectedAnnotationIds?: string[];
-  boxCount?: number;
-  readOnly?: boolean;
   onNavigateFrame: (
     taskId: string,
     annotationId: string | null,
@@ -63,11 +59,7 @@ export interface ThreeDPlaybackDockProps {
   onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
   playObjectLoop?: boolean;
   onPlayObjectLoopChange?: (loop: boolean) => void;
-  jobCenterRequest?: {
-    id: number;
-    view: "propagate" | "track";
-    trackOperation?: TrackPanelOperation;
-  } | null;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
 }
 
 export function ThreeDPlaybackDock({
@@ -78,9 +70,6 @@ export function ThreeDPlaybackDock({
   prefetchDepthRasters = false,
   prefetchDecimateThreshold,
   visibleCameraRoles,
-  selectedAnnotationIds = [],
-  boxCount = 0,
-  readOnly = false,
   onNavigateFrame,
   onSelectTrack,
   qualityMarkers,
@@ -103,7 +92,7 @@ export function ThreeDPlaybackDock({
   onSceneTimelineSnapshotChange,
   playObjectLoop = false,
   onPlayObjectLoopChange,
-  jobCenterRequest = null,
+  onOpenTrackWorkbench,
 }: ThreeDPlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -116,20 +105,6 @@ export function ThreeDPlaybackDock({
 
   const [tabs, setTabs] = useState<TimelineTabs>(OVERVIEW_ONLY);
   const [visibleWindow, setVisibleWindow] = useState<TimelineWindow | null>(null);
-  const [jobCenterOpen, setJobCenterOpen] = useState(false);
-  const [jobCenterInitialView, setJobCenterInitialView] = useState<"propagate" | "track">(
-    "propagate",
-  );
-  const [jobCenterTrackOp, setJobCenterTrackOp] = useState<TrackPanelOperation | undefined>(
-    undefined,
-  );
-
-  useEffect(() => {
-    if (!jobCenterRequest) return;
-    setJobCenterInitialView(jobCenterRequest.view);
-    setJobCenterTrackOp(jobCenterRequest.trackOperation);
-    setJobCenterOpen(true);
-  }, [jobCenterRequest]);
 
   const mediaAdapter = usePointCloudSceneMediaAdapter({
     prefetchDepthRasters,
@@ -241,73 +216,51 @@ export function ThreeDPlaybackDock({
   const qualityLabel = `3D 质检${qualityIssueCount > 0 ? ` · ${qualityIssueCount}` : ""}`;
 
   return (
-    <>
-      <PlaybackDock
-        source={scene.source}
-        layout={layout}
-        onLayoutChange={handleLayoutChange}
-        tabs={tabs}
-        onTabsChange={setTabs}
-        maxTimelineHeight={maxTimelineHeight}
-        constrainedReason={constrainedReason}
-        onTimelineWindowChange={setVisibleWindow}
-        testId="three-d-scene-timeline"
-        trailing={
-          <div className="flex items-center gap-1 border-l border-border pl-1.5">
-            {onOpenQuality && (
-              <Tooltip name={qualityLabel} side="top">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  aria-label={qualityLabel}
-                  data-testid="scene-quality-open"
-                  onClick={onOpenQuality}
-                >
-                  <ShieldAlert aria-hidden="true" className="size-3.5" />
-                  <span className="hidden @min-[480px]:inline">质检</span>
-                  {qualityIssueCount > 0 && (
-                    <span className="font-sans text-xs tabular-nums">{qualityIssueCount}</span>
-                  )}
-                </Button>
-              </Tooltip>
-            )}
-            <Tooltip name="跨帧任务" side="top">
+    <PlaybackDock
+      source={scene.source}
+      layout={layout}
+      onLayoutChange={handleLayoutChange}
+      tabs={tabs}
+      onTabsChange={setTabs}
+      maxTimelineHeight={maxTimelineHeight}
+      constrainedReason={constrainedReason}
+      onTimelineWindowChange={setVisibleWindow}
+      testId="three-d-scene-timeline"
+      trailing={
+        <div className="flex items-center gap-1 border-l border-border pl-1.5">
+          {onOpenQuality && (
+            <Tooltip name={qualityLabel} side="top">
               <Button
                 type="button"
                 size="xs"
                 variant="ghost"
-                aria-label="跨帧任务"
-                data-testid="scene-cross-frame-job-center"
-                onClick={() => {
-                  setJobCenterInitialView("propagate");
-                  setJobCenterTrackOp(undefined);
-                  setJobCenterOpen(true);
-                }}
+                aria-label={qualityLabel}
+                data-testid="scene-quality-open"
+                onClick={onOpenQuality}
               >
-                <Layers aria-hidden="true" className="size-3.5" />
-                <span className="hidden @min-[480px]:inline">跨帧任务</span>
+                <ShieldAlert aria-hidden="true" className="size-3.5" />
+                <span className="hidden @min-[480px]:inline">质检</span>
+                {qualityIssueCount > 0 && (
+                  <span className="font-sans text-xs tabular-nums">{qualityIssueCount}</span>
+                )}
               </Button>
             </Tooltip>
-          </div>
-        }
-      />
-      {taskId && scene.currentFrame != null && (
-        <CrossFrameJobCenter
-          open={jobCenterOpen}
-          onClose={() => setJobCenterOpen(false)}
-          taskId={taskId}
-          currentFrame={scene.currentFrame}
-          sceneStartFrame={scene.sceneStart}
-          sceneEndFrame={scene.sceneEnd}
-          selectedAnnotationIds={selectedAnnotationIds}
-          selectedTrackId={scene.selectedTrack}
-          boxCount={boxCount}
-          readOnly={readOnly || playbackActive}
-          initialView={jobCenterInitialView}
-          initialTrackOperation={jobCenterTrackOp}
-        />
-      )}
-    </>
+          )}
+          <Tooltip name="跨帧任务" side="top">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label="跨帧任务"
+              data-testid="scene-cross-frame-job-center"
+              onClick={() => onOpenTrackWorkbench?.({ view: "propagate" })}
+            >
+              <Layers aria-hidden="true" className="size-3.5" />
+              <span className="hidden @min-[480px]:inline">跨帧任务</span>
+            </Button>
+          </Tooltip>
+        </div>
+      }
+    />
   );
 }

@@ -470,6 +470,24 @@ export const HOTKEYS: HotkeyDef[] = [
     actionType: "crossFramePropagate",
   },
   {
+    id: "image.selection.propagateBatch",
+    keys: ["Ctrl", "Shift", "→", "←"],
+    desc: "批量延续当前帧全部可跨帧标注到邻帧",
+    category: "selection",
+    stages: ["image"],
+    applies: "图片场景",
+    keysAlt: true,
+    actionType: "crossFramePropagateBatch",
+  },
+  {
+    id: "scene.temporalScope.toggle",
+    keys: ["Alt", "T"],
+    desc: "场景：切换单帧 / 轨迹绘制模式",
+    category: "draw",
+    stages: ["image", "threed"],
+    applies: "图片场景 / 3D 场景",
+  },
+  {
     id: "image.selectAll",
     keys: ["Ctrl", "A"],
     desc: "全选当前帧人工标注",
@@ -1043,7 +1061,7 @@ export const HOTKEYS: HotkeyDef[] = [
     keys: ["O"],
     desc: "标记 / 恢复当前帧消失（缺席）",
     category: "playback",
-    stages: ["video", "threed"],
+    stages: ["video", "image", "threed"],
     applies: "已选中轨迹时",
     actionType: "videoToggleOutside",
   },
@@ -1292,6 +1310,8 @@ export type HotkeyAction =
   | { type: "fitReset" }
   | { type: "navigateTask"; dir: "next" | "prev" }
   | { type: "crossFramePropagate"; dir: "next" | "prev" }
+  | { type: "crossFramePropagateBatch"; dir: "next" | "prev" }
+  | { type: "sceneTrackMarkAbsent" }
   | { type: "selectAllUser" }
   | { type: "copy" }
   | { type: "paste" }
@@ -1537,6 +1557,18 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
     ) {
       return { type: "videoDeleteSelected", scope: "track" };
     }
+    if (
+      ctx.sceneMode &&
+      !ctx.videoMode &&
+      e.shiftKey &&
+      !e.altKey &&
+      (e.key === "ArrowRight" || e.key === "ArrowLeft")
+    ) {
+      return {
+        type: "crossFramePropagateBatch",
+        dir: e.key === "ArrowRight" ? "next" : "prev",
+      };
+    }
     if (k === "a" && !e.shiftKey) return { type: "selectAllUser" };
     if (k === "c" && !e.shiftKey) return { type: "copy" };
     if (k === "v" && !e.shiftKey) return { type: "paste" };
@@ -1605,6 +1637,15 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
   if (ctx.sceneMode) {
     if (e.shiftKey && ctx.hasSelection && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       return { type: "crossFramePropagate", dir: e.key === "ArrowRight" ? "next" : "prev" };
+    }
+    if (
+      !e.shiftKey &&
+      !e.altKey &&
+      !ctx.pendingActive &&
+      ctx.hasSelectedSceneTrack &&
+      (e.key === "o" || e.key === "O")
+    ) {
+      return { type: "sceneTrackMarkAbsent" };
     }
   } else if (ctx.hasSelection) {
     const ARR: Record<string, [number, number]> = {

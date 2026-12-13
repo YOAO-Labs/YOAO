@@ -6,7 +6,7 @@ import type { AnnotationResponse } from "@/types";
 import { classColor, getTrackColor } from "../stage/colors";
 import type { FrameTimebase } from "../stage/frameTimebase";
 import type { VideoBookmark, VideoLoopRegion } from "../stage/videoNavigationState";
-import { shortTrackId } from "../stage/videoStageGeometry";
+import { deriveTrackNumber, shortTrackId } from "../stage/videoStageGeometry";
 import {
   CHAPTER_PALETTE,
   type VideoLargeFrameStep,
@@ -165,41 +165,59 @@ export function useVideoPlaybackDockModel({
         arr[idx] += 1;
       };
 
+      const trackAnns: Array<{ ann: AnnotationResponse; geom: VideoContextTrackGeometry }> = [];
       const seenTracks = new Set<string>();
       for (const ann of annotations) {
         const geom = ann.geometry;
         if (!geom || typeof geom !== "object") continue;
 
         if (isVideoContextTrackGeometry(geom)) {
-          const trackGeom = geom;
-          const trackId = trackGeom.track_id;
+          const trackId = geom.track_id;
           if (!seenTracks.has(trackId)) {
             seenTracks.add(trackId);
-            const visibleKeyframes = visibleKeyframesForTimeline(trackGeom);
-            const keyframes = visibleKeyframes.map((kf) => asFrame(kf.frame_index));
-            const segments: FrameRange[] = [];
-            if (visibleKeyframes.length > 0) {
-              const first = visibleKeyframes[0].frame_index;
-              const last = visibleKeyframes[visibleKeyframes.length - 1].frame_index;
-              segments.push({ from: asFrame(first), to: asFrame(last) });
-            }
-            const color = getTrackColor(trackId, ann.class_name, trackColorOverrides);
-            result.push({
-              kind: "object",
-              trackId,
-              label: `${ann.class_name} #${shortTrackId(trackId)}`,
-              color,
-              selected: trackId === (selectedTrackId ?? selectedTrackTimeline?.trackId),
-              segments,
-              keyframes,
-            });
+            trackAnns.push({ ann, geom });
           }
-          for (const kf of trackGeom.keyframes) {
+          for (const kf of geom.keyframes) {
             addClassHit(ann.class_name, kf.frame_index);
           }
         } else if ("frame_index" in geom && typeof geom.frame_index === "number") {
           addClassHit(ann.class_name, geom.frame_index);
         }
+      }
+
+      const trackNumberById = deriveTrackNumber(
+        trackAnns.map(({ ann, geom }) => ({ id: ann.id, geometry: geom })),
+      );
+      trackAnns.sort((a, b) => {
+        const numA = trackNumberById.get(a.ann.id) ?? Number.POSITIVE_INFINITY;
+        const numB = trackNumberById.get(b.ann.id) ?? Number.POSITIVE_INFINITY;
+        return numA !== numB ? numA - numB : a.geom.track_id.localeCompare(b.geom.track_id);
+      });
+
+      for (const { ann, geom: trackGeom } of trackAnns) {
+        const trackId = trackGeom.track_id;
+        const visibleKeyframes = visibleKeyframesForTimeline(trackGeom);
+        const keyframes = visibleKeyframes.map((kf) => asFrame(kf.frame_index));
+        const segments: FrameRange[] = [];
+        if (visibleKeyframes.length > 0) {
+          const first = visibleKeyframes[0].frame_index;
+          const last = visibleKeyframes[visibleKeyframes.length - 1].frame_index;
+          segments.push({ from: asFrame(first), to: asFrame(last) });
+        }
+        const color = getTrackColor(trackId, ann.class_name, trackColorOverrides);
+        const trackNum = trackNumberById.get(ann.id);
+        result.push({
+          kind: "object",
+          trackId,
+          label:
+            trackNum != null
+              ? `#${trackNum} ${ann.class_name}`
+              : `${ann.class_name} #${shortTrackId(trackId)}`,
+          color,
+          selected: trackId === (selectedTrackId ?? selectedTrackTimeline?.trackId),
+          segments,
+          keyframes,
+        });
       }
 
       for (const [className, counts] of classCounts.entries()) {

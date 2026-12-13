@@ -22,6 +22,10 @@ import { VideoPointsTrackCardContent } from "./selectionCard/VideoPointsTrackCar
 import type { VideoMaskKeyframeActionHandlers } from "../stage/videoMaskKeyframeActions";
 import type { VideoTrackAnnotation } from "../stage/videoStageTypes";
 import { ConversionBatchCardContent } from "./selectionCard/ConversionBatchCardContent";
+import {
+  ThreeDSelectionCardContent,
+  type ThreeDSelectionCardModel,
+} from "./selectionCard/ThreeDSelectionCardContent";
 
 type AiBoxProps = ComponentProps<typeof AIPredictionCardContent>;
 type ImageBatchProps = ComponentProps<typeof ImageBatchCardContent>;
@@ -54,6 +58,9 @@ export interface SelectionCardContentProps {
   rasterMaskRetry: ImageSelectionProps["onRetryRasterMask"];
   videoMaskKeyframeActions?: VideoMaskKeyframeActionHandlers;
   renderTrackCard: ReactNode;
+  threeDSelectionCard?: ThreeDSelectionCardModel | null;
+  sceneTrackNumbers?: ReadonlyMap<string, number>;
+  onOpenSceneTrackWorkbench?: (trackId: string) => void;
   setSelectedId: (id: string | null) => void;
   handleSelectBox: (id: string | null) => void;
   requestVideoTool: (tool: "mask" | "mask-track") => void;
@@ -115,6 +122,9 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
     rasterMaskRetry,
     videoMaskKeyframeActions,
     renderTrackCard,
+    threeDSelectionCard,
+    sceneTrackNumbers,
+    onOpenSceneTrackWorkbench,
     setSelectedId,
     handleSelectBox,
     requestVideoTool,
@@ -138,6 +148,26 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
     openPropagateDialog,
   } = props;
 
+  if (stageKind === "3d" && threeDSelectionCard) {
+    const threeDTrackId =
+      threeDSelectionCard.kind === "box_3d"
+        ? (threeDSelectionCard.annotation.track_id ?? null)
+        : null;
+    const threeDTrackNumber = threeDTrackId
+      ? (sceneTrackNumbers?.get(threeDTrackId) ?? null)
+      : null;
+    return (
+      <ThreeDSelectionCardContent
+        model={threeDSelectionCard}
+        trackNumber={threeDTrackNumber}
+        onStartChangeClass={onStartChangeClass}
+        onStartBatchChangeClass={onStartBatchChangeClass}
+        onBatchPatchFlag={onBatchPatchFlag}
+        onClearSelection={() => setSelectedId(null)}
+        onOpenTrackWorkbench={onOpenSceneTrackWorkbench}
+      />
+    );
+  }
   if (multi && stageKind === "image") {
     const selected = new Set(selectedIds);
     const selectedAnns = userBoxes.filter((b) => selected.has(b.id));
@@ -384,6 +414,8 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
           imageMaskPersistenceMode === "native" ? openAnnotationConversion : undefined
         }
         onConvertRasterToRegion={openAnnotationConversion}
+        trackNumber={ann.track_id ? (sceneTrackNumbers?.get(ann.track_id) ?? null) : null}
+        onOpenTrackWorkbench={onOpenSceneTrackWorkbench}
       />
     );
   }

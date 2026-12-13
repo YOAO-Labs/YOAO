@@ -23,6 +23,7 @@ PanelId = Literal[
     "ai-task",
     "video-tracker",
     "video-chapters",
+    "track-workbench",
     "tri-view",
     "camera-view",
 ]
@@ -33,6 +34,7 @@ TOOL_PANELS = {"ai-task", "video-tracker"}
 THREE_D_PANELS = {"tri-view", "camera-view"}
 HISTORY_PANELS = {"history"}
 CHAPTER_PANELS = {"video-chapters"}
+TRACK_WORKBENCH_PANELS = {"track-workbench"}
 MAX_SNAPSHOT_BYTES = 64 * 1024
 MAX_NAMED_PRESETS = 5
 MAX_PRESET_NAME_LENGTH = 40
@@ -51,7 +53,7 @@ class WorkspacePosition(WorkspaceModel):
 
 class WorkspaceDockReturn(WorkspaceModel):
     reference: PanelId
-    anchors: list[PanelId] = Field(min_length=1, max_length=10)
+    anchors: list[PanelId] = Field(min_length=1, max_length=11)
     direction: Literal["left", "right", "above", "below"]
     width: float = Field(gt=0, le=1_000_000)
     height: float = Field(gt=0, le=1_000_000)
@@ -59,7 +61,7 @@ class WorkspaceDockReturn(WorkspaceModel):
 
 class WorkspaceReturn(WorkspaceModel):
     group: GroupId
-    index: int = Field(ge=0, le=10)
+    index: int = Field(ge=0, le=11)
     position: WorkspacePosition | None = None
     dock: WorkspaceDockReturn | None = None
 
@@ -72,7 +74,7 @@ class WorkspaceReturn(WorkspaceModel):
 
 class WorkspaceGroup(WorkspaceModel):
     id: GroupId
-    views: list[PanelId] = Field(max_length=11)
+    views: list[PanelId] = Field(max_length=12)
     activeView: PanelId | None = None
     locked: bool | Literal["no-drop-target"] | None = None
     hideHeader: bool | None = None
@@ -131,16 +133,16 @@ class WorkspaceFloatingGroup(WorkspaceModel):
 
 class WorkspaceLayout(WorkspaceModel):
     grid: WorkspaceGrid
-    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=11)
+    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=12)
     activeGroup: GroupId | None = None
     floatingGroups: list[WorkspaceFloatingGroup] = Field(
-        default_factory=list, max_length=11
+        default_factory=list, max_length=12
     )
 
 
 class WorkspaceSnapshot(WorkspaceModel):
     layout: WorkspaceLayout
-    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=10)
+    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=11)
     visibilityIntent: (
         dict[
             Literal["ai-task", "video-tracker", "tri-view", "camera-view"],
@@ -165,7 +167,7 @@ class WorkspaceSnapshot(WorkspaceModel):
 
 
 class WorkspaceContextEnvelope(WorkspaceModel):
-    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7]
+    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7, 8]
     snapshot: WorkspaceSnapshot
 
     @field_validator("schemaVersion", mode="before")
@@ -186,6 +188,8 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             expected |= HISTORY_PANELS
         if self.schemaVersion >= 7:
             expected |= CHAPTER_PANELS
+        if self.schemaVersion >= 8:
+            expected |= TRACK_WORKBENCH_PANELS
         if set(layout.panels) != expected:
             raise ValueError("panel set does not match schemaVersion")
         if any(key != panel.id for key, panel in layout.panels.items()):
@@ -229,7 +233,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             node, depth, parent_visible = pending.pop()
             nodes += 1
             if depth > 12 or nodes > (
-                48
+                52
+                if self.schemaVersion >= 8
+                else 48
                 if self.schemaVersion >= 7
                 else 44
                 if self.schemaVersion >= 6
@@ -251,7 +257,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             len(ids) != len(set(ids))
             or len(ids)
             > (
-                12
+                13
+                if self.schemaVersion >= 8
+                else 12
                 if self.schemaVersion >= 7
                 else 11
                 if self.schemaVersion >= 6
@@ -261,7 +269,9 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             )
             or sum(id != "parking" for id in ids)
             > (
-                11
+                12
+                if self.schemaVersion >= 8
+                else 11
                 if self.schemaVersion >= 7
                 else 10
                 if self.schemaVersion >= 6

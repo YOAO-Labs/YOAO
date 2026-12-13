@@ -223,4 +223,16 @@ it("3D 跨帧传播在存在覆盖数量时报告覆盖计数", () => {
       },
     }),
   ).toBe("成功 1 / 跳过 0 / 失败 0 / 过期 1");
+  expect(
+    jobResultSummary({
+      kind: "scene_cross_frame",
+      result: {
+        success_count: 3,
+        updated_annotation_count: 2,
+        skipped_count: 1,
+        failed_count: 0,
+        stale_count: 0,
+      },
+    }),
+  ).toBe("成功 3 / 覆盖 2 / 跳过 1 / 失败 0");
 });

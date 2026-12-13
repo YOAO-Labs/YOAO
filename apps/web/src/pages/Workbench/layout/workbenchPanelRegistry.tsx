@@ -152,6 +152,20 @@ export const WORKBENCH_PANEL_REGISTRY = {
     height: 360,
     closable: false,
   },
+  "track-workbench": {
+    modes: ["annotate", "review"],
+    stages: ["image", "video", "3d"],
+    capabilities: SIDE_CAPABILITIES,
+    id: "track-workbench",
+    title: "轨迹操作",
+    renderer: "onlyWhenVisible",
+    defaultPosition: "right",
+    minWidth: 300,
+    minHeight: 240,
+    width: 340,
+    height: 480,
+    closable: false,
+  },
   "tri-view": {
     modes: ["annotate", "review"],
     stages: ["3d"],
@@ -207,6 +221,7 @@ export const PERIPHERAL_PANELS = [
   "ai-task",
   "video-tracker",
   "video-chapters",
+  "track-workbench",
   "tri-view",
   "camera-view",
 ] as const;

@@ -6,6 +6,7 @@ import { VideoStickyTrackHint } from "./VideoStickyTrackHint";
 export interface VideoTrackContextBarProps {
   frameIndex: number;
   track: {
+    numberLabel?: string | null;
     className: string;
     shortId: string;
     color: string;
@@ -89,6 +90,7 @@ export function VideoTrackContextBar({
       track={
         track
           ? {
+              numberLabel: track.numberLabel,
               className: track.className,
               shortId: track.shortId,
               color: track.color,

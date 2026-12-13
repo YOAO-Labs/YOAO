@@ -81,4 +81,98 @@ describe("SceneTracksSection", () => {
     expect(screen.getAllByTestId("scene-track-row")).toHaveLength(1);
     expect(screen.getByText("1/2")).toBeInTheDocument();
   });
+
+  it("exposes current-frame member actions, temporal role badge, and E2E box-list-item contract", () => {
+    const onSelectAnnotation = vi.fn();
+    const onToggleFlag = vi.fn();
+    const onChangeClass = vi.fn();
+    const onDeleteAnnotation = vi.fn();
+    const onUpdateAttributes = vi.fn();
+    const snapshot = makeSnapshot();
+    const trackNumbers = new Map([
+      ["trk-a", 1],
+      ["trk-b", 2],
+    ]);
+
+    render(
+      <SceneTracksSection
+        snapshot={snapshot}
+        trackNumbers={trackNumbers}
+        selectedTrackId="trk-a"
+        selectedId="ann-1"
+        selectedIds={["ann-1"]}
+        currentFrameAnnotations={[
+          {
+            id: "ann-1",
+            task_id: "task-1",
+            project_id: "proj-1",
+            user_id: "user-1",
+            parent_prediction_id: null,
+            parent_annotation_id: null,
+            annotation_type: "box_3d",
+            class_name: "car",
+            track_id: "trk-a",
+            temporal_role: "keyframe",
+            geometry: {
+              type: "box_3d",
+              center: [1, 2, 0.5],
+              size: [4, 2, 1.5],
+              rotation: [0, 0, 0],
+            },
+            attributes: { occluded: "0" },
+            confidence: null,
+            source: "manual",
+            is_hidden: false,
+            is_locked: false,
+            is_active: true,
+            lead_time: null,
+            ground_truth: false,
+            z_order: 0,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ]}
+        attributeSchema={{
+          fields: [
+            {
+              key: "occluded",
+              label: "遮挡",
+              type: "select",
+              options: [
+                { value: "0", label: "无遮挡" },
+                { value: "1", label: "部分遮挡" },
+              ],
+            },
+          ],
+        }}
+        frameFilter="current"
+        onSelectAnnotation={onSelectAnnotation}
+        onToggleFlag={onToggleFlag}
+        onChangeClass={onChangeClass}
+        onDeleteAnnotation={onDeleteAnnotation}
+        onUpdateAttributes={onUpdateAttributes}
+      />,
+    );
+
+    const memberHitTarget = screen.getByTestId("box-list-item-ann-1");
+    expect(memberHitTarget).toHaveAttribute("data-selected", "true");
+    expect(screen.getByTestId("scene-track-temporal-role")).toHaveTextContent("关键帧");
+    expect(screen.getByTestId("inline-track-attr-drawer")).toBeInTheDocument();
+
+    fireEvent.click(memberHitTarget, { shiftKey: true });
+    expect(onSelectAnnotation).toHaveBeenCalledWith("ann-1", { shift: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "隐藏" }));
+    expect(onToggleFlag).toHaveBeenCalledWith("ann-1", "is_hidden");
+
+    fireEvent.click(screen.getByRole("button", { name: "锁定" }));
+    expect(onToggleFlag).toHaveBeenCalledWith("ann-1", "is_locked");
+
+    fireEvent.click(screen.getByRole("button", { name: "修改类别" }));
+    expect(onChangeClass).toHaveBeenCalledWith("ann-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除当前帧标注" }));
+    expect(onDeleteAnnotation).toHaveBeenCalledWith("ann-1");
+  });
 });

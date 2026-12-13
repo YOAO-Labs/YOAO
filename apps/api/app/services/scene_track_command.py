@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
 from app.modules.labeling.scene_track_command_contract import (
     SceneTrackCommandFailure,
     SceneTrackCommandOperation,
@@ -310,7 +311,7 @@ def _active_primary_members(track: LoadedCommandTrack) -> list[SceneAnnotationRe
         for row in track.members
         if row.is_active
         and row.sensor_role is None
-        and (row.geometry or {}).get("type") == "box_3d"
+        and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
     ]
 
 
@@ -376,7 +377,7 @@ async def prepare_scene_track_command(
         if not any(
             row.is_active
             and row.sensor_role is None
-            and (row.geometry or {}).get("type") == "box_3d"
+            and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
             for row in tail
         ):
             raise _error(
@@ -535,7 +536,7 @@ async def prepare_scene_track_command(
                 for row in primary.members
                 if row.id == request.source_annotation_id
                 and row.sensor_role is None
-                and (row.geometry or {}).get("type") == "box_3d"
+                and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
             ),
             None,
         )
@@ -549,7 +550,7 @@ async def prepare_scene_track_command(
             row.is_active
             and row.task_id == target_task_id
             and row.sensor_role is None
-            and (row.geometry or {}).get("type") == "box_3d"
+            and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
             for row in primary.members
         ):
             raise _error(

@@ -10,6 +10,8 @@ import { MetricGrid } from "./selectionCard/MetricGrid";
 import { MetaFooter } from "./selectionCard/MetaFooter";
 import { ActionBar } from "./selectionCard/ActionBar";
 import { geometryMetrics } from "./selectionCard/geometryMetrics";
+import { getTrackColor } from "../stage/colors";
+import { cn } from "@/lib/utils";
 import { isComplexPolygonGeometry } from "../stage/shared/geometry/geometryEditPolicy";
 import type { RasterMaskRecordStatus } from "../stage/shared/useRasterMaskRecords";
 
@@ -31,6 +33,8 @@ export interface ImageSelectionCardContentProps {
   onEditRasterMask?: (id: string) => void;
   onConvertRegionToRaster?: (id: string) => void;
   onConvertRasterToRegion?: (id: string) => void;
+  trackNumber?: number | null;
+  onOpenTrackWorkbench?: (trackId: string) => void;
 }
 
 export function ImageSelectionCardContent({
@@ -48,6 +52,8 @@ export function ImageSelectionCardContent({
   onEditRasterMask,
   onConvertRegionToRaster,
   onConvertRasterToRegion,
+  trackNumber = null,
+  onOpenTrackWorkbench,
 }: ImageSelectionCardContentProps) {
   const locked = !!annotation.is_locked;
   const hidden = !!annotation.is_hidden;
@@ -57,10 +63,46 @@ export function ImageSelectionCardContent({
   const hasAttributes = !!attributeSchema && (attributeSchema.fields ?? []).length > 0;
   const source = annotationSourceKind(annotation);
   const confidence = source === "manual" ? null : annotation.confidence;
+  const roleBadge =
+    annotation.temporal_role === "keyframe"
+      ? { label: "关键帧", toneClass: "text-chart-emerald" }
+      : annotation.temporal_role === "derived"
+        ? { label: "派生", toneClass: "text-status-info" }
+        : null;
 
   return (
     <ScrollArea className={BODY_CLASS}>
-      <IdentityHeader className={annotation.class_name} source={source} confidence={confidence} />
+      <IdentityHeader
+        className={annotation.class_name}
+        source={source}
+        confidence={confidence}
+        dotColor={
+          annotation.track_id
+            ? getTrackColor(annotation.track_id, annotation.class_name)
+            : undefined
+        }
+        trailing={
+          trackNumber != null || roleBadge ? (
+            <span className="inline-flex shrink-0 items-center gap-1">
+              {trackNumber != null && (
+                <span className="font-mono text-xs leading-none font-medium text-muted-foreground">
+                  #{trackNumber}
+                </span>
+              )}
+              {roleBadge && (
+                <span
+                  className={cn(
+                    "rounded bg-muted px-1 py-0.5 text-xs leading-none font-medium",
+                    roleBadge.toneClass,
+                  )}
+                >
+                  {roleBadge.label}
+                </span>
+              )}
+            </span>
+          ) : undefined
+        }
+      />
 
       <MetricGrid metrics={metrics} />
 
@@ -150,6 +192,17 @@ export function ImageSelectionCardContent({
       />
 
       <ActionBar label="标注操作">
+        {annotation.track_id && onOpenTrackWorkbench && !readOnly && (
+          <Button
+            variant="ghost"
+            size="xs"
+            title="打开轨迹操作面板"
+            onClick={() => onOpenTrackWorkbench(annotation.track_id!)}
+          >
+            <Icon name="layers" size={12} />
+            轨迹操作…
+          </Button>
+        )}
         {(annotation.geometry.type === "polygon" || annotation.geometry.type === "multi_polygon") &&
           onConvertRegionToRaster && (
             <Button

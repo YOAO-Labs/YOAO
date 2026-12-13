@@ -1,5 +1,6 @@
 import type { DropdownItem } from "@/components/ui/DropdownMenu";
 import type { Annotation } from "@/types";
+import type { TrackWorkbenchOpenRequest } from "../shell/TrackWorkbenchPanel";
 import { canJoinPolygonAnnotation } from "./shared/geometry/polygonOps";
 
 export const IMAGE_CONTEXT_MENU_DRAG_THRESHOLD_PX = 5;
@@ -37,6 +38,7 @@ interface BuildImageContextMenuItemsArgs {
   onToggleSecondaryBar?: () => void;
   canCrossFramePropagate?: boolean;
   onCrossFramePropagate?: (direction: "next" | "prev") => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
 }
 
 export function didImageContextMenuDrag(
@@ -90,6 +92,7 @@ export function buildImageContextMenuItems({
   onToggleSecondaryBar,
   canCrossFramePropagate = false,
   onCrossFramePropagate,
+  onOpenTrackWorkbench,
 }: BuildImageContextMenuItemsArgs): DropdownItem[] {
   const locked = Boolean(annotation.is_locked);
   const hidden = Boolean(annotation.is_hidden);
@@ -134,8 +137,35 @@ export function buildImageContextMenuItems({
         disabled: shapeMutationDisabled,
         onSelect: () => onCrossFramePropagate("prev"),
       },
-      { id: "propagate-divider", divider: true, label: "" },
     );
+    if (annotation.track_id && onOpenTrackWorkbench) {
+      items.push(
+        {
+          id: "track-ops",
+          label: "轨迹操作…",
+          icon: "layers",
+          kbd: "O",
+          disabled: readOnly,
+          onSelect: () =>
+            onOpenTrackWorkbench({
+              view: "track",
+              trackOperation: "mark_absent",
+            }),
+        },
+        {
+          id: "track-terminate",
+          label: "终止轨迹",
+          icon: "scissors",
+          disabled: shapeMutationDisabled,
+          onSelect: () =>
+            onOpenTrackWorkbench({
+              view: "track",
+              trackOperation: "terminate",
+            }),
+        },
+      );
+    }
+    items.push({ id: "propagate-divider", divider: true, label: "" });
   }
 
   items.push(

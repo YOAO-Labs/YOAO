@@ -64,6 +64,7 @@ class AsyncJobKind(str, enum.Enum):
     MASK_REPAIR_ROLLBACK = "mask_repair_rollback"
     MASK_FORMAT_IMPORT = "mask_format_import"
     POINT_CLOUD_CROSS_FRAME = "point_cloud_cross_frame"
+    SCENE_CROSS_FRAME = "scene_cross_frame"
     POINT_CLOUD_QUALITY = "point_cloud_quality"
 
 

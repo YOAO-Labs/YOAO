@@ -95,6 +95,7 @@ export interface ScenePlaybackDockResult {
   sceneId: string | null;
   sceneName: string | null;
   sceneTracks: readonly SceneTrackOrderEntry[] | null;
+  trackNumbers: ReadonlyMap<string, number>;
   timelineFrames: readonly SceneTimelineFrameSummary[];
   timelineTracks: readonly SceneTimelineTrackSummary[];
   currentFrame: number | null;
@@ -1075,6 +1076,7 @@ export function useScenePlaybackDockModel({
     sceneTracks: data?.tracks ?? null,
     timelineFrames: data?.frames ?? EMPTY_SCENE_FRAMES,
     timelineTracks: data?.tracks ?? EMPTY_SCENE_TRACKS,
+    trackNumbers,
     currentFrame,
     sceneStart,
     sceneEnd,

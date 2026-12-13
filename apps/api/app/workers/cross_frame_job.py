@@ -23,9 +23,10 @@ from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
 from app.services.annotation_mutation_contract import AnnotationMutationError
 from app.services.audit import AuditAction, AuditService
+from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
 from app.services.cross_frame_job import (
     CONFLICT_POLICIES,
-    JOB_KIND,
+    CROSS_FRAME_JOB_KINDS,
     plan_frame_conflicts,
     summarize_items,
 )
@@ -181,7 +182,7 @@ async def _born_dataset_scope_matches(
     primary_lidar and Scene remaps performed after birth.
     """
     job = await async_job_svc.get_job(db, job_id, populate_existing=True)
-    if job is None or job.kind != JOB_KIND:
+    if job is None or job.kind not in CROSS_FRAME_JOB_KINDS:
         return False
     payload = job.payload or {}
     return bool(
@@ -297,7 +298,7 @@ async def execute_cross_frame_job(
     job = await async_job_svc.get_job(db, job_id, populate_existing=True)
     if (
         job is None
-        or job.kind != JOB_KIND
+        or job.kind not in CROSS_FRAME_JOB_KINDS
         or job.status
         not in {
             AsyncJobStatus.PENDING.value,
@@ -310,7 +311,7 @@ async def execute_cross_frame_job(
     job = await async_job_svc.get_job(db, job_id, populate_existing=True)
     if (
         job is None
-        or job.kind != JOB_KIND
+        or job.kind not in CROSS_FRAME_JOB_KINDS
         or job.status != AsyncJobStatus.RUNNING.value
     ):
         return
@@ -538,7 +539,9 @@ async def execute_cross_frame_job(
                 or not source_by_id[source_id].is_active
                 or source_by_id[source_id].was_cancelled
                 or source_by_id[source_id].task_id != source_task_id
-                or (source_by_id[source_id].geometry or {}).get("type") != "box_3d"
+                or source_by_id[source_id].sensor_role is not None
+                or (source_by_id[source_id].geometry or {}).get("type")
+                not in SCENE_TRACK_GEOMETRY_TYPES
                 or int(source_by_id[source_id].version or 1)
                 != expected_versions[source_id]
             ]
@@ -561,7 +564,9 @@ async def execute_cross_frame_job(
                                 .where(annotation_row.was_cancelled.is_(False))
                                 .where(annotation_row.sensor_role.is_(None))
                                 .where(
-                                    annotation_row.geometry["type"].astext == "box_3d"
+                                    annotation_row.geometry["type"].astext.in_(
+                                        SCENE_TRACK_GEOMETRY_TYPES
+                                    )
                                 )
                                 .where(annotation_row.track_id.in_(track_ids))
                                 .order_by(annotation_row.created_at, annotation_row.id)

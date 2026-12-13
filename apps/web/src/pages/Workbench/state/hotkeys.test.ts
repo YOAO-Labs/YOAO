@@ -257,6 +257,31 @@ describe("dispatchKey · 上下文相关", () => {
   it("图片场景：无选中时 Shift + → 不触发跨帧", () => {
     expect(dispatch({ key: "ArrowRight", shiftKey: true }, { sceneMode: true })).toBeNull();
   });
+  it("图片场景：Ctrl+Shift+→/← 批量跨帧传播，O 打开轨迹缺席操作", () => {
+    expect(
+      dispatch({ key: "ArrowRight", ctrlKey: true, shiftKey: true }, { sceneMode: true }),
+    ).toEqual({
+      type: "crossFramePropagateBatch",
+      dir: "next",
+    });
+    expect(
+      dispatch({ key: "ArrowLeft", metaKey: true, shiftKey: true }, { sceneMode: true }),
+    ).toEqual({
+      type: "crossFramePropagateBatch",
+      dir: "prev",
+    });
+    expect(
+      dispatch({ key: "o" }, { sceneMode: true, hasSelection: true, hasSelectedSceneTrack: true }),
+    ).toEqual({
+      type: "sceneTrackMarkAbsent",
+    });
+    expect(
+      dispatch({ key: "o" }, { sceneMode: true, hasSelection: true, hasSelectedSceneTrack: false }),
+    ).toBeNull();
+    expect(
+      dispatch({ key: "o" }, { sceneMode: false, hasSelection: true, hasSelectedSceneTrack: true }),
+    ).toBeNull();
+  });
 });
 
 describe("dispatchKey · video mode", () => {

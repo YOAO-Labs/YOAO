@@ -88,6 +88,37 @@ describe("shouldShowInManualAnnotationSection", () => {
       true,
     );
   });
+
+  it("场景任务中带 track_id 的标注互斥归入轨迹分组，仅单帧标注留在人工分组", () => {
+    expect(
+      shouldShowInManualAnnotationSection(
+        { geometry: { type: "box_3d" }, track_id: "trk-1" },
+        false,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowInManualAnnotationSection(
+        { geometry: { type: "bbox" }, track_id: "trk-2" },
+        false,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowInManualAnnotationSection(
+        { geometry: { type: "box_3d" }, track_id: null },
+        false,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      shouldShowInManualAnnotationSection(
+        { geometry: { type: "bbox" }, track_id: "trk-2" },
+        false,
+        false,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("resolvePinViewport", () => {

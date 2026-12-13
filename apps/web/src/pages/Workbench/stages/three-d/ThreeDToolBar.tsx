@@ -192,7 +192,7 @@ export function ThreeDToolBar({
         summaryLabel="3D 选择常用设置"
         summary={
           <>
-            <Icon name="move" size={14} />
+            <Icon name="cursor" size={14} />
             <span className="font-medium">{TRANSFORM_LABEL[transformMode]}</span>
             {selectedBoxLabel && (
               <span className="max-w-28 truncate text-xs leading-none text-muted-foreground">
@@ -206,7 +206,7 @@ export function ThreeDToolBar({
         {(close) => (
           <div className="flex min-w-0 flex-col gap-3">
             <ToolPanelHeader
-              icon={<Icon name="move" size={15} />}
+              icon={<Icon name="cursor" size={15} />}
               title="3D 选择与变换"
               subtitle={
                 selectedBoxLabel ? `已选 ${selectedBoxLabel}` : "选中 3D 框后可切换变换与贴合"

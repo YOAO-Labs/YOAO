@@ -12,6 +12,7 @@ export interface InspectorListQuery {
   searchQuery: string;
   classFilters: readonly string[];
   sortMode: InspectorSortMode;
+  onScreenOnly: boolean;
   registerExtraClasses?: (classes: readonly string[]) => void;
 }
 
@@ -19,6 +20,7 @@ const DEFAULT_INSPECTOR_LIST_QUERY: InspectorListQuery = {
   searchQuery: "",
   classFilters: [],
   sortMode: "default",
+  onScreenOnly: false,
 };
 
 export const InspectorListQueryContext = createContext<InspectorListQuery>(

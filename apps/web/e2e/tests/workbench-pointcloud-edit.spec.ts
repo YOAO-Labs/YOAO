@@ -323,13 +323,13 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await page.goto(`/projects/${lidar.lidar_project_id}/annotate?task=${lidar.lidar_task_ids[0]}`);
     await expect(page.getByTestId("scene-cross-frame-job-center")).toBeVisible({ timeout: 20_000 });
     await page.getByTestId("scene-cross-frame-job-center").click();
-    const dialog = page.getByRole("dialog", { name: "3D 跨帧任务中心" });
-    await expect(page.getByTestId("modal-overlay")).toHaveCSS("backdrop-filter", "none");
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("radio", { name: /当前帧全部框/ })).toBeChecked();
-    await expect(dialog.getByText("目标 F1–F1 · 1 个逻辑帧")).toBeVisible();
+    const panel = page.locator('[data-workbench-panel="track-workbench"]');
+    await expect(page.getByTestId("modal-overlay")).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("radio", { name: /当前帧全部框/ })).toBeChecked();
+    await expect(panel.getByText("目标 F1–F1 · 1 个逻辑帧")).toBeVisible();
 
-    await dialog.getByRole("button", { name: "启动任务" }).click();
+    await panel.getByRole("button", { name: "启动任务" }).click();
 
     await expect.poll(() => capturedBodies.length).toBe(1);
     expect(capturedBodies[0]).toEqual({
@@ -341,14 +341,14 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       end_frame: 1,
       conflict_policy: "skip_existing",
     });
-    await expect(dialog.getByText("已完成", { exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(dialog.getByText("成功 1 · 跳过 0 · 失败 0 · 过期 0")).toBeVisible();
+    await expect(panel.getByText("已完成", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByText("成功 1 · 跳过 0 · 失败 0 · 过期 0")).toBeVisible();
 
-    await dialog.getByLabel("冲突策略").selectOption("overwrite");
-    await expect(dialog.getByRole("alert")).toContainText("已关联的 2D 相机框不会同步更新");
-    await expect(dialog.getByRole("button", { name: "启动任务" })).toBeDisabled();
-    await dialog.getByRole("checkbox", { name: "我已确认覆盖目标帧中的关键帧与样本框" }).check();
-    await expect(dialog.getByRole("button", { name: "启动任务" })).toBeEnabled();
+    await panel.getByLabel("冲突策略").selectOption("overwrite");
+    await expect(panel.getByRole("alert")).toContainText("已关联的 2D 相机框不会同步更新");
+    await expect(panel.getByRole("button", { name: "启动任务" })).toBeDisabled();
+    await panel.getByRole("checkbox", { name: "我已确认覆盖目标帧中的关键帧与样本框" }).check();
+    await expect(panel.getByRole("button", { name: "启动任务" })).toBeEnabled();
 
     jobs = [
       {
@@ -376,12 +376,12 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       });
     });
 
-    await dialog.getByRole("button", { name: "启动任务" }).click();
+    await panel.getByRole("button", { name: "启动任务" }).click();
     await expect.poll(() => capturedBodies.length).toBe(2);
     expect(capturedBodies[1]?.conflict_policy).toBe("overwrite");
-    await expect(dialog.getByText("覆盖全部")).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByText("覆盖全部")).toBeVisible({ timeout: 10_000 });
     await expect(
-      dialog.getByText("成功 1 · 覆盖 2 · 跳过 0 · 锁定跳过 1 · 失败 0 · 过期 0"),
+      panel.getByText("成功 1 · 覆盖 2 · 跳过 0 · 锁定跳过 1 · 失败 0 · 过期 0"),
     ).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
@@ -447,25 +447,25 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       .toEqual({ pending: 0, quiet: true });
     await card.click({ position: { x: 12, y: 16 } });
     await page.getByTestId("scene-cross-frame-job-center").click();
-    const dialog = page.getByRole("dialog", { name: "3D 跨帧任务中心" });
-    await dialog.getByRole("tab", { name: "轨迹生命周期" }).click();
-    await expect(dialog.getByRole("region", { name: "3D 轨迹生命周期" })).toBeVisible();
+    const panel = page.locator('[data-workbench-panel="track-workbench"]');
+    await panel.getByRole("tab", { name: "轨迹生命周期" }).click();
+    await expect(panel.getByRole("region", { name: "3D 轨迹生命周期" })).toBeVisible();
 
-    await dialog.getByRole("button", { name: "预览影响" }).click();
-    await expect(dialog.getByText(/影响 2 个成员/)).toBeVisible();
-    await dialog.getByRole("button", { name: "确认拆分" }).click();
-    await expect(dialog.getByText(/^拆分 ·/)).toBeVisible();
+    await panel.getByRole("button", { name: "预览影响" }).click();
+    await expect(panel.getByText(/影响 2 个成员/)).toBeVisible();
+    await panel.getByRole("button", { name: "确认拆分" }).click();
+    await expect(panel.getByText(/^拆分 ·/)).toBeVisible();
 
-    await dialog.getByRole("button", { name: "合并", exact: true }).click();
-    const candidate = dialog.getByRole("combobox", { name: "合并候选轨迹" });
+    await panel.getByRole("button", { name: "合并", exact: true }).click();
+    const candidate = panel.getByRole("combobox", { name: "合并候选轨迹" });
     await expect(candidate).toBeEnabled();
     const secondaryTrackId = await candidate.locator("option").nth(1).getAttribute("value");
     expect(secondaryTrackId).toMatch(/^trk_/);
     await candidate.selectOption(secondaryTrackId!);
-    await dialog.getByRole("button", { name: "预览影响" }).click();
-    await expect(dialog.getByText(/影响 2 个成员/)).toBeVisible();
-    await dialog.getByRole("button", { name: "确认合并" }).click();
-    await expect(dialog.getByText(/^合并 ·/)).toBeVisible();
+    await panel.getByRole("button", { name: "预览影响" }).click();
+    await expect(panel.getByText(/影响 2 个成员/)).toBeVisible();
+    await panel.getByRole("button", { name: "确认合并" }).click();
+    await expect(panel.getByText(/^合并 ·/)).toBeVisible();
 
     expect(previewBodies).toHaveLength(2);
     expect(previewBodies[0]).toMatchObject({
@@ -659,64 +659,55 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect(card).toBeVisible({ timeout: 10_000 });
 
     await card.click({ position: { x: 12, y: 16 } });
-    const expandBtn = page.getByLabel("展开详情");
-    await expect(expandBtn).toBeVisible({ timeout: 5_000 });
-    const selectionPanel = page.getByTestId("three-d-selection-panel");
-    const selectionPanelHandle = page.getByTestId("three-d-selection-panel-handle");
-    const pet = page.getByLabel("工作台桌宠(可拖动)");
+    const selectionPanel = page.locator("[data-floating-panel]").filter({
+      has: page.getByText("选中对象", { exact: true }),
+    });
+    const selectionPanelHandle = selectionPanel.locator("[data-floating-panel-handle]");
+    const pet = page.locator("[data-pet-mood]");
     await expect(selectionPanel).toHaveAttribute("data-pet-linked", "true");
     await expect(pet).toBeVisible();
+    await expect(selectionPanelHandle).toBeVisible();
 
-    const [panelAnchorBefore, petPositionBefore] = await Promise.all([
-      selectionPanel.evaluate((element) => ({
-        x: Number.parseFloat(element.style.getPropertyValue("--psr-pet-x")),
-        y: Number.parseFloat(element.style.getPropertyValue("--psr-pet-y")),
-      })),
-      pet.evaluate((element) => ({
-        x: Number.parseFloat(element.style.getPropertyValue("--pet-x")),
-        y: Number.parseFloat(element.style.getPropertyValue("--pet-y")),
-      })),
+    const [panelBefore, petBefore] = await Promise.all([
+      selectionPanel.boundingBox(),
+      pet.boundingBox(),
     ]);
-    expect(panelAnchorBefore.x).toBeCloseTo(petPositionBefore.x + 28, 3);
-    expect(panelAnchorBefore.y).toBeCloseTo(petPositionBefore.y + 28, 3);
+    if (!panelBefore || !petBefore) throw new Error("3D 选中卡或桌宠 boundingBox 不可用");
 
     const handleBounds = await selectionPanelHandle.boundingBox();
     if (!handleBounds) throw new Error("3D 选中信息栏拖柄 boundingBox 不可用");
-    await page.mouse.move(handleBounds.x + 8, handleBounds.y + handleBounds.height - 6);
+    await page.mouse.move(handleBounds.x + 24, handleBounds.y + handleBounds.height / 2);
     await page.mouse.down();
-    await page.mouse.move(handleBounds.x + 32, handleBounds.y + handleBounds.height + 10, {
+    await page.mouse.move(handleBounds.x + 48, handleBounds.y + handleBounds.height / 2 + 16, {
       steps: 4,
     });
     await page.mouse.up();
     await expect
       .poll(async () => {
-        const [panelAnchor, petPosition] = await Promise.all([
-          selectionPanel.evaluate((element) => ({
-            x: Number.parseFloat(element.style.getPropertyValue("--psr-pet-x")),
-            y: Number.parseFloat(element.style.getPropertyValue("--psr-pet-y")),
-          })),
-          pet.evaluate((element) => ({
-            x: Number.parseFloat(element.style.getPropertyValue("--pet-x")),
-            y: Number.parseFloat(element.style.getPropertyValue("--pet-y")),
-          })),
+        const [panelAfter, petAfter] = await Promise.all([
+          selectionPanel.boundingBox(),
+          pet.boundingBox(),
         ]);
-        return { panelAnchor, petPosition };
+        return {
+          panelDx: panelAfter ? Math.round(panelAfter.x - panelBefore.x) : 0,
+          panelDy: panelAfter ? Math.round(panelAfter.y - panelBefore.y) : 0,
+          petDx: petAfter ? Math.round(petAfter.x - petBefore.x) : 0,
+          petDy: petAfter ? Math.round(petAfter.y - petBefore.y) : 0,
+        };
       })
-      .toEqual({
-        panelAnchor: { x: panelAnchorBefore.x + 24, y: panelAnchorBefore.y + 16 },
-        petPosition: { x: petPositionBefore.x + 24, y: petPositionBefore.y + 16 },
-      });
+      .toEqual({ panelDx: 24, panelDy: 16, petDx: 24, petDy: 16 });
 
     const sprite = pet.locator("[data-pet-skin]");
-    const spriteBeforeExpand = await sprite.boundingBox();
-    expect(await pet.innerText()).not.toBe("");
-    await expandBtn.click();
+    const spriteBeforeCollapse = await sprite.boundingBox();
     await expect.poll(() => pet.innerText()).toBe("");
-    expect(await sprite.boundingBox()).toEqual(spriteBeforeExpand);
-    await page.getByLabel("收起详情").click();
+    await selectionPanel.getByRole("button", { name: "收起浮窗", exact: true }).click();
+    await expect(selectionPanel).toHaveCount(0);
     await expect.poll(() => pet.innerText()).not.toBe("");
-    expect(await sprite.boundingBox()).toEqual(spriteBeforeExpand);
-    await expandBtn.click();
+    expect(await sprite.boundingBox()).toEqual(spriteBeforeCollapse);
+    await pet.getByText("▸ 点我展开", { exact: true }).click();
+    await expect(selectionPanel).toBeVisible();
+    await expect.poll(() => pet.innerText()).toBe("");
+    expect(await sprite.boundingBox()).toEqual(spriteBeforeCollapse);
 
     const cx = page.getByLabel("中心 X", { exact: true });
     await expect(cx).toBeVisible({ timeout: 5_000 });
@@ -761,7 +752,6 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const card = page.locator('[data-testid^="box-list-item-"]').first();
     await expect(card).toBeVisible({ timeout: 10_000 });
     await card.click({ position: { x: 12, y: 16 } });
-    await page.getByLabel("展开详情").click();
     const cx = page.getByLabel("中心 X", { exact: true });
     await expect(cx).toHaveValue("1");
 
@@ -1022,7 +1012,6 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
 
     await page.getByRole("button", { name: "关闭 ✕" }).click();
     await page.getByTestId(`box-list-item-${fallbackBox.id}`).click({ position: { x: 12, y: 16 } });
-    await page.getByLabel("展开详情").click();
     await expect(page.getByLabel("中心 X", { exact: true })).toBeEditable();
   });
 
@@ -1098,7 +1087,6 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await card.click({ position: { x: 12, y: 16 } });
 
     if (lidar.lidar_fixture_source === "nuscenes_mini") {
-      await page.getByLabel("展开详情").click();
       const setupPatch = page.waitForRequest(
         (req) => {
           if (req.method() !== "PATCH" || !/\/annotations\/[0-9a-f-]+/.test(req.url())) {
@@ -1237,7 +1225,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const hit = await pointCloudBoxScreenPoint(page, card);
     await page.mouse.dblclick(hit.x, hit.y);
 
-    await expect(page.getByLabel("展开详情")).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByLabel("中心 X", { exact: true })).toBeVisible({ timeout: 5_000 });
     await page.waitForTimeout(300);
     expect(annotationWrites).toEqual([]);
   });

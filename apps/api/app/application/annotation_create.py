@@ -89,6 +89,8 @@ class _AnnotationCreateSqlAdapter(AnnotationCreatePort):
                 lead_time=data.lead_time,
                 attributes=data.attributes,
                 video_segment_id=data.video_segment_id,
+                temporal_scope=data.temporal_scope,
+                track_id=data.track_id,
                 verified_mask_content=self._verified_mask_content,
                 require_verified_mask_content=True,
             )

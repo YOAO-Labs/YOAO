@@ -23,8 +23,11 @@ interface TrackOperationsPanelProps {
   sceneEndFrame: number;
   selectedTrackId: string | null;
   selectedAnnotationId: string | null;
+  trackNumbers?: ReadonlyMap<string, number>;
+  modality?: "3d" | "2d";
   readOnly: boolean;
   initialOperation?: TrackPanelOperation;
+  requestId?: number;
   onCompleted?: () => void;
 }
 
@@ -66,20 +69,24 @@ export function TrackOperationsPanel({
   sceneEndFrame,
   selectedTrackId,
   selectedAnnotationId,
+  trackNumbers,
+  modality = "3d",
   readOnly,
   initialOperation,
+  requestId,
   onCompleted,
 }: TrackOperationsPanelProps) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
   const [operation, setOperation] = useState<Operation>(initialOperation ?? "split");
+  const targetNoun = modality === "2d" ? "场景标注" : "3D 框";
 
   useEffect(() => {
     if (initialOperation) {
       setOperation(initialOperation);
       setPreview(null);
     }
-  }, [initialOperation]);
+  }, [initialOperation, requestId]);
   const [secondaryTrackId, setSecondaryTrackId] = useState("");
   const [resumeFrame, setResumeFrame] = useState(() => Math.min(sceneEndFrame, currentFrame + 1));
   const [resumeAfterAbsence, setResumeAfterAbsence] = useState(() => currentFrame < sceneEndFrame);
@@ -253,7 +260,10 @@ export function TrackOperationsPanel({
     (!needsConfirmation || confirmDeactivation);
 
   return (
-    <section className="space-y-4" aria-label="3D 轨迹生命周期">
+    <section
+      className="space-y-4"
+      aria-label={modality === "2d" ? "场景轨迹生命周期" : "3D 轨迹生命周期"}
+    >
       <div>
         <h3 className="text-sm font-semibold text-foreground">轨迹生命周期</h3>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -262,16 +272,33 @@ export function TrackOperationsPanel({
       </div>
 
       {!selectedTrackId ? (
-        <p className="rounded-md border border-dashed border-border px-3 py-5 text-center text-sm text-muted-foreground">
-          请先在当前帧选择一个已有跨帧轨迹的 3D 框。
+        <p className="border-y border-dashed border-border px-3 py-5 text-center text-sm text-muted-foreground">
+          请先在当前帧选择一个已有跨帧轨迹的{targetNoun}。
         </p>
       ) : (
         <>
           <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-foreground" title={selectedTrackId}>
-                {shortTrackId(selectedTrackId)}
-              </span>
+              {trackNumbers?.get(selectedTrackId) != null ? (
+                <span
+                  className="inline-flex items-center gap-1 font-medium text-foreground"
+                  title={selectedTrackId}
+                >
+                  <span className="font-mono">#{trackNumbers.get(selectedTrackId)}</span>
+                  {detailQuery.data?.class_name && (
+                    <span className="font-sans">{detailQuery.data.class_name}</span>
+                  )}
+                </span>
+              ) : (
+                <span className="font-mono text-foreground" title={selectedTrackId}>
+                  {shortTrackId(selectedTrackId)}
+                </span>
+              )}
+              {trackNumbers?.get(selectedTrackId) != null && (
+                <span className="font-mono text-muted-foreground">
+                  {shortTrackId(selectedTrackId)}
+                </span>
+              )}
               <Badge variant="outline">revision {detailQuery.data?.revision ?? "…"}</Badge>
               {detailQuery.data && (
                 <Badge variant="outline">
@@ -343,12 +370,16 @@ export function TrackOperationsPanel({
                         已选轨迹（已不在合并候选中）
                       </option>
                     )}
-                  {candidates.map((candidate) => (
-                    <option key={candidate.track_id} value={candidate.track_id}>
-                      {candidate.class_name} · F{candidate.first_frame}–F{candidate.last_frame} ·{" "}
-                      {candidate.member_count} 框 · {shortTrackId(candidate.track_id)}
-                    </option>
-                  ))}
+                  {candidates.map((candidate) => {
+                    const candidateNum = trackNumbers?.get(candidate.track_id);
+                    return (
+                      <option key={candidate.track_id} value={candidate.track_id}>
+                        {candidateNum != null ? `#${candidateNum} ` : ""}
+                        {candidate.class_name} · F{candidate.first_frame}–F{candidate.last_frame} ·{" "}
+                        {candidate.member_count} 框 · {shortTrackId(candidate.track_id)}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
             )}
@@ -415,7 +446,7 @@ export function TrackOperationsPanel({
             )}
             {operation === "resume" && !selectedAnnotationId && (
               <p className="text-sm text-status-caution">
-                恢复需要选中一个可作为几何来源的 3D 框。
+                恢复需要选中一个可作为几何来源的{targetNoun}。
               </p>
             )}
             {readOnly && (
@@ -464,11 +495,12 @@ export function TrackOperationsPanel({
             ))}
           </div>
           {needsConfirmation && (
-            <label className="flex items-start gap-2 rounded-md border border-status-caution/40 bg-status-caution-soft p-2 text-sm text-status-caution">
+            <label className="flex items-start gap-2 border-t border-status-caution/20 pt-2 text-xs text-status-caution">
               <input
                 type="checkbox"
                 checked={confirmDeactivation}
                 onChange={(event) => setConfirmDeactivation(event.target.checked)}
+                className="mt-0.5"
               />
               我已确认：关键帧或 sample 成员会停用并保留为隐藏历史，可通过本次操作撤销。
             </label>

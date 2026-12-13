@@ -335,6 +335,7 @@ interface VideoKonvaStageProps {
   onAcceptPrediction?: (b: AiBox) => void;
   onRejectPrediction?: (b: AiBox) => void;
   onPropagateTrack?: (annotation: VideoManagedTrackAnnotation) => void;
+  onOpenTrackWorkbench?: () => void;
   onToggleHiddenTrack?: (trackId: string) => void;
   onToggleLockedTrack?: (trackId: string) => void;
   maskKeyframeActions?: VideoMaskKeyframeActionHandlers;
@@ -438,6 +439,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       onAcceptPrediction,
       onRejectPrediction,
       onPropagateTrack,
+      onOpenTrackWorkbench,
       onToggleHiddenTrack,
       onToggleLockedTrack,
       maskKeyframeActions,
@@ -2366,12 +2368,20 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           onClick: trackActions.propagateSelectedTrack,
         });
       }
+      if (geometry.type === "video_track_bbox" && onOpenTrackWorkbench) {
+        actions.push({
+          id: "track-workbench",
+          label: "轨迹操作…",
+          onClick: onOpenTrackWorkbench,
+        });
+      }
       return actions;
     }, [
       contextWritesBlocked,
       frameIndex,
       maskOutsideAction,
       materializeContextKeyframe,
+      onOpenTrackWorkbench,
       onPropagateTrack,
       onUpdate,
       selectedContextTrack,
@@ -3542,6 +3552,10 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
           track={
             selectedContextTrack
               ? {
+                  numberLabel: (() => {
+                    const num = deriveTrackNumber(videoTracks).get(selectedContextTrack.id);
+                    return num != null ? `#${num}` : null;
+                  })(),
                   className: selectedContextTrack.class_name,
                   shortId: shortTrackId(selectedContextTrack.geometry.track_id),
                   color: effectiveSelectedTrackColor ?? classColor(selectedContextTrack.class_name),

@@ -26,10 +26,14 @@ ENV = {
 }
 
 
-def _job_payload(job_id: str, conflict_policy: str = "skip_existing") -> dict:
+def _job_payload(
+    job_id: str,
+    conflict_policy: str = "skip_existing",
+    kind: str = "point_cloud_cross_frame",
+) -> dict:
     return {
         "id": job_id,
-        "kind": "point_cloud_cross_frame",
+        "kind": kind,
         "project_id": str(uuid4()),
         "user_id": str(uuid4()),
         "status": "pending",

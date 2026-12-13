@@ -45,6 +45,31 @@ export type VideoTool =
   | "exemplar"
   | "magic-box";
 export type ThreeDTool = "select" | "box" | "point-mask" | "measure";
+export type SceneTemporalScope = "frame" | "track";
+
+export interface StickySceneTrack {
+  sceneId: string;
+  trackId: string;
+  className: string;
+  trackNumber?: number | null;
+}
+
+export const SCENE_TRACK_IMAGE_TOOLS = new Set<Tool>([
+  "select",
+  "hand",
+  "box",
+  "rotated-box",
+  "polygon",
+  "keypoint",
+]);
+
+export const SCENE_TRACK_2D_GEOMETRY_TYPES = new Set([
+  "bbox",
+  "rotated_bbox",
+  "polygon",
+  "multi_polygon",
+  "keypoint",
+]);
 
 export type SamSubTool = "point" | "bbox" | "scribble" | "text" | "exemplar";
 
@@ -165,7 +190,48 @@ export function useWorkbenchState() {
       return current.tool === next && current.scope === scope ? current : { tool: next, scope };
     });
   }, []);
-  const [threeDTool, setThreeDTool] = useState<ThreeDTool>("select");
+  const [threeDToolSelection, setThreeDToolSelectionRaw] = useState<{
+    tool: ThreeDTool;
+    scope: SceneTemporalScope;
+  }>({ tool: "select", scope: "track" });
+  const threeDTool = threeDToolSelection.tool;
+  const threeDTemporalScope = threeDToolSelection.scope;
+  const [imageSceneTemporalScope, setImageSceneTemporalScopeRaw] =
+    useState<SceneTemporalScope>("frame");
+  const [stickySceneTrack, setStickySceneTrack] = useState<StickySceneTrack | null>(null);
+
+  const setThreeDTool = useCallback((next: SetStateAction<ThreeDTool>) => {
+    setThreeDToolSelectionRaw((current) => {
+      const resolved = typeof next === "function" ? next(current.tool) : next;
+      const scope = resolved === "point-mask" || resolved === "measure" ? "frame" : current.scope;
+      return current.tool === resolved && current.scope === scope
+        ? current
+        : { tool: resolved, scope };
+    });
+  }, []);
+
+  const setThreeDTemporalScope = useCallback((scope: SceneTemporalScope) => {
+    setThreeDToolSelectionRaw((current) => {
+      const nextTool =
+        scope === "track" && (current.tool === "point-mask" || current.tool === "measure")
+          ? "box"
+          : current.tool;
+      return current.tool === nextTool && current.scope === scope
+        ? current
+        : { tool: nextTool, scope };
+    });
+  }, []);
+
+  const setImageSceneTemporalScope = useCallback((scope: SceneTemporalScope) => {
+    setImageSceneTemporalScopeRaw(scope);
+    if (scope === "track") {
+      setToolRaw((prev) => {
+        const next = SCENE_TRACK_IMAGE_TOOLS.has(prev) ? prev : "box";
+        toolRef.current = next;
+        return next;
+      });
+    }
+  }, []);
   const [videoFrameIndex, setVideoFrameIndex] = useState(0);
   const [videoPlaybackActive, setVideoPlaybackActive] = useState(false);
   const [hiddenVideoTrackIds, setHiddenVideoTrackIds] = useState<Set<string>>(() => new Set());
@@ -365,6 +431,9 @@ export function useWorkbenchState() {
     const resolved = typeof nextTool === "function" ? nextTool(toolRef.current) : nextTool;
     toolRef.current = resolved;
     setToolRaw(resolved);
+    if (!SCENE_TRACK_IMAGE_TOOLS.has(resolved)) {
+      setImageSceneTemporalScopeRaw("frame");
+    }
     if (resolved !== "canvas") {
       setCanvasDraft((d) =>
         d.active
@@ -517,6 +586,12 @@ export function useWorkbenchState() {
     setVideoToolSelection,
     threeDTool,
     setThreeDTool,
+    threeDTemporalScope,
+    setThreeDTemporalScope,
+    imageSceneTemporalScope,
+    setImageSceneTemporalScope,
+    stickySceneTrack,
+    setStickySceneTrack,
     videoFrameIndex,
     setVideoFrameIndex,
     videoPlaybackActive,

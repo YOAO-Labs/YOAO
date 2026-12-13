@@ -57,6 +57,7 @@ import {
   siblingHighlightChildren,
 } from "./ImageStage.helpers";
 import { resolveAnnotationVisual } from "./annotationVisual";
+import type { TrackWorkbenchOpenRequest } from "../shell/TrackWorkbenchPanel";
 import {
   buildImageContextMenuItems,
   findContextMenuAnnotationId,
@@ -155,6 +156,7 @@ interface ImageStageProps {
   onToggleSecondaryBar?: () => void;
   canCrossFramePropagate?: boolean;
   onCrossFramePropagate?: (direction: "next" | "prev") => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
   onCommitDrawing?: (geo: Geom) => void;
   onCommitRotatedBbox?: (geo: Geom) => void;
   onCommitRotateBbox?: (
@@ -292,6 +294,7 @@ export function ImageStage({
   onToggleSecondaryBar,
   canCrossFramePropagate = false,
   onCrossFramePropagate,
+  onOpenTrackWorkbench,
   onCommitDrawing,
   onCommitRotatedBbox,
   onCommitRotateBbox,
@@ -1144,6 +1147,7 @@ export function ImageStage({
       onToggleSecondaryBar,
       canCrossFramePropagate,
       onCrossFramePropagate,
+      onOpenTrackWorkbench,
     });
   }, [
     canCrossFramePropagate,
@@ -1152,6 +1156,7 @@ export function ImageStage({
     contextMenuSelectedAnnotations,
     onChangeUserBoxClass,
     onCrossFramePropagate,
+    onOpenTrackWorkbench,
     onJoinSelected,
     onCropSelected,
     onCommitPolygonSlice,

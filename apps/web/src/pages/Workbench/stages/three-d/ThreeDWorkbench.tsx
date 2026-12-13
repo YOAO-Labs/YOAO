@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { viewportRegionClipPath } from "../../layout/workbenchViewportRegions";
 import { createPortal } from "react-dom";
@@ -50,7 +50,12 @@ import {
   useObjectColorMode,
 } from "@/pages/Workbench/state/objectColorModeStore";
 import { buildTrackLabelText, shouldShowLabel } from "@/pages/Workbench/stage/annotationVisual";
-import type { ThreeDTool } from "@/pages/Workbench/state/useWorkbenchState";
+import type {
+  SceneTemporalScope,
+  StickySceneTrack,
+  ThreeDTool,
+} from "@/pages/Workbench/state/useWorkbenchState";
+import { ApiError } from "@/api/client";
 import type {
   WorkbenchConfigPatch,
   WorkbenchLayoutPatch,
@@ -61,7 +66,7 @@ import { usePointCloudQualityIssues } from "@/hooks/usePointCloudQuality";
 import { useCameraAnnotationMembers } from "@/hooks/useCameraAnnotationMembers";
 
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
-import { WORKBENCH_PET_SIZE, type WorkbenchPetDock } from "../../shell/pet/WorkbenchPet";
+import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDSelectionCardContent";
 import { useParams } from "react-router-dom";
 import {
   markWorkbenchPrimaryAssetReady,
@@ -91,7 +96,6 @@ import {
 } from "./threeDContextMenu";
 import { FramePicker, type FramePickerMode } from "./FramePicker";
 import TriViewPanel from "./TriViewPanel";
-import { ThreeDPsrEditPanel } from "./ThreeDPsrEditPanel";
 import { ThreeDCameraOverlayLayer } from "./ThreeDCameraOverlayLayer";
 import { ThreeDToolBar, type ThreeDTransformMode } from "./ThreeDToolBar";
 import { ThreeDViewportNotice, type ThreeDViewportStatusProps } from "./ThreeDViewportStatus";
@@ -156,7 +160,6 @@ import {
   isCrossFrameOverlayK,
   isPointMaskSelectMode,
 } from "./pointcloudPreferenceStorage";
-import { usePsrFloatingPanel } from "./usePsrFloatingPanel";
 import { usePsrPatchPipeline } from "./usePsrPatchPipeline";
 import { useCameraPanels } from "./useCameraPanels";
 import { resolveWorkbenchPerformanceTier } from "../../state/performanceTier";
@@ -167,9 +170,9 @@ import {
   type SceneTimelineSnapshot,
 } from "../../playback/sceneTrackContext";
 import { TrackContextBar, type TrackContextAction } from "../../shell/TrackContextBar";
+import type { TrackWorkbenchOpenRequest } from "../../shell/TrackWorkbenchPanel";
 import { shortTrackId } from "../../stage/videoStageGeometry";
 import { ThreeDPlaybackDock } from "./ThreeDPlaybackDock";
-import type { TrackPanelOperation } from "./TrackOperationsPanel";
 import {
   emitPointCloudFrameDisplayed,
   extractOriginalContentId,
@@ -195,13 +198,6 @@ const BTN =
   "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
 const MISMATCH_BANNER =
   "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-status-caution rounded-md shadow-sm";
-const EDIT_PANEL_SURFACE =
-  "w-[210px] flex flex-col gap-1.5 p-2.5 rounded-md bg-card border shadow-sm text-sm text-foreground";
-const EDIT_PANEL_FLOATING =
-  "absolute top-14 right-3 z-local-4 translate-x-[var(--psr-dx)] translate-y-[var(--psr-dy)] border-border";
-const EDIT_PANEL_PET_LINKED =
-  "fixed left-[var(--psr-pet-x)] top-[var(--psr-pet-y)] z-overlay-high -translate-x-1/2 -translate-y-full border-strong shadow-md";
-const EDIT_PANEL_DRAGGING = "select-none";
 const QUALITY_PANEL_WIDTH = 360;
 import {
   CAMERA_STACK_VISIBLE,
@@ -252,6 +248,9 @@ interface ThreeDWorkbenchProps {
   activeClass: string;
   threeDTool: ThreeDTool;
   onSetThreeDTool: (t: ThreeDTool) => void;
+  temporalScope?: SceneTemporalScope;
+  activeStickyTrack?: StickySceneTrack | null;
+  onDetachStickyTrack?: () => void;
   onCrossFramePropagate: (direction: "next" | "prev") => void;
   onCrossFramePropagateBatch: (direction: "next" | "prev") => void;
   onCrossFramePropagateToTask: (targetTaskId: string, targetFrameIndex: number) => void;
@@ -270,12 +269,13 @@ interface ThreeDWorkbenchProps {
   onWorkbenchConfigChange: (patch: WorkbenchConfigPatch) => void;
   onWorkbenchConfigUpdate: (patch: WorkbenchConfigPatch) => Promise<void>;
   box3dDefaultSize?: [number, number, number] | null;
-  petDock?: WorkbenchPetDock;
   onHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
   onTrackActionsBridgeChange?: (bridge: ThreeDTrackActionsBridge | null) => void;
+  onSelectionCardChange?: (model: ThreeDSelectionCardModel | null) => void;
   onViewportStatusChange?: (status: ThreeDViewportStatusProps | null) => void;
   onSceneContextChange?: (ctx: SceneHeaderContext | null) => void;
   onSceneTimelineSnapshotChange?: (snapshot: SceneTimelineSnapshot | null) => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
 }
@@ -292,6 +292,9 @@ export function ThreeDWorkbench({
   activeClass,
   threeDTool,
   onSetThreeDTool,
+  temporalScope = "track",
+  activeStickyTrack = null,
+  onDetachStickyTrack,
   onCrossFramePropagate,
   onCrossFramePropagateBatch,
   onCrossFramePropagateToTask,
@@ -307,12 +310,13 @@ export function ThreeDWorkbench({
   onWorkbenchConfigChange,
   onWorkbenchConfigUpdate,
   box3dDefaultSize,
-  petDock,
   onHistoryBridgeChange,
   onTrackActionsBridgeChange,
+  onSelectionCardChange,
   onViewportStatusChange,
   onSceneContextChange,
   onSceneTimelineSnapshotChange,
+  onOpenTrackWorkbench,
   reviewDiffMode,
   onSetReviewDiffMode,
 }: ThreeDWorkbenchProps) {
@@ -673,11 +677,6 @@ export function ThreeDWorkbench({
     if (!boxPlaceClass) return;
     setClassSizeOverrides(writeProjectClassSizeOverride(resolvedProjectId, boxPlaceClass, null));
   }, [boxPlaceClass, resolvedProjectId]);
-  const [jobCenterRequest, setJobCenterRequest] = useState<{
-    id: number;
-    view: "propagate" | "track";
-    trackOperation?: TrackPanelOperation;
-  } | null>(null);
   const pointMaskPlaceClass =
     activeClass && pointMaskClasses.includes(activeClass)
       ? activeClass
@@ -1247,11 +1246,10 @@ export function ThreeDWorkbench({
         if (ann?.geometry?.type === "box_3d" && ann.track_id) {
           e.preventDefault();
           e.stopPropagation();
-          setJobCenterRequest((prev) => ({
-            id: (prev?.id ?? 0) + 1,
+          onOpenTrackWorkbench?.({
             view: "track",
             trackOperation: "mark_absent",
-          }));
+          });
         }
         return;
       }
@@ -1276,7 +1274,14 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [readOnly, selectedId, onCrossFramePropagate, onCrossFramePropagateBatch, pushToast]);
+  }, [
+    readOnly,
+    selectedId,
+    onCrossFramePropagate,
+    onCrossFramePropagateBatch,
+    onOpenTrackWorkbench,
+    pushToast,
+  ]);
 
   const measurementDraftSummary = useMemo(
     () => summarizeMeasurement(measurementDraft),
@@ -1789,7 +1794,15 @@ export function ThreeDWorkbench({
       boxCreationInFlightRef.current = true;
       setBoxCreationIssue(null);
       setBoxCreationSaving(true);
-      createAnnotation.mutate(payload, {
+      const inScene = Boolean(manifest?.scene_id);
+      const effectiveScope = inScene ? temporalScope : undefined;
+      const sticky = effectiveScope === "track" ? activeStickyTrack : null;
+      const finalPayload: AnnotationPayload = {
+        ...payload,
+        ...(sticky ? { class_name: sticky.className, track_id: sticky.trackId } : {}),
+        ...(effectiveScope ? { temporal_scope: effectiveScope } : {}),
+      };
+      createAnnotation.mutate(finalPayload, {
         onSuccess: (created) => {
           if (
             revision !== boxCreationRevisionRef.current ||
@@ -1797,12 +1810,21 @@ export function ThreeDWorkbench({
           ) {
             return;
           }
-          history.push({ kind: "create", annotationId: created.id, payload });
+          history.push({ kind: "create", annotationId: created.id, payload: finalPayload });
           onSelectBox(created.id);
         },
-        onError: () => {
+        onError: (err) => {
           if (revision !== boxCreationRevisionRef.current) return;
-          setBoxCreationIssue("保存失败，请重试");
+          const detailReason = err instanceof ApiError ? (err.reason ?? "") : "";
+          setBoxCreationIssue(
+            detailReason === "track_frame_absent"
+              ? "该轨迹在当前帧已标记缺席，请先在轨迹操作中恢复后再建框"
+              : detailReason === "track_duplicate_frame"
+                ? "当前帧已存在该轨迹成员，请按 Esc 脱离轨迹后新建"
+                : detailReason === "track_class_conflict"
+                  ? "类别与粘附轨迹不一致，请按 Esc 脱离轨迹后新建"
+                  : "保存失败，请重试",
+          );
         },
         onSettled: () => {
           if (revision !== boxCreationRevisionRef.current) return;
@@ -1811,7 +1833,15 @@ export function ThreeDWorkbench({
         },
       });
     },
-    [createAnnotation, history, onSelectBox, taskId],
+    [
+      activeStickyTrack,
+      createAnnotation,
+      history,
+      manifest?.scene_id,
+      onSelectBox,
+      taskId,
+      temporalScope,
+    ],
   );
 
   const handlePlace = useCallback(
@@ -2481,11 +2511,6 @@ export function ThreeDWorkbench({
     anchor: { left: number; top: number };
   } | null>(null);
 
-  const { psrPanel, psrDragging, onPsrHeaderPointerDown, togglePsrExpanded } = usePsrFloatingPanel(
-    userId,
-    petDock?.enabled ? petDock : null,
-  );
-
   const closeContextMenu = () => {
     contextMenu.close();
     setCtxTargetId(null);
@@ -2539,11 +2564,10 @@ export function ThreeDWorkbench({
             anchor: { left: contextMenu.x, top: contextMenu.y },
           }),
         onRemoveAfterFrame: () =>
-          setJobCenterRequest((prev) => ({
-            id: (prev?.id ?? 0) + 1,
+          onOpenTrackWorkbench?.({
             view: "track",
             trackOperation: "terminate",
-          })),
+          }),
         onChangeClass: () => setClassPickerAnchor({ left: contextMenu.x, top: contextMenu.y }),
         onFlipHeading: handleFlipHeading,
         onToggleLock: handleToggleLock,
@@ -2571,6 +2595,7 @@ export function ThreeDWorkbench({
     readOnly,
     onCrossFramePropagate,
     onCrossFramePropagateBatch,
+    onOpenTrackWorkbench,
     handleToggleLock,
     handleToggleHidden,
     handleFlipHeading,
@@ -3222,33 +3247,6 @@ export function ThreeDWorkbench({
         } as CSSProperties)
       : undefined,
   );
-  const petLinked = petDock?.enabled === true;
-  const petDetailsVisible = Boolean(
-    petLinked && ((selectedBox && form && psrPanel.expanded) || (selectedPointMask && selectedAnn)),
-  );
-  const onPetDetailsVisibleChange = petDock?.onDetailsVisibleChange;
-  useLayoutEffect(() => {
-    onPetDetailsVisibleChange?.(petDetailsVisible);
-    return () => onPetDetailsVisibleChange?.(false);
-  }, [onPetDetailsVisibleChange, petDetailsVisible]);
-  const editPanelRef = useElementStyle<HTMLDivElement>(
-    petLinked
-      ? ({
-          "--psr-pet-x": `${petDock.position.x + WORKBENCH_PET_SIZE.w / 2}px`,
-          "--psr-pet-y": `${petDock.position.y + WORKBENCH_PET_SIZE.h / 2}px`,
-        } as CSSProperties)
-      : ({
-          "--psr-dx": `${psrPanel.dx}px`,
-          "--psr-dy": `${psrPanel.dy}px`,
-        } as CSSProperties),
-  );
-  const editPanelClass = [
-    EDIT_PANEL_SURFACE,
-    petLinked ? EDIT_PANEL_PET_LINKED : EDIT_PANEL_FLOATING,
-    psrDragging ? EDIT_PANEL_DRAGGING : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
   const modalRect = viewportWrapRef.current?.getBoundingClientRect();
   const cameraModalRef = useElementStyle<HTMLDivElement>({
     "--camera-edit-left": (modalRect?.left ?? 0) + "px",
@@ -3260,8 +3258,172 @@ export function ThreeDWorkbench({
         ? viewportRegionClipPath(dockLayout.getVisibleRegions(viewportRef.current), modalRect)
         : undefined,
   } as CSSProperties);
-  const renderPsrPanel = (panel: ReactNode) =>
-    petLinked ? createPortal(panel, document.body) : panel;
+
+  const selectionCardActionsRef = useRef({
+    handleToggleLock,
+    handleToggleHidden,
+    handleDeleteSelected,
+    handleDeletePointMask: (ann: NonNullable<typeof selectedAnn>) => {
+      void history.commit([{ kind: "delete", annotation: ann }]);
+      onSelectBox(null);
+    },
+    handleFitDefault,
+    handleFitSize,
+    handleFitBottom,
+    handleFitYaw,
+    handleFlipHeading,
+    handleResetRotation,
+    handleField,
+    handleFieldBlur,
+    handleChangeAttributes,
+  });
+  selectionCardActionsRef.current = {
+    handleToggleLock,
+    handleToggleHidden,
+    handleDeleteSelected,
+    handleDeletePointMask: (ann: NonNullable<typeof selectedAnn>) => {
+      void history.commit([{ kind: "delete", annotation: ann }]);
+      onSelectBox(null);
+    },
+    handleFitDefault,
+    handleFitSize,
+    handleFitBottom,
+    handleFitYaw,
+    handleFlipHeading,
+    handleResetRotation,
+    handleField,
+    handleFieldBlur,
+    handleChangeAttributes,
+  };
+  const stableSelectionCardActions = useMemo(
+    () => ({
+      onToggleLock: () => selectionCardActionsRef.current.handleToggleLock(),
+      onToggleHidden: () => selectionCardActionsRef.current.handleToggleHidden(),
+      onDeleteSelected: () => selectionCardActionsRef.current.handleDeleteSelected(),
+      onDeletePointMask: (ann: NonNullable<typeof selectedAnn>) =>
+        selectionCardActionsRef.current.handleDeletePointMask(ann),
+      onFitDefault: () => selectionCardActionsRef.current.handleFitDefault(),
+      onFitSize: () => selectionCardActionsRef.current.handleFitSize(),
+      onFitBottom: () => selectionCardActionsRef.current.handleFitBottom(),
+      onFitYaw: () => selectionCardActionsRef.current.handleFitYaw(),
+      onFlipHeading: () => selectionCardActionsRef.current.handleFlipHeading(),
+      onResetRotation: () => selectionCardActionsRef.current.handleResetRotation(),
+      onFieldChange: (field: PsrField, value: string) =>
+        selectionCardActionsRef.current.handleField(field, value),
+      onFieldBlur: (field: PsrField) => selectionCardActionsRef.current.handleFieldBlur(field),
+      onChangeAttributes: (attributes: Record<string, unknown>) =>
+        selectionCardActionsRef.current.handleChangeAttributes(attributes),
+    }),
+    [],
+  );
+
+  const selectedBoxForCard = useMemo<SceneBox | null>(() => {
+    if (selectedBox) return selectedBox;
+    if (selectedAnn?.geometry?.type !== "box_3d") return null;
+    const psr = applyConventionToPsr(selectedAnn.geometry, axisConvention);
+    return {
+      id: selectedAnn.id,
+      center: [psr.center[0], psr.center[1], psr.center[2]],
+      size: [psr.size[0], psr.size[1], psr.size[2]],
+      rotation: [psr.rotation[0], psr.rotation[1], psr.rotation[2]],
+      color: "#888888",
+      selected: true,
+    };
+  }, [axisConvention, selectedAnn, selectedBox]);
+  const selectedBoxForm = useMemo(
+    () =>
+      form ??
+      (selectedBoxForCard
+        ? psrToForm({
+            center: selectedBoxForCard.center,
+            size: selectedBoxForCard.size,
+            rotation: selectedBoxForCard.rotation,
+          })
+        : null),
+    [form, selectedBoxForCard],
+  );
+  const selectedPointMaskForCard =
+    selectedPointMask ??
+    (selectedAnn?.geometry?.type === "point_mask_3d" ? selectedAnn.geometry : null);
+
+  useEffect(() => {
+    if (!onSelectionCardChange) return;
+    if (multiBoxSelected) {
+      const selectedBoxIdSet = new Set(selectedBoxIds);
+      const selectedBoxAnns = (annotations ?? []).filter((ann) => selectedBoxIdSet.has(ann.id));
+      onSelectionCardChange({
+        kind: "multi-box",
+        readOnly,
+        selectedBoxIds,
+        allLocked: selectedBoxAnns.length > 0 && selectedBoxAnns.every((ann) => ann.is_locked),
+        allHidden: selectedBoxAnns.length > 0 && selectedBoxAnns.every((ann) => ann.is_hidden),
+        onDeleteSelected: stableSelectionCardActions.onDeleteSelected,
+      });
+      return;
+    }
+    if (selectedBoxForCard && selectedBoxForm && selectedAnn) {
+      onSelectionCardChange({
+        kind: "box_3d",
+        readOnly,
+        box: selectedBoxForCard,
+        annotation: selectedAnn,
+        form: selectedBoxForm,
+        selectedEditable,
+        selectedPsrEditable: selectedPsrEditable && Boolean(selectedBox),
+        selectedLocked,
+        selectedHidden,
+        attributeSchema: boxAttributeSchema,
+        onToggleLock: stableSelectionCardActions.onToggleLock,
+        onToggleHidden: stableSelectionCardActions.onToggleHidden,
+        onDeleteSelected: stableSelectionCardActions.onDeleteSelected,
+        onFitDefault: stableSelectionCardActions.onFitDefault,
+        onFitSize: stableSelectionCardActions.onFitSize,
+        onFitBottom: stableSelectionCardActions.onFitBottom,
+        onFitYaw: stableSelectionCardActions.onFitYaw,
+        onFlipHeading: stableSelectionCardActions.onFlipHeading,
+        onResetRotation: stableSelectionCardActions.onResetRotation,
+        onFieldChange: stableSelectionCardActions.onFieldChange,
+        onFieldBlur: stableSelectionCardActions.onFieldBlur,
+        onChangeAttributes: stableSelectionCardActions.onChangeAttributes,
+      });
+      return;
+    }
+    if (selectedPointMaskForCard && selectedAnn) {
+      onSelectionCardChange({
+        kind: "point_mask_3d",
+        readOnly,
+        pointMask: selectedPointMaskForCard,
+        annotation: selectedAnn,
+        selectedEditable: !readOnly && !selectedLocked && !fittingSavePending,
+        selectedLocked,
+        selectedHidden,
+        onToggleLock: stableSelectionCardActions.onToggleLock,
+        onToggleHidden: stableSelectionCardActions.onToggleHidden,
+        onDeletePointMask: stableSelectionCardActions.onDeletePointMask,
+      });
+      return;
+    }
+    onSelectionCardChange(null);
+  }, [
+    annotations,
+    boxAttributeSchema,
+    fittingSavePending,
+    multiBoxSelected,
+    onSelectionCardChange,
+    readOnly,
+    selectedAnn,
+    selectedBox,
+    selectedBoxForCard,
+    selectedBoxForm,
+    selectedBoxIds,
+    selectedEditable,
+    selectedHidden,
+    selectedLocked,
+    selectedPointMaskForCard,
+    selectedPsrEditable,
+    stableSelectionCardActions,
+  ]);
+  useEffect(() => () => onSelectionCardChange?.(null), [onSelectionCardChange]);
 
   const [canvasVisible, setCanvasVisible] = useState(true);
   useLayoutEffect(() => {
@@ -3315,7 +3477,7 @@ export function ThreeDWorkbench({
           ? "标注正在保存"
           : saveError || createAnnotation.error || deleteAnnotation.error || boxCreationIssue
             ? "标注保存失败，请先重试或修正"
-            : draftPsr || isBoxSelecting || psrDragging
+            : draftPsr || isBoxSelecting
               ? "请先结束当前拖动"
               : pointMaskPolygonPoints.length > 0 ||
                   measurementDraft.length > 0 ||
@@ -3413,16 +3575,15 @@ export function ThreeDWorkbench({
       openTrackOps: (targetTrackId: string) => {
         const match = (annotationsRef.current ?? []).find((a) => a.track_id === targetTrackId);
         if (match) trackActionsStateRef.current.onSelectBox(match.id);
-        setJobCenterRequest((prev) => ({
-          id: (prev?.id ?? 0) + 1,
+        onOpenTrackWorkbench?.({
           view: "track",
           trackOperation: "mark_absent",
-        }));
+        });
       },
       togglePlayObjectLoop,
       activeLoopTrackId,
     });
-  }, [activeLoopTrackId, onTrackActionsBridgeChange, togglePlayObjectLoop]);
+  }, [activeLoopTrackId, onOpenTrackWorkbench, onTrackActionsBridgeChange, togglePlayObjectLoop]);
 
   useEffect(() => () => onTrackActionsBridgeChange?.(null), [onTrackActionsBridgeChange]);
 
@@ -3482,11 +3643,10 @@ export function ThreeDWorkbench({
           label: "轨迹操作…",
           shortcut: "O",
           onClick: () =>
-            setJobCenterRequest((prev) => ({
-              id: (prev?.id ?? 0) + 1,
+            onOpenTrackWorkbench?.({
               view: "track",
               trackOperation: "mark_absent",
-            })),
+            }),
         });
       }
       actions.push({
@@ -3509,6 +3669,7 @@ export function ThreeDWorkbench({
     activeLoopTrackId,
     handleFlipHeading,
     onCrossFramePropagate,
+    onOpenTrackWorkbench,
     readOnly,
     selectedAnn,
     selectedBox,
@@ -3571,7 +3732,7 @@ export function ThreeDWorkbench({
                       ? "关键帧"
                       : selectedAnn.temporal_role === "derived"
                         ? "派生"
-                        : "样本",
+                        : "单帧",
                   stateTone:
                     selectedAnn.temporal_role === "keyframe"
                       ? "emerald"
@@ -3582,7 +3743,26 @@ export function ThreeDWorkbench({
                   hidden: Boolean(selectedAnn.is_hidden),
                   readOnly,
                 }
-              : null
+              : activeStickyTrack
+                ? {
+                    numberLabel:
+                      activeStickyTrack.trackNumber != null
+                        ? `#${activeStickyTrack.trackNumber}`
+                        : trackRegistryRef.current.map.has(activeStickyTrack.trackId)
+                          ? `#${trackRegistryRef.current.map.get(activeStickyTrack.trackId)}`
+                          : null,
+                    className: activeStickyTrack.className,
+                    shortId: shortTrackId(activeStickyTrack.trackId),
+                    color: resolveObjectColorForCanvas(
+                      activeStickyTrack.trackId,
+                      activeStickyTrack.className,
+                      objectColorState,
+                    ),
+                    stateLabel: "粘轨迹",
+                    stateTone: "info",
+                    readOnly,
+                  }
+                : null
           }
           emptySummary={
             sceneTimelineSnapshot.tracks.length > 0
@@ -3607,7 +3787,18 @@ export function ThreeDWorkbench({
                 }
               : null
           }
-          actions={threeDTrackContextActions}
+          actions={
+            !selectedBox && activeStickyTrack && onDetachStickyTrack
+              ? [
+                  {
+                    id: "detach-sticky",
+                    label: "脱离轨迹",
+                    shortcut: "Esc",
+                    onClick: onDetachStickyTrack,
+                  },
+                ]
+              : threeDTrackContextActions
+          }
         />
       )}
       <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
@@ -3799,48 +3990,6 @@ export function ThreeDWorkbench({
           pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
         />
 
-        <ThreeDPsrEditPanel
-          editPanelRef={editPanelRef}
-          editPanelClass={editPanelClass}
-          petLinked={petLinked}
-          psrDragging={psrDragging}
-          psrExpanded={psrPanel.expanded}
-          onPsrHeaderPointerDown={onPsrHeaderPointerDown}
-          onTogglePsrExpanded={togglePsrExpanded}
-          renderPsrPanel={renderPsrPanel}
-          readOnly={readOnly}
-          selectedBox={selectedBox}
-          selectedPointMask={selectedPointMask}
-          selectedAnn={selectedAnn}
-          form={form}
-          boxClasses={boxClasses}
-          pointMaskClasses={pointMaskClasses}
-          selectedClass={selectedClass}
-          selectedEditable={selectedEditable}
-          selectedPsrEditable={selectedPsrEditable}
-          selectedPointMaskEditable={selectedPointMaskEditable}
-          selectedLocked={selectedLocked}
-          selectedBoxIds={selectedBoxIds}
-          multiBoxSelected={multiBoxSelected}
-          boxAttributeSchema={boxAttributeSchema}
-          onChangeClass={handleChangeClass}
-          onToggleLock={handleToggleLock}
-          onDeleteSelected={handleDeleteSelected}
-          onDeletePointMask={(ann) => {
-            void history.commit([{ kind: "delete", annotation: ann }]);
-            onSelectBox(null);
-          }}
-          onFitDefault={handleFitDefault}
-          onFitSize={handleFitSize}
-          onFitBottom={handleFitBottom}
-          onFitYaw={handleFitYaw}
-          onFlipHeading={handleFlipHeading}
-          onResetRotation={handleResetRotation}
-          onFieldChange={handleField}
-          onFieldBlur={handleFieldBlur}
-          onChangeAttributes={handleChangeAttributes}
-        />
-
         {dockLayout?.targets["tri-view"] &&
           createPortal(
             <div className="flex h-full min-h-0 flex-col">
@@ -4003,11 +4152,6 @@ export function ThreeDWorkbench({
         prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu" && colorizeOn}
         prefetchDecimateThreshold={performanceConfig.pcdDecimate}
         visibleCameraRoles={visibleCameraRoles}
-        selectedAnnotationIds={boxes
-          .filter((box) => selectedIdSet.has(box.id))
-          .map((box) => box.id)}
-        boxCount={boxes.length}
-        readOnly={readOnly}
         onNavigateFrame={handleTimelineNavigate}
         onSelectTrack={handleSelectTimelineTrack}
         qualityMarkers={qualityMarkers}
@@ -4021,7 +4165,7 @@ export function ThreeDWorkbench({
         onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
         playObjectLoop={playObjectLoop}
         onPlayObjectLoopChange={setPlayObjectLoop}
-        jobCenterRequest={jobCenterRequest}
+        onOpenTrackWorkbench={onOpenTrackWorkbench}
       />
     </div>
   );

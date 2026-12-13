@@ -125,7 +125,6 @@ test("未完成 PSR 与在途保存阻止播放，编辑快捷键先暂停", asy
     .locator('[data-testid^="box-list-item-"]')
     .first()
     .click({ position: { x: 12, y: 16 } });
-  await page.getByLabel("展开详情").click();
   const field = page.getByLabel("中心 X", { exact: true });
   await expect(field).toBeEnabled();
   await field.fill("");
@@ -243,7 +242,7 @@ test("播放中暂停、跳转、打开设置和隐藏标签页均对齐当前�
     const boxItem = page.locator('[data-testid^="box-list-item-"]').first();
     if ((await boxItem.count()) > 0) {
       await boxItem.click({ position: { x: 12, y: 16 } });
-      await expect(page.getByLabel("展开详情")).toBeEnabled();
+      await expect(page.getByLabel("中心 X", { exact: true })).toBeEnabled();
     }
   };
 

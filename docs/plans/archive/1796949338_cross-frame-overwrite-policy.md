@@ -27,7 +27,7 @@ In scope:
 
 Out of scope:
 
-- Extending async `cross_frame_jobs` to 2D image scenes or `point_mask_3d` (image scenes currently use synchronous `propagate-to-task` / `propagate-batch` without `SceneTrack` records; see [1796914552_point-cloud-workbench-optimization.md](1796914552_point-cloud-workbench-optimization.md) and [1796949339_scene-workbench-video-ui-alignment.md](../1796949339_scene-workbench-video-ui-alignment.md)).
+- Extending async `cross_frame_jobs` to 2D image scenes or `point_mask_3d` (image scenes currently use synchronous `propagate-to-task` / `propagate-batch` without `SceneTrack` records; see [1796914552_point-cloud-workbench-optimization.md](1796914552_point-cloud-workbench-optimization.md) and [1796949339_scene-workbench-video-ui-alignment.md](1796949339_scene-workbench-video-ui-alignment.md)).
 - Mutating or re-projecting manually curated 2D camera member boxes (`sensor_role LIKE 'camera_%'`) when a 3D box is overwritten (2D camera members remain independent human truth linked to the same `scene_track_id`).
 - Editing historical Alembic migrations (`0344`, `0465`, `0474`); all routine updates ship in a new forward migration using the repository's `_routine_ddl()` pattern.
 

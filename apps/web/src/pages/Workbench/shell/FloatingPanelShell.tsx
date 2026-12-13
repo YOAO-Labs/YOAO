@@ -38,6 +38,7 @@ interface FloatingPanelShellProps {
   style?: CSSProperties;
   headerContent?: ReactNode;
   extraActions?: ReactNode;
+  petLinked?: boolean;
   children: ReactNode;
 }
 
@@ -82,6 +83,7 @@ export function FloatingPanelShell({
   style,
   headerContent,
   extraActions,
+  petLinked = false,
   children,
 }: FloatingPanelShellProps) {
   const [isResizing, setIsResizing] = useState(false);
@@ -166,6 +168,7 @@ export function FloatingPanelShell({
   return (
     <section
       data-floating-panel
+      data-pet-linked={petLinked ? "true" : undefined}
       className={[
         "fixed left-[var(--floating-panel-x)] top-[var(--floating-panel-y)] z-floating flex h-[var(--floating-panel-h)] w-[var(--floating-panel-w)] min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card shadow-lg",
         (drag.isDragging || isResizing) && "select-none",
@@ -187,6 +190,7 @@ export function FloatingPanelShell({
       aria-hidden={collapsed || undefined}
     >
       <div
+        data-floating-panel-handle
         className="flex min-h-[34px] flex-none cursor-move touch-none items-center justify-between gap-2 border-b border-border bg-card px-2 py-1.5 text-muted-foreground"
         {...drag.handleProps}
       >

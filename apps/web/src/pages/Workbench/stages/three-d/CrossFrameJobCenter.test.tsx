@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { asyncJobsApi, type AsyncJob } from "@/api/asyncJobs";
-import { CrossFrameJobCenter } from "./CrossFrameJobCenter";
+import { CrossFrameJobCenter, SceneCrossFrameWorkbench } from "./CrossFrameJobCenter";
 
 vi.mock("@/components/ui/LazyModal", () => ({
   LazyModal: ({
@@ -159,5 +159,59 @@ describe("CrossFrameJobCenter conflict_policy", () => {
     expect(
       screen.getByText("成功 3 · 覆盖 4 · 跳过 1 · 保护跳过 3 · 锁定跳过 1 · 失败 0 · 过期 0"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SceneCrossFrameWorkbench non-blocking 2D dock mode", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function renderDock2D(
+    overrides: Partial<React.ComponentProps<typeof SceneCrossFrameWorkbench>> = {},
+  ) {
+    vi.spyOn(asyncJobsApi, "listCrossFrame").mockResolvedValue({ items: [], total: 0 });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <SceneCrossFrameWorkbench
+          active
+          layout="dock"
+          modality="2d"
+          taskId="task-2d-0"
+          currentFrame={0}
+          sceneStartFrame={0}
+          sceneEndFrame={10}
+          selectedAnnotationIds={["ann-1"]}
+          selectedTrackId="trk_2d_1"
+          selectedGeometryType="polygon"
+          boxCount={3}
+          excludedCount={2}
+          readOnly={false}
+          {...overrides}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("renders without a modal dialog, uses 2D copy, reports excluded count, and blocks polygon interpolation", () => {
+    renderDock2D();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("传播场景标注")).toBeInTheDocument();
+    expect(screen.getByText("当前帧可跨帧标注 (3)")).toBeInTheDocument();
+    expect(screen.getByText("另有 2 个折线/栅格掩码标注不参与跨帧传播。")).toBeInTheDocument();
+    expect(screen.getByText("多边形轨迹暂不支持自动插值。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "执行插值" })).not.toBeInTheDocument();
+
+    const select = screen.getByLabelText("冲突策略");
+    fireEvent.change(select, { target: { value: "overwrite" } });
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/2D 相机框/);
+  });
+
+  it("enables batch interpolation for 2D bbox tracks", () => {
+    renderDock2D({ selectedGeometryType: "bbox" });
+    expect(screen.getByRole("button", { name: "执行插值" })).toBeEnabled();
   });
 });

@@ -206,6 +206,7 @@ export function SelectedAnnotationCard({
       position={position}
       onPositionChange={onPositionChange}
       onCollapse={onCollapse}
+      petLinked={linkedToPet}
       variant="no-merge"
       extraActions={
         onToggleSecondaryBar && (

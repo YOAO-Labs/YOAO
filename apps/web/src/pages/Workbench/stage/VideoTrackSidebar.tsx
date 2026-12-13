@@ -7,6 +7,7 @@ import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import type { VideoSelectionCommand } from "../state/videoSelectionCommand";
 import {
+  deriveTrackNumber,
   isVideoBbox,
   isVideoMaskTrack,
   isVideoTrack,
@@ -41,7 +42,8 @@ interface VideoTrackSidebarProps {
   frameIndex: number;
   userId?: string | null;
   trackFilter?: TrackFilter;
-  view?: "roster" | "card";
+  view?: "roster" | "card" | "panel";
+  onOpenTrackWorkbench?: () => void;
   fps?: number | null;
   imageWidth?: number | null;
   imageHeight?: number | null;
@@ -141,6 +143,7 @@ export function VideoTrackSidebar({
   userId,
   trackFilter = "all",
   view = "roster",
+  onOpenTrackWorkbench,
   fps = null,
   imageWidth = null,
   imageHeight = null,
@@ -180,6 +183,7 @@ export function VideoTrackSidebar({
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const videoTracks = useMemo(() => annotations.filter(isVideoTrack), [annotations]);
+  const videoTrackNumbers = useMemo(() => deriveTrackNumber(videoTracks), [videoTracks]);
   const maskTracks = useMemo(
     () =>
       annotations.filter(isVideoMaskTrack).filter((annotation) => {
@@ -616,10 +620,19 @@ export function VideoTrackSidebar({
     [onUpdate, readOnly],
   );
 
-  if (view === "card") {
-    if (!selectedTrack) return null;
+  if (view === "card" || view === "panel") {
+    if (!selectedTrack) {
+      return view === "panel" ? (
+        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+          请在画布或右侧对象列表中选择一条视频轨迹
+        </div>
+      ) : null;
+    }
     return (
       <VideoTrackCardContent
+        mode={view}
+        trackNumber={videoTrackNumbers.get(selectedTrack.id) ?? null}
+        onOpenTrackWorkbench={onOpenTrackWorkbench}
         selectedTrack={selectedTrack}
         selectedTrackGhost={selectedTrackGhost}
         selectedTrackLocked={selectedTrackLocked}

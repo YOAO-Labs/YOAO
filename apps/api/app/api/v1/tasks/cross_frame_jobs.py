@@ -25,7 +25,8 @@ from app.services.async_job_notify import notify_job_terminal
 from app.services.jobs_domain_query_data import JobsDomainQueryPostgresData
 from app.services.cross_frame_job import (
     CONTRACT_VERSION,
-    JOB_KIND,
+    CROSS_FRAME_JOB_KINDS,
+    cross_frame_job_kind_for_project,
     load_source_annotations,
     retryable_targets,
     singleflight_key,
@@ -234,7 +235,7 @@ async def _create_job(
         return existing, False
     job = await async_job_svc.create_job(
         db,
-        kind=JOB_KIND,
+        kind=cross_frame_job_kind_for_project(getattr(project, "data_type", None)),
         user_id=current_user.id,
         project_id=source_task.project_id,
         payload=payload,
@@ -315,7 +316,7 @@ async def retry_cross_frame_job(
         db, anchor_task, current_user.id, access=access
     )
     job = await async_job_svc.get_job(db, job_id)
-    if job is None or job.kind != JOB_KIND:
+    if job is None or job.kind not in CROSS_FRAME_JOB_KINDS:
         raise HTTPException(status_code=404, detail="cross-frame job not found")
     if job.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="not your job")

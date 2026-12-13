@@ -33,6 +33,8 @@ import type {
   PendingDrawing,
   SamPolarity,
   SamSubTool,
+  SceneTemporalScope,
+  StickySceneTrack,
   ThreeDTool,
   Tool,
   VideoTool,
@@ -63,7 +65,8 @@ import type { VideoMaskKeyframeActionHandlers } from "../stage/videoMaskKeyframe
 import type { MaskCompareTileStore } from "../stage/shared/maskCompareTileStore";
 import type { WorkbenchImageSource } from "../stage/imagePyramid";
 import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCoordinator";
-import type { WorkbenchPetDock } from "./pet/WorkbenchPet";
+import type { TrackWorkbenchOpenRequest } from "./TrackWorkbenchPanel";
+import type { ThreeDSelectionCardModel } from "./selectionCard/ThreeDSelectionCardContent";
 import type {
   ThreeDHistoryBridge,
   ThreeDTrackActionsBridge,
@@ -148,6 +151,9 @@ interface WorkbenchStageHostCommonProps {
   onChangeUserBoxClass: (id: string) => void;
   threeDTool: ThreeDTool;
   onSetThreeDTool: (t: ThreeDTool) => void;
+  sceneTemporalScope?: SceneTemporalScope;
+  activeStickySceneTrack?: StickySceneTrack | null;
+  onDetachStickySceneTrack?: () => void;
   onCrossFramePropagate: (direction: "next" | "prev") => void;
   onCrossFramePropagateBatch: (direction: "next" | "prev") => void;
   onCrossFramePropagateToTask: (targetTaskId: string, targetFrameIndex: number) => void;
@@ -161,7 +167,9 @@ interface WorkbenchStageHostCommonProps {
   onImagePlaybackToggleChange?: (toggle: (() => void) | null) => void;
   onThreeDHistoryBridgeChange?: (bridge: ThreeDHistoryBridge | null) => void;
   onThreeDTrackActionsBridgeChange?: (bridge: ThreeDTrackActionsBridge | null) => void;
+  onThreeDSelectionCardChange?: (model: ThreeDSelectionCardModel | null) => void;
   onThreeDViewportStatusChange?: (status: ThreeDViewportStatusProps | null) => void;
+  onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
   rightSidebarOpen: boolean;
   rightSidebarWidth: number;
   workbenchLayout: WorkbenchLayoutPreferences;
@@ -375,7 +383,6 @@ interface WorkbenchStageHostProps {
   image?: WorkbenchStageHostImageProps;
   ai?: WorkbenchStageHostAiProps;
   editors?: WorkbenchStageHostEditorProps;
-  petDock?: WorkbenchPetDock;
 }
 
 function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind: StageKind): T {
@@ -385,7 +392,7 @@ function requireStageGroup<T>(group: T | undefined, groupName: string, stageKind
 
 export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageHostProps>(
   function WorkbenchStageHost(props, ref) {
-    const { common, video, image, ai, editors, petDock } = props;
+    const { common, video, image, ai, editors } = props;
     const {
       stageKind,
       maskCompareStore,
@@ -404,6 +411,9 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onChangeUserBoxClass,
       threeDTool,
       onSetThreeDTool,
+      sceneTemporalScope,
+      activeStickySceneTrack,
+      onDetachStickySceneTrack,
       onCrossFramePropagate,
       onCrossFramePropagateBatch,
       onCrossFramePropagateToTask,
@@ -417,7 +427,9 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onImagePlaybackToggleChange,
       onThreeDHistoryBridgeChange,
       onThreeDTrackActionsBridgeChange,
+      onThreeDSelectionCardChange,
       onThreeDViewportStatusChange,
+      onOpenTrackWorkbench,
       rightSidebarOpen,
       rightSidebarWidth,
       workbenchLayout,
@@ -601,6 +613,9 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             activeClass={activeClass}
             threeDTool={threeDTool}
             onSetThreeDTool={onSetThreeDTool}
+            temporalScope={sceneTemporalScope}
+            activeStickyTrack={activeStickySceneTrack}
+            onDetachStickyTrack={onDetachStickySceneTrack}
             onCrossFramePropagate={onCrossFramePropagate}
             onCrossFramePropagateBatch={onCrossFramePropagateBatch}
             onCrossFramePropagateToTask={onCrossFramePropagateToTask}
@@ -622,12 +637,13 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onWorkbenchConfigChange={onWorkbenchConfigChange}
             onWorkbenchConfigUpdate={onWorkbenchConfigUpdate}
             box3dDefaultSize={stageProjectRenderingConfig?.box3dDefaultSize ?? null}
-            petDock={petDock}
             onHistoryBridgeChange={onThreeDHistoryBridgeChange}
             onTrackActionsBridgeChange={onThreeDTrackActionsBridgeChange}
+            onSelectionCardChange={onThreeDSelectionCardChange}
             onViewportStatusChange={onThreeDViewportStatusChange}
             onSceneContextChange={onSceneContextChange}
             onSceneTimelineSnapshotChange={onSceneTimelineSnapshotChange}
+            onOpenTrackWorkbench={onOpenTrackWorkbench}
             reviewDiffMode={reviewDiffMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
           />
@@ -707,6 +723,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onToggleHiddenTrack={onToggleHiddenVideoTrack}
             onToggleLockedTrack={onToggleLockedVideoTrack}
             onPropagateTrack={onPropagateVideoTrack}
+            onOpenTrackWorkbench={onOpenTrackWorkbench ? () => onOpenTrackWorkbench() : undefined}
             onCursorMove={onCursorMove}
             annotationCommentCounts={annotationCommentCounts}
             onOpenAnnotationComments={onOpenAnnotationComments}
@@ -733,6 +750,10 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onSceneContextChange={onSceneContextChange}
             onSceneTimelineSnapshotChange={onSceneTimelineSnapshotChange}
             onPlaybackToggleChange={onImagePlaybackToggleChange}
+            onOpenTrackWorkbench={onOpenTrackWorkbench}
+            onTrackActionsBridgeChange={onThreeDTrackActionsBridgeChange}
+            activeStickyTrack={activeStickySceneTrack}
+            onDetachStickyTrack={onDetachStickySceneTrack}
             reviewDiffMode={reviewDiffMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
             continuousCreation={continuousCreation}

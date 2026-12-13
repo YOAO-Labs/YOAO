@@ -37,6 +37,8 @@ class AnnotationCreate(BaseModel):
     parent_annotation_id: UUID | None = None
     lead_time: float | None = None
     attributes: AnnotationAttributes | None = None
+    temporal_scope: Literal["frame", "track"] | None = None
+    track_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="before")
     @classmethod
@@ -64,6 +66,12 @@ class AnnotationCreate(BaseModel):
     @classmethod
     def _normalize_legacy(cls, v):
         return normalize_legacy_geometry(v)
+
+    @model_validator(mode="after")
+    def _check_temporal_scope(self):
+        if self.temporal_scope == "frame" and self.track_id is not None:
+            raise ValueError("temporal_scope='frame' cannot specify track_id")
+        return self
 
 
 class AnnotationUpdate(BaseModel):
