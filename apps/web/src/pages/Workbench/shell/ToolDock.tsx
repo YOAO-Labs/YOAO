@@ -23,6 +23,8 @@ import {
 
 const ROOT_CLASS =
   "relative flex flex-col items-center gap-1.5 border-r border-border bg-card px-1 py-2.5";
+const SCOPE_SWITCH_CLASS =
+  "shrink-0 rounded-md [&>:is(.sc-segmented-item,.sc-segmented-indicator)]:rounded-[calc(var(--sc-radius)-var(--sc-pad-shell)-1px)]";
 const TOOL_BTN_CLASS =
   "relative flex size-[38px] shrink-0 cursor-pointer appearance-none items-center justify-center gap-px rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const TOOL_BTN_IDLE = "border-transparent bg-transparent text-muted-foreground";
@@ -755,7 +757,7 @@ export function ToolDock({
           aria-label="3D 场景作用范围"
           data-testid="scene-tool-scope"
           data-scope={scope}
-          className="mx-auto mt-2 shrink-0"
+          className={cn(SCOPE_SWITCH_CLASS, "mx-auto mt-2")}
         >
           {(["frame", "track"] as const).map((targetScope) => (
             <SegmentedControlItem
@@ -825,7 +827,7 @@ export function ToolDock({
           aria-label="视频作用范围"
           data-testid="video-tool-scope"
           data-scope={scope}
-          className="mx-auto shrink-0"
+          className={cn(SCOPE_SWITCH_CLASS, "mx-auto")}
         >
           {(["frame", "track"] as const).map((targetScope) => (
             <SegmentedControlItem
@@ -933,7 +935,7 @@ export function ToolDock({
             aria-label={camera2DMode ? "2D 相机标注作用范围" : "图像场景作用范围"}
             data-testid="scene-tool-scope"
             data-scope={imageSceneScope}
-            className="shrink-0"
+            className={SCOPE_SWITCH_CLASS}
           >
             {(["frame", "track"] as const).map((targetScope) => (
               <SegmentedControlItem
