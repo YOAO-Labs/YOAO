@@ -780,6 +780,24 @@ export const HOTKEYS: HotkeyDef[] = [
     actionType: "multimodalCycleCamera",
   },
   {
+    id: "threed.canvas.toggleSplit",
+    keys: ["Alt", "S"],
+    desc: "3D：开启 / 退出 3D | 2D 并排分屏",
+    category: "canvas",
+    stages: ["threed"],
+    applies: "有相机且视口宽度 ≥ 1280px 时",
+    actionType: "multimodalToggleSplit",
+  },
+  {
+    id: "threed.canvas.switchSplitSurface",
+    keys: ["Alt", "`"],
+    desc: "3D：分屏中切换 3D / 2D 焦点面",
+    category: "canvas",
+    stages: ["threed"],
+    applies: "3D | 2D 并排分屏时",
+    actionType: "multimodalSwitchSplitSurface",
+  },
+  {
     id: "threed.box.flipHeading",
     keys: ["Shift", "F"],
     desc: "3D：翻转选中框朝向 180°",
@@ -1395,7 +1413,9 @@ export type HotkeyAction =
   | { type: "imageCycleInCategory"; dir: 1 | -1 }
   | { type: "imageStepCategory"; dir: 1 | -1 }
   | { type: "multimodalView3D" }
-  | { type: "multimodalCycleCamera"; dir: -1 | 1 };
+  | { type: "multimodalCycleCamera"; dir: -1 | 1 }
+  | { type: "multimodalToggleSplit" }
+  | { type: "multimodalSwitchSplitSurface" };
 
 export interface AttributeHotkeyHit {
   key: string;
@@ -1513,6 +1533,12 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
       if (e.key === "0") return { type: "multimodalView3D" };
       if (e.key === "[") return { type: "multimodalCycleCamera", dir: -1 };
       if (e.key === "]") return { type: "multimodalCycleCamera", dir: 1 };
+      if (e.code === "KeyS" || (e.code === "" && e.key.toLowerCase() === "s")) {
+        return { type: "multimodalToggleSplit" };
+      }
+      if (e.code === "Backquote" || (e.code === "" && e.key === "`")) {
+        return { type: "multimodalSwitchSplitSurface" };
+      }
       return null;
     }
     if (e.ctrlKey || e.metaKey) {

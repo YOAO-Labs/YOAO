@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnnotationResponse, Box3DGeometry, SensorCalibration } from "@/types";
+import { createLiveDraftPsrStore } from "../stages/three-d/liveDraftPsrStore";
 import { annotationToBox } from "../state/transforms";
 import { AIInspectorPanel, type MultimodalInspectorConfig } from "./AIInspectorPanel";
 
@@ -402,5 +403,58 @@ describe("AIInspectorPanel multimodal filter and 3D multi-camera matrix", () => 
 
     expect(screen.queryByTestId("multicamera-matrix-row-camera_rear")).toBeNull();
     expect(screen.queryByTestId("multicamera-matrix-row-camera_side")).toBeNull();
+  });
+
+  it("updates Box3DMultiCameraMatrix residual live during 3D drag via liveDraftPsrStore", () => {
+    const { ann3D, userBoxes, multimodal } = buildScenario();
+    const liveDraftPsrStore = createLiveDraftPsrStore();
+
+    render(
+      <AIInspectorPanel
+        open
+        width={320}
+        onResize={vi.fn()}
+        aiBoxes={[]}
+        userBoxes={userBoxes}
+        selectedId={ann3D.id}
+        selectedIds={[ann3D.id]}
+        selectedAnnotation={ann3D}
+        imageWidth={1280}
+        imageHeight={720}
+        onSelect={vi.fn()}
+        onAcceptPrediction={vi.fn()}
+        onRejectPrediction={vi.fn()}
+        onClearSelection={vi.fn()}
+        onDeleteUserBox={vi.fn()}
+        multimodal={{ ...multimodal, liveDraftPsrStore }}
+      />,
+    );
+
+    const residualEl = screen.getByTestId("multicamera-residual-camera_front");
+    const committedText = residualEl.textContent ?? "";
+    expect(committedText).toMatch(/IoU 0\.91.*最大边差 20px/);
+
+    act(() => {
+      liveDraftPsrStore.set({
+        id: "other-box",
+        psr: { center: [10, 5, 0], size: [4, 2, 2], rotation: [0, 0, 0] },
+      });
+    });
+    expect(screen.getByTestId("multicamera-residual-camera_front").textContent).toBe(committedText);
+
+    act(() => {
+      liveDraftPsrStore.set({
+        id: ann3D.id,
+        psr: { center: [10, 1.5, 0], size: [4, 2, 2], rotation: [0, 0, 0] },
+      });
+    });
+    expect(screen.getByTestId("multicamera-residual-camera_front").textContent).not.toBe(
+      committedText,
+    );
+
+    act(() => {
+      liveDraftPsrStore.set(null);
+    });
+    expect(screen.getByTestId("multicamera-residual-camera_front").textContent).toBe(committedText);
   });
 });

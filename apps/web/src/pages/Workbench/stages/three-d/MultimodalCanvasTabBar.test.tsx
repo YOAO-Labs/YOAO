@@ -158,4 +158,76 @@ describe("MultimodalCanvasTabBar", () => {
     expect(overflow.some((cam) => cam.role === "camera_back")).toBe(false);
     expect(overflow.length).toBeGreaterThan(0);
   });
+
+  it("renders split toggle button, disables when narrow, and swaps cameras in-place during split mode", () => {
+    const onSelectView = vi.fn();
+    const onToggleSplit = vi.fn();
+    const cameras = [
+      makeCamera("camera_front", "前视"),
+      makeCamera("camera_left", "左视"),
+      makeCamera("camera_back", "后视"),
+    ];
+
+    const { rerender } = render(
+      <MultimodalCanvasTabBar
+        cameras={cameras}
+        canvasView={{ mode: "3d" }}
+        countsByRole={{}}
+        onSelectView={onSelectView}
+        canSplit={false}
+        splitDisabledReason="需要视口宽度 ≥ 1280px 以启用并排分屏"
+        onToggleSplit={onToggleSplit}
+      />,
+    );
+
+    const toggle = screen.getByTestId("multimodal-split-toggle");
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAttribute("title", "需要视口宽度 ≥ 1280px 以启用并排分屏");
+
+    rerender(
+      <MultimodalCanvasTabBar
+        cameras={cameras}
+        canvasView={{
+          mode: "split",
+          role: "camera_front",
+          activeSurface: "3d",
+          splitRatio: 0.55,
+        }}
+        countsByRole={{}}
+        onSelectView={onSelectView}
+        canSplit
+        onToggleSplit={onToggleSplit}
+      />,
+    );
+
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("multimodal-tab-focus-dot-3d")).toBeInTheDocument();
+    expect(screen.queryByTestId("multimodal-tab-focus-dot-camera_front")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("multimodal-tab-camera_left"));
+    expect(onSelectView).toHaveBeenCalledWith({
+      mode: "split",
+      role: "camera_left",
+      activeSurface: "camera-2d",
+      splitRatio: 0.55,
+    });
+
+    fireEvent.click(toggle);
+    expect(onToggleSplit).toHaveBeenCalledTimes(1);
+  });
+
+  it("subtracts trailing split toggle width from visible camera tab budget", () => {
+    const cameras = [
+      makeCamera("camera_front", "前视"),
+      makeCamera("camera_left", "左视"),
+      makeCamera("camera_right", "右视"),
+    ];
+    const widths = new Map(cameras.map((cam) => [cam.role, 120]));
+    const withoutTrailing = computeVisibleCameraTabs(cameras, null, 500, 100, widths, {}, 0);
+    const withTrailing = computeVisibleCameraTabs(cameras, null, 500, 100, widths, {}, 120);
+    expect(withoutTrailing.overflow.length).toBe(0);
+    expect(withTrailing.overflow.length).toBeGreaterThan(0);
+  });
 });

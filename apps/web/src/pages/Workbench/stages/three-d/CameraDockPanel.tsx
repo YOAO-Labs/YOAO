@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Contrast, Crosshair, Sparkles } from "lucide-react";
+import { Columns2, Contrast, Crosshair, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -40,6 +40,9 @@ export interface CameraDockPanelProps {
   enhanceContrast?: boolean;
   onToggleEnhanceContrast?: () => void;
   onMoveToCameraPose?: (calibration: SensorCalibration) => void;
+  onSplitCamera?: (role: string) => void;
+  canSplit?: boolean;
+  splitDisabledReason?: string | null;
   onEnlarge?: (role: string) => void;
   visible?: boolean;
   loading?: boolean;
@@ -80,6 +83,9 @@ export const CameraDockPanel = memo(function CameraDockPanel({
   enhanceContrast = false,
   onToggleEnhanceContrast,
   onMoveToCameraPose,
+  onSplitCamera,
+  canSplit = true,
+  splitDisabledReason = null,
   onEnlarge,
   visible = true,
   loading = false,
@@ -179,6 +185,33 @@ export const CameraDockPanel = memo(function CameraDockPanel({
                           }}
                         >
                           <Contrast className="size-3.5" />
+                        </Button>
+                      </Tooltip>
+                    )}
+                    {onSplitCamera && (
+                      <Tooltip
+                        name={
+                          canSplit
+                            ? `与 3D 并排查看 ${camera.name}`
+                            : (splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用并排分屏")
+                        }
+                        side="left"
+                      >
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={!canSplit}
+                          data-testid={`camera-split-btn-${camera.role}`}
+                          className="w-6 px-0"
+                          aria-label={`并排查看 ${camera.name}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSplitCamera(camera.role);
+                          }}
+                        >
+                          <Columns2 className="size-3.5" />
                         </Button>
                       </Tooltip>
                     )}

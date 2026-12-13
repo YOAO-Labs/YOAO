@@ -148,8 +148,12 @@ import {
 } from "./useWorkbenchShellModel.helpers";
 import {
   CAMERA_2D_VECTOR_TOOLS,
+  canEnableSplitView,
   getMultimodalActiveSurface,
   getMultimodalCameraRole,
+  selectCameraTabInView,
+  switchSplitActiveSurface,
+  toggleSplitView,
   useWorkbenchState,
   type VideoTool,
 } from "./useWorkbenchState";
@@ -2247,14 +2251,49 @@ export function useWorkbenchShellModel({
   });
 
   const multimodalCameraRolesRef = useRef<string[]>([]);
+  const multimodalBridgeRef = useRef<MultimodalWorkbenchBridge | null>(null);
+  multimodalBridgeRef.current = multimodalBridge;
   const handleMultimodalCameraRolesChange = useCallback((roles: string[]) => {
     multimodalCameraRolesRef.current = roles;
   }, []);
+  const allTaskAnnotationsRef = useRef<AnnotationResponse[]>([]);
+  allTaskAnnotationsRef.current = allTaskAnnotations ?? [];
+  const clearSelectionIfIncompatibleForView = useCallback(
+    (nextView: typeof s.canvasView) => {
+      if (s.selectedIds.length === 0) return;
+      const all = allTaskAnnotationsRef.current;
+      if (nextView.mode === "3d") {
+        if (s.selectedIds.some((id) => all.some((a) => a.id === id && Boolean(a.sensor_role)))) {
+          s.setSelectedId(null);
+        }
+        return;
+      }
+      if (nextView.mode === "camera-2d") {
+        if (
+          s.selectedIds.some(
+            (id) => !all.some((a) => a.id === id && a.sensor_role === nextView.role),
+          )
+        ) {
+          s.setSelectedId(null);
+        }
+        return;
+      }
+      if (
+        s.selectedIds.some((id) =>
+          all.some((a) => a.id === id && Boolean(a.sensor_role) && a.sensor_role !== nextView.role),
+        )
+      ) {
+        s.setSelectedId(null);
+      }
+    },
+    [s],
+  );
   const handleMultimodalView3D = useCallback(() => {
     if (multimodalCameraRolesRef.current.length === 0) return;
-    s.setSelectedId(null);
-    s.setCanvasView({ mode: "3d" });
-  }, [s]);
+    const nextView = { mode: "3d" as const };
+    clearSelectionIfIncompatibleForView(nextView);
+    s.setCanvasView(nextView);
+  }, [clearSelectionIfIncompatibleForView, s]);
   const handleMultimodalCycleCamera = useCallback(
     (dir: -1 | 1) => {
       const roles = multimodalCameraRolesRef.current;
@@ -2267,11 +2306,28 @@ export function useWorkbenchShellModel({
             ? roles[0]
             : roles[roles.length - 1]
           : roles[(idx + dir + roles.length) % roles.length];
-      s.setSelectedId(null);
-      s.setCanvasView({ mode: "camera-2d", role: nextRole });
+      const nextView = selectCameraTabInView(s.canvasView, nextRole);
+      clearSelectionIfIncompatibleForView(nextView);
+      s.setCanvasView(nextView);
     },
-    [s],
+    [clearSelectionIfIncompatibleForView, s],
   );
+  const handleMultimodalToggleSplit = useCallback(() => {
+    const roles = multimodalCameraRolesRef.current;
+    if (roles.length === 0) return;
+    const remembered = s.getLastCameraRole();
+    const fallbackRole = remembered && roles.includes(remembered) ? remembered : (roles[0] ?? null);
+    const canSplit =
+      multimodalBridgeRef.current?.canSplitView() ??
+      canEnableSplitView(typeof window !== "undefined" ? window.innerWidth : 1440);
+    const nextView = toggleSplitView(s.canvasView, fallbackRole, s.getLastSplitRatio(), canSplit);
+    if (nextView === s.canvasView) return;
+    clearSelectionIfIncompatibleForView(nextView);
+    s.setCanvasView(nextView);
+  }, [clearSelectionIfIncompatibleForView, s]);
+  const handleMultimodalSwitchSplitSurface = useCallback(() => {
+    s.setCanvasView((current) => switchSplitActiveSurface(current));
+  }, [s]);
   const handleOpenProjectToolSettings = useCallback(() => {
     if (projectId) navigate(`/projects/${projectId}/settings?section=classes`);
   }, [navigate, projectId]);
@@ -2326,6 +2382,9 @@ export function useWorkbenchShellModel({
     multimodalSurface: stageKind === "3d" ? multimodalSurface : undefined,
     onMultimodalView3D: stageKind === "3d" ? handleMultimodalView3D : undefined,
     onMultimodalCycleCamera: stageKind === "3d" ? handleMultimodalCycleCamera : undefined,
+    onMultimodalToggleSplit: stageKind === "3d" ? handleMultimodalToggleSplit : undefined,
+    onMultimodalSwitchSplitSurface:
+      stageKind === "3d" ? handleMultimodalSwitchSplitSurface : undefined,
     videoMode: isVideoTask,
     sceneMode: stageKind === "image" && Boolean(sceneHeaderContext),
     hasSelectedSceneTrack:

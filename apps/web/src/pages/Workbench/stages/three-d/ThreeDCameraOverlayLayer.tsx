@@ -41,6 +41,7 @@ export interface ThreeDCameraViewItem {
 
 export interface ThreeDCameraOverlayLayerProps {
   showFloatingPanels: boolean;
+  excludedRole?: string | null;
   frameIndex?: number | null;
   playbackActive?: boolean;
   onDisplayedImageChange?: (detail: DisplayedCameraTelemetry) => void;
@@ -64,12 +65,16 @@ export interface ThreeDCameraOverlayLayerProps {
   onCameraPanelPosition: (role: string, pos: { x: number; y: number } | null) => void;
   onCameraPanelCollapsed: (role: string, collapsed: boolean) => void;
   onOpenCamera2D: (role: string, annotationId?: string) => void;
+  onSplitCamera?: (role: string) => void;
+  canSplit?: boolean;
+  splitDisabledReason?: string | null;
 }
 
 const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
 
 export function ThreeDCameraOverlayLayer({
   showFloatingPanels,
+  excludedRole = null,
   frameIndex = null,
   playbackActive = false,
   onDisplayedImageChange,
@@ -93,6 +98,9 @@ export function ThreeDCameraOverlayLayer({
   onCameraPanelPosition,
   onCameraPanelCollapsed,
   onOpenCamera2D,
+  onSplitCamera,
+  canSplit = true,
+  splitDisabledReason = null,
 }: ThreeDCameraOverlayLayerProps) {
   if (!showFloatingPanels) return null;
 
@@ -132,6 +140,9 @@ export function ThreeDCameraOverlayLayer({
           ? () => onMoveToCameraPose(cam.calibration!)
           : undefined
       }
+      onSplit={onSplitCamera ? () => onSplitCamera(cam.role) : undefined}
+      canSplit={canSplit}
+      splitDisabledReason={splitDisabledReason}
       onEnlarge={() => onOpenCamera2D(cam.role)}
       panelWidth={floatingPanelWidth}
       autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
@@ -151,7 +162,10 @@ export function ThreeDCameraOverlayLayer({
   );
 
   const horizontalGroups = (["top", "bottom", "overflow"] as const)
-    .map((anchor) => [anchor, groupMap.get(anchor) ?? []] as const)
+    .map(
+      (anchor) =>
+        [anchor, (groupMap.get(anchor) ?? []).filter((cam) => cam.role !== excludedRole)] as const,
+    )
     .filter(([, cams]) => cams.length > 0);
   const sideRails = (["left", "right"] as const)
     .map((side) => {
@@ -159,7 +173,9 @@ export function ThreeDCameraOverlayLayer({
       for (const anchor of SIDE_RAIL_ANCHORS[side]) {
         const cams = groupMap.get(anchor);
         if (!cams) continue;
-        cams.forEach((cam, index) => items.push({ cam, index }));
+        cams.forEach((cam, index) => {
+          if (cam.role !== excludedRole) items.push({ cam, index });
+        });
       }
       return [side, items] as const;
     })

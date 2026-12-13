@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { AnnotationResponse, PointCloudCameraOut } from "@/types";
-import { dispatchKey, type DispatchCtx } from "./hotkeys";
+import { HOTKEYS, dispatchKey, type DispatchCtx } from "./hotkeys";
 import {
   getMultimodalActiveSurface,
   getMultimodalCameraRole,
@@ -74,6 +74,48 @@ describe("multimodal activeSurface hotkey isolation", () => {
       expect(dispatch({ key: "]" }, ctx)).toBeNull();
       expect(dispatch({ key: "t", altKey: true }, ctx)).toBeNull();
     }
+  });
+
+  it("dispatches Alt+S and Alt+Backquote on both surfaces without regressing plain Tab or Backquote", () => {
+    for (const surface of ["3d", "camera-2d"] as const) {
+      const ctx: Partial<DispatchCtx> = {
+        stage: "threed",
+        multimodalSurface: surface,
+        hasSelection: true,
+      };
+      expect(dispatch({ code: "KeyS", key: "s", altKey: true }, ctx)).toEqual({
+        type: "multimodalToggleSplit",
+      });
+      expect(dispatch({ code: "KeyS", key: "ß", altKey: true }, ctx)).toEqual({
+        type: "multimodalToggleSplit",
+      });
+      expect(dispatch({ code: "Backquote", key: "`", altKey: true }, ctx)).toEqual({
+        type: "multimodalSwitchSplitSurface",
+      });
+      expect(dispatch({ code: "Backquote", key: "Dead", altKey: true }, ctx)).toEqual({
+        type: "multimodalSwitchSplitSurface",
+      });
+      expect(dispatch({ key: "Tab" }, ctx)).toEqual({
+        type: "imageCycleInCategory",
+        dir: 1,
+      });
+      expect(dispatch({ key: "Tab", shiftKey: true }, ctx)).toEqual({
+        type: "imageCycleInCategory",
+        dir: -1,
+      });
+      expect(dispatch({ code: "Backquote", key: "`" }, ctx)).toEqual({
+        type: "imageStepCategory",
+        dir: 1,
+      });
+      expect(dispatch({ code: "Backquote", key: "~", shiftKey: true }, ctx)).toEqual({
+        type: "imageStepCategory",
+        dir: -1,
+      });
+    }
+
+    const byId = new Map(HOTKEYS.map((item) => [item.id, item.keys]));
+    expect(byId.get("threed.canvas.toggleSplit")).toEqual(["Alt", "S"]);
+    expect(byId.get("threed.canvas.switchSplitSurface")).toEqual(["Alt", "`"]);
   });
 
   it("gates useThreeDNavigation global keydown handlers when keyboardEnabled is false", () => {

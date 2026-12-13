@@ -1,8 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { FloatingCameraPanel } from "./FloatingCameraPanel";
-import { computeFloatingCameraPanelWidth } from "./ThreeDCameraOverlayLayer";
+import {
+  ThreeDCameraOverlayLayer,
+  computeFloatingCameraPanelWidth,
+} from "./ThreeDCameraOverlayLayer";
 
 describe("FloatingCameraPanel", () => {
   it("does not render a broken layout menu button in expanded or collapsed state", () => {
@@ -84,5 +87,45 @@ describe("FloatingCameraPanel", () => {
     expect(computeFloatingCameraPanelWidth(380)).toBeLessThan(210);
     expect(computeFloatingCameraPanelWidth(380)).toBeGreaterThan(128);
     expect(computeFloatingCameraPanelWidth(200)).toBe(128);
+  });
+
+  it("renders quick split button on FloatingCameraPanel and hides only excludedRole in ThreeDCameraOverlayLayer", () => {
+    const onSplitCamera = vi.fn();
+    render(
+      <ThreeDCameraOverlayLayer
+        showFloatingPanels
+        excludedRole="cam_front"
+        cameraGroups={[
+          [
+            "top",
+            [
+              { role: "cam_front", name: "CAM_FRONT", image_url: null },
+              { role: "cam_left", name: "CAM_LEFT", image_url: null },
+            ],
+          ],
+        ]}
+        boxes={[]}
+        highlightedIds={new Set()}
+        onSelectBox={vi.fn()}
+        bestCameraRole={null}
+        depthOn={false}
+        autoCollapseCameras={false}
+        qualitySafeFloatBounds={{ left: 0, top: 0, right: 1200, bottom: 800, margin: 12 }}
+        cameraPanels={{}}
+        onCameraPanelPosition={vi.fn()}
+        onCameraPanelCollapsed={vi.fn()}
+        onOpenCamera2D={vi.fn()}
+        onSplitCamera={onSplitCamera}
+        canSplit
+      />,
+    );
+
+    expect(document.querySelector('[data-floating-camera-panel="cam_front"]')).toBeNull();
+    expect(document.querySelector('[data-floating-camera-panel="cam_left"]')).not.toBeNull();
+
+    const splitBtn = screen.getByTestId("camera-split-btn-cam_left");
+    expect(splitBtn).toBeEnabled();
+    fireEvent.click(splitBtn);
+    expect(onSplitCamera).toHaveBeenCalledWith("cam_left");
   });
 });

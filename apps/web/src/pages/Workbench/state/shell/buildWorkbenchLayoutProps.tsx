@@ -1275,6 +1275,7 @@ export function buildWorkbenchLayoutProps(
               onAdoptProjection: multimodalBridge.adoptProjection,
               onConfirmCalibration: multimodalBridge.confirmCalibration,
               onUpdateVisibility: multimodalBridge.updateVisibility,
+              liveDraftPsrStore: multimodalBridge.liveDraftPsrStore,
             }
           : null,
       orphanUserBoxIds: orphanAnnotationIds,

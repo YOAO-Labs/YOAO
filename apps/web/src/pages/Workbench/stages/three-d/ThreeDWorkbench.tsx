@@ -10,13 +10,16 @@ import {
   useMemo,
   useRef,
   useState,
+  type SetStateAction,
 } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useWorkbench3DLayout } from "../../layout/Workbench3DLayoutContext";
 import { CameraDockPanel } from "./CameraDockPanel";
 import { Camera2DStage } from "./Camera2DStage";
+import { MultimodalCanvasSplitContainer } from "./MultimodalCanvasSplitContainer";
 import { MultimodalCanvasTabBar } from "./MultimodalCanvasTabBar";
+import { createLiveDraftPsrStore, type LiveDraftPsrStore } from "./liveDraftPsrStore";
 import {
   orderCamerasByOrientation,
   partitionMultimodalAnnotations,
@@ -61,8 +64,20 @@ import {
 } from "@/pages/Workbench/state/objectColorModeStore";
 import { buildTrackLabelText, shouldShowLabel } from "@/pages/Workbench/stage/annotationVisual";
 import {
+  canEnableSplitView,
+  clampSplitRatio,
+  collapseSplitViewToSingleTab,
+  enterSplitView,
   getMultimodalActiveSurface,
   getMultimodalCameraRole,
+  getSplitDisabledReason,
+  isSameMultimodalCanvasView,
+  readSessionSplitRatio,
+  switchSplitActiveSurface,
+  toggleSplitView,
+  updateSplitRatio,
+  writeSessionSplitRatio,
+  type MultimodalActiveSurface,
   type MultimodalCanvasView,
   type SceneTemporalScope,
   type StickySceneTrack,
@@ -219,7 +234,6 @@ const SensorCalibrationSheet = lazy(() =>
 );
 
 const ROOT = "flex flex-col size-full min-h-0 bg-transparent";
-const VIEWPORT_WRAP = "relative flex-1 min-h-0 [--top-toolbar-height:48px]";
 const VIEWPORT = "absolute inset-0";
 const PLACING = "cursor-crosshair";
 const CREATION_BLOCKED = "cursor-wait";
@@ -272,6 +286,8 @@ export interface MultimodalWorkbenchBridge {
   primarySceneTrackIds: ReadonlySet<string>;
   primaryTrackIds: ReadonlySet<string>;
   ownerSensorRoleByTrackId: ReadonlyMap<string, string | null>;
+  liveDraftPsrStore: LiveDraftPsrStore;
+  canSplitView: () => boolean;
   openCamera2D: (role: string, annotationId?: string | null) => void;
   adoptProjection: (
     box3D: AnnotationResponse,
@@ -410,20 +426,98 @@ export function ThreeDWorkbench({
   const activeSurface = getMultimodalActiveSurface(canvasView);
   const activeCameraRole = getMultimodalCameraRole(canvasView);
   const isCamera2DMode = canvasView.mode === "camera-2d";
+  const isSplitMode = canvasView.mode === "split";
+  const isCamera2DVisible = isCamera2DMode || isSplitMode;
   const isThreeDSurfaceActive = activeSurface === "3d";
-  const handleSelectCanvasView = useCallback(
+  const isCamera2DSurfaceActive = activeSurface === "camera-2d";
+  const lastSplitRatioRef = useRef<number>(readSessionSplitRatio());
+  const lastCameraRoleRef = useRef<string | null>(null);
+  if (canvasView.mode === "split") {
+    const clamped = clampSplitRatio(canvasView.splitRatio);
+    if (Math.abs(lastSplitRatioRef.current - clamped) >= 1e-6) {
+      lastSplitRatioRef.current = clamped;
+      writeSessionSplitRatio(clamped);
+    }
+    lastCameraRoleRef.current = canvasView.role;
+  } else if (canvasView.mode === "camera-2d") {
+    lastCameraRoleRef.current = canvasView.role;
+  }
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1440,
+  );
+  const [canvasWidth, setCanvasWidth] = useState<number>(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const canSplit = canEnableSplitView(viewportWidth, canvasWidth);
+  const splitDisabledReason = getSplitDisabledReason(viewportWidth, canvasWidth);
+  const canSplitRef = useRef(canSplit);
+  canSplitRef.current = canSplit;
+  const clearSelectionIfIncompatible = useCallback(
     (nextView: MultimodalCanvasView) => {
-      if (
-        nextView.mode === canvasView.mode &&
-        (nextView.mode === "3d" || (canvasView.mode !== "3d" && nextView.role === canvasView.role))
-      ) {
+      const currentSelected = selectedIdsRef.current;
+      if (currentSelected.length === 0) return;
+      if (nextView.mode === "3d") {
+        const hasCameraSelected = currentSelected.some((id) =>
+          allCameraAnnotationsRef.current.some((ann) => ann.id === id),
+        );
+        if (hasCameraSelected) onSelectBox(null);
         return;
       }
-      onSelectBox(null);
+      if (nextView.mode === "camera-2d") {
+        const hasNonTargetCamera = currentSelected.some(
+          (id) =>
+            !allCameraAnnotationsRef.current.some(
+              (ann) => ann.id === id && ann.sensor_role === nextView.role,
+            ),
+        );
+        if (hasNonTargetCamera) onSelectBox(null);
+        return;
+      }
+      const hasOtherCameraSelected = currentSelected.some((id) =>
+        allCameraAnnotationsRef.current.some(
+          (ann) => ann.id === id && ann.sensor_role !== nextView.role,
+        ),
+      );
+      if (hasOtherCameraSelected) onSelectBox(null);
+    },
+    [onSelectBox],
+  );
+  const handleSelectCanvasView = useCallback(
+    (nextView: MultimodalCanvasView) => {
+      if (isSameMultimodalCanvasView(canvasView, nextView)) {
+        return;
+      }
+      clearSelectionIfIncompatible(nextView);
       setCanvasView(nextView);
     },
-    [canvasView, onSelectBox, setCanvasView],
+    [canvasView, clearSelectionIfIncompatible, setCanvasView],
   );
+  const handleFocusSplitSurface = useCallback(
+    (surface: MultimodalActiveSurface) => {
+      const next = switchSplitActiveSurface(canvasView, surface);
+      if (next !== canvasView) setCanvasView(next);
+    },
+    [canvasView, setCanvasView],
+  );
+  const handleSplitRatioChange = useCallback(
+    (ratio: number) => {
+      const next = updateSplitRatio(canvasView, ratio);
+      if (next !== canvasView) setCanvasView(next);
+    },
+    [canvasView, setCanvasView],
+  );
+  useEffect(() => {
+    if (!canSplit && canvasView.mode === "split") {
+      const collapsed = collapseSplitViewToSingleTab(canvasView);
+      clearSelectionIfIncompatible(collapsed);
+      setCanvasView(collapsed);
+    }
+  }, [canSplit, canvasView, clearSelectionIfIncompatible, setCanvasView]);
   const handleOpenCamera2D = useCallback(
     (role: string, annotationId?: string | null) => {
       const nextView: MultimodalCanvasView =
@@ -435,10 +529,10 @@ export function ThreeDWorkbench({
         if (onReplaceSelected) onReplaceSelected([annotationId]);
         else onSelectBox(annotationId);
       } else if (canvasView.mode === "3d" || canvasView.role !== role) {
-        onSelectBox(null);
+        clearSelectionIfIncompatible(nextView);
       }
     },
-    [canvasView, onReplaceSelected, onSelectBox, setCanvasView],
+    [canvasView, clearSelectionIfIncompatible, onReplaceSelected, onSelectBox, setCanvasView],
   );
   const objectColorState = useObjectColorMode();
   const stageRootRef = useRef<HTMLDivElement>(null);
@@ -892,7 +986,7 @@ export function ThreeDWorkbench({
     handleCameraPanelPosition,
     handleCameraPanelCollapsed,
     handleResetCameraPanels,
-  } = useCameraPanels({ cameraPanels, onWorkbenchLayoutChange, viewportWrapRef });
+  } = useCameraPanels({ cameraPanels, onWorkbenchLayoutChange, viewportWrapRef: viewportRef });
   const registerLayoutActions = dockLayout?.registerActions;
   const cameraPresentation = dockLayout?.cameraPresentation ?? "floating";
   useEffect(() => {
@@ -906,7 +1000,27 @@ export function ThreeDWorkbench({
   }, [cameraPresentation, handleResetCameraPanels, registerLayoutActions]);
 
   useLayoutEffect(() => {
-    const viewport = viewportWrapRef.current;
+    const wrap = viewportWrapRef.current;
+    if (!wrap) return;
+    const syncCanvasWidth = () => {
+      const measured = Math.round(wrap.getBoundingClientRect().width);
+      setCanvasWidth((prev) => (prev === measured ? prev : measured));
+    };
+    syncCanvasWidth();
+    window.addEventListener("resize", syncCanvasWidth);
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.removeEventListener("resize", syncCanvasWidth);
+    }
+    const observer = new ResizeObserver(syncCanvasWidth);
+    observer.observe(wrap);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncCanvasWidth);
+    };
+  }, [dockLayout?.layoutKey]);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
     if (!viewport) return;
     const syncBounds = () => {
       const rect = viewport.getBoundingClientRect();
@@ -989,11 +1103,29 @@ export function ThreeDWorkbench({
 
   const [form, setForm] = useState<Record<PsrField, string> | null>(null);
 
-  const [draftPsr, setDraftPsr] = useState<{
+  const liveDraftPsrStore = useMemo(() => createLiveDraftPsrStore(), []);
+  const [draftPsr, setDraftPsrRaw] = useState<{
     id: string;
     psr: Psr;
     source: "gizmo" | "triview";
   } | null>(null);
+  const setDraftPsr = useCallback(
+    (next: SetStateAction<{ id: string; psr: Psr; source: "gizmo" | "triview" } | null>) => {
+      if (typeof next === "function") {
+        setDraftPsrRaw((prev) => {
+          const resolved = next(prev);
+          queueMicrotask(() => {
+            liveDraftPsrStore.set(resolved ? { id: resolved.id, psr: resolved.psr } : null);
+          });
+          return resolved;
+        });
+        return;
+      }
+      liveDraftPsrStore.set(next ? { id: next.id, psr: next.psr } : null);
+      setDraftPsrRaw(next);
+    },
+    [liveDraftPsrStore],
+  );
   const sceneDraftPsr = draftPsr?.source === "triview" ? draftPsr : null;
   const trackSceneKey = displayManifest?.scene_id ?? manifest?.scene_id ?? taskId ?? "";
 
@@ -1010,7 +1142,7 @@ export function ThreeDWorkbench({
     return syncStableSceneTrackNumbers(trackRegistryRef.current.map, sceneTracks, frameTrackIds);
   }, [allCameraAnnotations, annotations, sceneTracks, trackSceneKey]);
 
-  const sceneBoxes = useMemo<SceneBox[]>(() => {
+  const committedBoxes = useMemo<SceneBox[]>(() => {
     const trackContent = workbenchCommon.labelContent.track;
     const labelVisibility = workbenchCommon.labelVisibility;
     const trackNumbers = stableTrackNumbers;
@@ -1025,7 +1157,6 @@ export function ThreeDWorkbench({
         rotation?: number[];
       };
       if (g?.type !== "box_3d" || !g.center || !g.size || !g.rotation) continue;
-      const dp = sceneDraftPsr && sceneDraftPsr.id === a.id ? sceneDraftPsr.psr : null;
       const selected = selectedIdSet.has(a.id);
       const label = shouldShowLabel(selected, labelVisibility)
         ? buildTrackLabelText(
@@ -1039,15 +1170,9 @@ export function ThreeDWorkbench({
         : undefined;
       list.push({
         id: a.id,
-        center: dp
-          ? [dp.center[0], dp.center[1], dp.center[2]]
-          : (g.center as [number, number, number]),
-        size: dp
-          ? [Math.abs(dp.size[0]), Math.abs(dp.size[1]), Math.abs(dp.size[2])]
-          : (g.size.map((v) => Math.abs(v)) as [number, number, number]),
-        rotation: dp
-          ? [dp.rotation[0], dp.rotation[1], dp.rotation[2]]
-          : (g.rotation as [number, number, number]),
+        center: g.center as [number, number, number],
+        size: g.size.map((v) => Math.abs(v)) as [number, number, number],
+        rotation: g.rotation as [number, number, number],
         color: resolveObjectColorForCanvas(a.track_id ?? a.id, a.class_name, objectColorState),
         selected,
         label,
@@ -1059,10 +1184,35 @@ export function ThreeDWorkbench({
     objectColorState,
     stableTrackNumbers,
     selectedIdSet,
-    sceneDraftPsr,
     workbenchCommon.labelContent.track,
     workbenchCommon.labelVisibility,
   ]);
+
+  const sceneBoxes = useMemo<SceneBox[]>(() => {
+    if (!sceneDraftPsr) return committedBoxes;
+    return committedBoxes.map((box) =>
+      box.id === sceneDraftPsr.id
+        ? {
+            ...box,
+            center: [
+              sceneDraftPsr.psr.center[0],
+              sceneDraftPsr.psr.center[1],
+              sceneDraftPsr.psr.center[2],
+            ],
+            size: [
+              Math.abs(sceneDraftPsr.psr.size[0]),
+              Math.abs(sceneDraftPsr.psr.size[1]),
+              Math.abs(sceneDraftPsr.psr.size[2]),
+            ],
+            rotation: [
+              sceneDraftPsr.psr.rotation[0],
+              sceneDraftPsr.psr.rotation[1],
+              sceneDraftPsr.psr.rotation[2],
+            ],
+          }
+        : box,
+    );
+  }, [committedBoxes, sceneDraftPsr]);
 
   const boxes = useMemo<SceneBox[]>(() => {
     if (!draftPsr || draftPsr.source !== "gizmo") return sceneBoxes;
@@ -1293,34 +1443,40 @@ export function ThreeDWorkbench({
     originalOwner,
   ]);
 
-  const handleTransformPreview = useCallback((id: string, psr: BoxPsr) => {
-    if (!writeAllowedRef.current) return;
-    fitRequestRef.current = null;
-    setForm(psrToForm(psr));
-    setDraftPsr({ id, psr, source: "gizmo" });
-  }, []);
+  const handleTransformPreview = useCallback(
+    (id: string, psr: BoxPsr) => {
+      if (!writeAllowedRef.current) return;
+      fitRequestRef.current = null;
+      setForm(psrToForm(psr));
+      setDraftPsr({ id, psr, source: "gizmo" });
+    },
+    [setDraftPsr],
+  );
 
-  const handleTransformCommit = useCallback((id: string, psr: BoxPsr) => {
-    if (!writeAllowedRef.current) return;
-    fitRequestRef.current = null;
-    setDraftPsr(null);
-    setForm(psrToForm(psr));
-    const ann = annotationsRef.current?.find((a) => a.id === id);
-    const geometry = boxGeometryFromPsr(
-      psr,
-      geometryConvention(ann?.geometry, axisConventionRef.current),
-    );
-    if (ann?.geometry?.type === "box_3d") {
-      void commitHistoryRef.current([
-        {
-          kind: "update",
-          annotationId: id,
-          before: { geometry: ann.geometry },
-          after: { geometry },
-        },
-      ]);
-    }
-  }, []);
+  const handleTransformCommit = useCallback(
+    (id: string, psr: BoxPsr) => {
+      if (!writeAllowedRef.current) return;
+      fitRequestRef.current = null;
+      setDraftPsr(null);
+      setForm(psrToForm(psr));
+      const ann = annotationsRef.current?.find((a) => a.id === id);
+      const geometry = boxGeometryFromPsr(
+        psr,
+        geometryConvention(ann?.geometry, axisConventionRef.current),
+      );
+      if (ann?.geometry?.type === "box_3d") {
+        void commitHistoryRef.current([
+          {
+            kind: "update",
+            annotationId: id,
+            before: { geometry: ann.geometry },
+            after: { geometry },
+          },
+        ]);
+      }
+    },
+    [setDraftPsr],
+  );
 
   const measurementScenePaths = useMemo<SceneMeasurementPath[]>(() => {
     const completed = completedMeasurements
@@ -1426,6 +1582,11 @@ export function ThreeDWorkbench({
     onGeometryPainted: handleGeometryPainted,
     onTransformModeChange: setTransformMode,
   });
+
+  const splitRatioForResize = canvasView.mode === "split" ? canvasView.splitRatio : null;
+  useLayoutEffect(() => {
+    sceneRef.current?.resize();
+  }, [canvasView.mode, splitRatioForResize]);
 
   const activePointCloudUrl = displayManifest?.point_cloud_url ?? null;
   const pointCloudReadyForTool =
@@ -1541,7 +1702,8 @@ export function ThreeDWorkbench({
     setPointMaskCursor(null);
     setPointCloudViewMode("orbit");
     setCamera2DClassPickerTarget(null);
-  }, [taskId]);
+    setDraftPsr(null);
+  }, [setDraftPsr, taskId]);
 
   const previousThreeDToolRef = useRef(threeDTool);
   useEffect(() => {
@@ -2890,6 +3052,29 @@ export function ThreeDWorkbench({
     );
   }, [cameras]);
   const orderedCameras = useMemo(() => orderCamerasByOrientation(cameras), [cameras]);
+  const resolvePreferredCameraRole = useCallback(() => {
+    const remembered = lastCameraRoleRef.current;
+    if (remembered && orderedCameras.some((cam) => cam.role === remembered)) {
+      return remembered;
+    }
+    return orderedCameras[0]?.role ?? null;
+  }, [orderedCameras]);
+  const handleToggleSplitView = useCallback(() => {
+    const next = toggleSplitView(
+      canvasView,
+      resolvePreferredCameraRole(),
+      lastSplitRatioRef.current,
+      canSplit,
+    );
+    handleSelectCanvasView(next);
+  }, [canSplit, canvasView, handleSelectCanvasView, resolvePreferredCameraRole]);
+  const handleEnterSplitCamera = useCallback(
+    (role: string) => {
+      const next = enterSplitView(canvasView, role, lastSplitRatioRef.current, canSplit);
+      handleSelectCanvasView(next);
+    },
+    [canSplit, canvasView, handleSelectCanvasView],
+  );
   useEffect(() => {
     onMultimodalCameraRolesChange?.(orderedCameras.map((cam) => cam.role));
   }, [onMultimodalCameraRolesChange, orderedCameras]);
@@ -3240,14 +3425,24 @@ export function ThreeDWorkbench({
       mountedCamera?.calibration
         ? () => {
             handleMoveToCameraPose(mountedCamera.calibration!);
-            handleSelectCanvasView({ mode: "3d" });
+            if (isSplitMode) {
+              handleFocusSplitSurface("3d");
+            } else {
+              handleSelectCanvasView({ mode: "3d" });
+            }
           }
         : undefined,
-    [handleMoveToCameraPose, handleSelectCanvasView, mountedCamera],
+    [
+      handleFocusSplitSurface,
+      handleMoveToCameraPose,
+      handleSelectCanvasView,
+      isSplitMode,
+      mountedCamera,
+    ],
   );
   const mountedCameraPointPositions = useMemo(
-    () => (isCamera2DMode && stats ? (sceneRef.current?.getPointPositions() ?? null) : null),
-    [isCamera2DMode, stats],
+    () => (isCamera2DVisible && stats ? (sceneRef.current?.getPointPositions() ?? null) : null),
+    [isCamera2DVisible, stats],
   );
   const showCameraPoints = depthOn || cameraPointDensity > 0;
   const getPointPositions = useMemo(() => {
@@ -3398,7 +3593,7 @@ export function ThreeDWorkbench({
         setDraftPsr({ id: selectedId, psr, source: "triview" });
       }
     },
-    [selectedId, selectedAnn?.geometry, axisConvention, updateAnnotationWithHistory],
+    [selectedId, selectedAnn?.geometry, axisConvention, setDraftPsr, updateAnnotationWithHistory],
   );
 
   const handleReprojectSelectedToCurrentConvention = useCallback(() => {
@@ -3952,6 +4147,8 @@ export function ThreeDWorkbench({
       primarySceneTrackIds,
       primaryTrackIds,
       ownerSensorRoleByTrackId,
+      liveDraftPsrStore,
+      canSplitView: () => canSplitRef.current,
       openCamera2D: (role, annotationId) =>
         multimodalBridgeActionsRef.current.handleOpenCamera2D(role, annotationId),
       adoptProjection: (box3D, cameraRole, projectedBbox, existingMember) =>
@@ -3976,7 +4173,13 @@ export function ThreeDWorkbench({
       startChangeCamera2DClass: (annotationId) =>
         multimodalBridgeActionsRef.current.handleStartChangeCamera2DClass(annotationId),
     }),
-    [multimodalInspectorCameras, ownerSensorRoleByTrackId, primarySceneTrackIds, primaryTrackIds],
+    [
+      liveDraftPsrStore,
+      multimodalInspectorCameras,
+      ownerSensorRoleByTrackId,
+      primarySceneTrackIds,
+      primaryTrackIds,
+    ],
   );
 
   useEffect(() => {
@@ -4400,6 +4603,9 @@ export function ThreeDWorkbench({
         canvasView={canvasView}
         countsByRole={cameraAnnotationCountsByRole}
         onSelectView={handleSelectCanvasView}
+        canSplit={canSplit}
+        splitDisabledReason={splitDisabledReason}
+        onToggleSplit={handleToggleSplitView}
       />
       {!isCamera2DMode && (
         <ViewportDisplayHeader
@@ -4514,409 +4720,434 @@ export function ThreeDWorkbench({
           }
         />
       )}
-      <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
-        <div
-          ref={viewportRef}
-          className={[
-            drawingSelection || measuring
-              ? `${VIEWPORT} ${boxCreationSaving && placing ? CREATION_BLOCKED : PLACING}`
-              : VIEWPORT,
-            isCamera2DMode ? "pointer-events-none" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          data-testid="pc-viewport"
-          aria-hidden={isCamera2DMode || undefined}
-          tabIndex={isCamera2DMode ? -1 : 0}
-          role="region"
-          aria-label="点云标注画布"
-          aria-haspopup={keyboardMenuAvailable ? "menu" : undefined}
-          onKeyDown={(event) => {
-            if (!keyboardMenuAvailable || isCamera2DMode) return;
-            openCanvasMenuFromKey(event, (x, y) => {
-              setCtxTargetId(selectedBox?.id ?? null);
-              contextMenu.openAt(x, y);
-            });
-          }}
-          onMouseDown={handleViewportMouseDown}
-          onMouseMove={handleViewportMouseMove}
-          onClick={handleViewportClick}
-          onDoubleClick={handleViewportDoubleClick}
-          onContextMenu={handleContextMenu}
-        />
-
-        {mountedCamera && effectiveTaskId && (
-          <div
-            data-testid="camera-2d-stage-host"
-            data-active={isCamera2DMode ? "true" : "false"}
-            aria-hidden={!isCamera2DMode || undefined}
-            className={
-              isCamera2DMode
-                ? "absolute inset-0 z-local-2 flex flex-col bg-background"
-                : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col bg-background"
-            }
-          >
-            <Camera2DStage
-              active={isCamera2DMode}
-              taskId={effectiveTaskId}
-              projectId={resolvedProjectId || undefined}
-              camera={mountedCamera}
-              calibrationRevision={mountedCameraCalibrationSource?.calibration_revision}
-              tool={tool}
-              activeClass={activeClass}
-              onSetActiveClass={onSetActiveClass ?? (() => {})}
-              toolBindings={project?.tool_bindings ?? undefined}
-              projectRenderingConfig={project?.rendering_config ?? null}
-              cameraAnnotations={mountedCameraAnnotations}
-              sceneBoxes={boxes}
-              highlighted3DBoxIds={highlightedIds}
-              pointPositions={mountedCameraPointPositions}
-              camera2DTemporalScope={camera2DTemporalScope}
-              inScene={Boolean(manifest?.scene_id)}
-              readOnly={readOnly}
-              spacePan={spacePan}
-              fitTick={fitTick}
-              recentClasses={recentClasses}
-              onRecordRecentClass={onRecordRecentClass ?? (() => {})}
-              boxPlaceClass={boxPlaceClass}
-              onAlign3DView={handleMountedCameraAlign3D}
-              onOpenCalibration={handleMountedCameraOpenCalibration}
-              onSeedBox={handleSeedBox}
-              onOpenProjectToolSettings={onOpenProjectToolSettings}
-              selected2DIds={selectedIds}
-              onSelect2DIds={handleCamera2DSelectIds}
-              onCursorMove={onCursorMove}
-              primarySceneTrackIds={primarySceneTrackIds}
-              primaryTrackIds={primaryTrackIds}
-              ownerSensorRoleByTrackId={ownerSensorRoleByTrackId}
-              onRecordHistory={camera2DHistory.push}
+      <MultimodalCanvasSplitContainer
+        containerRef={viewportWrapRef}
+        canvasView={canvasView}
+        onSplitRatioChange={handleSplitRatioChange}
+        onFocusSurface={handleFocusSplitSurface}
+        threeDPane={
+          <>
+            <div
+              ref={viewportRef}
+              className={[
+                drawingSelection || measuring
+                  ? `${VIEWPORT} ${boxCreationSaving && placing ? CREATION_BLOCKED : PLACING}`
+                  : VIEWPORT,
+                isCamera2DMode ? "pointer-events-none" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              data-testid="pc-viewport"
+              aria-hidden={isCamera2DMode || undefined}
+              tabIndex={isCamera2DMode ? -1 : 0}
+              role="region"
+              aria-label="点云标注画布"
+              aria-haspopup={keyboardMenuAvailable ? "menu" : undefined}
+              onKeyDown={(event) => {
+                if (!keyboardMenuAvailable || !isThreeDSurfaceActive) return;
+                openCanvasMenuFromKey(event, (x, y) => {
+                  setCtxTargetId(selectedBox?.id ?? null);
+                  contextMenu.openAt(x, y);
+                });
+              }}
+              onMouseDown={handleViewportMouseDown}
+              onMouseMove={handleViewportMouseMove}
+              onClick={handleViewportClick}
+              onDoubleClick={handleViewportDoubleClick}
+              onContextMenu={handleContextMenu}
             />
-          </div>
-        )}
 
-        {!isCamera2DMode && previewRect && (
-          <div ref={boxSelectRectRef} className={BOX_SELECT_RECT} />
-        )}
-        {!isCamera2DMode &&
-          (previewPath.length > 0 || pointMaskPolygonPoints.length > 0) &&
-          (() => {
-            const r = viewportRef.current?.getBoundingClientRect();
-            const draft = r
-              ? pointMaskPolygonPoints.map((p) => ({ x: p.x - r.left, y: p.y - r.top }))
-              : [];
-            const points =
-              previewPath.length > 0
-                ? previewPath
-                : [...draft, ...(pointMaskCursor ? [pointMaskCursor] : [])];
-            const svgPoints = points.map((p) => `${p.x},${p.y}`).join(" ");
-            return (
-              <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
-                <polyline
-                  className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:2] [stroke-linejoin:round] [stroke-linecap:round]"
-                  points={svgPoints}
-                />
-                {draft.map((p, i) => (
+            {!isCamera2DMode && previewRect && (
+              <div ref={boxSelectRectRef} className={BOX_SELECT_RECT} />
+            )}
+            {!isCamera2DMode &&
+              (previewPath.length > 0 || pointMaskPolygonPoints.length > 0) &&
+              (() => {
+                const r = viewportRef.current?.getBoundingClientRect();
+                const draft = r
+                  ? pointMaskPolygonPoints.map((p) => ({ x: p.x - r.left, y: p.y - r.top }))
+                  : [];
+                const points =
+                  previewPath.length > 0
+                    ? previewPath
+                    : [...draft, ...(pointMaskCursor ? [pointMaskCursor] : [])];
+                const svgPoints = points.map((p) => `${p.x},${p.y}`).join(" ");
+                return (
+                  <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
+                    <polyline
+                      className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:2] [stroke-linejoin:round] [stroke-linecap:round]"
+                      points={svgPoints}
+                    />
+                    {draft.map((p, i) => (
+                      <circle
+                        className="[fill:var(--sc-canvas-surface)] [stroke:var(--sc-canvas-selection)] [stroke-width:2]"
+                        key={`${p.x}:${p.y}:${i}`}
+                        cx={p.x}
+                        cy={p.y}
+                        r="3"
+                      />
+                    ))}
+                  </svg>
+                );
+              })()}
+
+            {!isCamera2DMode &&
+              pointMasking &&
+              pointMaskSelectMode === "brush" &&
+              pointMaskCursor && (
+                <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
                   <circle
-                    className="[fill:var(--sc-canvas-surface)] [stroke:var(--sc-canvas-selection)] [stroke-width:2]"
-                    key={`${p.x}:${p.y}:${i}`}
-                    cx={p.x}
-                    cy={p.y}
-                    r="3"
+                    className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:1.5] [stroke-dasharray:4_3]"
+                    cx={pointMaskCursor.x}
+                    cy={pointMaskCursor.y}
+                    r={pointMaskBrushRadiusPx}
                   />
-                ))}
-              </svg>
-            );
-          })()}
+                </svg>
+              )}
 
-        {!isCamera2DMode && pointMasking && pointMaskSelectMode === "brush" && pointMaskCursor && (
-          <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
-            <circle
-              className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:1.5] [stroke-dasharray:4_3]"
-              cx={pointMaskCursor.x}
-              cy={pointMaskCursor.y}
-              r={pointMaskBrushRadiusPx}
-            />
-          </svg>
-        )}
-
-        {!isCamera2DMode && (
-          <ThreeDToolBar
-            tool={threeDTool}
-            readOnly={readOnly}
-            transformMode={transformMode}
-            onSetTransformMode={handleSetTransformMode}
-            allowPitchRollGizmo={allowPitchRollGizmo}
-            onToggleAllowPitchRollGizmo={() => setAllowPitchRollGizmo((prev) => !prev)}
-            hasSelectedBox={Boolean(selectedBox)}
-            selectedBoxEditable={selectedPsrEditable}
-            selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
-            onFitSizeAndBottom={handleFitDefault}
-            onFitSize={handleFitSize}
-            onFitBottom={handleFitBottom}
-            onFitYaw={handleFitYaw}
-            onFlipHeading={handleFlipHeading}
-            activeClass={activeClass}
-            canPlaceBox={canPlaceBox}
-            boxPlaceClass={boxPlaceClass}
-            boxCreationSaving={boxCreationSaving}
-            boxCreationIssue={boxCreationIssue}
-            isBoxSelecting={isBoxSelecting}
-            activeClassBoxSize={activeClassBoxSize}
-            onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
-            onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
-            onExitTool={() => onSetThreeDTool("select")}
-            pointMaskSelectMode={pointMaskSelectMode}
-            canPlacePointMask={canPlacePointMask}
-            onSetPointMaskSelectMode={(next) => {
-              if (next === "brush") {
-                setPointMaskBrushActive(true);
-              } else {
-                setPointMaskBrushActive(false);
-                onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
-              }
-            }}
-            pointMaskDrawMode={pointMaskDrawMode}
-            onSetPointMaskDrawMode={setPointMaskDrawMode}
-            pointMaskDepthGate={pointMaskDepthGate}
-            onChangePointMaskDepthGate={(patch) =>
-              setPointMaskDepthGate((prev) => ({ ...prev, ...patch }))
-            }
-            pointMaskBrushRadiusPx={pointMaskBrushRadiusPx}
-            onChangePointMaskBrushRadiusPx={setPointMaskBrushRadiusPx}
-            regionGrowRadiusM={regionGrowRadiusM}
-            onChangeRegionGrowRadiusM={setRegionGrowRadiusM}
-            measurementDraftCount={measurementDraft.length}
-            measurementDraftSummary={measurementDraftSummary}
-            completedMeasurements={completedMeasurements}
-            onCompleteMeasurement={completeMeasurement}
-            onClearMeasurementDraft={() => setMeasurementDraft([])}
-            onClearAllMeasurements={() => setCompletedMeasurements([])}
-            onToggleMeasurementVisible={toggleMeasurementVisible}
-            onDeleteMeasurement={deleteMeasurement}
-          />
-        )}
-
-        <ContextMenu
-          open={contextMenu.open && contextMenuItems.length > 0}
-          x={contextMenu.x}
-          y={contextMenu.y}
-          trigger={viewportRef.current}
-          items={contextMenuItems}
-          onClose={closeContextMenu}
-        />
-        {classPickerAnchor && (
-          <ClassPickerPopover
-            position="fixed"
-            anchor={classPickerAnchor}
-            classes={boxClasses}
-            recent={[]}
-            defaultClass={selectedClass ?? boxClasses[0] ?? ""}
-            title="改类别"
-            onPick={(cls) => {
-              handleChangeClass(cls);
-              setClassPickerAnchor(null);
-            }}
-            onCancel={() => setClassPickerAnchor(null)}
-          />
-        )}
-        {camera2DClassPickerTarget &&
-          (() => {
-            const target = allCameraAnnotations.find(
-              (ann) => ann.id === camera2DClassPickerTarget.annotationId,
-            );
-            if (!target) return null;
-            const unitId = (target.tool_unit_id ??
-              toolUnitForGeometryType(target.geometry.type)) as ToolUnitId;
-            const unitClasses = classesForUnit(toolBindings, unitId);
-            const pickerClasses =
-              unitClasses.length > 0 ? unitClasses : Object.keys(project?.classes_config ?? {});
-            return (
-              <ClassPickerPopover
-                position="fixed"
-                anchor={camera2DClassPickerTarget.anchor}
-                classes={pickerClasses}
-                recent={recentClasses}
-                defaultClass={target.class_name}
-                title="改类别"
-                onPick={(cls) => {
-                  if (cls !== target.class_name) {
-                    void handleUpdateCameraAnnotationWithHistory(
-                      target.id,
-                      { class_name: target.class_name },
-                      { class_name: cls },
-                    );
-                    onRecordRecentClass?.(cls);
+            {!isCamera2DMode && (
+              <ThreeDToolBar
+                tool={threeDTool}
+                readOnly={readOnly}
+                transformMode={transformMode}
+                onSetTransformMode={handleSetTransformMode}
+                allowPitchRollGizmo={allowPitchRollGizmo}
+                onToggleAllowPitchRollGizmo={() => setAllowPitchRollGizmo((prev) => !prev)}
+                hasSelectedBox={Boolean(selectedBox)}
+                selectedBoxEditable={selectedPsrEditable}
+                selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
+                onFitSizeAndBottom={handleFitDefault}
+                onFitSize={handleFitSize}
+                onFitBottom={handleFitBottom}
+                onFitYaw={handleFitYaw}
+                onFlipHeading={handleFlipHeading}
+                activeClass={activeClass}
+                canPlaceBox={canPlaceBox}
+                boxPlaceClass={boxPlaceClass}
+                boxCreationSaving={boxCreationSaving}
+                boxCreationIssue={boxCreationIssue}
+                isBoxSelecting={isBoxSelecting}
+                activeClassBoxSize={activeClassBoxSize}
+                onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
+                onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
+                onExitTool={() => onSetThreeDTool("select")}
+                pointMaskSelectMode={pointMaskSelectMode}
+                canPlacePointMask={canPlacePointMask}
+                onSetPointMaskSelectMode={(next) => {
+                  if (next === "brush") {
+                    setPointMaskBrushActive(true);
+                  } else {
+                    setPointMaskBrushActive(false);
+                    onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
                   }
-                  setCamera2DClassPickerTarget(null);
                 }}
-                onCancel={() => setCamera2DClassPickerTarget(null)}
+                pointMaskDrawMode={pointMaskDrawMode}
+                onSetPointMaskDrawMode={setPointMaskDrawMode}
+                pointMaskDepthGate={pointMaskDepthGate}
+                onChangePointMaskDepthGate={(patch) =>
+                  setPointMaskDepthGate((prev) => ({ ...prev, ...patch }))
+                }
+                pointMaskBrushRadiusPx={pointMaskBrushRadiusPx}
+                onChangePointMaskBrushRadiusPx={setPointMaskBrushRadiusPx}
+                regionGrowRadiusM={regionGrowRadiusM}
+                onChangeRegionGrowRadiusM={setRegionGrowRadiusM}
+                measurementDraftCount={measurementDraft.length}
+                measurementDraftSummary={measurementDraftSummary}
+                completedMeasurements={completedMeasurements}
+                onCompleteMeasurement={completeMeasurement}
+                onClearMeasurementDraft={() => setMeasurementDraft([])}
+                onClearAllMeasurements={() => setCompletedMeasurements([])}
+                onToggleMeasurementVisible={toggleMeasurementVisible}
+                onDeleteMeasurement={deleteMeasurement}
               />
-            );
-          })()}
-        {framePicker && taskId && (
-          <FramePicker
-            taskId={taskId}
-            frameIndex={manifest?.frame_index ?? null}
-            sceneTotalFrames={manifest?.scene_total_frames ?? null}
-            mode={framePicker.mode}
-            anchor={framePicker.anchor}
-            pushToast={pushToast}
-            onConfirm={({ targetTaskId, targetFrame }) => {
-              if (framePicker.mode === "propagate") {
-                onCrossFramePropagateToTask(targetTaskId, targetFrame);
-              } else if (selectedTrackId != null) {
-                onCrossFrameInterpolate(selectedTrackId, targetTaskId);
+            )}
+
+            {!isCamera2DMode && conventionMismatches.length > 0 && (
+              <div className={MISMATCH_BANNER}>
+                <span>
+                  {conventionMismatches.length} 个 3D 标注创建时的坐标系与当前数据集不一致。
+                </span>
+                <button
+                  type="button"
+                  className={BTN}
+                  disabled={!selectedConventionMismatch || !selectedEditable}
+                  onClick={handleReprojectSelectedToCurrentConvention}
+                >
+                  按当前约定重投影选中
+                </button>
+              </div>
+            )}
+
+            {!isCamera2DMode && (
+              <ThreeDViewportNotice
+                manifestError={Boolean(error)}
+                originalError={originalError}
+                loadError={loadError}
+                rendererError={rendererError}
+                pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
+              />
+            )}
+
+            <ThreeDCameraOverlayLayer
+              showFloatingPanels={
+                !isCamera2DMode &&
+                cameraPresentation === "floating" &&
+                (dockLayout?.cameraVisible ?? true)
               }
-              setFramePicker(null);
-            }}
-            onCancel={() => setFramePicker(null)}
-          />
-        )}
-
-        {!isCamera2DMode && conventionMismatches.length > 0 && (
-          <div className={MISMATCH_BANNER}>
-            <span>{conventionMismatches.length} 个 3D 标注创建时的坐标系与当前数据集不一致。</span>
-            <button
-              type="button"
-              className={BTN}
-              disabled={!selectedConventionMismatch || !selectedEditable}
-              onClick={handleReprojectSelectedToCurrentConvention}
-            >
-              按当前约定重投影选中
-            </button>
-          </div>
-        )}
-
-        {!isCamera2DMode && (
-          <ThreeDViewportNotice
-            manifestError={Boolean(error)}
-            originalError={originalError}
-            loadError={loadError}
-            rendererError={rendererError}
-            pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
-          />
-        )}
-
-        {dockLayout?.targets["tri-view"] &&
-          createPortal(
-            <div className="flex h-full min-h-0 flex-col">
-              <TriViewPanel
-                scene={sceneRef.current}
-                selected={triSelected}
-                overviewBox={triOverviewBox}
-                boxes={boxes}
-                editable={!!triSelected && selectedPsrEditable}
-                active={dockLayout.panelVisible["tri-view"]}
-                layoutKey={dockLayout.layoutKey}
-                getVisibleRegions={dockLayout.getVisibleRegions}
-                zoomByView={triZoomByView}
-                vicinityMargin={vicinityMargin}
-                showHeadingIndicator={showHeadingIndicator}
-                showEdgeDimensions={showEdgeDimensions}
-                onZoomChange={handleTriZoomChange}
-                onSelectBox={onSelectBox}
-                onOverviewPan={handleTriOverviewPan}
-                onOverviewReset={handleTriOverviewReset}
-                onEditPsr={handleEditPsr}
-              />
-            </div>,
-            dockLayout.targets["tri-view"],
-          )}
-        {dockLayout?.targets["camera-view"] &&
-          createPortal(
-            <CameraDockPanel
-              cameras={cameras}
+              excludedRole={isSplitMode ? canvasView.role : null}
               frameIndex={displayManifest?.frame_index ?? null}
               playbackActive={playbackActive}
               onDisplayedImageChange={handleCameraImageDisplayed}
+              cameraGroups={cameraGroups}
               boxes={boxes}
               highlightedIds={highlightedIds}
               onSelectBox={onSelectBox}
               cameraAnnotationsByRole={cameraAnnotationsByRole}
               selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
-              onOpenCamera2D={handleOpenCamera2D}
-              bestRole={bestCameraRole}
+              bestCameraRole={bestCameraRole}
               getPointPositions={getPointPositions}
-              showDepth={depthOn}
-              pointDensity={cameraPointDensity}
-              onCyclePointDensity={handleCycleCameraPointDensity}
-              enhanceContrast={cameraEnhanceContrast}
-              onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
+              depthOn={depthOn}
+              cameraPointDensity={cameraPointDensity}
+              onCycleCameraPointDensity={handleCycleCameraPointDensity}
+              cameraEnhanceContrast={cameraEnhanceContrast}
+              onToggleCameraEnhanceContrast={handleToggleCameraEnhanceContrast}
               onMoveToCameraPose={handleMoveToCameraPose}
-              onEnlarge={(role) => handleOpenCamera2D(role)}
-              visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
-              loading={isLoading && cameras.length === 0}
-              error={error && cameras.length === 0 ? "相机数据加载失败" : null}
-              resetKey={cameraResetKey}
-            />,
-            dockLayout.targets["camera-view"],
-          )}
-
-        <ThreeDCameraOverlayLayer
-          showFloatingPanels={
-            !isCamera2DMode &&
-            cameraPresentation === "floating" &&
-            (dockLayout?.cameraVisible ?? true)
-          }
-          frameIndex={displayManifest?.frame_index ?? null}
-          playbackActive={playbackActive}
-          onDisplayedImageChange={handleCameraImageDisplayed}
-          cameraGroups={cameraGroups}
-          boxes={boxes}
-          highlightedIds={highlightedIds}
-          onSelectBox={onSelectBox}
-          cameraAnnotationsByRole={cameraAnnotationsByRole}
-          selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
-          bestCameraRole={bestCameraRole}
-          getPointPositions={getPointPositions}
-          depthOn={depthOn}
-          cameraPointDensity={cameraPointDensity}
-          onCycleCameraPointDensity={handleCycleCameraPointDensity}
-          cameraEnhanceContrast={cameraEnhanceContrast}
-          onToggleCameraEnhanceContrast={handleToggleCameraEnhanceContrast}
-          onMoveToCameraPose={handleMoveToCameraPose}
-          autoCollapseCameras={autoCollapseCameras}
-          qualitySafeFloatBounds={qualitySafeFloatBounds}
-          cameraPanels={cameraPanels}
-          onCameraPanelPosition={handleCameraPanelPosition}
-          onCameraPanelCollapsed={handleCameraPanelCollapsed}
-          onOpenCamera2D={handleOpenCamera2D}
-        />
-        {qualityPanelOpen && project && manifest?.scene_id && (
-          <PointCloudQualityPanel
-            projectId={project.id}
-            sceneId={manifest.scene_id}
-            taskId={taskId ?? ""}
-            canScanScene={qualityCanScanScene}
-            canGovern={qualityCanScanScene}
-            qualityConfig={
-              project.point_cloud_quality_config as PointCloudQualityConfig | undefined
-            }
-            classes={boxClasses}
-            onClose={() => setQualityPanelOpen(false)}
-            onLocate={handleLocateQualityIssue}
-          />
-        )}
-        {calibrationSheetOpen &&
-          activeCameraCalibrationSource?.calibration &&
-          activeCameraCalibrationSource.calibration_revision &&
-          activeCameraCalibrationSource.calibration_digest && (
-            <Suspense fallback={null}>
-              <SensorCalibrationSheet
-                open
-                onOpenChange={setCalibrationSheetOpen}
-                taskId={taskId}
-                projectId={resolvedProjectId || null}
-                cameraName={activeCameraCalibrationSource.name}
-                cameraRole={activeCameraCalibrationSource.role}
-                calibration={activeCameraCalibrationSource.calibration}
-                revision={activeCameraCalibrationSource.calibration_revision}
-                digest={activeCameraCalibrationSource.calibration_digest}
-                canManage={!readOnly && canManageCalibration}
+              autoCollapseCameras={autoCollapseCameras}
+              qualitySafeFloatBounds={qualitySafeFloatBounds}
+              cameraPanels={cameraPanels}
+              onCameraPanelPosition={handleCameraPanelPosition}
+              onCameraPanelCollapsed={handleCameraPanelCollapsed}
+              onOpenCamera2D={handleOpenCamera2D}
+              onSplitCamera={handleEnterSplitCamera}
+              canSplit={canSplit}
+              splitDisabledReason={splitDisabledReason}
+            />
+          </>
+        }
+        camera2DPane={
+          mountedCamera && effectiveTaskId ? (
+            <div
+              data-testid="camera-2d-stage-host"
+              data-active={isCamera2DVisible ? "true" : "false"}
+              aria-hidden={!isCamera2DVisible || undefined}
+              className="flex min-h-0 flex-1 flex-col bg-background"
+            >
+              <Camera2DStage
+                active={isCamera2DVisible}
+                keyboardEnabled={isCamera2DSurfaceActive}
+                taskId={effectiveTaskId}
+                projectId={resolvedProjectId || undefined}
+                camera={mountedCamera}
+                calibrationRevision={mountedCameraCalibrationSource?.calibration_revision}
+                tool={tool}
+                activeClass={activeClass}
+                onSetActiveClass={onSetActiveClass ?? (() => {})}
+                toolBindings={project?.tool_bindings ?? undefined}
+                projectRenderingConfig={project?.rendering_config ?? null}
+                cameraAnnotations={mountedCameraAnnotations}
+                sceneBoxes={committedBoxes}
+                liveDraftPsrStore={liveDraftPsrStore}
+                highlighted3DBoxIds={highlightedIds}
+                pointPositions={mountedCameraPointPositions}
+                camera2DTemporalScope={camera2DTemporalScope}
+                inScene={Boolean(manifest?.scene_id)}
+                readOnly={readOnly}
+                spacePan={spacePan}
+                fitTick={fitTick}
+                recentClasses={recentClasses}
+                onRecordRecentClass={onRecordRecentClass ?? (() => {})}
+                boxPlaceClass={boxPlaceClass}
+                onAlign3DView={handleMountedCameraAlign3D}
+                onOpenCalibration={handleMountedCameraOpenCalibration}
+                onSeedBox={handleSeedBox}
+                onOpenProjectToolSettings={onOpenProjectToolSettings}
+                selected2DIds={selectedIds}
+                onSelect2DIds={handleCamera2DSelectIds}
+                onCursorMove={onCursorMove}
+                primarySceneTrackIds={primarySceneTrackIds}
+                primaryTrackIds={primaryTrackIds}
+                ownerSensorRoleByTrackId={ownerSensorRoleByTrackId}
+                onRecordHistory={camera2DHistory.push}
               />
-            </Suspense>
-          )}
-      </div>
+            </div>
+          ) : null
+        }
+        overlays={
+          <>
+            <ContextMenu
+              open={contextMenu.open && contextMenuItems.length > 0}
+              x={contextMenu.x}
+              y={contextMenu.y}
+              trigger={viewportRef.current}
+              items={contextMenuItems}
+              onClose={closeContextMenu}
+            />
+            {classPickerAnchor && (
+              <ClassPickerPopover
+                position="fixed"
+                anchor={classPickerAnchor}
+                classes={boxClasses}
+                recent={[]}
+                defaultClass={selectedClass ?? boxClasses[0] ?? ""}
+                title="改类别"
+                onPick={(cls) => {
+                  handleChangeClass(cls);
+                  setClassPickerAnchor(null);
+                }}
+                onCancel={() => setClassPickerAnchor(null)}
+              />
+            )}
+            {camera2DClassPickerTarget &&
+              (() => {
+                const target = allCameraAnnotations.find(
+                  (ann) => ann.id === camera2DClassPickerTarget.annotationId,
+                );
+                if (!target) return null;
+                const unitId = (target.tool_unit_id ??
+                  toolUnitForGeometryType(target.geometry.type)) as ToolUnitId;
+                const unitClasses = classesForUnit(toolBindings, unitId);
+                const pickerClasses =
+                  unitClasses.length > 0 ? unitClasses : Object.keys(project?.classes_config ?? {});
+                return (
+                  <ClassPickerPopover
+                    position="fixed"
+                    anchor={camera2DClassPickerTarget.anchor}
+                    classes={pickerClasses}
+                    recent={recentClasses}
+                    defaultClass={target.class_name}
+                    title="改类别"
+                    onPick={(cls) => {
+                      if (cls !== target.class_name) {
+                        void handleUpdateCameraAnnotationWithHistory(
+                          target.id,
+                          { class_name: target.class_name },
+                          { class_name: cls },
+                        );
+                        onRecordRecentClass?.(cls);
+                      }
+                      setCamera2DClassPickerTarget(null);
+                    }}
+                    onCancel={() => setCamera2DClassPickerTarget(null)}
+                  />
+                );
+              })()}
+            {framePicker && taskId && (
+              <FramePicker
+                taskId={taskId}
+                frameIndex={manifest?.frame_index ?? null}
+                sceneTotalFrames={manifest?.scene_total_frames ?? null}
+                mode={framePicker.mode}
+                anchor={framePicker.anchor}
+                pushToast={pushToast}
+                onConfirm={({ targetTaskId, targetFrame }) => {
+                  if (framePicker.mode === "propagate") {
+                    onCrossFramePropagateToTask(targetTaskId, targetFrame);
+                  } else if (selectedTrackId != null) {
+                    onCrossFrameInterpolate(selectedTrackId, targetTaskId);
+                  }
+                  setFramePicker(null);
+                }}
+                onCancel={() => setFramePicker(null)}
+              />
+            )}
+
+            {dockLayout?.targets["tri-view"] &&
+              createPortal(
+                <div className="flex h-full min-h-0 flex-col">
+                  <TriViewPanel
+                    scene={sceneRef.current}
+                    selected={triSelected}
+                    overviewBox={triOverviewBox}
+                    boxes={boxes}
+                    editable={!!triSelected && selectedPsrEditable}
+                    active={dockLayout.panelVisible["tri-view"]}
+                    layoutKey={dockLayout.layoutKey}
+                    getVisibleRegions={dockLayout.getVisibleRegions}
+                    zoomByView={triZoomByView}
+                    vicinityMargin={vicinityMargin}
+                    showHeadingIndicator={showHeadingIndicator}
+                    showEdgeDimensions={showEdgeDimensions}
+                    onZoomChange={handleTriZoomChange}
+                    onSelectBox={onSelectBox}
+                    onOverviewPan={handleTriOverviewPan}
+                    onOverviewReset={handleTriOverviewReset}
+                    onEditPsr={handleEditPsr}
+                  />
+                </div>,
+                dockLayout.targets["tri-view"],
+              )}
+            {dockLayout?.targets["camera-view"] &&
+              createPortal(
+                <CameraDockPanel
+                  cameras={cameras}
+                  frameIndex={displayManifest?.frame_index ?? null}
+                  playbackActive={playbackActive}
+                  onDisplayedImageChange={handleCameraImageDisplayed}
+                  boxes={boxes}
+                  highlightedIds={highlightedIds}
+                  onSelectBox={onSelectBox}
+                  cameraAnnotationsByRole={cameraAnnotationsByRole}
+                  selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
+                  onOpenCamera2D={handleOpenCamera2D}
+                  bestRole={bestCameraRole}
+                  getPointPositions={getPointPositions}
+                  showDepth={depthOn}
+                  pointDensity={cameraPointDensity}
+                  onCyclePointDensity={handleCycleCameraPointDensity}
+                  enhanceContrast={cameraEnhanceContrast}
+                  onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
+                  onMoveToCameraPose={handleMoveToCameraPose}
+                  onSplitCamera={handleEnterSplitCamera}
+                  canSplit={canSplit}
+                  splitDisabledReason={splitDisabledReason}
+                  onEnlarge={(role) => handleOpenCamera2D(role)}
+                  visible={
+                    cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]
+                  }
+                  loading={isLoading && cameras.length === 0}
+                  error={error && cameras.length === 0 ? "相机数据加载失败" : null}
+                  resetKey={cameraResetKey}
+                />,
+                dockLayout.targets["camera-view"],
+              )}
+
+            {qualityPanelOpen && project && manifest?.scene_id && (
+              <PointCloudQualityPanel
+                projectId={project.id}
+                sceneId={manifest.scene_id}
+                taskId={taskId ?? ""}
+                canScanScene={qualityCanScanScene}
+                canGovern={qualityCanScanScene}
+                qualityConfig={
+                  project.point_cloud_quality_config as PointCloudQualityConfig | undefined
+                }
+                classes={boxClasses}
+                onClose={() => setQualityPanelOpen(false)}
+                onLocate={handleLocateQualityIssue}
+              />
+            )}
+            {calibrationSheetOpen &&
+              activeCameraCalibrationSource?.calibration &&
+              activeCameraCalibrationSource.calibration_revision &&
+              activeCameraCalibrationSource.calibration_digest && (
+                <Suspense fallback={null}>
+                  <SensorCalibrationSheet
+                    open
+                    onOpenChange={setCalibrationSheetOpen}
+                    taskId={taskId}
+                    projectId={resolvedProjectId || null}
+                    cameraName={activeCameraCalibrationSource.name}
+                    cameraRole={activeCameraCalibrationSource.role}
+                    calibration={activeCameraCalibrationSource.calibration}
+                    revision={activeCameraCalibrationSource.calibration_revision}
+                    digest={activeCameraCalibrationSource.calibration_digest}
+                    canManage={!readOnly && canManageCalibration}
+                  />
+                </Suspense>
+              )}
+          </>
+        }
+      />
       <ThreeDPlaybackDock
         stageRootRef={stageRootRef}
         taskId={effectiveTaskId}
@@ -4943,7 +5174,7 @@ export function ThreeDWorkbench({
         qualityMarkers={qualityMarkers}
         qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
         onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
-        enlargedCameraOverlay={isCamera2DMode}
+        enlargedCameraOverlay={!isThreeDSurfaceActive}
         dockPreference={playbackDock}
         onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
         onSceneTracksChange={setSceneTracks}

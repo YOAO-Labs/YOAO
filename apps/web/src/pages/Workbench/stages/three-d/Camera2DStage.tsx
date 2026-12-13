@@ -50,6 +50,7 @@ import {
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import { Camera3DProjectionKonvaLayer } from "./Camera3DProjectionKonvaLayer";
 import { normalizeRect, type SeedRect } from "./geometry/frustum";
+import type { LiveDraftPsrStore } from "./liveDraftPsrStore";
 import { hasEnabledCamera2DToolUnits, resolveCamera2DOwnershipKind } from "./multimodalAnnotations";
 import type { Camera2DHistoryCommand } from "./useCamera2DHistory";
 import type { SceneBox } from "./PointCloudScene";
@@ -62,6 +63,7 @@ const NOOP_CURSOR = () => {};
 
 export interface Camera2DStageProps {
   active?: boolean;
+  keyboardEnabled?: boolean;
   taskId: string;
   projectId: string | undefined;
   camera: PointCloudCameraOut;
@@ -73,6 +75,7 @@ export interface Camera2DStageProps {
   projectRenderingConfig?: ProjectRenderingConfig | null;
   cameraAnnotations: readonly AnnotationResponse[];
   sceneBoxes: readonly SceneBox[];
+  liveDraftPsrStore?: LiveDraftPsrStore | null;
   highlighted3DBoxIds: ReadonlySet<string>;
   pointPositions: Float32Array | null;
   camera2DTemporalScope: SceneTemporalScope;
@@ -140,6 +143,7 @@ function clampUnit(value: number): number {
 
 function Camera2DStageImpl({
   active = true,
+  keyboardEnabled,
   taskId,
   projectId,
   camera,
@@ -151,6 +155,7 @@ function Camera2DStageImpl({
   projectRenderingConfig,
   cameraAnnotations,
   sceneBoxes,
+  liveDraftPsrStore = null,
   highlighted3DBoxIds,
   pointPositions,
   camera2DTemporalScope,
@@ -818,8 +823,10 @@ function Camera2DStageImpl({
       });
   }, [commitCameraAnnotationPayload, pendingDrawing, toolBindings]);
 
+  const effectiveKeyboardEnabled = active && (keyboardEnabled ?? active);
+
   useEffect(() => {
-    if (!active) return;
+    if (!effectiveKeyboardEnabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(event)) return;
       if (isEditableTarget(event.target)) return;
@@ -948,7 +955,7 @@ function Camera2DStageImpl({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
-    active,
+    effectiveKeyboardEnabled,
     canSeed3D,
     editingClass,
     getPolygonDraftPoints,
@@ -1095,6 +1102,7 @@ function Camera2DStageImpl({
         imageWidth={imgW}
         imageHeight={imgH}
         scale={vp.scale}
+        liveDraftPsrStore={liveDraftPsrStore}
       />
     ),
     [
@@ -1104,6 +1112,7 @@ function Camera2DStageImpl({
       highlighted3DBoxIds,
       imgH,
       imgW,
+      liveDraftPsrStore,
       pointPositions,
       sceneBoxes,
       vp.scale,
@@ -1403,6 +1412,7 @@ function Camera2DStageImpl({
 export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
   if (!prev.active && !next.active) return true;
   if (prev.active !== next.active) return false;
+  if (prev.keyboardEnabled !== next.keyboardEnabled) return false;
   return (
     prev.taskId === next.taskId &&
     prev.projectId === next.projectId &&
@@ -1414,6 +1424,7 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.projectRenderingConfig === next.projectRenderingConfig &&
     prev.cameraAnnotations === next.cameraAnnotations &&
     prev.sceneBoxes === next.sceneBoxes &&
+    prev.liveDraftPsrStore === next.liveDraftPsrStore &&
     prev.highlighted3DBoxIds === next.highlighted3DBoxIds &&
     prev.pointPositions === next.pointPositions &&
     prev.camera2DTemporalScope === next.camera2DTemporalScope &&

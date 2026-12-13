@@ -121,6 +121,8 @@ export interface UseWorkbenchHotkeysArgs {
   multimodalSurface?: "3d" | "camera-2d";
   onMultimodalView3D?: () => void;
   onMultimodalCycleCamera?: (dir: -1 | 1) => void;
+  onMultimodalToggleSplit?: () => void;
+  onMultimodalSwitchSplitSurface?: () => void;
   requestVideoTool?: (tool: VideoTool) => void;
   samplingActive?: boolean;
   videoControlsRef?: React.RefObject<VideoStageControls | null>;
@@ -219,6 +221,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     multimodalSurface,
     onMultimodalView3D,
     onMultimodalCycleCamera,
+    onMultimodalToggleSplit,
+    onMultimodalSwitchSplitSurface,
     requestVideoTool,
     samplingActive = false,
     videoControlsRef,
@@ -962,6 +966,14 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           e.preventDefault();
           onMultimodalCycleCamera?.(action.dir);
           return;
+        case "multimodalToggleSplit":
+          e.preventDefault();
+          onMultimodalToggleSplit?.();
+          return;
+        case "multimodalSwitchSplitSurface":
+          e.preventDefault();
+          onMultimodalSwitchSplitSurface?.();
+          return;
 
         case "acceptAi":
         case "rejectAi": {
@@ -1015,6 +1027,8 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     multimodalSurface,
     onMultimodalView3D,
     onMultimodalCycleCamera,
+    onMultimodalToggleSplit,
+    onMultimodalSwitchSplitSurface,
     requestVideoTool,
     samplingActive,
     videoControlsRef,

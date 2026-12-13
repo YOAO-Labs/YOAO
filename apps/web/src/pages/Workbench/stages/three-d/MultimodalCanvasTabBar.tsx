@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
+import { Columns2 } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import type { PointCloudCameraOut } from "@/types";
-import type { MultimodalCanvasView } from "../../state/useWorkbenchState";
+import {
+  SPLIT_RATIO_DEFAULT,
+  getMultimodalActiveSurface,
+  selectCameraTabInView,
+  toggleSplitView,
+  type MultimodalCanvasView,
+} from "../../state/useWorkbenchState";
 import { orderCamerasByOrientation } from "./multimodalAnnotations";
 
 export interface MultimodalCanvasTabBarProps {
@@ -10,9 +17,13 @@ export interface MultimodalCanvasTabBarProps {
   canvasView: MultimodalCanvasView;
   countsByRole: Readonly<Record<string, number>>;
   onSelectView: (view: MultimodalCanvasView) => void;
+  canSplit?: boolean;
+  splitDisabledReason?: string | null;
+  onToggleSplit?: () => void;
 }
 
 const PINNED_3D_ESTIMATE_PX = 104;
+const SPLIT_TOGGLE_ESTIMATE_PX = 108;
 const OVERFLOW_TRIGGER_RESERVE_PX = 96;
 const TAB_GAP_PX = 4;
 const BAR_HORIZONTAL_PADDING_PX = 16;
@@ -32,6 +43,7 @@ export function computeVisibleCameraTabs(
   pinnedWidth: number,
   tabWidths: ReadonlyMap<string, number>,
   countsByRole: Readonly<Record<string, number>>,
+  trailingReservedWidth = 0,
 ): { visible: PointCloudCameraOut[]; overflow: PointCloudCameraOut[] } {
   if (orderedCameras.length === 0) return { visible: [], overflow: [] };
   if (availableWidth <= 0) {
@@ -43,7 +55,7 @@ export function computeVisibleCameraTabs(
 
   const budgetWithoutOverflow = Math.max(
     0,
-    availableWidth - pinnedWidth - BAR_HORIZONTAL_PADDING_PX,
+    availableWidth - pinnedWidth - trailingReservedWidth - BAR_HORIZONTAL_PADDING_PX,
   );
   let totalAll = 0;
   for (let i = 0; i < orderedCameras.length; i += 1) {
@@ -88,16 +100,21 @@ export function MultimodalCanvasTabBar({
   canvasView,
   countsByRole,
   onSelectView,
+  canSplit = true,
+  splitDisabledReason = null,
+  onToggleSplit,
 }: MultimodalCanvasTabBarProps) {
   const orderedCameras = useMemo(() => orderCamerasByOrientation(cameras), [cameras]);
   const barRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef<HTMLButtonElement>(null);
+  const splitToggleRef = useRef<HTMLButtonElement>(null);
   const measureRowRef = useRef<HTMLDivElement>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement>(null);
   const overflowMenuRef = useRef<HTMLDivElement>(null);
 
   const [containerWidth, setContainerWidth] = useState(0);
   const [pinnedWidth, setPinnedWidth] = useState(PINNED_3D_ESTIMATE_PX);
+  const [splitToggleWidth, setSplitToggleWidth] = useState(SPLIT_TOGGLE_ESTIMATE_PX);
   const [tabWidths, setTabWidths] = useState<Map<string, number>>(() => new Map());
   const [overflowOpen, setOverflowOpen] = useState(false);
 
@@ -109,6 +126,10 @@ export function MultimodalCanvasTabBar({
     const pinned = pinnedRef.current;
     if (pinned && pinned.offsetWidth > 0) {
       setPinnedWidth(pinned.offsetWidth);
+    }
+    const splitToggle = splitToggleRef.current;
+    if (splitToggle && splitToggle.offsetWidth > 0) {
+      setSplitToggleWidth(splitToggle.offsetWidth);
     }
     const measureRow = measureRowRef.current;
     if (measureRow) {
@@ -183,6 +204,8 @@ export function MultimodalCanvasTabBar({
   }, [overflowOpen]);
 
   const activeCameraRole = canvasView.mode === "3d" ? null : canvasView.role;
+  const isSplit = canvasView.mode === "split";
+  const activeSurface = getMultimodalActiveSurface(canvasView);
 
   const { visible, overflow } = useMemo(
     () =>
@@ -193,8 +216,17 @@ export function MultimodalCanvasTabBar({
         pinnedWidth,
         tabWidths,
         countsByRole,
+        splitToggleWidth + TAB_GAP_PX * 3 + 2,
       ),
-    [orderedCameras, activeCameraRole, containerWidth, pinnedWidth, tabWidths, countsByRole],
+    [
+      orderedCameras,
+      activeCameraRole,
+      containerWidth,
+      pinnedWidth,
+      tabWidths,
+      countsByRole,
+      splitToggleWidth,
+    ],
   );
 
   useEffect(() => {
@@ -205,7 +237,13 @@ export function MultimodalCanvasTabBar({
 
   if (orderedCameras.length === 0) return null;
 
-  const is3DActive = canvasView.mode === "3d";
+  const is3DSelected = canvasView.mode === "3d" || (isSplit && activeSurface === "3d");
+  const is3DPaired = isSplit && activeSurface !== "3d";
+  const splitTitle = !canSplit
+    ? (splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用并排分屏")
+    : isSplit
+      ? "退出 3D | 2D 并排分屏 (Alt+S)"
+      : "开启 3D | 2D 并排分屏 (Alt+S)";
 
   return (
     <div
@@ -219,7 +257,7 @@ export function MultimodalCanvasTabBar({
         ref={pinnedRef}
         type="button"
         role="tab"
-        aria-selected={is3DActive}
+        aria-selected={is3DSelected}
         data-testid="multimodal-tab-3d"
         data-multimodal-canvas-tab=""
         title="3D 点云视图 (Alt+0)"
@@ -229,11 +267,20 @@ export function MultimodalCanvasTabBar({
         }}
         className={clsx(
           "inline-flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-          is3DActive
+          is3DSelected
             ? "bg-selected text-foreground"
-            : "text-muted-foreground hover:bg-hover hover:text-foreground",
+            : is3DPaired
+              ? "bg-muted/60 text-foreground hover:bg-hover"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
         )}
       >
+        {isSplit && activeSurface === "3d" && (
+          <span
+            aria-hidden="true"
+            data-testid="multimodal-tab-focus-dot-3d"
+            className="size-1.5 shrink-0 rounded-full bg-primary"
+          />
+        )}
         <Icon name="cube" size={14} />
         <span>3D 点云</span>
       </button>
@@ -242,7 +289,10 @@ export function MultimodalCanvasTabBar({
 
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
         {visible.map((camera) => {
-          const isActive = activeCameraRole === camera.role;
+          const isRoleDisplayed = activeCameraRole === camera.role;
+          const isCameraFocused =
+            isRoleDisplayed && (canvasView.mode === "camera-2d" || activeSurface === "camera-2d");
+          const isCameraPaired = isSplit && isRoleDisplayed && activeSurface !== "camera-2d";
           const count = countsByRole[camera.role] ?? 0;
           const label = camera.name || camera.role;
           const calibrated = Boolean(camera.calibration);
@@ -251,21 +301,30 @@ export function MultimodalCanvasTabBar({
               key={camera.role}
               type="button"
               role="tab"
-              aria-selected={isActive}
+              aria-selected={isCameraFocused}
               data-testid={`multimodal-tab-${camera.role}`}
               data-multimodal-canvas-tab=""
               title={`${label}${calibrated ? "" : "（未标定）"}`}
               onClick={(e) => {
-                onSelectView({ mode: "camera-2d", role: camera.role });
+                onSelectView(selectCameraTabInView(canvasView, camera.role));
                 if (e.detail > 0) e.currentTarget.blur();
               }}
               className={clsx(
                 "inline-flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                isActive
+                isCameraFocused
                   ? "bg-selected text-foreground"
-                  : "text-muted-foreground hover:bg-hover hover:text-foreground",
+                  : isCameraPaired
+                    ? "bg-muted/60 text-foreground hover:bg-hover"
+                    : "text-muted-foreground hover:bg-hover hover:text-foreground",
               )}
             >
+              {isSplit && isCameraFocused && (
+                <span
+                  aria-hidden="true"
+                  data-testid={`multimodal-tab-focus-dot-${camera.role}`}
+                  className="size-1.5 shrink-0 rounded-full bg-primary"
+                />
+              )}
               <Icon name="image" size={14} />
               <span className="max-w-36 truncate">{label}</span>
               <span
@@ -327,7 +386,7 @@ export function MultimodalCanvasTabBar({
                     data-testid={`multimodal-overflow-item-${camera.role}`}
                     onClick={() => {
                       setOverflowOpen(false);
-                      onSelectView({ mode: "camera-2d", role: camera.role });
+                      onSelectView(selectCameraTabInView(canvasView, camera.role));
                     }}
                     className="flex h-(--sc-ctrl-h-sm) w-full items-center gap-2 rounded-sm px-2 text-left text-xs leading-none text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                   >
@@ -348,6 +407,41 @@ export function MultimodalCanvasTabBar({
           )}
         </div>
       )}
+
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+
+      <button
+        ref={splitToggleRef}
+        type="button"
+        aria-pressed={isSplit}
+        disabled={!canSplit}
+        data-testid="multimodal-split-toggle"
+        title={splitTitle}
+        onClick={(e) => {
+          if (onToggleSplit) {
+            onToggleSplit();
+          } else {
+            onSelectView(
+              toggleSplitView(
+                canvasView,
+                orderedCameras[0]?.role ?? null,
+                SPLIT_RATIO_DEFAULT,
+                canSplit,
+              ),
+            );
+          }
+          if (e.detail > 0) e.currentTarget.blur();
+        }}
+        className={clsx(
+          "inline-flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+          isSplit
+            ? "bg-selected text-foreground"
+            : "text-muted-foreground hover:bg-hover hover:text-foreground",
+        )}
+      >
+        <Columns2 className="size-3.5 shrink-0" />
+        <span>3D | 2D 并排</span>
+      </button>
 
       <div
         ref={measureRowRef}

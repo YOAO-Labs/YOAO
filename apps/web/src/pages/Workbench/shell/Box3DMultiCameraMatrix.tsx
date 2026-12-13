@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -17,6 +17,7 @@ import {
   type BboxResidual,
   type NormalizedBbox2D,
 } from "../stages/three-d/geometry/projection";
+import type { LiveDraftPsrStore } from "../stages/three-d/liveDraftPsrStore";
 import { SENSOR_VISIBILITY_OPTIONS } from "../stages/three-d/multimodalAnnotations";
 
 export interface MultimodalInspectorCamera {
@@ -46,6 +47,7 @@ export interface MultimodalInspectorConfig {
     annotation: AnnotationResponse,
     visibility: SensorVisibility,
   ) => void | Promise<void>;
+  liveDraftPsrStore?: LiveDraftPsrStore | null;
 }
 
 interface MatrixCameraRow {
@@ -86,6 +88,20 @@ export function Box3DMultiCameraMatrix({
 }: Box3DMultiCameraMatrixProps) {
   const [collapsed, setCollapsed] = useState(false);
 
+  const subscribeLiveDraft = useCallback(
+    (onStoreChange: () => void) =>
+      multimodal.liveDraftPsrStore
+        ? multimodal.liveDraftPsrStore.subscribe(onStoreChange)
+        : () => {},
+    [multimodal.liveDraftPsrStore],
+  );
+  const getLiveDraftSnapshot = useCallback(() => {
+    const draft = multimodal.liveDraftPsrStore?.get() ?? null;
+    return draft && draft.id === box3D.id ? draft : null;
+  }, [box3D.id, multimodal.liveDraftPsrStore]);
+  const liveDraft = useSyncExternalStore(subscribeLiveDraft, getLiveDraftSnapshot, () => null);
+  const effectivePsr = liveDraft ? liveDraft.psr : box3D.geometry;
+
   const rows = useMemo<MatrixCameraRow[]>(() => {
     const out: MatrixCameraRow[] = [];
     for (const camera of multimodal.cameras) {
@@ -98,7 +114,7 @@ export function Box3DMultiCameraMatrix({
       const projectedBbox =
         camera.calibration && hasDims
           ? projectBoxToNormalizedBbox(
-              box3D.geometry,
+              effectivePsr,
               camera.calibration,
               camera.width!,
               camera.height!,
@@ -115,7 +131,7 @@ export function Box3DMultiCameraMatrix({
       out.push({ camera, member, projectedBbox, residual });
     }
     return out;
-  }, [box3D, multimodal.allAnnotations, multimodal.cameras]);
+  }, [box3D, effectivePsr, multimodal.allAnnotations, multimodal.cameras]);
 
   const solidifiedCount = useMemo(() => rows.filter((row) => row.member !== null).length, [rows]);
 

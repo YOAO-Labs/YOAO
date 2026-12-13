@@ -1,8 +1,10 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
+import type Konva from "konva";
 import { Layer, Shape } from "react-konva";
 import type { SensorCalibration } from "@/types";
 import { BOX_FRONT_FACE_DIAGONALS, BOX_FRONT_FACE_EDGES, psrToCorners } from "./geometry/box3d";
 import { BOX_EDGES, projectPoints } from "./geometry/projection";
+import type { LiveDraftPsr, LiveDraftPsrStore } from "./liveDraftPsrStore";
 import type { SceneBox } from "./PointCloudScene";
 
 export type ProjectedSegment = readonly [number, number, number, number];
@@ -23,71 +25,117 @@ export interface ProjectedPointPixel {
   depth: number;
 }
 
+export function projectSingleBoxToCameraPixels(
+  box: SceneBox,
+  calibration: SensorCalibration,
+  highlighted: boolean,
+): ProjectedBoxWireframe | null {
+  const corners = psrToCorners(box.center, box.size, box.rotation);
+  const result = projectPoints(corners, calibration);
+  const visibleCorners: [number, number][] = [];
+  for (let i = 0; i < result.pixels.length; i += 1) {
+    const [u, v] = result.pixels[i];
+    if (result.visible[i] && Number.isFinite(u) && Number.isFinite(v)) {
+      visibleCorners.push([u, v]);
+    }
+  }
+  if (visibleCorners.length === 0) return null;
+
+  const collectSegments = (pairs: ReadonlyArray<readonly [number, number]>): ProjectedSegment[] => {
+    const segments: ProjectedSegment[] = [];
+    for (const [a, b] of pairs) {
+      if (!result.visible[a] || !result.visible[b]) continue;
+      const [u0, v0] = result.pixels[a];
+      const [u1, v1] = result.pixels[b];
+      if (
+        !Number.isFinite(u0) ||
+        !Number.isFinite(v0) ||
+        !Number.isFinite(u1) ||
+        !Number.isFinite(v1)
+      ) {
+        continue;
+      }
+      segments.push([u0, v0, u1, v1]);
+    }
+    return segments;
+  };
+
+  const edges = collectSegments(BOX_EDGES);
+  if (edges.length === 0) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const [u, v] of visibleCorners) {
+    if (u < minX) minX = u;
+    if (v < minY) minY = v;
+  }
+
+  return {
+    id: box.id,
+    color: box.color || "#38bdf8",
+    highlighted,
+    edges,
+    frontFaceEdges: collectSegments(BOX_FRONT_FACE_EDGES),
+    frontFaceDiagonals: collectSegments(BOX_FRONT_FACE_DIAGONALS),
+    labelAnchor:
+      Number.isFinite(minX) && Number.isFinite(minY)
+        ? { x: minX, y: minY, text: box.label || box.id }
+        : null,
+  };
+}
+
 export function projectBoxesToCameraPixels(
   boxes: readonly SceneBox[],
   calibration: SensorCalibration,
   highlightedIds: ReadonlySet<string>,
 ): ProjectedBoxWireframe[] {
   const projected: ProjectedBoxWireframe[] = [];
-
   for (const box of boxes) {
-    const corners = psrToCorners(box.center, box.size, box.rotation);
-    const result = projectPoints(corners, calibration);
-    const visibleCorners: [number, number][] = [];
-    for (let i = 0; i < result.pixels.length; i += 1) {
-      const [u, v] = result.pixels[i];
-      if (result.visible[i] && Number.isFinite(u) && Number.isFinite(v)) {
-        visibleCorners.push([u, v]);
-      }
-    }
-    if (visibleCorners.length === 0) continue;
-
-    const collectSegments = (
-      pairs: ReadonlyArray<readonly [number, number]>,
-    ): ProjectedSegment[] => {
-      const segments: ProjectedSegment[] = [];
-      for (const [a, b] of pairs) {
-        if (!result.visible[a] || !result.visible[b]) continue;
-        const [u0, v0] = result.pixels[a];
-        const [u1, v1] = result.pixels[b];
-        if (
-          !Number.isFinite(u0) ||
-          !Number.isFinite(v0) ||
-          !Number.isFinite(u1) ||
-          !Number.isFinite(v1)
-        ) {
-          continue;
-        }
-        segments.push([u0, v0, u1, v1]);
-      }
-      return segments;
-    };
-
-    const edges = collectSegments(BOX_EDGES);
-    if (edges.length === 0) continue;
-
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const [u, v] of visibleCorners) {
-      if (u < minX) minX = u;
-      if (v < minY) minY = v;
-    }
-
-    projected.push({
-      id: box.id,
-      color: box.color || "#38bdf8",
-      highlighted: highlightedIds.has(box.id),
-      edges,
-      frontFaceEdges: collectSegments(BOX_FRONT_FACE_EDGES),
-      frontFaceDiagonals: collectSegments(BOX_FRONT_FACE_DIAGONALS),
-      labelAnchor:
-        Number.isFinite(minX) && Number.isFinite(minY)
-          ? { x: minX, y: minY, text: box.label || box.id }
-          : null,
-    });
+    const wf = projectSingleBoxToCameraPixels(box, calibration, highlightedIds.has(box.id));
+    if (wf) projected.push(wf);
   }
-
   return projected;
+}
+
+export function resolveLiveProjectedWireframes(
+  baseWireframes: readonly ProjectedBoxWireframe[],
+  liveDraft: LiveDraftPsr | null,
+  boxById: ReadonlyMap<string, SceneBox>,
+  calibration: SensorCalibration,
+  highlightedIds: ReadonlySet<string>,
+): readonly ProjectedBoxWireframe[] {
+  if (!liveDraft) return baseWireframes;
+  const baseBox = boxById.get(liveDraft.id);
+  if (!baseBox) return baseWireframes;
+  const liveBox: SceneBox = {
+    ...baseBox,
+    center: [liveDraft.psr.center[0], liveDraft.psr.center[1], liveDraft.psr.center[2]],
+    size: [
+      Math.abs(liveDraft.psr.size[0]),
+      Math.abs(liveDraft.psr.size[1]),
+      Math.abs(liveDraft.psr.size[2]),
+    ],
+    rotation: [liveDraft.psr.rotation[0], liveDraft.psr.rotation[1], liveDraft.psr.rotation[2]],
+  };
+  const liveWf = projectSingleBoxToCameraPixels(
+    liveBox,
+    calibration,
+    highlightedIds.has(liveDraft.id),
+  );
+  const next: ProjectedBoxWireframe[] = [];
+  let replaced = false;
+  for (const wf of baseWireframes) {
+    if (wf.id === liveDraft.id) {
+      if (liveWf) next.push(liveWf);
+      replaced = true;
+    } else {
+      next.push(wf);
+    }
+  }
+  if (!replaced && liveWf) {
+    next.push(liveWf);
+  }
+  return next;
 }
 
 export function projectPointCloudToCameraPixels(
@@ -166,6 +214,7 @@ export interface Camera3DProjectionKonvaLayerProps {
   imageWidth: number;
   imageHeight: number;
   scale: number;
+  liveDraftPsrStore?: LiveDraftPsrStore | null;
 }
 
 export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonvaLayer({
@@ -178,7 +227,17 @@ export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonv
   imageWidth,
   imageHeight,
   scale,
+  liveDraftPsrStore = null,
 }: Camera3DProjectionKonvaLayerProps) {
+  const layerRef = useRef<Konva.Layer | null>(null);
+  const liveDraftRef = useRef<LiveDraftPsr | null>(liveDraftPsrStore?.get() ?? null);
+
+  const boxById = useMemo(() => {
+    const map = new Map<string, SceneBox>();
+    for (const box of boxes) map.set(box.id, box);
+    return map;
+  }, [boxes]);
+
   const wireframes = useMemo(() => {
     if (!calibration || !showBoxes || boxes.length === 0) return [];
     return projectBoxesToCameraPixels(boxes, calibration, highlightedIds);
@@ -195,14 +254,31 @@ export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonv
     );
   }, [calibration, imageHeight, imageWidth, pointDensity, pointPositions]);
 
-  if (!calibration || (wireframes.length === 0 && projectedPoints.length === 0)) {
+  useEffect(() => {
+    if (!liveDraftPsrStore) {
+      liveDraftRef.current = null;
+      return;
+    }
+    liveDraftRef.current = liveDraftPsrStore.get();
+    return liveDraftPsrStore.subscribe(() => {
+      liveDraftRef.current = liveDraftPsrStore.get();
+      layerRef.current?.batchDraw();
+    });
+  }, [liveDraftPsrStore]);
+
+  const canRenderBoxes = showBoxes && boxes.length > 0;
+  if (
+    !calibration ||
+    (!canRenderBoxes && projectedPoints.length === 0) ||
+    (!liveDraftPsrStore && wireframes.length === 0 && projectedPoints.length === 0)
+  ) {
     return null;
   }
 
   const invScale = 1 / Math.max(scale, 0.05);
 
   return (
-    <Layer name="camera-3d-projection" listening={false}>
+    <Layer ref={layerRef} name="camera-3d-projection" listening={false}>
       <Shape
         listening={false}
         perfectDrawEnabled={false}
@@ -218,10 +294,20 @@ export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonv
             }
           }
 
-          if (wireframes.length > 0) {
+          const effectiveWireframes = canRenderBoxes
+            ? resolveLiveProjectedWireframes(
+                wireframes,
+                liveDraftRef.current,
+                boxById,
+                calibration,
+                highlightedIds,
+              )
+            : wireframes;
+
+          if (effectiveWireframes.length > 0) {
             const dashOn = 6 * invScale;
             const dashOff = 4 * invScale;
-            for (const wf of wireframes) {
+            for (const wf of effectiveWireframes) {
               raw.save();
               raw.strokeStyle = wf.color;
               raw.globalAlpha = wf.highlighted ? 0.95 : 0.72;

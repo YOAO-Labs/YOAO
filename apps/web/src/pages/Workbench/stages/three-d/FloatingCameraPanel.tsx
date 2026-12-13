@@ -1,6 +1,14 @@
 import { memo, useCallback, useMemo } from "react";
 import type { CSSProperties } from "react";
-import { ChevronDown, Contrast, Crosshair, Maximize2, RotateCcw, Sparkles } from "lucide-react";
+import {
+  ChevronDown,
+  Columns2,
+  Contrast,
+  Crosshair,
+  Maximize2,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 
 import type { AnnotationResponse, SensorCalibration } from "@/types";
 
@@ -52,6 +60,9 @@ interface FloatingCameraPanelProps {
   enhanceContrast?: boolean;
   onToggleEnhanceContrast?: () => void;
   onMoveToCameraPose?: () => void;
+  onSplit?: () => void;
+  canSplit?: boolean;
+  splitDisabledReason?: string | null;
   onEnlarge?: () => void;
   panelWidth?: number;
   autoCollapsed?: boolean;
@@ -72,6 +83,9 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
   enhanceContrast = false,
   onToggleEnhanceContrast,
   onMoveToCameraPose,
+  onSplit,
+  canSplit = true,
+  splitDisabledReason = null,
   onEnlarge,
   panelWidth = DEFAULT_CAM_PANEL_WIDTH,
   autoCollapsed = false,
@@ -238,6 +252,27 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {onSplit && (
+            <button
+              type="button"
+              disabled={!canSplit}
+              data-testid={`camera-split-btn-${role}`}
+              className={`${FLOAT_TOGGLE_BTN} disabled:cursor-not-allowed disabled:opacity-45`}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSplit();
+              }}
+              title={
+                canSplit
+                  ? `与 3D 并排查看 ${name}`
+                  : (splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用并排分屏")
+              }
+              aria-label={`并排查看 ${name}`}
+            >
+              <Columns2 className="size-3" />
+            </button>
+          )}
           {onEnlarge && (
             <button
               type="button"

@@ -4,7 +4,9 @@ import type { SceneBox } from "./PointCloudScene";
 import {
   projectBoxesToCameraPixels,
   projectPointCloudToCameraPixels,
+  resolveLiveProjectedWireframes,
 } from "./Camera3DProjectionKonvaLayer";
+import { createLiveDraftPsrStore } from "./liveDraftPsrStore";
 
 const PINHOLE_CALIBRATION: SensorCalibration = {
   extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
@@ -84,5 +86,50 @@ describe("Camera3DProjectionKonvaLayer coordinate projection", () => {
     expect(projectPointCloudToCameraPixels(positions, PINHOLE_CALIBRATION, 0, 1280, 720)).toEqual(
       [],
     );
+  });
+
+  it("replaces only the dragged box wireframe when resolving live draft PSR and supports entering view", () => {
+    const boxA = makeSceneBox({ id: "box-a", center: [0, 0, 10] });
+    const boxB = makeSceneBox({ id: "box-b", center: [0, 0, -10] });
+    const base = projectBoxesToCameraPixels([boxA, boxB], PINHOLE_CALIBRATION, new Set(["box-a"]));
+    expect(base).toHaveLength(1);
+
+    const boxById = new Map([
+      [boxA.id, boxA],
+      [boxB.id, boxB],
+    ]);
+
+    const movedA = resolveLiveProjectedWireframes(
+      base,
+      { id: "box-a", psr: { center: [2, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0] } },
+      boxById,
+      PINHOLE_CALIBRATION,
+      new Set(["box-a"]),
+    );
+    expect(movedA).toHaveLength(1);
+    expect(movedA[0].labelAnchor!.x).toBeGreaterThan(base[0].labelAnchor!.x + 150);
+
+    const broughtBInView = resolveLiveProjectedWireframes(
+      base,
+      { id: "box-b", psr: { center: [-1, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0] } },
+      boxById,
+      PINHOLE_CALIBRATION,
+      new Set(["box-b"]),
+    );
+    expect(broughtBInView.map((w) => w.id)).toEqual(["box-a", "box-b"]);
+
+    const store = createLiveDraftPsrStore();
+    let notifications = 0;
+    const unsubscribe = store.subscribe(() => {
+      notifications += 1;
+    });
+    store.set(null);
+    expect(notifications).toBe(0);
+    store.set({ id: "box-a", psr: { center: [1, 0, 10], size: [2, 2, 2], rotation: [0, 0, 0] } });
+    expect(notifications).toBe(1);
+    expect(store.get()?.id).toBe("box-a");
+    unsubscribe();
+    store.set(null);
+    expect(notifications).toBe(1);
   });
 });

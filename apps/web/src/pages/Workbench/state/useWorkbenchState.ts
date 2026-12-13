@@ -9,8 +9,37 @@ import { useWorkbenchConfig } from "./useWorkbenchConfig";
 import type { ContinuousImageCreation, ManualCreationDraft } from "./manualImageCreation";
 import { videoToolScopeForTool, type VideoToolSelection } from "../stage/videoToolUnits";
 import type { BboxCreationMode } from "../stage/ImageStage.helpers";
+import {
+  clampSplitRatio,
+  readSessionSplitRatio,
+  writeSessionSplitRatio,
+  type MultimodalCanvasView,
+} from "./multimodalCanvasView";
 
 export type { VideoToolScope, VideoToolSelection } from "../stage/videoToolUnits";
+export {
+  SPLIT_MIN_CANVAS_WIDTH_PX,
+  SPLIT_MIN_VIEWPORT_WIDTH_PX,
+  SPLIT_RATIO_DEFAULT,
+  SPLIT_RATIO_MAX,
+  SPLIT_RATIO_MIN,
+  canEnableSplitView,
+  clampSplitRatio,
+  collapseSplitViewToSingleTab,
+  enterSplitView,
+  getMultimodalActiveSurface,
+  getMultimodalCameraRole,
+  getSplitDisabledReason,
+  isSameMultimodalCanvasView,
+  readSessionSplitRatio,
+  selectCameraTabInView,
+  switchSplitActiveSurface,
+  toggleSplitView,
+  updateSplitRatio,
+  writeSessionSplitRatio,
+  type MultimodalActiveSurface,
+  type MultimodalCanvasView,
+} from "./multimodalCanvasView";
 
 export type Tool =
   | "select"
@@ -46,21 +75,6 @@ export type VideoTool =
   | "magic-box";
 export type ThreeDTool = "select" | "box" | "point-mask" | "measure";
 export type SceneTemporalScope = "frame" | "track";
-export type MultimodalActiveSurface = "3d" | "camera-2d";
-export type MultimodalCanvasView =
-  | { mode: "3d" }
-  | { mode: "camera-2d"; role: string }
-  | { mode: "split"; role: string; activeSurface: MultimodalActiveSurface; splitRatio: number };
-
-export function getMultimodalActiveSurface(view: MultimodalCanvasView): MultimodalActiveSurface {
-  if (view.mode === "3d") return "3d";
-  if (view.mode === "camera-2d") return "camera-2d";
-  return view.activeSurface;
-}
-
-export function getMultimodalCameraRole(view: MultimodalCanvasView): string | null {
-  return view.mode === "3d" ? null : view.role;
-}
 
 export const CAMERA_2D_VECTOR_TOOLS = new Set<Tool>([
   "select",
@@ -222,7 +236,29 @@ export function useWorkbenchState() {
   const threeDTemporalScope = threeDToolSelection.scope;
   const [imageSceneTemporalScope, setImageSceneTemporalScopeRaw] =
     useState<SceneTemporalScope>("frame");
-  const [canvasView, setCanvasView] = useState<MultimodalCanvasView>({ mode: "3d" });
+  const [canvasView, setCanvasViewRaw] = useState<MultimodalCanvasView>({ mode: "3d" });
+  const lastSplitRatioRef = useRef<number>(readSessionSplitRatio());
+  const lastCameraRoleRef = useRef<string | null>(null);
+  const setCanvasView = useCallback((next: SetStateAction<MultimodalCanvasView>) => {
+    setCanvasViewRaw((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      if (resolved.mode === "split") {
+        const clamped = clampSplitRatio(resolved.splitRatio);
+        lastSplitRatioRef.current = clamped;
+        lastCameraRoleRef.current = resolved.role;
+        writeSessionSplitRatio(clamped);
+        return Math.abs(clamped - resolved.splitRatio) < 1e-6
+          ? resolved
+          : { ...resolved, splitRatio: clamped };
+      }
+      if (resolved.mode === "camera-2d") {
+        lastCameraRoleRef.current = resolved.role;
+      }
+      return resolved;
+    });
+  }, []);
+  const getLastSplitRatio = useCallback(() => lastSplitRatioRef.current, []);
+  const getLastCameraRole = useCallback(() => lastCameraRoleRef.current, []);
   const [camera2DTemporalScope, setCamera2DTemporalScopeRaw] =
     useState<SceneTemporalScope>("frame");
   const [stickySceneTrack, setStickySceneTrack] = useState<StickySceneTrack | null>(null);
@@ -631,6 +667,8 @@ export function useWorkbenchState() {
     setImageSceneTemporalScope,
     canvasView,
     setCanvasView,
+    getLastSplitRatio,
+    getLastCameraRole,
     camera2DTemporalScope,
     setCamera2DTemporalScope,
     stickySceneTrack,
