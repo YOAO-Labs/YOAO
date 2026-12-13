@@ -2,7 +2,9 @@ import type { StageKind } from "../stages/types";
 
 export type ViewportDisplaySurface = StageKind | "camera-subview" | "camera-2d";
 
-export type ViewportDisplayGroup = "annotation" | "overlay" | "media" | "navigation";
+export type ViewportDisplayGroup = "camera3d" | "annotation" | "media" | "navigation";
+
+export type ViewportDisplayPopoverLayout = "inline" | "section";
 
 export type ViewportDisplayControlId =
   | "fillOpacity"
@@ -36,237 +38,321 @@ export type ViewportDisplayControlId =
 export interface ViewportDisplayControlSpec {
   readonly id: ViewportDisplayControlId;
   readonly label: string;
+  readonly iconName: string;
   readonly group: ViewportDisplayGroup;
   readonly surfaces: readonly ViewportDisplaySurface[];
   readonly defaultPinned: Readonly<Partial<Record<ViewportDisplaySurface, boolean>>>;
   readonly priority: number;
+  readonly popoverLayout?: ViewportDisplayPopoverLayout;
 }
 
 export const VIEWPORT_DISPLAY_GROUP_META: Readonly<
   Record<ViewportDisplayGroup, { label: string; order: number }>
 > = {
-  annotation: { label: "标注样式", order: 0 },
-  overlay: { label: "对象浮标", order: 1 },
-  media: { label: "画面与点云", order: 2 },
-  navigation: { label: "视图与导航", order: 3 },
+  camera3d: { label: "3D 联动", order: 0 },
+  annotation: { label: "标注", order: 1 },
+  media: { label: "画面", order: 2 },
+  navigation: { label: "视图", order: 3 },
 };
+
+export function getViewportDisplayGroupLabel(
+  group: ViewportDisplayGroup,
+  surface: ViewportDisplaySurface,
+): string {
+  if (group === "media" && surface === "3d") return "点云";
+  return VIEWPORT_DISPLAY_GROUP_META[group].label;
+}
+
+export function getViewportDisplayGroupOrder(
+  group: ViewportDisplayGroup,
+  surface: ViewportDisplaySurface,
+): number {
+  if (surface === "3d") {
+    if (group === "media") return 0;
+    if (group === "annotation") return 1;
+    if (group === "navigation") return 2;
+  }
+  return VIEWPORT_DISPLAY_GROUP_META[group].order;
+}
+
+export function getViewportDisplayControlLayout(
+  spec: ViewportDisplayControlSpec,
+  surface: ViewportDisplaySurface,
+): ViewportDisplayPopoverLayout {
+  if (spec.id === "neighborOverlay" && surface === "image") return "inline";
+  return spec.popoverLayout ?? "inline";
+}
 
 export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = [
   {
-    id: "fillOpacity",
-    label: "填充透明度",
-    group: "annotation",
-    surfaces: ["image", "video", "camera-2d"],
-    defaultPinned: { image: true, video: true, "camera-2d": true },
-    priority: 85,
-  },
-  {
-    id: "strokeWidth",
-    label: "边框线宽",
-    group: "annotation",
-    surfaces: ["image", "video", "camera-2d"],
-    defaultPinned: { image: true, video: false, "camera-2d": false },
-    priority: 70,
-  },
-  {
-    id: "objectColorMode",
-    label: "对象着色",
-    group: "annotation",
-    surfaces: ["image", "video", "3d", "camera-2d"],
-    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": true },
-    priority: 82,
-  },
-  {
-    id: "cameraSeed3D",
-    label: "3D 种框 (S)",
-    group: "annotation",
-    surfaces: ["camera-2d"],
-    defaultPinned: { "camera-2d": true },
-    priority: 94,
-  },
-  {
-    id: "pointSize",
-    label: "点云点大小",
-    group: "media",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 95,
-  },
-  {
-    id: "pointColor",
-    label: "点云着色",
-    group: "media",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 92,
-  },
-  {
-    id: "zSliceGround",
-    label: "高程与去地面",
-    group: "media",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 89,
-  },
-  {
-    id: "aoiBox",
-    label: "工作区裁剪 (AOI)",
-    group: "media",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 74,
-  },
-  {
-    id: "labelOverlay",
-    label: "标签与浮标",
-    group: "overlay",
-    surfaces: ["image", "video", "3d", "camera-2d"],
-    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": true },
-    priority: 88,
-  },
-  {
     id: "camera3DProjection",
     label: "3D 投影",
-    group: "overlay",
+    iconName: "Cuboid",
+    group: "camera3d",
     surfaces: ["camera-2d"],
     defaultPinned: { "camera-2d": true },
     priority: 98,
+    popoverLayout: "inline",
   },
   {
     id: "cameraPointDensity",
     label: "投影点云",
-    group: "overlay",
+    iconName: "Sparkles",
+    group: "camera3d",
     surfaces: ["camera-2d"],
     defaultPinned: { "camera-2d": true },
     priority: 96,
+    popoverLayout: "section",
   },
   {
-    id: "cuboidHelpers",
-    label: "框体辅助与裁切",
-    group: "overlay",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": true },
-    priority: 86,
-  },
-  {
-    id: "neighborOverlay",
-    label: "邻帧参考",
-    group: "overlay",
-    surfaces: ["image", "3d"],
-    defaultPinned: { image: false, "3d": true },
-    priority: 76,
-  },
-  {
-    id: "videoTrajectory",
-    label: "参考预测与轨迹",
-    group: "overlay",
-    surfaces: ["video"],
-    defaultPinned: { video: true },
-    priority: 80,
-  },
-  {
-    id: "mediaEnhance",
-    label: "画面滤镜",
-    group: "media",
-    surfaces: ["image", "video", "camera-2d"],
-    defaultPinned: { image: true, video: false, "camera-2d": true },
-    priority: 74,
-  },
-  {
-    id: "pixelSampling",
-    label: "像素平滑",
-    group: "media",
-    surfaces: ["image", "video", "camera-2d"],
-    defaultPinned: { image: true, video: false, "camera-2d": false },
-    priority: 66,
-  },
-  {
-    id: "gridOverlay",
-    label: "参考网格",
-    group: "media",
-    surfaces: ["image", "camera-2d"],
-    defaultPinned: { image: false, "camera-2d": false },
-    priority: 52,
-  },
-  {
-    id: "threeDGridAxis",
-    label: "网格与坐标轴",
-    group: "media",
-    surfaces: ["3d"],
-    defaultPinned: { "3d": false },
-    priority: 62,
-  },
-  {
-    id: "focusSelection",
-    label: "选中自动聚焦",
-    group: "navigation",
-    surfaces: ["image", "video", "camera-2d"],
-    defaultPinned: { image: false, video: true, "camera-2d": false },
-    priority: 64,
+    id: "cameraSeed3D",
+    label: "3D 种框 (S)",
+    iconName: "PackagePlus",
+    group: "camera3d",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 94,
+    popoverLayout: "inline",
   },
   {
     id: "cameraAlign3D",
     label: "对齐 3D 视角",
-    group: "navigation",
+    iconName: "Compass",
+    group: "camera3d",
     surfaces: ["camera-2d"],
-    defaultPinned: { "camera-2d": true },
+    defaultPinned: { "camera-2d": false },
     priority: 90,
+    popoverLayout: "inline",
   },
   {
     id: "cameraCalibration",
     label: "标定参数",
-    group: "navigation",
+    iconName: "Aperture",
+    group: "camera3d",
     surfaces: ["camera-2d"],
-    defaultPinned: { "camera-2d": true },
+    defaultPinned: { "camera-2d": false },
     priority: 87,
+    popoverLayout: "inline",
+  },
+  {
+    id: "fillOpacity",
+    label: "填充透明度",
+    iconName: "Droplets",
+    group: "annotation",
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: true, "camera-2d": true },
+    priority: 85,
+    popoverLayout: "inline",
+  },
+  {
+    id: "strokeWidth",
+    label: "边框线宽",
+    iconName: "PenLine",
+    group: "annotation",
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: false, "camera-2d": false },
+    priority: 70,
+    popoverLayout: "inline",
+  },
+  {
+    id: "objectColorMode",
+    label: "对象着色",
+    iconName: "SwatchBook",
+    group: "annotation",
+    surfaces: ["image", "video", "3d", "camera-2d"],
+    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": false },
+    priority: 82,
+    popoverLayout: "section",
+  },
+  {
+    id: "labelOverlay",
+    label: "标签与浮标",
+    iconName: "Tag",
+    group: "annotation",
+    surfaces: ["image", "video", "3d", "camera-2d"],
+    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": false },
+    priority: 88,
+    popoverLayout: "section",
+  },
+  {
+    id: "cuboidHelpers",
+    label: "框体辅助与裁切",
+    iconName: "Ruler",
+    group: "annotation",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": false },
+    priority: 86,
+    popoverLayout: "section",
+  },
+  {
+    id: "neighborOverlay",
+    label: "邻帧参考",
+    iconName: "Layers",
+    group: "annotation",
+    surfaces: ["image", "3d"],
+    defaultPinned: { image: false, "3d": false },
+    priority: 76,
+    popoverLayout: "section",
+  },
+  {
+    id: "videoTrajectory",
+    label: "参考预测与轨迹",
+    iconName: "Route",
+    group: "annotation",
+    surfaces: ["video"],
+    defaultPinned: { video: true },
+    priority: 80,
+    popoverLayout: "section",
+  },
+  {
+    id: "pointSize",
+    label: "点云点大小",
+    iconName: "CircleDot",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 95,
+    popoverLayout: "section",
+  },
+  {
+    id: "pointColor",
+    label: "点云着色",
+    iconName: "Palette",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 92,
+    popoverLayout: "section",
+  },
+  {
+    id: "zSliceGround",
+    label: "高程与去地面",
+    iconName: "Mountain",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": true },
+    priority: 89,
+    popoverLayout: "section",
+  },
+  {
+    id: "aoiBox",
+    label: "工作区裁剪 (AOI)",
+    iconName: "Crop",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": false },
+    priority: 74,
+    popoverLayout: "section",
+  },
+  {
+    id: "threeDGridAxis",
+    label: "网格与坐标轴",
+    iconName: "Axis3d",
+    group: "media",
+    surfaces: ["3d"],
+    defaultPinned: { "3d": false },
+    priority: 62,
+    popoverLayout: "section",
+  },
+  {
+    id: "mediaEnhance",
+    label: "画面滤镜",
+    iconName: "Contrast",
+    group: "media",
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: false, "camera-2d": true },
+    priority: 74,
+    popoverLayout: "section",
+  },
+  {
+    id: "pixelSampling",
+    label: "像素平滑",
+    iconName: "Grid3x3",
+    group: "media",
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: false, video: false, "camera-2d": false },
+    priority: 66,
+    popoverLayout: "inline",
+  },
+  {
+    id: "gridOverlay",
+    label: "像素网格吸附",
+    iconName: "Magnet",
+    group: "media",
+    surfaces: ["image", "camera-2d"],
+    defaultPinned: { image: false, "camera-2d": false },
+    priority: 52,
+    popoverLayout: "inline",
+  },
+  {
+    id: "focusSelection",
+    label: "选中自动聚焦",
+    iconName: "LocateFixed",
+    group: "navigation",
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: false, video: true, "camera-2d": false },
+    priority: 64,
+    popoverLayout: "section",
   },
   {
     id: "followObject",
     label: "锁定与跟随对象",
+    iconName: "Crosshair",
     group: "navigation",
     surfaces: ["3d"],
-    defaultPinned: { "3d": true },
+    defaultPinned: { "3d": false },
     priority: 82,
+    popoverLayout: "section",
   },
   {
     id: "cameraPanels",
     label: "多相机视图",
+    iconName: "Camera",
     group: "navigation",
     surfaces: ["3d"],
     defaultPinned: { "3d": true },
     priority: 90,
+    popoverLayout: "section",
   },
   {
     id: "minimap",
     label: "缩略导航图",
+    iconName: "Map",
     group: "navigation",
     surfaces: ["image", "video", "camera-2d"],
     defaultPinned: { image: false, video: false, "camera-2d": false },
     priority: 58,
+    popoverLayout: "inline",
   },
   {
     id: "cameraDepthHint",
     label: "深度提示",
-    group: "overlay",
+    iconName: "Layers",
+    group: "annotation",
     surfaces: ["camera-subview"],
     defaultPinned: { "camera-subview": true },
     priority: 80,
+    popoverLayout: "inline",
   },
   {
     id: "cameraMoveToPose",
     label: "对齐相机视角",
+    iconName: "Compass",
     group: "navigation",
     surfaces: ["camera-subview"],
     defaultPinned: { "camera-subview": true },
     priority: 90,
+    popoverLayout: "inline",
   },
   {
     id: "cameraEnlarge",
     label: "放大相机",
+    iconName: "Maximize2",
     group: "navigation",
     surfaces: ["camera-subview"],
     defaultPinned: { "camera-subview": true },
     priority: 100,
+    popoverLayout: "inline",
   },
 ];
 
@@ -279,10 +365,7 @@ export interface ViewportDisplayPinMigration {
 }
 
 export const VIEWPORT_DISPLAY_PIN_MIGRATIONS: readonly ViewportDisplayPinMigration[] = [
-  { version: 2, surface: "3d", addDefaultPins: ["cuboidHelpers"] },
   { version: 3, surface: "3d", addDefaultPins: ["zSliceGround"] },
-  { version: 4, surface: "3d", addDefaultPins: ["followObject"] },
-  { version: 5, surface: "3d", addDefaultPins: ["aoiBox"] },
   { version: 6, surface: "image", addDefaultPins: ["objectColorMode"] },
   { version: 6, surface: "video", addDefaultPins: ["objectColorMode"] },
   { version: 7, surface: "3d", addDefaultPins: ["objectColorMode"] },

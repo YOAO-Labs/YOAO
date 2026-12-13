@@ -929,7 +929,10 @@ export function ImageWorkbench({
     [imageScaleRange, setVp, stageGeom.imgH, stageGeom.imgW, stageGeom.vpSize],
   );
   const renderDisplayControl = useCallback(
-    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+    (
+      controlId: ViewportDisplayControlId,
+      { inPopover, controlId: domId }: { inPopover: boolean; controlId?: string },
+    ) => {
       switch (controlId) {
         case "fillOpacity":
           return (
@@ -937,6 +940,7 @@ export function ImageWorkbench({
               value={workbenchConfig.common.fillOpacity}
               onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "strokeWidth":
@@ -945,6 +949,7 @@ export function ImageWorkbench({
               value={workbenchConfig.common.strokeWidth}
               onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "objectColorMode":
@@ -971,6 +976,8 @@ export function ImageWorkbench({
             <PixelSamplingDisplayControl
               smoothImage={workbenchConfig.image.smoothImage}
               lockedFields={lockedFields}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() =>
                 onWorkbenchConfigChange({
                   image: { smoothImage: !workbenchConfig.image.smoothImage },
@@ -985,6 +992,7 @@ export function ImageWorkbench({
               common={workbenchConfig.common}
               onConfigChange={onWorkbenchConfigChange}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "gridOverlay":
@@ -992,6 +1000,8 @@ export function ImageWorkbench({
             <SnapGridDisplayControl
               enabled={workbenchConfig.image.snapToGrid}
               lockedFields={lockedFields}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() =>
                 onWorkbenchConfigChange({
                   image: { snapToGrid: !workbenchConfig.image.snapToGrid },
@@ -1015,6 +1025,8 @@ export function ImageWorkbench({
           return (
             <MinimapDisplayControl
               visible={showMinimap}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() => setShowMinimap((prev) => !prev)}
             />
           );

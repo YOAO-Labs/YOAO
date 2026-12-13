@@ -120,9 +120,61 @@ describe("viewportDisplayRegistry", () => {
     expect(defaults.fillOpacity).toBe(true);
     expect(defaults.mediaEnhance).toBe(true);
     expect(selectVisibleControlIds(controls, defaults, 3)).toEqual([
-      "cameraSeed3D",
       "camera3DProjection",
       "cameraPointDensity",
+      "cameraSeed3D",
     ]);
+    expect(controls.filter((c) => c.group === "camera3d").map((c) => c.id)).toEqual([
+      "camera3DProjection",
+      "cameraPointDensity",
+      "cameraSeed3D",
+      "cameraAlign3D",
+      "cameraCalibration",
+    ]);
+  });
+
+  it("assigns unique icons within every workbench scene and across multimodal 3D + camera-2d split panes", () => {
+    const reservedChromeIcons = new Set([
+      "SlidersHorizontal",
+      "ZoomIn",
+      "ZoomOut",
+      "Maximize",
+      "RotateCcw",
+      "Box",
+      "Image",
+      "Plus",
+      "Columns2",
+      "MoreHorizontal",
+    ]);
+
+    for (const surface of ["image", "video", "3d", "camera-2d"] as const) {
+      const specs = controlsForSurface(surface);
+      const seen = new Map<string, string>();
+      for (const spec of specs) {
+        expect(
+          reservedChromeIcons.has(spec.iconName),
+          `${surface}:${spec.id} collides with chrome icon ${spec.iconName}`,
+        ).toBe(false);
+        expect(
+          seen.has(spec.iconName),
+          `${surface}:${spec.id} duplicates icon ${spec.iconName} already used by ${seen.get(spec.iconName)}`,
+        ).toBe(false);
+        seen.set(spec.iconName, spec.id);
+      }
+    }
+
+    const threeDOnlyIcons = new Map(
+      controlsForSurface("3d")
+        .filter((c) => !c.surfaces.includes("camera-2d"))
+        .map((c) => [c.iconName, c.id]),
+    );
+    for (const camSpec of controlsForSurface("camera-2d").filter(
+      (c) => !c.surfaces.includes("3d"),
+    )) {
+      expect(
+        threeDOnlyIcons.has(camSpec.iconName),
+        `split view collision: camera-2d:${camSpec.id} shares ${camSpec.iconName} with 3d:${threeDOnlyIcons.get(camSpec.iconName)}`,
+      ).toBe(false);
+    }
   });
 });

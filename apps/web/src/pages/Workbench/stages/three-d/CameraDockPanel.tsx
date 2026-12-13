@@ -1,6 +1,6 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Columns2, Contrast, Crosshair, Sparkles } from "lucide-react";
+import { Columns2, Compass, Contrast, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -136,7 +136,7 @@ export const CameraDockPanel = memo(function CameraDockPanel({
                             onMoveToCameraPose(camera.calibration!);
                           }}
                         >
-                          <Crosshair className="size-3.5" />
+                          <Compass className="size-3.5" aria-hidden="true" />
                         </Button>
                       </Tooltip>
                     )}

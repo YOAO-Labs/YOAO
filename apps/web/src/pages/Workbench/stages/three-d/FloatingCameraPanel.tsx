@@ -3,8 +3,8 @@ import type { CSSProperties } from "react";
 import {
   ChevronDown,
   Columns2,
+  Compass,
   Contrast,
-  Crosshair,
   Maximize2,
   RotateCcw,
   Sparkles,
@@ -214,7 +214,7 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
               title="将 3D 主视角对齐到此相机位置"
               aria-label={`对齐 ${name} 3D 视角`}
             >
-              <Crosshair className="size-3" />
+              <Compass className="size-3" aria-hidden="true" />
             </button>
           )}
           {onCyclePointDensity && camProps.calibration && (

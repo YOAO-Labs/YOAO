@@ -316,7 +316,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
 
   test("F1-1 四种轨迹的关键帧、插值与最近 Mask 保持沿用真实时间轴", async ({ page, trackCase }) => {
     await open(page, trackCase);
-    await expect(bar(page)).toContainText("选择轨迹");
+    await expect(actionsTrigger(page)).toBeDisabled();
     const sources = { bbox: "人工", polygon: "AI预测", polyline: "插值记录" };
     for (const kind of ["bbox", "polygon", "polyline"] as const) {
       const track = trackCase.tracks[kind];

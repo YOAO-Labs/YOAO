@@ -568,7 +568,7 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
       await chooseTool(page, "select");
       await expectScope(page, "track");
       await clickPoint(page, [0.94, 0.9]);
-      await expect(page.getByTestId("video-track-context-bar")).toContainText("选择轨迹");
+      await expect(page.getByTestId("video-track-context-bar-actions-trigger")).toBeDisabled();
       await expectScope(page, "track");
     }
     expect(scopeCase.writes).toEqual([]);

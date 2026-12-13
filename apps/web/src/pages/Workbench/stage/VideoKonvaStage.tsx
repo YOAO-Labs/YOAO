@@ -2654,7 +2654,10 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [setVp, size, viewportSize],
     );
     const renderDisplayControl = useCallback(
-      (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+      (
+        controlId: ViewportDisplayControlId,
+        { inPopover, controlId: domId }: { inPopover: boolean; controlId?: string },
+      ) => {
         switch (controlId) {
           case "fillOpacity":
             if (!workbenchCommon || !onWorkbenchConfigChange) return null;
@@ -2663,6 +2666,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 value={workbenchCommon.fillOpacity}
                 onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
                 inPopover={inPopover}
+                controlId={domId}
               />
             );
           case "strokeWidth":
@@ -2672,6 +2676,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
                 value={workbenchCommon.strokeWidth}
                 onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
                 inPopover={inPopover}
+                controlId={domId}
               />
             );
           case "objectColorMode":
@@ -2709,6 +2714,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               <PixelSamplingDisplayControl
                 smoothImage={workbenchImage.smoothImage}
                 lockedFields={lockedFields}
+                inPopover={inPopover}
+                controlId={domId}
                 onToggle={() =>
                   onWorkbenchConfigChange({
                     image: { smoothImage: !workbenchImage.smoothImage },
@@ -2733,6 +2740,8 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             return (
               <MinimapDisplayControl
                 visible={showMinimap}
+                inPopover={inPopover}
+                controlId={domId}
                 onToggle={() => setShowMinimap((prev) => !prev)}
               />
             );

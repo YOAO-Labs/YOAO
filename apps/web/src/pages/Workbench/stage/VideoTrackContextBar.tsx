@@ -93,7 +93,7 @@ export function VideoTrackContextBanners({
           <span
             data-testid="video-track-review-scope"
             data-review-job-id={trackerReview.jobId}
-            className="text-foreground"
+            className="font-sans tabular-nums text-foreground"
           >
             审阅 {trackerReview.scope.instanceIds.length} 个目标 · F{trackerReview.scope.fromFrame}
             –F

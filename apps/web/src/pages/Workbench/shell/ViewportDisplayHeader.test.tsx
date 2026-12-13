@@ -26,7 +26,9 @@ describe("ViewportDisplayHeader", () => {
     expect(screen.queryByTestId("ctrl-grid")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("viewport-display-pin-trigger"));
-    fireEvent.click(screen.getByRole("button", { name: "置顶参考网格" }));
+    expect(screen.getByRole("tab", { name: "标注" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "画面" }));
+    fireEvent.click(screen.getByRole("button", { name: "置顶像素网格吸附" }));
 
     expect(screen.getAllByTestId("ctrl-grid").length).toBeGreaterThanOrEqual(1);
 
@@ -172,6 +174,32 @@ describe("ViewportDisplayHeader", () => {
     fireEvent.click(screen.getByTestId("three-d-track-context-bar-actions-trigger"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /延续到下帧/ }));
     expect(onPropagate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps inline track actions trigger permanently mounted and disabled when no track is selected", () => {
+    window.localStorage.clear();
+    render(
+      <ViewportDisplayHeader
+        surface="3d"
+        userId="context-empty-user"
+        renderControl={() => null}
+        contextSlot={
+          <TrackContextBar
+            inline
+            testId="three-d-track-context-bar"
+            frameLabel="场景帧 F0/1"
+            frameTestId="three-d-track-context-frame"
+            track={null}
+            emptySummary="选择 3D 框查看跨帧状态（共 20 条轨迹）"
+          />
+        }
+      />,
+    );
+
+    const trigger = screen.getByTestId("three-d-track-context-bar-actions-trigger");
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveTextContent("轨迹操作");
+    expect(screen.queryByText(/选择 3D 框/)).toBeNull();
   });
 });
 

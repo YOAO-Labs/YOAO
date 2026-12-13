@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Aperture, Compass, Cuboid, PackagePlus, Sparkles } from "lucide-react";
 import { useStore } from "zustand";
 import { Layer, Rect } from "react-konva";
 import type { ProjectRenderingConfig, ToolBindings } from "@/api/projects";
 import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
+import { Switch } from "@/components/shadcn/ui/switch";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateAnnotation, useDeleteAnnotation, useUpdateAnnotation } from "@/hooks/useTasks";
@@ -27,6 +29,7 @@ import { getMissingRequired } from "../../shell/AttributeForm";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
 import { ManualCreationPopover } from "../../shell/ManualCreationPopover";
 import {
+  DisplaySegmentedChoice,
   ViewportDisplayHeader,
   ViewportHeaderToggle,
   ViewportZoomControl,
@@ -39,6 +42,7 @@ import {
   MediaEnhanceDisplayControl,
   MinimapDisplayControl,
   ObjectColorModeDisplayControl,
+  POPOVER_ACTION_BTN,
   PixelSamplingDisplayControl,
   SnapGridDisplayControl,
   StrokeWidthDisplayControl,
@@ -1301,9 +1305,26 @@ function Camera2DStageImpl({
   }, [active, focusSelectionBehavior, focusSelectionEnabled, selectedId]);
 
   const renderDisplayControl = useCallback(
-    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+    (
+      controlId: ViewportDisplayControlId,
+      { inPopover, controlId: domId }: { inPopover: boolean; controlId?: string },
+    ) => {
       switch (controlId) {
         case "camera3DProjection":
+          if (inPopover) {
+            return (
+              <Switch
+                id={domId}
+                size="sm"
+                checked={effectiveShow3D}
+                disabled={!calibrated}
+                aria-label={domId ? undefined : "3D 投影"}
+                title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
+                onCheckedChange={(checked) => setShow3DProjection(checked)}
+                data-testid="camera-2d-toggle-3d-projection-switch"
+              />
+            );
+          }
           return (
             <ViewportHeaderToggle
               active={effectiveShow3D}
@@ -1313,11 +1334,26 @@ function Camera2DStageImpl({
               title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
               onClick={() => setShow3DProjection((v) => !v)}
             >
-              <Icon name="cube" size={14} />
+              <Cuboid className="size-3.5" aria-hidden="true" />
               <span>3D 投影</span>
             </ViewportHeaderToggle>
           );
         case "cameraPointDensity":
+          if (inPopover) {
+            return (
+              <DisplaySegmentedChoice
+                ariaLabel="投影点云密度"
+                value={effectivePointDensity}
+                columns={4}
+                options={([0, 25, 50, 100] as const).map((density) => ({
+                  value: density,
+                  label: density === 0 ? "关闭" : `${density}%`,
+                  disabled: !calibrated,
+                }))}
+                onChange={(density) => setPointDensity(density)}
+              />
+            );
+          }
           return (
             <ViewportHeaderToggle
               active={effectivePointDensity > 0}
@@ -1331,12 +1367,29 @@ function Camera2DStageImpl({
               }
               onClick={cyclePointDensity}
             >
-              <Icon name="sparkles" size={14} />
+              <Sparkles className="size-3.5" aria-hidden="true" />
               <span>投影点云</span>
               <span className="font-sans tabular-nums">{effectivePointDensity}%</span>
             </ViewportHeaderToggle>
           );
         case "cameraSeed3D":
+          if (inPopover) {
+            return (
+              <Switch
+                id={domId}
+                size="sm"
+                checked={seedMode}
+                disabled={!canSeed3D}
+                aria-label={domId ? undefined : "3D 种框 (S)"}
+                title={seedDisabledReason}
+                onCheckedChange={(checked) => {
+                  setSeedMode(checked);
+                  setSeedDrag(null);
+                }}
+                data-testid="camera-2d-toggle-seed3d-switch"
+              />
+            );
+          }
           return (
             <ViewportHeaderToggle
               active={seedMode}
@@ -1349,11 +1402,25 @@ function Camera2DStageImpl({
                 setSeedDrag(null);
               }}
             >
-              <Icon name="scan" size={14} />
+              <PackagePlus className="size-3.5" aria-hidden="true" />
               <span>3D 种框</span>
             </ViewportHeaderToggle>
           );
         case "cameraAlign3D":
+          if (inPopover) {
+            return (
+              <button
+                id={domId}
+                type="button"
+                disabled={!calibrated || !onAlign3DView}
+                title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
+                onClick={() => onAlign3DView?.()}
+                className={POPOVER_ACTION_BTN}
+              >
+                对齐视角
+              </button>
+            );
+          }
           return (
             <ViewportHeaderToggle
               active={false}
@@ -1363,12 +1430,25 @@ function Camera2DStageImpl({
               title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
               onClick={() => onAlign3DView?.()}
             >
-              <Icon name="crosshair" size={14} />
+              <Compass className="size-3.5" aria-hidden="true" />
               <span>对齐 3D</span>
             </ViewportHeaderToggle>
           );
         case "cameraCalibration":
           if (!onOpenCalibration || calibrationRevision == null) return null;
+          if (inPopover) {
+            return (
+              <button
+                id={domId}
+                type="button"
+                title="查看或微调相机标定参数"
+                onClick={onOpenCalibration}
+                className={POPOVER_ACTION_BTN}
+              >
+                <span className="font-sans tabular-nums">调整 · R{calibrationRevision}</span>
+              </button>
+            );
+          }
           return (
             <ViewportHeaderToggle
               active={false}
@@ -1377,7 +1457,7 @@ function Camera2DStageImpl({
               title="查看或微调相机标定参数"
               onClick={onOpenCalibration}
             >
-              <Icon name="slidersHorizontal" size={14} />
+              <Aperture className="size-3.5" aria-hidden="true" />
               <span className="font-sans tabular-nums">标定 · R{calibrationRevision}</span>
             </ViewportHeaderToggle>
           );
@@ -1387,6 +1467,7 @@ function Camera2DStageImpl({
               value={workbenchConfig.common.fillOpacity}
               onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "strokeWidth":
@@ -1395,6 +1476,7 @@ function Camera2DStageImpl({
               value={workbenchConfig.common.strokeWidth}
               onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "objectColorMode":
@@ -1421,6 +1503,8 @@ function Camera2DStageImpl({
             <PixelSamplingDisplayControl
               smoothImage={workbenchConfig.image.smoothImage}
               lockedFields={lockedFields}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() =>
                 onWorkbenchConfigChange({
                   image: { smoothImage: !workbenchConfig.image.smoothImage },
@@ -1433,6 +1517,8 @@ function Camera2DStageImpl({
             <SnapGridDisplayControl
               enabled={workbenchConfig.image.snapToGrid}
               lockedFields={lockedFields}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() =>
                 onWorkbenchConfigChange({
                   image: { snapToGrid: !workbenchConfig.image.snapToGrid },
@@ -1456,6 +1542,8 @@ function Camera2DStageImpl({
           return (
             <MinimapDisplayControl
               visible={showMinimap}
+              inPopover={inPopover}
+              controlId={domId}
               onToggle={() => setShowMinimap((prev) => !prev)}
             />
           );

@@ -173,4 +173,28 @@ describe("TrackContextBar", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /补关键帧/ }));
     expect(onAddKeyframe).toHaveBeenCalledTimes(1);
   });
+
+  it("renders a disabled permanent track actions trigger in inline VideoTrackContextBar when unselected", () => {
+    render(
+      <ViewportDisplayHeader
+        surface="video"
+        renderControl={() => null}
+        contextSlot={
+          <VideoTrackContextBar
+            inline
+            frameIndex={2}
+            track={null}
+            context={null}
+            onSeekFrame={vi.fn()}
+          />
+        }
+      />,
+    );
+
+    expect(screen.getByTestId("video-track-context-frame")).toHaveTextContent("源帧 F2");
+    const trigger = screen.getByTestId("video-track-context-bar-actions-trigger");
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveTextContent("轨迹操作");
+    expect(screen.queryByText(/选择轨迹查看/)).toBeNull();
+  });
 });

@@ -224,7 +224,10 @@ export function useThreeDDisplayControls({
     colorizeOn && cameraCount > 0 ? "camera_rgb" : baseColorMode;
 
   const renderDisplayControl = useCallback(
-    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+    (
+      controlId: ViewportDisplayControlId,
+      { inPopover, controlId: domId }: { inPopover: boolean; controlId?: string },
+    ) => {
       switch (controlId) {
         case "objectColorMode":
           return <ObjectColorModeDisplayControl inPopover={inPopover} />;
@@ -238,6 +241,7 @@ export function useThreeDDisplayControls({
               pointBudget={pointBudget}
               onChangePointBudget={handleChangePointBudget}
               inPopover={inPopover}
+              controlId={domId}
             />
           );
         case "pointColor":

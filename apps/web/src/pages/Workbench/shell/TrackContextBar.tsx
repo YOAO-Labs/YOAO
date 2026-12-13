@@ -217,7 +217,7 @@ export function TrackContextBar({
         data-workbench-track-context
         role="group"
         aria-label={ariaLabel}
-        className="flex h-full min-w-0 flex-1 flex-nowrap items-center gap-x-1.5 overflow-x-auto text-xs leading-none text-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex h-full min-w-0 flex-1 flex-nowrap items-center gap-x-1.5 overflow-x-clip text-xs leading-none text-foreground"
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
@@ -238,35 +238,53 @@ export function TrackContextBar({
             {frameBadge.label}
           </span>
         )}
-        {track ? (
-          inlineMenuItems.length > 0 ? (
-            <DropdownMenu
-              align="start"
-              panelAriaLabel={ariaLabel}
-              items={inlineMenuItems}
-              trigger={(trigger) => (
-                <button
-                  {...trigger}
-                  type="button"
-                  data-testid={`${testId}-actions-trigger`}
-                  title="展开轨迹跳转与跨帧操作"
-                  className={cn(
-                    "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-xs leading-none text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                    hasActiveAction && "bg-selected",
-                  )}
-                >
+        {track && inlineMenuItems.length > 0 ? (
+          <DropdownMenu
+            align="start"
+            panelAriaLabel={ariaLabel}
+            items={inlineMenuItems}
+            trigger={(trigger) => (
+              <button
+                {...trigger}
+                type="button"
+                data-testid={`${testId}-actions-trigger`}
+                title="展开轨迹跳转与跨帧操作"
+                className={cn(
+                  "inline-flex h-(--sc-ctrl-h-xs) min-w-0 max-w-full shrink items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs leading-none text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                  hasActiveAction && "bg-accent",
+                )}
+              >
+                <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                   {trackSummary}
-                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-                </button>
-              )}
-            />
-          ) : (
-            trackSummary
-          )
+                </span>
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </button>
+            )}
+          />
+        ) : track ? (
+          <button
+            type="button"
+            disabled
+            data-testid={`${testId}-actions-trigger`}
+            aria-label={`${track.className}（当前无可用轨迹操作）`}
+            className="inline-flex h-(--sc-ctrl-h-xs) min-w-0 max-w-full shrink items-center gap-1.5 overflow-hidden rounded-sm px-1.5 text-xs leading-none text-foreground disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+              {trackSummary}
+            </span>
+            <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
         ) : (
-          <span className="truncate whitespace-nowrap text-xs text-muted-foreground">
-            {emptySummary}
-          </span>
+          <button
+            type="button"
+            disabled
+            data-testid={`${testId}-actions-trigger`}
+            aria-label="轨迹操作（未选择轨迹）"
+            className="inline-flex h-(--sc-ctrl-h-xs) min-w-0 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs leading-none font-medium text-muted-foreground disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <span className="whitespace-nowrap">轨迹操作</span>
+            <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+          </button>
         )}
       </div>
     );

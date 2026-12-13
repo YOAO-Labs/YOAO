@@ -85,7 +85,9 @@ describe("workbenchDisplayControls components", () => {
     fireEvent.click(screen.getByRole("button", { name: "仅选中" }));
     expect(onConfigChange).toHaveBeenCalledWith({ common: { labelVisibility: "selected" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "已开启" }));
+    const commentsSwitch = screen.getByRole("switch", { name: "显示评论徽标" });
+    expect(commentsSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(commentsSwitch);
     expect(onConfigChange).toHaveBeenCalledWith({ common: { showAnnotationComments: false } });
   });
 
@@ -154,7 +156,9 @@ describe("workbenchDisplayControls components", () => {
     );
 
     fireEvent.click(screen.getByTestId("viewport-ctl-point-color"));
-    fireEvent.click(screen.getByRole("button", { name: "已关闭" }));
+    const colorizeSwitch = screen.getByRole("switch", { name: "相机 RGB 上色" });
+    expect(colorizeSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(colorizeSwitch);
     expect(onConfigChange).toHaveBeenCalledWith({ pointcloud: { colorizeWithCamera: true } });
 
     fireEvent.click(screen.getByRole("button", { name: "俯视" }));
@@ -186,11 +190,13 @@ describe("workbenchDisplayControls components", () => {
     fireEvent.change(screen.getByLabelText("框体周边范围"), { target: { value: "2.5" } });
     expect(onVicinityMarginChange).toHaveBeenCalledWith(2.5);
 
-    fireEvent.click(screen.getByRole("button", { name: "已关闭" }));
+    const clipSwitch = screen.getByRole("switch", { name: "同步裁切 3D 主视口" });
+    expect(clipSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(clipSwitch);
     expect(onToggleApplyVicinityInMainView).toHaveBeenCalledTimes(1);
   });
 
-  it("toggles hide-ground and z-slice in ThreeDZSliceGroundDisplayControl", () => {
+  it("toggles hide-ground and z-slice via Switch in ThreeDZSliceGroundDisplayControl", () => {
     const onChange = vi.fn();
     const onReset = vi.fn();
     render(
@@ -204,10 +210,9 @@ describe("workbenchDisplayControls components", () => {
     );
 
     fireEvent.click(screen.getByTestId("viewport-ctl-z-slice-ground"));
-    const closedButtons = screen.getAllByRole("button", { name: "已关闭" });
-    fireEvent.click(closedButtons[0]);
+    fireEvent.click(screen.getByRole("switch", { name: "滤除地面点" }));
     expect(onChange).toHaveBeenCalledWith({ hideGround: true });
-    fireEvent.click(closedButtons[1]);
+    fireEvent.click(screen.getByRole("switch", { name: "Z 轴高程切片" }));
     expect(onChange).toHaveBeenCalledWith({ zSliceEnabled: true });
   });
 
@@ -227,7 +232,7 @@ describe("workbenchDisplayControls components", () => {
     expect(getObjectColorModeState()).toEqual({ mode: "class", seed: 2 });
   });
 
-  it("selects 3-way focus behavior and toggles video trajectory display", () => {
+  it("selects 3-way focus behavior and toggles video trajectory display via Switch", () => {
     window.localStorage.clear();
     resetObjectColorModeCacheForTests();
     const onSetEnabled = vi.fn();
@@ -253,7 +258,9 @@ describe("workbenchDisplayControls components", () => {
     expect(onSetEnabled).toHaveBeenCalledWith(true);
 
     fireEvent.click(screen.getByTestId("viewport-ctl-video-trajectory"));
-    fireEvent.click(screen.getByRole("button", { name: "已开启" }));
+    const trajectorySwitch = screen.getByRole("switch", { name: "显示轨迹运动路径" });
+    expect(trajectorySwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(trajectorySwitch);
     expect(onToggleTrajectory).toHaveBeenCalledTimes(1);
   });
 });
