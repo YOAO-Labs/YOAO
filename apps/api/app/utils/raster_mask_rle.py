@@ -26,6 +26,13 @@ def _strict_positive_int(value: Any, name: str) -> int:
     return value
 
 
+def validate_coco_mask_dimensions(width: int, height: int) -> None:
+    _strict_positive_int(width, "width")
+    _strict_positive_int(height, "height")
+    if width > MAX_MASK_DIMENSION or height > MAX_MASK_DIMENSION:
+        raise ValueError(f"mask dimensions must be <= {MAX_MASK_DIMENSION}")
+
+
 def validate_coco_rle(rle: Mapping[str, Any]) -> tuple[int, int, list[int]]:
     if rle.get("encoding") != "coco_rle":
         raise ValueError("encoding must be 'coco_rle'")
@@ -61,10 +68,7 @@ def validate_coco_rle(rle: Mapping[str, Any]) -> tuple[int, int, list[int]]:
 def encode_coco_rle(
     pixels_row_major: Sequence[int], width: int, height: int
 ) -> dict[str, Any]:
-    width = _strict_positive_int(width, "width")
-    height = _strict_positive_int(height, "height")
-    if width > MAX_MASK_DIMENSION or height > MAX_MASK_DIMENSION:
-        raise ValueError(f"mask dimensions must be <= {MAX_MASK_DIMENSION}")
+    validate_coco_mask_dimensions(width, height)
     if len(pixels_row_major) != width * height:
         raise ValueError("pixel buffer length must equal width * height")
     counts: list[int] = []

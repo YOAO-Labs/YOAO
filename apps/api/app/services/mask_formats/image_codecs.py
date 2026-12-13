@@ -10,8 +10,10 @@ from PIL import Image, ImageDraw
 from pycocotools import mask as coco_mask
 
 from app.utils.raster_mask_rle import (
+    MAX_MASK_RUNS,
     decode_coco_rle,
     encode_coco_rle,
+    validate_coco_mask_dimensions,
     validate_coco_rle,
 )
 
@@ -27,6 +29,19 @@ def compress_coco_rle(rle: dict[str, Any]) -> dict[str, Any]:
     if isinstance(raw_counts, bytes):
         raw_counts = raw_counts.decode("ascii")
     return {"size": [height, width], "counts": raw_counts}
+
+
+def _uncompressed_coco_mask(mask: np.ndarray) -> dict[str, Any]:
+    height, width = mask.shape
+    pixels = mask.ravel(order="F")
+    run_ends = np.empty(pixels.size + 1, dtype=bool)
+    run_ends[0] = pixels[0]
+    np.not_equal(pixels[:-1], pixels[1:], out=run_ends[1:-1])
+    run_ends[-1] = True
+    if np.count_nonzero(run_ends) > MAX_MASK_RUNS:
+        raise ValueError(f"mask runs must be <= {MAX_MASK_RUNS}")
+    counts = np.diff(np.flatnonzero(run_ends), prepend=0).tolist()
+    return {"encoding": "coco_rle", "size": [height, width], "counts": counts}
 
 
 def normalize_coco_segmentation_rle(
@@ -47,18 +62,14 @@ def normalize_coco_segmentation_rle(
     if not isinstance(counts, (str, bytes)):
         raise ValueError("RLE counts must be an integer array or compressed string")
     encoded_counts = counts.encode("ascii") if isinstance(counts, str) else counts
+    validate_coco_mask_dimensions(expected_width, expected_height)
     try:
         dense = coco_mask.decode(
             {"size": [expected_height, expected_width], "counts": encoded_counts}
         )
     except Exception as exc:
         raise ValueError("compressed COCO RLE is invalid") from exc
-    flat = np.asarray(dense, dtype=np.uint8).reshape(
-        (expected_height, expected_width), order="C"
-    )
-    return encode_coco_rle(
-        flat.ravel(order="C").tolist(), expected_width, expected_height
-    )
+    return _uncompressed_coco_mask(dense)
 
 
 def rasterize_coco_polygons(
@@ -66,14 +77,14 @@ def rasterize_coco_polygons(
 ) -> dict[str, Any]:
     if not polygons:
         raise ValueError("polygon segmentation must contain at least one ring")
+    validate_coco_mask_dimensions(width, height)
     try:
         encoded = coco_mask.frPyObjects(list(polygons), height, width)
         merged = coco_mask.merge(encoded)
         dense = coco_mask.decode(merged)
     except Exception as exc:
         raise ValueError("polygon segmentation is invalid") from exc
-    pixels = np.asarray(dense, dtype=np.uint8).reshape((height, width), order="C")
-    return encode_coco_rle(pixels.ravel(order="C").tolist(), width, height)
+    return _uncompressed_coco_mask(dense)
 
 
 def rasterize_normalized_polygon(
