@@ -209,6 +209,7 @@ watched_tags = ["*"]
 "POST /api/v1/tasks/{task_id}/annotations/slices/{operation_id}:restore" = { status = "covered" }
 "POST /api/v1/tasks/{task_id}/annotations/propagate-batch" = { status = "covered" }
 "POST /api/v1/tasks/{task_id}/annotations/video/track-compositions" = { status = "covered" }
+"POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track" = { status = "covered" }
 "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/propagate-to-task" = { status = "covered" }
 "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/secondary-inference" = { status = "covered" }
 "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/video/convert-to-bboxes" = { status = "covered" }

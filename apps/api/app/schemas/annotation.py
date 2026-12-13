@@ -217,6 +217,14 @@ class PropagateRequest(BaseModel):
 
     target_task_id: UUID
     override_psr: dict | None = None
+    sensor_scope: Literal["primary", "camera", "all"] | None = None
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self):
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class PropagateResponse(BaseModel):
@@ -227,12 +235,20 @@ class PropagateResponse(BaseModel):
 class PropagateBatchRequest(BaseModel):
     """多目标批量跨帧延续(源 task 走端点路径)。
 
-    annotation_ids=None → 源 task 全部 active box_3d;显式给定时逐条校验
+    annotation_ids=None → 源 task 全部 active 轨迹标注;显式给定时逐条校验
     归属与几何类型,任一不合法整批拒(同一事务,无部分写入)。
     """
 
     target_task_id: UUID
     annotation_ids: list[UUID] | None = None
+    sensor_scope: Literal["primary", "camera", "all"] = "primary"
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self):
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class PropagateBatchItem(BaseModel):
@@ -248,12 +264,20 @@ class PropagateBatchResponse(BaseModel):
 class InterpolateRangeRequest(BaseModel):
     """关键帧区间插值(from task 走端点路径)。
 
-    同一 track_id 的两端帧各有一个 box_3d，区间内每个中间帧生成一个插值框。
+    同一 track_id 的两端帧各有一个可插值轨迹标注，区间内每个中间帧生成一个插值标注。
     插值结果标记 source="interpolated"，便于审核时筛选或批量删除。
     """
 
     track_id: str
     to_task_id: UUID
+    sensor_scope: Literal["primary", "camera", "all"] = "primary"
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self):
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class InterpolateRangeResponse(BaseModel):

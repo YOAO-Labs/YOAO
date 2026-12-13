@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 from yoao.task_workflow_models import (
+    CrossFrameSensorScope,
     TaskPrediction as Prediction,
     TaskPredictionShape as PredictionShape,
 )
@@ -154,6 +155,14 @@ class AnnotationConversionExecuteResponse(_OperationResponse):
 class PropagateRequest(_OperationRequest):
     target_task_id: UUID
     override_psr: dict[str, Any] | None = None
+    sensor_scope: CrossFrameSensorScope | None = None
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self) -> PropagateRequest:
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class PropagateResponse(_OperationResponse):
@@ -164,6 +173,14 @@ class PropagateResponse(_OperationResponse):
 class PropagateBatchRequest(_OperationRequest):
     target_task_id: UUID
     annotation_ids: list[UUID] | None = None
+    sensor_scope: CrossFrameSensorScope = "primary"
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self) -> PropagateBatchRequest:
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class PropagateBatchItem(_OperationResponse):
@@ -179,6 +196,14 @@ class PropagateBatchResponse(_OperationResponse):
 class InterpolateRangeRequest(_OperationRequest):
     track_id: str
     to_task_id: UUID
+    sensor_scope: CrossFrameSensorScope = "primary"
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+
+    @model_validator(mode="after")
+    def _validate_sensor_scope(self) -> InterpolateRangeRequest:
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
+        return self
 
 
 class InterpolateRangeResponse(_OperationResponse):

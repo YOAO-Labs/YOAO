@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import settings
@@ -17,19 +17,31 @@ from app.application.annotation_cross_frame import bind_cross_frame_batch_stager
 from app.db.enums import ProjectRole
 from app.db.models.async_job import AsyncJobStatus
 from app.db.models.task import Task
+from app.modules.labeling.annotation_transfer_contract import (
+    ANNOTATION_TRANSFER_PROTOCOL,
+    ReadCameraLinks,
+)
 from app.services.identity_contracts import IdentityActorFacts
 from app.services import task_access
 from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
 from app.services.annotation_mutation_contract import AnnotationMutationError
 from app.services.audit import AuditAction, AuditService
-from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
+from app.modules.labeling.cross_frame_write_policy import (
+    SCENE_TRACK_2D_GEOMETRY_TYPES,
+    SCENE_TRACK_GEOMETRY_TYPES,
+)
 from app.services.cross_frame_job import (
     CONFLICT_POLICIES,
     CROSS_FRAME_JOB_KINDS,
+    CrossFrameConflictKey,
+    SENSOR_SCOPES,
+    conflict_key_for_annotation,
     plan_frame_conflicts,
+    source_matches_sensor_scope,
     summarize_items,
 )
+from app.services.labeling_annotation_transfer import annotation_transfer_command
 from app.services.labeling_core_read_relations import (
     annotation_row,
     lock_annotation_rows_for_core_read,
@@ -229,6 +241,7 @@ _KNOWN_FAILURE_REASONS = frozenset(
         "annotation_locked",
         "annotation_version_conflict",
         "target_annotation_changed",
+        "camera_role_not_linked",
     }
 )
 
@@ -336,6 +349,12 @@ async def execute_cross_frame_job(
     conflict_policy = str(payload.get("conflict_policy") or "skip_existing")
     if conflict_policy not in CONFLICT_POLICIES:
         raise ValueError(f"unsupported cross-frame conflict_policy: {conflict_policy}")
+    sensor_scope = str(payload.get("sensor_scope") or "primary")
+    if sensor_scope not in SENSOR_SCOPES:
+        raise ValueError(f"unsupported cross-frame sensor_scope: {sensor_scope}")
+    sensor_role = payload.get("sensor_role")
+    if sensor_role is not None and not isinstance(sensor_role, str):
+        raise ValueError("invalid cross-frame sensor_role")
     source_ids = [uuid.UUID(str(source["annotation_id"])) for source in sources]
     expected_versions = {
         uuid.UUID(str(source["annotation_id"])): int(source["version"])
@@ -539,9 +558,11 @@ async def execute_cross_frame_job(
                 or not source_by_id[source_id].is_active
                 or source_by_id[source_id].was_cancelled
                 or source_by_id[source_id].task_id != source_task_id
-                or source_by_id[source_id].sensor_role is not None
-                or (source_by_id[source_id].geometry or {}).get("type")
-                not in SCENE_TRACK_GEOMETRY_TYPES
+                or not source_matches_sensor_scope(
+                    source_by_id[source_id],
+                    sensor_scope=sensor_scope,
+                    sensor_role=sensor_role,
+                )
                 or int(source_by_id[source_id].version or 1)
                 != expected_versions[source_id]
             ]
@@ -552,36 +573,127 @@ async def execute_cross_frame_job(
                     target, status="stale", reason="source_version_changed"
                 )
             else:
-                track_ids = [row.track_id for row in source_rows if row.track_id]
-                existing_by_track: dict[str, list[Any]] = {}
+                camera_roles_needed = {
+                    source_by_id[source_id].sensor_role
+                    for source_id in source_ids
+                    if source_by_id[source_id].sensor_role is not None
+                }
+                linked_camera_roles: set[str] = set()
+                if camera_roles_needed:
+                    link_data = await annotation_transfer_command(
+                        db,
+                        ReadCameraLinks(
+                            schema=ANNOTATION_TRANSFER_PROTOCOL,
+                            operation="read_camera_links",
+                            task_id=target_task_id,
+                            roles=sorted(camera_roles_needed),
+                        ),
+                    )
+                    linked_camera_roles = {row.role for row in link_data.camera_links}
+                eligible_source_ids = [
+                    source_id
+                    for source_id in source_ids
+                    if source_by_id[source_id].sensor_role is None
+                    or source_by_id[source_id].sensor_role in linked_camera_roles
+                ]
+                unlinked_camera_skipped = len(source_ids) - len(eligible_source_ids)
+                if not eligible_source_ids:
+                    completed_by_frame[frame_index] = _terminal_item(
+                        target,
+                        status="skipped",
+                        reason="camera_role_not_linked",
+                        skipped_count=unlinked_camera_skipped,
+                    )
+                    ordered_items = [
+                        completed_by_frame[int(row["frame_index"])]
+                        for row in targets
+                        if int(row["frame_index"]) in completed_by_frame
+                    ]
+                    await _stage_progress_in_tx(
+                        db,
+                        job_id=job_id,
+                        ordered_items=ordered_items,
+                        total=len(targets),
+                        effective_source_versions=expected_versions,
+                    )
+                    await db.commit()
+                    progress_committed = True
+                    continue
+
+                track_ids = [
+                    source_by_id[source_id].track_id
+                    for source_id in eligible_source_ids
+                    if source_by_id[source_id].track_id
+                ]
+                existing_by_track: dict[CrossFrameConflictKey, list[Any]] = {}
                 if track_ids:
+                    existing_stmt = (
+                        select(annotation_row)
+                        .where(annotation_row.task_id == target_task_id)
+                        .where(annotation_row.is_active.is_(True))
+                        .where(annotation_row.was_cancelled.is_(False))
+                        .where(annotation_row.track_id.in_(track_ids))
+                    )
+                    if sensor_scope == "primary":
+                        existing_stmt = existing_stmt.where(
+                            annotation_row.sensor_role.is_(None)
+                        ).where(
+                            annotation_row.geometry["type"].astext.in_(
+                                SCENE_TRACK_GEOMETRY_TYPES
+                            )
+                        )
+                    elif sensor_scope == "camera":
+                        existing_stmt = existing_stmt.where(
+                            annotation_row.sensor_role == sensor_role
+                            if sensor_role is not None
+                            else annotation_row.sensor_role.in_(linked_camera_roles)
+                        ).where(
+                            annotation_row.geometry["type"].astext.in_(
+                                SCENE_TRACK_2D_GEOMETRY_TYPES
+                            )
+                        )
+                    else:
+                        if linked_camera_roles:
+                            existing_stmt = existing_stmt.where(
+                                or_(
+                                    annotation_row.sensor_role.is_(None)
+                                    & annotation_row.geometry["type"].astext.in_(
+                                        SCENE_TRACK_GEOMETRY_TYPES
+                                    ),
+                                    annotation_row.sensor_role.in_(linked_camera_roles)
+                                    & annotation_row.geometry["type"].astext.in_(
+                                        SCENE_TRACK_2D_GEOMETRY_TYPES
+                                    ),
+                                )
+                            )
+                        else:
+                            existing_stmt = existing_stmt.where(
+                                annotation_row.sensor_role.is_(None)
+                            ).where(
+                                annotation_row.geometry["type"].astext.in_(
+                                    SCENE_TRACK_GEOMETRY_TYPES
+                                )
+                            )
                     existing_rows = list(
                         (
                             await db.execute(
-                                select(annotation_row)
-                                .where(annotation_row.task_id == target_task_id)
-                                .where(annotation_row.is_active.is_(True))
-                                .where(annotation_row.was_cancelled.is_(False))
-                                .where(annotation_row.sensor_role.is_(None))
-                                .where(
-                                    annotation_row.geometry["type"].astext.in_(
-                                        SCENE_TRACK_GEOMETRY_TYPES
-                                    )
+                                existing_stmt.order_by(
+                                    annotation_row.created_at, annotation_row.id
                                 )
-                                .where(annotation_row.track_id.in_(track_ids))
-                                .order_by(annotation_row.created_at, annotation_row.id)
                             )
                         ).scalars()
                     )
                     for row in existing_rows:
-                        if row.track_id:
-                            existing_by_track.setdefault(row.track_id, []).append(row)
+                        key = conflict_key_for_annotation(row)
+                        if key is not None:
+                            existing_by_track.setdefault(key, []).append(row)
                 plan = plan_frame_conflicts(
-                    source_ids=source_ids,
+                    source_ids=eligible_source_ids,
                     source_by_id=source_by_id,
                     existing_by_track=existing_by_track,
                     conflict_policy=conflict_policy,
                 )
+                total_skipped = plan.skipped_count + unlinked_camera_skipped
                 if plan.duplicate_track_ids:
                     raise RuntimeError("duplicate_frame_member")
                 if not plan.create_source_ids and not plan.overwrite_specs:
@@ -594,7 +706,7 @@ async def execute_cross_frame_job(
                         target,
                         status="skipped",
                         reason=skip_reason,
-                        skipped_count=plan.skipped_count,
+                        skipped_count=total_skipped,
                         locked_skipped_count=plan.locked_skipped_count,
                         keyframe_skipped_count=plan.keyframe_skipped_count,
                         sample_skipped_count=plan.sample_skipped_count,
@@ -646,6 +758,11 @@ async def execute_cross_frame_job(
                                         "track_id": ann.track_id,
                                         "class_name": ann.class_name,
                                         "propagated": True,
+                                        **(
+                                            {"sensor_role": ann.sensor_role}
+                                            if ann.sensor_role is not None
+                                            else {}
+                                        ),
                                     },
                                 }
                                 for src_id, ann in stage_result.created
@@ -670,6 +787,11 @@ async def execute_cross_frame_job(
                                         "class_name": ann.class_name,
                                         "overwritten": True,
                                         "previous_temporal_role": prev_role,
+                                        **(
+                                            {"sensor_role": ann.sensor_role}
+                                            if ann.sensor_role is not None
+                                            else {}
+                                        ),
                                     },
                                 }
                                 for src_id, ann, prev_role in stage_result.overwritten
@@ -685,7 +807,7 @@ async def execute_cross_frame_job(
                         reason=None,
                         created_count=len(stage_result.created),
                         updated_count=len(stage_result.overwritten),
-                        skipped_count=plan.skipped_count,
+                        skipped_count=total_skipped,
                         locked_skipped_count=plan.locked_skipped_count,
                         keyframe_skipped_count=plan.keyframe_skipped_count,
                         sample_skipped_count=plan.sample_skipped_count,

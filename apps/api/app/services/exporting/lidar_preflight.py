@@ -25,11 +25,17 @@ from app.schemas.export import (
 )
 from app.services import export_execution_context
 from app.services.content_snapshot import ContentError
+from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
 from app.services.exporting import lidar_inputs
-from app.services.exporting.lidar import calibration_is_valid
+from app.services.exporting.lidar import (
+    MULTICAMERA_COCO_ALLOWED_SOURCES,
+    calibration_is_valid,
+    camera_2d_geometry_is_valid,
+)
 from app.services.exporting.lidar_frozen import (
     FrozenLidar,
     SensorCalibrationState,
+    _SensorCalibrationError,
     _metadata_calibration,
 )
 from app.services.project_access import get_workspace_project
@@ -127,24 +133,6 @@ def _box_geometry_is_valid(raw: object) -> bool:
     )
 
 
-def _normalized_bbox_is_valid(raw: object) -> bool:
-    if not isinstance(raw, dict) or raw.get("type") != "bbox":
-        return False
-    try:
-        x, y, width, height = (float(raw[key]) for key in ("x", "y", "w", "h"))
-    except (KeyError, TypeError, ValueError):
-        return False
-    return (
-        all(math.isfinite(value) for value in (x, y, width, height))
-        and x >= 0
-        and y >= 0
-        and width > 0
-        and height > 0
-        and x + width <= 1 + 1e-9
-        and y + height <= 1 + 1e-9
-    )
-
-
 def _source_scene_is_valid(raw: dict) -> bool:
     try:
         sample_count = int(raw.get("nbr_samples"))
@@ -221,7 +209,7 @@ class _RegisteredPreflight:
             raise ContentError("lidar_export_link_conflict")
         return _RegisteredItem(item, source)
 
-    def calibration_states(self, items):
+    def calibration_states(self, items, *, allow_missing: bool = False):
         latest = {}
         for row in sorted(
             self.view.calibrations, key=lambda row: row.revision, reverse=True
@@ -230,11 +218,15 @@ class _RegisteredPreflight:
         states = {}
         for item in items:
             row = latest.get(item.id)
-            calibration = (
-                SensorCalibration.model_validate(row.calibration)
-                if row is not None
-                else _metadata_calibration(_item_metadata(item))
-            )
+            if row is not None:
+                calibration = SensorCalibration.model_validate(row.calibration)
+            else:
+                try:
+                    calibration = _metadata_calibration(_item_metadata(item))
+                except _SensorCalibrationError as exc:
+                    if allow_missing and exc.code == "camera_calibration_missing":
+                        continue
+                    raise
             states[item.id] = SensorCalibrationState(
                 item.id,
                 calibration,
@@ -692,8 +684,8 @@ async def _preflight_lidar_export(
                 for member in frozen.view.annotations
                 if member.task_id in tasks_by_id
                 and member.sensor_role is not None
-                and member.source == "manual"
-                and (member.geometry or {}).get("type") == "bbox"
+                and member.source in MULTICAMERA_COCO_ALLOWED_SOURCES
+                and (member.geometry or {}).get("type") in CAMERA_2D_GEOMETRY_TYPES
                 and member.is_active
                 and not member.was_cancelled
             ]
@@ -709,8 +701,12 @@ async def _preflight_lidar_export(
                                     task_ids[start : start + PREFLIGHT_LINK_CHUNK_SIZE]
                                 ),
                                 annotation_row.sensor_role.is_not(None),
-                                annotation_row.source == "manual",
-                                annotation_row.geometry["type"].as_string() == "bbox",
+                                annotation_row.source.in_(
+                                    MULTICAMERA_COCO_ALLOWED_SOURCES
+                                ),
+                                annotation_row.geometry["type"]
+                                .as_string()
+                                .in_(CAMERA_2D_GEOMETRY_TYPES),
                                 annotation_row.is_active.is_(True),
                                 annotation_row.was_cancelled.is_(False),
                             )
@@ -728,7 +724,7 @@ async def _preflight_lidar_export(
                 LidarExportIssue(
                     code="multicamera_coco_export_too_large",
                     message=(
-                        "多相机 COCO 导出超过 20,000 张图、100,000 个框或 "
+                        "多相机 COCO 导出超过 20,000 张图、100,000 个标注或 "
                         "20 GiB 媒体预算"
                     ),
                 )
@@ -751,9 +747,12 @@ async def _preflight_lidar_export(
                                             ]
                                         ),
                                         annotation_row.sensor_role.is_not(None),
-                                        annotation_row.source == "manual",
-                                        annotation_row.geometry["type"].as_string()
-                                        == "bbox",
+                                        annotation_row.source.in_(
+                                            MULTICAMERA_COCO_ALLOWED_SOURCES
+                                        ),
+                                        annotation_row.geometry["type"]
+                                        .as_string()
+                                        .in_(CAMERA_2D_GEOMETRY_TYPES),
                                         annotation_row.is_active.is_(True),
                                         annotation_row.was_cancelled.is_(False),
                                     )
@@ -839,15 +838,25 @@ async def _preflight_lidar_export(
             }
             try:
                 if frozen:
-                    frozen.calibration_states(list(member_items.values()))
-                else:
+                    checked_states = frozen.calibration_states(
+                        list(member_items.values()), allow_missing=True
+                    )
+                    for state in checked_states.values():
+                        if not calibration_is_valid(
+                            state.calibration.model_dump(mode="json")
+                        ):
+                            raise ValueError("camera calibration is invalid")
+                elif member_items:
                     calibration_records = await AssetsSpatialGateway(
                         db
                     ).read_calibrations(list(member_items))
-                    if len(calibration_records) != len(member_items):
-                        raise ValueError("camera calibration is missing")
                     for record in calibration_records:
-                        state = normalize_calibration_record(record)
+                        try:
+                            state = normalize_calibration_record(record)
+                        except SpatialFailure as exc:
+                            if exc.code == "camera_calibration_missing":
+                                continue
+                            raise
                         if not calibration_is_valid(
                             state.calibration.model_dump(mode="json")
                         ):
@@ -856,7 +865,7 @@ async def _preflight_lidar_export(
                 add_issue(
                     LidarExportIssue(
                         code="multicamera_coco_calibration_invalid",
-                        message="人工相机框关联的当前相机标定无效",
+                        message="相机标注关联的当前相机标定无效",
                     )
                 )
 
@@ -871,34 +880,45 @@ async def _preflight_lidar_export(
                 linked_item = links_by_task.get(task.id, {}).get(
                     str(member.sensor_role)
                 )
+                has_member_cal = (
+                    member.calibration_revision is not None
+                    or member.calibration_digest is not None
+                )
+                member_cal_valid = not has_member_cal or (
+                    member.calibration_revision is not None
+                    and member.calibration_revision >= 1
+                    and isinstance(member.calibration_digest, str)
+                    and len(member.calibration_digest) == 64
+                    and all(
+                        char in "0123456789abcdef"
+                        for char in member.calibration_digest.lower()
+                    )
+                )
                 if (
                     linked_item is None
                     or member.sensor_dataset_item_id != linked_item.id
                     or member.project_id != project_id
-                    or member.scene_track_id is None
-                    or not member.track_id
                     or member.sensor_visibility is None
-                    or member.calibration_revision is None
-                    or member.calibration_revision < 1
-                    or not isinstance(member.calibration_digest, str)
-                    or len(member.calibration_digest) != 64
-                    or any(
-                        char not in "0123456789abcdef"
-                        for char in member.calibration_digest.lower()
-                    )
+                    or (member.scene_track_id is not None and not member.track_id)
+                    or not member_cal_valid
                 ):
                     add_issue(
                         LidarExportIssue(
                             code="multicamera_coco_member_context_invalid",
-                            message=f"人工相机框 {member.id} 的传感器上下文不闭合",
+                            message=f"相机标注 {member.id} 的传感器上下文不闭合",
                             **common,
                         )
                     )
-                if not _normalized_bbox_is_valid(member.geometry):
+                if not camera_2d_geometry_is_valid(member.geometry):
+                    geom_type = (member.geometry or {}).get("type")
                     add_issue(
                         LidarExportIssue(
-                            code="multicamera_coco_bbox_invalid",
-                            message=f"人工相机框 {member.id} 的归一化 bbox 无效",
+                            code=(
+                                "multicamera_coco_bbox_invalid"
+                                if geom_type == "bbox"
+                                else "multicamera_coco_geometry_invalid"
+                            ),
+                            message=f"相机标注 {member.id} 的归一化 2D 几何无效",
                             **common,
                         )
                     )
@@ -906,33 +926,48 @@ async def _preflight_lidar_export(
                     add_issue(
                         LidarExportIssue(
                             code="multicamera_coco_category_unknown",
-                            message=f"人工相机框 {member.id} 的类别不在项目类别表中",
+                            message=f"相机标注 {member.id} 的类别不在项目类别表中",
                             **common,
                         )
                     )
-                parents = parents_by_key.get(
-                    (member.task_id, member.scene_track_id), []
-                )
-                scene_track = scene_tracks.get(member.scene_track_id)
-                parent_valid = (
-                    len(parents) == 1
-                    and parents[0].project_id == project_id
-                    and parents[0].class_name == member.class_name
-                    and parents[0].track_id == member.track_id
-                    and scene_track is not None
-                    and scene_track.project_id == project_id
-                    and scene_track.retired_at is None
-                    and scene_track.class_name == member.class_name
-                    and scene_track.track_id == member.track_id
-                )
-                if not parent_valid:
-                    add_issue(
-                        LidarExportIssue(
-                            code="multicamera_coco_parent_invalid",
-                            message=f"人工相机框 {member.id} 缺少一致的活跃 3D 主成员",
-                            **common,
-                        )
+                if member.scene_track_id is not None:
+                    scene_track = scene_tracks.get(member.scene_track_id)
+                    track_base_valid = (
+                        scene_track is not None
+                        and scene_track.project_id == project_id
+                        and scene_track.retired_at is None
+                        and scene_track.class_name == member.class_name
+                        and scene_track.track_id == member.track_id
                     )
+                    if (
+                        track_base_valid
+                        and scene_track is not None
+                        and scene_track.owner_sensor_role is not None
+                    ):
+                        parent_valid = (
+                            scene_track.owner_sensor_role == member.sensor_role
+                        )
+                    else:
+                        parents = parents_by_key.get(
+                            (member.task_id, member.scene_track_id), []
+                        )
+                        parent_valid = track_base_valid and (
+                            len(parents) == 0
+                            or (
+                                len(parents) == 1
+                                and parents[0].project_id == project_id
+                                and parents[0].class_name == member.class_name
+                                and parents[0].track_id == member.track_id
+                            )
+                        )
+                    if not parent_valid:
+                        add_issue(
+                            LidarExportIssue(
+                                code="multicamera_coco_parent_invalid",
+                                message=f"相机标注 {member.id} 关联的 SceneTrack 状态不一致",
+                                **common,
+                            )
+                        )
 
         async def verify_camera_asset(
             item: DatasetItem, common: dict
@@ -1034,10 +1069,13 @@ async def _preflight_lidar_export(
     calibration_states = {}
     if (needs_kitti or needs_nuscenes) and camera_items:
         if frozen:
-            try:
-                calibration_states = frozen.calibration_states(camera_items)
-            except (ValueError, TypeError):
-                calibration_states = {}
+            for item in camera_items:
+                try:
+                    calibration_states.update(
+                        frozen.calibration_states([item], allow_missing=True)
+                    )
+                except (ValueError, TypeError):
+                    continue
         else:
             for record in await AssetsSpatialGateway(db).read_calibrations(
                 [item.id for item in camera_items]

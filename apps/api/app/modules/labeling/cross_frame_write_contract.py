@@ -22,14 +22,62 @@ from pydantic import (
 )
 
 from .cross_frame_write_policy import (
+    CAMERA_2D_GEOMETRY_TYPES,
     INTERPOLATABLE_GEOMETRY_TYPES,
     PROPAGATABLE_GEOMETRY_TYPES,
+    SCENE_TRACK_2D_GEOMETRY_TYPES,
     SCENE_TRACK_GEOMETRY_TYPES,
 )
 from .scene_track_domain_contract import SceneTrackRecord
 
 CROSS_FRAME_WRITE_PROTOCOL = "aap-labeling-cross-frame-writes/v1"
 CROSS_FRAME_WRITE_FUNCTION = "yoao_labeling_v1.cross_frame_write_command(jsonb)"
+
+SensorVisibility: TypeAlias = Literal["visible", "occluded", "truncated", "unknown"]
+
+
+def _validate_camera_role(role: str | None) -> None:
+    if role is not None and (
+        not role.startswith("camera_") or not (8 <= len(role) <= 50)
+    ):
+        raise ValueError("camera sensor_role must start with camera_ (8..50 chars)")
+
+
+def _validate_camera_context(
+    *,
+    sensor_role: str | None,
+    sensor_dataset_item_id: uuid.UUID | None,
+    sensor_visibility: str | None,
+    calibration_revision: int | None,
+    calibration_digest: str | None,
+    geometry_type: str,
+    allowed_camera_geometries: frozenset[str],
+    annotation_type: str | None = None,
+) -> None:
+    _validate_camera_role(sensor_role)
+    if sensor_role is None:
+        if (
+            sensor_dataset_item_id is not None
+            or sensor_visibility is not None
+            or calibration_revision is not None
+            or calibration_digest is not None
+        ):
+            raise ValueError("non-camera annotation cannot carry camera context")
+        return
+    if sensor_dataset_item_id is None or sensor_visibility is None:
+        raise ValueError(
+            "camera annotation requires sensor_dataset_item_id and sensor_visibility"
+        )
+    if (calibration_revision is None) != (calibration_digest is None):
+        raise ValueError(
+            "calibration_revision and calibration_digest must be paired or both null"
+        )
+    if geometry_type not in allowed_camera_geometries:
+        raise ValueError(
+            f"camera cross-frame write does not support geometry type '{geometry_type}'"
+        )
+    if annotation_type is not None and annotation_type != geometry_type:
+        raise ValueError("camera annotation_type must match geometry type")
 
 
 class _ClosedModel(BaseModel):
@@ -58,6 +106,12 @@ class CrossFrameSourceFence(_ClosedModel):
     target_track_id: StrictStr | None
     expected_scene_track_id: uuid.UUID | None
     expected_temporal_role: Literal["keyframe", "derived", "sample"]
+    expected_sensor_role: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def check_sensor_role(self):
+        _validate_camera_role(self.expected_sensor_role)
+        return self
 
 
 class CrossFrameTargetWrite(_ClosedModel):
@@ -74,6 +128,27 @@ class CrossFrameTargetWrite(_ClosedModel):
     track_id: StrictStr | None
     attributes: dict[str, object]
     temporal_role: Literal["derived", "sample"]
+    sensor_role: StrictStr | None = None
+    sensor_dataset_item_id: uuid.UUID | None = None
+    sensor_visibility: SensorVisibility | None = None
+    calibration_revision: StrictInt | None = Field(default=None, ge=1)
+    calibration_digest: StrictStr | None = Field(
+        default=None, min_length=64, max_length=64
+    )
+
+    @model_validator(mode="after")
+    def check_camera_context(self):
+        _validate_camera_context(
+            sensor_role=self.sensor_role,
+            sensor_dataset_item_id=self.sensor_dataset_item_id,
+            sensor_visibility=self.sensor_visibility,
+            calibration_revision=self.calibration_revision,
+            calibration_digest=self.calibration_digest,
+            geometry_type=str(self.geometry.get("type") or ""),
+            allowed_camera_geometries=CAMERA_2D_GEOMETRY_TYPES,
+            annotation_type=self.annotation_type,
+        )
+        return self
 
 
 class CrossFrameTargetOverwrite(_ClosedModel):
@@ -87,6 +162,26 @@ class CrossFrameTargetOverwrite(_ClosedModel):
     geometry: dict[str, object]
     track_id: StrictStr = Field(min_length=1)
     temporal_role: Literal["derived"]
+    sensor_role: StrictStr | None = None
+    sensor_dataset_item_id: uuid.UUID | None = None
+    sensor_visibility: SensorVisibility | None = None
+    calibration_revision: StrictInt | None = Field(default=None, ge=1)
+    calibration_digest: StrictStr | None = Field(
+        default=None, min_length=64, max_length=64
+    )
+
+    @model_validator(mode="after")
+    def check_camera_context(self):
+        _validate_camera_context(
+            sensor_role=self.sensor_role,
+            sensor_dataset_item_id=self.sensor_dataset_item_id,
+            sensor_visibility=self.sensor_visibility,
+            calibration_revision=self.calibration_revision,
+            calibration_digest=self.calibration_digest,
+            geometry_type=str(self.geometry.get("type") or ""),
+            allowed_camera_geometries=SCENE_TRACK_2D_GEOMETRY_TYPES,
+        )
+        return self
 
 
 class CrossFrameSceneTrackEnsure(_ClosedModel):
@@ -96,6 +191,12 @@ class CrossFrameSceneTrackEnsure(_ClosedModel):
     class_name: StrictStr
     frames: list[StrictInt]
     interval_source: Literal["derived"]
+    owner_sensor_role: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def check_owner_sensor_role(self):
+        _validate_camera_role(self.owner_sensor_role)
+        return self
 
 
 _CrossFrameWriteOperation: TypeAlias = Literal[
@@ -184,6 +285,8 @@ class CrossFrameWriteCommand(_Command):
                     raise ValueError("propagated geometry type must match its source")
                 if target.track_id != source.target_track_id:
                     raise ValueError("propagated track id must match its source")
+                if target.sensor_role != source.expected_sensor_role:
+                    raise ValueError("propagated sensor_role must match its source")
             for overwrite in self.target_overwrites:
                 source = source_by_id[overwrite.source_annotation_id]
                 if source.geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
@@ -192,6 +295,8 @@ class CrossFrameWriteCommand(_Command):
                     )
                 if (overwrite.geometry.get("type") or "") != source.geometry_type:
                     raise ValueError("overwritten geometry type must match its source")
+                if overwrite.sensor_role != source.expected_sensor_role:
+                    raise ValueError("overwritten sensor_role must match its source")
                 if (
                     source.expected_track_id is None
                     or source.expected_track_id != source.target_track_id
@@ -218,6 +323,10 @@ class CrossFrameWriteCommand(_Command):
             if any(
                 track.track_id != source.target_track_id
                 or track.class_name != source.class_name
+                or (
+                    track.owner_sensor_role is not None
+                    and track.owner_sensor_role != source.expected_sensor_role
+                )
                 for track, source in zip(
                     self.scene_tracks, expected_tracks, strict=True
                 )
@@ -225,10 +334,16 @@ class CrossFrameWriteCommand(_Command):
                 raise ValueError("SceneTrack ensure does not match its source")
         else:
             endpoint_type = self.source_annotations[0].geometry_type
-            if endpoint_type not in INTERPOLATABLE_GEOMETRY_TYPES or any(
-                source.geometry_type != endpoint_type
-                or source.expected_track_id != source.target_track_id
-                for source in self.source_annotations
+            endpoint_sensor_role = self.source_annotations[0].expected_sensor_role
+            if (
+                endpoint_type not in INTERPOLATABLE_GEOMETRY_TYPES
+                or (endpoint_sensor_role is not None and endpoint_type == "box_3d")
+                or any(
+                    source.geometry_type != endpoint_type
+                    or source.expected_sensor_role != endpoint_sensor_role
+                    or source.expected_track_id != source.target_track_id
+                    for source in self.source_annotations
+                )
             ):
                 raise ValueError(
                     "interpolation endpoints must share an interpolatable track"
@@ -236,6 +351,7 @@ class CrossFrameWriteCommand(_Command):
             if len(self.scene_tracks) != 1 or any(
                 target.track_id != self.source_annotations[0].target_track_id
                 or target.geometry.get("type") != endpoint_type
+                or target.sensor_role != endpoint_sensor_role
                 for target in self.target_annotations
             ):
                 raise ValueError("interpolation writes require their SceneTrack")
@@ -245,6 +361,10 @@ class CrossFrameWriteCommand(_Command):
                 != self.source_annotations[0].target_track_id
                 or self.scene_tracks[0].class_name
                 != self.source_annotations[0].class_name
+                or (
+                    self.scene_tracks[0].owner_sensor_role is not None
+                    and self.scene_tracks[0].owner_sensor_role != endpoint_sensor_role
+                )
             ):
                 raise ValueError("interpolation SceneTrack ensure does not match")
         return self
@@ -433,6 +553,9 @@ def cross_frame_write_schema() -> dict[str, object]:
             "operations": ["propagate", "propagate_batch", "interpolate_range"],
             "table_access": {
                 "public.tasks": {"select": ["id", "project_id", "version"]},
+                "public.task_dataset_item_links": {
+                    "select": ["task_id", "role", "dataset_item_id"]
+                },
                 "public.annotations": {
                     "select": [
                         "id",
@@ -483,6 +606,11 @@ def cross_frame_write_schema() -> dict[str, object]:
                         "track_id",
                         "temporal_role",
                         "attributes",
+                        "sensor_dataset_item_id",
+                        "sensor_role",
+                        "sensor_visibility",
+                        "calibration_revision",
+                        "calibration_digest",
                     ],
                     "update": [
                         "geometry",
@@ -492,6 +620,10 @@ def cross_frame_write_schema() -> dict[str, object]:
                         "track_id",
                         "scene_track_id",
                         "temporal_role",
+                        "sensor_dataset_item_id",
+                        "sensor_visibility",
+                        "calibration_revision",
+                        "calibration_digest",
                         "version",
                         "updated_at",
                     ],

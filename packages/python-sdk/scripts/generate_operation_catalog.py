@@ -1220,9 +1220,14 @@ for _namespace, _methods, _note in [
         "Explicit rate/cooldown-gated generation retry, HTTP202 with a Celery identifier, not necessarily an AsyncJob. Do not pass that identifier to jobs.wait or treat acceptance as ready media.",
     ),
     (
+        "annotations",
+        "link_track",
+        "Links or unlinks a camera 2D annotation against a scene track using expected_version and optional expected_track_revision CAS checks; requires annotations:write and editable task authority.",
+    ),
+    (
         "cross_frame_jobs",
         "list create retry_failed",
-        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique box_3d sources. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames.",
+        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique sources across the selected sensor_scope. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames.",
     ),
     (
         "task_locks",

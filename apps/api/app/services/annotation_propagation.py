@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.db.models.task import Task
 from app.modules.labeling.video_bbox_editing_policy import (
@@ -42,3 +42,8 @@ class _PropagateContext:
     pose_src: object | None = None
     pose_dst: object | None = None
     _box3d_resolved: bool = False
+    target_camera_links: dict[str, uuid.UUID] = field(default_factory=dict)
+    target_camera_calibrations: dict[str, tuple[int | None, str | None]] = field(
+        default_factory=dict
+    )
+    _resolved_camera_roles: set[str] = field(default_factory=set)

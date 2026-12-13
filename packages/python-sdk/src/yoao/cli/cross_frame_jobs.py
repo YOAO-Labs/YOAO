@@ -51,15 +51,21 @@ def create(
     with cli_errors(json_output):
         body = read_json_body(body_path, CrossFrameJobCreateRequest)
         if body.conflict_policy == "overwrite":
+            scope_hint = (
+                "existing annotations including keyframes and samples; "
+                "other modalities are not synced"
+                if body.sensor_scope != "primary"
+                else "existing 3D boxes including keyframes and samples; "
+                "linked 2D camera boxes are not synced"
+            )
             prompt = (
                 "Queue cross-frame propagation with conflict_policy='overwrite' "
-                "(overwrites existing 3D boxes including keyframes and samples; "
-                "linked 2D camera boxes are not synced)?"
+                f"(overwrites {scope_hint})?"
             )
         elif body.conflict_policy == "overwrite_derived":
             prompt = (
                 "Queue cross-frame propagation with conflict_policy='overwrite_derived' "
-                "(overwrites derived 3D boxes while protecting keyframes, samples, and locked boxes)?"
+                "(overwrites derived boxes while protecting keyframes, samples, and locked boxes)?"
             )
         else:
             prompt = "Queue this cross-frame propagation job?"

@@ -13,7 +13,6 @@ from app.db.models.annotation import Annotation
 from app.db.models.task import Task
 from app.db.models.user import User
 from app.schemas.annotation import (
-    AnnotationOut,
     InterpolateRangeRequest,
     InterpolateRangeResponse,
     PropagateBatchItem,
@@ -162,6 +161,8 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                 target_task_id=target_task.id,
                 user_id=self._actor.id,
                 override_psr=payload.override_psr,
+                sensor_scope=payload.sensor_scope,
+                sensor_role=payload.sensor_role,
             )
             await TaskLockService(self._db).heartbeat(target_task.id, self._actor.id)
             await AuditService.log(
@@ -180,12 +181,19 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                     "motion_compensated": motion_compensated,
                     "track_id": new_annotation.track_id,
                     "class_name": new_annotation.class_name,
+                    **(
+                        {"sensor_role": new_annotation.sensor_role}
+                        if new_annotation.sensor_role is not None
+                        else {}
+                    ),
                 },
             )
             await self._db.commit()
             await _refresh_annotation(self._db, new_annotation)
             return PropagateResponse(
-                annotation=AnnotationOut.model_validate(new_annotation),
+                annotation=await self._annotations.serialize_annotation_out(
+                    new_annotation
+                ),
                 motion_compensated=motion_compensated,
             )
         except (HTTPException, TaskWorkflowError) as exc:
@@ -219,6 +227,8 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                 target_task_id=target_task.id,
                 annotation_ids=payload.annotation_ids,
                 user_id=self._actor.id,
+                sensor_scope=payload.sensor_scope,
+                sensor_role=payload.sensor_role,
             )
             await TaskLockService(self._db).heartbeat(target_task.id, self._actor.id)
             await AuditService.log(
@@ -233,6 +243,12 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                     "source_task_id": str(self._source_task.id),
                     "propagated_batch": True,
                     "motion_compensated": motion_compensated,
+                    "sensor_scope": payload.sensor_scope,
+                    **(
+                        {"sensor_role": payload.sensor_role}
+                        if payload.sensor_role is not None
+                        else {}
+                    ),
                     "count": len(results),
                     "created_annotation_ids": [str(ann.id) for _, ann in results],
                 },
@@ -240,13 +256,18 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
             await self._db.commit()
             for _, annotation in results:
                 await _refresh_annotation(self._db, annotation)
+            serialized = await self._annotations.serialize_annotations_out(
+                [annotation for _, annotation in results]
+            )
             return PropagateBatchResponse(
                 items=[
                     PropagateBatchItem(
                         source_annotation_id=source_annotation_id,
-                        annotation=AnnotationOut.model_validate(annotation),
+                        annotation=out,
                     )
-                    for source_annotation_id, annotation in results
+                    for (source_annotation_id, _), out in zip(
+                        results, serialized, strict=True
+                    )
                 ],
                 motion_compensated=motion_compensated,
             )
@@ -302,6 +323,8 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                 from_task_id=self._source_task.id,
                 to_task_id=target_task.id,
                 user_id=self._actor.id,
+                sensor_scope=payload.sensor_scope,
+                sensor_role=payload.sensor_role,
                 assert_task_editable=assert_middle_task_editable,
                 assert_task_visible=assert_middle_task_visible,
                 lock_task_for_write=lock_middle_task_for_write,
@@ -318,6 +341,12 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
                     "interpolate_range": True,
                     "track_id": payload.track_id,
                     "to_task_id": str(target_task.id),
+                    "sensor_scope": payload.sensor_scope,
+                    **(
+                        {"sensor_role": payload.sensor_role}
+                        if payload.sensor_role is not None
+                        else {}
+                    ),
                     "motion_compensated": motion_compensated,
                     "created": len(created),
                     "created_annotation_ids": [
@@ -330,9 +359,7 @@ class _AnnotationCrossFrameSqlAdapter(AnnotationCrossFramePort):
             for annotation in created:
                 await _refresh_annotation(self._db, annotation)
             return InterpolateRangeResponse(
-                annotations=[
-                    AnnotationOut.model_validate(annotation) for annotation in created
-                ],
+                annotations=await self._annotations.serialize_annotations_out(created),
                 motion_compensated=motion_compensated,
                 skipped_frames=skipped_frames,
             )

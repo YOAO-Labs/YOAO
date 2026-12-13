@@ -189,6 +189,7 @@ class FrozenExportService(ExportService):
                 track_id=row.track_id,
                 scene_name=self.frozen.scenes_by_id[row.scene_id].name,
                 class_name=row.class_name,
+                owner_sensor_role=getattr(row, "owner_sensor_role", None),
                 presence_mode=row.presence_mode,
                 attributes=row.attributes or {},
                 attributes_meta=row.attributes_meta or {},

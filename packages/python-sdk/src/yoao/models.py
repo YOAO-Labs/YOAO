@@ -224,6 +224,9 @@ class TaskPage(CursorPage[Task]):
     """tasks.list 纯游标响应; 首页默认返回 total, 续页按 include_total 返回。"""
 
 
+SensorVisibility = Literal["visible", "occluded", "truncated", "unknown"]
+
+
 class Annotation(_SDKModel):
     id: UUID
     task_id: UUID
@@ -234,9 +237,30 @@ class Annotation(_SDKModel):
     geometry: dict[str, Any]
     confidence: float | None = None
     group_id: int | None = None
+    track_id: str | None = None
+    scene_track_id: UUID | None = None
+    sensor_dataset_item_id: UUID | None = None
+    sensor_role: str | None = None
+    sensor_visibility: SensorVisibility | None = None
+    calibration_revision: int | None = None
+    calibration_digest: str | None = None
+    calibration_stale: bool | None = None
+    temporal_role: Literal["keyframe", "derived", "sample"] | None = None
     is_active: bool = True
     version: int = 1
     created_at: datetime | None = None
+
+
+class AnnotationLinkTrackRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        allow_inf_nan=False,
+        protected_namespaces=("model_validate", "model_dump"),
+    )
+
+    target_scene_track_id: UUID | None = None
+    expected_version: int = Field(ge=1)
+    expected_track_revision: int | None = Field(default=None, ge=1)
 
 
 FeedbackKind = Literal["issue", "comment", "reject", "bug"]

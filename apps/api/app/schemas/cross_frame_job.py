@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 
 CrossFrameConflictPolicy = Literal["skip_existing", "overwrite_derived", "overwrite"]
+CrossFrameSensorScope = Literal["primary", "camera", "all"]
 
 
 class CrossFrameJobCreate(BaseModel):
@@ -19,6 +20,8 @@ class CrossFrameJobCreate(BaseModel):
     start_frame: int = Field(ge=0)
     end_frame: int = Field(ge=0)
     conflict_policy: CrossFrameConflictPolicy = "skip_existing"
+    sensor_scope: CrossFrameSensorScope = "primary"
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
 
     @model_validator(mode="after")
     def validate_scope_and_range(self):
@@ -32,6 +35,8 @@ class CrossFrameJobCreate(BaseModel):
             raise ValueError("all scope must not include annotation_ids")
         if len(set(self.annotation_ids)) != len(self.annotation_ids):
             raise ValueError("annotation_ids must be unique")
+        if self.sensor_scope == "primary" and self.sensor_role is not None:
+            raise ValueError("sensor_role cannot be set when sensor_scope is 'primary'")
         return self
 
 

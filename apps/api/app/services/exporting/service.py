@@ -1221,6 +1221,7 @@ class ExportService:
                     track_id=track.track_id,
                     scene_name=scene_name,
                     class_name=track.class_name,
+                    owner_sensor_role=track.owner_sensor_role,
                     presence_mode=track.presence_mode,
                     attributes=track.attributes or {},
                     attributes_meta=track.attributes_meta or {},

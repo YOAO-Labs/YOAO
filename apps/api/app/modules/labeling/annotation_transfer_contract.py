@@ -54,12 +54,26 @@ class ResolveVideoSequence(_Command):
     target: StrictStr
 
 
+def _validate_owner_sensor_role(value: str | None) -> None:
+    if value is not None and (
+        not value.startswith("camera_") or not (8 <= len(value) <= 50)
+    ):
+        raise ValueError("owner_sensor_role must start with camera_ (8..50 chars)")
+
+
 class ReadImportCameraFacts(_Command):
     operation: Literal["read_import_camera_facts"]
     task_id: uuid.UUID
-    track_id: StrictStr
+    track_id: StrictStr | None
     sensor_role: StrictStr
     overwrite: StrictBool
+    annotation_type: StrictStr | None = None
+    owner_sensor_role: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def check_owner_sensor_role(self):
+        _validate_owner_sensor_role(self.owner_sensor_role)
+        return self
 
 
 class PurgeImportedAnnotations(_Command):
@@ -90,6 +104,12 @@ class ImportedAnnotation(_ClosedModel):
     calibration_digest: StrictStr | None
     scene_id: uuid.UUID | None
     frame_index: StrictInt | None
+    owner_sensor_role: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def check_owner_sensor_role(self):
+        _validate_owner_sensor_role(self.owner_sensor_role)
+        return self
 
 
 class CreateImportedAnnotation(_Command, ImportedAnnotation):
@@ -119,6 +139,12 @@ class ReplaceImportedSceneTrack(_Command):
     attributes: dict[str, object]
     attributes_meta: dict[str, object]
     presence_mode: Literal["inferred", "explicit"]
+    owner_sensor_role: StrictStr | None = None
+
+    @model_validator(mode="after")
+    def check_owner_sensor_role(self):
+        _validate_owner_sensor_role(self.owner_sensor_role)
+        return self
 
 
 class CreateConversionPlan(_Command):

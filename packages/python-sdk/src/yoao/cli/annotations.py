@@ -28,13 +28,24 @@ def list_(
     video_segment_id: str | None = typer.Option(
         None, "--video-segment-id", help="视频片段 ID"
     ),
+    sensor_role: str | None = typer.Option(
+        None, "--sensor-role", help="按相机 sensor_role 筛选"
+    ),
+    include_camera_members: bool = typer.Option(
+        False,
+        "--include-camera-members",
+        help="同时包含关联相机 2D 成员标注",
+    ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """列出任务标注，可按视频片段筛选。"""
+    """列出任务标注，可按视频片段或相机角色筛选。"""
     with cli_errors(json_output):
         with get_client(json_output) as client:
             annotations = client.annotations.list(
-                task_id, video_segment_id=video_segment_id
+                task_id,
+                video_segment_id=video_segment_id,
+                sensor_role=sensor_role,
+                include_camera_members=True if include_camera_members else None,
             )
     if json_output:
         print_json([annotation.model_dump(mode="json") for annotation in annotations])

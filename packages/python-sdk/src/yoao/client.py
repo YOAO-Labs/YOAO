@@ -129,6 +129,7 @@ from yoao.models import (
     AnnotationFeedbackCreate,
     AnnotationFeedbackPatch,
     AnnotationFeedbackReply,
+    AnnotationLinkTrackRequest,
     ApiKey,
     ApiKeyCreated,
     Batch,
@@ -172,6 +173,7 @@ from yoao.models import (
     ProjectStats,
     ReviewClaim,
     CapabilityDrift,
+    SensorVisibility,
     ServicePool,
     ServicePoolRuntimeSnapshot,
     ServicePoolTopology,
@@ -870,7 +872,12 @@ class Annotations:
         self._http = http
 
     def list(
-        self, task_id: IdLike, *, video_segment_id: IdLike | None = None
+        self,
+        task_id: IdLike,
+        *,
+        video_segment_id: IdLike | None = None,
+        sensor_role: str | None = None,
+        include_camera_members: bool | None = None,
     ) -> list[Annotation]:
         resp = self._http.request(
             "GET",
@@ -879,7 +886,9 @@ class Annotations:
                 {
                     "video_segment_id": (
                         str(video_segment_id) if video_segment_id is not None else None
-                    )
+                    ),
+                    "sensor_role": sensor_role,
+                    "include_camera_members": include_camera_members,
                 }
             ),
         )
@@ -891,6 +900,10 @@ class Annotations:
         annotation_type: str,
         geometry: dict[str, Any],
         class_name: str | None = None,
+        *,
+        sensor_role: str | None = None,
+        sensor_visibility: SensorVisibility | None = None,
+        scene_track_id: IdLike | None = None,
         **kwargs: Any,
     ) -> Annotation:
         body = _drop_none(
@@ -898,6 +911,11 @@ class Annotations:
                 "annotation_type": annotation_type,
                 "geometry": geometry,
                 "class_name": class_name,
+                "sensor_role": sensor_role,
+                "sensor_visibility": sensor_visibility,
+                "scene_track_id": (
+                    str(scene_track_id) if scene_track_id is not None else None
+                ),
                 **kwargs,
             }
         )
@@ -905,10 +923,55 @@ class Annotations:
         return Annotation.model_validate(resp.json())
 
     def update(
-        self, task_id: IdLike, annotation_id: IdLike, **fields: Any
+        self,
+        task_id: IdLike,
+        annotation_id: IdLike,
+        *,
+        sensor_visibility: SensorVisibility | None = None,
+        confirm_calibration: bool | None = None,
+        if_match: int | None = None,
+        **fields: Any,
     ) -> Annotation:
+        payload = {
+            **fields,
+            **_drop_none(
+                {
+                    "sensor_visibility": sensor_visibility,
+                    "confirm_calibration": confirm_calibration,
+                }
+            ),
+        }
+        headers = {"If-Match": str(if_match)} if if_match is not None else None
         resp = self._http.request(
-            "PATCH", f"/tasks/{task_id}/annotations/{annotation_id}", json=fields
+            "PATCH",
+            f"/tasks/{task_id}/annotations/{annotation_id}",
+            json=payload,
+            headers=headers,
+        )
+        return Annotation.model_validate(resp.json())
+
+    def link_track(
+        self,
+        task_id: IdLike,
+        annotation_id: IdLike,
+        *,
+        expected_version: int,
+        target_scene_track_id: IdLike | None = None,
+        expected_track_revision: int | None = None,
+    ) -> Annotation:
+        """Link or unlink a camera 2D annotation against a scene track using CAS versions."""
+        payload = AnnotationLinkTrackRequest.model_validate(
+            {
+                "target_scene_track_id": target_scene_track_id,
+                "expected_version": expected_version,
+                "expected_track_revision": expected_track_revision,
+            }
+        ).model_dump(mode="json", exclude_none=True)
+        payload.setdefault("target_scene_track_id", None)
+        resp = self._http.request(
+            "POST",
+            f"/tasks/{task_id}/annotations/{annotation_id}/link-track",
+            json=payload,
         )
         return Annotation.model_validate(resp.json())
 

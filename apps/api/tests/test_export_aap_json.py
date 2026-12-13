@@ -693,6 +693,7 @@ async def test_export_aap_json_preserves_scene_track_presence_intervals(
             "track_id": "trk-export-gap",
             "scene_name": scene.name,
             "class_name": "car",
+            "owner_sensor_role": None,
             "presence_mode": "explicit",
             "attributes": {},
             "attributes_meta": {},

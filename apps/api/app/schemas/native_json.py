@@ -16,6 +16,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
+
 SCHEMA_VERSION = "2.0"
 
 
@@ -39,7 +41,7 @@ class AnnotationEntry(BaseModel):
     source: str | None = None
     track_id: str | None = Field(default=None, max_length=64)
     temporal_role: Literal["keyframe", "derived", "sample"] | None = None
-    sensor_role: str | None = Field(default=None, max_length=50, pattern=r"^camera_")
+    sensor_role: str | None = Field(default=None, max_length=50, pattern=r"^camera_.+")
     sensor_visibility: Literal["visible", "occluded", "truncated", "unknown"] | None = (
         None
     )
@@ -51,23 +53,26 @@ class AnnotationEntry(BaseModel):
 
     @model_validator(mode="after")
     def validate_sensor_member(self):
-        sensor_values = (
-            self.sensor_role,
-            self.sensor_visibility,
-            self.calibration_revision,
-            self.calibration_digest,
-        )
-        if any(value is not None for value in sensor_values) and not all(
-            value is not None for value in sensor_values
-        ):
+        if self.sensor_role is None:
+            if (
+                self.sensor_visibility is not None
+                or self.calibration_revision is not None
+                or self.calibration_digest is not None
+            ):
+                raise ValueError(
+                    "非相机标注不得携带 sensor_visibility、calibration_revision 或 calibration_digest"
+                )
+            return self
+        if self.sensor_visibility is None:
+            raise ValueError("相机标注须同时提供 sensor_role 与 sensor_visibility")
+        if (self.calibration_revision is None) != (self.calibration_digest is None):
             raise ValueError(
-                "相机成员须同时提供 sensor_role、sensor_visibility、"
-                "calibration_revision 和 calibration_digest"
+                "相机标注的 calibration_revision 与 calibration_digest 须同时提供或同时为空"
             )
-        if self.sensor_role is not None and (
-            self.geometry.get("type") != "bbox" or self.track_id is None
-        ):
-            raise ValueError("相机成员的 geometry 须为 bbox，且必须提供 track_id")
+        if self.geometry.get("type") not in CAMERA_2D_GEOMETRY_TYPES:
+            raise ValueError(
+                "相机标注仅支持 2D 矢量几何类型（bbox / rotated_bbox / polygon / multi_polygon / polyline / keypoint）"
+            )
         return self
 
     model_config = ConfigDict(extra="ignore")
@@ -106,6 +111,9 @@ class SceneTrackEntry(BaseModel):
     track_id: str = Field(min_length=1, max_length=64)
     scene_name: str | None = None
     class_name: str = Field(min_length=1, max_length=100)
+    owner_sensor_role: str | None = Field(
+        default=None, max_length=50, pattern=r"^camera_.+"
+    )
     presence_mode: Literal["inferred", "explicit"] = "explicit"
     attributes: dict[str, Any] = Field(default_factory=dict)
     attributes_meta: dict[str, Any] = Field(default_factory=dict)

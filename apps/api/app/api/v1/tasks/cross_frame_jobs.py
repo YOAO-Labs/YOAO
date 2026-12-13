@@ -18,11 +18,19 @@ from app.db.models.task import Task
 from app.db.models.user import User
 from app.deps import get_db, get_current_user
 from yoao_workspace_contract.access import ProjectAccess
+from app.modules.labeling.annotation_transfer_contract import (
+    ANNOTATION_TRANSFER_PROTOCOL,
+    ReadCameraLinks,
+)
 from app.schemas.async_job import AsyncJobOut
 from app.schemas.cross_frame_job import CrossFrameJobCreate, CrossFrameJobListResponse
 from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
 from app.services.jobs_domain_query_data import JobsDomainQueryPostgresData
+from app.services.labeling_annotation_transfer import (
+    AnnotationTransferRejected,
+    annotation_transfer_command,
+)
 from app.services.cross_frame_job import (
     CONTRACT_VERSION,
     CROSS_FRAME_JOB_KINDS,
@@ -196,6 +204,31 @@ async def _create_job(
             status_code=409, detail="range has no visible editable target frames"
         )
 
+    if data.sensor_role is not None:
+        try:
+            link_data = await annotation_transfer_command(
+                db,
+                ReadCameraLinks(
+                    schema=ANNOTATION_TRANSFER_PROTOCOL,
+                    operation="read_camera_links",
+                    task_id=source_task.id,
+                    roles=[data.sensor_role],
+                ),
+            )
+        except AnnotationTransferRejected as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"reason": exc.reason, "message": str(exc)},
+            ) from exc
+        if not any(row.role == data.sensor_role for row in link_data.camera_links):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": "camera_role_not_linked",
+                    "message": f"camera role '{data.sensor_role}' is not linked to source task",
+                },
+            )
+
     source_rows = await load_source_annotations(
         db,
         source_task_id=source_task.id,
@@ -203,6 +236,8 @@ async def _create_job(
         annotation_ids=source_ids_override
         if source_ids_override is not None
         else data.annotation_ids,
+        sensor_scope=data.sensor_scope,
+        sensor_role=data.sensor_role,
     )
     payload = {
         "contract_version": CONTRACT_VERSION,
@@ -216,6 +251,8 @@ async def _create_job(
         "start_frame": data.start_frame,
         "end_frame": data.end_frame,
         "conflict_policy": data.conflict_policy,
+        "sensor_scope": data.sensor_scope,
+        "sensor_role": data.sensor_role,
         "sources": snapshot_sources(source_rows),
         "targets": targets,
         "total_frames": len(targets),
@@ -348,6 +385,8 @@ async def retry_cross_frame_job(
             start_frame=min(frames),
             end_frame=max(frames),
             conflict_policy=str(payload.get("conflict_policy") or "skip_existing"),
+            sensor_scope=str(payload.get("sensor_scope") or "primary"),
+            sensor_role=payload.get("sensor_role"),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(

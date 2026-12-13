@@ -119,6 +119,7 @@ class SceneTimelineTrackSpan(_SDKModel):
 class SceneTimelineTrackSummary(_SDKModel):
     track_id: str
     class_name: str
+    owner_sensor_role: str | None = None
     spans: list[SceneTimelineTrackSpan] = Field(default_factory=list)
     keyframes: list[int] = Field(default_factory=list)
 
@@ -162,6 +163,7 @@ class SceneTrackDetail(_SDKModel):
     scene_name: str | None = None
     track_id: str
     class_name: str
+    owner_sensor_role: str | None = None
     presence_mode: Literal["inferred", "explicit"]
     attributes: dict[str, Any] = Field(default_factory=dict)
     attributes_meta: dict[str, Any] = Field(default_factory=dict)

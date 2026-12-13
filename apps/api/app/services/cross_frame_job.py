@@ -9,11 +9,14 @@ import uuid
 from typing import Any, Iterable, Mapping
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.annotation import Annotation
-from app.modules.labeling.cross_frame_write_policy import SCENE_TRACK_GEOMETRY_TYPES
+from app.modules.labeling.cross_frame_write_policy import (
+    SCENE_TRACK_2D_GEOMETRY_TYPES,
+    SCENE_TRACK_GEOMETRY_TYPES,
+)
 from app.services.labeling_core_read_relations import annotation_row
 from app.services.labeling_cross_frame_writes import CrossFrameOverwriteSpec
 
@@ -25,7 +28,38 @@ CROSS_FRAME_JOB_KINDS = frozenset({JOB_KIND, SCENE_JOB_KIND})
 ACTIVE_STATUSES = ("pending", "running")
 RETRYABLE_ITEM_STATUSES = frozenset({"failed", "stale"})
 CONFLICT_POLICIES = frozenset({"skip_existing", "overwrite_derived", "overwrite"})
+SENSOR_SCOPES = frozenset({"primary", "camera", "all"})
 MAX_SOURCE_ANNOTATIONS = 500
+
+CrossFrameConflictKey = tuple[str, str, str]
+
+
+def conflict_key_for_annotation(ann: Annotation) -> CrossFrameConflictKey | None:
+    if not ann.track_id:
+        return None
+    if ann.sensor_role is None:
+        return (ann.track_id, "", "")
+    geom_type = str((ann.geometry or {}).get("type") or ann.annotation_type or "")
+    return (ann.track_id, ann.sensor_role, geom_type)
+
+
+def source_matches_sensor_scope(
+    row: Annotation,
+    *,
+    sensor_scope: str,
+    sensor_role: str | None,
+) -> bool:
+    geom_type = (row.geometry or {}).get("type")
+    if row.sensor_role is None:
+        return (
+            sensor_scope in {"primary", "all"}
+            and geom_type in SCENE_TRACK_GEOMETRY_TYPES
+        )
+    if sensor_scope not in {"camera", "all"}:
+        return False
+    if sensor_role is not None and row.sensor_role != sensor_role:
+        return False
+    return geom_type in SCENE_TRACK_2D_GEOMETRY_TYPES
 
 
 def cross_frame_job_kind_for_project(data_type: str | None) -> str:
@@ -47,7 +81,7 @@ def plan_frame_conflicts(
     *,
     source_ids: list[uuid.UUID],
     source_by_id: Mapping[uuid.UUID, Annotation],
-    existing_by_track: Mapping[str, list[Annotation]],
+    existing_by_track: Mapping[CrossFrameConflictKey, list[Annotation]],
     conflict_policy: str,
 ) -> CrossFrameTargetPlan:
     if conflict_policy not in CONFLICT_POLICIES:
@@ -63,8 +97,9 @@ def plan_frame_conflicts(
 
     for source_id in source_ids:
         src = source_by_id[source_id]
+        conflict_key = conflict_key_for_annotation(src)
         track_id = src.track_id
-        matches = existing_by_track.get(track_id, []) if track_id else []
+        matches = existing_by_track.get(conflict_key, []) if conflict_key else []
         if not matches:
             create_source_ids.append(source_id)
             continue
@@ -123,15 +158,45 @@ async def load_source_annotations(
     source_task_id: uuid.UUID,
     scope: str,
     annotation_ids: list[uuid.UUID],
+    sensor_scope: str = "primary",
+    sensor_role: str | None = None,
 ) -> list[Annotation]:
     stmt = (
         select(annotation_row)
         .where(annotation_row.task_id == source_task_id)
         .where(annotation_row.is_active.is_(True))
         .where(annotation_row.was_cancelled.is_(False))
-        .where(annotation_row.sensor_role.is_(None))
-        .where(annotation_row.geometry["type"].astext.in_(SCENE_TRACK_GEOMETRY_TYPES))
     )
+    if sensor_scope == "primary":
+        stmt = stmt.where(annotation_row.sensor_role.is_(None)).where(
+            annotation_row.geometry["type"].astext.in_(SCENE_TRACK_GEOMETRY_TYPES)
+        )
+    elif sensor_scope == "camera":
+        stmt = stmt.where(
+            annotation_row.sensor_role == sensor_role
+            if sensor_role is not None
+            else annotation_row.sensor_role.is_not(None)
+        ).where(
+            annotation_row.geometry["type"].astext.in_(SCENE_TRACK_2D_GEOMETRY_TYPES)
+        )
+    else:
+        camera_filter = (
+            annotation_row.sensor_role == sensor_role
+            if sensor_role is not None
+            else annotation_row.sensor_role.is_not(None)
+        )
+        stmt = stmt.where(
+            or_(
+                annotation_row.sensor_role.is_(None)
+                & annotation_row.geometry["type"].astext.in_(
+                    SCENE_TRACK_GEOMETRY_TYPES
+                ),
+                camera_filter
+                & annotation_row.geometry["type"].astext.in_(
+                    SCENE_TRACK_2D_GEOMETRY_TYPES
+                ),
+            )
+        )
     if scope == "selected":
         stmt = stmt.where(annotation_row.id.in_(annotation_ids))
     rows = list(
@@ -193,6 +258,8 @@ def singleflight_key(payload: dict[str, Any]) -> str:
             "start_frame",
             "end_frame",
             "conflict_policy",
+            "sensor_scope",
+            "sensor_role",
             "sources",
             "targets",
             "parent_job_id",

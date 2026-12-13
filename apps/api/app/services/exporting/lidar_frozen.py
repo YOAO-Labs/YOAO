@@ -22,6 +22,8 @@ from app.schemas.native_json import SceneTrackEntry, SceneTrackIntervalEntry
 from app.services.content_snapshot import ContentError
 from app.services.exporting.service import ExportService, _export_annotation_copy
 from app.modules.assets_catalog.spatial_values import calibration_digest
+from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
+from app.services.exporting.lidar import MULTICAMERA_COCO_ALLOWED_SOURCES
 from yoao_workspace_contract import derive_attribute_keys, derive_classes_list
 
 
@@ -142,7 +144,7 @@ class FrozenLidar:
         for row in self.annotations:
             if (
                 row.sensor_role is not None
-                and (row.geometry or {}).get("type") == "bbox"
+                and (row.geometry or {}).get("type") in CAMERA_2D_GEOMETRY_TYPES
             ):
                 self.camera_members_by_task[row.task_id].append(row)
             if row.class_name in classes:
@@ -195,7 +197,7 @@ class FrozenLidar:
                 member.sensor_dataset_item_id
                 for members in self.camera_members_by_task.values()
                 for member in members
-                if member.source == "manual"
+                if member.source in MULTICAMERA_COCO_ALLOWED_SOURCES
                 and member.sensor_dataset_item_id in camera_ids
             }
             for identifier in needed:
@@ -204,7 +206,12 @@ class FrozenLidar:
                     continue
                 row = latest.get(identifier)
                 if row is None:
-                    calibration = _metadata_calibration(item.metadata)
+                    try:
+                        calibration = _metadata_calibration(item.metadata)
+                    except _SensorCalibrationError as exc:
+                        if exc.code == "camera_calibration_missing":
+                            continue
+                        raise
                     states[identifier] = SensorCalibrationState(
                         identifier, calibration, 1, calibration_digest(calibration)
                     )
@@ -309,6 +316,7 @@ class FrozenExportService(ExportService):
                 track_id=row.track_id,
                 scene_name=self.frozen.scenes_by_id[row.scene_id].name,
                 class_name=row.class_name,
+                owner_sensor_role=getattr(row, "owner_sensor_role", None),
                 presence_mode=row.presence_mode,
                 attributes=row.attributes or {},
                 attributes_meta=row.attributes_meta or {},

@@ -30,6 +30,8 @@ class TaskContext:
         limit: int = 200,
         cursor: str | None = None,
         video_segment_id: IdLike | None = None,
+        sensor_role: str | None = None,
+        include_camera_members: bool | None = None,
     ) -> TaskAnnotationPage:
         """Read one keyset page; video collaboration callers pass the exact segment."""
         resp = self._http.request(
@@ -42,6 +44,8 @@ class TaskContext:
                     "video_segment_id": (
                         str(video_segment_id) if video_segment_id is not None else None
                     ),
+                    "sensor_role": sensor_role,
+                    "include_camera_members": include_camera_members,
                 }
             ),
         )

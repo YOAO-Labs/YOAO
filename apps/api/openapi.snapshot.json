@@ -11793,6 +11793,29 @@
             "title": "Scope",
             "type": "string"
           },
+          "sensor_role": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "pattern": "^camera_.+",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Role"
+          },
+          "sensor_scope": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "camera",
+              "all"
+            ],
+            "title": "Sensor Scope",
+            "type": "string"
+          },
           "start_frame": {
             "minimum": 0.0,
             "title": "Start Frame",
@@ -25545,8 +25568,31 @@
         "type": "object"
       },
       "InterpolateRangeRequest": {
-        "description": "关键帧区间插值(from task 走端点路径)。\n\n同一 track_id 的两端帧各有一个 box_3d，区间内每个中间帧生成一个插值框。\n插值结果标记 source=\"interpolated\"，便于审核时筛选或批量删除。",
+        "description": "关键帧区间插值(from task 走端点路径)。\n\n同一 track_id 的两端帧各有一个可插值轨迹标注，区间内每个中间帧生成一个插值标注。\n插值结果标记 source=\"interpolated\"，便于审核时筛选或批量删除。",
         "properties": {
+          "sensor_role": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "pattern": "^camera_.+",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Role"
+          },
+          "sensor_scope": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "camera",
+              "all"
+            ],
+            "title": "Sensor Scope",
+            "type": "string"
+          },
           "to_task_id": {
             "format": "uuid",
             "title": "To Task Id",
@@ -46348,7 +46394,7 @@
         "type": "object"
       },
       "PropagateBatchRequest": {
-        "description": "多目标批量跨帧延续(源 task 走端点路径)。\n\nannotation_ids=None → 源 task 全部 active box_3d;显式给定时逐条校验\n归属与几何类型,任一不合法整批拒(同一事务,无部分写入)。",
+        "description": "多目标批量跨帧延续(源 task 走端点路径)。\n\nannotation_ids=None → 源 task 全部 active 轨迹标注;显式给定时逐条校验\n归属与几何类型,任一不合法整批拒(同一事务,无部分写入)。",
         "properties": {
           "annotation_ids": {
             "anyOf": [
@@ -46364,6 +46410,29 @@
               }
             ],
             "title": "Annotation Ids"
+          },
+          "sensor_role": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "pattern": "^camera_.+",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Role"
+          },
+          "sensor_scope": {
+            "default": "primary",
+            "enum": [
+              "primary",
+              "camera",
+              "all"
+            ],
+            "title": "Sensor Scope",
+            "type": "string"
           },
           "target_task_id": {
             "format": "uuid",
@@ -46410,6 +46479,35 @@
               }
             ],
             "title": "Override Psr"
+          },
+          "sensor_role": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "pattern": "^camera_.+",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Role"
+          },
+          "sensor_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "primary",
+                  "camera",
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Scope"
           },
           "target_task_id": {
             "format": "uuid",

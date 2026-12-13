@@ -52,10 +52,12 @@ from app.modules.assets_catalog.spatial_values import SensorCalibration
 from app.modules.assets_catalog.spatial_values import FramePose
 from app.modules.assets_catalog.spatial_contract import (
     GetSceneRequest,
+    SpatialFailure,
     SpatialItem,
     SpatialScene,
     normalize_calibration_record,
 )
+from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
 from app.services.exporting.service import (
     ExportService,
     UnsupportedExportError,
@@ -66,6 +68,7 @@ from app.modules.assets_catalog.spatial_values import AxisFrame
 from app.services.exporting.lidar import (
     LidarCameraExportCtx,
     LidarFrameExportCtx,
+    MULTICAMERA_COCO_ALLOWED_SOURCES,
     MulticameraCocoImageCtx,
     NuScenesSensorExportCtx,
     build_multicamera_coco,
@@ -1315,7 +1318,9 @@ async def _build_lidar_export_zip(
                             .where(annotation_row.task_id.in_(task_ids))
                             .where(annotation_row.sensor_role.is_not(None))
                             .where(
-                                annotation_row.geometry["type"].as_string() == "bbox"
+                                annotation_row.geometry["type"]
+                                .as_string()
+                                .in_(CAMERA_2D_GEOMETRY_TYPES)
                             )
                             .where(annotation_row.is_active.is_(True))
                             .where(annotation_row.was_cancelled.is_(False))
@@ -1345,8 +1350,8 @@ async def _build_lidar_export_zip(
                     member.sensor_dataset_item_id
                     for members in camera_members_by_task.values()
                     for member in members
-                    if member.source == "manual"
-                    and (member.geometry or {}).get("type") == "bbox"
+                    if member.source in MULTICAMERA_COCO_ALLOWED_SOURCES
+                    and (member.geometry or {}).get("type") in CAMERA_2D_GEOMETRY_TYPES
                     and member.sensor_dataset_item_id in camera_items_by_id
                 }
                 if member_item_ids:
@@ -1360,10 +1365,16 @@ async def _build_lidar_export_zip(
                         calibration_records = await AssetsSpatialGateway(
                             svc.db
                         ).read_calibrations(sorted(member_item_ids, key=str))
-                        multicamera_calibration_states = {
-                            record.dataset_item_id: normalize_calibration_record(record)
-                            for record in calibration_records
-                        }
+                        multicamera_calibration_states = {}
+                        for record in calibration_records:
+                            try:
+                                multicamera_calibration_states[
+                                    record.dataset_item_id
+                                ] = normalize_calibration_record(record)
+                            except SpatialFailure as exc:
+                                if exc.code == "camera_calibration_missing":
+                                    continue
+                                raise
             axis_by_task = (
                 (
                     {task.id: lidar_media.axis_convention(task.id) for task in tasks}
@@ -1531,10 +1542,11 @@ async def _build_lidar_export_zip(
                         members = [
                             member
                             for member in task_members
-                            if member.source == "manual"
+                            if member.source in MULTICAMERA_COCO_ALLOWED_SOURCES
                             and member.sensor_role == role
                             and member.sensor_dataset_item_id == item.id
-                            and (member.geometry or {}).get("type") == "bbox"
+                            and (member.geometry or {}).get("type")
+                            in CAMERA_2D_GEOMETRY_TYPES
                         ]
                         source_basename = os.path.basename(item.file_path)
                         rel_path = f"images/{role}/{task.id}/{source_basename}"
@@ -1838,11 +1850,16 @@ async def _build_lidar_export_zip(
                             "negative_images": (
                                 result.image_count - len(annotated_image_ids)
                             ),
-                            "manual_bbox_count": result.annotation_count,
+                            "annotation_count": result.annotation_count,
+                            "manual_bbox_count": result.annotations_by_geometry_type.get(
+                                "bbox", 0
+                            ),
                             "derived_bbox_count": 0,
+                            "derived_projection_fallback": False,
                             "stale_relation_count": result.stale_relation_count,
                             "images_by_role": result.images_by_role,
                             "annotations_by_role": result.annotations_by_role,
+                            "annotations_by_geometry_type": result.annotations_by_geometry_type,
                         },
                         ensure_ascii=False,
                         indent=2,

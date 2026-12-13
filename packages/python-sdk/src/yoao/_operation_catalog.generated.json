@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 803,
+  "operation_count": 804,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -26478,6 +26478,34 @@
               }
             ]
           }
+        },
+        {
+          "name": "sensor_role",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Sensor Role",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^camera_.+"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_camera_members",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Camera Members",
+            "type": "boolean",
+            "default": false
+          }
         }
       ],
       "responses": {
@@ -26576,6 +26604,34 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        {
+          "name": "sensor_role",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Sensor Role",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50,
+                "pattern": "^camera_.+"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "include_camera_members",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Include Camera Members",
+            "type": "boolean",
+            "default": false
           }
         }
       ],
@@ -51588,6 +51644,76 @@
       }
     },
     {
+      "name": "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track",
+      "method": "POST",
+      "path": "/api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track",
+      "operation_id": "link_annotation_track_api_v1_tasks__task_id__annotations__annotation_id__link_track_post",
+      "summary": "Link Annotation Track",
+      "description": null,
+      "tags": [
+        "tasks"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "annotations.link_track"
+      ],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Task Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "annotation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Annotation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnotationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AnnotationLinkTrackRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/propagate-to-task",
       "method": "POST",
       "path": "/api/v1/tasks/{task_id}/annotations/{annotation_id}/propagate-to-task",
@@ -57839,6 +57965,27 @@
           "default": null
         },
         {
+          "name": "sensor_role",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "sensor_visibility",
+          "kind": "keyword_only",
+          "annotation": "SensorVisibility | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "scene_track_id",
+          "kind": "keyword_only",
+          "annotation": "IdLike | None",
+          "required": false,
+          "default": null
+        },
+        {
           "name": "kwargs",
           "kind": "var_keyword",
           "annotation": "Any",
@@ -57949,6 +58096,63 @@
       ]
     },
     {
+      "name": "annotations.link_track",
+      "module": "yoao.client",
+      "class": "Annotations",
+      "method": "link_track",
+      "parameters": [
+        {
+          "name": "task_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "annotation_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "expected_version",
+          "kind": "keyword_only",
+          "annotation": "int",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "target_scene_track_id",
+          "kind": "keyword_only",
+          "annotation": "IdLike | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "expected_track_revision",
+          "kind": "keyword_only",
+          "annotation": "int | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "Annotation",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track"
+      ],
+      "api_operations": [
+        "POST /api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track"
+      ],
+      "calls": [],
+      "external_http": false,
+      "constraints": [
+        "Links or unlinks a camera 2D annotation against a scene track using expected_version and optional expected_track_revision CAS checks; requires annotations:write and editable task authority."
+      ]
+    },
+    {
       "name": "annotations.list",
       "module": "yoao.client",
       "class": "Annotations",
@@ -57965,6 +58169,20 @@
           "name": "video_segment_id",
           "kind": "keyword_only",
           "annotation": "IdLike | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "sensor_role",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_camera_members",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
           "required": false,
           "default": null
         }
@@ -58002,6 +58220,27 @@
           "kind": "positional_or_keyword",
           "annotation": "IdLike",
           "required": true,
+          "default": null
+        },
+        {
+          "name": "sensor_visibility",
+          "kind": "keyword_only",
+          "annotation": "SensorVisibility | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "confirm_calibration",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "if_match",
+          "kind": "keyword_only",
+          "annotation": "int | None",
+          "required": false,
           "default": null
         },
         {
@@ -61134,7 +61373,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique box_3d sources. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
+        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique sources across the selected sensor_scope. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
       ],
       "cli_aliases": [
         "cross-frame-jobs.create"
@@ -61173,7 +61412,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique box_3d sources. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
+        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique sources across the selected sensor_scope. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
       ],
       "cli_aliases": [
         "cross-frame-jobs.list"
@@ -61212,7 +61451,7 @@
       "calls": [],
       "external_http": false,
       "constraints": [
-        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique box_3d sources. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
+        "Current-actor list/retry; creation requires editable source and visible/editable targets, at most100 frames and500 unique sources across the selected sensor_scope. Active identical work is server-singleflight, not caller idempotency. Observe actual AsyncJob responses via jobs; retry only eligible terminal failed frames."
       ],
       "cli_aliases": [
         "cross-frame-jobs.retry-failed"
@@ -73477,6 +73716,20 @@
           "annotation": "IdLike | None",
           "required": false,
           "default": null
+        },
+        {
+          "name": "sensor_role",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "include_camera_members",
+          "kind": "keyword_only",
+          "annotation": "bool | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "TaskAnnotationPage",
@@ -82402,6 +82655,28 @@
           "default": null,
           "type": "str | None",
           "description": "视频片段 ID"
+        },
+        {
+          "name": "sensor_role",
+          "kind": "option",
+          "options": [
+            "--sensor-role"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "按相机 sensor_role 筛选"
+        },
+        {
+          "name": "include_camera_members",
+          "kind": "option",
+          "options": [
+            "--include-camera-members"
+          ],
+          "required": false,
+          "default": false,
+          "type": "<class 'bool'>",
+          "description": "同时包含关联相机 2D 成员标注"
         },
         {
           "name": "json_output",

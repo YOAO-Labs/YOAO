@@ -1957,12 +1957,16 @@ class AnnotationService:
         target_task_id: uuid.UUID,
         user_id: uuid.UUID,
         override_psr: dict | None = None,
+        sensor_scope: Literal["primary", "camera", "all"] | None = None,
+        sensor_role: str | None = None,
     ) -> tuple[Annotation, bool]:
         return await LabelingCrossFrameWriteService(self.db)._propagate(
             source_annotation_id=source_annotation_id,
             target_task_id=target_task_id,
             user_id=user_id,
             override_psr=override_psr,
+            sensor_scope=sensor_scope,
+            sensor_role=sensor_role,
         )
 
     async def _propagate_batch(
@@ -1972,12 +1976,16 @@ class AnnotationService:
         target_task_id: uuid.UUID,
         annotation_ids: list[uuid.UUID] | None,
         user_id: uuid.UUID,
+        sensor_scope: Literal["primary", "camera", "all"] = "primary",
+        sensor_role: str | None = None,
     ) -> tuple[list[tuple[uuid.UUID, Annotation]], bool]:
         return await LabelingCrossFrameWriteService(self.db)._propagate_batch(
             source_task_id=source_task_id,
             target_task_id=target_task_id,
             annotation_ids=annotation_ids,
             user_id=user_id,
+            sensor_scope=sensor_scope,
+            sensor_role=sensor_role,
         )
 
     async def _interpolate_range(
@@ -1987,6 +1995,8 @@ class AnnotationService:
         from_task_id: uuid.UUID,
         to_task_id: uuid.UUID,
         user_id: uuid.UUID,
+        sensor_scope: Literal["primary", "camera", "all"] = "primary",
+        sensor_role: str | None = None,
         assert_task_editable=None,
         assert_task_visible=None,
         lock_task_for_write=None,
@@ -1996,6 +2006,8 @@ class AnnotationService:
             from_task_id=from_task_id,
             to_task_id=to_task_id,
             user_id=user_id,
+            sensor_scope=sensor_scope,
+            sensor_role=sensor_role,
             assert_task_editable=assert_task_editable,
             assert_task_visible=assert_task_visible,
             lock_task_for_write=lock_task_for_write,

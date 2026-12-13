@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 
 from app.db.models.annotation import Annotation
+from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
 from app.services.exporting.lidar_pcd import MAX_PCD_POINTS, MAX_POINTMASK_INDICES
 from app.modules.assets_catalog.spatial_values import SensorCalibration
 from app.modules.assets_catalog.axis_convention import PsrDict, _euler_xyz_to_mat3
@@ -165,6 +166,259 @@ class MulticameraCocoExportResult:
     stale_relation_count: int
     images_by_role: dict[str, int]
     annotations_by_role: dict[str, int]
+    annotations_by_geometry_type: dict[str, int] = field(default_factory=dict)
+
+
+MULTICAMERA_COCO_ALLOWED_SOURCES = frozenset({"manual", "interpolated"})
+
+
+def _valid_point_pair(point: object) -> tuple[float, float] | None:
+    if not isinstance(point, list) or len(point) != 2:
+        return None
+    try:
+        x = float(point[0])
+        y = float(point[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return x, y
+
+
+def _valid_ring(ring: object) -> list[tuple[float, float]] | None:
+    if not isinstance(ring, list) or len(ring) < 3:
+        return None
+    out: list[tuple[float, float]] = []
+    for point in ring:
+        pair = _valid_point_pair(point)
+        if pair is None:
+            return None
+        out.append(pair)
+    return out
+
+
+def _shoelace_area(points: list[tuple[float, float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    total = 0.0
+    count = len(points)
+    for index in range(count):
+        x1, y1 = points[index]
+        x2, y2 = points[(index + 1) % count]
+        total += x1 * y2 - x2 * y1
+    return abs(total) * 0.5
+
+
+def _tight_bbox(points: list[tuple[float, float]]) -> list[float]:
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    return [min_x, min_y, max(0.0, max_x - min_x), max(0.0, max_y - min_y)]
+
+
+def _polygon_rings_and_area(
+    polygon: dict[str, Any], width: int, height: int
+) -> tuple[list[list[float]], list[tuple[float, float]], float] | None:
+    outer_norm = _valid_ring(polygon.get("points"))
+    if outer_norm is None:
+        return None
+    outer_px = [(x * width, y * height) for x, y in outer_norm]
+    rings: list[list[float]] = [[coord for point in outer_px for coord in point]]
+    area = _shoelace_area(outer_px)
+    raw_holes = polygon.get("holes") or []
+    if not isinstance(raw_holes, list):
+        return None
+    for hole in raw_holes:
+        hole_norm = _valid_ring(hole)
+        if hole_norm is None:
+            return None
+        hole_px = [(x * width, y * height) for x, y in hole_norm]
+        rings.append([coord for point in hole_px for coord in point])
+        area -= _shoelace_area(hole_px)
+    return rings, outer_px, max(0.0, area)
+
+
+def camera_2d_geometry_is_valid(raw: object) -> bool:
+    if not isinstance(raw, dict):
+        return False
+    geom_type = raw.get("type")
+    if geom_type not in CAMERA_2D_GEOMETRY_TYPES:
+        return False
+    if geom_type == "bbox":
+        try:
+            x, y, w, h = (float(raw[key]) for key in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError):
+            return False
+        return (
+            all(math.isfinite(value) for value in (x, y, w, h))
+            and x >= 0
+            and y >= 0
+            and w > 0
+            and h > 0
+            and x + w <= 1 + 1e-9
+            and y + h <= 1 + 1e-9
+        )
+    if geom_type == "rotated_bbox":
+        try:
+            cx, cy, w, h, angle = (
+                float(raw[key]) for key in ("cx", "cy", "w", "h", "angle")
+            )
+        except (KeyError, TypeError, ValueError):
+            return False
+        return (
+            all(math.isfinite(value) for value in (cx, cy, w, h, angle))
+            and w > 0
+            and h > 0
+            and 0 <= angle < 360
+        )
+    if geom_type == "polygon":
+        return _polygon_rings_and_area(raw, 1, 1) is not None
+    if geom_type == "multi_polygon":
+        polygons = raw.get("polygons")
+        if not isinstance(polygons, list) or not polygons:
+            return False
+        return all(
+            isinstance(poly, dict) and _polygon_rings_and_area(poly, 1, 1) is not None
+            for poly in polygons
+        )
+    if geom_type == "polyline":
+        points = raw.get("points")
+        if not isinstance(points, list) or len(points) < 2:
+            return False
+        return all(_valid_point_pair(point) is not None for point in points)
+    points = raw.get("points")
+    if not isinstance(points, list) or not points:
+        return False
+    for point in points:
+        if not isinstance(point, dict):
+            return False
+        try:
+            x = float(point["x"])
+            y = float(point["y"])
+            v = int(point["v"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if not (math.isfinite(x) and math.isfinite(y)) or v not in {0, 1, 2}:
+            return False
+    return True
+
+
+def _serialize_camera_2d_coco_geometry(
+    geometry: dict[str, Any], *, width: int, height: int, member_id: uuid.UUID
+) -> dict[str, Any]:
+    if not camera_2d_geometry_is_valid(geometry):
+        raise ValueError(f"multicamera_coco_geometry_invalid:{member_id}")
+    geom_type = str(geometry["type"])
+    if geom_type == "bbox":
+        x = float(geometry["x"]) * width
+        y = float(geometry["y"]) * height
+        w = float(geometry["w"]) * width
+        h = float(geometry["h"]) * height
+        return {
+            "bbox": [x, y, w, h],
+            "area": w * h,
+            "yoao_geometry_type": "bbox",
+        }
+    if geom_type == "polygon":
+        parsed = _polygon_rings_and_area(geometry, width, height)
+        assert parsed is not None
+        rings, outer_px, area = parsed
+        return {
+            "bbox": _tight_bbox(outer_px),
+            "area": area,
+            "segmentation": rings,
+            "yoao_geometry_type": "polygon",
+        }
+    if geom_type == "multi_polygon":
+        all_rings: list[list[float]] = []
+        all_outer: list[tuple[float, float]] = []
+        total_area = 0.0
+        for poly in geometry["polygons"]:
+            parsed = _polygon_rings_and_area(poly, width, height)
+            assert parsed is not None
+            rings, outer_px, area = parsed
+            all_rings.extend(rings)
+            all_outer.extend(outer_px)
+            total_area += area
+        return {
+            "bbox": _tight_bbox(all_outer),
+            "area": total_area,
+            "segmentation": all_rings,
+            "yoao_geometry_type": "multi_polygon",
+        }
+    if geom_type == "keypoint":
+        flat_kps: list[float | int] = []
+        visible_pts: list[tuple[float, float]] = []
+        all_pts: list[tuple[float, float]] = []
+        num_keypoints = 0
+        for point in geometry["points"]:
+            px = float(point["x"]) * width
+            py = float(point["y"]) * height
+            vis = int(point["v"])
+            all_pts.append((px, py))
+            if vis > 0:
+                num_keypoints += 1
+                visible_pts.append((px, py))
+                flat_kps.extend([px, py, vis])
+            else:
+                flat_kps.extend([0.0, 0.0, 0])
+        bbox = _tight_bbox(visible_pts or all_pts)
+        return {
+            "bbox": bbox,
+            "area": bbox[2] * bbox[3],
+            "keypoints": flat_kps,
+            "num_keypoints": num_keypoints,
+            "yoao_geometry_type": "keypoint",
+        }
+    if geom_type == "rotated_bbox":
+        cx = float(geometry["cx"]) * width
+        cy = float(geometry["cy"]) * height
+        w = float(geometry["w"]) * width
+        h = float(geometry["h"]) * height
+        angle = float(geometry["angle"])
+        rad = math.radians(angle)
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        hw, hh = w * 0.5, h * 0.5
+        corners = [
+            (
+                cx + dx * cos_a - dy * sin_a,
+                cy + dx * sin_a + dy * cos_a,
+            )
+            for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
+        ]
+        clamped = [
+            (_clamp(px, 0.0, float(width)), _clamp(py, 0.0, float(height)))
+            for px, py in corners
+        ]
+        return {
+            "bbox": _tight_bbox(clamped),
+            "area": w * h,
+            "yoao_geometry_type": "rotated_bbox",
+            "yoao_geometry": {
+                "type": "rotated_bbox",
+                "cx": cx,
+                "cy": cy,
+                "w": w,
+                "h": h,
+                "angle": angle,
+                "corners": [[px, py] for px, py in corners],
+            },
+        }
+    pts_px = [
+        (float(point[0]) * width, float(point[1]) * height)
+        for point in geometry["points"]
+    ]
+    bbox = _tight_bbox(pts_px)
+    return {
+        "bbox": bbox,
+        "area": bbox[2] * bbox[3],
+        "yoao_geometry_type": "polyline",
+        "yoao_geometry": {
+            "type": "polyline",
+            "points": [[px, py] for px, py in pts_px],
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -215,6 +469,7 @@ def build_multicamera_coco(
     coco_annotations: list[dict[str, Any]] = []
     images_by_role: dict[str, int] = {}
     annotations_by_role: dict[str, int] = {}
+    annotations_by_geometry_type: dict[str, int] = {}
     stale_relation_count = 0
 
     ordered_images = sorted(
@@ -250,54 +505,36 @@ def build_multicamera_coco(
 
         for member in sorted(image.members, key=lambda annotation: str(annotation.id)):
             geometry = member.geometry or {}
-            if geometry.get("type") != "bbox":
-                raise ValueError(f"multicamera_coco_bbox_invalid:{member.id}")
-            try:
-                normalized_x = float(geometry["x"])
-                normalized_y = float(geometry["y"])
-                normalized_width = float(geometry["w"])
-                normalized_height = float(geometry["h"])
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ValueError(f"multicamera_coco_bbox_invalid:{member.id}") from exc
-            if (
-                not all(
-                    math.isfinite(value)
-                    for value in (
-                        normalized_x,
-                        normalized_y,
-                        normalized_width,
-                        normalized_height,
-                    )
+            has_member_cal = (
+                member.calibration_revision is not None
+                or member.calibration_digest is not None
+            )
+            member_cal_valid = not has_member_cal or (
+                member.calibration_revision is not None
+                and member.calibration_revision >= 1
+                and isinstance(member.calibration_digest, str)
+                and len(member.calibration_digest) == 64
+                and all(
+                    char in "0123456789abcdef"
+                    for char in member.calibration_digest.lower()
                 )
-                or normalized_x < 0
-                or normalized_y < 0
-                or normalized_width <= 0
-                or normalized_height <= 0
-                or normalized_x + normalized_width > 1 + 1e-9
-                or normalized_y + normalized_height > 1 + 1e-9
-            ):
-                raise ValueError(f"multicamera_coco_bbox_invalid:{member.id}")
+            )
             if (
                 member.task_id != image.task_id
                 or member.sensor_role != image.sensor_role
                 or member.sensor_dataset_item_id != image.dataset_item_id
-                or member.scene_track_id is None
-                or not member.track_id
                 or member.sensor_visibility is None
-                or member.calibration_revision is None
-                or member.calibration_revision < 1
-                or member.calibration_digest is None
-                or len(member.calibration_digest) != 64
-                or any(
-                    char not in "0123456789abcdef"
-                    for char in member.calibration_digest.lower()
-                )
+                or (member.scene_track_id is not None and not member.track_id)
+                or not member_cal_valid
             ):
                 raise ValueError(f"multicamera_coco_member_context_invalid:{member.id}")
-            x = normalized_x * image.width
-            y = normalized_y * image.height
-            width = normalized_width * image.width
-            height = normalized_height * image.height
+            geom_payload = _serialize_camera_2d_coco_geometry(
+                geometry,
+                width=image.width,
+                height=image.height,
+                member_id=member.id,
+            )
+            geom_type = str(geom_payload["yoao_geometry_type"])
             category_id = category_ids.get(str(member.class_name))
             if category_id is None:
                 raise ValueError(f"multicamera_coco_category_unknown:{member.id}")
@@ -305,23 +542,35 @@ def build_multicamera_coco(
             annotation_id = _stable_coco_id(
                 "annotation", annotation_identity, seen_annotation_ids
             )
-            relation_status = (
-                "current"
-                if image.current_calibration_digest is not None
+            if (
+                member.calibration_digest is None
+                and image.current_calibration_digest is None
+            ):
+                relation_status = "uncalibrated"
+                calibration_stale: bool | None = None
+            elif (
+                member.calibration_digest is not None
+                and image.current_calibration_digest is not None
                 and member.calibration_digest == image.current_calibration_digest
-                else "stale"
-            )
-            if relation_status == "stale":
+            ):
+                relation_status = "current"
+                calibration_stale = False
+            else:
+                relation_status = "stale"
+                calibration_stale = True
                 stale_relation_count += 1
             annotation_row: dict[str, Any] = {
                 "id": annotation_id,
                 "image_id": image_id,
                 "category_id": category_id,
-                "bbox": [x, y, width, height],
-                "area": width * height,
                 "iscrowd": 0,
+                **geom_payload,
                 "annotation_id": str(member.id),
-                "scene_track_id": str(member.scene_track_id),
+                "scene_track_id": (
+                    str(member.scene_track_id)
+                    if member.scene_track_id is not None
+                    else None
+                ),
                 "track_id": member.track_id,
                 "sensor_role": image.sensor_role,
                 "sensor_visibility": member.sensor_visibility,
@@ -329,6 +578,7 @@ def build_multicamera_coco(
                 "calibration_digest": member.calibration_digest,
                 "current_calibration_revision": image.current_calibration_revision,
                 "current_calibration_digest": image.current_calibration_digest,
+                "calibration_stale": calibration_stale,
                 "relation_status": relation_status,
             }
             if include_attributes:
@@ -341,11 +591,14 @@ def build_multicamera_coco(
             annotations_by_role[image.sensor_role] = (
                 annotations_by_role.get(image.sensor_role, 0) + 1
             )
+            annotations_by_geometry_type[geom_type] = (
+                annotations_by_geometry_type.get(geom_type, 0) + 1
+            )
 
     document = {
         "info": {
-            "description": "YOAO multi-camera export of manual bounding boxes",
-            "version": "1",
+            "description": "YOAO multi-camera export of manual 2D camera annotations",
+            "version": "2",
         },
         "licenses": [],
         "images": coco_images,
@@ -355,8 +608,8 @@ def build_multicamera_coco(
             for name in classes
         ],
         "aap": {
-            "contract": "multicamera-coco-manual-bbox-v1",
-            "annotation_source": "persistent_manual_camera_bbox",
+            "contract": "multicamera-coco-v2",
+            "annotation_source": "persistent_camera_2d",
             "derived_projection_fallback": False,
         },
     }
@@ -367,6 +620,7 @@ def build_multicamera_coco(
         stale_relation_count=stale_relation_count,
         images_by_role=dict(sorted(images_by_role.items())),
         annotations_by_role=dict(sorted(annotations_by_role.items())),
+        annotations_by_geometry_type=dict(sorted(annotations_by_geometry_type.items())),
     )
 
 
@@ -429,6 +683,8 @@ def build_kitti_lidar_frame(
         and not member.was_cancelled
         and member.sensor_role == camera.role
         and member.scene_track_id is not None
+        and member.calibration_revision is not None
+        and member.calibration_digest is not None
         and (member.geometry or {}).get("type") == "bbox"
     }
     for ann in annotations:
