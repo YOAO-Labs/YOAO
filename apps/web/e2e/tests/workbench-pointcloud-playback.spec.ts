@@ -51,7 +51,7 @@ test("连续浏览等待真实点云，暂停恢复当前帧锁并保留 rendere
       locks.push(request.url());
   });
 
-  for (const rate of [1, 2, 4]) {
+  for (const rate of [3, 6, 12]) {
     await page.getByLabel("播放速率", { exact: true }).selectOption(String(rate));
     await expect(play(page)).toBeEnabled();
     observing = true;
@@ -246,7 +246,7 @@ test("播放中暂停、跳转、打开设置和隐藏标签页均对齐当前�
     }
   };
 
-  await page.getByLabel("播放速率", { exact: true }).selectOption("1");
+  await page.getByLabel("播放速率", { exact: true }).selectOption("3");
   await play(page).click();
   await expect(player(page)).toHaveAttribute("data-scene-playback", "playing");
   await page.getByTestId("playback-dock-frame-input").fill("1");

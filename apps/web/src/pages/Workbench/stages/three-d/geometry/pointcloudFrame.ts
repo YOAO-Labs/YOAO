@@ -6,6 +6,12 @@ import { canUseLegacyPcdLoader, parsePcdPositionsFast, PcdDecodeError } from "./
 
 export type PointCloudColorMode = "height" | "intensity" | "distance" | "native_rgb" | "camera_rgb";
 
+export interface PointCloudOverviewBox {
+  center: readonly [number, number, number];
+  size: readonly [number, number, number];
+  rotation: readonly [number, number, number];
+}
+
 export interface DecodedPointCloudFrame {
   positions: Float32Array;
   heightColors: Float32Array;
@@ -19,6 +25,65 @@ export interface DecodedPointCloudFrame {
   groundZ: number;
   zMin: number;
   zMax: number;
+  overviewBox?: PointCloudOverviewBox | null;
+}
+
+const OVERVIEW_MIN_XY_SPAN = 8;
+const OVERVIEW_MAX_XY_SPAN = 80;
+const OVERVIEW_MIN_Z_SPAN = 3;
+const OVERVIEW_MAX_Z_SPAN = 40;
+
+function clampOverviewSpan(span: number, min: number, max: number): number {
+  if (!Number.isFinite(span)) return min;
+  return Math.min(max, Math.max(min, span));
+}
+
+export function buildTriViewOverviewBoxFromBounds(
+  min: readonly [number, number, number],
+  max: readonly [number, number, number],
+): PointCloudOverviewBox | null {
+  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return null;
+  return {
+    center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5],
+    size: [
+      clampOverviewSpan((max[0] - min[0]) * 1.08, OVERVIEW_MIN_XY_SPAN, OVERVIEW_MAX_XY_SPAN),
+      clampOverviewSpan((max[1] - min[1]) * 1.08, OVERVIEW_MIN_XY_SPAN, OVERVIEW_MAX_XY_SPAN),
+      clampOverviewSpan((max[2] - min[2]) * 1.15, OVERVIEW_MIN_Z_SPAN, OVERVIEW_MAX_Z_SPAN),
+    ],
+    rotation: [0, 0, 0],
+  };
+}
+
+export function computeTriViewOverviewBox(
+  positions: Float32Array,
+  pointCount = Math.floor(positions.length / 3),
+): PointCloudOverviewBox | null {
+  const count = Math.min(pointCount, Math.floor(positions.length / 3));
+  if (count <= 0) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < count; i += 1) {
+    const i3 = i * 3;
+    const x = positions[i3];
+    const y = positions[i3 + 1];
+    const z = positions[i3 + 2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ)) return null;
+  const rx = computeQuantileRange((i) => positions[i * 3], count, minX, maxX, 0.03, 0.97);
+  const ry = computeQuantileRange((i) => positions[i * 3 + 1], count, minY, maxY, 0.03, 0.97);
+  const rz = computeQuantileRange((i) => positions[i * 3 + 2], count, minZ, maxZ, 0.02, 0.98);
+  return buildTriViewOverviewBoxFromBounds([rx.lo, ry.lo, rz.lo], [rx.hi, ry.hi, rz.hi]);
 }
 
 const LUT_SIZE = 256;
@@ -188,6 +253,7 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
   groundZ: number;
   zMin: number;
   zMax: number;
+  overviewBox: PointCloudOverviewBox | null;
 } {
   const count = Math.floor(positions.length / 3);
   if (count === 0) {
@@ -198,6 +264,7 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
       groundZ: 0,
       zMin: -5,
       zMax: 10,
+      overviewBox: null,
     };
   }
 
@@ -207,6 +274,10 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
   let sxx = 0;
   let syy = 0;
   let szz = 0;
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let yMin = Infinity;
+  let yMax = -Infinity;
   let zMin = Infinity;
   let zMax = -Infinity;
   for (let i = 0; i < count; i += 1) {
@@ -220,6 +291,10 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
     sxx += x * x;
     syy += y * y;
     szz += z * z;
+    if (x < xMin) xMin = x;
+    if (x > xMax) xMax = x;
+    if (y < yMin) yMin = y;
+    if (y > yMax) yMax = y;
     if (z < zMin) zMin = z;
     if (z > zMax) zMax = z;
   }
@@ -234,6 +309,10 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
 
   const { lo: zLo, hi: zHi } = computeQuantileRange((i) => positions[i * 3 + 2], count, zMin, zMax);
   const heightColors = mapScalarToLut((i) => positions[i * 3 + 2], count, zLo, zHi, HEIGHT_LUT);
+
+  const rx = computeQuantileRange((i) => positions[i * 3], count, xMin, xMax, 0.03, 0.97);
+  const ry = computeQuantileRange((i) => positions[i * 3 + 1], count, yMin, yMax, 0.03, 0.97);
+  const overviewBox = buildTriViewOverviewBoxFromBounds([rx.lo, ry.lo, zLo], [rx.hi, ry.hi, zHi]);
 
   const rawSpan = zMax - zMin;
   let groundZ = zMin;
@@ -265,6 +344,7 @@ function finalizePointCloudMetricsAndColors(positions: Float32Array): {
     groundZ,
     zMin,
     zMax,
+    overviewBox,
   };
 }
 
@@ -309,7 +389,7 @@ export function decodePointCloudFrame(
   }
 
   applyConventionToPositions(positions, convention);
-  const { heightColors, viewCenter, viewRadius, groundZ, zMin, zMax } =
+  const { heightColors, viewCenter, viewRadius, groundZ, zMin, zMax, overviewBox } =
     finalizePointCloudMetricsAndColors(positions);
   return {
     positions,
@@ -324,5 +404,6 @@ export function decodePointCloudFrame(
     groundZ,
     zMin,
     zMax,
+    overviewBox,
   };
 }

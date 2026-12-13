@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import type { CSSProperties } from "react";
 import { ChevronDown, Contrast, Crosshair, Maximize2, RotateCcw, Sparkles } from "lucide-react";
 
@@ -31,6 +31,8 @@ interface FloatingCameraPanelProps {
   role: string;
   name: string;
   imageUrl: string | null | undefined;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
   imageContentId?: string | null;
   imageFrameIndex?: number | null;
   playbackActive?: boolean;
@@ -59,7 +61,7 @@ interface FloatingCameraPanelProps {
 
 const DEFAULT_CAM_PANEL_WIDTH = 210;
 
-export function FloatingCameraPanel({
+export const FloatingCameraPanel = memo(function FloatingCameraPanel({
   role,
   name,
   pointDensity = 0,
@@ -287,6 +289,6 @@ export function FloatingCameraPanel({
       />
     </div>
   );
-}
+});
 
 export default FloatingCameraPanel;

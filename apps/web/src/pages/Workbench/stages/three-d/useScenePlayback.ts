@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type ScenePlaybackRate = 1 | 2 | 4 | 8 | 10;
+export const SCENE_PLAYBACK_RATES = [3, 6, 12, 24, 48] as const;
+
+export type ScenePlaybackRate = (typeof SCENE_PLAYBACK_RATES)[number];
 
 export interface ScenePlaybackFrameState {
   taskId: string | null;
@@ -39,7 +41,8 @@ interface PlaybackSession {
   previousTaskId: string | null;
   phase: "loading" | "dwell" | "resolving" | "navigating";
   displayedAt: number | null;
-  nextDueAt: number | null;
+  targetDueAt: number | null;
+  rate: ScenePlaybackRate;
   navStartedAt: number | null;
   navOverheadMs: number;
   deadline: number;
@@ -48,6 +51,8 @@ interface PlaybackSession {
 }
 
 const FRAME_WAIT_TIMEOUT_MS = 15_000;
+const BUFFERED_WAIT_INDICATOR_DELAY_MS = 120;
+const RAF_ALIGN_WINDOW_MS = 22;
 
 export function useScenePlayback(options: ScenePlaybackOptions) {
   const { active, taskId, sceneId, frameState, rate, visible = true, blocker, atEnd } = options;
@@ -59,22 +64,40 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
   const navigationGeneration = useRef(0);
   const exhaustedTaskId = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const waitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rafRef = useRef<number | null>(null);
   const [revision, setRevision] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wake = useCallback(() => setRevision((value) => value + 1), []);
-  const stop = useCallback((message: string | null = null, preserveNavigationInFlight = false) => {
-    session.current?.controller.abort();
-    session.current = null;
-    if (!preserveNavigationInFlight) {
-      navigationGeneration.current += 1;
-      navigationInFlight.current = false;
-    }
+  const clearScheduledWake = useCallback(() => {
     clearTimeout(timerRef.current);
-    setWaiting(false);
-    setError(message);
-    latest.current.onActiveChange(false);
+    timerRef.current = undefined;
+    if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
   }, []);
+  const clearWaitIndicatorTimer = useCallback(() => {
+    clearTimeout(waitTimerRef.current);
+    waitTimerRef.current = undefined;
+  }, []);
+  const stop = useCallback(
+    (message: string | null = null, preserveNavigationInFlight = false) => {
+      session.current?.controller.abort();
+      session.current = null;
+      if (!preserveNavigationInFlight) {
+        navigationGeneration.current += 1;
+        navigationInFlight.current = false;
+      }
+      clearScheduledWake();
+      clearWaitIndicatorTimer();
+      setWaiting(false);
+      setError(message);
+      latest.current.onActiveChange(false);
+    },
+    [clearScheduledWake, clearWaitIndicatorTimer],
+  );
   const pause = useCallback(() => stop(null, true), [stop]);
 
   useEffect(() => {
@@ -88,21 +111,72 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
       session.current = null;
       navigationGeneration.current += 1;
       navigationInFlight.current = false;
-      clearTimeout(timerRef.current);
+      clearScheduledWake();
+      clearWaitIndicatorTimer();
       activationConsumed.current = false;
     };
-  }, [stop]);
+  }, [clearScheduledWake, clearWaitIndicatorTimer, stop]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = (delay: number) => {
-      timer = setTimeout(wake, Math.max(0, delay));
+    let rafId: number | null = null;
+    const cancelLocal = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+    const schedule = (delay: number, alignToVsync = false) => {
+      cancelLocal();
+      const clamped = Math.max(0, delay);
+      if (
+        alignToVsync &&
+        clamped > 0 &&
+        clamped <= RAF_ALIGN_WINDOW_MS &&
+        typeof requestAnimationFrame === "function"
+      ) {
+        const targetAt = performance.now() + clamped;
+        const onFrame = () => {
+          rafId = null;
+          rafRef.current = null;
+          const left = targetAt - performance.now();
+          if (left <= 4) {
+            clearTimeout(timer);
+            timer = undefined;
+            wake();
+            return;
+          }
+          rafId = requestAnimationFrame(onFrame);
+          rafRef.current = rafId;
+        };
+        rafId = requestAnimationFrame(onFrame);
+        rafRef.current = rafId;
+        timer = setTimeout(
+          () => {
+            cancelLocal();
+            wake();
+          },
+          Math.ceil(clamped) + 2,
+        );
+        timerRef.current = timer;
+        return;
+      }
+      const wakeDelay =
+        alignToVsync && clamped > RAF_ALIGN_WINDOW_MS ? clamped - RAF_ALIGN_WINDOW_MS + 4 : clamped;
+      timer = setTimeout(wake, Math.max(0, wakeDelay));
       timerRef.current = timer;
     };
     if (!active) {
       activationConsumed.current = false;
       session.current?.controller.abort();
       session.current = null;
+      clearWaitIndicatorTimer();
       setWaiting(false);
       return;
     }
@@ -118,9 +192,10 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
         previousTaskId: null,
         phase: "loading",
         displayedAt: null,
-        nextDueAt: null,
+        targetDueAt: null,
+        rate,
         navStartedAt: null,
-        navOverheadMs: 18,
+        navOverheadMs: 4,
         deadline: performance.now() + FRAME_WAIT_TIMEOUT_MS,
         restart: atEnd || exhaustedTaskId.current === taskId,
         controller: new AbortController(),
@@ -154,6 +229,14 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
       frameState.status === "ready";
     const periodMs = 1000 / rate;
     const now = performance.now();
+    if (run.rate !== rate) {
+      run.rate = rate;
+      if (run.phase === "dwell") {
+        run.targetDueAt = now + periodMs;
+      } else {
+        run.targetDueAt = null;
+      }
+    }
     if (run.phase !== "dwell" && now >= run.deadline) {
       stop("等待帧加载超过 15 秒，播放已暂停，请重试");
       return;
@@ -161,7 +244,7 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
     if (run.phase === "dwell" && !ready) {
       run.phase = "loading";
       run.displayedAt = null;
-      run.nextDueAt = null;
+      run.targetDueAt = null;
       run.deadline = now + FRAME_WAIT_TIMEOUT_MS;
     }
     if (run.phase === "loading" && ready) {
@@ -171,28 +254,46 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
         const measured = now - run.navStartedAt;
         if (measured >= 0 && measured < periodMs * 0.75) {
           run.navOverheadMs = Math.min(
-            periodMs * 0.45,
-            Math.max(0, run.navOverheadMs * 0.5 + measured * 0.5),
+            periodMs * 0.4,
+            Math.max(0, run.navOverheadMs * 0.6 + measured * 0.4),
           );
         }
         run.navStartedAt = null;
       }
-      run.nextDueAt = now + periodMs;
+      if (run.targetDueAt === null || now - run.targetDueAt > periodMs * 0.75) {
+        run.targetDueAt = now + periodMs;
+      } else {
+        const stepped = run.targetDueAt + periodMs;
+        run.targetDueAt = Math.max(stepped, now + Math.min(16, periodMs * 0.25));
+      }
     }
-    setWaiting(run.phase !== "dwell");
+    if (run.phase === "dwell") {
+      clearWaitIndicatorTimer();
+      setWaiting(false);
+    }
     if (run.phase !== "dwell") {
       schedule(run.deadline - now);
     } else {
       const nextBuffered = latest.current.isNextBuffered?.(run.taskId) ?? false;
-      const leadMs = nextBuffered ? Math.min(run.navOverheadMs, periodMs * 0.45) : 0;
-      const remaining = (run.nextDueAt ?? now + periodMs) - leadMs - now;
+      const leadMs = nextBuffered ? Math.min(run.navOverheadMs, periodMs * 0.4) : 0;
+      const remaining = (run.targetDueAt ?? now + periodMs) - leadMs - now;
       if (remaining > 0) {
-        schedule(remaining);
+        schedule(remaining, true);
       } else {
         run.phase = "resolving";
         run.deadline = now + FRAME_WAIT_TIMEOUT_MS;
         run.navStartedAt = performance.now();
-        setWaiting(true);
+        if (nextBuffered) {
+          clearWaitIndicatorTimer();
+          waitTimerRef.current = setTimeout(() => {
+            if (session.current === run && run.phase !== "dwell") {
+              setWaiting(true);
+            }
+          }, BUFFERED_WAIT_INDICATOR_DELAY_MS);
+        } else {
+          clearWaitIndicatorTimer();
+          setWaiting(true);
+        }
         schedule(FRAME_WAIT_TIMEOUT_MS);
         const isCurrent = () =>
           session.current === run && !run.controller.signal.aborted && latest.current.active;
@@ -215,7 +316,6 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
             run.taskId = target.taskId;
             run.phase = "navigating";
             run.displayedAt = null;
-            run.nextDueAt = null;
             const navGen = ++navigationGeneration.current;
             navigationInFlight.current = true;
             let accepted: boolean;
@@ -239,7 +339,7 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
         })();
       }
     }
-    return () => clearTimeout(timer);
+    return () => cancelLocal();
   }, [
     active,
     taskId,
@@ -252,6 +352,7 @@ export function useScenePlayback(options: ScenePlaybackOptions) {
     blocker,
     atEnd,
     revision,
+    clearWaitIndicatorTimer,
     stop,
     wake,
   ]);

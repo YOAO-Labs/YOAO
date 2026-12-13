@@ -102,11 +102,29 @@ export function createWebGpuPointCloudLayer(
   let pointCount = Number.isFinite(geometry.drawRange.count)
     ? Math.min(position.count, geometry.drawRange.count)
     : position.count;
+  let interleaved = false;
+  let hasActiveSelection = false;
 
   const markUpdated = (attribute: THREE.BufferAttribute, length: number) => {
     attribute.clearUpdateRanges();
     attribute.addUpdateRange(0, length);
     attribute.needsUpdate = true;
+  };
+  const copyColorsToDraw = (colors: Float32Array) => {
+    if (!drawColor) return;
+    const output = drawColor.array as Float32Array;
+    if (drawSlot && interleaved) {
+      for (let index = 0; index < pointCount; index += 1) {
+        const from = index * 3;
+        const to = drawSlot[index] * 3;
+        output[to] = colors[from];
+        output[to + 1] = colors[from + 1];
+        output[to + 2] = colors[from + 2];
+      }
+    } else if (output.buffer !== colors.buffer || output.byteOffset !== colors.byteOffset) {
+      output.set(colors);
+    }
+    markUpdated(drawColor, colors.length);
   };
   const updateColors = (colors: Float32Array) => {
     if (!colorAttribute || !drawColor || colors.length !== pointCount * 3) return;
@@ -116,15 +134,7 @@ export function createWebGpuPointCloudLayer(
     }
     markUpdated(colorAttribute, colors.length);
     if (drawSlot) {
-      const output = drawColor.array;
-      for (let index = 0; index < pointCount; index += 1) {
-        const from = index * 3;
-        const to = drawSlot[index] * 3;
-        output[to] = colors[from];
-        output[to + 1] = colors[from + 1];
-        output[to + 2] = colors[from + 2];
-      }
-      markUpdated(drawColor, colors.length);
+      copyColorsToDraw(colors);
     }
   };
 
@@ -146,9 +156,32 @@ export function createWebGpuPointCloudLayer(
     markUpdated(drawPosition, pointCount * 3);
   };
 
-  interleaveDrawOrder();
-  if (drawSlot && colorAttribute?.array instanceof Float32Array) {
-    updateColors(colorAttribute.array.subarray(0, pointCount * 3));
+  const ensureInterleaved = () => {
+    if (!drawSlot || interleaved || pointCount === 0) return;
+    interleaveDrawOrder();
+    interleaved = true;
+    if (colorAttribute?.array instanceof Float32Array) {
+      copyColorsToDraw(colorAttribute.array.subarray(0, pointCount * 3));
+    }
+    if (selectionAttribute && hasActiveSelection) {
+      const values = selectionAttribute.array as Float32Array;
+      const linear = values.slice(0, pointCount);
+      values.fill(0, 0, pointCount);
+      for (let index = 0; index < pointCount; index += 1) {
+        if (linear[index] !== 0) values[drawSlot[index]] = linear[index];
+      }
+      markUpdated(selectionAttribute, pointCount);
+    }
+  };
+
+  if (drawSlot && pointCount > 0) {
+    (drawPosition.array as Float32Array).set(
+      (position.array as Float32Array).subarray(0, pointCount * 3),
+    );
+    markUpdated(drawPosition, pointCount * 3);
+    if (colorAttribute?.array instanceof Float32Array) {
+      copyColorsToDraw(colorAttribute.array.subarray(0, pointCount * 3));
+    }
   }
 
   const sizeNode = uniform(options.pointSize);
@@ -191,7 +224,6 @@ export function createWebGpuPointCloudLayer(
   sprite.frustumCulled = false;
   const clippingGroup = options.clipping ? new ClippingGroup() : null;
   if (clippingGroup) clippingGroup.add(sprite);
-  let hasActiveSelection = false;
 
   return {
     object: clippingGroup ?? sprite,
@@ -213,22 +245,11 @@ export function createWebGpuPointCloudLayer(
         markUpdated(selectionAttribute, clearedCount);
         hasActiveSelection = false;
       }
-      const countChanged = pointCount !== nextPointCount;
       pointCount = nextPointCount;
+      interleaved = false;
       if (drawSlot) {
-        if (countChanged) {
-          interleaveDrawOrder();
-        } else {
-          const output = drawPosition.array;
-          for (let index = 0; index < pointCount; index += 1) {
-            const from = index * 3;
-            const to = drawSlot[index] * 3;
-            output[to] = positions[from];
-            output[to + 1] = positions[from + 1];
-            output[to + 2] = positions[from + 2];
-          }
-          markUpdated(drawPosition, positions.length);
-        }
+        (drawPosition.array as Float32Array).set(positions);
+        markUpdated(drawPosition, positions.length);
       }
       updateColors(colors);
       sprite.count = pointCount;
@@ -237,7 +258,11 @@ export function createWebGpuPointCloudLayer(
     },
     updateColors,
     setPointCount(count) {
-      sprite.count = Math.max(0, Math.min(pointCount, Math.floor(count)));
+      const clamped = Math.max(0, Math.min(pointCount, Math.floor(count)));
+      if (drawSlot && clamped > 0 && clamped < pointCount) {
+        ensureInterleaved();
+      }
+      sprite.count = clamped;
     },
     setPointSize(size) {
       sizeNode.value = size;
@@ -267,7 +292,9 @@ export function createWebGpuPointCloudLayer(
           const raw = indices[k];
           if (raw % pointIndexStride !== 0) continue;
           const idx = raw / pointIndexStride;
-          if (idx >= 0 && idx < pointCount) values[drawSlot?.[idx] ?? idx] = 1;
+          if (idx >= 0 && idx < pointCount) {
+            values[drawSlot && interleaved ? drawSlot[idx] : idx] = 1;
+          }
         }
       }
       hasActiveSelection = !nextEmpty;

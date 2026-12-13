@@ -542,7 +542,7 @@ export function ThreeDWorkbench({
   const [neighborMovedCount, setNeighborMovedCount] = useState(0);
   const [pointCloudViewMode, setPointCloudViewMode] = useState<"orbit" | "bev">("orbit");
   const [colorizing, setColorizing] = useState(false);
-  const [, setCameraTextureResources] = useState<CameraTextureResources | null>(null);
+  const cameraTextureResourcesRef = useRef<CameraTextureResources | null>(null);
   const colorizedRawRef = useRef<Float32Array | null>(null);
   const adjustedColorBufferRef = useRef<Float32Array | null>(null);
   const [enlargedRole, setEnlargedRole] = useState<string | null>(null);
@@ -622,7 +622,7 @@ export function ThreeDWorkbench({
     qualityAllowed && (secondaryReady || playbackActive) ? resolvedProjectId : "";
   const qualityIssuesQuery = usePointCloudQualityIssues({
     projectId: qualityQueryProjectId,
-    sceneId: manifest?.scene_id ?? undefined,
+    sceneId: displayManifest?.scene_id ?? undefined,
     status: "open",
   });
   const qualityMarkers = useMemo(() => {
@@ -2621,7 +2621,7 @@ export function ThreeDWorkbench({
   }, []);
 
   const cameras = useMemo(() => {
-    const raw = manifest?.cameras ?? [];
+    const raw = displayManifest?.cameras ?? [];
     return raw.map((c) =>
       c.calibration
         ? {
@@ -2636,7 +2636,7 @@ export function ThreeDWorkbench({
           }
         : c,
     );
-  }, [manifest?.cameras, axisConvention]);
+  }, [displayManifest?.cameras, axisConvention]);
   const cameraGroups = useMemo(() => {
     const groups = new Map<Anchor, typeof cameras>();
     for (const cam of cameras) {
@@ -2794,6 +2794,7 @@ export function ThreeDWorkbench({
     }
   }, [cameraMembers, enlargedCam?.name, enlargedCameraMember, pushToast]);
   const triViewElevated = enlargedCam !== null;
+  const visibleCameraRolesRef = useRef<ReadonlySet<string>>(new Set());
   const visibleCameraRoles = useMemo(() => {
     const roles = new Set<string>();
     if (enlargedRole) roles.add(enlargedRole);
@@ -2813,6 +2814,18 @@ export function ThreeDWorkbench({
         });
       }
     }
+    const prev = visibleCameraRolesRef.current;
+    if (prev.size === roles.size) {
+      let identical = true;
+      for (const role of roles) {
+        if (!prev.has(role)) {
+          identical = false;
+          break;
+        }
+      }
+      if (identical) return prev;
+    }
+    visibleCameraRolesRef.current = roles;
     return roles;
   }, [
     autoCollapseCameras,
@@ -2874,30 +2887,46 @@ export function ThreeDWorkbench({
     }
   }, [enlargedRole]);
 
+  const releaseCameraTextureResources = useCallback((scene: PointCloudScene | null) => {
+    scene?.setCameraTextureColorization(null);
+    cameraTextureResourcesRef.current?.dispose();
+    cameraTextureResourcesRef.current = null;
+  }, []);
+
+  useEffect(
+    () => () => {
+      releaseCameraTextureResources(sceneRef.current);
+    },
+    [originalOwner, releaseCameraTextureResources],
+  );
+
   useEffect(() => {
     const scene = sceneRef.current;
-    const pointCloudUrl = manifest?.point_cloud_url ?? null;
+    const pointCloudUrl = activePointCloudUrl;
     const frameReady =
       !!scene && !!stats && !!pointCloudUrl && loadedPointCloudUrl === pointCloudUrl;
-    if (!scene || !frameReady) {
-      colorizedRawRef.current = null;
-      adjustedColorBufferRef.current = null;
-      setColorizing(false);
-      setCameraTextureResources(null);
-      return;
-    }
     if (!colorizeOn) {
       colorizedRawRef.current = null;
       adjustedColorBufferRef.current = null;
-      scene.setCameraTextureColorization(null);
-      setCameraTextureResources(null);
-      scene.setPointColors(null);
-      scene.setPointCloudVisible(true);
+      releaseCameraTextureResources(scene);
+      scene?.setPointColors(null);
+      scene?.setPointCloudVisible(true);
+      setColorizing(false);
+      return;
+    }
+    if (!scene || !frameReady) {
+      if (!scene) {
+        colorizedRawRef.current = null;
+        adjustedColorBufferRef.current = null;
+        releaseCameraTextureResources(null);
+        setColorizing(false);
+      }
       return;
     }
     const controller = new AbortController();
-    setColorizing(true);
-    let textureResources: CameraTextureResources | null = null;
+    if (!playbackActive) {
+      setColorizing(true);
+    }
     (async () => {
       try {
         const positions = scene.getPointPositions();
@@ -2905,7 +2934,7 @@ export function ThreeDWorkbench({
         if (!positions || calibCams.length === 0) return;
         const useTextureSampling = Boolean(rendererStatus?.actualBackend) && calibCams.length <= 6;
         if (useTextureSampling) {
-          textureResources = await prepareCameraTextureResources(
+          const nextResources = await prepareCameraTextureResources(
             pointCloudUrl,
             positions,
             calibCams.map((camera) => ({
@@ -2914,14 +2943,19 @@ export function ThreeDWorkbench({
             })),
             controller.signal,
           );
-          if (controller.signal.aborted || originalOwner !== originalOwnerKey()) {
-            textureResources.dispose();
-            textureResources = null;
+          if (
+            controller.signal.aborted ||
+            originalOwner !== originalOwnerKey() ||
+            sceneRef.current !== scene
+          ) {
+            nextResources.dispose();
             return;
           }
+          const previousResources = cameraTextureResourcesRef.current;
           scene.setCameraTextureColorAdjust(colorAdjust);
-          scene.setCameraTextureColorization(textureResources.samples);
-          setCameraTextureResources(textureResources);
+          scene.setCameraTextureColorization(nextResources.samples);
+          cameraTextureResourcesRef.current = nextResources;
+          previousResources?.dispose();
           return;
         }
         const samples = (
@@ -2948,7 +2982,7 @@ export function ThreeDWorkbench({
       } catch (error) {
         if (!controller.signal.aborted && originalOwner === originalOwnerKey()) {
           console.warn("[pointcloud-colorize] failed; showing height colors", error);
-          scene.setCameraTextureColorization(null);
+          releaseCameraTextureResources(scene);
           scene.setPointColors(null);
         }
       } finally {
@@ -2965,10 +2999,6 @@ export function ThreeDWorkbench({
     })();
     return () => {
       controller.abort();
-      scene.setCameraTextureColorization(null);
-      const resources = textureResources;
-      resources?.dispose();
-      setCameraTextureResources((current) => (current === resources ? null : current));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -2976,9 +3006,10 @@ export function ThreeDWorkbench({
     colorizeOn,
     cameras,
     loadedPointCloudUrl,
-    manifest?.point_cloud_url,
+    activePointCloudUrl,
     rendererStatus?.actualBackend,
     stats,
+    releaseCameraTextureResources,
   ]);
 
   useEffect(() => {
@@ -3149,7 +3180,9 @@ export function ThreeDWorkbench({
   );
   const [triOverviewOffset, setTriOverviewOffset] = useState<[number, number, number]>([0, 0, 0]);
   useEffect(() => {
-    setTriOverviewOffset([0, 0, 0]);
+    setTriOverviewOffset((prev) =>
+      prev[0] === 0 && prev[1] === 0 && prev[2] === 0 ? prev : [0, 0, 0],
+    );
   }, [effectiveTaskId]);
   const triZoomAnnotationId = !multiBoxSelected ? (selectedBox?.id ?? null) : null;
   const triZoomByView = useMemo(
@@ -3386,7 +3419,7 @@ export function ThreeDWorkbench({
     (selectedAnn?.geometry?.type === "point_mask_3d" ? selectedAnn.geometry : null);
 
   useEffect(() => {
-    if (!onSelectionCardChange) return;
+    if (!onSelectionCardChange || playbackActive) return;
     if (multiBoxSelected) {
       const selectedBoxIdSet = new Set(selectedBoxIds);
       const selectedBoxAnns = (annotations ?? []).filter((ann) => selectedBoxIdSet.has(ann.id));
@@ -3449,6 +3482,7 @@ export function ThreeDWorkbench({
     fittingSavePending,
     multiBoxSelected,
     onSelectionCardChange,
+    playbackActive,
     readOnly,
     selectedAnn,
     selectedBox,
@@ -3552,6 +3586,7 @@ export function ThreeDWorkbench({
 
   useEffect(() => {
     if (!onViewportStatusChange) return;
+    if (playbackActive && !rendererError && !error) return;
     onViewportStatusChange({
       taskId,
       activePointCloudUrl,
@@ -3574,11 +3609,13 @@ export function ThreeDWorkbench({
     boxes.length,
     colorizing,
     completedMeasurements.length,
+    error,
     isLoading,
     loadedPointCloudUrl,
     neighborCulledCount,
     neighborMovedCount,
     onViewportStatusChange,
+    playbackActive,
     pointCloudLoading,
     pointMasks.length,
     rendererError,
@@ -4074,8 +4111,8 @@ export function ThreeDWorkbench({
               onMoveToCameraPose={handleMoveToCameraPose}
               onEnlarge={setEnlargedRole}
               visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
-              loading={isLoading}
-              error={error ? "相机数据加载失败" : null}
+              loading={isLoading && cameras.length === 0}
+              error={error && cameras.length === 0 ? "相机数据加载失败" : null}
               resetKey={cameraResetKey}
             />,
             dockLayout.targets["camera-view"],

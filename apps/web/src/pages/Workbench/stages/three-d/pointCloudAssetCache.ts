@@ -6,6 +6,7 @@ import {
   originalOwnerKey,
   promoteOriginalRead,
   readOriginalBytes,
+  reprioritizeOriginalRead,
   type OriginalOwner,
 } from "@/api/originals";
 import { authSessionToken, useAuthStore } from "@/stores/authStore";
@@ -50,6 +51,20 @@ interface Entry<T> {
   retired: boolean;
   bytes: number;
 }
+export const CAMERA_PREVIEW_MAX_WIDTH = 640;
+const MAX_FRAME_CACHE_ENTRIES = 64;
+const MAX_BLOB_CACHE_ENTRIES = 320;
+const MAX_BLOB_CACHE_BYTES = 128 * 1024 * 1024;
+const MAX_ADDRESS_CACHE_ENTRIES = 192;
+const MAX_BITMAP_CACHE_ENTRIES = 48;
+const MAX_PREVIEW_BITMAP_CACHE_ENTRIES = 240;
+
+export interface DecodedCameraDisplayBitmap {
+  bitmap: ImageBitmap;
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
 interface ReadyCameraImageAddress {
   url: string;
   width: number;
@@ -65,11 +80,13 @@ interface OwnerCache {
   blobs: Map<string, Entry<Blob>>;
   addresses: Map<string, Entry<ReadyCameraImageAddress>>;
   bitmaps: Map<string, Entry<ImageBitmap>>;
+  previewBitmaps: Map<string, Entry<DecodedCameraDisplayBitmap>>;
   depths: Map<string, Entry<GpuDepthRaster[]>>;
   octreeNodes: Map<string, Entry<Uint8Array>>;
   active: AbortController | null;
   prefetch: AbortController | null;
   windowKeys: Set<string>;
+  recentWindowKeys: Set<string>;
   windowJobs: Map<string, AbortController>;
 }
 let current: OwnerCache | null = null;
@@ -84,6 +101,9 @@ function sumCacheBytes(state: OwnerCache): number {
     if (entry.ready) total += entry.bytes;
   }
   for (const entry of state.bitmaps.values()) {
+    if (entry.ready) total += entry.bytes;
+  }
+  for (const entry of state.previewBitmaps.values()) {
     if (entry.ready) total += entry.bytes;
   }
   for (const entry of state.octreeNodes.values()) {
@@ -146,6 +166,17 @@ function syncPointCloudBudget(state: OwnerCache | null): void {
           },
         );
         freed += evictIdleFromMap(
+          current.previewBitmaps,
+          Math.max(0, targetBytes - freed),
+          current.windowKeys,
+          (entry) => {
+            if (entry.value && entry.references === 0) {
+              entry.value.bitmap.close();
+              entry.value = undefined;
+            }
+          },
+        );
+        freed += evictIdleFromMap(
           current.octreeNodes,
           Math.max(0, targetBytes - freed),
           current.windowKeys,
@@ -174,12 +205,14 @@ function retire(state: OwnerCache) {
   for (const controller of state.windowJobs.values()) controller.abort();
   state.windowJobs.clear();
   state.windowKeys.clear();
+  state.recentWindowKeys.clear();
   for (const cache of [
     state.buffers,
     state.frames,
     state.blobs,
     state.addresses,
     state.bitmaps,
+    state.previewBitmaps,
     state.depths,
     state.octreeNodes,
   ]) {
@@ -200,11 +233,18 @@ function retire(state: OwnerCache) {
       entry.value = undefined;
     }
   }
+  for (const entry of state.previewBitmaps.values()) {
+    if (entry.value && entry.references === 0) {
+      entry.value.bitmap.close();
+      entry.value = undefined;
+    }
+  }
   state.buffers.clear();
   state.frames.clear();
   state.blobs.clear();
   state.addresses.clear();
   state.bitmaps.clear();
+  state.previewBitmaps.clear();
   state.depths.clear();
   state.octreeNodes.clear();
   syncPointCloudBudget(null);
@@ -223,11 +263,13 @@ function stateForOwner(): OwnerCache {
       blobs: new Map(),
       addresses: new Map(),
       bitmaps: new Map(),
+      previewBitmaps: new Map(),
       depths: new Map(),
       octreeNodes: new Map(),
       active: null,
       prefetch: null,
       windowKeys: new Set(),
+      recentWindowKeys: new Set(),
       windowJobs: new Map(),
     };
   }
@@ -310,8 +352,9 @@ function request<T>(
 ): { entry: Entry<T>; promise: Promise<T>; cacheHit: boolean } {
   check(state, signal);
   let entry = cache.get(key);
-  const cacheHit = !!entry && !entry.controller.signal.aborted;
-  if (!cacheHit) {
+  const existingLive = !!entry && !entry.controller.signal.aborted;
+  const cacheHit = existingLive && entry!.ready;
+  if (!existingLive) {
     entry = {
       controller: new AbortController(),
       lane,
@@ -461,15 +504,14 @@ function frameRequest(
   order = 0,
 ) {
   if (lane !== "prefetch") {
-    const buffer = state.buffers.get(url);
-    if (buffer) promoteOriginalRead(buffer.controller.signal, order);
+    reprioritizeOriginalRead(url, "active", order);
   }
   const key = `${url}\n${convention}\n${threshold}`;
   return request(
     state,
     state.frames,
     key,
-    24,
+    MAX_FRAME_CACHE_ENTRIES,
     async (privateSignal) => {
       const contentRef =
         state.owner && isOriginalDownloadPath(url) ? parseContentAddressedQuery(url) : null;
@@ -526,6 +568,19 @@ function frameRequest(
     lane,
   );
 }
+export function getDecodedPointCloudFrameSync(
+  url: string | null | undefined,
+  convention: LidarAxisConvention = "iso_8855",
+  threshold = 500_000,
+): DecodedPointCloudFrame | null {
+  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
+  const key = `${url}\n${convention}\n${threshold}`;
+  const entry = current.frames.get(key);
+  if (!entry?.ready || !entry.value) return null;
+  touch(current.frames, key, entry);
+  return entry.value;
+}
 export function loadDecodedPointCloudFrame(
   url: string,
   convention: LidarAxisConvention,
@@ -544,6 +599,7 @@ export async function loadTimedDecodedPointCloudFrame(
   const controller = new AbortController();
   state.active = controller;
   const startedAt = performance.now();
+  reprioritizeOriginalRead(url, "active", 0);
   const result = frameRequest(state, url, convention, threshold, controller.signal, "active", 0);
   try {
     const frame = await result.promise;
@@ -573,8 +629,20 @@ function blobRequest(
     state,
     state.blobs,
     url,
-    128,
-    (privateSignal) => bytes(state, url, privateSignal, state.blobs.get(url)?.lane ?? lane, order),
+    MAX_BLOB_CACHE_ENTRIES,
+    async (privateSignal) => {
+      const blob = await bytes(
+        state,
+        url,
+        privateSignal,
+        state.blobs.get(url)?.lane ?? lane,
+        order,
+      );
+      const entry = state.blobs.get(url);
+      if (entry) entry.bytes = blob.size;
+      trimByBytes(state.blobs, MAX_BLOB_CACHE_BYTES, undefined, state.windowKeys);
+      return blob;
+    },
     signal,
     lane,
   );
@@ -641,14 +709,13 @@ export async function acquireReadyCameraImageAddress(
 ): Promise<{ url: string; width: number; height: number; release(): void }> {
   const state = stateForOwner();
   if (lane !== "prefetch") {
-    const blob = state.blobs.get(url);
-    if (blob) promoteOriginalRead(blob.controller.signal, order);
+    reprioritizeOriginalRead(url, "active", order);
   }
   const result = request(
     state,
     state.addresses,
     url,
-    64,
+    MAX_ADDRESS_CACHE_ENTRIES,
     (privateSignal) =>
       buildReadyCameraImageAddress(
         state,
@@ -672,7 +739,7 @@ export async function acquireReadyCameraImageAddress(
       entry.value.release();
       entry.value = undefined;
     }
-    trim(state.addresses, 64, (e) => e.value?.release(), state.windowKeys);
+    trim(state.addresses, MAX_ADDRESS_CACHE_ENTRIES, (e) => e.value?.release(), state.windowKeys);
   };
   try {
     const value = await result.promise;
@@ -727,8 +794,16 @@ async function decodeBitmap(state: OwnerCache, blob: Blob, signal: AbortSignal) 
     address.release();
   }
 }
-async function checkedBitmap(state: OwnerCache, source: ImageBitmapSource, signal: AbortSignal) {
-  const bitmap = await createImageBitmap(source);
+async function checkedBitmap(
+  state: OwnerCache,
+  source: ImageBitmapSource,
+  signal: AbortSignal,
+  resizeWidth?: number,
+) {
+  const bitmap =
+    resizeWidth && resizeWidth > 0
+      ? await createImageBitmap(source, { resizeWidth, resizeQuality: "medium" })
+      : await createImageBitmap(source);
   try {
     check(state, signal);
     return bitmap;
@@ -746,26 +821,30 @@ export async function acquireCameraBitmap(
   url: string,
   signal?: AbortSignal,
   lane: Lane = "active",
+  order = 10_000,
 ): Promise<AcquiredCameraBitmap> {
   const state = stateForOwner();
   if (lane !== "prefetch") {
-    const blob = state.blobs.get(url);
-    if (blob) promoteOriginalRead(blob.controller.signal);
+    reprioritizeOriginalRead(url, "active", order);
   }
   const result = request(
     state,
     state.bitmaps,
     url,
-    18,
+    MAX_BITMAP_CACHE_ENTRIES,
     async (privateSignal) => {
       const blob = await blobRequest(
         state,
         url,
         privateSignal,
         state.bitmaps.get(url)?.lane ?? lane,
+        order,
       ).promise;
       check(state, privateSignal);
-      return decodeBitmap(state, blob, privateSignal);
+      const bitmap = await decodeBitmap(state, blob, privateSignal);
+      const bitmapEntry = state.bitmaps.get(url);
+      if (bitmapEntry) bitmapEntry.bytes = bitmap.width * bitmap.height * 4;
+      return bitmap;
     },
     signal,
     lane,
@@ -783,12 +862,151 @@ export async function acquireCameraBitmap(
       entry.value.close();
       entry.value = undefined;
     }
-    trim(state.bitmaps, 18, (e) => e.value?.close());
+    trim(state.bitmaps, MAX_BITMAP_CACHE_ENTRIES, (e) => e.value?.close(), state.windowKeys);
   };
   try {
     const bitmap = await result.promise;
     check(state, signal);
     return { bitmap, cacheReady, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+function previewBitmapKey(url: string, maxWidth: number): string {
+  return `${url}\npreview:${maxWidth}`;
+}
+
+export interface AcquiredCameraDisplayBitmap extends DecodedCameraDisplayBitmap {
+  cacheReady: boolean;
+  release(): void;
+}
+
+export function getCameraDisplayBitmapSync(
+  url: string,
+  options: { maxWidth?: number } = {},
+): DecodedCameraDisplayBitmap | null {
+  if (!url || !current || current.retired || current.key !== originalOwnerKey()) return null;
+  if (current.owner && !isOriginalOwnerCurrent(current.owner)) return null;
+  const fullEntry = current.bitmaps.get(url);
+  if (fullEntry?.ready && fullEntry.value) {
+    touch(current.bitmaps, url, fullEntry);
+    return {
+      bitmap: fullEntry.value,
+      naturalWidth: fullEntry.value.width,
+      naturalHeight: fullEntry.value.height,
+    };
+  }
+  const maxWidth = options.maxWidth;
+  if (maxWidth && maxWidth > 0) {
+    const key = previewBitmapKey(url, maxWidth);
+    const previewEntry = current.previewBitmaps.get(key);
+    if (previewEntry?.ready && previewEntry.value) {
+      touch(current.previewBitmaps, key, previewEntry);
+      return previewEntry.value;
+    }
+  }
+  return null;
+}
+
+export async function acquireCameraDisplayBitmap(
+  url: string,
+  options: {
+    signal?: AbortSignal;
+    lane?: Lane;
+    order?: number;
+    maxWidth?: number;
+    naturalWidth?: number | null;
+    naturalHeight?: number | null;
+  } = {},
+): Promise<AcquiredCameraDisplayBitmap> {
+  const lane = options.lane ?? "active";
+  const order = options.order ?? 10_000;
+  const maxWidth = options.maxWidth;
+  const state = stateForOwner();
+
+  const existingFull = state.bitmaps.get(url);
+  const hasKnownNaturalSize =
+    typeof options.naturalWidth === "number" &&
+    options.naturalWidth > 0 &&
+    typeof options.naturalHeight === "number" &&
+    options.naturalHeight > 0;
+  const shouldResize = Boolean(
+    maxWidth && maxWidth > 0 && hasKnownNaturalSize && options.naturalWidth! > maxWidth,
+  );
+
+  if (!shouldResize || (existingFull && !existingFull.controller.signal.aborted)) {
+    const acquired = await acquireCameraBitmap(url, options.signal, lane, order);
+    return {
+      bitmap: acquired.bitmap,
+      naturalWidth: acquired.bitmap.width,
+      naturalHeight: acquired.bitmap.height,
+      cacheReady: acquired.cacheReady,
+      release: acquired.release,
+    };
+  }
+
+  if (lane !== "prefetch") {
+    reprioritizeOriginalRead(url, "active", order);
+  }
+  const key = previewBitmapKey(url, maxWidth!);
+  const naturalWidth = options.naturalWidth!;
+  const naturalHeight = options.naturalHeight!;
+  const result = request(
+    state,
+    state.previewBitmaps,
+    key,
+    MAX_PREVIEW_BITMAP_CACHE_ENTRIES,
+    async (privateSignal) => {
+      const blob = await blobRequest(
+        state,
+        url,
+        privateSignal,
+        state.previewBitmaps.get(key)?.lane ?? lane,
+        order,
+      ).promise;
+      check(state, privateSignal);
+      const typed = await typedOriginalImageBlob(blob, privateSignal);
+      check(state, privateSignal);
+      if (typed.type === "image/svg+xml") {
+        const bitmap = await decodeBitmap(state, typed, privateSignal);
+        const previewEntry = state.previewBitmaps.get(key);
+        if (previewEntry) previewEntry.bytes = bitmap.width * bitmap.height * 4;
+        return { bitmap, naturalWidth: bitmap.width, naturalHeight: bitmap.height };
+      }
+      const bitmap = await checkedBitmap(state, typed, privateSignal, maxWidth);
+      const previewEntry = state.previewBitmaps.get(key);
+      if (previewEntry) previewEntry.bytes = bitmap.width * bitmap.height * 4;
+      return { bitmap, naturalWidth, naturalHeight };
+    },
+    options.signal,
+    lane,
+    (decoded) => decoded.bitmap.close(),
+  );
+  const entry = result.entry;
+  const cacheReady = result.cacheHit && entry.ready;
+  entry.references++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry.references--;
+    if (entry.retired && entry.references === 0 && entry.value) {
+      entry.value.bitmap.close();
+      entry.value = undefined;
+    }
+    trim(
+      state.previewBitmaps,
+      MAX_PREVIEW_BITMAP_CACHE_ENTRIES,
+      (e) => e.value?.bitmap.close(),
+      state.windowKeys,
+    );
+  };
+  try {
+    const value = await result.promise;
+    check(state, options.signal);
+    return { ...value, cacheReady, release };
   } catch (error) {
     release();
     throw error;
@@ -826,7 +1044,7 @@ export function loadPointCloudDepthRasters(
     state,
     state.depths,
     key,
-    8,
+    48,
     async (signal) => {
       const rasters = await getPointCloudDepthSession(lane).buildDepthRasters(
         positions,
@@ -945,8 +1163,30 @@ export interface SceneBufferWindowOptions {
 }
 
 const bufferUpdateListeners = new Set<() => void>();
-function notifyBufferUpdate() {
+const BUFFER_NOTIFY_COALESCE_MS = 80;
+let bufferNotifyTimer: ReturnType<typeof setTimeout> | null = null;
+let lastBufferNotifyAt = 0;
+
+function flushBufferUpdate() {
+  bufferNotifyTimer = null;
+  lastBufferNotifyAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   for (const listener of bufferUpdateListeners) listener();
+}
+
+function notifyBufferUpdate() {
+  if (bufferUpdateListeners.size === 0) return;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const elapsed = now - lastBufferNotifyAt;
+  if (elapsed >= BUFFER_NOTIFY_COALESCE_MS && bufferNotifyTimer === null) {
+    flushBufferUpdate();
+    return;
+  }
+  if (bufferNotifyTimer === null) {
+    bufferNotifyTimer = setTimeout(
+      flushBufferUpdate,
+      Math.max(16, BUFFER_NOTIFY_COALESCE_MS - elapsed),
+    );
+  }
 }
 
 export function subscribePointCloudBufferUpdates(listener: () => void): () => void {
@@ -972,6 +1212,7 @@ export function clearSceneBufferWindow(): void {
   for (const controller of current.windowJobs.values()) controller.abort();
   current.windowJobs.clear();
   current.windowKeys.clear();
+  current.recentWindowKeys.clear();
 }
 
 export function syncSceneBufferWindow(
@@ -981,37 +1222,52 @@ export function syncSceneBufferWindow(
   const state = stateForOwner();
   const threshold = options.decimateThreshold ?? 500_000;
   const colorize = Boolean(options.colorizeWithCamera);
+  const depthRasters = Boolean(options.depthRasters);
   const visibleRoles = options.visibleCameraRoles;
+  const useBitmapDisplay = typeof createImageBitmap === "function";
   const newWindowKeys = new Set<string>();
   const desiredJobs = new Map<string, (signal: AbortSignal) => void>();
 
   frames.forEach((entry, offset) => {
     const { manifest } = entry;
     const lane: Lane = offset === 0 ? "active" : "prefetch";
+    const downloadPriority: "active" | "prefetch" = lane === "active" ? "active" : "prefetch";
     const pcUrl = manifest.point_cloud_url;
     const convention = manifest.axis_convention ?? "iso_8855";
-    const pcOrder = colorize ? offset * 16 : offset;
+    const pcOrder =
+      offset === 0 ? 0 : offset <= 2 ? offset : offset <= 6 ? 40 + offset : 140 + offset;
+    const frameKey = pcUrl ? `${pcUrl}\n${convention}\n${threshold}` : null;
 
-    if (pcUrl) {
-      const frameKey = `${pcUrl}\n${convention}\n${threshold}`;
+    if (pcUrl && frameKey) {
       newWindowKeys.add(pcUrl);
       newWindowKeys.add(frameKey);
+      reprioritizeOriginalRead(pcUrl, downloadPriority, pcOrder);
       const jobKey = `pcd:${frameKey}`;
       desiredJobs.set(jobKey, (signal) => {
         const existing = state.frames.get(frameKey);
-        if (existing?.ready) return;
+        if (existing?.ready) {
+          state.windowJobs.delete(jobKey);
+          return;
+        }
         void frameRequest(state, pcUrl, convention, threshold, signal, lane, pcOrder)
           .promise.then(() => {
             notifyBufferUpdate();
           })
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => {
+            if (state.windowJobs.get(jobKey)?.signal === signal) {
+              state.windowJobs.delete(jobKey);
+            }
+          });
       });
     }
 
     const camerasToFetch =
-      colorize || options.depthRasters
-        ? manifest.cameras
-        : visibleRoles && visibleRoles.size > 0
+      colorize || depthRasters
+        ? offset <= 6
+          ? manifest.cameras
+          : []
+        : visibleRoles && visibleRoles.size > 0 && offset <= 8
           ? manifest.cameras.filter((camera) => visibleRoles.has(camera.role))
           : [];
 
@@ -1019,38 +1275,190 @@ export function syncSceneBufferWindow(
       const imgUrl = camera.image_url;
       if (!imgUrl) return;
       newWindowKeys.add(imgUrl);
-      const camOrder = colorize ? offset * 16 + 1 + camIndex : 10_000 + offset * 16 + camIndex;
+      const camOrder =
+        offset === 0
+          ? 1 + camIndex
+          : offset <= 2
+            ? 10 + offset * 10 + camIndex
+            : offset <= 6
+              ? 60 + offset * 10 + camIndex
+              : 180 + offset * 10 + camIndex;
+      reprioritizeOriginalRead(imgUrl, downloadPriority, camOrder);
 
-      const blobJobKey = `cam-blob:${imgUrl}`;
-      desiredJobs.set(blobJobKey, (signal) => {
-        const existing = state.blobs.get(imgUrl);
-        if (existing?.ready) return;
-        void blobRequest(state, imgUrl, signal, lane, camOrder).promise.catch(() => undefined);
-      });
-
-      if (offset <= 2) {
-        const addrJobKey = `cam-addr:${imgUrl}`;
-        desiredJobs.set(addrJobKey, (signal) => {
-          const existing = state.addresses.get(imgUrl);
-          if (existing?.ready) return;
-          void acquireReadyCameraImageAddress(imgUrl, signal, lane, camOrder)
-            .then((handle) => {
-              handle.release();
-              notifyBufferUpdate();
+      if (useBitmapDisplay) {
+        if (colorize || depthRasters) {
+          const fullJobKey = `cam-bmp:${imgUrl}`;
+          desiredJobs.set(fullJobKey, (signal) => {
+            const existing = state.bitmaps.get(imgUrl);
+            if (existing?.ready) {
+              state.windowJobs.delete(fullJobKey);
+              return;
+            }
+            void acquireCameraBitmap(imgUrl, signal, lane, camOrder)
+              .then((handle) => {
+                handle.release();
+                notifyBufferUpdate();
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                if (state.windowJobs.get(fullJobKey)?.signal === signal) {
+                  state.windowJobs.delete(fullJobKey);
+                }
+              });
+          });
+        } else {
+          const previewKey = previewBitmapKey(imgUrl, CAMERA_PREVIEW_MAX_WIDTH);
+          newWindowKeys.add(previewKey);
+          const previewJobKey = `cam-preview:${previewKey}`;
+          desiredJobs.set(previewJobKey, (signal) => {
+            const existing = state.previewBitmaps.get(previewKey) ?? state.bitmaps.get(imgUrl);
+            if (existing?.ready) {
+              state.windowJobs.delete(previewJobKey);
+              return;
+            }
+            void acquireCameraDisplayBitmap(imgUrl, {
+              signal,
+              lane,
+              order: camOrder,
+              maxWidth: CAMERA_PREVIEW_MAX_WIDTH,
+              naturalWidth: camera.width,
+              naturalHeight: camera.height,
             })
-            .catch(() => undefined);
+              .then((handle) => {
+                handle.release();
+                notifyBufferUpdate();
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                if (state.windowJobs.get(previewJobKey)?.signal === signal) {
+                  state.windowJobs.delete(previewJobKey);
+                }
+              });
+          });
+        }
+      } else {
+        const blobJobKey = `cam-blob:${imgUrl}`;
+        desiredJobs.set(blobJobKey, (signal) => {
+          const existing = state.blobs.get(imgUrl);
+          if (existing?.ready) {
+            state.windowJobs.delete(blobJobKey);
+            return;
+          }
+          void blobRequest(state, imgUrl, signal, lane, camOrder)
+            .promise.catch(() => undefined)
+            .finally(() => {
+              if (state.windowJobs.get(blobJobKey)?.signal === signal) {
+                state.windowJobs.delete(blobJobKey);
+              }
+            });
         });
+
+        if (offset <= 4) {
+          const addrJobKey = `cam-addr:${imgUrl}`;
+          desiredJobs.set(addrJobKey, (signal) => {
+            const existing = state.addresses.get(imgUrl);
+            if (existing?.ready) {
+              state.windowJobs.delete(addrJobKey);
+              return;
+            }
+            void acquireReadyCameraImageAddress(imgUrl, signal, lane, camOrder)
+              .then((handle) => {
+                handle.release();
+                notifyBufferUpdate();
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                if (state.windowJobs.get(addrJobKey)?.signal === signal) {
+                  state.windowJobs.delete(addrJobKey);
+                }
+              });
+          });
+        }
       }
     });
+
+    if (
+      (colorize || depthRasters) &&
+      useBitmapDisplay &&
+      pcUrl &&
+      frameKey &&
+      offset > 0 &&
+      offset <= 3
+    ) {
+      const calibCams = manifest.cameras.filter((camera) => camera.calibration && camera.image_url);
+      if (calibCams.length > 0 && calibCams.length <= 6) {
+        const depthJobKey = `cam-depth:${frameKey}`;
+        desiredJobs.set(depthJobKey, (signal) => {
+          void (async () => {
+            const handles: AcquiredCameraBitmap[] = [];
+            try {
+              const frame = await frameRequest(
+                state,
+                pcUrl,
+                convention,
+                threshold,
+                signal,
+                "prefetch",
+                pcOrder,
+              ).promise;
+              check(state, signal);
+              const inputs = (
+                await Promise.all(
+                  calibCams.map(async (camera, camIndex) => {
+                    try {
+                      const handle = await acquireCameraBitmap(
+                        camera.image_url!,
+                        signal,
+                        "prefetch",
+                        offset * 32 + 1 + camIndex,
+                      );
+                      handles.push(handle);
+                      return {
+                        calibration: camera.calibration!,
+                        width: handle.bitmap.width,
+                        height: handle.bitmap.height,
+                      };
+                    } catch {
+                      return null;
+                    }
+                  }),
+                )
+              ).filter((item): item is CameraDepthRasterInput => item !== null);
+              check(state, signal);
+              if (inputs.length > 0) {
+                await loadPointCloudDepthRasters(pcUrl, frame.positions, inputs, {
+                  signal,
+                  lane: "prefetch",
+                });
+              }
+            } catch {
+              return;
+            } finally {
+              handles.forEach((handle) => handle.release());
+              if (state.windowJobs.get(depthJobKey)?.signal === signal) {
+                state.windowJobs.delete(depthJobKey);
+              }
+            }
+          })();
+        });
+      }
+    }
   });
 
+  const prevWindowKeys = state.recentWindowKeys;
+  const protectedKeys = new Set<string>(newWindowKeys);
+  for (const key of prevWindowKeys) protectedKeys.add(key);
+
   for (const [jobKey, controller] of state.windowJobs) {
-    if (!desiredJobs.has(jobKey)) {
-      controller.abort();
-      state.windowJobs.delete(jobKey);
-    }
+    if (desiredJobs.has(jobKey)) continue;
+    const colonIdx = jobKey.indexOf(":");
+    const assetKey = colonIdx >= 0 ? jobKey.slice(colonIdx + 1) : jobKey;
+    if (prevWindowKeys.has(assetKey)) continue;
+    controller.abort();
+    state.windowJobs.delete(jobKey);
   }
-  state.windowKeys = newWindowKeys;
+  state.recentWindowKeys = newWindowKeys;
+  state.windowKeys = protectedKeys;
 
   for (const [jobKey, start] of desiredJobs) {
     if (state.windowJobs.has(jobKey)) continue;

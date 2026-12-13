@@ -19,6 +19,7 @@ import { classColor, getTrackColor } from "../stage/colors";
 import type { TimelineWindow } from "../stage/timelineCoords";
 import { shortTrackId } from "../stage/videoStageGeometry";
 import {
+  SCENE_PLAYBACK_RATES,
   useScenePlayback,
   type ScenePlaybackFrameState,
   type ScenePlaybackRate,
@@ -44,10 +45,11 @@ const SCENE_TIMELINE_MAX_WINDOW = 200;
 const FRAME_NAVIGATION_SETTLE_MS = 160;
 const EMPTY_SCENE_FRAMES: readonly SceneTimelineFrameSummary[] = [];
 const EMPTY_SCENE_TRACKS: readonly SceneTimelineTrackSummary[] = [];
-const SCENE_RATES: readonly PlaybackRate[] = ([1, 2, 4, 8, 10] as const).map((value) => ({
+const SCENE_RATES: readonly PlaybackRate[] = SCENE_PLAYBACK_RATES.map((value) => ({
   value,
   label: `${value} 帧/秒`,
 }));
+const DEFAULT_SCENE_PLAYBACK_RATE: ScenePlaybackRate = 6;
 const SELECTED_TRACK_COLOR = "oklch(0.68 0.16 250)";
 
 const TASK_STATUS_SET: ReadonlySet<string> = new Set([
@@ -137,7 +139,7 @@ export function useScenePlaybackDockModel({
   });
   const [navigatingTaskId, setNavigatingTaskId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [rate, setRate] = useState<ScenePlaybackRate>(2);
+  const [rate, setRate] = useState<ScenePlaybackRate>(DEFAULT_SCENE_PLAYBACK_RATE);
   const [followedTrackId, setFollowedTrackId] = useState<string | null>(null);
   const [customLoop, setCustomLoop] = useState<FrameRange | null>(null);
 
@@ -591,7 +593,7 @@ export function useScenePlaybackDockModel({
     ) {
       return;
     }
-    const windowAhead = playbackActive ? Math.min(16, Math.max(2, Math.ceil(rate * 2))) : 1;
+    const windowAhead = playbackActive ? Math.min(24, Math.max(4, Math.ceil(rate * 2))) : 1;
     const windowSummaries: SceneTimelineFrameSummary[] = [];
     const currentSummary = frameByIndex.get(currentFrame);
     if (currentSummary?.state === "available" && currentSummary.task_id) {
@@ -623,7 +625,9 @@ export function useScenePlaybackDockModel({
     taskId,
   ]);
 
-  useEffect(() => () => mediaAdapter.clearWindow(), [mediaAdapter]);
+  const mediaAdapterRef = useRef(mediaAdapter);
+  mediaAdapterRef.current = mediaAdapter;
+  useEffect(() => () => mediaAdapterRef.current.clearWindow(), []);
 
   useEffect(() => {
     if (!emitNavigationTrace || !taskId) return;
@@ -1018,7 +1022,9 @@ export function useScenePlaybackDockModel({
             }
           },
           setRate: (nextRate) => {
-            setRate(nextRate as ScenePlaybackRate);
+            if ((SCENE_PLAYBACK_RATES as readonly number[]).includes(nextRate)) {
+              setRate(nextRate as ScenePlaybackRate);
+            }
           },
           setLoop: (range) => {
             if (range === null) {

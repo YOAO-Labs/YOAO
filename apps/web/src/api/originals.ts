@@ -248,6 +248,31 @@ export function promoteOriginalRead(signal: AbortSignal, order?: number): void {
   pump();
 }
 
+export function reprioritizeOriginalRead(
+  downloadPath: string,
+  priority: "active" | "prefetch",
+  order: number,
+): void {
+  const owner = captureOriginalOwner();
+  if (!owner) return;
+  const dedupeKey = JSON.stringify([owner.userId, owner.sessionId, downloadPath]);
+  const entry = inflightOriginalBytes.get(dedupeKey);
+  if (!entry || entry.settled || entry.controller.signal.aborted) return;
+  let changed = false;
+  for (const job of downloads) {
+    if (job.parent !== entry.controller.signal || job.running || job.canceled) continue;
+    if (priority === "active" && job.priority !== "active") {
+      job.priority = "active";
+      changed = true;
+    }
+    if (order !== job.order && (job.priority === priority || order < job.order)) {
+      job.order = order;
+      changed = true;
+    }
+  }
+  if (changed) pump();
+}
+
 const unbindOwner = useAuthStore.subscribe(() => {
   for (const job of downloads) if (!isOriginalOwnerCurrent(job.owner)) job.cancel();
 });
@@ -406,7 +431,9 @@ export async function readOriginalBytes(
     inflightOriginalBytes.set(dedupeKey, created);
     entry = created;
   } else if (options.priority !== "prefetch") {
-    promoteOriginalRead(entry.controller.signal);
+    promoteOriginalRead(entry.controller.signal, options.order);
+  } else if (options.order !== undefined) {
+    reprioritizeOriginalRead(downloadPath, "prefetch", options.order);
   }
 
   const shared = entry;

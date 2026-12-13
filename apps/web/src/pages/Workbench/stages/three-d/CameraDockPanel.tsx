@@ -1,5 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Contrast, Crosshair, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -18,6 +18,8 @@ export interface CameraDockPanelProps {
     role: string;
     name: string;
     image_url?: string | null;
+    width?: number | null;
+    height?: number | null;
     original_identity?: { content_id?: string | null } | null;
     calibration?: SensorCalibration | null;
   }[];
@@ -55,7 +57,7 @@ const CAMERA_DIRECTIONS: Record<Anchor, string> = {
 };
 const CAMERA_ORDER = Object.keys(CAMERA_DIRECTIONS) as Anchor[];
 
-export function CameraDockPanel({
+export const CameraDockPanel = memo(function CameraDockPanel({
   cameras,
   frameIndex = null,
   playbackActive = false,
@@ -96,7 +98,7 @@ export function CameraDockPanel({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-background" data-camera-dock-panel>
       <ScrollArea ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2">
-        {loading || error || !cameras.length ? (
+        {!cameras.length ? (
           <p className="m-0 px-2 py-6 text-center text-sm text-muted-foreground" role="status">
             {loading ? "加载当前帧相机…" : error || "当前帧没有相机图像"}
           </p>
@@ -197,6 +199,8 @@ export function CameraDockPanel({
                   role={camera.role}
                   name={camera.name}
                   imageUrl={camera.image_url}
+                  imageWidth={camera.width}
+                  imageHeight={camera.height}
                   imageContentId={extractOriginalContentId(
                     camera.image_url,
                     camera.original_identity,
@@ -223,6 +227,6 @@ export function CameraDockPanel({
       </ScrollArea>
     </div>
   );
-}
+});
 
 export default CameraDockPanel;

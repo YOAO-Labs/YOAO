@@ -54,7 +54,11 @@ import {
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../engine-gpu/runtime";
 import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
-import { computePointCloudModeColors, type PointCloudColorMode } from "./geometry/pointcloudFrame";
+import {
+  computePointCloudModeColors,
+  type DecodedPointCloudFrame,
+  type PointCloudColorMode,
+} from "./geometry/pointcloudFrame";
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
@@ -195,6 +199,7 @@ export interface PointCloudViewState {
 export interface PointCloudLoadOptions {
   shouldCommit?: () => boolean;
   visible?: boolean;
+  preserveView?: boolean;
 }
 
 export interface OctreeLodLoadOptions extends PointCloudLoadOptions {
@@ -280,6 +285,7 @@ export class PointCloudScene {
 
   private boxLayer = new THREE.Group();
   private boxGroups = new Map<string, THREE.Group>();
+  private boxGroupPool: THREE.Group[] = [];
   private boxSignature = "";
   private readonly unitEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
   private readonly unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -302,7 +308,12 @@ export class PointCloudScene {
 
   private labelLayer = new THREE.Group();
   private boxLabels = new Map<string, THREE.Sprite>();
+  private labelSpritePool: THREE.Sprite[] = [];
+  private labelTextureCache = new Map<string, { texture: THREE.CanvasTexture; aspect: number }>();
+  private labelMeasureCtx: CanvasRenderingContext2D | null = null;
   private dimensionLabels: THREE.Sprite[] = [];
+  private readonly scratchBoxEuler = new THREE.Euler(0, 0, 0, "XYZ");
+  private readonly scratchLabelOffset = new THREE.Vector3();
 
   private referenceLayer = new THREE.Group();
   private referenceBoxes: THREE.LineSegments[] = [];
@@ -869,13 +880,24 @@ export class PointCloudScene {
   ): Promise<PointCloudStats> {
     this.cancelOctreeLodSession();
     const frame = await loadTimedDecodedPointCloudFrame(url, convention, this.decimateThreshold);
+    return this.commitDecodedFrame(frame, options);
+  }
+
+  commitDecodedFrame(
+    frame: DecodedPointCloudFrame,
+    options: PointCloudLoadOptions = {},
+  ): PointCloudStats {
+    this.cancelOctreeLodSession();
     const positions = frame.positions;
     const total = frame.totalPoints;
     const rendered = frame.renderedPoints;
     const stride = frame.decimateStride;
     const decimated = stride > 1;
 
-    const overviewBox = computeTriViewOverviewBox(positions, rendered);
+    const overviewBox =
+      frame.overviewBox !== undefined
+        ? frame.overviewBox
+        : computeTriViewOverviewBox(positions, rendered);
     const stats: PointCloudStats = {
       totalPoints: total,
       renderedPoints: rendered,
@@ -970,7 +992,11 @@ export class PointCloudScene {
     this.syncTriViewGeometry();
     this.prewarmTriView();
     this.invalidateTri();
-    this.frameView();
+    if (options.preserveView) {
+      this.invalidateMain("pcd-frame");
+    } else {
+      this.frameView();
+    }
     return stats;
   }
 
@@ -2722,14 +2748,14 @@ export class PointCloudScene {
       if (!next.has(id)) {
         if (this.transform.object === group) this.transform.detach();
         this.boxLayer.remove(group);
-        this.disposeBoxGroup(group);
+        this.releaseBoxGroup(group);
         this.boxGroups.delete(id);
       }
     }
     for (const b of boxes) {
       let group = this.boxGroups.get(b.id);
       if (!group) {
-        group = this.createBoxGroup(b.id);
+        group = this.acquireBoxGroup(b.id);
         this.boxGroups.set(b.id, group);
         this.boxLayer.add(group);
       }
@@ -2775,11 +2801,14 @@ export class PointCloudScene {
   }
 
   private syncBoxLabels(boxes: SceneBox[], next: Set<string>) {
+    const labeledIds = new Set<string>();
+    for (const b of boxes) {
+      if (b.label) labeledIds.add(b.id);
+    }
     for (const [id, sprite] of this.boxLabels) {
-      const stillHasLabel = next.has(id) && boxes.some((b) => b.id === id && b.label);
-      if (!stillHasLabel) {
+      if (!next.has(id) || !labeledIds.has(id)) {
         this.labelLayer.remove(sprite);
-        this.disposeLabelSprite(sprite);
+        this.releaseLabelSprite(sprite);
         this.boxLabels.delete(id);
       }
     }
@@ -2787,16 +2816,41 @@ export class PointCloudScene {
       if (!b.label) continue;
       let sprite = this.boxLabels.get(b.id);
       if (!sprite) {
-        sprite = this.createLabelSprite(b.label);
+        sprite = this.acquireLabelSprite(b.label);
         this.boxLabels.set(b.id, sprite);
         this.labelLayer.add(sprite);
       } else if (sprite.userData.text !== b.label) {
         this.drawLabelTexture(sprite, b.label);
       }
-      const euler = new THREE.Euler(b.rotation[0], b.rotation[1], b.rotation[2], "XYZ");
-      const top = new THREE.Vector3(0, 0, b.size[2] / 2 + 0.3).applyEuler(euler);
-      sprite.position.set(b.center[0] + top.x, b.center[1] + top.y, b.center[2] + top.z);
+      this.scratchBoxEuler.set(b.rotation[0], b.rotation[1], b.rotation[2], "XYZ");
+      this.scratchLabelOffset.set(0, 0, b.size[2] / 2 + 0.3).applyEuler(this.scratchBoxEuler);
+      sprite.position.set(
+        b.center[0] + this.scratchLabelOffset.x,
+        b.center[1] + this.scratchLabelOffset.y,
+        b.center[2] + this.scratchLabelOffset.z,
+      );
     }
+  }
+
+  private acquireLabelSprite(text: string, worldH = 0.55): THREE.Sprite {
+    const pooled = this.labelSpritePool.pop();
+    if (pooled) {
+      pooled.visible = true;
+      if (text && (pooled.userData.text !== text || pooled.userData.worldH !== worldH)) {
+        this.drawLabelTexture(pooled, text, worldH);
+      }
+      return pooled;
+    }
+    return this.createLabelSprite(text, worldH);
+  }
+
+  private releaseLabelSprite(sprite: THREE.Sprite) {
+    if (this.labelSpritePool.length < 256) {
+      sprite.visible = false;
+      this.labelSpritePool.push(sprite);
+      return;
+    }
+    this.disposeLabelSprite(sprite);
   }
 
   private createLabelSprite(text: string, worldH = 0.55): THREE.Sprite {
@@ -2808,11 +2862,23 @@ export class PointCloudScene {
     return sprite;
   }
 
-  private drawLabelTexture(sprite: THREE.Sprite, text: string, worldH = 0.55) {
+  private getOrCreateLabelTexture(text: string): {
+    texture: THREE.CanvasTexture;
+    aspect: number;
+  } {
+    const existing = this.labelTextureCache.get(text);
+    if (existing) {
+      this.labelTextureCache.delete(text);
+      this.labelTextureCache.set(text, existing);
+      return existing;
+    }
     const fontPx = 44;
     const padX = 18;
     const padY = 12;
-    const measure = document.createElement("canvas").getContext("2d");
+    if (!this.labelMeasureCtx) {
+      this.labelMeasureCtx = document.createElement("canvas").getContext("2d");
+    }
+    const measure = this.labelMeasureCtx;
     if (measure) measure.font = `600 ${fontPx}px sans-serif`;
     const textW = measure ? measure.measureText(text).width : text.length * fontPx * 0.6;
     const canvas = document.createElement("canvas");
@@ -2831,17 +2897,47 @@ export class PointCloudScene {
     }
     const texture = new THREE.CanvasTexture(canvas);
     texture.needsUpdate = true;
+    const entry = { texture, aspect: canvas.width / canvas.height };
+    this.labelTextureCache.set(text, entry);
+    if (this.labelTextureCache.size > 384) {
+      const inUse = new Set<THREE.Texture>();
+      for (const s of this.boxLabels.values()) {
+        const m = (s.material as THREE.SpriteMaterial).map;
+        if (m) inUse.add(m);
+      }
+      for (const s of this.dimensionLabels) {
+        const m = (s.material as THREE.SpriteMaterial).map;
+        if (m) inUse.add(m);
+      }
+      for (const s of this.labelSpritePool) {
+        const m = (s.material as THREE.SpriteMaterial).map;
+        if (m) inUse.add(m);
+      }
+      for (const [key, cached] of this.labelTextureCache) {
+        if (this.labelTextureCache.size <= 256) break;
+        if (inUse.has(cached.texture)) continue;
+        cached.texture.dispose();
+        this.labelTextureCache.delete(key);
+      }
+    }
+    return entry;
+  }
+
+  private drawLabelTexture(sprite: THREE.Sprite, text: string, worldH = 0.55) {
+    const { texture, aspect } = this.getOrCreateLabelTexture(text);
     const mat = sprite.material as THREE.SpriteMaterial;
-    mat.map?.dispose();
-    mat.map = texture;
-    mat.needsUpdate = true;
-    sprite.scale.set(worldH * (canvas.width / canvas.height), worldH, 1);
+    if (mat.map !== texture) {
+      mat.map = texture;
+      mat.needsUpdate = true;
+    }
+    sprite.scale.set(worldH * aspect, worldH, 1);
     sprite.userData.text = text;
+    sprite.userData.worldH = worldH;
   }
 
   private disposeLabelSprite(sprite: THREE.Sprite) {
     const mat = sprite.material as THREE.SpriteMaterial;
-    mat.map?.dispose();
+    mat.map = null;
     mat.dispose();
   }
 
@@ -2925,6 +3021,30 @@ export class PointCloudScene {
     pointLayer.webGpuLayer.dispose();
   }
 
+  private acquireBoxGroup(id: string): THREE.Group {
+    const pooled = this.boxGroupPool.pop();
+    if (pooled) {
+      pooled.userData.boxId = id;
+      const fill = pooled.children[0] as THREE.Mesh | undefined;
+      if (fill) fill.userData.boxId = id;
+      pooled.visible = true;
+      return pooled;
+    }
+    return this.createBoxGroup(id);
+  }
+
+  private releaseBoxGroup(group: THREE.Group) {
+    group.userData.boxId = null;
+    const fill = group.children[0] as THREE.Mesh | undefined;
+    if (fill) fill.userData.boxId = null;
+    if (this.boxGroupPool.length < 256) {
+      group.visible = false;
+      this.boxGroupPool.push(group);
+      return;
+    }
+    this.disposeBoxGroup(group);
+  }
+
   private createBoxGroup(id: string): THREE.Group {
     const group = new THREE.Group();
     group.userData.boxId = id;
@@ -2958,9 +3078,8 @@ export class PointCloudScene {
 
   private updateBoxGroup(group: THREE.Group, b: SceneBox) {
     group.position.set(b.center[0], b.center[1], b.center[2]);
-    group.quaternion.setFromEuler(
-      new THREE.Euler(b.rotation[0], b.rotation[1], b.rotation[2], "XYZ"),
-    );
+    this.scratchBoxEuler.set(b.rotation[0], b.rotation[1], b.rotation[2], "XYZ");
+    group.quaternion.setFromEuler(this.scratchBoxEuler);
     group.scale.set(b.size[0], b.size[1], b.size[2]);
     const fill = group.children[0] as THREE.Mesh;
     const edges = group.children[1] as THREE.LineSegments;
@@ -3229,16 +3348,27 @@ export class PointCloudScene {
     this.triViewPass.dispose();
     for (const group of this.boxGroups.values()) this.disposeBoxGroup(group);
     this.boxGroups.clear();
+    for (const group of this.boxGroupPool) this.disposeBoxGroup(group);
+    this.boxGroupPool = [];
     for (const sprite of this.boxLabels.values()) {
       this.labelLayer.remove(sprite);
       this.disposeLabelSprite(sprite);
     }
     this.boxLabels.clear();
+    for (const sprite of this.labelSpritePool) {
+      this.disposeLabelSprite(sprite);
+    }
+    this.labelSpritePool = [];
     for (const sprite of this.dimensionLabels) {
       this.labelLayer.remove(sprite);
       this.disposeLabelSprite(sprite);
     }
     this.dimensionLabels = [];
+    for (const cached of this.labelTextureCache.values()) {
+      cached.texture.dispose();
+    }
+    this.labelTextureCache.clear();
+    this.labelMeasureCtx = null;
     for (const seg of this.referenceBoxes) {
       this.referenceLayer.remove(seg);
       (seg.material as THREE.Material).dispose();

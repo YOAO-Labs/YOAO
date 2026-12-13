@@ -72,6 +72,8 @@ export interface ThreeDCameraViewItem {
   role: string;
   name: string;
   image_url?: string | null;
+  width?: number | null;
+  height?: number | null;
   original_identity?: { content_id?: string | null } | null;
   calibration?: SensorCalibration | null;
 }
@@ -205,6 +207,8 @@ export function ThreeDCameraOverlayLayer({
       role={cam.role}
       name={cam.name}
       imageUrl={cam.image_url}
+      imageWidth={cam.width}
+      imageHeight={cam.height}
       imageContentId={extractOriginalContentId(cam.image_url, cam.original_identity)}
       imageFrameIndex={frameIndex}
       playbackActive={playbackActive}
@@ -519,6 +523,8 @@ export function ThreeDCameraOverlayLayer({
                 <CameraProjectionView
                   name={enlargedCam.name}
                   imageUrl={enlargedCam.image_url}
+                  imageWidth={enlargedCam.width}
+                  imageHeight={enlargedCam.height}
                   calibration={enlargedCam.calibration}
                   boxes={boxes}
                   highlightedIds={highlightedIds}

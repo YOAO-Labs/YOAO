@@ -6,8 +6,8 @@ const CACHE_PREFIX = "yoao-verified-asset-v1:";
 const MAX_PERSIST_BYTES = 64 * 1024 * 1024;
 const MAX_DECODED_IMAGES = 16;
 const MAX_DECODED_BYTES = 256 * 1024 * 1024;
-const MAX_MEMORY_BLOBS = 16;
-const MAX_MEMORY_BLOB_BYTES = 64 * 1024 * 1024;
+const MAX_MEMORY_BLOBS = 360;
+const MAX_MEMORY_BLOB_BYTES = 160 * 1024 * 1024;
 
 interface MemoryBlobEntry {
   owner: OriginalOwner;
@@ -344,6 +344,11 @@ export interface CachedParsedPointCloudFrame {
   groundZ: number;
   zMin: number;
   zMax: number;
+  overviewBox?: {
+    center: readonly [number, number, number];
+    size: readonly [number, number, number];
+    rotation: readonly [number, number, number];
+  } | null;
 }
 
 const pcdDbPromises = new Map<string, Promise<IDBDatabase | null>>();

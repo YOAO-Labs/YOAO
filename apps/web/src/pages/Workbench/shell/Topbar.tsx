@@ -14,6 +14,7 @@ import type { GuardedNavigate } from "@/utils/workbenchNavigation";
 import type { WorkspaceSide, WorkspaceSideState } from "../layout/workbenchLayoutExecutor";
 import { workbenchAiScopeLabel } from "../layout/workbenchPanelRegistry";
 import type { SceneHeaderContext } from "../playback/playbackDockModel";
+import { useLiveSceneFrame } from "../playback/liveSceneFrameStore";
 import { TaskParticipantAvatars } from "./TaskParticipantAvatars";
 
 const NotificationsPopover = lazy(() =>
@@ -330,26 +331,7 @@ export function Topbar({
               {task?.file_name ?? "—"}
             </span>
             {sceneContext ? (
-              <span
-                data-testid="topbar-scene-context"
-                className="inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium text-foreground @max-[900px]:hidden"
-                title={[
-                  sceneContext.sceneName ? `场景 ${sceneContext.sceneName}` : "场景任务",
-                  `帧 F${sceneContext.currentFrame} / ${sceneContext.frameCount}`,
-                  indexLabel ? `队列 ${indexLabel}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                {sceneContext.sceneName && (
-                  <span className="min-w-0 truncate text-muted-foreground">
-                    {sceneContext.sceneName}
-                  </span>
-                )}
-                <span className="shrink-0 tabular-nums">
-                  F{sceneContext.currentFrame}/{sceneContext.frameCount}
-                </span>
-              </span>
+              <TopbarSceneContextBadge sceneContext={sceneContext} indexLabel={indexLabel} />
             ) : (
               indexLabel && (
                 <span className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
@@ -777,5 +759,36 @@ export function Topbar({
         />
       )}
     </div>
+  );
+}
+
+function TopbarSceneContextBadge({
+  sceneContext,
+  indexLabel,
+}: {
+  sceneContext: SceneHeaderContext;
+  indexLabel: string | null;
+}) {
+  const liveFrame = useLiveSceneFrame(sceneContext.sceneId);
+  const currentFrame = liveFrame ?? sceneContext.currentFrame;
+  return (
+    <span
+      data-testid="topbar-scene-context"
+      className="inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium text-foreground @max-[900px]:hidden"
+      title={[
+        sceneContext.sceneName ? `场景 ${sceneContext.sceneName}` : "场景任务",
+        `帧 F${currentFrame} / ${sceneContext.frameCount}`,
+        indexLabel ? `队列 ${indexLabel}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    >
+      {sceneContext.sceneName && (
+        <span className="min-w-0 truncate text-muted-foreground">{sceneContext.sceneName}</span>
+      )}
+      <span className="shrink-0 tabular-nums">
+        F{currentFrame}/{sceneContext.frameCount}
+      </span>
+    </span>
   );
 }

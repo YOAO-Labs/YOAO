@@ -1,7 +1,9 @@
 import * as THREE from "three";
 
 import { boxAxisWorldDir } from "./box3d";
-import { computeQuantileRange } from "./pointcloudFrame";
+import { buildTriViewOverviewBoxFromBounds, computeTriViewOverviewBox } from "./pointcloudFrame";
+
+export { buildTriViewOverviewBoxFromBounds, computeTriViewOverviewBox };
 
 type Vec3 = readonly [number, number, number];
 
@@ -176,61 +178,6 @@ export function dragRotation(psr: Psr, view: TriView, deltaTheta: number): Psr {
     size: psr.size,
     rotation: [euler.x, euler.y, euler.z],
   };
-}
-
-const OVERVIEW_MIN_XY_SPAN = 8;
-const OVERVIEW_MAX_XY_SPAN = 80;
-const OVERVIEW_MIN_Z_SPAN = 3;
-const OVERVIEW_MAX_Z_SPAN = 40;
-
-function clampOverviewSpan(span: number, min: number, max: number): number {
-  if (!Number.isFinite(span)) return min;
-  return Math.min(max, Math.max(min, span));
-}
-
-export function buildTriViewOverviewBoxFromBounds(min: Vec3, max: Vec3): Psr | null {
-  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return null;
-  return {
-    center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5],
-    size: [
-      clampOverviewSpan((max[0] - min[0]) * 1.08, OVERVIEW_MIN_XY_SPAN, OVERVIEW_MAX_XY_SPAN),
-      clampOverviewSpan((max[1] - min[1]) * 1.08, OVERVIEW_MIN_XY_SPAN, OVERVIEW_MAX_XY_SPAN),
-      clampOverviewSpan((max[2] - min[2]) * 1.15, OVERVIEW_MIN_Z_SPAN, OVERVIEW_MAX_Z_SPAN),
-    ],
-    rotation: [0, 0, 0],
-  };
-}
-
-export function computeTriViewOverviewBox(
-  positions: Float32Array,
-  pointCount = Math.floor(positions.length / 3),
-): Psr | null {
-  const count = Math.min(pointCount, Math.floor(positions.length / 3));
-  if (count <= 0) return null;
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (let i = 0; i < count; i += 1) {
-    const i3 = i * 3;
-    const x = positions[i3];
-    const y = positions[i3 + 1];
-    const z = positions[i3 + 2];
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ)) return null;
-  const rx = computeQuantileRange((i) => positions[i * 3], count, minX, maxX, 0.03, 0.97);
-  const ry = computeQuantileRange((i) => positions[i * 3 + 1], count, minY, maxY, 0.03, 0.97);
-  const rz = computeQuantileRange((i) => positions[i * 3 + 2], count, minZ, maxZ, 0.02, 0.98);
-  return buildTriViewOverviewBoxFromBounds([rx.lo, ry.lo, rz.lo], [rx.hi, ry.hi, rz.hi]);
 }
 
 export function translatePsrCenter(psr: Psr, offset: Vec3): Psr {

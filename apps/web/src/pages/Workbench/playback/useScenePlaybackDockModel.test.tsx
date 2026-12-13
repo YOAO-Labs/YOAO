@@ -114,6 +114,8 @@ describe("useScenePlaybackDockModel", () => {
       { id: "trk_early_car", label: "#1 car" },
       { id: "trk_late_ped", label: "#2 pedestrian" },
     ]);
+    expect(result.current.source.model.rates.map((r) => r.value)).toEqual([3, 6, 12, 24, 48]);
+    expect(result.current.source.model.rate).toBe(6);
   });
 
   it("waits for a loop started outside the dock and wraps at the track end", async () => {

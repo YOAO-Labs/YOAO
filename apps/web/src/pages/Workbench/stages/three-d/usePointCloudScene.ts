@@ -36,9 +36,10 @@ import type { PointCloudVisibleRegions } from "./PointCloudTriViewPass";
 import {
   cancelActivePointCloudFrameLoad,
   createTaskPointCloudLodFetcher,
+  getDecodedPointCloudFrameSync,
   loadDecodedPointCloudFrame,
 } from "./pointCloudAssetCache";
-import { markPointCloudPaint } from "./pointCloudTiming";
+import { markPointCloudPaint, markPointCloudStage } from "./pointCloudTiming";
 import { publishPointCloudResourceTrace } from "@/utils/pointCloudNavigationDiagnostics";
 
 interface UsePointCloudSceneParams {
@@ -405,34 +406,83 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     }
     const loadSequence = ++loadSequenceRef.current;
     setLoadError(null);
-    setLoadState((previous) =>
-      pointCloudUrl
-        ? { ...previous, isLoading: true }
-        : { stats: null, loadedPointCloudUrl: null, isLoading: false },
-    );
     if (!pointCloudUrl) {
+      setLoadState({ stats: null, loadedPointCloudUrl: null, isLoading: false });
       scene.clearPointCloud();
       suspendCameraSaveRef.current = false;
       return;
     }
-    publishPointCloudResourceTrace(pointCloudUrl, {
-      type: "load-start",
-      status: "pending",
-      pending: true,
-    });
-    let runtimeView =
+    const sameSceneContinuity =
       continuityKey !== null &&
       loadedContinuityKeyRef.current === continuityKey &&
-      loadedOwnerRef.current === originalOwner
-        ? scene.getViewState()
-        : takeRuntimeViewTransfer(continuityKey, originalOwner);
+      loadedOwnerRef.current === originalOwner;
+    let runtimeView = sameSceneContinuity
+      ? scene.getViewState()
+      : takeRuntimeViewTransfer(continuityKey, originalOwner);
+    let preserveCurrentSceneView = sameSceneContinuity;
     const controller = new AbortController();
     const shouldCommit = () =>
       !controller.signal.aborted &&
       originalOwner === originalOwnerKey() &&
       loadSequence === loadSequenceRef.current &&
       sceneRef.current === scene;
-    const loadOptions = { shouldCommit, visible: !deferPointCloudDisplayRef.current };
+    const loadOptions = {
+      shouldCommit,
+      visible: !deferPointCloudDisplayRef.current,
+      preserveView: Boolean(runtimeView),
+    };
+
+    const cachedFrame = !pointCloudLodUrl
+      ? getDecodedPointCloudFrameSync(pointCloudUrl, axisConvention, pcdDecimate)
+      : null;
+
+    if (cachedFrame) {
+      const syncStart = performance.now();
+      publishPointCloudResourceTrace(pointCloudUrl, {
+        type: "load-start",
+        status: "pending",
+        pending: true,
+      });
+      suspendCameraSaveRef.current = true;
+      const stats = scene.commitDecodedFrame(cachedFrame, loadOptions);
+      markPointCloudStage("pcd-frame-ready", pointCloudUrl, syncStart, true);
+      if (runtimeView) {
+        if (!preserveCurrentSceneView) scene.applyViewState(runtimeView);
+      } else if (persistCameraViewRef.current) {
+        scene.applyViewState(pointcloudCameraRef.current);
+      }
+      loadedContinuityKeyRef.current = continuityKey;
+      loadedOwnerRef.current = originalOwner;
+      lastSavedCameraViewRef.current = scene.getViewState();
+      onViewModeChangeRef.current(scene.getViewState().mode);
+      setLoadState({ stats, loadedPointCloudUrl: pointCloudUrl, isLoading: false });
+      publishPointCloudResourceTrace(pointCloudUrl, {
+        type: "load-committed",
+        status: "success",
+        pending: false,
+      });
+      markPointCloudPaint("geometry-ready", pointCloudUrl, shouldCommit, (at) =>
+        onGeometryPaintedRef.current?.(pointCloudUrl, at),
+      );
+      suspendCameraSaveRef.current = false;
+      return () => {
+        controller.abort();
+        if (
+          continuityKey !== null &&
+          loadedContinuityKeyRef.current === continuityKey &&
+          !suspendCameraSaveRef.current
+        ) {
+          storeRuntimeViewTransfer(continuityKey, scene.getViewState(), originalOwner);
+        }
+      };
+    }
+
+    setLoadState((previous) => ({ ...previous, isLoading: true }));
+    publishPointCloudResourceTrace(pointCloudUrl, {
+      type: "load-start",
+      status: "pending",
+      pending: true,
+    });
     const loadPcd = () => scene.loadPcd(pointCloudUrl, axisConvention, loadOptions);
     const commit = (stats: PointCloudStats) => {
       if (!shouldCommit()) {
@@ -444,7 +494,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         return;
       }
       if (runtimeView) {
-        scene.applyViewState(runtimeView);
+        if (!preserveCurrentSceneView) scene.applyViewState(runtimeView);
       } else if (persistCameraViewRef.current) {
         scene.applyViewState(pointcloudCameraRef.current);
       }
@@ -498,6 +548,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
             onUnavailable: () => {
               if (!shouldCommit()) return;
               runtimeView = scene.getViewState();
+              preserveCurrentSceneView = false;
               suspendCameraSaveRef.current = true;
               setLoadState((previous) => ({ ...previous, isLoading: true }));
               void loadPcd().then(commit, fail);

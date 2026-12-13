@@ -17,6 +17,7 @@ import {
   type SceneHeaderContext,
   type TimelineTabs,
 } from "../../playback/playbackDockModel";
+import { clearLiveSceneFrame, publishLiveSceneFrame } from "../../playback/liveSceneFrameStore";
 import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import { usePlaybackShortcuts } from "../../playback/usePlaybackShortcuts";
 import { useScenePlaybackDockModel } from "../../playback/useScenePlaybackDockModel";
@@ -140,7 +141,31 @@ export function ThreeDPlaybackDock({
   }, [onSceneTracksChange, scene.sceneTracks]);
 
   useEffect(() => {
+    publishLiveSceneFrame(scene.sceneId, scene.currentFrame);
+  }, [scene.currentFrame, scene.sceneId]);
+
+  useEffect(() => () => clearLiveSceneFrame(), []);
+
+  const lastSceneContextMetaRef = useRef<{
+    sceneId: string | null;
+    sceneName: string | null;
+    frameCount: number;
+  } | null>(null);
+
+  useEffect(() => {
     if (!onSceneContextChange) return;
+    const prev = lastSceneContextMetaRef.current;
+    const metaChanged =
+      !prev ||
+      prev.sceneId !== scene.sceneId ||
+      prev.sceneName !== scene.sceneName ||
+      prev.frameCount !== scene.frameCount;
+    if (playbackActive && !metaChanged) return;
+    lastSceneContextMetaRef.current = {
+      sceneId: scene.sceneId,
+      sceneName: scene.sceneName,
+      frameCount: scene.frameCount,
+    };
     if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
       onSceneContextChange({
         sceneId: scene.sceneId,
@@ -151,7 +176,14 @@ export function ThreeDPlaybackDock({
     } else {
       onSceneContextChange(null);
     }
-  }, [onSceneContextChange, scene.currentFrame, scene.frameCount, scene.sceneId, scene.sceneName]);
+  }, [
+    onSceneContextChange,
+    playbackActive,
+    scene.currentFrame,
+    scene.frameCount,
+    scene.sceneId,
+    scene.sceneName,
+  ]);
 
   useEffect(() => () => onSceneContextChange?.(null), [onSceneContextChange]);
 
@@ -169,8 +201,38 @@ export function ThreeDPlaybackDock({
     [],
   );
 
+  const lastSnapshotMetaRef = useRef<{
+    sceneId: string | null;
+    sceneName: string | null;
+    sceneStart: number;
+    sceneEnd: number;
+    frameCount: number;
+    frames: typeof scene.timelineFrames;
+    tracks: typeof scene.timelineTracks;
+  } | null>(null);
+
   useEffect(() => {
     if (!onSceneTimelineSnapshotChange) return;
+    const prev = lastSnapshotMetaRef.current;
+    const structuralChanged =
+      !prev ||
+      prev.sceneId !== scene.sceneId ||
+      prev.sceneName !== scene.sceneName ||
+      prev.sceneStart !== scene.sceneStart ||
+      prev.sceneEnd !== scene.sceneEnd ||
+      prev.frameCount !== scene.frameCount ||
+      prev.frames !== scene.timelineFrames ||
+      prev.tracks !== scene.timelineTracks;
+    if (playbackActive && !structuralChanged) return;
+    lastSnapshotMetaRef.current = {
+      sceneId: scene.sceneId,
+      sceneName: scene.sceneName,
+      sceneStart: scene.sceneStart,
+      sceneEnd: scene.sceneEnd,
+      frameCount: scene.frameCount,
+      frames: scene.timelineFrames,
+      tracks: scene.timelineTracks,
+    };
     if (scene.sceneId && scene.currentFrame != null && scene.frameCount > 0) {
       onSceneTimelineSnapshotChange({
         sceneId: scene.sceneId,
@@ -189,6 +251,7 @@ export function ThreeDPlaybackDock({
     }
   }, [
     onSceneTimelineSnapshotChange,
+    playbackActive,
     scene.currentFrame,
     scene.frameCount,
     scene.sceneEnd,

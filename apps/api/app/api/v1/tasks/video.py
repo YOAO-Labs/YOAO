@@ -188,7 +188,11 @@ async def get_point_cloud_manifest(
 ):
     from sqlalchemy import text as sa_text
     from app.api.v1.tasks.point_cloud_lod import ready_lod_url
-    from app.modules.assets_catalog.spatial_contract import SpatialFailure
+    from app.modules.assets_catalog.spatial_contract import (
+        CalibrationRecord,
+        SpatialFailure,
+        normalize_calibration_record,
+    )
     from app.schemas.original import OriginalIdentity
     from app.services import media_item_reads, original_binary
     from app.services.assets_spatial import AssetsSpatialGateway
@@ -251,6 +255,18 @@ async def get_point_cloud_manifest(
             ),
         )
 
+    calibration_records_by_item: dict[uuid.UUID, CalibrationRecord] = {}
+    if camera_links:
+        camera_item_ids = list(
+            dict.fromkeys(link.dataset_item_id for link in camera_links)
+        )
+        try:
+            records = await gateway.read_calibrations(camera_item_ids)
+            for record in records:
+                calibration_records_by_item.setdefault(record.dataset_item_id, record)
+        except SpatialFailure:
+            calibration_records_by_item = {}
+
     cameras: list[PointCloudCameraOut] = []
     for link in camera_links:
         item = items_by_id[link.dataset_item_id]
@@ -258,7 +274,10 @@ async def get_point_cloud_manifest(
         calibration_revision = None
         calibration_digest = None
         try:
-            state = await gateway.read_calibration_state(item.id)
+            record = calibration_records_by_item.get(item.id)
+            if record is None:
+                raise SpatialFailure("camera_dataset_item_missing")
+            state = normalize_calibration_record(record)
             calibration = state.calibration
             calibration_revision = state.revision
             calibration_digest = state.digest

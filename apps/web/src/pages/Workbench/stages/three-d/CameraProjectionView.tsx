@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { hexToRgba } from "@/pages/Workbench/stage/colors";
 import type { MediaEnhanceFullParams } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
@@ -7,7 +7,9 @@ import { useUnifiedWebGpuExperiment } from "@/pages/Workbench/engine-gpu/unified
 import type { NormalizedCameraBbox } from "@/api/generated";
 import type { SensorCalibration } from "@/types";
 
-import { useCameraOriginalImage } from "./useCameraOriginalImage";
+import { CAMERA_PREVIEW_MAX_WIDTH } from "./pointCloudAssetCache";
+import { useCameraDisplayBitmap, useCameraOriginalImage } from "./useCameraOriginalImage";
+import { useOriginalAssetOwner } from "./useOriginalAssetOwner";
 import { extractOriginalContentId } from "./pointCloudTiming";
 
 import { BOX_FRONT_FACE_DIAGONALS, BOX_FRONT_FACE_EDGES, psrToCorners } from "./geometry/box3d";
@@ -46,6 +48,8 @@ interface CameraProjectionViewProps {
   role?: string;
   name: string;
   imageUrl: string | null | undefined;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
   imageContentId?: string | null;
   imageFrameIndex?: number | null;
   playbackActive?: boolean;
@@ -194,10 +198,27 @@ interface CameraEditDrag {
   errorShown: boolean;
 }
 
-export function CameraProjectionView({
+function isBitmapCanvasSupported(): boolean {
+  return typeof createImageBitmap === "function";
+}
+
+interface RetainedCameraFrame {
+  ownerKey: string;
+  sourceUrl: string;
+  displayUrl?: string;
+  bitmap?: ImageBitmap;
+  naturalWidth: number;
+  naturalHeight: number;
+  contentId: string | null;
+  frameIndex: number | null;
+}
+
+export const CameraProjectionView = memo(function CameraProjectionView({
   role,
   name,
   imageUrl,
+  imageWidth = null,
+  imageHeight = null,
   imageContentId,
   imageFrameIndex = null,
   playbackActive = false,
@@ -226,8 +247,12 @@ export function CameraProjectionView({
   fitToPanel = false,
   visible = true,
 }: CameraProjectionViewProps) {
+  const bitmapCanvasSupported = isBitmapCanvasSupported();
   const pointPositions = getPointPositions?.();
+  const ownerKey = useOriginalAssetOwner();
   const imgRef = useRef<HTMLImageElement>(null);
+  const photoCanvasRef = useRef<HTMLCanvasElement>(null);
+  const lastPaintedBitmapRef = useRef<ImageBitmap | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const seedStartRef = useRef<{ x: number; y: number } | null>(null);
   const seedRectRef = useRef<SeedRect | null>(null);
@@ -247,56 +272,115 @@ export function CameraProjectionView({
   const [hover, setHover] = useState<{ depth: number; point: [number, number, number] } | null>(
     null,
   );
-  const originalImage = useCameraOriginalImage(visible ? imageUrl : null, {
-    lane: playbackActive ? "prefetch" : "active",
+  const bitmapLane = playbackActive ? "prefetch" : "active";
+  const displayBitmap = useCameraDisplayBitmap(bitmapCanvasSupported && visible ? imageUrl : null, {
+    lane: bitmapLane,
+    maxWidth: expanded ? undefined : CAMERA_PREVIEW_MAX_WIDTH,
+    naturalWidth: imageWidth,
+    naturalHeight: imageHeight,
   });
+  const originalImage = useCameraOriginalImage(
+    !bitmapCanvasSupported && visible ? imageUrl : null,
+    {
+      lane: bitmapLane,
+    },
+  );
   const incomingContentId = imageContentId ?? extractOriginalContentId(imageUrl);
-  const retainedRef = useRef<
-    { url: string; contentId: string | null; frameIndex: number | null } | undefined
-  >(undefined);
-  if (originalImage.url) {
+  const retainedRef = useRef<RetainedCameraFrame | undefined>(undefined);
+  if (retainedRef.current && retainedRef.current.ownerKey !== ownerKey) {
+    retainedRef.current = undefined;
+  }
+  if (!imageUrl) {
+    retainedRef.current = undefined;
+  } else if (bitmapCanvasSupported) {
+    if (displayBitmap.bitmap && displayBitmap.source === imageUrl) {
+      retainedRef.current = {
+        ownerKey,
+        sourceUrl: imageUrl,
+        bitmap: displayBitmap.bitmap,
+        naturalWidth: displayBitmap.naturalWidth ?? displayBitmap.bitmap.width,
+        naturalHeight: displayBitmap.naturalHeight ?? displayBitmap.bitmap.height,
+        contentId: incomingContentId,
+        frameIndex: imageFrameIndex,
+      };
+    }
+  } else if (originalImage.url) {
     retainedRef.current = {
-      url: originalImage.url,
+      ownerKey,
+      sourceUrl: imageUrl,
+      displayUrl: originalImage.url,
+      naturalWidth: originalImage.width ?? imageWidth ?? 0,
+      naturalHeight: originalImage.height ?? imageHeight ?? 0,
       contentId: incomingContentId,
       frameIndex: imageFrameIndex,
     };
-  } else if (!imageUrl) {
-    retainedRef.current = undefined;
-  } else if (
-    playbackActive &&
-    retainedRef.current?.frameIndex != null &&
-    imageFrameIndex != null &&
-    retainedRef.current.frameIndex > imageFrameIndex
-  ) {
-    retainedRef.current = undefined;
   }
-  const activeRetained = originalImage.failed ? undefined : retainedRef.current;
-  const displayUrl = originalImage.url ?? activeRetained?.url;
-  const displayedContentId = originalImage.url
-    ? incomingContentId
-    : (activeRetained?.contentId ?? null);
-  const displayedFrameIndex = originalImage.url
-    ? imageFrameIndex
-    : (activeRetained?.frameIndex ?? null);
-  const imageFailed = !imageUrl || originalImage.failed || failedImageUrl === displayUrl;
+
+  const incomingFailed = bitmapCanvasSupported
+    ? Boolean(displayBitmap.failed)
+    : Boolean(originalImage.failed);
+  const activeRetained = incomingFailed ? undefined : retainedRef.current;
+  const activeBitmap = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? displayBitmap.bitmap
+      : activeRetained?.bitmap
+    : undefined;
+  const displayUrl = bitmapCanvasSupported
+    ? undefined
+    : (originalImage.url ?? activeRetained?.displayUrl);
+  const displayedSourceUrl = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? imageUrl
+      : activeRetained?.sourceUrl
+    : originalImage.url
+      ? imageUrl
+      : activeRetained?.sourceUrl;
+  const displayedContentId = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? incomingContentId
+      : (activeRetained?.contentId ?? null)
+    : originalImage.url
+      ? incomingContentId
+      : (activeRetained?.contentId ?? null);
+  const displayedFrameIndex = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? imageFrameIndex
+      : (activeRetained?.frameIndex ?? null)
+    : originalImage.url
+      ? imageFrameIndex
+      : (activeRetained?.frameIndex ?? null);
+  const imageFailed =
+    !imageUrl ||
+    incomingFailed ||
+    (!bitmapCanvasSupported && Boolean(displayUrl) && failedImageUrl === displayUrl);
   const preDecodedReady = Boolean(
-    originalImage.url && originalImage.preDecoded && displayUrl === originalImage.url,
+    !bitmapCanvasSupported &&
+    originalImage.url &&
+    originalImage.preDecoded &&
+    displayUrl === originalImage.url,
   );
-  const imageReady =
-    Boolean(displayUrl) && !imageFailed && (loadedImageUrl === displayUrl || preDecodedReady);
+  const imageReady = bitmapCanvasSupported
+    ? Boolean(activeBitmap) && !imageFailed
+    : Boolean(displayUrl) && !imageFailed && (loadedImageUrl === displayUrl || preDecodedReady);
   const isLagging = Boolean(
-    playbackActive &&
-    imageReady &&
-    displayedFrameIndex != null &&
-    imageFrameIndex != null &&
-    displayedFrameIndex !== imageFrameIndex,
+    imageReady && imageUrl && displayedSourceUrl && displayedSourceUrl !== imageUrl,
   );
+  const [showLagBadge, setShowLagBadge] = useState(false);
+  useEffect(() => {
+    if (!playbackActive || !isLagging) {
+      setShowLagBadge(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowLagBadge(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [isLagging, playbackActive]);
+
   const onDisplayedImageChangeRef = useRef(onDisplayedImageChange);
   onDisplayedImageChangeRef.current = onDisplayedImageChange;
   const lastReportedDisplayKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!visible || !role || !imageReady || !displayUrl) return;
-    const displayKey = `${role}:${displayedContentId ?? ""}:${displayedFrameIndex ?? ""}:${displayUrl}`;
+    if (!visible || !role || !imageReady || !displayedSourceUrl) return;
+    const displayKey = `${role}:${displayedContentId ?? ""}:${displayedFrameIndex ?? ""}:${displayedSourceUrl}`;
     if (lastReportedDisplayKeyRef.current === displayKey) return;
     let cancelled = false;
     const rafId = window.requestAnimationFrame(() => {
@@ -313,21 +397,76 @@ export function CameraProjectionView({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [visible, role, imageReady, displayUrl, displayedContentId, displayedFrameIndex]);
-  const effectiveNatSize =
-    natSize ??
-    (preDecodedReady && originalImage.width && originalImage.height
-      ? { w: originalImage.width, h: originalImage.height }
-      : null);
+  }, [visible, role, imageReady, displayedSourceUrl, displayedContentId, displayedFrameIndex]);
+
+  const bitmapNatW = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? (displayBitmap.naturalWidth ?? displayBitmap.bitmap.width)
+      : (activeRetained?.naturalWidth ?? 0)
+    : 0;
+  const bitmapNatH = bitmapCanvasSupported
+    ? displayBitmap.bitmap && displayBitmap.source === imageUrl
+      ? (displayBitmap.naturalHeight ?? displayBitmap.bitmap.height)
+      : (activeRetained?.naturalHeight ?? 0)
+    : 0;
+  const effectiveNatSize = useMemo(
+    () =>
+      bitmapCanvasSupported
+        ? bitmapNatW > 0 && bitmapNatH > 0
+          ? { w: bitmapNatW, h: bitmapNatH }
+          : null
+        : (natSize ??
+          (preDecodedReady && originalImage.width && originalImage.height
+            ? { w: originalImage.width, h: originalImage.height }
+            : null)),
+    [
+      bitmapCanvasSupported,
+      bitmapNatH,
+      bitmapNatW,
+      natSize,
+      originalImage.height,
+      originalImage.width,
+      preDecodedReady,
+    ],
+  );
 
   useEffect(() => {
+    if (bitmapCanvasSupported) {
+      setHover(null);
+      return;
+    }
     setNatSize(
       preDecodedReady && originalImage.width && originalImage.height
         ? { w: originalImage.width, h: originalImage.height }
         : null,
     );
     setHover(null);
-  }, [displayUrl, preDecodedReady, originalImage.width, originalImage.height]);
+  }, [
+    bitmapCanvasSupported,
+    displayUrl,
+    preDecodedReady,
+    originalImage.width,
+    originalImage.height,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!bitmapCanvasSupported) return;
+    const photoCanvas = photoCanvasRef.current;
+    if (!visible || !photoCanvas || !activeBitmap || imageFailed) {
+      lastPaintedBitmapRef.current = null;
+      return;
+    }
+    if (lastPaintedBitmapRef.current === activeBitmap) return;
+    const targetW = activeBitmap.width;
+    const targetH = activeBitmap.height;
+    if (targetW <= 0 || targetH <= 0) return;
+    if (photoCanvas.width !== targetW) photoCanvas.width = targetW;
+    if (photoCanvas.height !== targetH) photoCanvas.height = targetH;
+    const ctx = photoCanvas.getContext("2d", { alpha: false });
+    if (!ctx) return;
+    ctx.drawImage(activeBitmap, 0, 0, targetW, targetH);
+    lastPaintedBitmapRef.current = activeBitmap;
+  }, [activeBitmap, bitmapCanvasSupported, imageFailed, visible]);
 
   const [showLoadingBadge, setShowLoadingBadge] = useState(false);
   const transientLoading = visible && !imageReady && !imageFailed;
@@ -361,23 +500,31 @@ export function CameraProjectionView({
 
   const draw = useCallback(() => {
     if (!visible || !imageReady || isLagging) return;
-    const img = imgRef.current;
+    const surface = bitmapCanvasSupported ? photoCanvasRef.current : imgRef.current;
     const canvas = canvasRef.current;
-    if (!img || !canvas) return;
-    const cssW = img.clientWidth;
-    const cssH = img.clientHeight;
-    const natW = img.naturalWidth;
-    const natH = img.naturalHeight;
+    if (!surface || !canvas) return;
+    const cssW = surface.clientWidth;
+    const cssH = surface.clientHeight;
+    const natW = bitmapCanvasSupported
+      ? (effectiveNatSize?.w ?? 0)
+      : (imgRef.current?.naturalWidth ?? 0);
+    const natH = bitmapCanvasSupported
+      ? (effectiveNatSize?.h ?? 0)
+      : (imgRef.current?.naturalHeight ?? 0);
     hitBoxesRef.current = [];
     editHandleRef.current = null;
     manualRectRef.current = null;
     if (!cssW || !cssH || !natW || !natH) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
+    const backingW = Math.round(cssW * dpr);
+    const backingH = Math.round(cssH * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -645,9 +792,12 @@ export function CameraProjectionView({
     manualBboxMode,
     manualBboxStale,
     isLagging,
+    bitmapCanvasSupported,
+    effectiveNatSize?.w,
+    effectiveNatSize?.h,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     draw();
   }, [draw]);
 
@@ -667,12 +817,12 @@ export function CameraProjectionView({
   }, [draw, manualBboxMode, name]);
 
   useEffect(() => {
-    const img = imgRef.current;
-    if (!img || !visible) return;
+    const surface = bitmapCanvasSupported ? photoCanvasRef.current : imgRef.current;
+    if (!surface || !visible) return;
     const ro = new ResizeObserver(() => draw());
-    ro.observe(img);
+    ro.observe(surface);
     return () => ro.disconnect();
-  }, [draw, visible]);
+  }, [bitmapCanvasSupported, draw, visible]);
 
   const handleImgLoad = useCallback(() => {
     const img = imgRef.current;
@@ -691,14 +841,20 @@ export function CameraProjectionView({
 
   const naturalPixel = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>): [number, number] | null => {
-      const img = imgRef.current;
-      if (!img?.naturalWidth || !img.naturalHeight || !img.clientWidth || !img.clientHeight) {
+      const surface = bitmapCanvasSupported ? photoCanvasRef.current : imgRef.current;
+      const natW = bitmapCanvasSupported
+        ? (effectiveNatSize?.w ?? 0)
+        : (imgRef.current?.naturalWidth ?? 0);
+      const natH = bitmapCanvasSupported
+        ? (effectiveNatSize?.h ?? 0)
+        : (imgRef.current?.naturalHeight ?? 0);
+      if (!surface || !natW || !natH || !surface.clientWidth || !surface.clientHeight) {
         return null;
       }
       const { x, y } = localXY(e);
-      return [(x / img.clientWidth) * img.naturalWidth, (y / img.clientHeight) * img.naturalHeight];
+      return [(x / surface.clientWidth) * natW, (y / surface.clientHeight) * natH];
     },
-    [localXY],
+    [bitmapCanvasSupported, effectiveNatSize?.h, effectiveNatSize?.w, localXY],
   );
 
   const releasePointer = useCallback((canvas: HTMLCanvasElement, pointerId: number) => {
@@ -1011,10 +1167,16 @@ export function CameraProjectionView({
       if (Math.hypot(x - start.x, y - start.y) < MIN_SEED_DRAG_PX) {
         return;
       }
-      const img = imgRef.current;
-      if (!img?.naturalWidth || !img.clientWidth) return;
-      const sx = img.clientWidth / img.naturalWidth;
-      const sy = img.clientHeight / img.naturalHeight;
+      const surface = bitmapCanvasSupported ? photoCanvasRef.current : imgRef.current;
+      const natW = bitmapCanvasSupported
+        ? (effectiveNatSize?.w ?? 0)
+        : (imgRef.current?.naturalWidth ?? 0);
+      const natH = bitmapCanvasSupported
+        ? (effectiveNatSize?.h ?? 0)
+        : (imgRef.current?.naturalHeight ?? 0);
+      if (!surface || !natW || !natH || !surface.clientWidth || !surface.clientHeight) return;
+      const sx = surface.clientWidth / natW;
+      const sy = surface.clientHeight / natH;
       const rect = normalizeRect(start.x / sx, start.y / sy, x / sx, y / sy);
       onSeedBox(rect, calibration);
     },
@@ -1029,6 +1191,9 @@ export function CameraProjectionView({
       localXY,
       draw,
       interactionDisabled,
+      bitmapCanvasSupported,
+      effectiveNatSize?.w,
+      effectiveNatSize?.h,
     ],
   );
 
@@ -1082,17 +1247,27 @@ export function CameraProjectionView({
     }
   }, [enhanceContrast, imageReady, visible]);
 
-  const gpuTargetW =
-    imgRef.current && imgRef.current.naturalWidth > 0
-      ? Math.min(imgRef.current.naturalWidth, expanded ? 1280 : 480)
-      : 0;
+  const sourceNatW =
+    effectiveNatSize?.w ??
+    (bitmapCanvasSupported ? activeBitmap?.width : imgRef.current?.naturalWidth) ??
+    0;
+  const sourceNatH =
+    effectiveNatSize?.h ??
+    (bitmapCanvasSupported ? activeBitmap?.height : imgRef.current?.naturalHeight) ??
+    0;
+  const gpuTargetW = sourceNatW > 0 ? Math.min(sourceNatW, expanded ? 1280 : 480) : 0;
   const gpuTargetH =
-    gpuTargetW > 0 && imgRef.current && imgRef.current.naturalHeight > 0
-      ? Math.max(
-          1,
-          Math.round((gpuTargetW * imgRef.current.naturalHeight) / imgRef.current.naturalWidth),
-        )
+    gpuTargetW > 0 && sourceNatH > 0
+      ? Math.max(1, Math.round((gpuTargetW * sourceNatH) / sourceNatW))
       : 0;
+
+  const mediaClassName = `${CAMERA_IMG} ${
+    fitToPanel
+      ? "h-auto w-full object-contain"
+      : expanded
+        ? CAMERA_IMG_EXPANDED
+        : CAMERA_IMG_THUMBNAIL
+  } ${enhanceContrast && !claheReady ? "contrast-125 brightness-110 saturate-110" : ""} ${imageReady && !(enhanceContrast && claheReady) ? "" : "opacity-0"}`;
 
   return (
     <figure
@@ -1107,33 +1282,37 @@ export function CameraProjectionView({
       <div
         className={`${CAMERA_VIEW} ${!imageReady && !expanded ? "min-h-24" : ""} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
       >
-        <img
-          ref={imgRef}
-          src={displayUrl}
-          alt={name}
-          className={`${CAMERA_IMG} ${
-            fitToPanel
-              ? "h-auto w-full object-contain"
-              : expanded
-                ? CAMERA_IMG_EXPANDED
-                : CAMERA_IMG_THUMBNAIL
-          } ${enhanceContrast && !claheReady ? "contrast-125 brightness-110 saturate-110" : ""} ${imageReady && !(enhanceContrast && claheReady) ? "" : "opacity-0"}`}
-          loading="eager"
-          decoding="async"
-          onLoad={handleImgLoad}
-          onError={() => setFailedImageUrl(displayUrl ?? null)}
-        />
+        {bitmapCanvasSupported ? (
+          <canvas
+            ref={photoCanvasRef}
+            role="img"
+            aria-label={name}
+            data-camera-photo-canvas=""
+            className={mediaClassName}
+          />
+        ) : (
+          <img
+            ref={imgRef}
+            src={displayUrl}
+            alt={name}
+            className={mediaClassName}
+            loading="eager"
+            decoding="async"
+            onLoad={handleImgLoad}
+            onError={() => setFailedImageUrl(displayUrl ?? null)}
+          />
+        )}
         {enhanceContrast && (
           <LazyMediaGpuUnderlay
             enabled={imageReady && visible && gpuTargetW > 0 && gpuTargetH > 0}
             forceWebGl2Fallback={!unifiedGpuEnabled}
-            sourceIdentity={`${role ?? name}::${displayUrl ?? ""}`}
+            sourceIdentity={`${role ?? name}::${displayedSourceUrl ?? ""}`}
             canvasWidth={gpuTargetW}
             canvasHeight={gpuTargetH}
             panX={0}
             panY={0}
             scale={1}
-            baseImage={imgRef.current}
+            baseImage={bitmapCanvasSupported ? (activeBitmap ?? null) : imgRef.current}
             imageWidth={gpuTargetW}
             imageHeight={gpuTargetH}
             imageSmoothingEnabled={true}
@@ -1150,7 +1329,7 @@ export function CameraProjectionView({
             {imageFailed ? (imageUrl ? "相机图像加载失败" : "当前帧无图像") : "加载相机…"}
           </span>
         )}
-        {isLagging && (
+        {showLagBadge && (
           <span
             className="pointer-events-none absolute top-1 left-1 rounded bg-background/85 px-1.5 py-0.5 font-mono text-xs text-foreground shadow-sm"
             data-testid="camera-lag-badge"
@@ -1162,7 +1341,8 @@ export function CameraProjectionView({
           ref={canvasRef}
           className={[
             CAMERA_CANVAS,
-            (!imageReady || !visible || isLagging) && "pointer-events-none opacity-0",
+            (!imageReady || !visible) && "pointer-events-none opacity-0",
+            isLagging && "pointer-events-none",
             (seedMode || manualBboxMode) && CAMERA_CANVAS_SEED,
             interactionDisabled && CAMERA_CANVAS_BLOCKED,
           ]
@@ -1199,6 +1379,6 @@ export function CameraProjectionView({
       </figcaption>
     </figure>
   );
-}
+});
 
 export default CameraProjectionView;
