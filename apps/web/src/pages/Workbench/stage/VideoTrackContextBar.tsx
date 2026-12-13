@@ -33,6 +33,7 @@ export interface VideoTrackContextBarProps {
   stickyHint?: { label: string; hasKeyframeAtFrame: boolean } | null;
   trackerReview?: TrackerReviewProjection | null;
   reviewReference?: { instanceIds: string[]; onAdd: () => void; onReplace: () => void };
+  inline?: boolean;
 }
 
 type FrameContext = NonNullable<VideoTrackContextBarProps["context"]>;
@@ -62,6 +63,79 @@ const SOURCE_LABELS: Record<FrameContext["source"], string> = {
 
 const BUTTON_CLASS = "hover:translate-y-0 transition-none";
 
+export interface VideoTrackContextBannersProps {
+  hasTrack: boolean;
+  stickyHint?: { label: string; hasKeyframeAtFrame: boolean } | null;
+  trackerReview?: TrackerReviewProjection | null;
+  reviewReference?: { instanceIds: string[]; onAdd: () => void; onReplace: () => void };
+}
+
+export function VideoTrackContextBanners({
+  hasTrack,
+  stickyHint,
+  trackerReview = null,
+  reviewReference,
+}: VideoTrackContextBannersProps) {
+  if (!trackerReview && !(hasTrack && stickyHint)) return null;
+  return (
+    <div
+      data-testid="video-track-context-banners"
+      className="relative z-local-5 min-w-0 shrink-0 bg-background text-xs text-foreground"
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {trackerReview && (
+        <div
+          data-workbench-tracker-review
+          className="flex min-h-(--sc-ctrl-h-sm) min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2.5 text-xs"
+        >
+          <span
+            data-testid="video-track-review-scope"
+            data-review-job-id={trackerReview.jobId}
+            className="text-foreground"
+          >
+            审阅 {trackerReview.scope.instanceIds.length} 个目标 · F{trackerReview.scope.fromFrame}
+            –F
+            {trackerReview.scope.toFrame} · 所选待审 {trackerReview.selectedPending} · 全部待审{" "}
+            {trackerReview.jobPending}
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={!reviewReference?.instanceIds.length}
+            onClick={reviewReference?.onAdd}
+            className={BUTTON_CLASS}
+          >
+            加入审阅目标
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={!reviewReference?.instanceIds.length}
+            onClick={reviewReference?.onReplace}
+            className={BUTTON_CLASS}
+          >
+            替换审阅目标
+          </Button>
+          {!reviewReference?.instanceIds.length && (
+            <span className="text-muted-foreground">
+              {hasTrack ? "当前参考轨迹没有可加入的待审目标" : "选择参考轨迹以加入或替换审阅目标"}
+            </span>
+          )}
+        </div>
+      )}
+      {hasTrack && stickyHint && (
+        <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-2.5 text-xs text-muted-foreground">
+          <VideoStickyTrackHint {...stickyHint} inline />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function VideoTrackContextBar({
   frameIndex,
   track,
@@ -72,19 +146,21 @@ export function VideoTrackContextBar({
   stickyHint,
   trackerReview = null,
   reviewReference,
+  inline = false,
 }: VideoTrackContextBarProps) {
   const state = context?.state ?? "unavailable";
   const source = context?.source ?? "unknown";
   const previousFrame = context?.previousFrame ?? null;
   const nextFrame = context?.nextFrame ?? null;
   const writableActions = track && !track.locked && !track.readOnly ? actions : [];
-  const hasSecondaryContent = Boolean(trackerReview || (track && stickyHint));
+  const hasSecondaryContent = !inline && Boolean(trackerReview || (track && stickyHint));
 
   return (
     <TrackContextBar
       id="video-track-context-bar"
       testId="video-track-context-bar"
       ariaLabel="当前视频轨迹"
+      inline={inline}
       frameLabel={`源帧 F${frameIndex}`}
       frameTestId="video-track-context-frame"
       track={
@@ -120,56 +196,12 @@ export function VideoTrackContextBar({
       shortcuts={shortcuts}
       secondaryContent={
         hasSecondaryContent ? (
-          <>
-            {trackerReview && (
-              <div
-                data-workbench-tracker-review
-                className="flex min-h-(--sc-ctrl-h-sm) min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2.5 text-xs"
-              >
-                <span
-                  data-testid="video-track-review-scope"
-                  data-review-job-id={trackerReview.jobId}
-                  className="text-foreground"
-                >
-                  审阅 {trackerReview.scope.instanceIds.length} 个目标 · F
-                  {trackerReview.scope.fromFrame}–F{trackerReview.scope.toFrame} · 所选待审{" "}
-                  {trackerReview.selectedPending} · 全部待审 {trackerReview.jobPending}
-                </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={!reviewReference?.instanceIds.length}
-                  onClick={reviewReference?.onAdd}
-                  className={BUTTON_CLASS}
-                >
-                  加入审阅目标
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={!reviewReference?.instanceIds.length}
-                  onClick={reviewReference?.onReplace}
-                  className={BUTTON_CLASS}
-                >
-                  替换审阅目标
-                </Button>
-                {!reviewReference?.instanceIds.length && (
-                  <span className="text-muted-foreground">
-                    {track
-                      ? "当前参考轨迹没有可加入的待审目标"
-                      : "选择参考轨迹以加入或替换审阅目标"}
-                  </span>
-                )}
-              </div>
-            )}
-            {track && stickyHint && (
-              <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-2.5 text-xs text-muted-foreground">
-                <VideoStickyTrackHint {...stickyHint} inline />
-              </div>
-            )}
-          </>
+          <VideoTrackContextBanners
+            hasTrack={Boolean(track)}
+            stickyHint={stickyHint}
+            trackerReview={trackerReview}
+            reviewReference={reviewReference}
+          />
         ) : undefined
       }
     />

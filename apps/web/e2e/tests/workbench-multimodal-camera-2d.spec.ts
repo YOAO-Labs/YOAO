@@ -167,12 +167,16 @@ test.describe("multimodal 2D camera annotation workflow", () => {
 
     const container = page.getByTestId("multimodal-canvas-split-container");
     await expect(container).toHaveAttribute("data-canvas-mode", "3d");
+    await expect(page.getByTestId("multimodal-tab-3d")).toBeVisible();
+    await expect(page.getByTestId("multimodal-tab-camera_front")).toHaveCount(0);
 
-    await page.getByTestId("multimodal-tab-camera_front").click();
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_front").click();
     await waitForCamera2DReady(page, "camera_front");
     await expect(container).toHaveAttribute("data-canvas-mode", "camera-2d");
 
-    await page.getByTestId("multimodal-tab-camera_side").click();
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_side").click();
     await waitForCamera2DReady(page, "camera_side");
 
     await page.getByTestId("multimodal-tab-3d").click();
@@ -215,7 +219,8 @@ test.describe("multimodal 2D camera annotation workflow", () => {
     await page.goto(`/projects/${env.projectId}/annotate?task=${env.taskIds[0]}`);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
 
-    await page.getByTestId("multimodal-tab-camera_front").click();
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_front").click();
     await waitForCamera2DReady(page, "camera_front");
 
     await page.getByTestId("tool-btn-box").click();
@@ -301,7 +306,8 @@ test.describe("multimodal 2D camera annotation workflow", () => {
     await page.goto(`/projects/${env.projectId}/annotate?task=${env.taskIds[0]}`);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
 
-    await page.getByTestId("multimodal-tab-camera_front").click();
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_front").click();
     await waitForCamera2DReady(page, "camera_front");
 
     const scopeGroup = page.getByTestId("scene-tool-scope");
@@ -327,7 +333,9 @@ test.describe("multimodal 2D camera annotation workflow", () => {
       "camera_front",
     );
     await expect(trackContextBar).toContainText("粘轨迹");
-    await expect(trackContextBar.getByRole("button", { name: "脱离轨迹" })).toBeVisible();
+    await page.getByTestId("camera-2d-track-context-bar-actions-trigger").click();
+    await expect(page.getByRole("menuitem", { name: /脱离轨迹/ })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     await page.getByTestId("multimodal-split-toggle").click();
     await expect(container).toHaveAttribute("data-canvas-mode", "split");

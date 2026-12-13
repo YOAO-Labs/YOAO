@@ -50,7 +50,7 @@ describe("MultimodalCanvasDockview", () => {
     window.sessionStorage.clear();
   });
 
-  it("renders Chrome-style tabs with counts and uncalibrated badges, switches views, and tracks gpu group dataset", () => {
+  it("defaults to 3D-only with an icon-only split toggle, opens cameras via +, and tracks gpu group dataset", async () => {
     const onDockStateChange = vi.fn<(state: MultimodalCanvasDockState) => void>();
     const onThreeDViewportResize = vi.fn();
     render(
@@ -87,20 +87,24 @@ describe("MultimodalCanvasDockview", () => {
     expect(screen.getByTestId("multimodal-canvas-tab-bar")).toBeInTheDocument();
     expect(screen.getByTestId("multimodal-tab-3d")).toBeInTheDocument();
     expect(screen.queryByTestId("multimodal-tab-close-3d")).toBeNull();
-    expect(screen.getByTestId("multimodal-tab-count-camera_front")).toHaveTextContent("4");
-    expect(screen.getByTestId("multimodal-tab-count-camera_side")).toHaveTextContent("0");
-    expect(screen.getByTestId("multimodal-tab-count-camera_back")).toHaveTextContent("1");
-    expect(screen.getByTestId("multimodal-tab-uncalibrated-camera_back")).toHaveTextContent(
-      "未标定",
-    );
-    expect(screen.queryByTestId("multimodal-tab-uncalibrated-camera_front")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_front")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_side")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_back")).toBeNull();
+
+    const splitToggle = screen.getByTestId("multimodal-split-toggle");
+    expect(splitToggle).toHaveTextContent("");
+    expect(splitToggle).toHaveAttribute("aria-label", "向右拆分窗格");
+    expect(splitToggle).not.toHaveAttribute("aria-pressed");
 
     const dockHost = screen.getByTestId("multimodal-canvas-split-container");
     expect(dockHost).toHaveAttribute("data-canvas-mode", "3d");
     const groupEl = document.querySelector<HTMLElement>("[data-workbench-gpu-group]");
     expect(groupEl?.dataset.workbenchGpuGroup).toBe("true");
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-camera_front"));
+    fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
+    fireEvent.click(await screen.findByTestId("multimodal-add-camera-item-camera_front"));
+    expect(screen.getByTestId("multimodal-tab-count-camera_front")).toHaveTextContent("4");
+    expect(screen.queryByTestId("multimodal-tab-uncalibrated-camera_front")).toBeNull();
     expect(dockHost).toHaveAttribute("data-canvas-mode", "camera-2d");
     expect(screen.getByTestId("camera-body-camera_front")).toHaveAttribute("data-focused", "true");
     expect(groupEl?.dataset.workbenchGpuGroup).toBe("false");
@@ -110,13 +114,20 @@ describe("MultimodalCanvasDockview", () => {
     expect(latestCameraState?.activeSurface).toBe("camera-2d");
     expect(latestCameraState?.activeCameraRole).toBe("camera_front");
 
+    fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
+    fireEvent.click(await screen.findByTestId("multimodal-add-camera-item-camera_back"));
+    expect(screen.getByTestId("multimodal-tab-count-camera_back")).toHaveTextContent("1");
+    expect(screen.getByTestId("multimodal-tab-uncalibrated-camera_back")).toHaveTextContent(
+      "未标定",
+    );
+
     fireEvent.click(screen.getByTestId("multimodal-tab-3d"));
     expect(dockHost).toHaveAttribute("data-canvas-mode", "3d");
     expect(groupEl?.dataset.workbenchGpuGroup).toBe("true");
     expect(onThreeDViewportResize).toHaveBeenCalled();
   });
 
-  it("toggles 3D | 2D split, focuses panes on pointerdown, cycles groups, and collapses back cleanly", () => {
+  it("splits panes cumulatively via header split icon, focuses on pointerdown, cycles groups, and merges via menu", async () => {
     const dockRef = createRef<MultimodalCanvasDockHandle>();
     const onDockStateChange = vi.fn<(state: MultimodalCanvasDockState) => void>();
 
@@ -154,6 +165,27 @@ describe("MultimodalCanvasDockview", () => {
     const container = screen.getByTestId("multimodal-canvas-split-container");
     fireEvent.click(screen.getByTestId("multimodal-split-toggle"));
     expect(container).toHaveAttribute("data-canvas-mode", "split");
+    expect(screen.getByTestId("multimodal-split-pane-2d")).toHaveAttribute(
+      "data-surface-active",
+      "true",
+    );
+    expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
+      "data-surface-active",
+      "false",
+    );
+    expect(screen.getByTestId("multimodal-split-pane-3d").className).not.toContain(
+      "border-t-primary",
+    );
+    expect(screen.getByTestId("multimodal-split-pane-2d").className).not.toContain(
+      "border-t-primary",
+    );
+
+    const groups = [...document.querySelectorAll<HTMLElement>("[data-workbench-gpu-group]")];
+    expect(groups).toHaveLength(2);
+    expect(groups.filter((el) => el.dataset.workbenchGpuGroup === "true")).toHaveLength(1);
+    expect(groups.filter((el) => el.dataset.workbenchGpuGroup === "false")).toHaveLength(1);
+
+    fireEvent.pointerDown(screen.getByTestId("three-d-body"));
     expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
       "data-surface-active",
       "true",
@@ -164,29 +196,17 @@ describe("MultimodalCanvasDockview", () => {
     );
     expect(screen.getByTestId("multimodal-tab-focus-dot-3d")).toBeInTheDocument();
 
-    const groups = [...document.querySelectorAll<HTMLElement>("[data-workbench-gpu-group]")];
-    expect(groups).toHaveLength(2);
-    expect(groups.filter((el) => el.dataset.workbenchGpuGroup === "true")).toHaveLength(1);
-    expect(groups.filter((el) => el.dataset.workbenchGpuGroup === "false")).toHaveLength(1);
-
-    fireEvent.pointerDown(screen.getByTestId("camera-body-camera_front"));
-    expect(screen.getByTestId("multimodal-split-pane-2d")).toHaveAttribute(
-      "data-surface-active",
-      "true",
-    );
-    expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
-      "data-surface-active",
-      "false",
-    );
-
     act(() => dockRef.current?.cycleActiveGroup());
-    expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
+    expect(screen.getByTestId("multimodal-split-pane-2d")).toHaveAttribute(
       "data-surface-active",
       "true",
     );
 
     fireEvent.click(screen.getByTestId("multimodal-split-toggle"));
-    expect(container).toHaveAttribute("data-canvas-mode", "3d");
+    expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(3);
+
+    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "合并为单窗格" }));
     expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(1);
   });
 
@@ -217,7 +237,8 @@ describe("MultimodalCanvasDockview", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-camera_front"));
+    const [firstRole, secondRole] = orderCamerasByOrientation(CAMERAS).map((cam) => cam.role);
+
     fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "向右拆分" }));
 
@@ -226,33 +247,24 @@ describe("MultimodalCanvasDockview", () => {
       "split",
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-camera_side"));
     fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "向下拆分" }));
 
-    const frontBody = screen.getByTestId("camera-body-camera_front");
-    const sideBody = screen.getByTestId("camera-body-camera_side");
-    expect(frontBody).toHaveAttribute("data-visible", "true");
-    expect(sideBody).toHaveAttribute("data-visible", "true");
-    expect(sideBody).toHaveAttribute("data-keyboard", "true");
-    expect(frontBody).toHaveAttribute("data-keyboard", "false");
+    const firstBody = screen.getByTestId(`camera-body-${firstRole}`);
+    const secondBody = screen.getByTestId(`camera-body-${secondRole}`);
+    expect(firstBody).toHaveAttribute("data-visible", "true");
+    expect(secondBody).toHaveAttribute("data-visible", "true");
+    expect(secondBody).toHaveAttribute("data-keyboard", "true");
+    expect(firstBody).toHaveAttribute("data-keyboard", "false");
 
-    const allCamMultiState = latestDockState(onDockStateChange);
-    expect(allCamMultiState?.groupCount).toBe(3);
-    expect(allCamMultiState?.isThreeDVisible).toBe(false);
-    expect([...(allCamMultiState?.visibleCameraRoles ?? [])].sort()).toEqual([
-      "camera_back",
-      "camera_front",
-      "camera_side",
-    ]);
+    const threeDMultiState = latestDockState(onDockStateChange);
+    expect(threeDMultiState?.groupCount).toBe(3);
+    expect(threeDMultiState?.isThreeDVisible).toBe(true);
+    expect([...(threeDMultiState?.visibleCameraRoles ?? [])].sort()).toEqual(
+      [firstRole, secondRole].sort(),
+    );
 
     fireEvent.click(screen.getByTestId("multimodal-tab-3d"));
-    const threeDMultiState = latestDockState(onDockStateChange);
-    expect(threeDMultiState?.isThreeDVisible).toBe(true);
-    expect([...(threeDMultiState?.visibleCameraRoles ?? [])].sort()).toEqual([
-      "camera_front",
-      "camera_side",
-    ]);
     expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
       "data-surface-active",
       "true",
@@ -266,7 +278,7 @@ describe("MultimodalCanvasDockview", () => {
         state?.activeSurface === "3d" ? "3d" : `cam:${state?.activeCameraRole ?? ""}`,
       );
     }
-    expect(new Set(visitedPanes)).toEqual(new Set(["3d", "cam:camera_front", "cam:camera_side"]));
+    expect(new Set(visitedPanes)).toEqual(new Set(["3d", `cam:${firstRole}`, `cam:${secondRole}`]));
 
     fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "最大化当前窗格" }));
@@ -275,12 +287,12 @@ describe("MultimodalCanvasDockview", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "还原窗格" }));
     expect(latestDockState(onDockStateChange)?.canvasView.mode).toBe("split");
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-close-camera_side"));
-    expect(screen.queryByTestId("multimodal-tab-camera_side")).toBeNull();
+    fireEvent.click(screen.getByTestId(`multimodal-tab-close-${secondRole}`));
+    expect(screen.queryByTestId(`multimodal-tab-${secondRole}`)).toBeNull();
 
     fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
-    fireEvent.click(await screen.findByTestId("multimodal-add-camera-split-camera_side"));
-    expect(screen.getByTestId("multimodal-tab-camera_side")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId(`multimodal-add-camera-split-${secondRole}`));
+    expect(screen.getByTestId(`multimodal-tab-${secondRole}`)).toBeInTheDocument();
     expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
       "data-canvas-mode",
       "split",
@@ -293,9 +305,10 @@ describe("MultimodalCanvasDockview", () => {
       "3d",
     );
     expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(1);
-    expect(screen.getByTestId("multimodal-tab-camera_front")).toBeInTheDocument();
-    expect(screen.getByTestId("multimodal-tab-camera_side")).toBeInTheDocument();
-    expect(screen.getByTestId("multimodal-tab-camera_back")).toBeInTheDocument();
+    expect(screen.getByTestId("multimodal-tab-3d")).toBeInTheDocument();
+    expect(screen.queryByTestId("multimodal-tab-camera_front")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_side")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_back")).toBeNull();
   });
 
   it("keeps the 3D slot mounted across tab switches and splits and supports imperative camera cycling", () => {
@@ -353,7 +366,7 @@ describe("MultimodalCanvasDockview", () => {
     expect(mountedSlots.filter((slot) => slot === null)).toHaveLength(0);
   });
 
-  it("disables split toggle and auto-collapses when canSplit becomes false", () => {
+  it("disables split toggle and auto-collapses when canSplit becomes false", async () => {
     const onDockStateChange = vi.fn<(state: MultimodalCanvasDockState) => void>();
     const { rerender } = render(
       <MultimodalCanvasDockview
@@ -369,7 +382,8 @@ describe("MultimodalCanvasDockview", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-camera_front"));
+    fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
+    fireEvent.click(await screen.findByTestId("multimodal-add-camera-item-camera_front"));
     fireEvent.click(screen.getByTestId("multimodal-split-toggle"));
     expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
       "data-canvas-mode",
@@ -419,7 +433,8 @@ describe("MultimodalCanvasDockview", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-tab-camera_side"));
+    fireEvent.click(screen.getByTestId("multimodal-add-camera-trigger"));
+    fireEvent.click(await screen.findByTestId("multimodal-add-camera-item-camera_side"));
     fireEvent.click(screen.getByTestId("multimodal-split-toggle"));
     expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
       "data-canvas-mode",
@@ -447,6 +462,7 @@ describe("MultimodalCanvasDockview", () => {
       "当前帧缺少「camera_side」相机，已切回 3D 点云视角",
     );
     expect(screen.queryByTestId("multimodal-tab-camera_side")).toBeNull();
+    expect(screen.queryByTestId("multimodal-tab-camera_front")).toBeNull();
     expect(screen.getByTestId("multimodal-split-pane-3d")).toHaveAttribute(
       "data-surface-active",
       "true",

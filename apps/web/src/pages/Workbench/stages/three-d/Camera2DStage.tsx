@@ -1,12 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Layer, Rect } from "react-konva";
-import { clsx } from "clsx";
 import type { ProjectRenderingConfig, ToolBindings } from "@/api/projects";
 import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateAnnotation, useDeleteAnnotation, useUpdateAnnotation } from "@/hooks/useTasks";
+import { useAuthStore } from "@/stores/authStore";
 import type {
   Annotation,
   AnnotationResponse,
@@ -18,12 +18,37 @@ import type {
 } from "@/types";
 import { randomId } from "@/utils/id";
 import { ImageStage } from "../../stage/ImageStage";
+import { Minimap } from "../../stage/Minimap";
 import { isSelfIntersecting, type Pt } from "../../stage/polygonGeom";
+import { clampScale, fitAwareScaleRange } from "../../stage/shared/viewport/zoom";
 import type { KeypointDraftHandle, PolygonDraftHandle } from "../../stage/tools";
 import { toolUnitForGeometryType, toolUnitForTool } from "../../stage/tools/toolUnits";
 import { getMissingRequired } from "../../shell/AttributeForm";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
 import { ManualCreationPopover } from "../../shell/ManualCreationPopover";
+import {
+  ViewportDisplayHeader,
+  ViewportHeaderToggle,
+  ViewportZoomControl,
+} from "../../shell/ViewportDisplayHeader";
+import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegistry";
+import {
+  FillOpacityDisplayControl,
+  FocusSelectionDisplayControl,
+  LabelOverlayDisplayControl,
+  MediaEnhanceDisplayControl,
+  MinimapDisplayControl,
+  ObjectColorModeDisplayControl,
+  PixelSamplingDisplayControl,
+  SnapGridDisplayControl,
+  StrokeWidthDisplayControl,
+} from "../../shell/workbenchDisplayControls";
+import {
+  fitZoomPresetViewport,
+  zoomViewportAroundCenter,
+} from "../../shell/workbenchDisplayControls.helpers";
+import { useFocusSelectionBehavior } from "../../state/objectColorModeStore";
+import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
 import {
   creationAttributeDefaults,
   manualDrawingPayload,
@@ -101,6 +126,7 @@ export interface Camera2DStageProps {
   primaryTrackIds?: ReadonlySet<string>;
   ownerSensorRoleByTrackId?: ReadonlyMap<string, string | null>;
   onRecordHistory?: (command: Camera2DHistoryCommand) => void;
+  trackContextSlot?: ReactNode;
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -184,8 +210,17 @@ function Camera2DStageImpl({
   primaryTrackIds,
   ownerSensorRoleByTrackId,
   onRecordHistory,
+  trackContextSlot,
 }: Camera2DStageProps) {
   const pushToast = useToastStore((state) => state.push);
+  const userId = useAuthStore((state) => state.user?.id ?? null);
+  const {
+    config: workbenchConfig,
+    lockedFields,
+    setFields: onWorkbenchConfigChange,
+  } = useWorkbenchConfig(projectRenderingConfig);
+  const focusSelectionEnabled = workbenchConfig.common.focusSelectionEnabled;
+  const focusSelectionBehavior = useFocusSelectionBehavior();
   const calibrated = Boolean(camera.calibration);
   const hasEnabled2DUnits = useMemo(
     () => hasEnabledCamera2DToolUnits(toolBindings),
@@ -194,7 +229,7 @@ function Camera2DStageImpl({
 
   const [show3DProjection, setShow3DProjection] = useState(true);
   const [pointDensity, setPointDensity] = useState<(typeof POINT_DENSITY_STEPS)[number]>(0);
-  const [enhanceContrast, setEnhanceContrast] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
   const [seedMode, setSeedMode] = useState(false);
   const [seedDrag, setSeedDrag] = useState<SeedDragState | null>(null);
   const [localFitTick, setLocalFitTick] = useState(0);
@@ -1196,130 +1231,278 @@ function Camera2DStageImpl({
         ? "项目未配置 3D 立体框类别"
         : "从 2D 框反投影种 3D 框 (S)";
 
+  const cameraScaleRange = useMemo(
+    () =>
+      fitAwareScaleRange(stageGeom.vpSize.w, stageGeom.vpSize.h, stageGeom.imgW, stageGeom.imgH),
+    [stageGeom.imgH, stageGeom.imgW, stageGeom.vpSize.h, stageGeom.vpSize.w],
+  );
+  const handleZoomIn = useCallback(() => {
+    setVp((cur) =>
+      zoomViewportAroundCenter(
+        cur,
+        clampScale(cur.scale * 1.2, cameraScaleRange),
+        stageGeom.vpSize,
+      ),
+    );
+  }, [cameraScaleRange, setVp, stageGeom.vpSize]);
+  const handleZoomOut = useCallback(() => {
+    setVp((cur) =>
+      zoomViewportAroundCenter(
+        cur,
+        clampScale(cur.scale / 1.2, cameraScaleRange),
+        stageGeom.vpSize,
+      ),
+    );
+  }, [cameraScaleRange, setVp, stageGeom.vpSize]);
+  const handleZoomPreset = useCallback(
+    (targetScale: number) => {
+      const clamped = clampScale(targetScale, cameraScaleRange);
+      setVp(
+        fitZoomPresetViewport(clamped, stageGeom.vpSize, {
+          w: stageGeom.imgW,
+          h: stageGeom.imgH,
+        }),
+      );
+    },
+    [cameraScaleRange, setVp, stageGeom.imgH, stageGeom.imgW, stageGeom.vpSize],
+  );
+  const handleFit = useCallback(() => {
+    setLocalFitTick((value) => value + 1);
+  }, []);
+
+  const focusStateRef = useRef({ userBoxes, stageGeom, setVp });
+  focusStateRef.current = { userBoxes, stageGeom, setVp };
+  useEffect(() => {
+    if (!active || !focusSelectionEnabled || !selectedId) return;
+    const { userBoxes: boxes, stageGeom: geom, setVp: setViewport } = focusStateRef.current;
+    const { imgW: width, imgH: height, vpSize } = geom;
+    if (!width || !height || !vpSize.w || !vpSize.h) return;
+    const box = boxes.find((item) => item.id === selectedId);
+    if (!box) return;
+    const cx = (box.x + box.w / 2) * width;
+    const cy = (box.y + box.h / 2) * height;
+    const objMaxDimPx = Math.max(box.w * width, box.h * height, 1);
+    setViewport((cur) => {
+      let scale = cur.scale;
+      if (focusSelectionBehavior === "zoom" && objMaxDimPx * scale < 48) {
+        scale = clampScale(140 / objMaxDimPx);
+      }
+      const margin = 48;
+      const screenCx = cx * scale + cur.tx;
+      const screenCy = cy * scale + cur.ty;
+      const outOfView =
+        screenCx < margin ||
+        screenCx > vpSize.w - margin ||
+        screenCy < margin ||
+        screenCy > vpSize.h - margin;
+      if (focusSelectionBehavior !== "center" && !outOfView && scale === cur.scale) return cur;
+      return { scale, tx: vpSize.w / 2 - cx * scale, ty: vpSize.h / 2 - cy * scale };
+    });
+  }, [active, focusSelectionBehavior, focusSelectionEnabled, selectedId]);
+
+  const renderDisplayControl = useCallback(
+    (controlId: ViewportDisplayControlId, { inPopover }: { inPopover: boolean }) => {
+      switch (controlId) {
+        case "camera3DProjection":
+          return (
+            <ViewportHeaderToggle
+              active={effectiveShow3D}
+              disabled={!calibrated}
+              testId="camera-2d-toggle-3d-projection"
+              ariaLabel="3D 投影"
+              title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
+              onClick={() => setShow3DProjection((v) => !v)}
+            >
+              <Icon name="cube" size={14} />
+              <span>3D 投影</span>
+            </ViewportHeaderToggle>
+          );
+        case "cameraPointDensity":
+          return (
+            <ViewportHeaderToggle
+              active={effectivePointDensity > 0}
+              disabled={!calibrated}
+              testId="camera-2d-cycle-point-density"
+              ariaLabel="投影点云"
+              title={
+                calibrated
+                  ? "切换投影点云密度 (0% / 25% / 50% / 100%)"
+                  : "该相机未标定，无法投影点云"
+              }
+              onClick={cyclePointDensity}
+            >
+              <Icon name="sparkles" size={14} />
+              <span>投影点云</span>
+              <span className="font-sans tabular-nums">{effectivePointDensity}%</span>
+            </ViewportHeaderToggle>
+          );
+        case "cameraSeed3D":
+          return (
+            <ViewportHeaderToggle
+              active={seedMode}
+              disabled={!canSeed3D}
+              testId="camera-2d-toggle-seed3d"
+              ariaLabel="3D 种框 (S)"
+              title={seedDisabledReason}
+              onClick={() => {
+                setSeedMode((prev) => !prev);
+                setSeedDrag(null);
+              }}
+            >
+              <Icon name="scan" size={14} />
+              <span>3D 种框</span>
+            </ViewportHeaderToggle>
+          );
+        case "cameraAlign3D":
+          return (
+            <ViewportHeaderToggle
+              active={false}
+              disabled={!calibrated || !onAlign3DView}
+              testId="camera-2d-align-3d"
+              ariaLabel="对齐 3D 视角"
+              title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
+              onClick={() => onAlign3DView?.()}
+            >
+              <Icon name="crosshair" size={14} />
+              <span>对齐 3D</span>
+            </ViewportHeaderToggle>
+          );
+        case "cameraCalibration":
+          if (!onOpenCalibration || calibrationRevision == null) return null;
+          return (
+            <ViewportHeaderToggle
+              active={false}
+              testId="camera-2d-open-calibration"
+              ariaLabel="相机标定参数"
+              title="查看或微调相机标定参数"
+              onClick={onOpenCalibration}
+            >
+              <Icon name="slidersHorizontal" size={14} />
+              <span className="font-sans tabular-nums">标定 · R{calibrationRevision}</span>
+            </ViewportHeaderToggle>
+          );
+        case "fillOpacity":
+          return (
+            <FillOpacityDisplayControl
+              value={workbenchConfig.common.fillOpacity}
+              onChange={(fillOpacity) => onWorkbenchConfigChange({ common: { fillOpacity } })}
+              inPopover={inPopover}
+            />
+          );
+        case "strokeWidth":
+          return (
+            <StrokeWidthDisplayControl
+              value={workbenchConfig.common.strokeWidth}
+              onChange={(strokeWidth) => onWorkbenchConfigChange({ common: { strokeWidth } })}
+              inPopover={inPopover}
+            />
+          );
+        case "objectColorMode":
+          return <ObjectColorModeDisplayControl inPopover={inPopover} />;
+        case "labelOverlay":
+          return (
+            <LabelOverlayDisplayControl
+              common={workbenchConfig.common}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "mediaEnhance":
+          return (
+            <MediaEnhanceDisplayControl
+              image={workbenchConfig.image}
+              lockedFields={lockedFields}
+              onConfigChange={onWorkbenchConfigChange}
+              inPopover={inPopover}
+            />
+          );
+        case "pixelSampling":
+          return (
+            <PixelSamplingDisplayControl
+              smoothImage={workbenchConfig.image.smoothImage}
+              lockedFields={lockedFields}
+              onToggle={() =>
+                onWorkbenchConfigChange({
+                  image: { smoothImage: !workbenchConfig.image.smoothImage },
+                })
+              }
+            />
+          );
+        case "gridOverlay":
+          return (
+            <SnapGridDisplayControl
+              enabled={workbenchConfig.image.snapToGrid}
+              lockedFields={lockedFields}
+              onToggle={() =>
+                onWorkbenchConfigChange({
+                  image: { snapToGrid: !workbenchConfig.image.snapToGrid },
+                })
+              }
+            />
+          );
+        case "focusSelection":
+          return (
+            <FocusSelectionDisplayControl
+              enabled={workbenchConfig.common.focusSelectionEnabled}
+              onSetEnabled={(enabled) =>
+                onWorkbenchConfigChange({
+                  common: { focusSelectionEnabled: enabled },
+                })
+              }
+              inPopover={inPopover}
+            />
+          );
+        case "minimap":
+          return (
+            <MinimapDisplayControl
+              visible={showMinimap}
+              onToggle={() => setShowMinimap((prev) => !prev)}
+            />
+          );
+        default:
+          return null;
+      }
+    },
+    [
+      calibrated,
+      calibrationRevision,
+      canSeed3D,
+      cyclePointDensity,
+      effectivePointDensity,
+      effectiveShow3D,
+      lockedFields,
+      onAlign3DView,
+      onOpenCalibration,
+      onWorkbenchConfigChange,
+      seedDisabledReason,
+      seedMode,
+      showMinimap,
+      workbenchConfig.common,
+      workbenchConfig.image,
+    ],
+  );
+
   return (
     <div
       data-testid="camera-2d-stage"
       data-camera-role={camera.role}
       className="flex h-full min-h-0 flex-1 flex-col bg-background"
     >
-      <div
-        role="toolbar"
-        aria-label="相机 2D 标注工具栏"
-        data-testid="camera-2d-toolbar"
-        className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-border bg-card px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        <button
-          type="button"
-          disabled={!calibrated}
-          aria-pressed={effectiveShow3D}
-          data-testid="camera-2d-toggle-3d-projection"
-          title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
-          onClick={() => setShow3DProjection((v) => !v)}
-          className={clsx(
-            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
-            effectiveShow3D
-              ? "bg-selected text-foreground"
-              : "text-muted-foreground hover:bg-hover hover:text-foreground",
-          )}
-        >
-          <Icon name="cube" size={14} />
-          <span>3D 投影</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!calibrated}
-          data-testid="camera-2d-cycle-point-density"
-          title={
-            calibrated ? "切换投影点云密度 (0% / 25% / 50% / 100%)" : "该相机未标定，无法投影点云"
-          }
-          onClick={cyclePointDensity}
-          className={clsx(
-            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
-            effectivePointDensity > 0
-              ? "bg-selected text-foreground"
-              : "text-muted-foreground hover:bg-hover hover:text-foreground",
-          )}
-        >
-          <Icon name="sparkles" size={14} />
-          <span>投影点云</span>
-          <span className="font-sans tabular-nums">{effectivePointDensity}%</span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={enhanceContrast}
-          data-testid="camera-2d-toggle-contrast"
-          title="增强相机画面对比度"
-          onClick={() => setEnhanceContrast((v) => !v)}
-          className={clsx(
-            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-            enhanceContrast
-              ? "bg-selected text-foreground"
-              : "text-muted-foreground hover:bg-hover hover:text-foreground",
-          )}
-        >
-          <Icon name="sun" size={14} />
-          <span>对比度增强</span>
-        </button>
-
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
-
-        <button
-          type="button"
-          disabled={!calibrated || !onAlign3DView}
-          data-testid="camera-2d-align-3d"
-          title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
-          onClick={onAlign3DView}
-          className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <Icon name="crosshair" size={14} />
-          <span>对齐 3D 视角</span>
-        </button>
-
-        {onOpenCalibration && calibrationRevision != null && (
-          <button
-            type="button"
-            data-testid="camera-2d-open-calibration"
-            title="查看或微调相机标定参数"
-            onClick={onOpenCalibration}
-            className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          >
-            <Icon name="slidersHorizontal" size={14} />
-            <span className="font-sans tabular-nums">标定 · R{calibrationRevision}</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          disabled={!canSeed3D}
-          aria-pressed={seedMode}
-          data-testid="camera-2d-toggle-seed3d"
-          title={seedDisabledReason}
-          onClick={() => {
-            setSeedMode((prev) => !prev);
-            setSeedDrag(null);
-          }}
-          className={clsx(
-            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
-            seedMode
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-hover hover:text-foreground",
-          )}
-        >
-          <Icon name="scan" size={14} />
-          <span>3D 种框 (S)</span>
-        </button>
-
-        <div className="ml-auto flex items-center gap-2 text-xs leading-none text-muted-foreground">
-          {!calibrated && (
-            <span className="inline-flex h-5 items-center rounded-sm bg-status-warning-soft px-1.5 text-xs leading-none font-medium text-status-warning">
-              未标定 · 仅 2D 标注
-            </span>
-          )}
-          <span className="font-sans tabular-nums">{userBoxes.length} 个 2D 标注</span>
-        </div>
-      </div>
+      <ViewportDisplayHeader
+        surface="camera-2d"
+        userId={userId}
+        renderControl={renderDisplayControl}
+        contextSlot={trackContextSlot}
+        trailingSlot={
+          <ViewportZoomControl
+            scale={vp.scale}
+            onZoomOut={handleZoomOut}
+            onZoomIn={handleZoomIn}
+            onFit={handleFit}
+            onZoomPreset={handleZoomPreset}
+          />
+        }
+      />
 
       {!hasEnabled2DUnits && !readOnly && (
         <div
@@ -1380,7 +1563,20 @@ function Camera2DStageImpl({
           projectRenderingConfig={projectRenderingConfig}
           underlayLayers={projectionLayer}
           overlayLayers={seedOverlayLayer}
-          cssImageFilterOverride={enhanceContrast ? "contrast(1.35) brightness(1.06)" : null}
+          overlay={
+            showMinimap && stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 ? (
+              <Minimap
+                imgW={stageGeom.imgW}
+                imgH={stageGeom.imgH}
+                vpSize={stageGeom.vpSize}
+                vp={vp}
+                setVp={setVp}
+                thumbnailUrl={cameraImage.url ?? null}
+                fileUrl={cameraImage.url ?? null}
+                bottom={12}
+              />
+            ) : undefined
+          }
         />
 
         {seedMode && canSeed3D && (
@@ -1489,6 +1685,7 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.selected2DIds === next.selected2DIds &&
     prev.primarySceneTrackIds === next.primarySceneTrackIds &&
     prev.primaryTrackIds === next.primaryTrackIds &&
-    prev.ownerSensorRoleByTrackId === next.ownerSensorRoleByTrackId
+    prev.ownerSensorRoleByTrackId === next.ownerSensorRoleByTrackId &&
+    prev.trackContextSlot === next.trackContextSlot
   );
 });

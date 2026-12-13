@@ -4730,197 +4730,197 @@ export function ThreeDWorkbench({
       const cameraAnnotations = cameraAnnotationsByRole[camera.role] ?? EMPTY_CAMERA_2D_ANNOTATIONS;
       const cameraLabel = camera.name || camera.role;
       const isFocusedActiveCamera = focused && activeCameraRole === camera.role;
-      return (
-        <>
-          {sceneTimelineSnapshot && focused && (
-            <TrackContextBar
-              testId="camera-2d-track-context-bar"
-              ariaLabel="当前 2D 相机轨迹"
-              frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
-              frameTestId="camera-2d-track-context-frame"
-              frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
-              track={
-                isFocusedActiveCamera && selectedActiveCameraAnn
+      const camera2DTrackContextSlot =
+        sceneTimelineSnapshot && focused ? (
+          <TrackContextBar
+            inline
+            testId="camera-2d-track-context-bar"
+            ariaLabel="当前 2D 相机轨迹"
+            frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
+            frameTestId="camera-2d-track-context-frame"
+            frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
+            track={
+              isFocusedActiveCamera && selectedActiveCameraAnn
+                ? {
+                    numberLabel:
+                      selectedActiveCameraTrackId &&
+                      trackRegistryRef.current.map.has(selectedActiveCameraTrackId)
+                        ? `#${trackRegistryRef.current.map.get(selectedActiveCameraTrackId)}`
+                        : null,
+                    trackBadge: {
+                      label:
+                        selectedCameraOwnership?.kind === "linked-3d"
+                          ? `${cameraLabel} · 3D 联动`
+                          : selectedCameraOwnership?.kind === "standalone-track"
+                            ? `${cameraLabel} 2D 轨迹`
+                            : `${cameraLabel} 2D`,
+                      tone: selectedCameraOwnership?.kind === "standalone-frame" ? "muted" : "info",
+                      testId: "camera-2d-track-context-badge",
+                    },
+                    className: displayClassName(selectedActiveCameraAnn.class_name),
+                    shortId: selectedActiveCameraTrackId
+                      ? shortTrackId(selectedActiveCameraTrackId)
+                      : null,
+                    color: resolveObjectColorForCanvas(
+                      selectedActiveCameraTrackId ?? selectedActiveCameraAnn.id,
+                      selectedActiveCameraAnn.class_name,
+                      objectColorState,
+                    ),
+                    stateLabel:
+                      selectedActiveCameraAnn.temporal_role === "keyframe"
+                        ? "关键帧"
+                        : selectedActiveCameraAnn.temporal_role === "derived"
+                          ? "派生"
+                          : "单帧",
+                    stateTone:
+                      selectedActiveCameraAnn.temporal_role === "keyframe"
+                        ? "emerald"
+                        : selectedActiveCameraAnn.temporal_role === "derived"
+                          ? "info"
+                          : "muted",
+                    locked: Boolean(selectedActiveCameraAnn.is_locked),
+                    hidden: Boolean(selectedActiveCameraAnn.is_hidden),
+                    readOnly,
+                  }
+                : isFocusedActiveCamera && activeCameraStickyTrack
                   ? {
                       numberLabel:
-                        selectedActiveCameraTrackId &&
-                        trackRegistryRef.current.map.has(selectedActiveCameraTrackId)
-                          ? `#${trackRegistryRef.current.map.get(selectedActiveCameraTrackId)}`
-                          : null,
+                        activeCameraStickyTrack.trackNumber != null
+                          ? `#${activeCameraStickyTrack.trackNumber}`
+                          : trackRegistryRef.current.map.has(activeCameraStickyTrack.trackId)
+                            ? `#${trackRegistryRef.current.map.get(activeCameraStickyTrack.trackId)}`
+                            : null,
                       trackBadge: {
-                        label:
-                          selectedCameraOwnership?.kind === "linked-3d"
-                            ? `${cameraLabel} · 3D 联动`
-                            : selectedCameraOwnership?.kind === "standalone-track"
-                              ? `${cameraLabel} 2D 轨迹`
-                              : `${cameraLabel} 2D`,
-                        tone:
-                          selectedCameraOwnership?.kind === "standalone-frame" ? "muted" : "info",
+                        label: `${cameraLabel} 2D 轨迹`,
+                        tone: "info",
                         testId: "camera-2d-track-context-badge",
                       },
-                      className: displayClassName(selectedActiveCameraAnn.class_name),
-                      shortId: selectedActiveCameraTrackId
-                        ? shortTrackId(selectedActiveCameraTrackId)
-                        : null,
+                      className: displayClassName(activeCameraStickyTrack.className),
+                      shortId: shortTrackId(activeCameraStickyTrack.trackId),
                       color: resolveObjectColorForCanvas(
-                        selectedActiveCameraTrackId ?? selectedActiveCameraAnn.id,
-                        selectedActiveCameraAnn.class_name,
+                        activeCameraStickyTrack.trackId,
+                        activeCameraStickyTrack.className,
                         objectColorState,
                       ),
-                      stateLabel:
-                        selectedActiveCameraAnn.temporal_role === "keyframe"
-                          ? "关键帧"
-                          : selectedActiveCameraAnn.temporal_role === "derived"
-                            ? "派生"
-                            : "单帧",
-                      stateTone:
-                        selectedActiveCameraAnn.temporal_role === "keyframe"
-                          ? "emerald"
-                          : selectedActiveCameraAnn.temporal_role === "derived"
-                            ? "info"
-                            : "muted",
-                      locked: Boolean(selectedActiveCameraAnn.is_locked),
-                      hidden: Boolean(selectedActiveCameraAnn.is_hidden),
+                      stateLabel: "粘轨迹",
+                      stateTone: "info",
                       readOnly,
                     }
-                  : isFocusedActiveCamera && activeCameraStickyTrack
-                    ? {
-                        numberLabel:
-                          activeCameraStickyTrack.trackNumber != null
-                            ? `#${activeCameraStickyTrack.trackNumber}`
-                            : trackRegistryRef.current.map.has(activeCameraStickyTrack.trackId)
-                              ? `#${trackRegistryRef.current.map.get(activeCameraStickyTrack.trackId)}`
-                              : null,
-                        trackBadge: {
-                          label: `${cameraLabel} 2D 轨迹`,
-                          tone: "info",
-                          testId: "camera-2d-track-context-badge",
-                        },
-                        className: displayClassName(activeCameraStickyTrack.className),
-                        shortId: shortTrackId(activeCameraStickyTrack.trackId),
-                        color: resolveObjectColorForCanvas(
-                          activeCameraStickyTrack.trackId,
-                          activeCameraStickyTrack.className,
-                          objectColorState,
-                        ),
-                        stateLabel: "粘轨迹",
-                        stateTone: "info",
-                        readOnly,
-                      }
-                    : null
-              }
-              emptySummary={
-                camera2DTemporalScope === "track"
-                  ? `选择 ${cameraLabel} 2D 轨迹查看跨帧状态`
-                  : `当前 ${cameraLabel} 为单帧模式（Alt+T 切换轨迹模式）`
-              }
-              previousTarget={
-                isFocusedActiveCamera && selectedActiveCameraAnn && selectedActiveCameraTrackId
-                  ? {
-                      label: selectedActiveCameraTrackJumps.usesKeyframes
-                        ? "上一关键帧"
-                        : "上一轨迹帧",
-                      frame: selectedActiveCameraTrackJumps.previousFrame,
-                      onJump: (frame) =>
-                        sceneTimelineSnapshot.seekToFrame(frame, selectedActiveCameraTrackId),
-                    }
                   : null
-              }
-              nextTarget={
-                isFocusedActiveCamera && selectedActiveCameraAnn && selectedActiveCameraTrackId
-                  ? {
-                      label: selectedActiveCameraTrackJumps.usesKeyframes
-                        ? "下一关键帧"
-                        : "下一轨迹帧",
-                      frame: selectedActiveCameraTrackJumps.nextFrame,
-                      onJump: (frame) =>
-                        sceneTimelineSnapshot.seekToFrame(frame, selectedActiveCameraTrackId),
-                    }
-                  : null
-              }
-              actions={
-                isFocusedActiveCamera &&
-                !selectedActiveCameraAnn &&
-                activeCameraStickyTrack &&
-                onDetachStickyTrack
-                  ? [
-                      {
-                        id: "detach-sticky",
-                        label: "脱离轨迹",
-                        shortcut: "Esc",
-                        onClick: onDetachStickyTrack,
-                      },
-                    ]
-                  : isFocusedActiveCamera
-                    ? camera2DTrackContextActions
-                    : []
-              }
-            />
-          )}
-          <div
-            data-testid="camera-2d-stage-host"
-            data-active={visible ? "true" : "false"}
-            aria-hidden={!visible || undefined}
-            className="flex min-h-0 flex-1 flex-col bg-background"
-          >
-            <Camera2DStage
-              active={visible}
-              keyboardEnabled={focused}
-              taskId={effectiveTaskId}
-              projectId={resolvedProjectId || undefined}
-              camera={camera}
-              calibrationRevision={calibrationSource?.calibration_revision}
-              tool={tool}
-              activeClass={activeClass}
-              onSetActiveClass={onSetActiveClass ?? NOOP_SET_ACTIVE_CLASS}
-              toolBindings={project?.tool_bindings ?? undefined}
-              projectRenderingConfig={project?.rendering_config ?? null}
-              cameraAnnotations={cameraAnnotations}
-              sceneBoxes={committedBoxes}
-              liveDraftPsrStore={liveDraftPsrStore}
-              highlighted3DBoxIds={highlightedIds}
-              pointPositions={camera2DPointPositions}
-              camera2DTemporalScope={camera2DTemporalScope}
-              inScene={Boolean(displayManifest?.scene_id)}
-              playbackActive={playbackActive}
-              activeStickyTrack={
-                activeStickyTrack?.ownerSensorRole === camera.role ? activeStickyTrack : null
-              }
-              onDetachStickyTrack={onDetachStickyTrack}
-              readOnly={readOnly}
-              spacePan={spacePan}
-              fitTick={fitTick}
-              recentClasses={recentClasses}
-              onRecordRecentClass={onRecordRecentClass ?? NOOP_RECORD_RECENT_CLASS}
-              boxPlaceClass={boxPlaceClass}
-              onAlign3DView={
-                camera.calibration
-                  ? () => {
-                      handleMoveToCameraPose(camera.calibration!);
-                      handleActivateThreeD();
-                    }
-                  : undefined
-              }
-              onOpenCalibration={
-                canOpenCalibration
-                  ? () => {
-                      setCalibrationCameraRole(camera.role);
-                      setCalibrationSheetOpen(true);
-                    }
-                  : undefined
-              }
-              onSeedBox={handleSeedBox}
-              onOpenProjectToolSettings={onOpenProjectToolSettings}
-              selected2DIds={selectedIds}
-              onSelect2DIds={handleCamera2DSelectIds}
-              onCursorMove={onCursorMove}
-              primarySceneTrackIds={primarySceneTrackIds}
-              primaryTrackIds={primaryTrackIds}
-              ownerSensorRoleByTrackId={ownerSensorRoleByTrackId}
-              onRecordHistory={camera2DHistory.push}
-            />
-          </div>
-        </>
+            }
+            emptySummary={
+              camera2DTemporalScope === "track"
+                ? `选择 ${cameraLabel} 2D 轨迹查看跨帧状态`
+                : `当前 ${cameraLabel} 为单帧模式（Alt+T 切换轨迹模式）`
+            }
+            previousTarget={
+              isFocusedActiveCamera && selectedActiveCameraAnn && selectedActiveCameraTrackId
+                ? {
+                    label: selectedActiveCameraTrackJumps.usesKeyframes
+                      ? "上一关键帧"
+                      : "上一轨迹帧",
+                    frame: selectedActiveCameraTrackJumps.previousFrame,
+                    onJump: (frame) =>
+                      sceneTimelineSnapshot.seekToFrame(frame, selectedActiveCameraTrackId),
+                  }
+                : null
+            }
+            nextTarget={
+              isFocusedActiveCamera && selectedActiveCameraAnn && selectedActiveCameraTrackId
+                ? {
+                    label: selectedActiveCameraTrackJumps.usesKeyframes
+                      ? "下一关键帧"
+                      : "下一轨迹帧",
+                    frame: selectedActiveCameraTrackJumps.nextFrame,
+                    onJump: (frame) =>
+                      sceneTimelineSnapshot.seekToFrame(frame, selectedActiveCameraTrackId),
+                  }
+                : null
+            }
+            actions={
+              isFocusedActiveCamera &&
+              !selectedActiveCameraAnn &&
+              activeCameraStickyTrack &&
+              onDetachStickyTrack
+                ? [
+                    {
+                      id: "detach-sticky",
+                      label: "脱离轨迹",
+                      shortcut: "Esc",
+                      onClick: onDetachStickyTrack,
+                    },
+                  ]
+                : isFocusedActiveCamera
+                  ? camera2DTrackContextActions
+                  : []
+            }
+          />
+        ) : undefined;
+      return (
+        <div
+          data-testid="camera-2d-stage-host"
+          data-active={visible ? "true" : "false"}
+          aria-hidden={!visible || undefined}
+          className="flex min-h-0 flex-1 flex-col bg-background"
+        >
+          <Camera2DStage
+            active={visible}
+            keyboardEnabled={focused}
+            taskId={effectiveTaskId}
+            projectId={resolvedProjectId || undefined}
+            camera={camera}
+            calibrationRevision={calibrationSource?.calibration_revision}
+            tool={tool}
+            activeClass={activeClass}
+            onSetActiveClass={onSetActiveClass ?? NOOP_SET_ACTIVE_CLASS}
+            toolBindings={project?.tool_bindings ?? undefined}
+            projectRenderingConfig={project?.rendering_config ?? null}
+            cameraAnnotations={cameraAnnotations}
+            sceneBoxes={committedBoxes}
+            liveDraftPsrStore={liveDraftPsrStore}
+            highlighted3DBoxIds={highlightedIds}
+            pointPositions={camera2DPointPositions}
+            camera2DTemporalScope={camera2DTemporalScope}
+            inScene={Boolean(displayManifest?.scene_id)}
+            playbackActive={playbackActive}
+            activeStickyTrack={
+              activeStickyTrack?.ownerSensorRole === camera.role ? activeStickyTrack : null
+            }
+            onDetachStickyTrack={onDetachStickyTrack}
+            readOnly={readOnly}
+            spacePan={spacePan}
+            fitTick={fitTick}
+            recentClasses={recentClasses}
+            onRecordRecentClass={onRecordRecentClass ?? NOOP_RECORD_RECENT_CLASS}
+            boxPlaceClass={boxPlaceClass}
+            onAlign3DView={
+              camera.calibration
+                ? () => {
+                    handleMoveToCameraPose(camera.calibration!);
+                    handleActivateThreeD();
+                  }
+                : undefined
+            }
+            onOpenCalibration={
+              canOpenCalibration
+                ? () => {
+                    setCalibrationCameraRole(camera.role);
+                    setCalibrationSheetOpen(true);
+                  }
+                : undefined
+            }
+            onSeedBox={handleSeedBox}
+            onOpenProjectToolSettings={onOpenProjectToolSettings}
+            selected2DIds={selectedIds}
+            onSelect2DIds={handleCamera2DSelectIds}
+            onCursorMove={onCursorMove}
+            primarySceneTrackIds={primarySceneTrackIds}
+            primaryTrackIds={primaryTrackIds}
+            ownerSensorRoleByTrackId={ownerSensorRoleByTrackId}
+            onRecordHistory={camera2DHistory.push}
+            trackContextSlot={camera2DTrackContextSlot}
+          />
+        </div>
       );
     },
     [
@@ -4984,6 +4984,100 @@ export function ThreeDWorkbench({
             <ReviewDiffModeControl diffMode={reviewDiffMode} onSetDiffMode={onSetReviewDiffMode} />
           ) : undefined
         }
+        contextSlot={
+          sceneTimelineSnapshot ? (
+            <TrackContextBar
+              inline
+              testId="three-d-track-context-bar"
+              ariaLabel="当前 3D 场景轨迹"
+              frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
+              frameTestId="three-d-track-context-frame"
+              frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
+              track={
+                selectedBox && selectedAnn
+                  ? {
+                      numberLabel:
+                        selectedTrackId && trackRegistryRef.current.map.has(selectedTrackId)
+                          ? `#${trackRegistryRef.current.map.get(selectedTrackId)}`
+                          : null,
+                      className: selectedClass ?? selectedAnn.class_name,
+                      shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
+                      color: selectedBox.color,
+                      stateLabel:
+                        selectedAnn.temporal_role === "keyframe"
+                          ? "关键帧"
+                          : selectedAnn.temporal_role === "derived"
+                            ? "派生"
+                            : "单帧",
+                      stateTone:
+                        selectedAnn.temporal_role === "keyframe"
+                          ? "emerald"
+                          : selectedAnn.temporal_role === "derived"
+                            ? "info"
+                            : "muted",
+                      locked: Boolean(selectedAnn.is_locked),
+                      hidden: Boolean(selectedAnn.is_hidden),
+                      readOnly,
+                    }
+                  : activePrimaryStickyTrack
+                    ? {
+                        numberLabel:
+                          activePrimaryStickyTrack.trackNumber != null
+                            ? `#${activePrimaryStickyTrack.trackNumber}`
+                            : trackRegistryRef.current.map.has(activePrimaryStickyTrack.trackId)
+                              ? `#${trackRegistryRef.current.map.get(activePrimaryStickyTrack.trackId)}`
+                              : null,
+                        className: activePrimaryStickyTrack.className,
+                        shortId: shortTrackId(activePrimaryStickyTrack.trackId),
+                        color: resolveObjectColorForCanvas(
+                          activePrimaryStickyTrack.trackId,
+                          activePrimaryStickyTrack.className,
+                          objectColorState,
+                        ),
+                        stateLabel: "粘轨迹",
+                        stateTone: "info",
+                        readOnly,
+                      }
+                    : null
+              }
+              emptySummary={
+                sceneTimelineSnapshot.tracks.length > 0
+                  ? `选择 3D 框查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
+                  : "选择 3D 框查看跨帧状态"
+              }
+              previousTarget={
+                selectedBox && selectedTrackId
+                  ? {
+                      label: selectedTrackJumps.usesKeyframes ? "上一关键帧" : "上一轨迹帧",
+                      frame: selectedTrackJumps.previousFrame,
+                      onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                    }
+                  : null
+              }
+              nextTarget={
+                selectedBox && selectedTrackId
+                  ? {
+                      label: selectedTrackJumps.usesKeyframes ? "下一关键帧" : "下一轨迹帧",
+                      frame: selectedTrackJumps.nextFrame,
+                      onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                    }
+                  : null
+              }
+              actions={
+                !selectedBox && activePrimaryStickyTrack && onDetachStickyTrack
+                  ? [
+                      {
+                        id: "detach-sticky",
+                        label: "脱离轨迹",
+                        shortcut: "Esc",
+                        onClick: onDetachStickyTrack,
+                      },
+                    ]
+                  : threeDTrackContextActions
+              }
+            />
+          ) : undefined
+        }
         trailingSlot={
           <ThreeDViewTrailingControls
             viewMode={pointCloudViewMode}
@@ -4992,97 +5086,6 @@ export function ThreeDWorkbench({
           />
         }
       />
-      {sceneTimelineSnapshot && (
-        <TrackContextBar
-          testId="three-d-track-context-bar"
-          ariaLabel="当前 3D 场景轨迹"
-          frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
-          frameTestId="three-d-track-context-frame"
-          frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
-          track={
-            selectedBox && selectedAnn
-              ? {
-                  numberLabel:
-                    selectedTrackId && trackRegistryRef.current.map.has(selectedTrackId)
-                      ? `#${trackRegistryRef.current.map.get(selectedTrackId)}`
-                      : null,
-                  className: selectedClass ?? selectedAnn.class_name,
-                  shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
-                  color: selectedBox.color,
-                  stateLabel:
-                    selectedAnn.temporal_role === "keyframe"
-                      ? "关键帧"
-                      : selectedAnn.temporal_role === "derived"
-                        ? "派生"
-                        : "单帧",
-                  stateTone:
-                    selectedAnn.temporal_role === "keyframe"
-                      ? "emerald"
-                      : selectedAnn.temporal_role === "derived"
-                        ? "info"
-                        : "muted",
-                  locked: Boolean(selectedAnn.is_locked),
-                  hidden: Boolean(selectedAnn.is_hidden),
-                  readOnly,
-                }
-              : activePrimaryStickyTrack
-                ? {
-                    numberLabel:
-                      activePrimaryStickyTrack.trackNumber != null
-                        ? `#${activePrimaryStickyTrack.trackNumber}`
-                        : trackRegistryRef.current.map.has(activePrimaryStickyTrack.trackId)
-                          ? `#${trackRegistryRef.current.map.get(activePrimaryStickyTrack.trackId)}`
-                          : null,
-                    className: activePrimaryStickyTrack.className,
-                    shortId: shortTrackId(activePrimaryStickyTrack.trackId),
-                    color: resolveObjectColorForCanvas(
-                      activePrimaryStickyTrack.trackId,
-                      activePrimaryStickyTrack.className,
-                      objectColorState,
-                    ),
-                    stateLabel: "粘轨迹",
-                    stateTone: "info",
-                    readOnly,
-                  }
-                : null
-          }
-          emptySummary={
-            sceneTimelineSnapshot.tracks.length > 0
-              ? `选择 3D 框查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
-              : "选择 3D 框查看跨帧状态"
-          }
-          previousTarget={
-            selectedBox && selectedTrackId
-              ? {
-                  label: selectedTrackJumps.usesKeyframes ? "上一关键帧" : "上一轨迹帧",
-                  frame: selectedTrackJumps.previousFrame,
-                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
-                }
-              : null
-          }
-          nextTarget={
-            selectedBox && selectedTrackId
-              ? {
-                  label: selectedTrackJumps.usesKeyframes ? "下一关键帧" : "下一轨迹帧",
-                  frame: selectedTrackJumps.nextFrame,
-                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
-                }
-              : null
-          }
-          actions={
-            !selectedBox && activePrimaryStickyTrack && onDetachStickyTrack
-              ? [
-                  {
-                    id: "detach-sticky",
-                    label: "脱离轨迹",
-                    shortcut: "Esc",
-                    onClick: onDetachStickyTrack,
-                  },
-                ]
-              : threeDTrackContextActions
-          }
-        />
-      )}
       <div className="relative min-h-0 flex-1 [--top-toolbar-height:48px]">
         <div
           ref={viewportRef}

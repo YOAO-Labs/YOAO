@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolBindings } from "@/api/projects";
@@ -74,6 +76,10 @@ function renderStage(overrides: Partial<React.ComponentProps<typeof Camera2DStag
   const onSelect2DIds = vi.fn();
   const onDetachStickyTrack = vi.fn();
   const onRecordHistory = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
   const utils = render(
     <Camera2DStage
       active
@@ -102,6 +108,7 @@ function renderStage(overrides: Partial<React.ComponentProps<typeof Camera2DStag
       onRecordHistory={onRecordHistory}
       {...overrides}
     />,
+    { wrapper },
   );
   return { ...utils, onSelect2DIds, onDetachStickyTrack, onRecordHistory };
 }
@@ -234,5 +241,20 @@ describe("Camera2DStage sticky 2D camera track", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onDetachStickyTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders unified camera-2d display header with 3D-camera controls, image controls, zoom, and inline track context", () => {
+    window.localStorage.clear();
+    renderStage({
+      trackContextSlot: <span data-testid="camera-2d-inline-context">场景帧 F0/1</span>,
+    });
+
+    const header = screen.getByTestId("viewport-display-header-camera-2d");
+    expect(header).toContainElement(screen.getByTestId("camera-2d-inline-context"));
+    expect(header).toContainElement(screen.getByTestId("camera-2d-toggle-3d-projection"));
+    expect(header).toContainElement(screen.getByTestId("camera-2d-cycle-point-density"));
+    expect(header).toContainElement(screen.getByTestId("camera-2d-toggle-seed3d"));
+    expect(header).toContainElement(screen.getByTestId("viewport-display-pin-trigger"));
+    expect(screen.getByRole("button", { name: "适应视口" })).toBeInTheDocument();
   });
 });

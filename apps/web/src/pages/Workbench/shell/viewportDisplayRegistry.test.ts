@@ -91,4 +91,38 @@ describe("viewportDisplayRegistry", () => {
     expect(controlsForSurface("video").some((c) => c.id === "mediaEnhance")).toBe(true);
     expect(controlsForSurface("video").some((c) => c.id === "pixelSampling")).toBe(true);
   });
+
+  it("fuses 3D-camera controls with Image display controls on the camera-2d surface", () => {
+    const controls = controlsForSurface("camera-2d");
+    const ids = new Set(controls.map((c) => c.id));
+    for (const id of [
+      "camera3DProjection",
+      "cameraPointDensity",
+      "cameraSeed3D",
+      "cameraAlign3D",
+      "cameraCalibration",
+      "fillOpacity",
+      "strokeWidth",
+      "objectColorMode",
+      "labelOverlay",
+      "mediaEnhance",
+      "pixelSampling",
+      "gridOverlay",
+      "focusSelection",
+      "minimap",
+    ] as const) {
+      expect(ids.has(id)).toBe(true);
+    }
+    const defaults = defaultPinsForSurface("camera-2d");
+    expect(defaults.camera3DProjection).toBe(true);
+    expect(defaults.cameraPointDensity).toBe(true);
+    expect(defaults.cameraSeed3D).toBe(true);
+    expect(defaults.fillOpacity).toBe(true);
+    expect(defaults.mediaEnhance).toBe(true);
+    expect(selectVisibleControlIds(controls, defaults, 3)).toEqual([
+      "cameraSeed3D",
+      "camera3DProjection",
+      "cameraPointDensity",
+    ]);
+  });
 });

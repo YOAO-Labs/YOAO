@@ -41,8 +41,13 @@ interface TrackCase {
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const bar = (page: Page) => page.getByTestId("video-track-context-bar");
-const writeActions = (page: Page) =>
-  bar(page).getByRole("button", { name: /补关键帧|标记 outside|恢复显示|延展轨迹/ });
+const actionsTrigger = (page: Page) => page.getByTestId("video-track-context-bar-actions-trigger");
+const openTrackMenu = async (page: Page) => {
+  await actionsTrigger(page).click();
+  await expect(page.getByRole("menu", { name: "当前视频轨迹" })).toBeVisible();
+};
+const writeActionMenuItems = (page: Page) =>
+  page.getByRole("menuitem", { name: /补关键帧|标记 outside|恢复显示|延展轨迹/ });
 
 async function json<T>(response: APIResponse): Promise<T> {
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
@@ -297,7 +302,8 @@ async function annotationWrite(page: Page, fixture: TrackCase, track: Track, act
       response.request().method() === "PATCH" &&
       response.url().endsWith(`/api/v1/tasks/${fixture.taskId}/annotations/${track.id}`),
   );
-  await bar(page).getByRole("button", { name: action, exact: true }).click();
+  await openTrackMenu(page);
+  await page.getByRole("menuitem", { name: new RegExp(`^${action}`) }).click();
   expect((await saved).status()).toBe(200);
 }
 
@@ -318,22 +324,22 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
       await state(page, "keyframe", 0);
       await expect(page.getByTestId("video-track-context-source")).toContainText(sources[kind]);
       await expect(page.getByTestId("playback-dock-track-keyframe")).toHaveCount(2);
-      await expect(
-        bar(page).getByRole("button", { name: "上一关键帧", exact: true }),
-      ).toBeDisabled();
-      const next = bar(page).getByRole("button", { name: "下一关键帧", exact: true });
+      await openTrackMenu(page);
+      await expect(page.getByRole("menuitem", { name: /^上一关键帧/ })).toBeDisabled();
+      const next = page.getByRole("menuitem", { name: /^下一关键帧/ });
       await expect(next).toContainText("F10");
       await next.click();
       await state(page, "keyframe", 10);
-      await bar(page).getByRole("button", { name: "上一关键帧", exact: true }).click();
+      await openTrackMenu(page);
+      await page.getByRole("menuitem", { name: /^上一关键帧/ }).click();
       await state(page, "keyframe", 0);
       await seek(page, 5);
       await state(page, "interpolated", 5);
       await expect(page.getByTestId("video-track-context-source")).toContainText("来源未知");
-      await expect(
-        bar(page).getByRole("button", { name: "上一关键帧", exact: true }),
-      ).toContainText("F0");
-      await expect(next).toContainText("F10");
+      await openTrackMenu(page);
+      await expect(page.getByRole("menuitem", { name: /^上一关键帧/ })).toContainText("F0");
+      await expect(page.getByRole("menuitem", { name: /^下一关键帧/ })).toContainText("F10");
+      await page.keyboard.press("Escape");
     }
     await select(page, trackCase.tracks.mask);
     await state(page, "keyframe", 0);
@@ -344,9 +350,12 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await state(page, "held", 8);
     await expect(page.getByTestId("video-track-context-source")).toContainText("保持自 F10");
     await expect(page.getByTestId("video-track-context-source")).toContainText("AI预测");
-    await bar(page).getByRole("button", { name: "下一关键帧", exact: true }).click();
+    await openTrackMenu(page);
+    await page.getByRole("menuitem", { name: /^下一关键帧/ }).click();
     await state(page, "keyframe", 10);
-    await expect(bar(page).getByRole("button", { name: "下一关键帧", exact: true })).toBeDisabled();
+    await openTrackMenu(page);
+    await expect(page.getByRole("menuitem", { name: /^下一关键帧/ })).toBeDisabled();
+    await page.keyboard.press("Escape");
   });
 
   test("F1-2 outside 与遮挡保留身份，缺关键帧来源不继承整条 AI 来源", async ({
@@ -463,7 +472,8 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
           response.request().method() === "PATCH" &&
           response.url().endsWith(`/video/tracks/${mask.id}/mask-keyframes/5`),
       );
-      await bar(page).getByRole("button", { name: action, exact: true }).click();
+      await openTrackMenu(page);
+      await page.getByRole("menuitem", { name: new RegExp(`^${action}`) }).click();
       expect((await saved).status()).toBe(200);
       await state(page, expected, 5);
       const stored = await readTrack(request, trackCase, mask.id);
@@ -504,9 +514,7 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await state(page, "held", 5);
     await expect(bar(page)).toBeInViewport();
     expect(await bar(page).evaluate((node, original) => node === original, identity)).toBe(true);
-    const bounds = await bar(page)
-      .getByRole("group", { name: "当前视频轨迹", exact: true })
-      .boundingBox();
+    const bounds = await bar(page).boundingBox();
     expect(bounds).not.toBeNull();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(900);
@@ -535,7 +543,9 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
       }
     });
     await expect(bar(page)).toContainText("已锁定");
-    await expect(writeActions(page)).toHaveCount(0);
+    await openTrackMenu(page);
+    await expect(writeActionMenuItems(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await blur(page);
     await page.keyboard.press("o");
     await page.keyboard.press("q");
@@ -550,7 +560,9 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await page.keyboard.press("l");
     await expect(bar(page)).toContainText("已锁定");
     await seek(page, 5);
-    await expect(writeActions(page)).toHaveCount(0);
+    await openTrackMenu(page);
+    await expect(writeActionMenuItems(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await blur(page);
     await page.keyboard.press("o");
     await page.keyboard.press("q");
@@ -582,8 +594,9 @@ test.describe("当前视频轨迹条：真实几何与持久化", () => {
     await select(page, bbox);
     await seek(page, 5);
     await expect(bar(page)).toContainText("只读");
-    await expect(writeActions(page)).toHaveCount(0);
-    await bar(page).getByRole("button", { name: "下一关键帧", exact: true }).click();
+    await openTrackMenu(page);
+    await expect(writeActionMenuItems(page)).toHaveCount(0);
+    await page.getByRole("menuitem", { name: /^下一关键帧/ }).click();
     await state(page, "keyframe", 10);
     await blur(page);
     await page.keyboard.press("o");

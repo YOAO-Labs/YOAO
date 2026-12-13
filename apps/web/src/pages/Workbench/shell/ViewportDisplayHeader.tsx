@@ -45,6 +45,7 @@ export interface ViewportDisplayHeaderProps {
     context: { inPopover: boolean },
   ) => ReactNode | null;
   leadingSlot?: ReactNode;
+  contextSlot?: ReactNode;
   trailingSlot?: ReactNode;
   className?: string;
 }
@@ -54,6 +55,7 @@ export function ViewportDisplayHeader({
   userId,
   renderControl,
   leadingSlot,
+  contextSlot,
   trailingSlot,
   className,
 }: ViewportDisplayHeaderProps) {
@@ -67,6 +69,7 @@ export function ViewportDisplayHeader({
   const leadingRef = useRef<HTMLDivElement>(null);
   const trailingRef = useRef<HTMLDivElement>(null);
   const hasLeading = Boolean(leadingSlot);
+  const hasContext = Boolean(contextSlot);
   const hasTrailing = Boolean(trailingSlot);
 
   useEffect(() => {
@@ -74,7 +77,7 @@ export function ViewportDisplayHeader({
   }, [userId, surface]);
 
   useEffect(() => {
-    if (surface === "camera-subview") return;
+    if (surface === "camera-subview" || surface === "camera-2d") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -150,7 +153,11 @@ export function ViewportDisplayHeader({
     [controls, renderControl],
   );
 
-  const maxSlots = Math.max(1, Math.floor(Math.max(120, barWidth - reservedWidth) / SLOT_WIDTH_PX));
+  const contextBudget = hasContext ? Math.min(240, Math.floor(barWidth * 0.42)) : 0;
+  const availableForControls = barWidth - reservedWidth - contextBudget;
+  const maxSlots = hasContext
+    ? Math.max(0, Math.floor(availableForControls / SLOT_WIDTH_PX))
+    : Math.max(1, Math.floor(Math.max(120, availableForControls) / SLOT_WIDTH_PX));
   const visibleIds = useMemo(
     () =>
       new Set(
@@ -285,18 +292,33 @@ export function ViewportDisplayHeader({
         </PopoverContent>
       </Popover>
 
-      <div className="flex min-w-0 flex-1 items-center gap-(--sc-ctrl-gap-xs) overflow-hidden">
-        {visibleItems.map((item, idx) => {
-          const prevGroup = idx > 0 ? visibleItems[idx - 1].spec.group : null;
-          const showSep = prevGroup !== null && prevGroup !== item.spec.group;
-          return (
-            <div key={item.spec.id} className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">
-              {showSep && <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />}
-              {item.inlineNode}
-            </div>
-          );
-        })}
-      </div>
+      {visibleItems.length > 0 && (
+        <div
+          className={cn(
+            "flex items-center gap-(--sc-ctrl-gap-xs) overflow-hidden",
+            hasContext ? "shrink-0" : "min-w-0 flex-1",
+          )}
+        >
+          {visibleItems.map((item, idx) => {
+            const prevGroup = idx > 0 ? visibleItems[idx - 1].spec.group : null;
+            const showSep = prevGroup !== null && prevGroup !== item.spec.group;
+            return (
+              <div key={item.spec.id} className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">
+                {showSep && <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />}
+                {item.inlineNode}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {!hasContext && visibleItems.length === 0 && <div className="min-w-0 flex-1" />}
+
+      {contextSlot && (
+        <div className="flex h-full min-w-0 flex-1 items-center gap-(--sc-ctrl-gap-xs) overflow-hidden">
+          <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+          {contextSlot}
+        </div>
+      )}
 
       {trailingSlot && (
         <div ref={trailingRef} className="flex shrink-0 items-center gap-(--sc-ctrl-gap-xs)">

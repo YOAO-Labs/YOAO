@@ -103,8 +103,8 @@ interface CanvasDockContextValue {
     split?: "right" | "below" | false,
   ) => void;
   closeCameraPanel: (panel: IDockviewPanel) => void;
-  toggleSplit: () => void;
   splitGroup: (group: DockviewGroupPanel, direction: "right" | "below") => void;
+  collapseToSingleGroup: () => void;
   resetLayout: () => void;
 }
 
@@ -217,18 +217,13 @@ function ThreeDCanvasPanel({ api, containerApi }: IDockviewPanelProps) {
     return () => onThreeDSlotMount(null);
   }, [onThreeDSlotMount]);
 
-  const multiGroup = (ctx?.dockState.groupCount ?? 1) > 1;
-
   return (
     <div
       ref={hostRef}
       data-testid="multimodal-split-pane-3d"
       data-canvas-panel={CANVAS_DOCK_3D_PANEL_ID}
       data-surface-active={focused ? "true" : "false"}
-      className={cn(
-        styles.panelThreeD,
-        multiGroup && (focused ? "border-t-2 border-t-primary" : "border-t-2 border-t-transparent"),
-      )}
+      className={styles.panelThreeD}
     >
       {ctx?.renderThreeDPanel?.({ visible, focused })}
     </div>
@@ -246,7 +241,6 @@ function CameraCanvasPanel({ api, containerApi }: IDockviewPanelProps) {
   const camera = role ? ctx?.cameraByRole.get(role) : undefined;
   if (!ctx || !role || !camera) return null;
 
-  const multiGroup = ctx.dockState.groupCount > 1;
   const isPrimaryCameraPane =
     focused ||
     (ctx.dockState.activeSurface === "3d" && ctx.dockState.activeCameraRole === role) ||
@@ -262,10 +256,7 @@ function CameraCanvasPanel({ api, containerApi }: IDockviewPanelProps) {
       data-canvas-panel={api.id}
       data-camera-role={role}
       data-surface-active={focused ? "true" : "false"}
-      className={cn(
-        styles.panelCamera,
-        multiGroup && (focused ? "border-t-2 border-t-primary" : "border-t-2 border-t-transparent"),
-      )}
+      className={styles.panelCamera}
     >
       {ctx.renderCameraPanel({ camera, visible, focused })}
     </div>
@@ -503,12 +494,12 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
   const canSplitGroup = ctx.canSplit && (snapshot.panelCount > 1 || closedCameras.length > 0);
   const activeParsed = parseCanvasDockPanelId(snapshot.activePanelId);
   const canCloseActive = activeParsed?.kind === "camera";
-  const showReset = isSplit || closedCameras.length > 0;
+  const showReset = isSplit || snapshot.openPanelIds.size > 1 || snapshot.isMaximized;
   const splitTitle = !ctx.canSplit
-    ? (ctx.splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用并排分屏")
-    : isSplit
-      ? "退出并排分屏 (Alt+S)"
-      : "开启 3D | 2D 并排分屏 (Alt+S)";
+    ? (ctx.splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用分屏")
+    : canSplitGroup
+      ? "向右拆分窗格"
+      : "当前没有可拆分的视图";
 
   const menuItems: DropdownItem[] = [
     {
@@ -532,6 +523,11 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
               if (snapshot.isMaximized) group.api.exitMaximized();
               else group.api.maximize();
             },
+          },
+          {
+            id: "merge-single-group",
+            label: "合并为单窗格",
+            onSelect: () => ctx.collapseToSingleGroup(),
           },
         ]
       : []),
@@ -652,8 +648,8 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
 
       <button
         type="button"
-        aria-pressed={isSplit}
-        disabled={!ctx.canSplit}
+        aria-label={splitTitle}
+        disabled={!canSplitGroup}
         title={splitTitle}
         data-testid={
           snapshot.isActiveGroup
@@ -662,18 +658,12 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
         }
         onClick={(event) => {
           event.stopPropagation();
-          ctx.toggleSplit();
+          ctx.splitGroup(group, "right");
           if (event.detail > 0) event.currentTarget.blur();
         }}
-        className={cn(
-          "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1 rounded-sm px-(--sc-ctrl-px-xs-icon) text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
-          isSplit
-            ? "bg-selected text-foreground"
-            : "text-muted-foreground hover:bg-strong hover:text-foreground",
-        )}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
       >
         <Columns2 className="size-3.5 shrink-0" />
-        <span>并排</span>
       </button>
 
       <DropdownMenu
@@ -782,7 +772,6 @@ export function MultimodalCanvasDockview({
 
   const lastEmittedStateRef = useRef<MultimodalCanvasDockState>(DEFAULT_MULTIMODAL_DOCK_STATE);
   const lastCameraRoleRef = useRef<string | null>(null);
-  const userClosedRolesRef = useRef<Set<string>>(new Set());
   const lastFrameContextRef = useRef<{
     taskId: string | null;
     sceneId: string | null;
@@ -884,13 +873,6 @@ export function MultimodalCanvasDockview({
                   panel.api.setRenderer("onlyWhenVisible");
                 }
               }
-              const closed = new Set<string>();
-              for (const cam of orderedCamerasRef.current) {
-                if (!readyApi.getPanel(cameraPanelId(cam.role))) {
-                  closed.add(cam.role);
-                }
-              }
-              userClosedRolesRef.current = closed;
               restored = true;
             }
           } catch {
@@ -898,8 +880,7 @@ export function MultimodalCanvasDockview({
           }
         }
         if (!restored) {
-          userClosedRolesRef.current = new Set();
-          buildDefaultCanvasDockLayout(readyApi, orderedCamerasRef.current);
+          buildDefaultCanvasDockLayout(readyApi);
         }
         lastFrameContextRef.current = {
           taskId: taskIdRef.current,
@@ -953,11 +934,10 @@ export function MultimodalCanvasDockview({
     suppressPersistRef.current = true;
     try {
       if (contextReset) {
-        userClosedRolesRef.current = new Set();
-        buildDefaultCanvasDockLayout(api, orderedCameras);
+        buildDefaultCanvasDockLayout(api);
         lastFrameContextRef.current = { taskId, sceneId, contextKey };
       } else {
-        const result = reconcileCamerasInDock(api, orderedCameras, userClosedRolesRef.current);
+        const result = reconcileCamerasInDock(api, orderedCameras);
         lastFrameContextRef.current = { taskId, sceneId, contextKey };
         if (result.fallbackMissingRole) {
           onMissingCameraFallbackRef.current?.(
@@ -991,7 +971,6 @@ export function MultimodalCanvasDockview({
       if (!api) return;
       const camera = cameraByRoleRef.current.get(role);
       if (!camera) return;
-      userClosedRolesRef.current.delete(role);
       openCameraInDock(api, camera, orderedCamerasRef.current, {
         split: options?.split ?? false,
         canSplit: canSplitRef.current,
@@ -1006,7 +985,6 @@ export function MultimodalCanvasDockview({
       if (!api) return;
       const camera = cameraByRoleRef.current.get(role);
       if (!camera) return;
-      userClosedRolesRef.current.delete(role);
       openCameraInDock(api, camera, orderedCamerasRef.current, {
         split,
         targetGroup: group,
@@ -1022,21 +1000,11 @@ export function MultimodalCanvasDockview({
       if (!api) return;
       const parsed = parseCanvasDockPanelId(panel.id);
       if (!parsed || parsed.kind !== "camera") return;
-      userClosedRolesRef.current.add(parsed.role);
       api.removePanel(panel);
       syncDomAndState(api, true);
     },
     [api, syncDomAndState],
   );
-
-  const syncUserClosedWithOpenPanels = useCallback((targetApi: DockviewApi) => {
-    for (const panel of targetApi.panels) {
-      const parsed = parseCanvasDockPanelId(panel.id);
-      if (parsed?.kind === "camera") {
-        userClosedRolesRef.current.delete(parsed.role);
-      }
-    }
-  }, []);
 
   const toggleSplit = useCallback(
     (fallbackRole: string | null = lastCameraRoleRef.current) => {
@@ -1049,11 +1017,10 @@ export function MultimodalCanvasDockview({
         canSplitRef.current,
       );
       if (changed) {
-        syncUserClosedWithOpenPanels(api);
         syncDomAndState(api, true);
       }
     },
-    [api, syncDomAndState, syncUserClosedWithOpenPanels],
+    [api, syncDomAndState],
   );
 
   const splitGroup = useCallback(
@@ -1067,12 +1034,17 @@ export function MultimodalCanvasDockview({
         canSplitRef.current,
       );
       if (changed) {
-        syncUserClosedWithOpenPanels(api);
         syncDomAndState(api, true);
       }
     },
-    [api, syncDomAndState, syncUserClosedWithOpenPanels],
+    [api, syncDomAndState],
   );
+
+  const collapseToSingleGroup = useCallback(() => {
+    if (!api) return;
+    collapseToSingleGroupInDock(api, orderedCamerasRef.current);
+    syncDomAndState(api, true);
+  }, [api, syncDomAndState]);
 
   const cycleActiveGroup = useCallback(() => {
     if (!api) return;
@@ -1086,7 +1058,6 @@ export function MultimodalCanvasDockview({
       if (!api) return;
       const nextRole = cycleCameraInDock(api, orderedCamerasRef.current, dir);
       if (nextRole) {
-        userClosedRolesRef.current.delete(nextRole);
         syncDomAndState(api, true);
       }
     },
@@ -1095,8 +1066,7 @@ export function MultimodalCanvasDockview({
 
   const resetLayout = useCallback(() => {
     if (!api) return;
-    userClosedRolesRef.current = new Set();
-    buildDefaultCanvasDockLayout(api, orderedCamerasRef.current);
+    buildDefaultCanvasDockLayout(api);
     syncDomAndState(api, true);
   }, [api, syncDomAndState]);
 
@@ -1126,14 +1096,15 @@ export function MultimodalCanvasDockview({
       renderCameraPanel,
       openCameraInGroup,
       closeCameraPanel,
-      toggleSplit: () => toggleSplit(lastCameraRoleRef.current),
       splitGroup,
+      collapseToSingleGroup,
       resetLayout,
     }),
     [
       cameraByRole,
       canSplit,
       closeCameraPanel,
+      collapseToSingleGroup,
       countsByRole,
       dockState,
       onThreeDSlotMount,
@@ -1144,7 +1115,6 @@ export function MultimodalCanvasDockview({
       resetLayout,
       splitDisabledReason,
       splitGroup,
-      toggleSplit,
     ],
   );
 

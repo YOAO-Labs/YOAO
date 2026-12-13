@@ -209,7 +209,11 @@ import { VideoSamCandidateOverlay, type VideoSamCandidateShape } from "./VideoSa
 import { SelectionOverlay } from "./SelectionOverlay";
 import { keypointColorByIndex } from "./ImageStageShapes";
 import { pickTopRasterMaskAt, type RasterMaskRenderRecord } from "./shared/rasterMaskRender";
-import { VideoTrackContextBar, type VideoTrackContextBarProps } from "./VideoTrackContextBar";
+import {
+  VideoTrackContextBanners,
+  VideoTrackContextBar,
+  type VideoTrackContextBarProps,
+} from "./VideoTrackContextBar";
 import { VideoStageCommentBadges } from "./VideoStageCommentBadges";
 import type { AiBox } from "../state/transforms";
 import { WORKBENCH_CROSSHAIR_CURSOR, WORKBENCH_SELECT_CURSOR } from "./workbenchToolCursor";
@@ -3535,6 +3539,32 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
               />
             ) : undefined
           }
+          contextSlot={
+            <VideoTrackContextBar
+              inline
+              frameIndex={frameIndex}
+              track={
+                selectedContextTrack
+                  ? {
+                      numberLabel: (() => {
+                        const num = deriveTrackNumber(videoTracks).get(selectedContextTrack.id);
+                        return num != null ? `#${num}` : null;
+                      })(),
+                      className: selectedContextTrack.class_name,
+                      shortId: shortTrackId(selectedContextTrack.geometry.track_id),
+                      color:
+                        effectiveSelectedTrackColor ?? classColor(selectedContextTrack.class_name),
+                      locked: contextTrackLocked,
+                      hidden: Boolean(hiddenTrackIds?.has(selectedContextTrack.geometry.track_id)),
+                      readOnly,
+                    }
+                  : null
+              }
+              context={trackContext}
+              onSeekFrame={seekContextFrame}
+              actions={contextActions}
+            />
+          }
           trailingSlot={
             <ViewportZoomControl
               scale={vp.scale}
@@ -3545,37 +3575,10 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             />
           }
         />
-        <VideoTrackContextBar
-          frameIndex={frameIndex}
+        <VideoTrackContextBanners
+          hasTrack={Boolean(selectedContextTrack)}
           trackerReview={trackerReview}
           reviewReference={reviewReference}
-          track={
-            selectedContextTrack
-              ? {
-                  numberLabel: (() => {
-                    const num = deriveTrackNumber(videoTracks).get(selectedContextTrack.id);
-                    return num != null ? `#${num}` : null;
-                  })(),
-                  className: selectedContextTrack.class_name,
-                  shortId: shortTrackId(selectedContextTrack.geometry.track_id),
-                  color: effectiveSelectedTrackColor ?? classColor(selectedContextTrack.class_name),
-                  locked: contextTrackLocked,
-                  hidden: Boolean(hiddenTrackIds?.has(selectedContextTrack.geometry.track_id)),
-                  readOnly,
-                }
-              : null
-          }
-          context={trackContext}
-          onSeekFrame={seekContextFrame}
-          actions={contextActions}
-          shortcuts={
-            selectedManagedTrack
-              ? [
-                  { key: ", / .", label: "关键帧" },
-                  { key: "K", label: "暂停" },
-                ]
-              : [{ key: "K", label: "暂停" }]
-          }
           stickyHint={contextWritesBlocked ? null : stickyTrackHint}
         />
         <div className="relative flex min-h-0 flex-1 flex-col">

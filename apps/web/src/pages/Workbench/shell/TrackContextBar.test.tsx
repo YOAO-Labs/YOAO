@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { resolveSceneTrackJumpTargets } from "../playback/sceneTrackContext";
+import { VideoTrackContextBanners, VideoTrackContextBar } from "../stage/VideoTrackContextBar";
 import { TrackContextBar } from "./TrackContextBar";
+import { ViewportDisplayHeader } from "./ViewportDisplayHeader";
 
 describe("resolveSceneTrackJumpTargets", () => {
   it("uses keyframes when present on the scene track", () => {
@@ -109,5 +111,66 @@ describe("TrackContextBar", () => {
     expect(screen.getByTestId("camera-2d-sticky-state")).toHaveTextContent("粘轨迹");
     fireEvent.click(screen.getByRole("button", { name: "脱离轨迹" }));
     expect(onDetach).toHaveBeenCalledTimes(1);
+  });
+
+  it("embeds inline VideoTrackContextBar inside ViewportDisplayHeader with dropdown actions", async () => {
+    const onSeekFrame = vi.fn();
+    const onAddKeyframe = vi.fn();
+    render(
+      <>
+        <ViewportDisplayHeader
+          surface="video"
+          renderControl={() => null}
+          contextSlot={
+            <VideoTrackContextBar
+              inline
+              frameIndex={5}
+              track={{
+                numberLabel: "#3",
+                className: "car",
+                shortId: "trk-3",
+                color: "#22c55e",
+                locked: false,
+                hidden: false,
+                readOnly: false,
+              }}
+              context={{
+                state: "interpolated",
+                source: "manual",
+                sourceFrame: null,
+                occluded: false,
+                previousFrame: 0,
+                nextFrame: 10,
+              }}
+              onSeekFrame={onSeekFrame}
+              actions={[
+                {
+                  id: "insert-keyframe",
+                  label: "补关键帧",
+                  shortcut: "K",
+                  onClick: onAddKeyframe,
+                },
+              ]}
+            />
+          }
+        />
+        <VideoTrackContextBanners hasTrack stickyHint={null} trackerReview={null} />
+      </>,
+    );
+
+    const header = screen.getByTestId("viewport-display-header-video");
+    const trackBar = screen.getByTestId("video-track-context-bar");
+    expect(header).toContainElement(trackBar);
+    expect(screen.queryByTestId("video-track-context-banners")).toBeNull();
+    expect(screen.getByTestId("video-track-context-frame")).toHaveTextContent("源帧 F5");
+    expect(screen.getByTestId("video-track-context-state")).toHaveTextContent("插值帧");
+
+    fireEvent.click(screen.getByTestId("video-track-context-bar-actions-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /下一关键帧 F10/ }));
+    expect(onSeekFrame).toHaveBeenCalledWith(10);
+
+    fireEvent.click(screen.getByTestId("video-track-context-bar-actions-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /补关键帧/ }));
+    expect(onAddKeyframe).toHaveBeenCalledTimes(1);
   });
 });

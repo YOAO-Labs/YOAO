@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { TrackContextBar } from "./TrackContextBar";
 import { ViewportDisplayHeader, ViewportZoomControl } from "./ViewportDisplayHeader";
 import { ReviewDiffModeControl } from "./workbenchDisplayControls";
 import { Topbar } from "./Topbar";
@@ -120,6 +121,57 @@ describe("ViewportDisplayHeader", () => {
     } finally {
       rectSpy.mockRestore();
     }
+  });
+
+  it("embeds inline TrackContextBar inside the display header and opens track actions in a dropdown", async () => {
+    window.localStorage.clear();
+    const onJump = vi.fn();
+    const onPropagate = vi.fn();
+    render(
+      <ViewportDisplayHeader
+        surface="3d"
+        userId="context-user"
+        renderControl={(id) => <span data-testid={`ctrl-${id}`}>{id}</span>}
+        contextSlot={
+          <TrackContextBar
+            inline
+            testId="three-d-track-context-bar"
+            frameLabel="场景帧 F1/39"
+            frameTestId="three-d-track-context-frame"
+            track={{
+              numberLabel: "#1",
+              className: "car",
+              color: "#22c55e",
+              stateLabel: "关键帧",
+              stateTone: "emerald",
+            }}
+            previousTarget={{ label: "上一关键帧", frame: 0, onJump }}
+            actions={[
+              {
+                id: "propagate-next",
+                label: "延续到下帧",
+                shortcut: "Shift+→",
+                onClick: onPropagate,
+              },
+            ]}
+          />
+        }
+      />,
+    );
+
+    const header = screen.getByTestId("viewport-display-header-3d");
+    const contextBar = screen.getByTestId("three-d-track-context-bar");
+    expect(header).toContainElement(contextBar);
+    expect(screen.getByTestId("three-d-track-context-frame")).toHaveTextContent("场景帧 F1/39");
+    expect(screen.queryByRole("button", { name: "延续到下帧" })).toBeNull();
+
+    fireEvent.click(screen.getByTestId("three-d-track-context-bar-actions-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /上一关键帧 F0/ }));
+    expect(onJump).toHaveBeenCalledWith(0);
+
+    fireEvent.click(screen.getByTestId("three-d-track-context-bar-actions-trigger"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /延续到下帧/ }));
+    expect(onPropagate).toHaveBeenCalledTimes(1);
   });
 });
 

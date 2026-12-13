@@ -19,7 +19,7 @@ export const CANVAS_DOCK_3D_PANEL_ID = "3d";
 export const CANVAS_DOCK_CAMERA_PREFIX = "camera:";
 export const CANVAS_DOCK_COMPONENT_3D = "canvas-3d";
 export const CANVAS_DOCK_COMPONENT_CAMERA = "canvas-camera";
-export const CANVAS_DOCK_STORAGE_KEY = "yoao.multimodal.canvasDockLayout.v1";
+export const CANVAS_DOCK_STORAGE_KEY = "yoao.multimodal.canvasDockLayout.v2";
 export const CANVAS_DOCK_3D_TITLE = "3D 点云";
 
 export type CanvasDockPanelDescriptor = { kind: "3d" } | { kind: "camera"; role: string };
@@ -453,30 +453,15 @@ export function ensureThreeDPanel(api: DockviewApi): IDockviewPanel {
   });
 }
 
-export function buildDefaultCanvasDockLayout(
-  api: DockviewApi,
-  orderedCameras: readonly PointCloudCameraOut[],
-): void {
+export function buildDefaultCanvasDockLayout(api: DockviewApi): void {
   if (api.hasMaximizedGroup()) {
     api.exitMaximizedGroup();
   }
   const threeD = ensureThreeDPanel(api);
-  const targetGroup = threeD.group;
   for (const panel of [...api.panels]) {
     if (panel.id !== CANVAS_DOCK_3D_PANEL_ID) {
       api.removePanel(panel);
     }
-  }
-  for (const camera of orderedCameras) {
-    api.addPanel({
-      id: cameraPanelId(camera.role),
-      component: CANVAS_DOCK_COMPONENT_CAMERA,
-      title: camera.name || camera.role,
-      renderer: "onlyWhenVisible",
-      inactive: true,
-      params: { role: camera.role },
-      position: { referenceGroup: targetGroup, direction: "within" },
-    });
   }
   threeD.api.setActive();
 }
@@ -811,7 +796,6 @@ export interface CameraReconcileResult {
 export function reconcileCamerasInDock(
   api: DockviewApi,
   orderedCameras: readonly PointCloudCameraOut[],
-  userClosedRoles: ReadonlySet<string>,
 ): CameraReconcileResult {
   const availableByRole = new Map(orderedCameras.map((cam) => [cam.role, cam]));
   const previousActiveParsed = parseCanvasDockPanelId(api.activePanel?.id);
@@ -832,26 +816,7 @@ export function reconcileCamerasInDock(
     }
   }
 
-  const threeD = ensureThreeDPanel(api);
-  const targetGroup =
-    api.groups.length > 1
-      ? (api.groups.find((group) => group.id !== threeD.group.id) ?? threeD.group)
-      : threeD.group;
-
-  for (const camera of orderedCameras) {
-    const id = cameraPanelId(camera.role);
-    if (!api.getPanel(id) && !userClosedRoles.has(camera.role)) {
-      api.addPanel({
-        id,
-        component: CANVAS_DOCK_COMPONENT_CAMERA,
-        title: camera.name || camera.role,
-        renderer: "onlyWhenVisible",
-        inactive: true,
-        params: { role: camera.role },
-        position: { referenceGroup: targetGroup, direction: "within" },
-      });
-    }
-  }
+  ensureThreeDPanel(api);
 
   let fallbackMissingRole: string | null = null;
   if (previousActiveParsed?.kind === "camera" && !availableByRole.has(previousActiveParsed.role)) {

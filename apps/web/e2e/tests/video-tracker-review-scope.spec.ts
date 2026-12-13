@@ -403,7 +403,7 @@ test.describe("Tracker 审阅范围：真实服务与范围所有权", () => {
     for (const name of ["加入审阅目标", "替换审阅目标"]) {
       await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();
     }
-    await expect(page.getByTestId("video-track-context-bar")).toContainText(
+    await expect(page.getByTestId("video-track-context-banners")).toContainText(
       "当前参考轨迹没有可加入的待审目标",
     );
     await selectReference(page, second.source_annotation_ids[0]);

@@ -1098,6 +1098,104 @@ export function ImageWorkbench({
             <ReviewDiffModeControl diffMode={reviewDiffMode} onSetDiffMode={onSetReviewDiffMode} />
           ) : undefined
         }
+        contextSlot={
+          sceneTimelineSnapshot ? (
+            <TrackContextBar
+              inline
+              testId="image-scene-track-context-bar"
+              ariaLabel="当前图片场景轨迹"
+              frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
+              frameTestId="image-scene-track-context-frame"
+              frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
+              track={
+                selectedBoxForDock
+                  ? {
+                      numberLabel:
+                        selectedTrackId && sceneTrackNumbers.has(selectedTrackId)
+                          ? `#${sceneTrackNumbers.get(selectedTrackId)}`
+                          : null,
+                      className: selectedBoxForDock.cls,
+                      shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
+                      color: selectedTrackId
+                        ? getTrackColor(selectedTrackId, selectedBoxForDock.cls)
+                        : classColor(selectedBoxForDock.cls),
+                      stateLabel:
+                        selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
+                          ? "关键帧"
+                          : selectedTrackId && selectedBoxForDock.temporal_role === "derived"
+                            ? "派生"
+                            : selectedTrackId
+                              ? "跨帧轨迹"
+                              : "单帧",
+                      stateTone:
+                        selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
+                          ? "emerald"
+                          : selectedTrackId
+                            ? "info"
+                            : "muted",
+                      occluded: Boolean(selectedBoxForDock.occluded),
+                      locked: Boolean(selectedBoxForDock.is_locked),
+                      hidden: Boolean(selectedBoxForDock.is_hidden),
+                      readOnly: effectiveReadOnly,
+                    }
+                  : activeStickyTrack
+                    ? {
+                        numberLabel:
+                          activeStickyTrack.trackNumber != null
+                            ? `#${activeStickyTrack.trackNumber}`
+                            : sceneTrackNumbers.has(activeStickyTrack.trackId)
+                              ? `#${sceneTrackNumbers.get(activeStickyTrack.trackId)}`
+                              : null,
+                        className: activeStickyTrack.className,
+                        shortId: shortTrackId(activeStickyTrack.trackId),
+                        color: getTrackColor(
+                          activeStickyTrack.trackId,
+                          activeStickyTrack.className,
+                        ),
+                        stateLabel: "粘轨迹",
+                        stateTone: "info",
+                        readOnly: effectiveReadOnly,
+                      }
+                    : null
+              }
+              emptySummary={
+                sceneTimelineSnapshot.tracks.length > 0
+                  ? `选择标注查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
+                  : "选择标注查看跨帧状态"
+              }
+              previousTarget={
+                selectedBoxForDock && selectedTrackId
+                  ? {
+                      label: "上一轨迹帧",
+                      frame: selectedTrackJumps.previousFrame,
+                      onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                    }
+                  : null
+              }
+              nextTarget={
+                selectedBoxForDock && selectedTrackId
+                  ? {
+                      label: "下一轨迹帧",
+                      frame: selectedTrackJumps.nextFrame,
+                      onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
+                    }
+                  : null
+              }
+              actions={
+                !selectedBoxForDock && activeStickyTrack && onDetachStickyTrack
+                  ? [
+                      {
+                        id: "detach-sticky",
+                        label: "脱离轨迹",
+                        shortcut: "Esc",
+                        onClick: onDetachStickyTrack,
+                      },
+                    ]
+                  : imageTrackContextActions
+              }
+            />
+          ) : undefined
+        }
         trailingSlot={
           <ViewportZoomControl
             scale={vp.scale}
@@ -1108,98 +1206,6 @@ export function ImageWorkbench({
           />
         }
       />
-      {sceneTimelineSnapshot && (
-        <TrackContextBar
-          testId="image-scene-track-context-bar"
-          ariaLabel="当前图片场景轨迹"
-          frameLabel={`场景帧 F${sceneTimelineSnapshot.currentFrame}/${sceneTimelineSnapshot.frameCount}`}
-          frameTestId="image-scene-track-context-frame"
-          frameBadge={playbackActive ? { label: "回放只读", tone: "amber" } : null}
-          track={
-            selectedBoxForDock
-              ? {
-                  numberLabel:
-                    selectedTrackId && sceneTrackNumbers.has(selectedTrackId)
-                      ? `#${sceneTrackNumbers.get(selectedTrackId)}`
-                      : null,
-                  className: selectedBoxForDock.cls,
-                  shortId: selectedTrackId ? shortTrackId(selectedTrackId) : null,
-                  color: selectedTrackId
-                    ? getTrackColor(selectedTrackId, selectedBoxForDock.cls)
-                    : classColor(selectedBoxForDock.cls),
-                  stateLabel:
-                    selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
-                      ? "关键帧"
-                      : selectedTrackId && selectedBoxForDock.temporal_role === "derived"
-                        ? "派生"
-                        : selectedTrackId
-                          ? "跨帧轨迹"
-                          : "单帧",
-                  stateTone:
-                    selectedTrackId && selectedBoxForDock.temporal_role === "keyframe"
-                      ? "emerald"
-                      : selectedTrackId
-                        ? "info"
-                        : "muted",
-                  occluded: Boolean(selectedBoxForDock.occluded),
-                  locked: Boolean(selectedBoxForDock.is_locked),
-                  hidden: Boolean(selectedBoxForDock.is_hidden),
-                  readOnly: effectiveReadOnly,
-                }
-              : activeStickyTrack
-                ? {
-                    numberLabel:
-                      activeStickyTrack.trackNumber != null
-                        ? `#${activeStickyTrack.trackNumber}`
-                        : sceneTrackNumbers.has(activeStickyTrack.trackId)
-                          ? `#${sceneTrackNumbers.get(activeStickyTrack.trackId)}`
-                          : null,
-                    className: activeStickyTrack.className,
-                    shortId: shortTrackId(activeStickyTrack.trackId),
-                    color: getTrackColor(activeStickyTrack.trackId, activeStickyTrack.className),
-                    stateLabel: "粘轨迹",
-                    stateTone: "info",
-                    readOnly: effectiveReadOnly,
-                  }
-                : null
-          }
-          emptySummary={
-            sceneTimelineSnapshot.tracks.length > 0
-              ? `选择标注查看跨帧状态（共 ${sceneTimelineSnapshot.tracks.length} 条轨迹）`
-              : "选择标注查看跨帧状态"
-          }
-          previousTarget={
-            selectedBoxForDock && selectedTrackId
-              ? {
-                  label: "上一轨迹帧",
-                  frame: selectedTrackJumps.previousFrame,
-                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
-                }
-              : null
-          }
-          nextTarget={
-            selectedBoxForDock && selectedTrackId
-              ? {
-                  label: "下一轨迹帧",
-                  frame: selectedTrackJumps.nextFrame,
-                  onJump: (frame) => sceneTimelineSnapshot.seekToFrame(frame, selectedTrackId),
-                }
-              : null
-          }
-          actions={
-            !selectedBoxForDock && activeStickyTrack && onDetachStickyTrack
-              ? [
-                  {
-                    id: "detach-sticky",
-                    label: "脱离轨迹",
-                    shortcut: "Esc",
-                    onClick: onDetachStickyTrack,
-                  },
-                ]
-              : imageTrackContextActions
-          }
-        />
-      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ImageStage
           continuousCreation={continuousCreation}

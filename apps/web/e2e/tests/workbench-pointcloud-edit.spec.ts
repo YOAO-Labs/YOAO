@@ -825,7 +825,8 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(patches[1].geometry?.center).toEqual([1, 0, 1]);
     await expect(cx).toHaveValue("1");
 
-    await page.getByTestId("multimodal-tab-camera_side").click();
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_side").click();
     await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_side");
     await page.getByTestId("multimodal-tab-camera_front").click();
     await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_front");

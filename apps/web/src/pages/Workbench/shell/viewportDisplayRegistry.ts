@@ -1,6 +1,6 @@
 import type { StageKind } from "../stages/types";
 
-export type ViewportDisplaySurface = StageKind | "camera-subview";
+export type ViewportDisplaySurface = StageKind | "camera-subview" | "camera-2d";
 
 export type ViewportDisplayGroup = "annotation" | "overlay" | "media" | "navigation";
 
@@ -26,7 +26,12 @@ export type ViewportDisplayControlId =
   | "minimap"
   | "cameraDepthHint"
   | "cameraMoveToPose"
-  | "cameraEnlarge";
+  | "cameraEnlarge"
+  | "camera3DProjection"
+  | "cameraPointDensity"
+  | "cameraSeed3D"
+  | "cameraAlign3D"
+  | "cameraCalibration";
 
 export interface ViewportDisplayControlSpec {
   readonly id: ViewportDisplayControlId;
@@ -51,25 +56,33 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "fillOpacity",
     label: "填充透明度",
     group: "annotation",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: true, video: true },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: true, "camera-2d": true },
     priority: 85,
   },
   {
     id: "strokeWidth",
     label: "边框线宽",
     group: "annotation",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: true, video: false },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: false, "camera-2d": false },
     priority: 70,
   },
   {
     id: "objectColorMode",
     label: "对象着色",
     group: "annotation",
-    surfaces: ["image", "video", "3d"],
-    defaultPinned: { image: true, video: true, "3d": true },
+    surfaces: ["image", "video", "3d", "camera-2d"],
+    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": true },
     priority: 82,
+  },
+  {
+    id: "cameraSeed3D",
+    label: "3D 种框 (S)",
+    group: "annotation",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 94,
   },
   {
     id: "pointSize",
@@ -107,9 +120,25 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "labelOverlay",
     label: "标签与浮标",
     group: "overlay",
-    surfaces: ["image", "video", "3d"],
-    defaultPinned: { image: true, video: true, "3d": true },
+    surfaces: ["image", "video", "3d", "camera-2d"],
+    defaultPinned: { image: true, video: true, "3d": true, "camera-2d": true },
     priority: 88,
+  },
+  {
+    id: "camera3DProjection",
+    label: "3D 投影",
+    group: "overlay",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 98,
+  },
+  {
+    id: "cameraPointDensity",
+    label: "投影点云",
+    group: "overlay",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 96,
   },
   {
     id: "cuboidHelpers",
@@ -139,24 +168,24 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "mediaEnhance",
     label: "画面滤镜",
     group: "media",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: true, video: false },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: false, "camera-2d": true },
     priority: 74,
   },
   {
     id: "pixelSampling",
     label: "像素平滑",
     group: "media",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: true, video: false },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: true, video: false, "camera-2d": false },
     priority: 66,
   },
   {
     id: "gridOverlay",
     label: "参考网格",
     group: "media",
-    surfaces: ["image"],
-    defaultPinned: { image: false },
+    surfaces: ["image", "camera-2d"],
+    defaultPinned: { image: false, "camera-2d": false },
     priority: 52,
   },
   {
@@ -171,9 +200,25 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "focusSelection",
     label: "选中自动聚焦",
     group: "navigation",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: false, video: true },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: false, video: true, "camera-2d": false },
     priority: 64,
+  },
+  {
+    id: "cameraAlign3D",
+    label: "对齐 3D 视角",
+    group: "navigation",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 90,
+  },
+  {
+    id: "cameraCalibration",
+    label: "标定参数",
+    group: "navigation",
+    surfaces: ["camera-2d"],
+    defaultPinned: { "camera-2d": true },
+    priority: 87,
   },
   {
     id: "followObject",
@@ -195,8 +240,8 @@ export const VIEWPORT_DISPLAY_CONTROLS: readonly ViewportDisplayControlSpec[] = 
     id: "minimap",
     label: "缩略导航图",
     group: "navigation",
-    surfaces: ["image", "video"],
-    defaultPinned: { image: false, video: false },
+    surfaces: ["image", "video", "camera-2d"],
+    defaultPinned: { image: false, video: false, "camera-2d": false },
     priority: 58,
   },
   {
