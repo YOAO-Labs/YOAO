@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 import numpy as np
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -248,7 +249,11 @@ async def execute_scan(
         (row for row in records if row["kind"] == "camera_annotation"),
         key=lambda row: (row["task_id"], row["annotation_id"]),
     )
-    all_tracks = [row for row in records if row["kind"] == "track"]
+    all_tracks = [
+        row
+        for row in records
+        if row["kind"] == "track" and not row.get("owner_sensor_role")
+    ]
     complete_track_scope = run.scope_json.get("scope") in {"project", "scene_ids"}
     tracks = all_tracks if complete_track_scope else []
     intervals_by_track: dict[str, list[dict]] = defaultdict(list)
@@ -267,7 +272,7 @@ async def execute_scan(
     }
     camera_annotations_by_track: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in camera_annotations:
-        if row["scene_track_id"]:
+        if row.get("scene_track_id"):
             camera_annotations_by_track[(row["task_id"], row["scene_track_id"])].append(
                 row
             )
@@ -367,18 +372,37 @@ async def execute_scan(
         for member in camera_annotations_by_track.get(
             (row["task_id"], row["scene_track_id"]), []
         ):
+            geometry = member.get("geometry")
+            if (
+                not isinstance(geometry, dict)
+                or geometry.get("type") != "bbox"
+                or not all(key in geometry for key in ("x", "y", "w", "h"))
+            ):
+                skip_counts["projection:unsupported_geometry"] += 1
+                continue
+            member_calibration_digest = member.get("calibration_digest")
+            if not member_calibration_digest:
+                skip_counts["projection:uncalibrated_member"] += 1
+                continue
             camera_data = task_cameras.get(member["sensor_role"])
             if (
                 camera_data is None
                 or not camera_data.get("width")
                 or not camera_data.get("height")
+                or not camera_data.get("calibration")
+                or not camera_data.get("digest")
             ):
                 skip_counts["projection:camera_unavailable"] += 1
                 continue
-            camera = _ProjectionCamera(
-                calibration=SensorCalibration.model_validate(
+            try:
+                calibration = SensorCalibration.model_validate(
                     camera_data["calibration"]
-                ),
+                )
+            except ValidationError:
+                skip_counts["projection:camera_unavailable"] += 1
+                continue
+            camera = _ProjectionCamera(
+                calibration=calibration,
                 width=int(camera_data["width"]),
                 height=int(camera_data["height"]),
             )
@@ -394,8 +418,13 @@ async def execute_scan(
             if projected is None:
                 skip_counts["projection:not_visible"] += 1
                 continue
-            geometry = member["geometry"]
-            manual_bbox = tuple(float(geometry[key]) for key in ("x", "y", "w", "h"))
+            try:
+                manual_bbox = tuple(
+                    float(geometry[key]) for key in ("x", "y", "w", "h")
+                )
+            except (TypeError, ValueError):
+                skip_counts["projection:unsupported_geometry"] += 1
+                continue
             residual = projection_residual(
                 manual_bbox,
                 projected.pixel_bbox,
@@ -411,7 +440,7 @@ async def execute_scan(
                 manual_bbox=manual_bbox,
                 camera_role=member["sensor_role"],
                 calibration_digest=camera_data["digest"],
-                member_calibration_digest=member["calibration_digest"],
+                member_calibration_digest=member_calibration_digest,
                 frame_index=int(row["frame_index"]),
                 annotation_ids=(
                     uuid.UUID(row["annotation_id"]),
@@ -440,7 +469,7 @@ async def execute_scan(
                     "source_evidence": {
                         "camera_item_id": camera_data["item_id"],
                         "camera_role": member["sensor_role"],
-                        "camera_calibration_revision": camera_data["revision"],
+                        "camera_calibration_revision": camera_data.get("revision"),
                         "camera_calibration_digest": camera_data["digest"],
                     },
                 }

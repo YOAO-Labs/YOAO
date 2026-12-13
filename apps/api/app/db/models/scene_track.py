@@ -68,6 +68,7 @@ class SceneTrack(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+    owner_sensor_role: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     __table_args__ = (
         UniqueConstraint(
@@ -81,11 +82,20 @@ class SceneTrack(Base):
             "presence_mode IN ('inferred','explicit')",
             name="ck_scene_tracks_presence_mode",
         ),
+        CheckConstraint(
+            "owner_sensor_role IS NULL OR owner_sensor_role LIKE 'camera_%'",
+            name="ck_scene_tracks_owner_sensor_role",
+        ),
         Index(
             "ix_scene_tracks_scene_class_track",
             "scene_id",
             "class_name",
             "track_id",
+        ),
+        Index(
+            "ix_scene_tracks_scene_owner_role",
+            "scene_id",
+            "owner_sensor_role",
         ),
         Index("ix_scene_tracks_project_scene", "project_id", "scene_id"),
     )

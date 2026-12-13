@@ -86,6 +86,7 @@ class Annotation(Base):
             "task_id",
             "scene_track_id",
             "sensor_role",
+            "annotation_type",
             unique=True,
             postgresql_where=text(
                 "is_active = true AND was_cancelled = false "
@@ -97,8 +98,10 @@ class Annotation(Base):
             "AND sensor_visibility IS NULL AND calibration_revision IS NULL "
             "AND calibration_digest IS NULL) OR "
             "(sensor_role IS NOT NULL AND sensor_dataset_item_id IS NOT NULL "
-            "AND sensor_visibility IS NOT NULL AND calibration_revision IS NOT NULL "
-            "AND calibration_digest IS NOT NULL)",
+            "AND sensor_visibility IS NOT NULL AND "
+            "((calibration_revision IS NULL AND calibration_digest IS NULL) OR "
+            "(calibration_revision IS NOT NULL AND calibration_digest IS NOT NULL "
+            "AND calibration_revision >= 1 AND char_length(calibration_digest) = 64)))",
             name="ck_annotations_sensor_context_complete",
         ),
         CheckConstraint(
@@ -119,9 +122,9 @@ class Annotation(Base):
             name="ck_annotations_calibration_digest",
         ),
         CheckConstraint(
-            "sensor_role IS NULL OR (annotation_type = 'bbox' "
-            "AND geometry->>'type' = 'bbox' AND scene_track_id IS NOT NULL "
-            "AND track_id IS NOT NULL)",
+            "sensor_role IS NULL OR ("
+            "annotation_type IN ('bbox','rotated_bbox','polygon','multi_polygon','polyline','keypoint') "
+            "AND geometry->>'type' IS NOT NULL AND geometry->>'type' = annotation_type)",
             name="ck_annotations_camera_member_shape",
         ),
     )

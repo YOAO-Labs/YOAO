@@ -84,6 +84,7 @@ class SceneTrackRecord(_ClosedModel):
     retired_at: AwareDatetime | None
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    owner_sensor_role: StrictStr | None = None
 
 
 class SceneTrackCameraMember(_ClosedModel):
@@ -281,6 +282,7 @@ def scene_track_domain_schema() -> dict[str, object]:
                         "retired_at",
                         "created_at",
                         "updated_at",
+                        "owner_sensor_role",
                     ],
                     "insert": [
                         "id",

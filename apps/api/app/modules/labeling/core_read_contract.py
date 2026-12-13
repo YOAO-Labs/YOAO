@@ -216,6 +216,7 @@ CORE_READ_COLUMNS = {
         "retired_at",
         "created_at",
         "updated_at",
+        "owner_sensor_role",
     ),
     "scene_track_interval_rows": (
         "id",
