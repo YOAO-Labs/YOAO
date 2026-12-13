@@ -1,5 +1,5 @@
 import type { CameraPanelState } from "@/api/auth";
-import type { SensorCalibration } from "@/types";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import FloatingCameraPanel from "./FloatingCameraPanel";
 import type { DisplayedCameraTelemetry } from "./pointCloudTiming";
@@ -48,6 +48,8 @@ export interface ThreeDCameraOverlayLayerProps {
   boxes: SceneBox[];
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
+  cameraAnnotationsByRole?: Readonly<Record<string, readonly AnnotationResponse[]>>;
+  selectedCameraAnnotationId?: string | null;
   bestCameraRole: string | null;
   getPointPositions?: () => Float32Array;
   depthOn: boolean;
@@ -61,8 +63,10 @@ export interface ThreeDCameraOverlayLayerProps {
   cameraPanels: Record<string, CameraPanelState>;
   onCameraPanelPosition: (role: string, pos: { x: number; y: number } | null) => void;
   onCameraPanelCollapsed: (role: string, collapsed: boolean) => void;
-  onOpenCamera2D: (role: string) => void;
+  onOpenCamera2D: (role: string, annotationId?: string) => void;
 }
+
+const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
 
 export function ThreeDCameraOverlayLayer({
   showFloatingPanels,
@@ -73,6 +77,8 @@ export function ThreeDCameraOverlayLayer({
   boxes,
   highlightedIds,
   onSelectBox,
+  cameraAnnotationsByRole,
+  selectedCameraAnnotationId = null,
   bestCameraRole,
   getPointPositions,
   depthOn,
@@ -111,6 +117,9 @@ export function ThreeDCameraOverlayLayer({
       boxes={boxes}
       highlightedIds={highlightedIds}
       onSelectBox={onSelectBox}
+      cameraAnnotations={cameraAnnotationsByRole?.[cam.role] ?? EMPTY_CAMERA_ANNOTATIONS}
+      selectedCameraAnnotationId={selectedCameraAnnotationId}
+      onOpenCamera2D={onOpenCamera2D}
       bestForSelected={cam.role === bestCameraRole}
       getPointPositions={getPointPositions}
       showDepth={depthOn}

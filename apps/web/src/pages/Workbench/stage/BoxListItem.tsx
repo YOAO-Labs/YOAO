@@ -180,6 +180,9 @@ interface BoxListItemProps {
   onToggleFlag?: (flag: "is_locked" | "is_hidden") => void;
   orphan?: boolean;
   trackNumber?: number | null;
+  cameraLabel?: string | null;
+  ownershipLabel?: string | null;
+  calibrationStale?: boolean;
   rasterMaskStatus?: RasterMaskRecordStatus;
   onRetryRasterMask?: () => void;
 }
@@ -200,6 +203,9 @@ export function BoxListItem({
   onToggleFlag,
   orphan = false,
   trackNumber = null,
+  cameraLabel = null,
+  ownershipLabel = null,
+  calibrationStale = false,
   rasterMaskStatus,
   onRetryRasterMask,
 }: BoxListItemProps) {
@@ -251,6 +257,9 @@ export function BoxListItem({
       : null;
   const predictionSource = isAi ? getPredictionSource(b) : null;
   const details = [toolMeta.label];
+  if (cameraLabel) details.push(cameraLabel);
+  if (ownershipLabel) details.push(ownershipLabel);
+  if (calibrationStale) details.push("标定已变更");
   if (toolMeta.detail) details.push(toolMeta.detail);
   if (isAi) {
     const layout = docLayoutBadge(b);
@@ -323,6 +332,31 @@ export function BoxListItem({
             )}
           >
             {temporalRoleLabel}
+          </span>
+        )}
+        {!isAi && cameraLabel && (
+          <span
+            data-testid="box-list-camera-badge"
+            className="shrink-0 rounded bg-muted px-1 py-0.5 text-xs leading-none text-muted-foreground"
+          >
+            {cameraLabel}
+          </span>
+        )}
+        {!isAi && ownershipLabel && (
+          <span
+            data-testid="box-list-ownership-badge"
+            className="shrink-0 rounded bg-status-info-soft px-1 py-0.5 text-xs leading-none font-medium text-status-info"
+          >
+            {ownershipLabel}
+          </span>
+        )}
+        {!isAi && calibrationStale && (
+          <span
+            data-testid="box-list-stale-badge"
+            className="shrink-0 rounded bg-status-caution-soft px-1 py-0.5 text-xs leading-none font-medium text-status-caution"
+            title="相机标定已变更"
+          >
+            标定已变更
           </span>
         )}
         <span className="hidden shrink-0 text-xs text-muted-foreground @min-[220px]:inline">

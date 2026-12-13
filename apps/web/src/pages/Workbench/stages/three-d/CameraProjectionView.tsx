@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { hexToRgba } from "@/pages/Workbench/stage/colors";
+import { classColor, getTrackColor, hexToRgba } from "@/pages/Workbench/stage/colors";
 import type { MediaEnhanceFullParams } from "@/pages/Workbench/stage/shared/mediaImageEnhancer";
 import { LazyMediaGpuUnderlay } from "@/pages/Workbench/engine-gpu/LazyMediaGpuUnderlay";
 import { useUnifiedWebGpuExperiment } from "@/pages/Workbench/engine-gpu/unifiedGpuExperiment";
 import type { NormalizedCameraBbox } from "@/api/generated";
-import type { SensorCalibration } from "@/types";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 
 import { CAMERA_PREVIEW_MAX_WIDTH } from "./pointCloudAssetCache";
 import { useCameraDisplayBitmap, useCameraOriginalImage } from "./useCameraOriginalImage";
@@ -63,6 +63,9 @@ interface CameraProjectionViewProps {
   boxes: SceneBox[];
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
+  cameraAnnotations?: readonly AnnotationResponse[];
+  selectedCameraAnnotationId?: string | null;
+  onOpenCamera2D?: (role: string, annotationId?: string) => void;
   bestForSelected?: boolean;
   getPointPositions?: () => Float32Array;
   showDepth?: boolean;
@@ -85,6 +88,15 @@ interface CameraProjectionViewProps {
 }
 
 const MIN_VISIBLE_FOR_HIT = 3;
+const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
+const POLYLINE_HIT_PAD_PX = 4;
+const KEYPOINT_HIT_PAD_PX = 6;
+
+function setCanvasDash(ctx: CanvasRenderingContext2D, segments: number[]): void {
+  if (typeof ctx.setLineDash === "function") {
+    ctx.setLineDash(segments);
+  }
+}
 
 const MIN_SEED_DRAG_PX = 5;
 
@@ -227,6 +239,9 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   boxes,
   highlightedIds,
   onSelectBox,
+  cameraAnnotations = EMPTY_CAMERA_ANNOTATIONS,
+  selectedCameraAnnotationId = null,
+  onOpenCamera2D,
   bestForSelected = false,
   getPointPositions,
   showDepth = false,
@@ -263,6 +278,9 @@ export const CameraProjectionView = memo(function CameraProjectionView({
   const manualRectRef = useRef<ManualBboxDisplayRect | null>(null);
   const suppressClickRef = useRef(false);
   const hitBoxesRef = useRef<
+    { id: string; x0: number; y0: number; x1: number; y1: number; area: number }[]
+  >([]);
+  const camera2DHitsRef = useRef<
     { id: string; x0: number; y0: number; x1: number; y1: number; area: number }[]
   >([]);
   const [raster, setRaster] = useState<DepthRaster | null>(null);
@@ -512,6 +530,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       ? (effectiveNatSize?.h ?? 0)
       : (imgRef.current?.naturalHeight ?? 0);
     hitBoxesRef.current = [];
+    camera2DHitsRef.current = [];
     editHandleRef.current = null;
     manualRectRef.current = null;
     if (!cssW || !cssH || !natW || !natH) return;
@@ -659,8 +678,9 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       const disp = pixels.map(([u, v]) => [u * sx, v * sy] as [number, number]);
       const hl = highlightedIds.has(b.id);
 
-      ctx.lineWidth = hl ? 2.5 : 1.25;
+      ctx.lineWidth = hl ? 2.2 : 1.25;
       ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.8);
+      setCanvasDash(ctx, [4, 3]);
       ctx.beginPath();
       for (const [i, j] of BOX_EDGES) {
         if (!visible[i] || !visible[j]) continue;
@@ -669,7 +689,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       }
       ctx.stroke();
 
-      ctx.lineWidth = hl ? 3 : 1.8;
+      ctx.lineWidth = hl ? 2.6 : 1.6;
       ctx.strokeStyle = hexToRgba(b.color, hl ? 1 : 0.9);
       ctx.beginPath();
       for (const [i, j] of BOX_FRONT_FACE_EDGES) {
@@ -681,6 +701,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
 
       ctx.lineWidth = hl ? 1.5 : 1;
       ctx.strokeStyle = hexToRgba(b.color, hl ? 0.8 : 0.45);
+      setCanvasDash(ctx, [2, 2]);
       ctx.beginPath();
       for (const [i, j] of BOX_FRONT_FACE_DIAGONALS) {
         if (!visible[i] || !visible[j]) continue;
@@ -688,6 +709,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
         ctx.lineTo(disp[j][0], disp[j][1]);
       }
       ctx.stroke();
+      setCanvasDash(ctx, []);
 
       let x0 = Infinity;
       let y0 = Infinity;
@@ -715,6 +737,255 @@ export const CameraProjectionView = memo(function CameraProjectionView({
           y1,
           area: Math.max(1, (x1 - x0) * (y1 - y0)),
         });
+      }
+    }
+
+    if (cameraAnnotations.length > 0) {
+      setCanvasDash(ctx, []);
+      for (let idx = 0; idx < cameraAnnotations.length; idx += 1) {
+        const ann = cameraAnnotations[idx];
+        if (ann.is_hidden || ann.is_active === false) continue;
+        const g = ann.geometry;
+        const color = ann.track_id
+          ? getTrackColor(ann.track_id, ann.class_name)
+          : classColor(ann.class_name);
+        const isSelected = selectedCameraAnnotationId === ann.id;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isSelected ? 2 : 1.5;
+
+        if (g.type === "bbox") {
+          const x = g.x * cssW;
+          const y = g.y * cssH;
+          const w = g.w * cssW;
+          const h = g.h * cssH;
+          if (isSelected) {
+            ctx.fillStyle = hexToRgba(color, 0.16);
+            ctx.fillRect(x, y, w, h);
+          }
+          if (typeof ctx.strokeRect === "function") {
+            ctx.strokeRect(x, y, w, h);
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x, y + h);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+          }
+          camera2DHitsRef.current.push({
+            id: ann.id,
+            x0: x,
+            y0: y,
+            x1: x + w,
+            y1: y + h,
+            area: Math.max(1, w * h),
+          });
+        } else if (g.type === "rotated_bbox") {
+          const cx = g.cx * cssW;
+          const cy = g.cy * cssH;
+          const hw = (g.w * cssW) / 2;
+          const hh = (g.h * cssH) / 2;
+          const rad = (g.angle * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          const x0 = cx - hw * cos + hh * sin;
+          const y0 = cy - hw * sin - hh * cos;
+          const x1 = cx + hw * cos + hh * sin;
+          const y1 = cy + hw * sin - hh * cos;
+          const x2 = cx + hw * cos - hh * sin;
+          const y2 = cy + hw * sin + hh * cos;
+          const x3 = cx - hw * cos - hh * sin;
+          const y3 = cy - hw * sin + hh * cos;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x3, y3);
+          if (typeof ctx.closePath === "function") ctx.closePath();
+          if (isSelected && typeof ctx.fill === "function") {
+            ctx.fillStyle = hexToRgba(color, 0.16);
+            ctx.fill();
+          }
+          ctx.stroke();
+          const minX = Math.min(x0, x1, x2, x3);
+          const minY = Math.min(y0, y1, y2, y3);
+          const maxX = Math.max(x0, x1, x2, x3);
+          const maxY = Math.max(y0, y1, y2, y3);
+          camera2DHitsRef.current.push({
+            id: ann.id,
+            x0: minX,
+            y0: minY,
+            x1: maxX,
+            y1: maxY,
+            area: Math.max(1, (maxX - minX) * (maxY - minY)),
+          });
+        } else if (g.type === "polygon") {
+          const pts = g.points;
+          if (pts.length < 2) continue;
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          ctx.beginPath();
+          for (let p = 0; p < pts.length; p += 1) {
+            const px = pts[p][0] * cssW;
+            const py = pts[p][1] * cssH;
+            if (p === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+          if (typeof ctx.closePath === "function") ctx.closePath();
+          if (g.holes) {
+            for (let h = 0; h < g.holes.length; h += 1) {
+              const hole = g.holes[h];
+              if (hole.length < 2) continue;
+              for (let p = 0; p < hole.length; p += 1) {
+                const px = hole[p][0] * cssW;
+                const py = hole[p][1] * cssH;
+                if (p === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+              if (typeof ctx.closePath === "function") ctx.closePath();
+            }
+          }
+          if (isSelected && typeof ctx.fill === "function") {
+            ctx.fillStyle = hexToRgba(color, 0.16);
+            ctx.fill("evenodd");
+          }
+          ctx.stroke();
+          camera2DHitsRef.current.push({
+            id: ann.id,
+            x0: minX,
+            y0: minY,
+            x1: maxX,
+            y1: maxY,
+            area: Math.max(1, (maxX - minX) * (maxY - minY)),
+          });
+        } else if (g.type === "multi_polygon") {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let hasPoints = false;
+          ctx.beginPath();
+          for (let pi = 0; pi < g.polygons.length; pi += 1) {
+            const poly = g.polygons[pi];
+            if (poly.points.length < 2) continue;
+            hasPoints = true;
+            for (let p = 0; p < poly.points.length; p += 1) {
+              const px = poly.points[p][0] * cssW;
+              const py = poly.points[p][1] * cssH;
+              if (p === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+              if (px < minX) minX = px;
+              if (py < minY) minY = py;
+              if (px > maxX) maxX = px;
+              if (py > maxY) maxY = py;
+            }
+            if (typeof ctx.closePath === "function") ctx.closePath();
+            if (poly.holes) {
+              for (let h = 0; h < poly.holes.length; h += 1) {
+                const hole = poly.holes[h];
+                if (hole.length < 2) continue;
+                for (let p = 0; p < hole.length; p += 1) {
+                  const px = hole[p][0] * cssW;
+                  const py = hole[p][1] * cssH;
+                  if (p === 0) ctx.moveTo(px, py);
+                  else ctx.lineTo(px, py);
+                }
+                if (typeof ctx.closePath === "function") ctx.closePath();
+              }
+            }
+          }
+          if (!hasPoints) continue;
+          if (isSelected && typeof ctx.fill === "function") {
+            ctx.fillStyle = hexToRgba(color, 0.16);
+            ctx.fill("evenodd");
+          }
+          ctx.stroke();
+          camera2DHitsRef.current.push({
+            id: ann.id,
+            x0: minX,
+            y0: minY,
+            x1: maxX,
+            y1: maxY,
+            area: Math.max(1, (maxX - minX) * (maxY - minY)),
+          });
+        } else if (g.type === "polyline") {
+          const pts = g.points;
+          if (pts.length < 2) continue;
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          ctx.beginPath();
+          for (let p = 0; p < pts.length; p += 1) {
+            const px = pts[p][0] * cssW;
+            const py = pts[p][1] * cssH;
+            if (p === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+          ctx.stroke();
+          camera2DHitsRef.current.push({
+            id: ann.id,
+            x0: minX - POLYLINE_HIT_PAD_PX,
+            y0: minY - POLYLINE_HIT_PAD_PX,
+            x1: maxX + POLYLINE_HIT_PAD_PX,
+            y1: maxY + POLYLINE_HIT_PAD_PX,
+            area: Math.max(
+              1,
+              (maxX - minX + POLYLINE_HIT_PAD_PX * 2) * (maxY - minY + POLYLINE_HIT_PAD_PX * 2),
+            ),
+          });
+        } else if (g.type === "keypoint") {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let visiblePts = 0;
+          const radius = isSelected ? 3.5 : 2.5;
+          ctx.fillStyle = color;
+          for (let p = 0; p < g.points.length; p += 1) {
+            const pt = g.points[p];
+            if (pt.v <= 0) continue;
+            visiblePts += 1;
+            const px = pt.x * cssW;
+            const py = pt.y * cssH;
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+            ctx.beginPath();
+            if (typeof ctx.arc === "function") {
+              ctx.arc(px, py, radius, 0, Math.PI * 2);
+              if (typeof ctx.fill === "function") ctx.fill();
+              ctx.stroke();
+            } else {
+              ctx.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+            }
+          }
+          if (visiblePts > 0) {
+            camera2DHitsRef.current.push({
+              id: ann.id,
+              x0: minX - KEYPOINT_HIT_PAD_PX,
+              y0: minY - KEYPOINT_HIT_PAD_PX,
+              x1: maxX + KEYPOINT_HIT_PAD_PX,
+              y1: maxY + KEYPOINT_HIT_PAD_PX,
+              area: Math.max(
+                1,
+                (maxX - minX + KEYPOINT_HIT_PAD_PX * 2) * (maxY - minY + KEYPOINT_HIT_PAD_PX * 2),
+              ),
+            });
+          }
+        }
       }
     }
 
@@ -778,6 +1049,8 @@ export const CameraProjectionView = memo(function CameraProjectionView({
     imageReady,
     boxes,
     calibration,
+    cameraAnnotations,
+    selectedCameraAnnotationId,
     editableBox,
     highlightedIds,
     onCancelEditPsr,
@@ -1225,6 +1498,20 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
+      if (role && onOpenCamera2D) {
+        let hit2DId: string | null = null;
+        let hit2DArea = Infinity;
+        for (const hb of camera2DHitsRef.current) {
+          if (x >= hb.x0 && x <= hb.x1 && y >= hb.y0 && y <= hb.y1 && hb.area < hit2DArea) {
+            hit2DArea = hb.area;
+            hit2DId = hb.id;
+          }
+        }
+        if (hit2DId) {
+          onOpenCamera2D(role, hit2DId);
+          return;
+        }
+      }
       let hitId: string | null = null;
       let hitArea = Infinity;
       for (const hb of hitBoxesRef.current) {
@@ -1235,7 +1522,7 @@ export const CameraProjectionView = memo(function CameraProjectionView({
       }
       if (hitId) onSelectBox(hitId, { shift: e.shiftKey });
     },
-    [interactionDisabled, manualBboxMode, seedMode, onSelectBox],
+    [interactionDisabled, manualBboxMode, onOpenCamera2D, role, seedMode, onSelectBox],
   );
 
   const unifiedGpuEnabled = useUnifiedWebGpuExperiment();

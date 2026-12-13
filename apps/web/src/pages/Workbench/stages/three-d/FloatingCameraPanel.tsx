@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo } from "react";
 import type { CSSProperties } from "react";
 import { ChevronDown, Contrast, Crosshair, Maximize2, RotateCcw, Sparkles } from "lucide-react";
 
-import type { SensorCalibration } from "@/types";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 
 import {
   clampFloatingPosition,
@@ -41,6 +41,9 @@ interface FloatingCameraPanelProps {
   boxes: SceneBox[];
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
+  cameraAnnotations?: readonly AnnotationResponse[];
+  selectedCameraAnnotationId?: string | null;
+  onOpenCamera2D?: (role: string, annotationId?: string) => void;
   bestForSelected?: boolean;
   getPointPositions?: () => Float32Array;
   showDepth?: boolean;

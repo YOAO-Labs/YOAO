@@ -22,6 +22,7 @@ import { VideoPointsTrackCardContent } from "./selectionCard/VideoPointsTrackCar
 import type { VideoMaskKeyframeActionHandlers } from "../stage/videoMaskKeyframeActions";
 import type { VideoTrackAnnotation } from "../stage/videoStageTypes";
 import { ConversionBatchCardContent } from "./selectionCard/ConversionBatchCardContent";
+import { Camera2DSelectionCardContent } from "./selectionCard/Camera2DSelectionCardContent";
 import {
   ThreeDSelectionCardContent,
   type ThreeDSelectionCardModel,
@@ -149,6 +150,9 @@ export function SelectionCardContent(props: SelectionCardContentProps): ReactNod
   } = props;
 
   if (stageKind === "3d" && threeDSelectionCard) {
+    if (threeDSelectionCard.kind === "camera_2d") {
+      return <Camera2DSelectionCardContent model={threeDSelectionCard} />;
+    }
     const threeDTrackId =
       threeDSelectionCard.kind === "box_3d"
         ? (threeDSelectionCard.annotation.track_id ?? null)

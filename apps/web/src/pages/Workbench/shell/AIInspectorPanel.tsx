@@ -37,8 +37,10 @@ import {
   InspectorListQueryContext,
   type InspectorSortMode,
 } from "./inspectorDockHost";
-import type { Annotation, AnnotationResponse } from "@/types";
+import type { Annotation, AnnotationResponse, Box3DGeometry } from "@/types";
 import { filterBoxesByFrame, firstTrackFrame, type FrameFilter } from "./annotationFrameScope";
+import { Box3DMultiCameraMatrix, type MultimodalInspectorConfig } from "./Box3DMultiCameraMatrix";
+import { resolveCamera2DOwnershipKind } from "../stages/three-d/multimodalAnnotations";
 import type { AttributeField, AttributeSchema } from "@/api/projects";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import type { WorkbenchAiRequestPresentation } from "../state/useWorkbenchAiRequest";
@@ -196,7 +198,16 @@ interface AIInspectorPanelProps {
   floating?: boolean;
   capabilityWarnings?: CapabilityWarning[];
   onFillAttribute?: (field: AttributeField) => void;
+  multimodal?: MultimodalInspectorConfig | null;
 }
+
+export type MultimodalInspectorFilter = "all" | "3d" | "current-camera" | "all-2d";
+export type {
+  MultimodalInspectorCamera,
+  MultimodalInspectorConfig,
+} from "./Box3DMultiCameraMatrix";
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -259,6 +270,7 @@ export function AIInspectorPanel({
   onToggleAiSection,
   manualSectionCollapsed = false,
   onToggleManualSection,
+  multimodal = null,
 }: AIInspectorPanelProps) {
   const selSet =
     selectedIds && selectedIds.length > 0
@@ -453,7 +465,20 @@ export function AIInspectorPanel({
         attrMissing={attrMissing}
         aiAttrMissing={aiAttrMissing}
         isVideoTask={isVideoTask}
+        multimodal={multimodal}
       />
+
+      {multimodal &&
+        multimodal.cameras.length > 0 &&
+        multiCount <= 1 &&
+        selectedAnnotation &&
+        selectedAnnotation.geometry.type === "box_3d" && (
+          <Box3DMultiCameraMatrix
+            box3D={selectedAnnotation as AnnotationResponse & { geometry: Box3DGeometry }}
+            multimodal={multimodal}
+            readOnly={readOnly}
+          />
+        )}
 
       {multiCount > 1 &&
         !isVideoTask &&
@@ -1108,11 +1133,17 @@ function matchesInspectorQuery(
   box: Annotation | AiBox,
   query: string,
   trackNumbers?: ReadonlyMap<string, number>,
+  cameraNameByRole?: ReadonlyMap<string, string>,
 ): boolean {
   if (!query) return true;
   const q = query.toLowerCase();
   if (displayClassName(box.cls).toLowerCase().includes(q) || box.cls.toLowerCase().includes(q)) {
     return true;
+  }
+  if ("sensor_role" in box && box.sensor_role) {
+    if (box.sensor_role.toLowerCase().includes(q)) return true;
+    const camName = cameraNameByRole?.get(box.sensor_role);
+    if (camName && camName.toLowerCase().includes(q)) return true;
   }
   if ("track_id" in box && box.track_id) {
     if (box.track_id.toLowerCase().includes(q)) return true;
@@ -1217,6 +1248,7 @@ interface BoxesListProps {
   attrMissing: string[];
   aiAttrMissing: string[];
   isVideoTask?: boolean;
+  multimodal?: MultimodalInspectorConfig | null;
 }
 
 function BoxesList({
@@ -1267,6 +1299,7 @@ function BoxesList({
   attrMissing,
   aiAttrMissing,
   isVideoTask,
+  multimodal = null,
 }: BoxesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
@@ -1280,6 +1313,7 @@ function BoxesList({
   const [aiScrollMargin, setAiScrollMargin] = useState(32);
   const [manualScrollMargin, setManualScrollMargin] = useState(64);
   const [frameFilter, setFrameFilter] = useState<FrameFilter>("current");
+  const [modalityFilter, setModalityFilter] = useState<MultimodalInspectorFilter>("all");
   const [activePanel, setActivePanel] = useState<ActiveUtilityPanel>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [classFilters, setClassFilters] = useState<string[]>([]);
@@ -1298,11 +1332,21 @@ function BoxesList({
   const resetScopeKey = filterScopeKey ?? taskId;
   useEffect(() => {
     setFrameFilter("current");
+    setModalityFilter("all");
     setSearchQuery("");
     setClassFilters([]);
     setSortMode("default");
     setActivePanel(null);
   }, [resetScopeKey]);
+
+  const hasMultimodalCameras = Boolean(multimodal && multimodal.cameras.length > 0);
+  const cameraNameByRole = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cam of multimodal?.cameras ?? []) {
+      map.set(cam.role, cam.name);
+    }
+    return map;
+  }, [multimodal?.cameras]);
 
   useEffect(() => {
     if (activePanel === "search") {
@@ -1367,12 +1411,26 @@ function BoxesList({
 
   const filteredUserBoxes = useMemo(() => {
     let list = filterBoxesByFrame(userBoxes, currentFrameIndex, frameFilter);
+    if (hasMultimodalCameras) {
+      if (modalityFilter === "3d") {
+        list = list.filter((b) => !b.sensor_role);
+      } else if (modalityFilter === "current-camera") {
+        const activeRole = multimodal?.activeCameraRole ?? null;
+        list = activeRole ? list.filter((b) => b.sensor_role === activeRole) : [];
+      } else if (modalityFilter === "all-2d") {
+        list = list.filter((b) => Boolean(b.sensor_role));
+      }
+    }
     if (onScreenOnly && viewportVisibleIds !== null) {
-      list = list.filter((b) => viewportVisibleIds.has(b.id) || selSet.has(b.id));
+      list = list.filter(
+        (b) => Boolean(b.sensor_role) || viewportVisibleIds.has(b.id) || selSet.has(b.id),
+      );
     }
     if (classFilterSet) list = list.filter((b) => classFilterSet.has(b.cls));
     if (trimmedQuery)
-      list = list.filter((b) => matchesInspectorQuery(b, trimmedQuery, trackNumbers));
+      list = list.filter((b) =>
+        matchesInspectorQuery(b, trimmedQuery, trackNumbers, cameraNameByRole),
+      );
     if (sortMode === "class-asc") {
       return [...list].sort((a, b) =>
         displayClassName(a.cls).localeCompare(displayClassName(b.cls), "zh-CN"),
@@ -1380,9 +1438,13 @@ function BoxesList({
     }
     return list;
   }, [
+    cameraNameByRole,
     classFilterSet,
     currentFrameIndex,
     frameFilter,
+    hasMultimodalCameras,
+    modalityFilter,
+    multimodal?.activeCameraRole,
     onScreenOnly,
     selSet,
     sortMode,
@@ -1477,6 +1539,8 @@ function BoxesList({
   }, [
     aiOpen,
     manualOpen,
+    hasMultimodalCameras,
+    modalityFilter,
     filteredAiBoxes.length,
     orderedUserBoxes.length,
     selectedAiBox?.id,
@@ -1484,6 +1548,10 @@ function BoxesList({
   ]);
 
   const selectBox = (box: Annotation | AiBox, shift: boolean | undefined) => {
+    if (!shift && multimodal && "sensor_role" in box && box.sensor_role) {
+      multimodal.onOpenCamera2D(box.sensor_role, box.id);
+      return;
+    }
     const frame = shift ? null : firstTrackFrame(box);
     if (onSelectVideoObject) {
       onSelectVideoObject(box.id, { shift: !!shift, frameIndex: frame ?? undefined });
@@ -1970,13 +2038,59 @@ function BoxesList({
                   <span className="whitespace-nowrap text-sm font-semibold">人工</span>
                 )}
                 <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-                  {showFrameFilter && frameFilter === "current"
+                  {(showFrameFilter && frameFilter === "current") ||
+                  (hasMultimodalCameras && modalityFilter !== "all")
                     ? `${filteredUserBoxes.length}/${userBoxes.length}`
                     : filteredUserBoxes.length}
                 </span>
               </div>
 
+              {hasMultimodalCameras && !manualSectionCollapsed && (
+                <div
+                  data-testid="inspector-modality-filter"
+                  className="flex shrink-0 items-center border-b border-border/60 bg-card px-2.5 py-1.5"
+                >
+                  <SegmentedControl
+                    aria-label="模态筛选"
+                    value={modalityFilter}
+                    onValueChange={(next) => {
+                      if (next !== null) setModalityFilter(next as MultimodalInspectorFilter);
+                    }}
+                    className="grid w-full grid-cols-4"
+                  >
+                    <SegmentedControlItem value="all" className="h-6 px-1 text-xs">
+                      全部
+                    </SegmentedControlItem>
+                    <SegmentedControlItem value="3d" className="h-6 px-1 text-xs">
+                      3D
+                    </SegmentedControlItem>
+                    <SegmentedControlItem value="current-camera" className="h-6 px-1 text-xs">
+                      当前相机
+                    </SegmentedControlItem>
+                    <SegmentedControlItem value="all-2d" className="h-6 px-1 text-xs">
+                      全部 2D
+                    </SegmentedControlItem>
+                  </SegmentedControl>
+                </div>
+              )}
+
               <div ref={manualListWrapRef}>
+                {hasMultimodalCameras &&
+                  !manualSectionCollapsed &&
+                  orderedUserBoxes.length === 0 && (
+                    <p
+                      data-testid="inspector-modality-empty"
+                      className="m-0 px-3 py-2 text-xs text-muted-foreground"
+                    >
+                      {modalityFilter === "current-camera" && !multimodal?.activeCameraRole
+                        ? "当前处于 3D 视图，切换至相机标签页后显示当前相机标注"
+                        : modalityFilter === "current-camera"
+                          ? "当前相机暂无 2D 标注"
+                          : modalityFilter === "all-2d"
+                            ? "暂无 2D 相机标注"
+                            : "暂无匹配标注"}
+                    </p>
+                  )}
                 <InspectorCollapsible open={manualOpen}>
                   <div
                     className="relative py-0.5 h-[var(--ai-inspector-manual-height)]"
@@ -2022,6 +2136,24 @@ function BoxesList({
                               trackNumber={
                                 box.track_id ? (trackNumbers?.get(box.track_id) ?? null) : null
                               }
+                              cameraLabel={
+                                box.sensor_role
+                                  ? (cameraNameByRole.get(box.sensor_role) ?? box.sensor_role)
+                                  : null
+                              }
+                              ownershipLabel={
+                                box.sensor_role &&
+                                multimodal &&
+                                resolveCamera2DOwnershipKind(
+                                  box,
+                                  multimodal.primarySceneTrackIds ?? EMPTY_STRING_SET,
+                                  multimodal.primaryTrackIds,
+                                  multimodal.ownerSensorRoleByTrackId,
+                                ) === "linked-3d"
+                                  ? "3D 联动"
+                                  : null
+                              }
+                              calibrationStale={box.calibration_stale === true}
                               rasterMaskStatus={rasterMaskStatusById?.get(box.id)}
                               onRetryRasterMask={
                                 onRetryRasterMask ? () => onRetryRasterMask(box.id) : undefined
@@ -2037,7 +2169,19 @@ function BoxesList({
                                   : undefined
                               }
                               onChangeClass={
-                                !readOnly && !box.is_locked && onChangeUserBoxClass
+                                !readOnly &&
+                                !box.is_locked &&
+                                onChangeUserBoxClass &&
+                                !(
+                                  box.sensor_role &&
+                                  multimodal &&
+                                  resolveCamera2DOwnershipKind(
+                                    box,
+                                    multimodal.primarySceneTrackIds ?? EMPTY_STRING_SET,
+                                    multimodal.primaryTrackIds,
+                                    multimodal.ownerSensorRoleByTrackId,
+                                  ) === "linked-3d"
+                                )
                                   ? () => onChangeUserBoxClass(box.id)
                                   : undefined
                               }

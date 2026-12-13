@@ -17,8 +17,16 @@ import { useWorkbench3DLayout } from "../../layout/Workbench3DLayoutContext";
 import { CameraDockPanel } from "./CameraDockPanel";
 import { Camera2DStage } from "./Camera2DStage";
 import { MultimodalCanvasTabBar } from "./MultimodalCanvasTabBar";
-import { orderCamerasByOrientation, partitionMultimodalAnnotations } from "./multimodalAnnotations";
+import {
+  orderCamerasByOrientation,
+  partitionMultimodalAnnotations,
+  resolveCamera2DOwnershipKind,
+} from "./multimodalAnnotations";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
+import { randomId } from "@/utils/id";
+import type { ToolUnitId } from "@/constants/toolUnits";
+import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
+import { attributeSchemaForUnit, classesForUnit } from "../../state/useToolBindings";
 
 import type {
   CameraPanelState,
@@ -33,6 +41,7 @@ import {
   useAnnotations,
   useCreateAnnotation,
   useDeleteAnnotation,
+  useLinkAnnotationTrack,
   useUpdateAnnotation,
 } from "@/hooks/useTasks";
 import { useProject } from "@/hooks/useProjects";
@@ -65,12 +74,23 @@ import type {
   WorkbenchConfigPatch,
   WorkbenchLayoutPatch,
 } from "@/pages/Workbench/state/useWorkbenchConfig";
-import type { PointMaskGeometry, SensorCalibration } from "@/types";
+import type {
+  AnnotationResponse,
+  Geometry,
+  PointMaskGeometry,
+  SensorCalibration,
+  SensorVisibility,
+} from "@/types";
 import type { PointCloudQualityConfig, PointCloudQualityIssue } from "@/api/pointCloudQuality";
 import { usePointCloudQualityIssues } from "@/hooks/usePointCloudQuality";
 
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDSelectionCardContent";
+import type {
+  Camera2DLinkable3DTrack,
+  Camera2DOwnership,
+} from "../../shell/selectionCard/Camera2DSelectionCardContent";
+import type { MultimodalInspectorCamera } from "../../shell/Box3DMultiCameraMatrix";
 import { useParams } from "react-router-dom";
 import {
   markWorkbenchPrimaryAssetReady,
@@ -145,7 +165,7 @@ import {
   prepareCameraTextureResources,
   type CameraTextureResources,
 } from "./rendering/cameraTextureResources";
-import { projectPoints } from "./geometry/projection";
+import { projectPoints, type NormalizedBbox2D } from "./geometry/projection";
 import type { ScreenPoint } from "./geometry/pointInPolygon";
 import {
   MAX_MEASUREMENT_ANCHORS,
@@ -165,6 +185,7 @@ import {
 import { box3dAttributeSchema } from "./geometry/box3dAttributes";
 import { pasteOffsetPayload, serializeBox3D, type ClipboardBox3D } from "./geometry/box3dClipboard";
 import { useThreeDHistory } from "./useThreeDHistory";
+import { useCamera2DHistory } from "./useCamera2DHistory";
 import {
   buildPointcloudLegacyMigration,
   finishPointcloudLegacyMigration,
@@ -246,6 +267,29 @@ export interface ThreeDTrackActionsBridge {
   activeLoopTrackId: string | null;
 }
 
+export interface MultimodalWorkbenchBridge {
+  cameras: readonly MultimodalInspectorCamera[];
+  primarySceneTrackIds: ReadonlySet<string>;
+  primaryTrackIds: ReadonlySet<string>;
+  ownerSensorRoleByTrackId: ReadonlyMap<string, string | null>;
+  openCamera2D: (role: string, annotationId?: string | null) => void;
+  adoptProjection: (
+    box3D: AnnotationResponse,
+    cameraRole: string,
+    projectedBbox: NormalizedBbox2D,
+    existingMember: AnnotationResponse | null,
+  ) => Promise<void>;
+  confirmCalibration: (annotation: AnnotationResponse) => Promise<void>;
+  updateVisibility: (annotation: AnnotationResponse, visibility: SensorVisibility) => Promise<void>;
+  deleteCameraAnnotation: (annotationId: string) => Promise<void>;
+  updateCameraAnnotation: (
+    annotationId: string,
+    before: AnnotationUpdatePayload,
+    after: AnnotationUpdatePayload,
+  ) => Promise<void>;
+  startChangeCamera2DClass: (annotationId: string) => void;
+}
+
 interface ThreeDWorkbenchProps {
   taskId: string | null;
   readOnly?: boolean;
@@ -300,6 +344,7 @@ interface ThreeDWorkbenchProps {
   onReplaceSelected?: (ids: string[]) => void;
   onCursorMove?: (pt: { x: number; y: number } | null) => void;
   onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  onMultimodalBridgeChange?: (bridge: MultimodalWorkbenchBridge | null) => void;
   onOpenProjectToolSettings?: () => void;
 }
 
@@ -354,6 +399,7 @@ export function ThreeDWorkbench({
   onReplaceSelected,
   onCursorMove,
   onMultimodalCameraRolesChange,
+  onMultimodalBridgeChange,
   onOpenProjectToolSettings,
 }: ThreeDWorkbenchProps) {
   const [uncontrolledCanvasView, setUncontrolledCanvasView] = useState<MultimodalCanvasView>({
@@ -377,6 +423,22 @@ export function ThreeDWorkbench({
       setCanvasView(nextView);
     },
     [canvasView, onSelectBox, setCanvasView],
+  );
+  const handleOpenCamera2D = useCallback(
+    (role: string, annotationId?: string | null) => {
+      const nextView: MultimodalCanvasView =
+        canvasView.mode === "split"
+          ? { ...canvasView, role, activeSurface: "camera-2d" }
+          : { mode: "camera-2d", role };
+      setCanvasView(nextView);
+      if (annotationId) {
+        if (onReplaceSelected) onReplaceSelected([annotationId]);
+        else onSelectBox(annotationId);
+      } else if (canvasView.mode === "3d" || canvasView.role !== role) {
+        onSelectBox(null);
+      }
+    },
+    [canvasView, onReplaceSelected, onSelectBox, setCanvasView],
   );
   const objectColorState = useObjectColorMode();
   const stageRootRef = useRef<HTMLDivElement>(null);
@@ -618,6 +680,11 @@ export function ThreeDWorkbench({
     [annotationsQuery.data],
   );
   const annotations = annotationsQuery.data ? partitionedAnnotations.primaryAnnotations : undefined;
+  const allCameraAnnotations = partitionedAnnotations.cameraAnnotations;
+  const allCameraAnnotationsRef = useRef<readonly AnnotationResponse[]>(allCameraAnnotations);
+  allCameraAnnotationsRef.current = allCameraAnnotations;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const cameraAnnotationsByRole = partitionedAnnotations.cameraAnnotationsByRole;
   const cameraAnnotationCountsByRole = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -635,36 +702,100 @@ export function ThreeDWorkbench({
   const createAnnotation = useCreateAnnotation(taskId ?? undefined, null, {
     includeCameraMembers: true,
   });
+  const linkAnnotationTrack = useLinkAnnotationTrack(taskId ?? undefined, null, {
+    includeCameraMembers: true,
+  });
   const history = useThreeDHistory(taskId, {
     createAnnotation,
     deleteAnnotation,
     updateAnnotation,
   });
+  const getLatestCameraAnnotation = useCallback(
+    (annotationId: string) =>
+      allCameraAnnotationsRef.current.find((ann) => ann.id === annotationId),
+    [],
+  );
+  const handleCamera2DIdRemapped = useCallback(
+    (previousId: string, nextId: string) => {
+      const current = selectedIdsRef.current;
+      if (!current.includes(previousId)) return;
+      const mapped = current.map((id) => (id === previousId ? nextId : id));
+      if (onReplaceSelected) onReplaceSelected(mapped);
+      else onSelectBox(nextId);
+    },
+    [onReplaceSelected, onSelectBox],
+  );
+  const camera2DHistory = useCamera2DHistory(
+    taskId,
+    {
+      createAnnotation,
+      updateAnnotation,
+      deleteAnnotation,
+      linkAnnotationTrack,
+    },
+    {
+      getLatestAnnotation: getLatestCameraAnnotation,
+      onAnnotationIdRemapped: handleCamera2DIdRemapped,
+    },
+  );
   const clipboardRef = useRef<ClipboardBox3D | null>(null);
   const pasteCountRef = useRef(0);
   const annotationsRef = useRef<typeof annotations>(annotations);
   annotationsRef.current = annotations;
   const { canUndo, canRedo, commit: commitHistory, undo, redo } = history;
+  const {
+    canUndo: canUndoCamera2D,
+    canRedo: canRedoCamera2D,
+    undo: undoCamera2D,
+    redo: redoCamera2D,
+  } = camera2DHistory;
   const commitHistoryRef = useRef(commitHistory);
   commitHistoryRef.current = commitHistory;
   useEffect(() => {
     if (!onHistoryBridgeChange) return;
-    onHistoryBridgeChange({
-      canUndo: !readOnly && canUndo,
-      canRedo: !readOnly && canRedo,
-      undo: () => {
-        if (!writeAllowedRef.current) return;
-        fitRequestRef.current = null;
-        void undo();
-      },
-      redo: () => {
-        if (!writeAllowedRef.current) return;
-        fitRequestRef.current = null;
-        void redo();
-      },
-    });
+    if (isThreeDSurfaceActive) {
+      onHistoryBridgeChange({
+        canUndo: !readOnly && canUndo,
+        canRedo: !readOnly && canRedo,
+        undo: () => {
+          if (!writeAllowedRef.current) return;
+          fitRequestRef.current = null;
+          void undo();
+        },
+        redo: () => {
+          if (!writeAllowedRef.current) return;
+          fitRequestRef.current = null;
+          void redo();
+        },
+      });
+    } else {
+      onHistoryBridgeChange({
+        canUndo: !readOnly && canUndoCamera2D,
+        canRedo: !readOnly && canRedoCamera2D,
+        undo: () => {
+          if (!writeAllowedRef.current) return;
+          void undoCamera2D();
+        },
+        redo: () => {
+          if (!writeAllowedRef.current) return;
+          void redoCamera2D();
+        },
+      });
+    }
     return () => onHistoryBridgeChange(null);
-  }, [canRedo, canUndo, onHistoryBridgeChange, readOnly, redo, undo]);
+  }, [
+    canRedo,
+    canRedoCamera2D,
+    canUndo,
+    canUndoCamera2D,
+    isThreeDSurfaceActive,
+    onHistoryBridgeChange,
+    readOnly,
+    redo,
+    redoCamera2D,
+    undo,
+    undoCamera2D,
+  ]);
 
   const { id: routeProjectId } = useParams<{ id: string }>();
   const resolvedProjectId = routeProjectId ?? "";
@@ -866,20 +997,23 @@ export function ThreeDWorkbench({
   const sceneDraftPsr = draftPsr?.source === "triview" ? draftPsr : null;
   const trackSceneKey = displayManifest?.scene_id ?? manifest?.scene_id ?? taskId ?? "";
 
-  const sceneBoxes = useMemo<SceneBox[]>(() => {
-    const trackContent = workbenchCommon.labelContent.track;
-    const labelVisibility = workbenchCommon.labelVisibility;
+  const stableTrackNumbers = useMemo(() => {
     if (trackRegistryRef.current.sceneKey !== trackSceneKey) {
       trackRegistryRef.current = { sceneKey: trackSceneKey, map: new Map() };
     }
-    const frameTrackIds = (annotations ?? [])
-      .filter((a) => !a.is_hidden && a.geometry?.type === "box_3d" && a.track_id)
-      .map((a) => a.track_id as string);
-    const trackNumbers = syncStableSceneTrackNumbers(
-      trackRegistryRef.current.map,
-      sceneTracks,
-      frameTrackIds,
-    );
+    const frameTrackIds = [
+      ...(annotations ?? [])
+        .filter((a) => !a.is_hidden && a.geometry?.type === "box_3d" && a.track_id)
+        .map((a) => a.track_id as string),
+      ...allCameraAnnotations.filter((a) => a.track_id).map((a) => a.track_id as string),
+    ];
+    return syncStableSceneTrackNumbers(trackRegistryRef.current.map, sceneTracks, frameTrackIds);
+  }, [allCameraAnnotations, annotations, sceneTracks, trackSceneKey]);
+
+  const sceneBoxes = useMemo<SceneBox[]>(() => {
+    const trackContent = workbenchCommon.labelContent.track;
+    const labelVisibility = workbenchCommon.labelVisibility;
+    const trackNumbers = stableTrackNumbers;
 
     const list: SceneBox[] = [];
     for (const a of annotations ?? []) {
@@ -923,8 +1057,7 @@ export function ThreeDWorkbench({
   }, [
     annotations,
     objectColorState,
-    sceneTracks,
-    trackSceneKey,
+    stableTrackNumbers,
     selectedIdSet,
     sceneDraftPsr,
     workbenchCommon.labelContent.track,
@@ -1407,6 +1540,7 @@ export function ThreeDWorkbench({
     setPointMaskPolygonPoints([]);
     setPointMaskCursor(null);
     setPointCloudViewMode("orbit");
+    setCamera2DClassPickerTarget(null);
   }, [taskId]);
 
   const previousThreeDToolRef = useRef(threeDTool);
@@ -2207,24 +2341,46 @@ export function ThreeDWorkbench({
   }, [selectedAnn, createPastedBox]);
 
   useEffect(() => {
-    if (!isThreeDSurfaceActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable)
+      ) {
+        return;
+      }
       const key = e.key.toLowerCase();
-      if (!["z", "y", "c", "v", "d"].includes(key)) return;
+      if (key === "z" || key === "y") {
+        if (!writeAllowedRef.current) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (isThreeDSurfaceActive) {
+          fitRequestRef.current = null;
+          if (key === "z" && !e.shiftKey) {
+            void history.undo();
+          } else {
+            void history.redo();
+          }
+        } else {
+          if (key === "z" && !e.shiftKey) {
+            void camera2DHistory.undo();
+          } else {
+            void camera2DHistory.redo();
+          }
+        }
+        return;
+      }
+      if (!isThreeDSurfaceActive) return;
+      if (!["c", "v", "d"].includes(key)) return;
       if (key !== "c" && !writeAllowedRef.current) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (key === "z" && !e.shiftKey) {
-        fitRequestRef.current = null;
-        void history.undo();
-      } else if (key === "y" || (key === "z" && e.shiftKey)) {
-        fitRequestRef.current = null;
-        void history.redo();
-      } else if (key === "c") {
+      if (key === "c") {
         copySelected();
       } else if (key === "v") {
         pasteClipboard();
@@ -2234,7 +2390,14 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [isThreeDSurfaceActive, history, copySelected, pasteClipboard, duplicateSelected]);
+  }, [
+    camera2DHistory,
+    copySelected,
+    duplicateSelected,
+    history,
+    isThreeDSurfaceActive,
+    pasteClipboard,
+  ]);
 
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const selectionBeforeDoubleClickRef = useRef<string[]>([]);
@@ -3364,6 +3527,464 @@ export function ThreeDWorkbench({
     selectedPointMask ??
     (selectedAnn?.geometry?.type === "point_mask_3d" ? selectedAnn.geometry : null);
 
+  const [camera2DClassPickerTarget, setCamera2DClassPickerTarget] = useState<{
+    annotationId: string;
+    anchor: { left: number; top: number };
+  } | null>(null);
+
+  const primarySceneTrackIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ann of annotations ?? []) {
+      if (ann.scene_track_id) ids.add(ann.scene_track_id);
+    }
+    return ids;
+  }, [annotations]);
+
+  const primaryTrackIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ann of annotations ?? []) {
+      if (ann.track_id) ids.add(ann.track_id);
+    }
+    for (const track of sceneTimelineSnapshot?.tracks ?? []) {
+      if (track.owner_sensor_role == null) ids.add(track.track_id);
+    }
+    return ids;
+  }, [annotations, sceneTimelineSnapshot?.tracks]);
+
+  const ownerSensorRoleByTrackId = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const track of sceneTimelineSnapshot?.tracks ?? []) {
+      map.set(track.track_id, track.owner_sensor_role ?? null);
+    }
+    for (const ann of annotations ?? []) {
+      if (ann.track_id && !map.has(ann.track_id)) {
+        map.set(ann.track_id, null);
+      }
+    }
+    return map;
+  }, [annotations, sceneTimelineSnapshot?.tracks]);
+
+  const selectedCameraAnn = useMemo<AnnotationResponse | null>(() => {
+    if (!selectedId || selectedIds.length > 1) return null;
+    return allCameraAnnotations.find((ann) => ann.id === selectedId) ?? null;
+  }, [allCameraAnnotations, selectedId, selectedIds.length]);
+
+  const cameraNameByRole = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cam of cameras) {
+      map.set(cam.role, cam.name);
+    }
+    return map;
+  }, [cameras]);
+
+  const available3DTracks = useMemo<Camera2DLinkable3DTrack[]>(() => {
+    const seen = new Set<string>();
+    const list: Camera2DLinkable3DTrack[] = [];
+    for (const ann of annotations ?? []) {
+      if (ann.is_active === false || ann.geometry?.type !== "box_3d" || !ann.scene_track_id) {
+        continue;
+      }
+      if (seen.has(ann.scene_track_id)) continue;
+      seen.add(ann.scene_track_id);
+      list.push({
+        sceneTrackId: ann.scene_track_id,
+        trackId: ann.track_id ?? null,
+        trackNumber: ann.track_id ? (stableTrackNumbers.get(ann.track_id) ?? null) : null,
+        className: ann.class_name,
+        annotationId: ann.id,
+      });
+    }
+    return list;
+  }, [annotations, stableTrackNumbers]);
+
+  const selectedCameraOwnership = useMemo<Camera2DOwnership | null>(() => {
+    if (!selectedCameraAnn) return null;
+    const kind = resolveCamera2DOwnershipKind(
+      selectedCameraAnn,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      ownerSensorRoleByTrackId,
+    );
+    if (kind === "standalone-frame") return { kind: "standalone-frame" };
+    const trackId = selectedCameraAnn.track_id ?? null;
+    const trackNumber = trackId ? (stableTrackNumbers.get(trackId) ?? null) : null;
+    return { kind, trackNumber, trackId };
+  }, [
+    ownerSensorRoleByTrackId,
+    primarySceneTrackIds,
+    primaryTrackIds,
+    selectedCameraAnn,
+    stableTrackNumbers,
+  ]);
+
+  const selectedCameraAttributeSchema = useMemo(() => {
+    if (!selectedCameraAnn) return undefined;
+    const unitId = (selectedCameraAnn.tool_unit_id ??
+      toolUnitForGeometryType(selectedCameraAnn.geometry.type)) as ToolUnitId;
+    return attributeSchemaForUnit(toolBindings, unitId);
+  }, [selectedCameraAnn, toolBindings]);
+
+  const handleUpdateCameraAnnotationWithHistory = useCallback(
+    async (
+      annotationId: string,
+      before: AnnotationUpdatePayload,
+      after: AnnotationUpdatePayload,
+    ) => {
+      if (readOnly || !taskId) return;
+      const target = allCameraAnnotationsRef.current.find((ann) => ann.id === annotationId);
+      if (!target) return;
+      if (target.is_locked && after.is_locked === undefined && after.is_hidden === undefined) {
+        return;
+      }
+      try {
+        await updateAnnotation.mutateAsync({
+          annotationId,
+          payload: after,
+          etag: target.version != null ? String(target.version) : undefined,
+        });
+        camera2DHistory.push({
+          kind: "update",
+          annotationId,
+          before,
+          after,
+        });
+      } catch (err) {
+        pushToast({ msg: "更新 2D 相机标注失败", sub: String(err), kind: "error" });
+      }
+    },
+    [camera2DHistory, pushToast, readOnly, taskId, updateAnnotation],
+  );
+
+  const handleDeleteCameraAnnotationWithHistory = useCallback(
+    async (annotationId: string) => {
+      if (readOnly || !taskId) return;
+      const target = allCameraAnnotationsRef.current.find((ann) => ann.id === annotationId);
+      if (!target || target.is_locked) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        target,
+        primarySceneTrackIds,
+        primaryTrackIds,
+        ownerSensorRoleByTrackId,
+      );
+      try {
+        await deleteAnnotation.mutateAsync(annotationId);
+        camera2DHistory.push({
+          kind: "delete",
+          annotation: target,
+          ownership,
+        });
+        if (selectedIdsRef.current.includes(annotationId)) {
+          const next = selectedIdsRef.current.filter((id) => id !== annotationId);
+          if (onReplaceSelected) onReplaceSelected(next);
+          else onSelectBox(null);
+        }
+      } catch (err) {
+        pushToast({ msg: "删除 2D 相机标注失败", sub: String(err), kind: "error" });
+      }
+    },
+    [
+      camera2DHistory,
+      deleteAnnotation,
+      onReplaceSelected,
+      onSelectBox,
+      ownerSensorRoleByTrackId,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      pushToast,
+      readOnly,
+      taskId,
+    ],
+  );
+
+  const handleConfirmCameraCalibration = useCallback(
+    async (annotation: AnnotationResponse) => {
+      if (readOnly || !taskId) return;
+      const latest =
+        allCameraAnnotationsRef.current.find((ann) => ann.id === annotation.id) ?? annotation;
+      if (latest.is_locked) return;
+      try {
+        await updateAnnotation.mutateAsync({
+          annotationId: latest.id,
+          payload: { confirm_calibration: true },
+          etag: latest.version != null ? String(latest.version) : undefined,
+        });
+        camera2DHistory.push({
+          kind: "update",
+          annotationId: latest.id,
+          before: {},
+          after: { confirm_calibration: true },
+        });
+      } catch (err) {
+        pushToast({ msg: "重新确认标定失败", sub: String(err), kind: "error" });
+      }
+    },
+    [camera2DHistory, pushToast, readOnly, taskId, updateAnnotation],
+  );
+
+  const handleUpdateCameraVisibility = useCallback(
+    async (annotation: AnnotationResponse, visibility: SensorVisibility) => {
+      if (readOnly || !taskId) return;
+      const latest =
+        allCameraAnnotationsRef.current.find((ann) => ann.id === annotation.id) ?? annotation;
+      if (latest.is_locked) return;
+      const beforeVis: SensorVisibility = latest.sensor_visibility ?? "visible";
+      if (beforeVis === visibility) return;
+      await handleUpdateCameraAnnotationWithHistory(
+        latest.id,
+        { sensor_visibility: beforeVis },
+        { sensor_visibility: visibility },
+      );
+    },
+    [handleUpdateCameraAnnotationWithHistory, readOnly, taskId],
+  );
+
+  const handleLinkCameraTrack = useCallback(
+    async (annotation: AnnotationResponse, targetSceneTrackId: string | null) => {
+      if (readOnly || !taskId) return;
+      const latest =
+        allCameraAnnotationsRef.current.find((ann) => ann.id === annotation.id) ?? annotation;
+      if (latest.is_locked) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        latest,
+        primarySceneTrackIds,
+        primaryTrackIds,
+        ownerSensorRoleByTrackId,
+      );
+      const beforeSceneTrackId = ownership === "linked-3d" ? (latest.scene_track_id ?? null) : null;
+      if (beforeSceneTrackId === targetSceneTrackId) return;
+      const expectedVersion = latest.version ?? 1;
+      try {
+        const updated = await linkAnnotationTrack.mutateAsync({
+          annotationId: latest.id,
+          payload: {
+            target_scene_track_id: targetSceneTrackId,
+            expected_version: expectedVersion,
+          },
+        });
+        camera2DHistory.push({
+          kind: "link-track",
+          annotationId: latest.id,
+          beforeSceneTrackId,
+          afterSceneTrackId: targetSceneTrackId,
+          beforeClassName: latest.class_name,
+          afterClassName: updated.class_name,
+          currentVersion: updated.version ?? expectedVersion + 1,
+        });
+      } catch (err) {
+        pushToast({
+          msg: targetSceneTrackId ? "关联 3D 轨迹失败" : "解除 3D 关联失败",
+          sub: String(err),
+          kind: "error",
+        });
+      }
+    },
+    [
+      camera2DHistory,
+      linkAnnotationTrack,
+      ownerSensorRoleByTrackId,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      pushToast,
+      readOnly,
+      taskId,
+    ],
+  );
+
+  const handleAdoptProjection = useCallback(
+    async (
+      box3D: AnnotationResponse,
+      cameraRole: string,
+      projectedBbox: NormalizedBbox2D,
+      existingMember: AnnotationResponse | null,
+    ) => {
+      if (readOnly || !taskId) return;
+      const projectedGeom: Geometry = {
+        type: "bbox",
+        x: projectedBbox.x,
+        y: projectedBbox.y,
+        w: projectedBbox.w,
+        h: projectedBbox.h,
+      };
+      const latestExisting = existingMember
+        ? (allCameraAnnotationsRef.current.find((ann) => ann.id === existingMember.id) ??
+          existingMember)
+        : null;
+      if (latestExisting && latestExisting.geometry.type === "bbox") {
+        if (latestExisting.is_locked) {
+          pushToast({ msg: "当前 2D 成员已锁定，无法采用投影", kind: "warning" });
+          return;
+        }
+        const after: AnnotationUpdatePayload = {
+          geometry: projectedGeom,
+          ...(latestExisting.calibration_stale ? { confirm_calibration: true } : {}),
+        };
+        try {
+          await updateAnnotation.mutateAsync({
+            annotationId: latestExisting.id,
+            payload: after,
+            etag: latestExisting.version != null ? String(latestExisting.version) : undefined,
+          });
+          camera2DHistory.push({
+            kind: "update",
+            annotationId: latestExisting.id,
+            before: { geometry: latestExisting.geometry },
+            after,
+          });
+          pushToast({ msg: "已采用当前 3D 投影更新 2D 成员", kind: "success" });
+        } catch (err) {
+          pushToast({ msg: "更新 2D 成员失败", sub: String(err), kind: "error" });
+        }
+        return;
+      }
+
+      const payload: AnnotationPayload = box3D.scene_track_id
+        ? {
+            client_request_id: randomId(),
+            annotation_type: "bbox",
+            tool_unit_id: "lidar_box_3d",
+            class_name: box3D.class_name,
+            geometry: projectedGeom,
+            sensor_role: cameraRole,
+            sensor_visibility: "visible",
+            scene_track_id: box3D.scene_track_id,
+            ...(box3D.track_id ? { track_id: box3D.track_id } : {}),
+          }
+        : {
+            client_request_id: randomId(),
+            annotation_type: "bbox",
+            tool_unit_id: "bbox",
+            class_name: box3D.class_name,
+            geometry: projectedGeom,
+            sensor_role: cameraRole,
+            sensor_visibility: "visible",
+            temporal_scope: "frame",
+          };
+      try {
+        const created = await createAnnotation.mutateAsync(payload);
+        camera2DHistory.push({
+          kind: "create",
+          annotationId: created.id,
+          payload,
+        });
+        pushToast({ msg: "已采用当前 3D 投影固化为 2D 成员", kind: "success" });
+      } catch (err) {
+        pushToast({ msg: "固化 3D 投影失败", sub: String(err), kind: "error" });
+      }
+    },
+    [camera2DHistory, createAnnotation, pushToast, readOnly, taskId, updateAnnotation],
+  );
+
+  const handleStartChangeCamera2DClass = useCallback(
+    (annotationId: string) => {
+      if (readOnly) return;
+      const target = allCameraAnnotationsRef.current.find((ann) => ann.id === annotationId);
+      if (!target || target.is_locked) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        target,
+        primarySceneTrackIds,
+        primaryTrackIds,
+        ownerSensorRoleByTrackId,
+      );
+      if (ownership === "linked-3d") {
+        pushToast({ msg: "3D 联动标注的类别由 3D 轨迹统一管理", kind: "warning" });
+        return;
+      }
+      const rect = viewportWrapRef.current?.getBoundingClientRect();
+      const anchor = rect
+        ? { left: Math.round(rect.left + rect.width / 2), top: Math.round(rect.top + 88) }
+        : { left: 320, top: 160 };
+      setCamera2DClassPickerTarget({ annotationId, anchor });
+    },
+    [ownerSensorRoleByTrackId, primarySceneTrackIds, primaryTrackIds, pushToast, readOnly],
+  );
+
+  const camera2DSelectionActionsRef = useRef({
+    handleUpdateCameraVisibility,
+    handleConfirmCameraCalibration,
+    handleLinkCameraTrack,
+    handleUpdateCameraAnnotationWithHistory,
+    handleStartChangeCamera2DClass,
+    handleDeleteCameraAnnotationWithHistory,
+  });
+  camera2DSelectionActionsRef.current = {
+    handleUpdateCameraVisibility,
+    handleConfirmCameraCalibration,
+    handleLinkCameraTrack,
+    handleUpdateCameraAnnotationWithHistory,
+    handleStartChangeCamera2DClass,
+    handleDeleteCameraAnnotationWithHistory,
+  };
+
+  const multimodalBridgeActionsRef = useRef({
+    handleOpenCamera2D,
+    handleAdoptProjection,
+    handleConfirmCameraCalibration,
+    handleUpdateCameraVisibility,
+    handleDeleteCameraAnnotationWithHistory,
+    handleUpdateCameraAnnotationWithHistory,
+    handleStartChangeCamera2DClass,
+  });
+  multimodalBridgeActionsRef.current = {
+    handleOpenCamera2D,
+    handleAdoptProjection,
+    handleConfirmCameraCalibration,
+    handleUpdateCameraVisibility,
+    handleDeleteCameraAnnotationWithHistory,
+    handleUpdateCameraAnnotationWithHistory,
+    handleStartChangeCamera2DClass,
+  };
+
+  const multimodalInspectorCameras = useMemo<readonly MultimodalInspectorCamera[]>(
+    () =>
+      orderedCameras.map((cam) => ({
+        role: cam.role,
+        name: cam.name,
+        width: cam.width ?? null,
+        height: cam.height ?? null,
+        calibration: cam.calibration ?? null,
+      })),
+    [orderedCameras],
+  );
+
+  const multimodalBridge = useMemo<MultimodalWorkbenchBridge>(
+    () => ({
+      cameras: multimodalInspectorCameras,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      ownerSensorRoleByTrackId,
+      openCamera2D: (role, annotationId) =>
+        multimodalBridgeActionsRef.current.handleOpenCamera2D(role, annotationId),
+      adoptProjection: (box3D, cameraRole, projectedBbox, existingMember) =>
+        multimodalBridgeActionsRef.current.handleAdoptProjection(
+          box3D,
+          cameraRole,
+          projectedBbox,
+          existingMember,
+        ),
+      confirmCalibration: (annotation) =>
+        multimodalBridgeActionsRef.current.handleConfirmCameraCalibration(annotation),
+      updateVisibility: (annotation, visibility) =>
+        multimodalBridgeActionsRef.current.handleUpdateCameraVisibility(annotation, visibility),
+      deleteCameraAnnotation: (annotationId) =>
+        multimodalBridgeActionsRef.current.handleDeleteCameraAnnotationWithHistory(annotationId),
+      updateCameraAnnotation: (annotationId, before, after) =>
+        multimodalBridgeActionsRef.current.handleUpdateCameraAnnotationWithHistory(
+          annotationId,
+          before,
+          after,
+        ),
+      startChangeCamera2DClass: (annotationId) =>
+        multimodalBridgeActionsRef.current.handleStartChangeCamera2DClass(annotationId),
+    }),
+    [multimodalInspectorCameras, ownerSensorRoleByTrackId, primarySceneTrackIds, primaryTrackIds],
+  );
+
+  useEffect(() => {
+    if (!onMultimodalBridgeChange) return;
+    onMultimodalBridgeChange(multimodalBridge);
+    return () => onMultimodalBridgeChange(null);
+  }, [multimodalBridge, onMultimodalBridgeChange]);
+
   useEffect(() => {
     if (!onSelectionCardChange || playbackActive) return;
     if (multiBoxSelected) {
@@ -3421,10 +4042,61 @@ export function ThreeDWorkbench({
       });
       return;
     }
+    if (selectedCameraAnn && selectedCameraOwnership && selectedCameraAnn.sensor_role) {
+      const role = selectedCameraAnn.sensor_role;
+      const locked = Boolean(selectedCameraAnn.is_locked);
+      const hidden = Boolean(selectedCameraAnn.is_hidden);
+      const editable = !readOnly && !locked;
+      const ann = selectedCameraAnn;
+      onSelectionCardChange({
+        kind: "camera_2d",
+        readOnly,
+        annotation: ann,
+        cameraRole: role,
+        cameraName: cameraNameByRole.get(role) ?? role,
+        ownership: selectedCameraOwnership,
+        selectedEditable: editable,
+        selectedLocked: locked,
+        selectedHidden: hidden,
+        attributeSchema: selectedCameraAttributeSchema,
+        available3DTracks,
+        onUpdateVisibility: (vis) =>
+          void camera2DSelectionActionsRef.current.handleUpdateCameraVisibility(ann, vis),
+        onConfirmCalibration: () =>
+          void camera2DSelectionActionsRef.current.handleConfirmCameraCalibration(ann),
+        onLinkTrack: (targetSceneTrackId) =>
+          void camera2DSelectionActionsRef.current.handleLinkCameraTrack(ann, targetSceneTrackId),
+        onChangeAttributes: (attributes) =>
+          void camera2DSelectionActionsRef.current.handleUpdateCameraAnnotationWithHistory(
+            ann.id,
+            { attributes: ann.attributes ?? {} },
+            { attributes },
+          ),
+        onStartChangeClass: () =>
+          camera2DSelectionActionsRef.current.handleStartChangeCamera2DClass(ann.id),
+        onToggleLock: () =>
+          void camera2DSelectionActionsRef.current.handleUpdateCameraAnnotationWithHistory(
+            ann.id,
+            { is_locked: locked },
+            { is_locked: !locked },
+          ),
+        onToggleHidden: () =>
+          void camera2DSelectionActionsRef.current.handleUpdateCameraAnnotationWithHistory(
+            ann.id,
+            { is_hidden: hidden },
+            { is_hidden: !hidden },
+          ),
+        onDelete: () =>
+          void camera2DSelectionActionsRef.current.handleDeleteCameraAnnotationWithHistory(ann.id),
+      });
+      return;
+    }
     onSelectionCardChange(null);
   }, [
     annotations,
+    available3DTracks,
     boxAttributeSchema,
+    cameraNameByRole,
     fittingSavePending,
     multiBoxSelected,
     onSelectionCardChange,
@@ -3435,6 +4107,9 @@ export function ThreeDWorkbench({
     selectedBoxForCard,
     selectedBoxForm,
     selectedBoxIds,
+    selectedCameraAnn,
+    selectedCameraAttributeSchema,
+    selectedCameraOwnership,
     selectedEditable,
     selectedHidden,
     selectedLocked,
@@ -3491,7 +4166,9 @@ export function ThreeDWorkbench({
         : isSaving ||
             createAnnotation.isPending ||
             deleteAnnotation.isPending ||
+            linkAnnotationTrack.isPending ||
             history.busy ||
+            camera2DHistory.busy ||
             boxCreationSaving
           ? "标注正在保存"
           : saveError || createAnnotation.error || deleteAnnotation.error || boxCreationIssue
@@ -3503,7 +4180,10 @@ export function ThreeDWorkbench({
                   threeDTool === "box" ||
                   threeDTool === "point-mask"
                 ? "请先完成或取消绘制，再切回选择工具"
-                : calibrationSheetOpen || framePicker || classPickerAnchor
+                : calibrationSheetOpen ||
+                    framePicker ||
+                    classPickerAnchor ||
+                    camera2DClassPickerTarget
                   ? "请先关闭编辑面板"
                   : null);
 
@@ -3906,6 +4586,10 @@ export function ThreeDWorkbench({
               selected2DIds={selectedIds}
               onSelect2DIds={handleCamera2DSelectIds}
               onCursorMove={onCursorMove}
+              primarySceneTrackIds={primarySceneTrackIds}
+              primaryTrackIds={primaryTrackIds}
+              ownerSensorRoleByTrackId={ownerSensorRoleByTrackId}
+              onRecordHistory={camera2DHistory.push}
             />
           </div>
         )}
@@ -4035,6 +4719,40 @@ export function ThreeDWorkbench({
             onCancel={() => setClassPickerAnchor(null)}
           />
         )}
+        {camera2DClassPickerTarget &&
+          (() => {
+            const target = allCameraAnnotations.find(
+              (ann) => ann.id === camera2DClassPickerTarget.annotationId,
+            );
+            if (!target) return null;
+            const unitId = (target.tool_unit_id ??
+              toolUnitForGeometryType(target.geometry.type)) as ToolUnitId;
+            const unitClasses = classesForUnit(toolBindings, unitId);
+            const pickerClasses =
+              unitClasses.length > 0 ? unitClasses : Object.keys(project?.classes_config ?? {});
+            return (
+              <ClassPickerPopover
+                position="fixed"
+                anchor={camera2DClassPickerTarget.anchor}
+                classes={pickerClasses}
+                recent={recentClasses}
+                defaultClass={target.class_name}
+                title="改类别"
+                onPick={(cls) => {
+                  if (cls !== target.class_name) {
+                    void handleUpdateCameraAnnotationWithHistory(
+                      target.id,
+                      { class_name: target.class_name },
+                      { class_name: cls },
+                    );
+                    onRecordRecentClass?.(cls);
+                  }
+                  setCamera2DClassPickerTarget(null);
+                }}
+                onCancel={() => setCamera2DClassPickerTarget(null)}
+              />
+            );
+          })()}
         {framePicker && taskId && (
           <FramePicker
             taskId={taskId}
@@ -4114,6 +4832,9 @@ export function ThreeDWorkbench({
               boxes={boxes}
               highlightedIds={highlightedIds}
               onSelectBox={onSelectBox}
+              cameraAnnotationsByRole={cameraAnnotationsByRole}
+              selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
+              onOpenCamera2D={handleOpenCamera2D}
               bestRole={bestCameraRole}
               getPointPositions={getPointPositions}
               showDepth={depthOn}
@@ -4122,7 +4843,7 @@ export function ThreeDWorkbench({
               enhanceContrast={cameraEnhanceContrast}
               onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
               onMoveToCameraPose={handleMoveToCameraPose}
-              onEnlarge={(role) => handleSelectCanvasView({ mode: "camera-2d", role })}
+              onEnlarge={(role) => handleOpenCamera2D(role)}
               visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
               loading={isLoading && cameras.length === 0}
               error={error && cameras.length === 0 ? "相机数据加载失败" : null}
@@ -4144,6 +4865,8 @@ export function ThreeDWorkbench({
           boxes={boxes}
           highlightedIds={highlightedIds}
           onSelectBox={onSelectBox}
+          cameraAnnotationsByRole={cameraAnnotationsByRole}
+          selectedCameraAnnotationId={selectedCameraAnn?.id ?? null}
           bestCameraRole={bestCameraRole}
           getPointPositions={getPointPositions}
           depthOn={depthOn}
@@ -4157,7 +4880,7 @@ export function ThreeDWorkbench({
           cameraPanels={cameraPanels}
           onCameraPanelPosition={handleCameraPanelPosition}
           onCameraPanelCollapsed={handleCameraPanelCollapsed}
-          onOpenCamera2D={(role) => handleSelectCanvasView({ mode: "camera-2d", role })}
+          onOpenCamera2D={handleOpenCamera2D}
         />
         {qualityPanelOpen && project && manifest?.scene_id && (
           <PointCloudQualityPanel

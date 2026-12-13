@@ -26,9 +26,11 @@ import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDS
 import type { SceneHeaderContext } from "../../playback/playbackDockModel";
 import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
 import type {
+  MultimodalWorkbenchBridge,
   ThreeDHistoryBridge,
   ThreeDTrackActionsBridge,
 } from "../../stages/three-d/ThreeDWorkbench";
+import { getMultimodalCameraRole } from "../useWorkbenchState";
 import type { ThreeDViewportStatusProps } from "../../stages/three-d/ThreeDViewportStatus";
 import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
 import type { ToolUnitId } from "@/constants/toolUnits";
@@ -150,6 +152,12 @@ export interface BuildWorkbenchLayoutPropsParams {
   hasEnabledCamera2DUnits?: boolean;
   onOpenProjectToolSettings?: () => void;
   onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  multimodalBridge?: MultimodalWorkbenchBridge | null;
+  onMultimodalBridgeChange?: (bridge: MultimodalWorkbenchBridge | null) => void;
+  allVisibleTaskAnnotations?: AnnotationResponse[];
+  inspectorUserBoxes?: NonNullable<
+    ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
+  >["userBoxes"];
   recordRecentClass?: (cls: string) => void;
   activeStickySceneTrack: WorkbenchStoreState["stickySceneTrack"];
   onDetachStickySceneTrack: () => void;
@@ -403,6 +411,10 @@ export function buildWorkbenchLayoutProps(
     hasEnabledCamera2DUnits = true,
     onOpenProjectToolSettings,
     onMultimodalCameraRolesChange,
+    multimodalBridge,
+    onMultimodalBridgeChange,
+    allVisibleTaskAnnotations,
+    inspectorUserBoxes,
     recordRecentClass,
     activeStickySceneTrack,
     onDetachStickySceneTrack,
@@ -824,6 +836,7 @@ export function buildWorkbenchLayoutProps(
         onRecordRecentClass: recordRecentClass,
         onReplaceSelected: s.replaceSelected,
         onMultimodalCameraRolesChange,
+        onMultimodalBridgeChange,
         onOpenProjectToolSettings,
         overlays: (
           <WorkbenchStageOverlays
@@ -1238,15 +1251,32 @@ export function buildWorkbenchLayoutProps(
       aiBoxes: modeState.diffMode !== "final" ? imageActions.aiBoxes : [],
       predictionSourceFilter: imageActions.predictionSourceFilter,
       userBoxes:
-        !isVideoTask && sceneTimelineSnapshot
-          ? userBoxes.filter((box) =>
-              shouldShowInManualAnnotationSection(
-                { geometry: { type: box.geometry?.type ?? "bbox" }, track_id: box.track_id },
-                isVideoTask,
-                true,
-              ),
-            )
-          : userBoxes,
+        stageKind === "3d" && multimodalBridge && multimodalBridge.cameras.length > 0
+          ? (inspectorUserBoxes ?? userBoxes)
+          : !isVideoTask && sceneTimelineSnapshot
+            ? userBoxes.filter((box) =>
+                shouldShowInManualAnnotationSection(
+                  { geometry: { type: box.geometry?.type ?? "bbox" }, track_id: box.track_id },
+                  isVideoTask,
+                  true,
+                ),
+              )
+            : userBoxes,
+      multimodal:
+        stageKind === "3d" && multimodalBridge && multimodalBridge.cameras.length > 0
+          ? {
+              cameras: multimodalBridge.cameras,
+              activeCameraRole: getMultimodalCameraRole(s.canvasView),
+              allAnnotations: allVisibleTaskAnnotations ?? visibleAnnotationsData,
+              primarySceneTrackIds: multimodalBridge.primarySceneTrackIds,
+              primaryTrackIds: multimodalBridge.primaryTrackIds,
+              ownerSensorRoleByTrackId: multimodalBridge.ownerSensorRoleByTrackId,
+              onOpenCamera2D: multimodalBridge.openCamera2D,
+              onAdoptProjection: multimodalBridge.adoptProjection,
+              onConfirmCalibration: multimodalBridge.confirmCalibration,
+              onUpdateVisibility: multimodalBridge.updateVisibility,
+            }
+          : null,
       orphanUserBoxIds: orphanAnnotationIds,
       rasterMaskStatusById: imageRasterMasksStatusById,
       onRetryRasterMask: imageRasterMasksRetry,
@@ -1266,10 +1296,45 @@ export function buildWorkbenchLayoutProps(
           ? selectionAndContinuous.enterImageRasterMaskEdit
           : undefined,
       onClearSelection: () => s.setSelectedId(null),
-      onDeleteUserBox: selectionAndContinuous.handleDeleteBox,
-      onChangeUserBoxClass: imageActions.handleStartChangeClass,
+      onDeleteUserBox: (id: string) => {
+        const cameraTarget =
+          stageKind === "3d" && multimodalBridge
+            ? (allVisibleTaskAnnotations ?? visibleAnnotationsData).find(
+                (ann) => ann.id === id && ann.sensor_role != null && ann.sensor_role !== "",
+              )
+            : undefined;
+        if (cameraTarget && multimodalBridge) {
+          void multimodalBridge.deleteCameraAnnotation(id);
+          return;
+        }
+        selectionAndContinuous.handleDeleteBox(id);
+      },
+      onChangeUserBoxClass: (id: string) => {
+        const cameraTarget =
+          stageKind === "3d" && multimodalBridge
+            ? (allVisibleTaskAnnotations ?? visibleAnnotationsData).find(
+                (ann) => ann.id === id && ann.sensor_role != null && ann.sensor_role !== "",
+              )
+            : undefined;
+        if (cameraTarget && multimodalBridge) {
+          multimodalBridge.startChangeCamera2DClass(id);
+          return;
+        }
+        imageActions.handleStartChangeClass(id);
+      },
       onToggleUserBoxFlag: (id: string, flag: "is_locked" | "is_hidden") => {
-        const ann = userBoxes.find((b) => b.id === id);
+        const cameraTarget =
+          stageKind === "3d" && multimodalBridge
+            ? (allVisibleTaskAnnotations ?? visibleAnnotationsData).find(
+                (ann) => ann.id === id && ann.sensor_role != null && ann.sensor_role !== "",
+              )
+            : undefined;
+        if (cameraTarget && multimodalBridge) {
+          const cur = Boolean(cameraTarget[flag]);
+          void multimodalBridge.updateCameraAnnotation(id, { [flag]: cur }, { [flag]: !cur });
+          return;
+        }
+        const ann = (inspectorUserBoxes ?? userBoxes).find((b) => b.id === id);
         if (!ann) return;
         const cur = !!ann[flag];
         imageActions.handlePatchShapeFlag(id, flag, !cur);
@@ -1284,9 +1349,32 @@ export function buildWorkbenchLayoutProps(
                   "bbox",
               ),
           )
-        : toolView.attributeSchema,
+        : selectedAnnotationForPanel?.sensor_role
+          ? attributeSchemaForUnit(
+              currentProject?.tool_bindings,
+              (selectedAnnotationForPanel.tool_unit_id as ToolUnitId | null | undefined) ??
+                toolUnitForGeometryType(selectedAnnotationForPanel.geometry.type),
+            )
+          : toolView.attributeSchema,
       selectedAnnotation: selectedAnnotationForPanel,
-      onUpdateAttributes: handleUpdateAttributes,
+      onUpdateAttributes: (annotationId: string, next: Record<string, unknown>) => {
+        const cameraTarget =
+          stageKind === "3d" && multimodalBridge
+            ? (allVisibleTaskAnnotations ?? visibleAnnotationsData).find(
+                (ann) =>
+                  ann.id === annotationId && ann.sensor_role != null && ann.sensor_role !== "",
+              )
+            : undefined;
+        if (cameraTarget && multimodalBridge) {
+          void multimodalBridge.updateCameraAnnotation(
+            annotationId,
+            { attributes: cameraTarget.attributes ?? {} },
+            { attributes: next },
+          );
+          return;
+        }
+        handleUpdateAttributes?.(annotationId, next);
+      },
       onBulkUpdateAttributes,
       hasMorePredictions,
       isFetchingMorePredictions,
@@ -1322,7 +1410,13 @@ export function buildWorkbenchLayoutProps(
                 selectedTrackId={selectedAnnotationForPanel?.track_id ?? null}
                 selectedId={s.selectedId}
                 selectedIds={s.selectedIds}
-                currentFrameAnnotations={visibleAnnotationsData}
+                currentFrameAnnotations={
+                  stageKind === "3d"
+                    ? (allVisibleTaskAnnotations ?? visibleAnnotationsData).filter(
+                        (ann) => ann.sensor_role == null || ann.sensor_role === "",
+                      )
+                    : visibleAnnotationsData
+                }
                 frameFilter={frameFilter}
                 collapsed={s.trackSectionCollapsed}
                 onToggleCollapsed={() => s.setTrackSectionCollapsed(!s.trackSectionCollapsed)}

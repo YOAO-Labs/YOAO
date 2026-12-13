@@ -149,10 +149,13 @@ export function buildSelectionCard(
   if (!selectionCardEligible || selectionCount < 1) return null;
   if (stageKind === "3d" && !threeDSelectionCard && !selectedAiBox) return null;
   const multi = selectionCount > 1;
-  const trackNum = selectedAnnotationForPanel?.track_id
-    ? sceneTrackNumbers?.get(selectedAnnotationForPanel.track_id)
-    : undefined;
-  const baseTitle = selectedAiBox?.cls ?? selectedAnnotationForPanel?.class_name ?? "选中标注";
+  const activeAnn =
+    selectedAnnotationForPanel ??
+    (threeDSelectionCard && threeDSelectionCard.kind !== "multi-box"
+      ? threeDSelectionCard.annotation
+      : null);
+  const trackNum = activeAnn?.track_id ? sceneTrackNumbers?.get(activeAnn.track_id) : undefined;
+  const baseTitle = selectedAiBox?.cls ?? activeAnn?.class_name ?? "选中标注";
   const title = multi
     ? `${selectionCount} 个已选中 · 批量`
     : trackNum != null

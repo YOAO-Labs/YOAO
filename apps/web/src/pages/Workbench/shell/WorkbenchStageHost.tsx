@@ -69,6 +69,7 @@ import type { RasterResourceCoordinator } from "../stage/shared/rasterResourceCo
 import type { TrackWorkbenchOpenRequest } from "./TrackWorkbenchPanel";
 import type { ThreeDSelectionCardModel } from "./selectionCard/ThreeDSelectionCardContent";
 import type {
+  MultimodalWorkbenchBridge,
   ThreeDHistoryBridge,
   ThreeDTrackActionsBridge,
 } from "../stages/three-d/ThreeDWorkbench";
@@ -193,6 +194,7 @@ interface WorkbenchStageHostCommonProps {
   onRecordRecentClass?: (cls: string) => void;
   onReplaceSelected?: (ids: string[]) => void;
   onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  onMultimodalBridgeChange?: (bridge: MultimodalWorkbenchBridge | null) => void;
   onOpenProjectToolSettings?: () => void;
 }
 
@@ -464,6 +466,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       onRecordRecentClass,
       onReplaceSelected,
       onMultimodalCameraRolesChange,
+      onMultimodalBridgeChange,
       onOpenProjectToolSettings,
     } = common;
     const [ImageWorkbench] = useState(() => getLoadedImageWorkbench() ?? LazyImageWorkbench);
@@ -681,6 +684,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onReplaceSelected={onReplaceSelected}
             onCursorMove={onCursorMove}
             onMultimodalCameraRolesChange={onMultimodalCameraRolesChange}
+            onMultimodalBridgeChange={onMultimodalBridgeChange}
             onOpenProjectToolSettings={onOpenProjectToolSettings}
           />
         ) : stageKind === "video" ? (

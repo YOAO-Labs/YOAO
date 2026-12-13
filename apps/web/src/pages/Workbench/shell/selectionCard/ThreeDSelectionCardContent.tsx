@@ -10,6 +10,10 @@ import { PSR_GROUPS, type PsrField } from "../../stages/three-d/ThreeDWorkbench.
 import { getTrackColor } from "../../stage/colors";
 import { AttributeForm } from "../AttributeForm";
 import { ActionBar } from "./ActionBar";
+import {
+  Camera2DSelectionCardContent,
+  type Camera2DSelectionCardModel,
+} from "./Camera2DSelectionCardContent";
 import { IdentityHeader, annotationSourceKind } from "./IdentityHeader";
 import { MetaFooter } from "./MetaFooter";
 import { MetricGrid } from "./MetricGrid";
@@ -86,7 +90,8 @@ export type ThreeDSelectionCardModel =
       onToggleLock: () => void;
       onToggleHidden: () => void;
       onDeletePointMask: (ann: AnnotationResponse) => void;
-    };
+    }
+  | Camera2DSelectionCardModel;
 
 export interface ThreeDSelectionCardContentProps {
   model: ThreeDSelectionCardModel;
@@ -113,6 +118,9 @@ export function ThreeDSelectionCardContent({
   onClearSelection,
   onOpenTrackWorkbench,
 }: ThreeDSelectionCardContentProps) {
+  if (model.kind === "camera_2d") {
+    return <Camera2DSelectionCardContent model={model} />;
+  }
   if (model.kind === "multi-box") {
     return (
       <ScrollArea className={BODY_CLASS}>

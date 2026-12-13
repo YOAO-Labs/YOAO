@@ -1,6 +1,6 @@
 import type { ToolBindings } from "@/api/projects";
 import { CAMERA_2D_VECTOR_TOOL_UNIT_IDS } from "@/constants/toolUnits";
-import type { AnnotationResponse, PointCloudCameraOut } from "@/types";
+import type { AnnotationResponse, PointCloudCameraOut, SensorVisibility } from "@/types";
 
 export interface PartitionedMultimodalAnnotations {
   primaryAnnotations: AnnotationResponse[];
@@ -109,4 +109,54 @@ export function hasEnabledCamera2DToolUnits(
 ): boolean {
   if (!toolBindings) return false;
   return CAMERA_2D_VECTOR_TOOL_UNIT_IDS.some((unitId) => Boolean(toolBindings[unitId]?.enabled));
+}
+
+export const CAMERA_2D_GEOMETRY_LABELS: Readonly<Record<string, string>> = {
+  bbox: "矩形框",
+  rotated_bbox: "旋转框",
+  polygon: "多边形",
+  multi_polygon: "多面",
+  polyline: "折线",
+  keypoint: "关键点",
+};
+
+export function camera2DGeometryLabel(geometryType: string): string {
+  return CAMERA_2D_GEOMETRY_LABELS[geometryType] ?? geometryType;
+}
+
+export const SENSOR_VISIBILITY_OPTIONS: ReadonlyArray<{
+  value: SensorVisibility;
+  label: string;
+}> = [
+  { value: "visible", label: "可见" },
+  { value: "occluded", label: "遮挡" },
+  { value: "truncated", label: "截断" },
+  { value: "unknown", label: "未知" },
+];
+
+export type Camera2DOwnershipKind = "linked-3d" | "standalone-track" | "standalone-frame";
+
+export function resolveCamera2DOwnershipKind(
+  annotation: Pick<AnnotationResponse, "scene_track_id" | "track_id" | "sensor_role">,
+  primarySceneTrackIds: ReadonlySet<string>,
+  primaryTrackIds?: ReadonlySet<string>,
+  ownerSensorRoleByTrackId?: ReadonlyMap<string, string | null>,
+): Camera2DOwnershipKind {
+  if (annotation.scene_track_id && primarySceneTrackIds.has(annotation.scene_track_id)) {
+    return "linked-3d";
+  }
+  if (annotation.track_id) {
+    if (primaryTrackIds?.has(annotation.track_id)) {
+      return "linked-3d";
+    }
+    if (ownerSensorRoleByTrackId?.has(annotation.track_id)) {
+      return ownerSensorRoleByTrackId.get(annotation.track_id) == null
+        ? "linked-3d"
+        : "standalone-track";
+    }
+  }
+  if (annotation.scene_track_id || annotation.track_id) {
+    return "standalone-track";
+  }
+  return "standalone-frame";
 }

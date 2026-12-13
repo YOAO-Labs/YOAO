@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import {
   tasksApi,
+  type AnnotationLinkTrackPayload,
   type AnnotationPayload,
   type AnnotationUpdatePayload,
   type TaskListParams,
@@ -720,6 +721,86 @@ export function useUpdateAnnotation(
     UseMutationResult<AnnotationResponse, Error, UpdateAnnotationInput, UpdateAnnotationContext>,
     "mutate" | "mutateAsync"
   > & { mutate: typeof mutate; mutateAsync: typeof mutateAsync };
+}
+
+interface LinkAnnotationTrackInput {
+  annotationId: string;
+  payload: AnnotationLinkTrackPayload;
+}
+
+interface SubmittedLinkAnnotationTrack extends LinkAnnotationTrackInput, AnnotationMutationOwner {
+  taskId: string | undefined;
+  videoSegmentId: string | null | undefined;
+  includeCameraMembers: boolean;
+}
+
+export function useLinkAnnotationTrack(
+  taskId: string | undefined,
+  videoSegmentId?: string | null,
+  options?: { includeCameraMembers?: boolean },
+) {
+  const includeCameraMembers = options?.includeCameraMembers ?? false;
+  const qc = useQueryClient();
+  const mutation = useMutation<AnnotationResponse, Error, SubmittedLinkAnnotationTrack>({
+    mutationKey: ["annotation-write", taskId],
+    networkMode: "always",
+    mutationFn: (variables) => {
+      if (!variables.taskId) throw new Error("No task selected");
+      if (!isCurrentAnnotationMutationOwner(variables)) {
+        throw new AnnotationMutationOwnerChangedError();
+      }
+      return tasksApi.linkAnnotationTrack(
+        variables.taskId,
+        variables.annotationId,
+        variables.payload,
+      );
+    },
+    onSuccess: (annotation, variables) => {
+      if (!isCurrentAnnotationMutationOwner(variables)) return;
+      const queryKey = annotationQueryKey(
+        variables.taskId,
+        variables.videoSegmentId,
+        variables.includeCameraMembers,
+      );
+      qc.setQueryData<AnnotationResponse[]>(queryKey, (old) =>
+        (old ?? []).map((item) => (item.id === annotation.id ? annotation : item)),
+      );
+    },
+    onSettled: (_data, _err, variables) => {
+      if (!isCurrentAnnotationMutationOwner(variables)) return;
+      const queryKey = annotationQueryKey(
+        variables.taskId,
+        variables.videoSegmentId,
+        variables.includeCameraMembers,
+      );
+      qc.invalidateQueries({ queryKey });
+      qc.invalidateQueries({ queryKey: ["scene-timeline"] });
+    },
+  });
+
+  const { mutateAsync: runMutation } = mutation;
+  const mutateAsync = useCallback(
+    (input: LinkAnnotationTrackInput) =>
+      runMutation({
+        ...input,
+        taskId,
+        videoSegmentId,
+        includeCameraMembers,
+        ...captureAnnotationMutationOwner(),
+      }),
+    [includeCameraMembers, runMutation, taskId, videoSegmentId],
+  );
+  const mutate = useCallback(
+    (input: LinkAnnotationTrackInput) => {
+      void mutateAsync(input).catch(() => undefined);
+    },
+    [mutateAsync],
+  );
+  return {
+    ...mutation,
+    mutate,
+    mutateAsync,
+  };
 }
 
 export function useSubmitTask() {

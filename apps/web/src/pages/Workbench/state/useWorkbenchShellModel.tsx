@@ -66,6 +66,7 @@ import type { SceneHeaderContext } from "../playback/playbackDockModel";
 import type { SceneTimelineSnapshot } from "../playback/sceneTrackContext";
 import { syncStableSceneTrackNumbers } from "../stages/three-d/geometry/sceneTrackNumbers";
 import type {
+  MultimodalWorkbenchBridge,
   ThreeDHistoryBridge,
   ThreeDTrackActionsBridge,
 } from "../stages/three-d/ThreeDWorkbench";
@@ -622,6 +623,7 @@ export function useWorkbenchShellModel({
   const [threeDHistoryBridge, setThreeDHistoryBridge] = useState<ThreeDHistoryBridge | null>(null);
   const [threeDTrackActionsBridge, setThreeDTrackActionsBridge] =
     useState<ThreeDTrackActionsBridge | null>(null);
+  const [multimodalBridge, setMultimodalBridge] = useState<MultimodalWorkbenchBridge | null>(null);
   const [threeDSelectionCard, setThreeDSelectionCard] = useState<ThreeDSelectionCardModel | null>(
     null,
   );
@@ -891,14 +893,18 @@ export function useWorkbenchShellModel({
     { includeCameraMembers: includeCameraMembersForTask },
   );
   const unscopedAnnotationsData = qualityPreviewAnnotations ?? scopedAnnotationsData;
+  const allTaskAnnotations = useMemo(
+    () => annotationsForTask(unscopedAnnotationsData, taskId),
+    [taskId, unscopedAnnotationsData],
+  );
   const annotationsData = useMemo(() => {
-    const forTask = annotationsForTask(unscopedAnnotationsData, taskId);
+    const forTask = allTaskAnnotations;
     if (!forTask || stageKind !== "3d") return forTask;
     if (isCamera2DActive && multimodalCameraRole) {
       return forTask.filter((ann) => ann.sensor_role === multimodalCameraRole);
     }
     return forTask.filter((ann) => ann.sensor_role == null || ann.sensor_role === "");
-  }, [isCamera2DActive, multimodalCameraRole, stageKind, taskId, unscopedAnnotationsData]);
+  }, [allTaskAnnotations, isCamera2DActive, multimodalCameraRole, stageKind]);
   const annotationsRef = useRef<AnnotationResponse[]>([]);
   annotationsRef.current = annotationsData ?? [];
   const activeSceneId = sceneTimelineSnapshot?.sceneId ?? sceneHeaderContext?.sceneId ?? null;
@@ -998,26 +1004,40 @@ export function useWorkbenchShellModel({
     () => (currentProject ? new Set(Object.keys(currentProject.classes_config ?? {})) : null),
     [currentProject],
   );
-  const orphanAnnotationIds = useMemo(
-    () =>
-      new Set(
-        (annotationsData ?? [])
-          .filter(
-            (ann) =>
-              projectClassNames != null &&
-              ann.class_name !== UNKNOWN_CLASS &&
-              !projectClassNames.has(ann.class_name),
-          )
-          .map((ann) => ann.id),
-      ),
-    [annotationsData, projectClassNames],
-  );
+  const orphanAnnotationIds = useMemo(() => {
+    const source = stageKind === "3d" ? (allTaskAnnotations ?? []) : (annotationsData ?? []);
+    return new Set(
+      source
+        .filter(
+          (ann) =>
+            projectClassNames != null &&
+            ann.class_name !== UNKNOWN_CLASS &&
+            !projectClassNames.has(ann.class_name),
+        )
+        .map((ann) => ann.id),
+    );
+  }, [allTaskAnnotations, annotationsData, projectClassNames, stageKind]);
   const visibleAnnotationsData = useMemo(
     () =>
       hideOrphanAnnotations
         ? (annotationsData ?? []).filter((ann) => !orphanAnnotationIds.has(ann.id))
         : (annotationsData ?? []),
     [annotationsData, hideOrphanAnnotations, orphanAnnotationIds],
+  );
+  const allVisibleTaskAnnotations = useMemo(
+    () =>
+      stageKind === "3d"
+        ? hideOrphanAnnotations
+          ? (allTaskAnnotations ?? []).filter((ann) => !orphanAnnotationIds.has(ann.id))
+          : (allTaskAnnotations ?? [])
+        : visibleAnnotationsData,
+    [
+      allTaskAnnotations,
+      hideOrphanAnnotations,
+      orphanAnnotationIds,
+      stageKind,
+      visibleAnnotationsData,
+    ],
   );
   const visibleAnnotationIds = useMemo(
     () => new Set(visibleAnnotationsData.map((annotation) => annotation.id)),
@@ -1130,6 +1150,12 @@ export function useWorkbenchShellModel({
         .map((a) => annotationToBox(a, occludedKeys)),
     [visibleAnnotationsData, isVideoTask, occludedKeys],
   );
+  const inspectorUserBoxes = useMemo(() => {
+    if (stageKind === "3d" && multimodalBridge && multimodalBridge.cameras.length > 0) {
+      return allVisibleTaskAnnotations.map((a) => annotationToBox(a, occludedKeys));
+    }
+    return userBoxes;
+  }, [allVisibleTaskAnnotations, multimodalBridge, occludedKeys, stageKind, userBoxes]);
   const rasterMaskSelectedIds = useMemo(
     () => new Set(s.selectedIds.length > 0 ? s.selectedIds : s.selectedId ? [s.selectedId] : []),
     [s.selectedId, s.selectedIds],
@@ -1987,8 +2013,8 @@ export function useWorkbenchShellModel({
 
   const selectedAnnotationForPanel = useMemo<AnnotationResponse | null>(() => {
     if (!s.selectedId || s.selectedIds.length > 1) return null;
-    return visibleAnnotationsData.find((a) => a.id === s.selectedId) ?? null;
-  }, [s.selectedId, s.selectedIds.length, visibleAnnotationsData]);
+    return allVisibleTaskAnnotations.find((a) => a.id === s.selectedId) ?? null;
+  }, [allVisibleTaskAnnotations, s.selectedId, s.selectedIds.length]);
 
   const videoCommentAnchor = useMemo<AnnotationCommentAnchor | null>(() => {
     const ann = selectedAnnotationForPanel;
@@ -2337,9 +2363,9 @@ export function useWorkbenchShellModel({
     return syncStableSceneTrackNumbers(
       sceneTrackRegistryRef.current.map,
       sceneTimelineSnapshot?.tracks,
-      visibleAnnotationsData.map((ann) => ann.track_id ?? "").filter(Boolean),
+      allVisibleTaskAnnotations.map((ann) => ann.track_id ?? "").filter(Boolean),
     );
-  }, [sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks, visibleAnnotationsData]);
+  }, [allVisibleTaskAnnotations, sceneTimelineSnapshot?.sceneId, sceneTimelineSnapshot?.tracks]);
 
   const selectionCardEligible =
     stageKind === "image" || stageKind === "video" || stageKind === "3d";
@@ -2718,6 +2744,10 @@ export function useWorkbenchShellModel({
     hasEnabledCamera2DUnits,
     onOpenProjectToolSettings: handleOpenProjectToolSettings,
     onMultimodalCameraRolesChange: handleMultimodalCameraRolesChange,
+    multimodalBridge,
+    onMultimodalBridgeChange: setMultimodalBridge,
+    allVisibleTaskAnnotations,
+    inspectorUserBoxes,
     recordRecentClass,
     activeStickySceneTrack,
     onDetachStickySceneTrack: () => s.setStickySceneTrack(null),

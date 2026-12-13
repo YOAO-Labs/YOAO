@@ -5,7 +5,7 @@ import { Contrast, Crosshair, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
-import type { SensorCalibration } from "@/types";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 
 import CameraProjectionView from "./CameraProjectionView";
 import { cameraAnchor, type Anchor } from "./geometry/cameraAnchor";
@@ -29,6 +29,9 @@ export interface CameraDockPanelProps {
   boxes: SceneBox[];
   highlightedIds: Set<string>;
   onSelectBox: (id: string | null, opts?: { shift?: boolean }) => void;
+  cameraAnnotationsByRole?: Readonly<Record<string, readonly AnnotationResponse[]>>;
+  selectedCameraAnnotationId?: string | null;
+  onOpenCamera2D?: (role: string, annotationId?: string) => void;
   bestRole?: string | null;
   getPointPositions?: () => Float32Array;
   showDepth?: boolean;
@@ -56,6 +59,7 @@ const CAMERA_DIRECTIONS: Record<Anchor, string> = {
   overflow: "其他朝向",
 };
 const CAMERA_ORDER = Object.keys(CAMERA_DIRECTIONS) as Anchor[];
+const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
 
 export const CameraDockPanel = memo(function CameraDockPanel({
   cameras,
@@ -65,6 +69,9 @@ export const CameraDockPanel = memo(function CameraDockPanel({
   boxes,
   highlightedIds,
   onSelectBox,
+  cameraAnnotationsByRole,
+  selectedCameraAnnotationId = null,
+  onOpenCamera2D,
   bestRole,
   getPointPositions,
   showDepth,
@@ -212,6 +219,11 @@ export const CameraDockPanel = memo(function CameraDockPanel({
                   boxes={boxes}
                   highlightedIds={highlightedIds}
                   onSelectBox={onSelectBox}
+                  cameraAnnotations={
+                    cameraAnnotationsByRole?.[camera.role] ?? EMPTY_CAMERA_ANNOTATIONS
+                  }
+                  selectedCameraAnnotationId={selectedCameraAnnotationId}
+                  onOpenCamera2D={onOpenCamera2D ?? (onEnlarge ? (r) => onEnlarge(r) : undefined)}
                   bestForSelected={camera.role === bestRole}
                   getPointPositions={getPointPositions}
                   showDepth={showDepth}

@@ -3,7 +3,7 @@ import { useStore } from "zustand";
 import { Layer, Rect } from "react-konva";
 import { clsx } from "clsx";
 import type { ProjectRenderingConfig, ToolBindings } from "@/api/projects";
-import type { AnnotationPayload } from "@/api/tasks";
+import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateAnnotation, useDeleteAnnotation, useUpdateAnnotation } from "@/hooks/useTasks";
@@ -50,7 +50,8 @@ import {
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import { Camera3DProjectionKonvaLayer } from "./Camera3DProjectionKonvaLayer";
 import { normalizeRect, type SeedRect } from "./geometry/frustum";
-import { hasEnabledCamera2DToolUnits } from "./multimodalAnnotations";
+import { hasEnabledCamera2DToolUnits, resolveCamera2DOwnershipKind } from "./multimodalAnnotations";
+import type { Camera2DHistoryCommand } from "./useCamera2DHistory";
 import type { SceneBox } from "./PointCloudScene";
 import { useCameraOriginalImage } from "./useCameraOriginalImage";
 
@@ -89,6 +90,29 @@ export interface Camera2DStageProps {
   selected2DIds: string[];
   onSelect2DIds: (ids: string[]) => void;
   onCursorMove?: (pt: { x: number; y: number } | null) => void;
+  primarySceneTrackIds?: ReadonlySet<string>;
+  primaryTrackIds?: ReadonlySet<string>;
+  ownerSensorRoleByTrackId?: ReadonlyMap<string, string | null>;
+  onRecordHistory?: (command: Camera2DHistoryCommand) => void;
+}
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+function buildBeforeUpdatePayload(
+  target: AnnotationResponse,
+  patch: AnnotationUpdatePayload,
+): AnnotationUpdatePayload {
+  const before: AnnotationUpdatePayload = {};
+  if (patch.geometry !== undefined) before.geometry = target.geometry;
+  if (patch.class_name !== undefined) before.class_name = target.class_name;
+  if (patch.attributes !== undefined) before.attributes = target.attributes ?? {};
+  if (patch.is_locked !== undefined) before.is_locked = Boolean(target.is_locked);
+  if (patch.is_hidden !== undefined) before.is_hidden = Boolean(target.is_hidden);
+  if (patch.z_order !== undefined) before.z_order = target.z_order ?? 0;
+  if (patch.sensor_visibility !== undefined) {
+    before.sensor_visibility = target.sensor_visibility ?? "visible";
+  }
+  return before;
 }
 
 interface SeedDragState {
@@ -144,6 +168,10 @@ function Camera2DStageImpl({
   selected2DIds,
   onSelect2DIds,
   onCursorMove,
+  primarySceneTrackIds = EMPTY_STRING_SET,
+  primaryTrackIds,
+  ownerSensorRoleByTrackId,
+  onRecordHistory,
 }: Camera2DStageProps) {
   const pushToast = useToastStore((state) => state.push);
   const calibrated = Boolean(camera.calibration);
@@ -254,12 +282,14 @@ function Camera2DStageImpl({
       const geomType = payload.geometry.type;
       const temporalScope: SceneTemporalScope =
         inScene && SCENE_TRACK_2D_GEOMETRY_TYPES.has(geomType) ? camera2DTemporalScope : "frame";
-      const created = await createAnnotation.mutateAsync({
+      const fullPayload: AnnotationPayload = {
         ...payload,
         sensor_role: camera.role,
         sensor_visibility: "visible",
         temporal_scope: temporalScope,
-      });
+      };
+      const created = await createAnnotation.mutateAsync(fullPayload);
+      onRecordHistory?.({ kind: "create", annotationId: created.id, payload: fullPayload });
       onRecordRecentClass(payload.class_name);
       onSetActiveClass(payload.class_name);
       onSelect2DIds([created.id]);
@@ -270,6 +300,7 @@ function Camera2DStageImpl({
       camera2DTemporalScope,
       createAnnotation,
       inScene,
+      onRecordHistory,
       onRecordRecentClass,
       onSelect2DIds,
       onSetActiveClass,
@@ -436,12 +467,22 @@ function Camera2DStageImpl({
   );
 
   const patchCameraAnnotation = useCallback(
-    (id: string, payload: Parameters<typeof updateAnnotation.mutate>[0]["payload"]) => {
+    (id: string, payload: AnnotationUpdatePayload) => {
       const target = annotationById.get(id);
-      const etag = target?.version != null ? `W/"${target.version}"` : undefined;
+      if (!target) return;
+      const before = buildBeforeUpdatePayload(target, payload);
+      const etag = target.version != null ? `W/"${target.version}"` : undefined;
       updateAnnotation.mutate(
         { annotationId: id, payload, etag },
         {
+          onSuccess: () => {
+            onRecordHistory?.({
+              kind: "update",
+              annotationId: id,
+              before,
+              after: payload,
+            });
+          },
           onError: (err) => {
             pushToast({
               msg: err instanceof Error ? err.message : "更新 2D 标注失败",
@@ -451,14 +492,23 @@ function Camera2DStageImpl({
         },
       );
     },
-    [annotationById, pushToast, updateAnnotation],
+    [annotationById, onRecordHistory, pushToast, updateAnnotation],
   );
 
   const handleDeleteBox = useCallback(
     (id: string) => {
       if (readOnly) return;
+      const target = annotationById.get(id);
+      if (!target) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        target,
+        primarySceneTrackIds,
+        primaryTrackIds,
+        ownerSensorRoleByTrackId,
+      );
       deleteAnnotation.mutate(id, {
         onSuccess: () => {
+          onRecordHistory?.({ kind: "delete", annotation: target, ownership });
           onSelect2DIds(selected2DIds.filter((item) => item !== id));
         },
         onError: (err) => {
@@ -469,7 +519,18 @@ function Camera2DStageImpl({
         },
       });
     },
-    [deleteAnnotation, onSelect2DIds, pushToast, readOnly, selected2DIds],
+    [
+      annotationById,
+      deleteAnnotation,
+      onRecordHistory,
+      onSelect2DIds,
+      ownerSensorRoleByTrackId,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      pushToast,
+      readOnly,
+      selected2DIds,
+    ],
   );
 
   const handleCommitMove = useCallback(
@@ -623,6 +684,16 @@ function Camera2DStageImpl({
       const box = userBoxById.get(id);
       const raw = annotationById.get(id);
       if (!box || !raw) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        raw,
+        primarySceneTrackIds,
+        primaryTrackIds,
+        ownerSensorRoleByTrackId,
+      );
+      if (ownership === "linked-3d") {
+        pushToast({ msg: "已关联 3D 轨迹，请在 3D 框上修改类别", kind: "warning" });
+        return;
+      }
       const unitId = raw.tool_unit_id ?? toolUnitForGeometryType(raw.geometry.type);
       setEditingClass({
         annotationId: id,
@@ -631,7 +702,15 @@ function Camera2DStageImpl({
         toolUnitId: unitId,
       });
     },
-    [annotationById, readOnly, userBoxById],
+    [
+      annotationById,
+      ownerSensorRoleByTrackId,
+      primarySceneTrackIds,
+      primaryTrackIds,
+      pushToast,
+      readOnly,
+      userBoxById,
+    ],
   );
 
   const handleSelectBox = useCallback(
@@ -1344,6 +1423,9 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.fitTick === next.fitTick &&
     prev.recentClasses === next.recentClasses &&
     prev.boxPlaceClass === next.boxPlaceClass &&
-    prev.selected2DIds === next.selected2DIds
+    prev.selected2DIds === next.selected2DIds &&
+    prev.primarySceneTrackIds === next.primarySceneTrackIds &&
+    prev.primaryTrackIds === next.primaryTrackIds &&
+    prev.ownerSensorRoleByTrackId === next.ownerSensorRoleByTrackId
   );
 });

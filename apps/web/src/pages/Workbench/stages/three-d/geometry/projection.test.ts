@@ -4,6 +4,9 @@ import { psrToCorners } from "./box3d";
 import {
   BOX_EDGES,
   cameraPoseFromCalibration,
+  computeBboxResidual,
+  normalizedBboxFromGeometry,
+  projectBoxToNormalizedBbox,
   projectPoints,
   unprojectPixelAtDepth,
 } from "./projection";
@@ -260,5 +263,124 @@ describe("cameraPoseFromCalibration", () => {
     expect(projected.depths[0]).toBeCloseTo(10, 4);
     expect(projected.pixels[0][0]).toBeCloseTo(FRONT_CALIB.intrinsic[2], 3);
     expect(projected.pixels[0][1]).toBeCloseTo(FRONT_CALIB.intrinsic[5], 3);
+  });
+});
+
+describe("projectBoxToNormalizedBbox, computeBboxResidual, and normalizedBboxFromGeometry", () => {
+  const KITTI_CALIB: SensorCalibration = {
+    extrinsic: [
+      0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1,
+    ] as unknown as SensorCalibration["extrinsic"],
+    intrinsic: [800, 0, 640, 0, 800, 360, 0, 0, 1] as unknown as SensorCalibration["intrinsic"],
+  };
+
+  it("projects an in-frame 3D box to exact normalized bbox and rejects behind-camera boxes", () => {
+    const projected = projectBoxToNormalizedBbox(
+      { center: [10, 0, 0], size: [4, 2, 2], rotation: [0, 0, 0] },
+      KITTI_CALIB,
+      1280,
+      720,
+    );
+    expect(projected).not.toBeNull();
+    expect(projected!.x).toBeCloseTo(540 / 1280, 6);
+    expect(projected!.y).toBeCloseTo(260 / 720, 6);
+    expect(projected!.w).toBeCloseTo(200 / 1280, 6);
+    expect(projected!.h).toBeCloseTo(200 / 720, 6);
+
+    const behind = projectBoxToNormalizedBbox(
+      { center: [-10, 0, 0], size: [4, 2, 2], rotation: [0, 0, 0] },
+      KITTI_CALIB,
+      1280,
+      720,
+    );
+    expect(behind).toBeNull();
+  });
+
+  it("computes IoU and max edge pixel residual accurately", () => {
+    const projected = { x: 540 / 1280, y: 260 / 720, w: 200 / 1280, h: 200 / 720 };
+    const manual = { x: 540 / 1280, y: 260 / 720, w: 220 / 1280, h: 200 / 720 };
+    const res = computeBboxResidual(manual, projected, 1280, 720);
+    expect(res.iou).toBeCloseTo(200 / 220, 5);
+    expect(res.maxEdgePx).toBe(20);
+  });
+
+  it("extracts normalized bounding envelopes from all 6 2D geometry types", () => {
+    expect(normalizedBboxFromGeometry({ type: "bbox", x: 0.1, y: 0.2, w: 0.3, h: 0.4 })).toEqual({
+      x: 0.1,
+      y: 0.2,
+      w: 0.3,
+      h: 0.4,
+    });
+    const rotated = normalizedBboxFromGeometry({
+      type: "rotated_bbox",
+      cx: 0.5,
+      cy: 0.5,
+      w: 0.2,
+      h: 0.1,
+      angle: 0,
+    });
+    expect(rotated).not.toBeNull();
+    expect(rotated!.x).toBeCloseTo(0.4, 6);
+    expect(rotated!.y).toBeCloseTo(0.45, 6);
+    expect(rotated!.w).toBeCloseTo(0.2, 6);
+    expect(rotated!.h).toBeCloseTo(0.1, 6);
+    const poly = normalizedBboxFromGeometry({
+      type: "polygon",
+      points: [
+        [0.1, 0.2],
+        [0.4, 0.2],
+        [0.2, 0.6],
+      ],
+    });
+    expect(poly!.x).toBeCloseTo(0.1, 6);
+    expect(poly!.y).toBeCloseTo(0.2, 6);
+    expect(poly!.w).toBeCloseTo(0.3, 6);
+    expect(poly!.h).toBeCloseTo(0.4, 6);
+    const mpoly = normalizedBboxFromGeometry({
+      type: "multi_polygon",
+      polygons: [
+        {
+          type: "polygon",
+          points: [
+            [0.2, 0.3],
+            [0.5, 0.7],
+          ],
+        },
+      ],
+    });
+    expect(mpoly!.x).toBeCloseTo(0.2, 6);
+    expect(mpoly!.y).toBeCloseTo(0.3, 6);
+    expect(mpoly!.w).toBeCloseTo(0.3, 6);
+    expect(mpoly!.h).toBeCloseTo(0.4, 6);
+    const line = normalizedBboxFromGeometry({
+      type: "polyline",
+      points: [
+        [0.1, 0.1],
+        [0.6, 0.5],
+      ],
+    });
+    expect(line!.x).toBeCloseTo(0.1, 6);
+    expect(line!.y).toBeCloseTo(0.1, 6);
+    expect(line!.w).toBeCloseTo(0.5, 6);
+    expect(line!.h).toBeCloseTo(0.4, 6);
+    const kp = normalizedBboxFromGeometry({
+      type: "keypoint",
+      points: [
+        { x: 0.2, y: 0.3, v: 2 },
+        { x: 0.4, y: 0.5, v: 2 },
+      ],
+    });
+    expect(kp!.x).toBeCloseTo(0.2, 6);
+    expect(kp!.y).toBeCloseTo(0.3, 6);
+    expect(kp!.w).toBeCloseTo(0.2, 6);
+    expect(kp!.h).toBeCloseTo(0.2, 6);
+    expect(
+      normalizedBboxFromGeometry({
+        type: "box_3d",
+        center: [0, 0, 0],
+        size: [1, 1, 1],
+        rotation: [0, 0, 0],
+      }),
+    ).toBeNull();
   });
 });

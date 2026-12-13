@@ -1,5 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AnnotationResponse, SensorCalibration } from "@/types";
 
 const { acquireBitmapMock, getBitmapSyncMock } = vi.hoisted(() => ({
   acquireBitmapMock: vi.fn(),
@@ -49,12 +50,21 @@ describe("CameraProjectionView zero-flicker retention", () => {
           setTransform: vi.fn(),
           clearRect: vi.fn(),
           beginPath: vi.fn(),
+          closePath: vi.fn(),
           moveTo: vi.fn(),
           lineTo: vi.fn(),
+          arc: vi.fn(),
           stroke: vi.fn(),
+          strokeRect: vi.fn(),
+          fill: vi.fn(),
           fillRect: vi.fn(),
+          setLineDash: vi.fn(),
+          translate: vi.fn(),
+          rotate: vi.fn(),
           save: vi.fn(),
           restore: vi.fn(),
+          measureText: vi.fn(() => ({ width: 20 })),
+          fillText: vi.fn(),
         }) as unknown as CanvasRenderingContext2D,
     ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   });
@@ -225,5 +235,292 @@ describe("CameraProjectionView zero-flicker retention", () => {
     );
     expect(screen.queryByText("加载当前帧相机…")).toBeNull();
     expect(document.querySelectorAll("[data-camera-panel-role]")).toHaveLength(1);
+  });
+});
+
+function makeCamAnnotation(
+  id: string,
+  annotationType: AnnotationResponse["annotation_type"],
+  geometry: AnnotationResponse["geometry"],
+  overrides: Partial<AnnotationResponse> = {},
+): AnnotationResponse {
+  return {
+    id,
+    task_id: "task-1",
+    project_id: "proj-1",
+    user_id: "user-1",
+    parent_prediction_id: null,
+    parent_annotation_id: null,
+    annotation_type: annotationType,
+    class_name: "car",
+    track_id: null,
+    scene_track_id: null,
+    sensor_role: "camera_CAM_FRONT",
+    sensor_visibility: "visible",
+    calibration_stale: false,
+    geometry,
+    attributes: {},
+    confidence: null,
+    source: "manual",
+    is_hidden: false,
+    is_locked: false,
+    is_active: true,
+    lead_time: null,
+    ground_truth: false,
+    z_order: 0,
+    version: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+const TEST_CALIB: SensorCalibration = {
+  extrinsic: [
+    0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1,
+  ] as unknown as SensorCalibration["extrinsic"],
+  intrinsic: [800, 0, 640, 0, 800, 360, 0, 0, 1] as unknown as SensorCalibration["intrinsic"],
+};
+
+describe("CameraProjectionView 2D overlay rendering and click routing", () => {
+  const originalCreateImageBitmap = globalThis.createImageBitmap;
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  const originalClientHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientHeight",
+  );
+  const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+
+  let setLineDashSpy: ReturnType<typeof vi.fn>;
+  let strokeRectSpy: ReturnType<typeof vi.fn>;
+  let strokeSpy: ReturnType<typeof vi.fn>;
+  let closePathSpy: ReturnType<typeof vi.fn>;
+  let arcSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setLineDashSpy = vi.fn();
+    strokeRectSpy = vi.fn();
+    strokeSpy = vi.fn();
+    closePathSpy = vi.fn();
+    arcSpy = vi.fn();
+
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 640,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 360,
+    });
+    HTMLElement.prototype.getBoundingClientRect = vi.fn(
+      () =>
+        ({
+          width: 640,
+          height: 360,
+          top: 0,
+          left: 0,
+          right: 640,
+          bottom: 360,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    );
+
+    const bmp = fakeBitmap(640, 360);
+    getBitmapSyncMock.mockReturnValue({ bitmap: bmp, naturalWidth: 1280, naturalHeight: 720 });
+    acquireBitmapMock.mockResolvedValue({
+      bitmap: bmp,
+      naturalWidth: 1280,
+      naturalHeight: 720,
+      cacheReady: true,
+      release: vi.fn(),
+    });
+
+    globalThis.createImageBitmap = vi.fn() as unknown as typeof createImageBitmap;
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () =>
+        ({
+          drawImage: vi.fn(),
+          setTransform: vi.fn(),
+          clearRect: vi.fn(),
+          beginPath: vi.fn(),
+          closePath: closePathSpy,
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          arc: arcSpy,
+          stroke: strokeSpy,
+          strokeRect: strokeRectSpy,
+          fill: vi.fn(),
+          fillRect: vi.fn(),
+          setLineDash: setLineDashSpy,
+          translate: vi.fn(),
+          rotate: vi.fn(),
+          save: vi.fn(),
+          restore: vi.fn(),
+          measureText: vi.fn(() => ({ width: 20 })),
+          fillText: vi.fn(),
+        }) as unknown as CanvasRenderingContext2D,
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  });
+
+  afterEach(() => {
+    globalThis.createImageBitmap = originalCreateImageBitmap;
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    if (originalClientWidth) {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", originalClientWidth);
+    }
+    if (originalClientHeight) {
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", originalClientHeight);
+    }
+    HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+  });
+
+  it("draws dashed 3D projections and solid 2D strokes for all 6 geometries and jumps on 2D hit", () => {
+    const onSelectBox = vi.fn();
+    const onOpenCamera2D = vi.fn();
+    const cameraAnnotations: AnnotationResponse[] = [
+      makeCamAnnotation("cam-bbox", "bbox", { type: "bbox", x: 0.05, y: 0.05, w: 0.2, h: 0.2 }),
+      makeCamAnnotation("cam-rot", "rotated_bbox", {
+        type: "rotated_bbox",
+        cx: 0.35,
+        cy: 0.2,
+        w: 0.1,
+        h: 0.08,
+        angle: 30,
+      }),
+      makeCamAnnotation("cam-poly", "polygon", {
+        type: "polygon",
+        points: [
+          [0.5, 0.1],
+          [0.6, 0.1],
+          [0.55, 0.25],
+        ],
+      }),
+      makeCamAnnotation("cam-mpoly", "multi_polygon", {
+        type: "multi_polygon",
+        polygons: [
+          {
+            type: "polygon",
+            points: [
+              [0.7, 0.1],
+              [0.8, 0.1],
+              [0.75, 0.2],
+            ],
+          },
+        ],
+      }),
+      makeCamAnnotation("cam-line", "polyline", {
+        type: "polyline",
+        points: [
+          [0.1, 0.8],
+          [0.3, 0.85],
+        ],
+      }),
+      makeCamAnnotation("cam-kp", "keypoint", {
+        type: "keypoint",
+        points: [
+          { x: 0.85, y: 0.75, v: 2 },
+          { x: 0.9, y: 0.8, v: 2 },
+        ],
+      }),
+      makeCamAnnotation(
+        "cam-hidden",
+        "bbox",
+        { type: "bbox", x: 0.01, y: 0.01, w: 0.05, h: 0.05 },
+        { is_hidden: true },
+      ),
+    ];
+
+    const { container } = render(
+      <CameraProjectionView
+        role="camera_CAM_FRONT"
+        name="CAM_FRONT"
+        imageUrl="/cam/0.jpg"
+        imageWidth={1280}
+        imageHeight={720}
+        calibration={TEST_CALIB}
+        boxes={[
+          {
+            id: "box-3d-1",
+            center: [10, 0, 0],
+            size: [4, 2, 2],
+            rotation: [0, 0, 0],
+            color: "#00ff00",
+            selected: false,
+          },
+        ]}
+        highlightedIds={new Set()}
+        onSelectBox={onSelectBox}
+        cameraAnnotations={cameraAnnotations}
+        selectedCameraAnnotationId="cam-bbox"
+        onOpenCamera2D={onOpenCamera2D}
+      />,
+    );
+
+    const dashCalls = setLineDashSpy.mock.calls.map((args) => args[0]);
+    expect(dashCalls).toContainEqual([4, 3]);
+    expect(dashCalls).toContainEqual([]);
+    expect(strokeRectSpy.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(closePathSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(arcSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(strokeSpy.mock.calls.length).toBeGreaterThanOrEqual(5);
+
+    const overlayCanvas = container.querySelectorAll("canvas")[1] as HTMLCanvasElement;
+    fireEvent.click(overlayCanvas, { clientX: 96, clientY: 54 });
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_CAM_FRONT", "cam-bbox");
+    expect(onSelectBox).not.toHaveBeenCalled();
+
+    fireEvent.click(overlayCanvas, { clientX: 224, clientY: 72 });
+    expect(onOpenCamera2D).toHaveBeenLastCalledWith("camera_CAM_FRONT", "cam-rot");
+
+    fireEvent.click(overlayCanvas, { clientX: 320, clientY: 180 });
+    expect(onSelectBox).toHaveBeenCalledWith("box-3d-1", { shift: false });
+  });
+
+  it("still renders solid 2D overlays on uncalibrated cameras without 3D projections", () => {
+    const onOpenCamera2D = vi.fn();
+    const { container } = render(
+      <CameraProjectionView
+        role="camera_CAM_UNCALIB"
+        name="CAM_UNCALIB"
+        imageUrl="/cam/uncalib.jpg"
+        imageWidth={1280}
+        imageHeight={720}
+        calibration={null}
+        boxes={[
+          {
+            id: "box-3d-1",
+            center: [10, 0, 0],
+            size: [4, 2, 2],
+            rotation: [0, 0, 0],
+            color: "#00ff00",
+            selected: false,
+          },
+        ]}
+        highlightedIds={new Set()}
+        onSelectBox={vi.fn()}
+        cameraAnnotations={[
+          makeCamAnnotation(
+            "cam-uncalib-bbox",
+            "bbox",
+            { type: "bbox", x: 0.2, y: 0.2, w: 0.3, h: 0.3 },
+            { sensor_role: "camera_CAM_UNCALIB" },
+          ),
+        ]}
+        onOpenCamera2D={onOpenCamera2D}
+      />,
+    );
+
+    const dashCalls = setLineDashSpy.mock.calls.map((args) => args[0]);
+    expect(dashCalls).not.toContainEqual([4, 3]);
+    expect(dashCalls).toContainEqual([]);
+    expect(strokeRectSpy).toHaveBeenCalled();
+
+    const overlayCanvas = container.querySelectorAll("canvas")[1] as HTMLCanvasElement;
+    fireEvent.click(overlayCanvas, { clientX: 200, clientY: 120 });
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_CAM_UNCALIB", "cam-uncalib-bbox");
   });
 });
