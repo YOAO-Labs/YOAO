@@ -3,20 +3,20 @@ import type { CSSProperties } from "react";
 import { ChevronDown, Contrast, Crosshair, Maximize2, RotateCcw, Sparkles } from "lucide-react";
 
 import type { SensorCalibration } from "@/types";
-import { Button } from "@/components/ui/Button";
-import { DropdownMenu } from "@/components/ui/DropdownMenu";
-import { Icon } from "@/components/ui/Icon";
-import { Tooltip } from "@/components/ui/Tooltip";
 
-import type { FloatingPanelBounds, FloatingPanelPoint } from "../../shell/useDragMove";
-import { useDragMove } from "../../shell/useDragMove";
+import {
+  clampFloatingPosition,
+  useDragMove,
+  type FloatingPanelBounds,
+  type FloatingPanelPoint,
+} from "../../shell/useDragMove";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import CameraProjectionView from "./CameraProjectionView";
 import type { DisplayedCameraTelemetry } from "./pointCloudTiming";
 import type { SceneBox } from "./PointCloudScene";
 
 const CAM_PANEL =
-  "flex flex-col w-[210px] rounded-md border border-border bg-card shadow-sm overflow-hidden";
+  "flex flex-col w-[var(--cam-panel-w,210px)] rounded-md border border-border bg-card shadow-sm overflow-hidden";
 const CAM_PANEL_FLOATING =
   "fixed left-[var(--cam-panel-x)] top-[var(--cam-panel-y)] z-local-5 pointer-events-auto";
 const CAM_PANEL_DRAGGING = "select-none";
@@ -48,8 +48,7 @@ interface FloatingCameraPanelProps {
   onToggleEnhanceContrast?: () => void;
   onMoveToCameraPose?: () => void;
   onEnlarge?: () => void;
-  onDockAll?: () => void;
-  layoutDisabled?: boolean;
+  panelWidth?: number;
   autoCollapsed?: boolean;
   dragBounds?: FloatingPanelBounds | null;
   position?: FloatingPanelPoint | null;
@@ -58,7 +57,7 @@ interface FloatingCameraPanelProps {
   onCollapsedChange: (role: string, collapsed: boolean) => void;
 }
 
-const CAM_PANEL_SIZE = { w: 210, h: 170 };
+const DEFAULT_CAM_PANEL_WIDTH = 210;
 
 export function FloatingCameraPanel({
   role,
@@ -69,8 +68,7 @@ export function FloatingCameraPanel({
   onToggleEnhanceContrast,
   onMoveToCameraPose,
   onEnlarge,
-  onDockAll,
-  layoutDisabled = false,
+  panelWidth = DEFAULT_CAM_PANEL_WIDTH,
   autoCollapsed = false,
   dragBounds,
   position = null,
@@ -80,6 +78,13 @@ export function FloatingCameraPanel({
   ...camProps
 }: FloatingCameraPanelProps) {
   const collapsed = collapsedProp ?? autoCollapsed;
+  const panelSize = useMemo(
+    () => ({
+      w: panelWidth,
+      h: collapsed ? 32 : Math.max(112, Math.round(panelWidth * 0.8)),
+    }),
+    [collapsed, panelWidth],
+  );
   const dragPosition = useMemo(
     () => position ?? { x: (dragBounds?.left ?? 0) + 12, y: (dragBounds?.top ?? 0) + 12 },
     [dragBounds?.left, dragBounds?.top, position],
@@ -102,21 +107,33 @@ export function FloatingCameraPanel({
   const resetPosition = useCallback(() => onPositionChange(role, null), [onPositionChange, role]);
   const { handleProps, isDragging } = useDragMove({
     position: dragPosition,
-    size: CAM_PANEL_SIZE,
+    size: panelSize,
     bounds: dragBounds,
     onStart: freezeCurrentPosition,
     onChange: setPosition,
   });
 
-  const floatingPoint = position ?? (isDragging ? dragPosition : null);
+  const rawFloatingPoint = position ?? (isDragging ? dragPosition : null);
+  const floatingPoint = useMemo(
+    () =>
+      rawFloatingPoint ? clampFloatingPosition(rawFloatingPoint, panelSize, dragBounds) : null,
+    [dragBounds, panelSize, rawFloatingPoint],
+  );
 
   const panelRef = useElementStyle<HTMLDivElement>(
-    floatingPoint
-      ? ({
-          "--cam-panel-x": `${floatingPoint.x}px`,
-          "--cam-panel-y": `${floatingPoint.y}px`,
-        } as CSSProperties)
-      : undefined,
+    useMemo(
+      () =>
+        ({
+          "--cam-panel-w": `${panelWidth}px`,
+          ...(floatingPoint
+            ? {
+                "--cam-panel-x": `${floatingPoint.x}px`,
+                "--cam-panel-y": `${floatingPoint.y}px`,
+              }
+            : {}),
+        }) as CSSProperties,
+      [floatingPoint, panelWidth],
+    ),
   );
   const tabRef = useElementStyle<HTMLDivElement>(
     floatingPoint
@@ -127,44 +144,11 @@ export function FloatingCameraPanel({
       : undefined,
   );
 
-  const dockMenu = onDockAll ? (
-    <DropdownMenu
-      items={[
-        {
-          id: "dock-all-cameras",
-          label: "全部相机停靠",
-          icon: "panelRight",
-          disabled: layoutDisabled,
-          onSelect: onDockAll,
-        },
-      ]}
-      trigger={(trigger) => (
-        <Tooltip name="相机布局" side="bottom">
-          <Button
-            {...trigger}
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="w-6 px-0"
-            aria-label={`${name}布局菜单`}
-            onPointerDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              trigger.onClick();
-            }}
-          >
-            <Icon name="more" size={12} />
-          </Button>
-        </Tooltip>
-      )}
-    />
-  ) : null;
-
   if (collapsed) {
     return (
       <div
         ref={tabRef}
+        data-floating-camera-panel={role}
         className={`flex w-fit items-center rounded-md border border-border bg-card shadow-sm ${floatingPoint ? CAM_PANEL_FLOATING : ""}`}
       >
         <button
@@ -175,7 +159,6 @@ export function FloatingCameraPanel({
         >
           {name} ▸
         </button>
-        {dockMenu}
       </div>
     );
   }
@@ -183,6 +166,7 @@ export function FloatingCameraPanel({
   return (
     <div
       ref={panelRef}
+      data-floating-camera-panel={role}
       className={[
         CAM_PANEL,
         floatingPoint ? CAM_PANEL_FLOATING : "",
@@ -249,7 +233,6 @@ export function FloatingCameraPanel({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          {dockMenu}
           {onEnlarge && (
             <button
               type="button"

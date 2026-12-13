@@ -26,7 +26,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   const tri = page.getByTestId("tri-view-renderer-panel");
   const triPanel = page.locator('[data-workbench-panel="tri-view"]');
   const gallery = page.locator('[data-workbench-panel="camera-view"]');
-  const floatMenus = page.getByRole("button", { name: /布局菜单$/ });
+  const floatingCameras = page.locator("[data-floating-camera-panel]");
   await page
     .locator('[data-testid^="box-list-item-"]')
     .first()
@@ -81,10 +81,10 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
 
   await layoutCommand(page, "传感器融合");
   await expect(tri).toBeHidden();
-  await expect(floatMenus.first()).toBeVisible();
-  const cameraCount = await floatMenus.count();
+  await expect(floatingCameras.first()).toBeVisible();
+  const cameraCount = await floatingCameras.count();
   await layoutCommand(page, "全部相机停靠");
-  await expect(floatMenus).toHaveCount(0);
+  await expect(floatingCameras).toHaveCount(0);
   await expect(gallery).toHaveAttribute("aria-hidden", "false");
   await expect(gallery.locator("[data-camera-dock-panel] section")).toHaveCount(cameraCount);
   const initialGallery = (await renderedGroups(page)).find((group) =>
@@ -122,7 +122,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   )!.rect;
   await page.getByRole("button", { name: "悬浮显示", exact: true }).click();
   await expect(gallery).toHaveAttribute("aria-hidden", "true");
-  await expect(floatMenus).toHaveCount(cameraCount);
+  await expect(floatingCameras).toHaveCount(cameraCount);
   await layoutCommand(page, "全部相机停靠");
   await expect(gallery).toHaveAttribute("aria-hidden", "false");
   await expect
@@ -165,7 +165,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   )();
   await expectRenderedGroups(page, arranged);
   await expect(gallery).toHaveAttribute("aria-hidden", "false");
-  await expect(floatMenus).toHaveCount(0);
+  await expect(floatingCameras).toHaveCount(0);
 });
 
 registerWorkbenchLayoutMatrixTests(["3d"]);

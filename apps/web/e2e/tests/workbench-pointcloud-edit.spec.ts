@@ -1344,11 +1344,11 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(sensorFusionLayout).not.toHaveProperty("cameraPanels");
     expect(sensorFusionLayout).not.toHaveProperty("triViewFloat");
     expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(6);
-    await expect(page.getByRole("button", { name: /布局菜单$/ }).first()).toBeVisible();
+    await expect(page.locator("[data-floating-camera-panel]").first()).toBeVisible();
 
     await layoutCommand(page, "框体精修");
     await expect(page.getByTestId("tri-view-renderer-panel")).toBeVisible();
-    await expect(page.getByRole("button", { name: /布局菜单$/ })).toHaveCount(0);
+    await expect(page.locator("[data-floating-camera-panel]")).toHaveCount(0);
     const cameraAfter = await readPointCloudViewState(page);
     expectPointCloudViewStateClose(cameraAfter, cameraBefore);
   });
@@ -1420,9 +1420,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
         await rightSide.click();
 
       await layoutCommand(page, "点级分割");
-      await expect(page.getByRole("button", { name: /布局菜单$/ })).toHaveCount(0);
+      await expect(page.locator("[data-floating-camera-panel]")).toHaveCount(0);
       await layoutCommand(page, "传感器融合");
-      await expect(page.getByRole("button", { name: /布局菜单$/ })).toHaveCount(item.count);
+      await expect(page.locator("[data-floating-camera-panel]")).toHaveCount(item.count);
       await layoutCommand(page, "框体精修");
 
       const settings = await openLayoutSettings(page);

@@ -33,22 +33,30 @@ const DELETE_BTN =
   "appearance-none mt-1.5 px-2.5 py-1 rounded-sm border border-status-danger bg-transparent text-status-danger cursor-pointer text-sm hover:bg-status-danger-soft";
 const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
 const CAM_GROUP =
-  "absolute flex gap-2.5 max-h-[calc(100%-var(--top-toolbar-height)-48px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+  "absolute flex gap-2.5 max-h-[calc(100%-24px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";
 const SIDE_RAIL_BASE =
-  "absolute top-[calc(var(--top-toolbar-height)+8px)] bottom-[88px] flex flex-col justify-center gap-2.5 overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+  "absolute top-[calc(var(--top-toolbar-height)+8px)] bottom-3 flex flex-col justify-center gap-2.5 overflow-visible pointer-events-none [&>*]:pointer-events-auto";
 const SIDE_RAIL_CLASS = {
   left: `${SIDE_RAIL_BASE} left-3 items-start`,
   right: `${SIDE_RAIL_BASE} right-3 items-end`,
 } as const;
 const CAM_MODAL =
-  "fixed left-[var(--camera-edit-left)] top-[var(--camera-edit-top)] w-[var(--camera-edit-width)] h-[var(--camera-edit-height)] z-workbench-modal flex items-center justify-center bg-black/70";
+  "fixed left-[var(--camera-edit-left)] top-[var(--camera-edit-top)] w-[var(--camera-edit-width)] h-[var(--camera-edit-height)] z-workbench-modal flex items-center justify-center overflow-hidden p-3 bg-black/70";
 const CAM_MODAL_BODY =
-  "relative w-fit max-w-[calc(100%-24px)] p-3 rounded-md border border-border bg-card shadow-sm";
+  "relative flex w-fit max-w-full max-h-full flex-col gap-2 overflow-hidden p-3 rounded-md border border-border bg-card shadow-sm";
+
+export function computeFloatingCameraPanelWidth(viewportHeight: number | null): number {
+  if (viewportHeight == null || !Number.isFinite(viewportHeight) || viewportHeight >= 460) {
+    return 210;
+  }
+  return Math.max(128, Math.min(210, Math.round((viewportHeight - 88) * 0.56)));
+}
+const CAM_MODAL_HEADER = "flex items-center justify-between gap-2 min-w-0 shrink-0";
 const CAM_MODAL_CLOSE =
-  "absolute top-4 right-4 z-local-1 appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
-const CAM_MODAL_TOOL_GROUP = "absolute top-4 left-4 z-local-1 flex items-center gap-2";
+  "inline-flex h-(--sc-ctrl-h-xs) shrink-0 appearance-none items-center px-(--sc-ctrl-px-xs) rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs leading-none whitespace-nowrap hover:border-strong hover:text-foreground";
+const CAM_MODAL_TOOL_GROUP = "flex min-w-0 flex-wrap items-center gap-1.5";
 const CAM_MODAL_SEED =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground";
+  "inline-flex h-(--sc-ctrl-h-xs) shrink-0 appearance-none items-center px-(--sc-ctrl-px-xs) rounded-sm border border-border bg-background text-foreground cursor-pointer text-xs leading-none whitespace-nowrap hover:border-strong hover:text-foreground";
 const CAM_MODAL_SEED_ACTIVE =
   "border-strong! bg-selected! text-foreground! shadow-[inset_0_-2px_0_var(--sc-foreground)]";
 const CAM_MODAL_MEMBER_BAR =
@@ -96,8 +104,6 @@ export interface ThreeDCameraOverlayLayerProps {
   cameraPanels: Record<string, CameraPanelState>;
   onCameraPanelPosition: (role: string, pos: { x: number; y: number } | null) => void;
   onCameraPanelCollapsed: (role: string, collapsed: boolean) => void;
-  onDockAllCameras?: () => void;
-  layoutDisabled?: boolean;
   enlargedCam: ThreeDCameraViewItem | null;
   calibrationSheetOpen: boolean;
   cameraModalRef: Ref<HTMLDivElement>;
@@ -158,8 +164,6 @@ export function ThreeDCameraOverlayLayer({
   cameraPanels,
   onCameraPanelPosition,
   onCameraPanelCollapsed,
-  onDockAllCameras,
-  layoutDisabled,
   enlargedCam,
   calibrationSheetOpen,
   cameraModalRef,
@@ -190,6 +194,10 @@ export function ThreeDCameraOverlayLayer({
   onCancelCameraEdit,
   onCameraEditError,
 }: ThreeDCameraOverlayLayerProps) {
+  const viewportHeight = qualitySafeFloatBounds
+    ? Math.max(0, qualitySafeFloatBounds.bottom - qualitySafeFloatBounds.top)
+    : null;
+  const floatingPanelWidth = computeFloatingCameraPanelWidth(viewportHeight);
   const groupMap = new Map(cameraGroups);
   const renderCameraPanel = (cam: ThreeDCameraViewItem, index: number) => (
     <FloatingCameraPanel
@@ -218,6 +226,7 @@ export function ThreeDCameraOverlayLayer({
           : undefined
       }
       onEnlarge={() => setEnlargedRole(cam.role)}
+      panelWidth={floatingPanelWidth}
       autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}
       dragBounds={qualitySafeFloatBounds}
       position={
@@ -231,8 +240,6 @@ export function ThreeDCameraOverlayLayer({
       collapsed={cameraPanels[cam.role]?.collapsed}
       onPositionChange={onCameraPanelPosition}
       onCollapsedChange={onCameraPanelCollapsed}
-      onDockAll={onDockAllCameras}
-      layoutDisabled={layoutDisabled}
     />
   );
 
@@ -284,257 +291,261 @@ export function ThreeDCameraOverlayLayer({
               onClick={(e) => e.stopPropagation()}
               role="presentation"
             >
-              <button
-                type="button"
-                className={CAM_MODAL_CLOSE}
-                onClick={() => setEnlargedRole(null)}
-              >
-                关闭 ✕
-              </button>
-              <div className={CAM_MODAL_TOOL_GROUP}>
-                {!readOnly && enlargedCam.calibration && boxPlaceClass && (
-                  <button
-                    type="button"
-                    className={
-                      seedMode ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}` : CAM_MODAL_SEED
-                    }
-                    onClick={() => {
-                      setBoxCreationIssue(null);
-                      setManualBboxMode(false);
-                      setSeedMode((v) => !v);
-                    }}
-                    aria-pressed={seedMode}
-                    title="在相机图上拖一个 2D 框,自动在 3D 里生成框(视锥选点拟合)"
-                  >
-                    {seedMode
-                      ? boxCreationSaving
-                        ? `正在保存 ${boxPlaceClass}`
-                        : boxCreationIssue
-                          ? `保存失败 · 重试 ${boxPlaceClass}`
-                          : `连续种框 · ${boxPlaceClass} · 拖矩形`
-                      : "种框 ⊹"}
-                  </button>
-                )}
-                {enlargedCam.calibration && onMoveToCameraPose && (
-                  <button
-                    type="button"
-                    className={CAM_MODAL_SEED}
-                    onClick={() => {
-                      onMoveToCameraPose(enlargedCam.calibration!);
-                      setEnlargedRole(null);
-                    }}
-                  >
-                    对齐 3D 视角
-                  </button>
-                )}
-                {enlargedCam.calibration && onCycleCameraPointDensity && (
-                  <button
-                    type="button"
-                    className={
-                      cameraPointDensity > 0
-                        ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
-                        : CAM_MODAL_SEED
-                    }
-                    aria-pressed={cameraPointDensity > 0}
-                    onClick={onCycleCameraPointDensity}
-                  >
-                    投影点云 {cameraPointDensity}%
-                  </button>
-                )}
-                {onToggleCameraEnhanceContrast && (
-                  <button
-                    type="button"
-                    className={
-                      cameraEnhanceContrast
-                        ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
-                        : CAM_MODAL_SEED
-                    }
-                    aria-pressed={cameraEnhanceContrast}
-                    onClick={onToggleCameraEnhanceContrast}
-                  >
-                    对比度增强
-                  </button>
-                )}
-                {enlargedCalibrationSource?.calibration &&
-                  enlargedCalibrationSource.calibration_revision &&
-                  enlargedCalibrationSource.calibration_digest && (
+              <div className={CAM_MODAL_HEADER}>
+                <div className={CAM_MODAL_TOOL_GROUP}>
+                  {!readOnly && enlargedCam.calibration && boxPlaceClass && (
+                    <button
+                      type="button"
+                      className={
+                        seedMode ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}` : CAM_MODAL_SEED
+                      }
+                      onClick={() => {
+                        setBoxCreationIssue(null);
+                        setManualBboxMode(false);
+                        setSeedMode((v) => !v);
+                      }}
+                      aria-pressed={seedMode}
+                      title="在相机图上拖一个 2D 框,自动在 3D 里生成框(视锥选点拟合)"
+                    >
+                      {seedMode
+                        ? boxCreationSaving
+                          ? `正在保存 ${boxPlaceClass}`
+                          : boxCreationIssue
+                            ? `保存失败 · 重试 ${boxPlaceClass}`
+                            : `连续种框 · ${boxPlaceClass} · 拖矩形`
+                        : "种框 ⊹"}
+                    </button>
+                  )}
+                  {enlargedCam.calibration && onMoveToCameraPose && (
                     <button
                       type="button"
                       className={CAM_MODAL_SEED}
                       onClick={() => {
-                        setSeedMode(false);
-                        setManualBboxMode(false);
-                        setCalibrationSheetOpen(true);
+                        onMoveToCameraPose(enlargedCam.calibration!);
+                        setEnlargedRole(null);
                       }}
                     >
-                      标定 · R{enlargedCalibrationSource.calibration_revision}
+                      对齐 3D 视角
                     </button>
                   )}
-              </div>
-              {cameras.length > 1 && (
-                <>
-                  <button
-                    type="button"
-                    className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_PREV}`}
-                    onClick={() => cycleEnlargedCamera(-1)}
-                    title="上一视角"
-                    aria-label="上一视角"
-                  >
-                    <span aria-hidden="true" className="text-control-xl leading-none">
-                      ‹
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_NEXT}`}
-                    onClick={() => cycleEnlargedCamera(1)}
-                    title="下一视角"
-                    aria-label="下一视角"
-                  >
-                    <span aria-hidden="true" className="text-control-xl leading-none">
-                      ›
-                    </span>
-                  </button>
-                </>
-              )}
-              {selectedAnn?.scene_track_id && enlargedCam.calibration && (
-                <div className={CAM_MODAL_MEMBER_BAR}>
-                  <div className={CAM_MODAL_MEMBER_CARD}>
-                    <span className="font-medium">多相机 2D 成员</span>
-                    {cameraMembers.query.isLoading ? (
-                      <span className="text-muted-foreground">读取中…</span>
-                    ) : cameraMembers.query.isError ? (
-                      <span
-                        role="alert"
-                        className="text-status-caution"
-                        title={
-                          cameraMembers.query.error instanceof Error
-                            ? cameraMembers.query.error.message
-                            : "请检查相机标定与图像尺寸"
-                        }
+                  {enlargedCam.calibration && onCycleCameraPointDensity && (
+                    <button
+                      type="button"
+                      className={
+                        cameraPointDensity > 0
+                          ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
+                          : CAM_MODAL_SEED
+                      }
+                      aria-pressed={cameraPointDensity > 0}
+                      onClick={onCycleCameraPointDensity}
+                    >
+                      投影点云 {cameraPointDensity}%
+                    </button>
+                  )}
+                  {onToggleCameraEnhanceContrast && (
+                    <button
+                      type="button"
+                      className={
+                        cameraEnhanceContrast
+                          ? `${CAM_MODAL_SEED} ${CAM_MODAL_SEED_ACTIVE}`
+                          : CAM_MODAL_SEED
+                      }
+                      aria-pressed={cameraEnhanceContrast}
+                      onClick={onToggleCameraEnhanceContrast}
+                    >
+                      对比度增强
+                    </button>
+                  )}
+                  {enlargedCalibrationSource?.calibration &&
+                    enlargedCalibrationSource.calibration_revision &&
+                    enlargedCalibrationSource.calibration_digest && (
+                      <button
+                        type="button"
+                        className={CAM_MODAL_SEED}
+                        onClick={() => {
+                          setSeedMode(false);
+                          setManualBboxMode(false);
+                          setCalibrationSheetOpen(true);
+                        }}
                       >
-                        2D 成员不可用：
-                        <CopyableError
-                          message={
+                        标定 · R{enlargedCalibrationSource.calibration_revision}
+                      </button>
+                    )}
+                </div>
+                <button
+                  type="button"
+                  className={CAM_MODAL_CLOSE}
+                  onClick={() => setEnlargedRole(null)}
+                >
+                  关闭 ✕
+                </button>
+              </div>
+              <div className="relative flex min-h-0 justify-center">
+                {cameras.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_PREV}`}
+                      onClick={() => cycleEnlargedCamera(-1)}
+                      title="上一视角"
+                      aria-label="上一视角"
+                    >
+                      <span aria-hidden="true" className="text-control-xl leading-none">
+                        ‹
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`${CAM_MODAL_SWITCH} ${CAM_MODAL_NEXT}`}
+                      onClick={() => cycleEnlargedCamera(1)}
+                      title="下一视角"
+                      aria-label="下一视角"
+                    >
+                      <span aria-hidden="true" className="text-control-xl leading-none">
+                        ›
+                      </span>
+                    </button>
+                  </>
+                )}
+                {selectedAnn?.scene_track_id && enlargedCam.calibration && (
+                  <div className={CAM_MODAL_MEMBER_BAR}>
+                    <div className={CAM_MODAL_MEMBER_CARD}>
+                      <span className="font-medium">多相机 2D 成员</span>
+                      {cameraMembers.query.isLoading ? (
+                        <span className="text-muted-foreground">读取中…</span>
+                      ) : cameraMembers.query.isError ? (
+                        <span
+                          role="alert"
+                          className="text-status-caution"
+                          title={
                             cameraMembers.query.error instanceof Error
                               ? cameraMembers.query.error.message
-                              : "上下文读取失败"
+                              : "请检查相机标定与图像尺寸"
                           }
-                        />
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className={manualBboxMode ? `${BTN} ${BTN_ACTIVE}` : BTN}
-                          disabled={
-                            readOnly || cameraMembers.busy || !cameraMembers.data?.track_revision
-                          }
-                          onClick={() => {
-                            setSeedMode(false);
-                            setManualBboxMode((value) => !value);
-                          }}
                         >
-                          {manualBboxMode
-                            ? "退出 2D 编辑"
-                            : enlargedCameraMember
-                              ? "编辑 2D 框"
-                              : "创建 2D 框"}
-                        </button>
-                        {!enlargedCameraMember && cameraMembers.data?.projected_bbox && (
+                          2D 成员不可用：
+                          <CopyableError
+                            message={
+                              cameraMembers.query.error instanceof Error
+                                ? cameraMembers.query.error.message
+                                : "上下文读取失败"
+                            }
+                          />
+                        </span>
+                      ) : (
+                        <>
                           <button
                             type="button"
-                            className={BTN}
-                            disabled={readOnly || cameraMembers.busy}
-                            onClick={() =>
-                              void onManualBboxCommit(cameraMembers.data!.projected_bbox!)
+                            className={manualBboxMode ? `${BTN} ${BTN_ACTIVE}` : BTN}
+                            disabled={
+                              readOnly || cameraMembers.busy || !cameraMembers.data?.track_revision
                             }
+                            onClick={() => {
+                              setSeedMode(false);
+                              setManualBboxMode((value) => !value);
+                            }}
                           >
-                            采用当前投影
+                            {manualBboxMode
+                              ? "退出 2D 编辑"
+                              : enlargedCameraMember
+                                ? "编辑 2D 框"
+                                : "创建 2D 框"}
                           </button>
-                        )}
-                        {enlargedCameraMember && (
-                          <>
-                            <select
-                              className={SELECT_CTL}
-                              value={enlargedCameraMember.visibility}
-                              disabled={readOnly || cameraMembers.busy}
-                              aria-label="2D 成员可见性"
-                              onChange={(event) =>
-                                void onManualVisibilityChange(
-                                  event.target.value as
-                                    | "visible"
-                                    | "occluded"
-                                    | "truncated"
-                                    | "unknown",
-                                )
-                              }
-                            >
-                              <option value="visible">可见</option>
-                              <option value="occluded">遮挡</option>
-                              <option value="truncated">截断</option>
-                              <option value="unknown">未知</option>
-                            </select>
-                            {enlargedCameraMember.residual && (
-                              <span className="text-xs text-muted-foreground">
-                                IoU {enlargedCameraMember.residual.iou.toFixed(2)} · 边差{" "}
-                                {enlargedCameraMember.residual.max_edge_residual_px.toFixed(1)}px
-                              </span>
-                            )}
-                            {enlargedCameraMember.relation_status === "stale" && (
-                              <button
-                                type="button"
-                                className={BTN}
-                                disabled={readOnly || cameraMembers.busy}
-                                onClick={() => void onManualBboxCommit(enlargedCameraMember.bbox)}
-                              >
-                                标定已变更 · 重新确认
-                              </button>
-                            )}
+                          {!enlargedCameraMember && cameraMembers.data?.projected_bbox && (
                             <button
                               type="button"
-                              className={DELETE_BTN}
+                              className={BTN}
                               disabled={readOnly || cameraMembers.busy}
-                              onClick={() => void onDeleteManualBbox()}
+                              onClick={() =>
+                                void onManualBboxCommit(cameraMembers.data!.projected_bbox!)
+                              }
                             >
-                              删除 2D 框
+                              采用当前投影
                             </button>
-                          </>
-                        )}
-                      </>
-                    )}
+                          )}
+                          {enlargedCameraMember && (
+                            <>
+                              <select
+                                className={SELECT_CTL}
+                                value={enlargedCameraMember.visibility}
+                                disabled={readOnly || cameraMembers.busy}
+                                aria-label="2D 成员可见性"
+                                onChange={(event) =>
+                                  void onManualVisibilityChange(
+                                    event.target.value as
+                                      | "visible"
+                                      | "occluded"
+                                      | "truncated"
+                                      | "unknown",
+                                  )
+                                }
+                              >
+                                <option value="visible">可见</option>
+                                <option value="occluded">遮挡</option>
+                                <option value="truncated">截断</option>
+                                <option value="unknown">未知</option>
+                              </select>
+                              {enlargedCameraMember.residual && (
+                                <span className="text-xs text-muted-foreground">
+                                  IoU {enlargedCameraMember.residual.iou.toFixed(2)} · 边差{" "}
+                                  {enlargedCameraMember.residual.max_edge_residual_px.toFixed(1)}px
+                                </span>
+                              )}
+                              {enlargedCameraMember.relation_status === "stale" && (
+                                <button
+                                  type="button"
+                                  className={BTN}
+                                  disabled={readOnly || cameraMembers.busy}
+                                  onClick={() => void onManualBboxCommit(enlargedCameraMember.bbox)}
+                                >
+                                  标定已变更 · 重新确认
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className={DELETE_BTN}
+                                disabled={readOnly || cameraMembers.busy}
+                                onClick={() => void onDeleteManualBbox()}
+                              >
+                                删除 2D 框
+                              </button>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
-              <CameraProjectionView
-                name={enlargedCam.name}
-                imageUrl={enlargedCam.image_url}
-                calibration={enlargedCam.calibration}
-                boxes={boxes}
-                highlightedIds={highlightedIds}
-                onSelectBox={onSelectBox}
-                bestForSelected={enlargedCam.role === bestCameraRole}
-                getPointPositions={getPointPositions}
-                showDepth={depthOn}
-                pointDensity={cameraPointDensity}
-                enhanceContrast={cameraEnhanceContrast}
-                seedMode={seedMode && !manualBboxMode}
-                interactionDisabled={readOnly || boxCreationSaving || cameraMembers.busy}
-                onSeedBox={onSeedBox}
-                editableBox={
-                  threeDTool === "select" && selectedPsrEditable && !seedMode && !manualBboxMode
-                    ? selectedBox
-                    : null
-                }
-                onEditPsr={onEditPsr}
-                onCancelEditPsr={onCancelCameraEdit}
-                onEditError={onCameraEditError}
-                manualBbox={enlargedCameraMember?.bbox ?? null}
-                manualBboxMode={manualBboxMode}
-                manualBboxStale={enlargedCameraMember?.relation_status === "stale"}
-                onManualBboxCommit={(bbox) => void onManualBboxCommit(bbox)}
-                expanded
-              />
+                )}
+                <CameraProjectionView
+                  name={enlargedCam.name}
+                  imageUrl={enlargedCam.image_url}
+                  calibration={enlargedCam.calibration}
+                  boxes={boxes}
+                  highlightedIds={highlightedIds}
+                  onSelectBox={onSelectBox}
+                  bestForSelected={enlargedCam.role === bestCameraRole}
+                  getPointPositions={getPointPositions}
+                  showDepth={depthOn}
+                  pointDensity={cameraPointDensity}
+                  enhanceContrast={cameraEnhanceContrast}
+                  seedMode={seedMode && !manualBboxMode}
+                  interactionDisabled={readOnly || boxCreationSaving || cameraMembers.busy}
+                  onSeedBox={onSeedBox}
+                  editableBox={
+                    threeDTool === "select" && selectedPsrEditable && !seedMode && !manualBboxMode
+                      ? selectedBox
+                      : null
+                  }
+                  onEditPsr={onEditPsr}
+                  onCancelEditPsr={onCancelCameraEdit}
+                  onEditError={onCameraEditError}
+                  manualBbox={enlargedCameraMember?.bbox ?? null}
+                  manualBboxMode={manualBboxMode}
+                  manualBboxStale={enlargedCameraMember?.relation_status === "stale"}
+                  onManualBboxCommit={(bbox) => void onManualBboxCommit(bbox)}
+                  expanded
+                />
+              </div>
             </div>
           </div>,
           document.body,

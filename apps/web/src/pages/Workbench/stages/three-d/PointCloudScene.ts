@@ -22,7 +22,14 @@ import {
   type FlyKeyState,
   type StandardAxisView,
 } from "./geometry/viewNavigation";
-import { clampVicinityMargin, FRAME_MARGIN, type Psr, type TriView } from "./geometry/triview";
+import {
+  buildTriViewOverviewBoxFromBounds,
+  clampVicinityMargin,
+  computeTriViewOverviewBox,
+  FRAME_MARGIN,
+  type Psr,
+  type TriView,
+} from "./geometry/triview";
 import {
   loadOctreeLodNodeBytes,
   loadPointCloudLodManifestV1,
@@ -123,6 +130,7 @@ export interface PointCloudStats {
   groundZ?: number;
   zMin?: number;
   zMax?: number;
+  overviewBox?: Psr | null;
 }
 
 export interface PointCloudElevationFilter {
@@ -249,6 +257,7 @@ export class PointCloudScene {
   private hasPointMaskHighlight = false;
   private spatialGrid: SpatialPointGrid | null = null;
   private triViewBox: Psr | null = null;
+  private triViewOverviewBox: Psr | null = null;
   private triViewLocalGeometry: THREE.BufferGeometry | null = null;
   private triViewLocalCapacity = 0;
   private readonly pointBudgetController = new AutoPointBudgetController();
@@ -866,6 +875,7 @@ export class PointCloudScene {
     const stride = frame.decimateStride;
     const decimated = stride > 1;
 
+    const overviewBox = computeTriViewOverviewBox(positions, rendered);
     const stats: PointCloudStats = {
       totalPoints: total,
       renderedPoints: rendered,
@@ -876,6 +886,7 @@ export class PointCloudScene {
       groundZ: frame.groundZ,
       zMin: frame.zMin,
       zMax: frame.zMax,
+      overviewBox,
     };
     if (this.disposed || (options.shouldCommit && !options.shouldCommit())) return stats;
 
@@ -951,6 +962,8 @@ export class PointCloudScene {
     this.viewCenter.fromArray(frame.viewCenter);
     this.viewRadius = frame.viewRadius;
     this.groundZ = frame.groundZ;
+    this.triViewOverviewBox = overviewBox;
+    this.triViewPass.setOverviewBox(overviewBox);
     if (!reusedWebGpuLayer) this.scene.add(this.points);
     this.syncPointCloudRuntimeBudget();
     this.applyMainClippingPlanes();
@@ -1139,6 +1152,10 @@ export class PointCloudScene {
     this.viewCenter.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
     this.viewRadius = Math.max(4, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.35);
     this.groundZ = minZ;
+    this.triViewOverviewBox =
+      computeTriViewOverviewBox(positions, rendered) ??
+      buildTriViewOverviewBoxFromBounds(manifest.bounds.min, manifest.bounds.max);
+    this.triViewPass.setOverviewBox(this.triViewOverviewBox);
 
     if (!reusedWebGpuLayer) this.scene.add(this.points);
     this.syncPointCloudRuntimeBudget();
@@ -1218,6 +1235,7 @@ export class PointCloudScene {
       groundZ: manifest.bounds.min[2],
       zMin: manifest.bounds.min[2],
       zMax: manifest.bounds.max[2],
+      overviewBox: this.triViewOverviewBox,
       rootFirstFrameMs,
       activeNodeCount,
       culledNodeCount,
@@ -2054,6 +2072,17 @@ export class PointCloudScene {
     }
   }
 
+  setTriViewOverviewBox(box: Psr | null): void {
+    this.triViewOverviewBox = box;
+    if (this.triViewPass.setOverviewBox(box) && !this.triViewBox) {
+      this.invalidateTri();
+    }
+  }
+
+  getTriViewOverviewBox(): Psr | null {
+    return this.triViewOverviewBox;
+  }
+
   setTriViewVicinityMargin(margin: number): void {
     const next = clampVicinityMargin(margin);
     if (next === this.triViewVicinityMargin) return;
@@ -2518,6 +2547,8 @@ export class PointCloudScene {
       this.removePoints();
     }
     this.triViewPass.setGeometry(this.pointGeometry);
+    this.triViewOverviewBox = null;
+    this.triViewPass.setOverviewBox(null);
     this.heightColors = null;
     this.intensities = null;
     this.nativeRgb = null;
@@ -2534,6 +2565,8 @@ export class PointCloudScene {
     this.setCameraTextureColorization(null);
     this.removePoints();
     this.triViewPass.setGeometry(null);
+    this.triViewOverviewBox = null;
+    this.triViewPass.setOverviewBox(null);
     this.heightColors = null;
     this.intensities = null;
     this.nativeRgb = null;

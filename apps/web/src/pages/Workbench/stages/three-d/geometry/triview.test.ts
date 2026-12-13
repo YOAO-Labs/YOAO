@@ -10,8 +10,11 @@ import {
   TRI_ZOOM_MIN,
   clampTriZoom,
   clampVicinityMargin,
+  computeTriViewOverviewBox,
   frameOrtho,
+  panOverviewOffset,
   stepTriZoom,
+  translatePsrCenter,
   dragBody,
   dragEdge,
   dragCorner,
@@ -226,5 +229,37 @@ describe("dragBody, isPointInProjectedQuad, and clampVicinityMargin", () => {
     expect(clampVicinityMargin(12)).toBe(6);
     expect(clampVicinityMargin(2.5)).toBe(2.5);
     expect(clampVicinityMargin(Number.NaN)).toBe(FRAME_MARGIN);
+  });
+});
+
+describe("Tri-View overview bounds and panning", () => {
+  it("computes robust overview bounds resistant to extreme outliers", () => {
+    const count = 100;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = -10 + (20 * i) / (count - 1);
+      positions[i * 3 + 1] = -8 + (16 * i) / (count - 1);
+      positions[i * 3 + 2] = -1 + (4 * i) / (count - 1);
+    }
+    positions[0] = 500;
+    positions[1] = -500;
+    positions[2] = 200;
+
+    const overview = computeTriViewOverviewBox(positions, count);
+    expect(overview).not.toBeNull();
+    expect(overview!.rotation).toEqual([0, 0, 0]);
+    expect(Math.abs(overview!.center[0])).toBeLessThan(10);
+    expect(Math.abs(overview!.center[1])).toBeLessThan(10);
+    expect(overview!.size[0]).toBeGreaterThanOrEqual(8);
+    expect(overview!.size[0]).toBeLessThanOrEqual(80);
+    expect(overview!.size[2]).toBeGreaterThanOrEqual(3);
+  });
+
+  it("returns null for empty point buffers and translates/pans overview center along view axes", () => {
+    expect(computeTriViewOverviewBox(new Float32Array(0))).toBeNull();
+    const overview: Psr = { center: [1, 2, 3], size: [20, 20, 6], rotation: [0, 0, 0] };
+    const shifted = panOverviewOffset([0, 0, 0], "side", 2.5, -1);
+    expect(shifted).toEqual([2.5, 0, -1]);
+    expect(translatePsrCenter(overview, shifted).center).toEqual([3.5, 2, 2]);
   });
 });

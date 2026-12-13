@@ -104,7 +104,14 @@ import { useThreeDNavigation } from "./useThreeDNavigation";
 import { useThreeDNeighborAlignment } from "./useThreeDNeighborAlignment";
 import { PointCloudQualityPanel } from "./PointCloudQualityPanel";
 import type { TriSelected } from "./TriOrthoView";
-import { TRI_ZOOM_DEFAULT, clampTriZoom, type Psr, type TriView } from "./geometry/triview";
+import {
+  TRI_ZOOM_DEFAULT,
+  clampTriZoom,
+  panOverviewOffset,
+  translatePsrCenter,
+  type Psr,
+  type TriView,
+} from "./geometry/triview";
 import { flipBoxHeading, psrToCorners } from "./geometry/box3d";
 import {
   resolvePointMaskDrawConflict,
@@ -3052,10 +3059,12 @@ export function ThreeDWorkbench({
     colorizeOn,
     cameraCount: cameras.length,
     cameraPresentation,
+    cameraDisplayState: dockLayout?.cameraDisplayState,
     layoutDisabled: dockLayout?.disabled,
     onSetCameraPresentation: dockLayout
       ? (mode) => dockLayout.commands.setCameraPresentation(mode)
       : undefined,
+    onHideCameras: dockLayout ? () => dockLayout.commands.hide("camera-view") : undefined,
     workbenchCommon,
     workbenchPointcloud,
     onWorkbenchConfigChange,
@@ -3135,26 +3144,49 @@ export function ThreeDWorkbench({
   const [triZoomByAnnotation, setTriZoomByAnnotation] = useState(
     () => new Map<string, Record<TriView, number>>(),
   );
+  const [triOverviewZoomByView, setTriOverviewZoomByView] = useState<Record<TriView, number>>(
+    () => ({ ...DEFAULT_TRI_ZOOM_BY_VIEW }),
+  );
+  const [triOverviewOffset, setTriOverviewOffset] = useState<[number, number, number]>([0, 0, 0]);
+  useEffect(() => {
+    setTriOverviewOffset([0, 0, 0]);
+  }, [effectiveTaskId]);
   const triZoomAnnotationId = !multiBoxSelected ? (selectedBox?.id ?? null) : null;
   const triZoomByView = useMemo(
     () =>
       triZoomAnnotationId
         ? (triZoomByAnnotation.get(triZoomAnnotationId) ?? DEFAULT_TRI_ZOOM_BY_VIEW)
-        : DEFAULT_TRI_ZOOM_BY_VIEW,
-    [triZoomAnnotationId, triZoomByAnnotation],
+        : triOverviewZoomByView,
+    [triZoomAnnotationId, triZoomByAnnotation, triOverviewZoomByView],
   );
   const handleTriZoomChange = useCallback(
     (view: TriView, zoom: number) => {
-      if (!triZoomAnnotationId) return;
+      const clamped = clampTriZoom(zoom);
+      if (!triZoomAnnotationId) {
+        setTriOverviewZoomByView((current) => ({ ...current, [view]: clamped }));
+        return;
+      }
       setTriZoomByAnnotation((currentByAnnotation) => {
         const current = currentByAnnotation.get(triZoomAnnotationId) ?? DEFAULT_TRI_ZOOM_BY_VIEW;
         const next = new Map(currentByAnnotation);
-        next.set(triZoomAnnotationId, { ...current, [view]: clampTriZoom(zoom) });
+        next.set(triZoomAnnotationId, { ...current, [view]: clamped });
         return next;
       });
     },
     [triZoomAnnotationId],
   );
+  const baseTriOverviewBox = stats?.overviewBox ?? null;
+  const triOverviewBox = useMemo(
+    () => (baseTriOverviewBox ? translatePsrCenter(baseTriOverviewBox, triOverviewOffset) : null),
+    [baseTriOverviewBox, triOverviewOffset],
+  );
+  const handleTriOverviewPan = useCallback((view: TriView, dU: number, dV: number) => {
+    setTriOverviewOffset((current) => panOverviewOffset(current, view, dU, dV));
+  }, []);
+  const handleTriOverviewReset = useCallback(() => {
+    setTriOverviewOffset([0, 0, 0]);
+    setTriOverviewZoomByView({ ...DEFAULT_TRI_ZOOM_BY_VIEW });
+  }, []);
   const triSelected = useMemo<TriSelected | null>(
     () =>
       selectedBox && !multiBoxSelected
@@ -3247,7 +3279,14 @@ export function ThreeDWorkbench({
         } as CSSProperties)
       : undefined,
   );
-  const modalRect = viewportWrapRef.current?.getBoundingClientRect();
+  const modalRect = triFloatBounds
+    ? {
+        left: triFloatBounds.left,
+        top: triFloatBounds.top,
+        width: Math.max(0, triFloatBounds.right - triFloatBounds.left),
+        height: Math.max(0, triFloatBounds.bottom - triFloatBounds.top),
+      }
+    : viewportWrapRef.current?.getBoundingClientRect();
   const cameraModalRef = useElementStyle<HTMLDivElement>({
     "--camera-edit-left": (modalRect?.left ?? 0) + "px",
     "--camera-edit-top": (modalRect?.top ?? 0) + "px",
@@ -3996,6 +4035,8 @@ export function ThreeDWorkbench({
               <TriViewPanel
                 scene={sceneRef.current}
                 selected={triSelected}
+                overviewBox={triOverviewBox}
+                boxes={boxes}
                 editable={!!triSelected && selectedPsrEditable}
                 active={dockLayout.panelVisible["tri-view"]}
                 layoutKey={dockLayout.layoutKey}
@@ -4005,6 +4046,9 @@ export function ThreeDWorkbench({
                 showHeadingIndicator={showHeadingIndicator}
                 showEdgeDimensions={showEdgeDimensions}
                 onZoomChange={handleTriZoomChange}
+                onSelectBox={onSelectBox}
+                onOverviewPan={handleTriOverviewPan}
+                onOverviewReset={handleTriOverviewReset}
                 onEditPsr={handleEditPsr}
               />
             </div>,
@@ -4062,10 +4106,6 @@ export function ThreeDWorkbench({
           cameraPanels={cameraPanels}
           onCameraPanelPosition={handleCameraPanelPosition}
           onCameraPanelCollapsed={handleCameraPanelCollapsed}
-          onDockAllCameras={
-            dockLayout ? () => dockLayout.commands.setCameraPresentation("docked") : undefined
-          }
-          layoutDisabled={dockLayout?.disabled}
           enlargedCam={enlargedCam}
           calibrationSheetOpen={calibrationSheetOpen}
           cameraModalRef={cameraModalRef}

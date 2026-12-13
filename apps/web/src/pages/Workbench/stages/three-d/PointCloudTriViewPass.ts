@@ -206,6 +206,7 @@ export class PointCloudTriViewPass {
   private webGpuPointLayer: WebGpuPointCloudLayer | null = null;
   private layout: TriViewClientLayout | null = null;
   private box: Psr | null = null;
+  private overviewBox: Psr | null = null;
   private cameraRef: Psr | null = null;
   private zoomByView: Record<TriView, number> = {
     top: TRI_ZOOM_DEFAULT,
@@ -289,6 +290,7 @@ export class PointCloudTriViewPass {
         if (usesPlaceholderBox && generation === this.geometryGeneration) {
           this.applyClippingPlanes();
         }
+        this.camerasDirty = true;
         if (this.prewarmPromise === promise) this.prewarmPromise = null;
       });
     this.prewarmPromise = promise;
@@ -311,6 +313,13 @@ export class PointCloudTriViewPass {
     this.box = box;
     this.camerasDirty = true;
     this.applyClippingPlanes();
+    return true;
+  }
+
+  setOverviewBox(box: Psr | null): boolean {
+    if (samePsr(this.overviewBox, box)) return false;
+    this.overviewBox = box;
+    if (!this.box) this.camerasDirty = true;
     return true;
   }
 
@@ -383,13 +392,14 @@ export class PointCloudTriViewPass {
 
   render(renderer: PointCloudRenderer, canvasRect: ClientRectSnapshot, triDirty = true): number {
     const layout = this.layout;
-    const box = this.box;
+    const isBoxMode = this.box !== null;
+    const activeBox = this.box ?? this.overviewBox;
     if (
       !this.active ||
       !this.visible ||
       this.prewarmPromise ||
       !layout ||
-      !box ||
+      !activeBox ||
       !this.points ||
       layout.views.length === 0
     ) {
@@ -408,6 +418,8 @@ export class PointCloudTriViewPass {
       renderer.clear(true, true, true);
     }
     const needsCameraUpdate = triDirty || this.camerasDirty;
+    const margin = isBoxMode ? this.vicinityMargin : 0;
+    const minPointSize = isBoxMode ? 1 : 1.25;
     let passCount = 0;
     for (const rect of layout.views) {
       const scissors = clientRectToRendererScissors(
@@ -426,16 +438,19 @@ export class PointCloudTriViewPass {
       const viewport = setClientCameraViewport(camera, rect, canvasRect, this.backend);
       if (!viewport) continue;
       renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
-      const cameraBox = this.cameraRef ?? box;
+      const cameraBox = isBoxMode ? (this.cameraRef ?? activeBox) : activeBox;
       const { halfW } = frameOrtho(
         cameraBox.size,
         rect.view,
         aspect,
-        this.vicinityMargin,
+        margin,
         this.zoomByView[rect.view],
       );
       const cssPixelsPerMeter = rect.width / 2 / halfW;
-      const pointSize = Math.max(1, this.worldPointSize * cssPixelsPerMeter * this.pixelRatio);
+      const pointSize = Math.max(
+        minPointSize,
+        this.worldPointSize * cssPixelsPerMeter * this.pixelRatio,
+      );
       this.webGpuPointLayer?.setPointSize(pointSize);
       for (const scissor of scissors) {
         renderer.setScissor(scissor.x, scissor.y, scissor.width, scissor.height);
@@ -453,6 +468,7 @@ export class PointCloudTriViewPass {
     this.removePoints();
     this.layout = null;
     this.box = null;
+    this.overviewBox = null;
     this.cameraRef = null;
   }
 
@@ -464,7 +480,8 @@ export class PointCloudTriViewPass {
   }
 
   private updateCamera(view: TriView, aspect: number, boxOverride?: Psr): void {
-    const box = boxOverride ?? this.cameraRef ?? this.box;
+    const isBoxMode = Boolean(boxOverride ?? this.box);
+    const box = boxOverride ?? (this.box ? (this.cameraRef ?? this.box) : this.overviewBox);
     if (!box) return;
     const camera = this.cameras[view];
     const { u, v, normal } = VIEW_AXES[view];
@@ -472,23 +489,19 @@ export class PointCloudTriViewPass {
     const vDirection = boxAxisWorldDir(box.rotation, v);
     const normalDirection = uDirection.clone().cross(vDirection).normalize();
     const center = new THREE.Vector3(box.center[0], box.center[1], box.center[2]);
-    const distance = box.size[normal] / 2 + this.vicinityMargin + 10;
+    const margin = isBoxMode ? this.vicinityMargin : 0;
+    const depthSpan = isBoxMode ? box.size[normal] : Math.max(box.size[normal], 400);
+    const distance = depthSpan / 2 + margin + (isBoxMode ? 10 : 100);
     camera.position.copy(center).addScaledVector(normalDirection, distance);
     camera.up.copy(vDirection);
     camera.lookAt(center);
-    const { halfW, halfH } = frameOrtho(
-      box.size,
-      view,
-      aspect,
-      this.vicinityMargin,
-      this.zoomByView[view],
-    );
+    const { halfW, halfH } = frameOrtho(box.size, view, aspect, margin, this.zoomByView[view]);
     camera.left = -halfW;
     camera.right = halfW;
     camera.top = halfH;
     camera.bottom = -halfH;
     camera.near = 0.01;
-    camera.far = distance * 2 + box.size[normal];
+    camera.far = distance * 2 + depthSpan;
     camera.updateProjectionMatrix();
   }
 

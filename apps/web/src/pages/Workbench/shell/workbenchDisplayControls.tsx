@@ -26,6 +26,7 @@ import type {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import type { CameraDisplayState } from "../layout/workbenchLayoutExecutor";
 import type { DiffMode } from "../modes/types";
 import type { PointCloudColorMode } from "../stages/three-d/geometry/pointcloudFrame";
 import type { AoiBoxState } from "../stages/three-d/geometry/aoiBox";
@@ -1679,39 +1680,49 @@ export function ThreeDGridAxisDisplayControl({
 export function ThreeDCameraPanelsDisplayControl({
   cameraCount,
   cameraPresentation,
+  cameraDisplayState,
   showDepthHint,
   layoutDisabled,
   onSetCameraPresentation,
+  onHideCameras,
   onToggleDepthHint,
   inPopover,
 }: {
   cameraCount: number;
   cameraPresentation: "floating" | "docked";
+  cameraDisplayState?: CameraDisplayState;
   showDepthHint: boolean;
   layoutDisabled?: boolean;
   onSetCameraPresentation?: (mode: "floating" | "docked") => void;
+  onHideCameras?: () => void;
   onToggleDepthHint: () => void;
   inPopover: boolean;
 }) {
   if (cameraCount <= 0) return null;
+  const effectiveState: CameraDisplayState = cameraDisplayState ?? cameraPresentation;
 
   if (inPopover) {
+    const compactLabel =
+      effectiveState === "docked"
+        ? "停靠中"
+        : effectiveState === "docked-collapsed"
+          ? "展开停靠"
+          : effectiveState === "floating"
+            ? "悬浮中"
+            : "显示相机";
     return (
       <div className="flex items-center gap-1">
         {onSetCameraPresentation && (
           <button
             type="button"
             disabled={layoutDisabled}
-            aria-pressed={cameraPresentation === "docked"}
+            aria-pressed={effectiveState === "docked"}
             onClick={() =>
-              onSetCameraPresentation(cameraPresentation === "docked" ? "floating" : "docked")
+              onSetCameraPresentation(effectiveState === "docked" ? "floating" : "docked")
             }
-            className={cn(
-              POPOVER_ROW_BTN,
-              cameraPresentation === "docked" && POPOVER_ROW_BTN_ACTIVE,
-            )}
+            className={cn(POPOVER_ROW_BTN, effectiveState === "docked" && POPOVER_ROW_BTN_ACTIVE)}
           >
-            {cameraPresentation === "docked" ? "停靠中" : "悬浮中"}
+            {compactLabel}
           </button>
         )}
         <button
@@ -1730,10 +1741,7 @@ export function ThreeDCameraPanelsDisplayControl({
     <Popover>
       <PopoverTrigger
         type="button"
-        className={cn(
-          CTL_BTN,
-          (cameraPresentation === "docked" || showDepthHint) && CTL_BTN_ACTIVE,
-        )}
+        className={cn(CTL_BTN, (effectiveState === "docked" || showDepthHint) && CTL_BTN_ACTIVE)}
         title={`多相机视图（${cameraCount} 路）与深度提示`}
         aria-label="多相机视图"
         data-testid="viewport-ctl-camera-panels"
@@ -1741,37 +1749,58 @@ export function ThreeDCameraPanelsDisplayControl({
         <Camera className="size-3.5" />
         <span className="font-sans tabular-nums">相机 {cameraCount}</span>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-(--sc-pad-box-x)">
+      <PopoverContent align="start" className="w-60 p-(--sc-pad-box-x)">
         <div className="flex flex-col gap-2">
           {onSetCameraPresentation && (
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-foreground">相机窗格模式</span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={layoutDisabled}
-                  aria-pressed={cameraPresentation === "floating"}
-                  onClick={() => onSetCameraPresentation("floating")}
-                  className={cn(
-                    POPOVER_ROW_BTN,
-                    cameraPresentation === "floating" && POPOVER_ROW_BTN_ACTIVE,
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-foreground">相机窗格模式</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={layoutDisabled}
+                    aria-pressed={effectiveState === "floating"}
+                    onClick={() => onSetCameraPresentation("floating")}
+                    className={cn(
+                      POPOVER_ROW_BTN,
+                      effectiveState === "floating" && POPOVER_ROW_BTN_ACTIVE,
+                    )}
+                  >
+                    悬浮
+                  </button>
+                  <button
+                    type="button"
+                    disabled={layoutDisabled}
+                    aria-pressed={effectiveState === "docked"}
+                    onClick={() => onSetCameraPresentation("docked")}
+                    className={cn(
+                      POPOVER_ROW_BTN,
+                      effectiveState === "docked" && POPOVER_ROW_BTN_ACTIVE,
+                    )}
+                  >
+                    停靠
+                  </button>
+                  {onHideCameras && (
+                    <button
+                      type="button"
+                      disabled={layoutDisabled}
+                      aria-pressed={effectiveState === "hidden"}
+                      onClick={onHideCameras}
+                      className={cn(
+                        POPOVER_ROW_BTN,
+                        effectiveState === "hidden" && POPOVER_ROW_BTN_ACTIVE,
+                      )}
+                    >
+                      隐藏
+                    </button>
                   )}
-                >
-                  悬浮
-                </button>
-                <button
-                  type="button"
-                  disabled={layoutDisabled}
-                  aria-pressed={cameraPresentation === "docked"}
-                  onClick={() => onSetCameraPresentation("docked")}
-                  className={cn(
-                    POPOVER_ROW_BTN,
-                    cameraPresentation === "docked" && POPOVER_ROW_BTN_ACTIVE,
-                  )}
-                >
-                  停靠
-                </button>
+                </div>
               </div>
+              {effectiveState === "docked-collapsed" && (
+                <p className="text-xs text-muted-foreground">
+                  相机视图已停靠在收起的边栏中，点击「停靠」或展开对应边栏即可显示。
+                </p>
+              )}
             </div>
           )}
           <div className="flex items-center justify-between">

@@ -154,6 +154,7 @@ export function useWorkbenchWorkspaceUi({
     triViewVisible: false,
     cameraViewVisible: false,
     cameraPresentation: "floating",
+    cameraDisplayState: "floating",
     canvasMaximized: false,
     taskQueueWidth: 220,
     inspectorWidth: 260,

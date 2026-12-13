@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ClientRectSnapshot } from "../stages/three-d/PointCloudTriViewPass";
+import type { CameraDisplayState } from "./workbenchLayoutExecutor";
 import type { WorkbenchWorkspaceCommands } from "./workbenchPanelRegistry";
 
 export type ThreeDPanelId = "tri-view" | "camera-view";
@@ -16,6 +17,7 @@ export const Workbench3DLayoutContext = createContext<{
   layoutKey: number;
   getVisibleRegions(element: HTMLElement): readonly ClientRectSnapshot[];
   cameraPresentation: "floating" | "docked";
+  cameraDisplayState: CameraDisplayState;
   cameraVisible: boolean;
   disabled: boolean;
   commands: WorkbenchWorkspaceCommands;

@@ -30,6 +30,7 @@ type Axis = "HORIZONTAL" | "VERTICAL";
 export type CanvasPlacement = "left" | "right" | "above" | "below" | "center";
 export type WorkspaceSide = "left" | "right";
 export type WorkspaceSideState = "empty" | "open" | "collapsed";
+export type CameraDisplayState = "floating" | "docked" | "docked-collapsed" | "hidden";
 type Tree = (
   | { group: WorkspaceGroup; size: number }
   | { axis: Axis; children: Tree[]; size: number }
@@ -225,12 +226,13 @@ export interface WorkbenchLayoutExecutor {
   capture(): WorkspaceSnapshot;
   restore(snapshot: WorkspaceSnapshot): void;
   recover(snapshot: WorkspaceSnapshot): void;
-  setReturns(returns: WorkspaceSnapshot["returns"]): void;
+  setReturns(returns: WorkspaceSnapshot["returns"], sourceSnapshot?: WorkspaceSnapshot): void;
   setPresentation(
     snapshot: Pick<WorkspaceSnapshot, "cameraPresentation" | "visibilityIntent">,
   ): void;
   setCameraPresentation(mode: CameraPresentation): void;
   getCameraPresentation(): CameraPresentation;
+  getCameraDisplayState(): CameraDisplayState;
   applyThreeDPreset(preset: ThreeDWorkspacePresetId): void;
   show(id: PanelId): void;
   hide(id: PanelId): void;
@@ -518,7 +520,13 @@ export function createWorkbenchLayoutExecutor(
           if (neighborIndex !== undefined) {
             const reference = groupsIn(node.data[neighborIndex]).find((g) => g.id !== "parking")
               ?.views[0];
-            if (reference)
+            if (reference) {
+              const savedSize = !group.api.isVisible ? hiddenSizes.get(group.id) : undefined;
+              const width = Math.max(
+                1,
+                savedSize?.width || group.api.width || defaultDockWidth(getBounds().width),
+              );
+              const height = Math.max(1, savedSize?.height || group.api.height || 260);
               entry.dock = {
                 reference,
                 anchors: groupsIn(node.data[neighborIndex])
@@ -532,9 +540,10 @@ export function createWorkbenchLayoutExecutor(
                     : index < neighborIndex
                       ? "above"
                       : "below",
-                width: group.api.width,
-                height: group.api.height,
+                width,
+                height,
               };
+            }
           }
         }
         return true;
@@ -691,13 +700,20 @@ export function createWorkbenchLayoutExecutor(
     ensureParking();
   }
   function revealGroup(group: DockviewGroupPanel) {
-    if (group.api.isVisible) return;
     const snapshot = rawSnapshot();
+    let changed = !group.api.isVisible;
     for (const side of ["left", "right"] as const) {
       const ids = sideGroups(snapshot, side);
-      if (ids.includes(group.id)) ids.forEach((id) => getGroup(id)?.api.setVisible(true));
+      if (!ids.includes(group.id)) continue;
+      for (const id of ids) {
+        const member = getGroup(id);
+        if (member && !member.api.isVisible) {
+          member.api.setVisible(true);
+          changed = true;
+        }
+      }
     }
-    group.api.setVisible(true);
+    if (changed) group.api.setVisible(true);
   }
   function float(id: PanelId, rect?: WorkspaceRect) {
     if (desktop || !WORKBENCH_PANEL_REGISTRY[id].capabilities.float) return;
@@ -728,6 +744,7 @@ export function createWorkbenchLayoutExecutor(
       skipSetActive: true,
     });
     group.api.setVisible(true);
+    if (position === "left" || position === "right") revealGroup(group);
     group.api.setSize(
       position === "below" ? { height: 260 } : { width: defaultDockWidth(getBounds().width) },
     );
@@ -903,6 +920,36 @@ export function createWorkbenchLayoutExecutor(
     snapshot.layout.grid.root = node;
     snapshot.layout.grid.orientation =
       root.axis as WorkspaceSnapshot["layout"]["grid"]["orientation"];
+    const revealIds = new Set<string>([groupId]);
+    for (const side of ["left", "right"] as const) {
+      const ids = sideGroups(snapshot, side);
+      if (ids.includes(groupId)) ids.forEach((id) => revealIds.add(id));
+    }
+    const clearHidden = (current: WorkspaceNode): boolean => {
+      if (current.type === "leaf") {
+        if (!revealIds.has(current.data.id)) return false;
+        delete current.visible;
+        return true;
+      }
+      let touched = false;
+      for (const child of current.data) {
+        if (clearHidden(child)) touched = true;
+      }
+      if (touched) delete current.visible;
+      return touched;
+    };
+    if (clearHidden(snapshot.layout.grid.root)) {
+      const revealedTree = normalizeTree(
+        treeFromNode(snapshot.layout.grid.root, snapshot.layout.grid.orientation, true)!,
+      );
+      const normalizedNode = nodeFromTree(revealedTree);
+      if (normalizedNode.type === "branch" && "axis" in revealedTree) {
+        normalizedNode.data.push(parking);
+        snapshot.layout.grid.root = normalizedNode;
+        snapshot.layout.grid.orientation =
+          revealedTree.axis as WorkspaceSnapshot["layout"]["grid"]["orientation"];
+      }
+    }
     delete snapshot.layout.grid.maximizedNode;
     snapshot.layout.activeGroup = groupId;
     replay(snapshot);
@@ -1091,6 +1138,21 @@ export function createWorkbenchLayoutExecutor(
     return { left: state("left"), right: state("right") };
   }
 
+  function getCameraDisplayState(): CameraDisplayState {
+    if (desktop) {
+      if (cameraPresentation === "floating") {
+        return (compactCameraIntent ?? cameraIntent) === "shown" ? "floating" : "hidden";
+      }
+      return panel("camera-view").group.id === "compact-overlay" ? "docked" : "hidden";
+    }
+    if (cameraPresentation === "floating") {
+      return cameraIntent === "shown" ? "floating" : "hidden";
+    }
+    const group = panel("camera-view").group;
+    if (group.id === "parking") return "hidden";
+    return group.api.isVisible ? "docked" : "docked-collapsed";
+  }
+
   return {
     preserveGridSizes,
     reassertReservedGroups() {
@@ -1111,14 +1173,15 @@ export function createWorkbenchLayoutExecutor(
       pendingShows.clear();
       replay(snapshot);
     },
-    setReturns(value) {
+    setReturns(value, sourceSnapshot) {
       returns = structuredClone(value);
       hiddenSizes.clear();
-      hiddenSizes = gridSizes(rawSnapshot());
+      hiddenSizes = gridSizes(sourceSnapshot ?? rawSnapshot());
     },
     setPresentation,
     setCameraPresentation: (mode) => stable(() => changeCameraPresentation(mode)),
     getCameraPresentation: () => cameraPresentation,
+    getCameraDisplayState,
     applyThreeDPreset(preset) {
       if (desktop) return;
       stable(() => {

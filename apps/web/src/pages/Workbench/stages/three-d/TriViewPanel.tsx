@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { PointCloudScene } from "./PointCloudScene";
+import type { PointCloudScene, SceneBox } from "./PointCloudScene";
 import type { PointCloudVisibleRegions } from "./PointCloudTriViewPass";
 import { TriOrthoView, type TriSelected } from "./TriOrthoView";
 import { FRAME_MARGIN, type TriView, type Psr } from "./geometry/triview";
@@ -44,6 +44,8 @@ const AXIS_LABEL: Record<"x" | "y" | "z", string> = {
 interface TriViewPanelProps {
   scene: PointCloudScene | null;
   selected: TriSelected | null;
+  overviewBox?: Psr | null;
+  boxes?: readonly SceneBox[];
   editable: boolean;
   layoutKey: string | number;
   getVisibleRegions?: PointCloudVisibleRegions;
@@ -53,6 +55,9 @@ interface TriViewPanelProps {
   showHeadingIndicator?: boolean;
   showEdgeDimensions?: boolean;
   onZoomChange: (view: TriView, zoom: number) => void;
+  onSelectBox?: (id: string, opts?: { shift?: boolean }) => void;
+  onOverviewPan?: (view: TriView, dU: number, dV: number) => void;
+  onOverviewReset?: () => void;
   onEditPsr: (psr: Psr, commit: boolean) => void;
 }
 
@@ -88,6 +93,8 @@ function TriAxisGlyph({ view }: { view: TriView }) {
 export function TriViewPanel({
   scene,
   selected,
+  overviewBox,
+  boxes = [],
   editable,
   layoutKey,
   getVisibleRegions,
@@ -97,6 +104,9 @@ export function TriViewPanel({
   showHeadingIndicator = true,
   showEdgeDimensions = true,
   onZoomChange,
+  onSelectBox,
+  onOverviewPan,
+  onOverviewReset,
   onEditPsr,
 }: TriViewPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -161,6 +171,14 @@ export function TriViewPanel({
     scene?.setTriViewVicinityMargin(vicinityMargin);
   }, [scene, vicinityMargin]);
 
+  const resolvedOverviewBox =
+    overviewBox === undefined ? (scene?.getTriViewOverviewBox() ?? null) : overviewBox;
+
+  useEffect(() => {
+    if (!scene || overviewBox === undefined) return;
+    scene.setTriViewOverviewBox(overviewBox);
+  }, [overviewBox, scene]);
+
   useEffect(() => {
     if (!scene) return;
     scene.setTriViewBox(
@@ -192,6 +210,8 @@ export function TriViewPanel({
     [onEditPsr],
   );
 
+  const hasRenderableView = Boolean(selected || resolvedOverviewBox);
+
   return (
     <div ref={panelRef} className={TRI_PANEL} data-testid="tri-view-renderer-panel">
       {VIEWS.map((view) => (
@@ -205,6 +225,8 @@ export function TriViewPanel({
           <TriOrthoView
             view={view}
             selected={selected}
+            overviewBox={resolvedOverviewBox}
+            boxes={boxes}
             frozen={frozen}
             editable={editable}
             zoom={zoomByView[view]}
@@ -212,6 +234,9 @@ export function TriViewPanel({
             showHeadingIndicator={showHeadingIndicator}
             showEdgeDimensions={showEdgeDimensions}
             onZoomChange={(zoom) => onZoomChange(view, zoom)}
+            onSelectBox={onSelectBox}
+            onOverviewPan={onOverviewPan}
+            onOverviewReset={onOverviewReset}
             onDragStart={handleDragStart}
             onDragMove={handleDragMove}
             onDragEnd={handleDragEnd}
@@ -219,15 +244,17 @@ export function TriViewPanel({
           />
           <TriAxisGlyph view={view} />
           <figcaption className={TRI_CAPTION}>
-            {TRI_LABEL[view]} · {Math.round(zoomByView[view] * 100)}%
+            {TRI_LABEL[view]}
+            {!selected && resolvedOverviewBox ? " · 概览" : ""} ·{" "}
+            {Math.round(zoomByView[view] * 100)}%
           </figcaption>
         </div>
       ))}
-      {!selected && (
+      {!hasRenderableView && (
         <div className={TRI_EMPTY}>
-          选中一个 3D 框后
+          等待点云加载后
           <br />
-          在此俯 / 侧 / 正三视图精修
+          在此显示俯 / 侧 / 正三视图
         </div>
       )}
     </div>

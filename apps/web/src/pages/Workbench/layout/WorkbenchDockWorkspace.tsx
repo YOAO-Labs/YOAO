@@ -362,6 +362,7 @@ const EMPTY_STATE: WorkbenchWorkspaceState = {
   triViewVisible: false,
   cameraViewVisible: false,
   cameraPresentation: "floating",
+  cameraDisplayState: "floating",
   canvasMaximized: false,
   taskQueueWidth: 220,
   inspectorWidth: 260,
@@ -503,6 +504,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       triViewVisible: opened.includes("tri-view"),
       cameraViewVisible: opened.includes("camera-view"),
       cameraPresentation: engine.getCameraPresentation(),
+      cameraDisplayState: engine.getCameraDisplayState(),
       canvasMaximized: engine.isCanvasMaximized(),
       taskQueueWidth: api.getPanel("task-queue")?.api.width ?? 220,
       inspectorWidth: api.getPanel("inspector")?.api.width ?? 260,
@@ -694,7 +696,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         maximizeAfterHydration = !!layout.grid.maximizedNode;
         delete layout.grid.maximizedNode;
         api.fromJSON(layout, { reuseExistingPanels: true });
-        engine.setReturns(owner.snapshot.returns);
+        engine.setReturns(owner.snapshot.returns, owner.snapshot);
       } else {
         engine.setPresentation(owner.snapshot);
         engine.recover(owner.snapshot);
@@ -1182,11 +1184,17 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           })),
           {
             id: "camera-presentation",
-            label: view.cameraPresentation === "floating" ? "全部相机停靠" : "全部相机悬浮",
+            label:
+              view.cameraDisplayState === "docked" || view.cameraDisplayState === "docked-collapsed"
+                ? "全部相机悬浮"
+                : "全部相机停靠",
             disabled: owner.readOnly || compact,
             onSelect: () =>
               commands.setCameraPresentation(
-                view.cameraPresentation === "floating" ? "docked" : "floating",
+                view.cameraDisplayState === "docked" ||
+                  view.cameraDisplayState === "docked-collapsed"
+                  ? "floating"
+                  : "docked",
               ),
           },
           { id: "separator-3d", label: "", divider: true },
@@ -1273,6 +1281,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         layoutKey,
         getVisibleRegions,
         cameraPresentation: view.cameraPresentation,
+        cameraDisplayState: view.cameraDisplayState,
         cameraVisible: view.cameraViewVisible,
         disabled: view.disabled || compact,
         commands,

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
-import { boxAxisWorldDir } from "./geometry/box3d";
+import { BOX_FRONT_FACE_EDGES, boxAxisWorldDir, psrToCorners } from "./geometry/box3d";
+import { BOX_EDGES } from "./geometry/projection";
 import {
   VIEW_AXES,
   frameOrtho,
@@ -16,6 +17,7 @@ import {
   type Handle,
   type Psr,
 } from "./geometry/triview";
+import type { SceneBox } from "./PointCloudScene";
 
 export interface TriSelected {
   center: [number, number, number];
@@ -36,6 +38,8 @@ const TRI_ANGLE_VALUE = "text-xs font-semibold text-canvas-selection";
 interface TriOrthoViewProps {
   view: TriView;
   selected: TriSelected | null;
+  overviewBox?: Psr | null;
+  boxes?: readonly SceneBox[];
   frozen: Psr | null;
   editable: boolean;
   zoom: number;
@@ -43,6 +47,9 @@ interface TriOrthoViewProps {
   showHeadingIndicator?: boolean;
   showEdgeDimensions?: boolean;
   onZoomChange: (zoom: number) => void;
+  onSelectBox?: (id: string, opts?: { shift?: boolean }) => void;
+  onOverviewPan?: (view: TriView, dU: number, dV: number) => void;
+  onOverviewReset?: () => void;
   onDragStart: (startPsr: Psr) => void;
   onDragMove: (psr: Psr) => void;
   onDragEnd: (psr: Psr) => void;
@@ -197,6 +204,8 @@ function hitTest(px: number, py: number, proj: ReturnType<typeof projectBox>): G
 export function TriOrthoView({
   view,
   selected,
+  overviewBox = null,
+  boxes = [],
   frozen,
   editable,
   zoom,
@@ -204,6 +213,9 @@ export function TriOrthoView({
   showHeadingIndicator = true,
   showEdgeDimensions = true,
   onZoomChange,
+  onSelectBox,
+  onOverviewPan,
+  onOverviewReset,
   onDragStart,
   onDragMove,
   onDragEnd,
@@ -211,6 +223,9 @@ export function TriOrthoView({
 }: TriOrthoViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [angleHud, setAngleHud] = useState<{ label: string; value: string } | null>(null);
+  const overviewHitBoxesRef = useRef<
+    { id: string; x0: number; y0: number; x1: number; y1: number; area: number }[]
+  >([]);
   const dragRef = useRef<
     | {
         kind: "resize";
@@ -239,6 +254,15 @@ export function TriOrthoView({
         sign: 1 | -1;
         last: Psr;
       }
+    | {
+        kind: "pan";
+        s0: number;
+        startX: number;
+        startY: number;
+        lastX: number;
+        lastY: number;
+        moved: boolean;
+      }
     | null
   >(null);
 
@@ -263,7 +287,67 @@ export function TriOrthoView({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    if (!selected) return;
+    overviewHitBoxesRef.current = [];
+    if (!selected) {
+      if (!overviewBox || boxes.length === 0) return;
+      const { u, v } = VIEW_AXES[view];
+      const { halfW } = frameOrtho(overviewBox.size, view, cssW / cssH, 0, zoom);
+      const s = cssW / 2 / halfW;
+      const refU = overviewBox.center[u];
+      const refV = overviewBox.center[v];
+      for (const box of boxes) {
+        const corners = psrToCorners(box.center, box.size, box.rotation);
+        const projected = corners.map(
+          (corner) =>
+            [
+              cssW / 2 + (corner.getComponent(u) - refU) * s,
+              cssH / 2 - (corner.getComponent(v) - refV) * s,
+            ] as [number, number],
+        );
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const [px, py] of projected) {
+          if (px < x0) x0 = px;
+          if (py < y0) y0 = py;
+          if (px > x1) x1 = px;
+          if (py > y1) y1 = py;
+        }
+        if (x1 < 0 || x0 > cssW || y1 < 0 || y0 > cssH) continue;
+        ctx.save();
+        ctx.strokeStyle = box.color;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (const [i, j] of BOX_EDGES) {
+          ctx.moveTo(projected[i][0], projected[i][1]);
+          ctx.lineTo(projected[j][0], projected[j][1]);
+        }
+        ctx.stroke();
+        if (showHeadingIndicator) {
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (const [i, j] of BOX_FRONT_FACE_EDGES) {
+            ctx.moveTo(projected[i][0], projected[i][1]);
+            ctx.lineTo(projected[j][0], projected[j][1]);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+        const pad = 4;
+        overviewHitBoxesRef.current.push({
+          id: box.id,
+          x0: x0 - pad,
+          y0: y0 - pad,
+          x1: x1 + pad,
+          y1: y1 + pad,
+          area: Math.max(1, (x1 - x0) * (y1 - y0)),
+        });
+      }
+      return;
+    }
 
     const ref = frozen ?? selected;
     const proj = projectBox(view, selected, ref, cssW, cssH, zoom, vicinityMargin);
@@ -367,6 +451,8 @@ export function TriOrthoView({
   }, [
     view,
     selected,
+    overviewBox,
+    boxes,
     frozen,
     editable,
     zoom,
@@ -390,10 +476,14 @@ export function TriOrthoView({
   const propsRef = useRef({
     view,
     selected,
+    overviewBox,
     editable,
     zoom,
     vicinityMargin,
     onZoomChange,
+    onSelectBox,
+    onOverviewPan,
+    onOverviewReset,
     onDragStart,
     onDragMove,
     onDragEnd,
@@ -402,10 +492,14 @@ export function TriOrthoView({
   propsRef.current = {
     view,
     selected,
+    overviewBox,
     editable,
     zoom,
     vicinityMargin,
     onZoomChange,
+    onSelectBox,
+    onOverviewPan,
+    onOverviewReset,
     onDragStart,
     onDragMove,
     onDragEnd,
@@ -417,10 +511,35 @@ export function TriOrthoView({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const hitOverviewBox = (px: number, py: number): string | null => {
+      let hitId: string | null = null;
+      let hitArea = Infinity;
+      for (const box of overviewHitBoxesRef.current) {
+        if (px >= box.x0 && px <= box.x1 && py >= box.y0 && py <= box.y1 && box.area < hitArea) {
+          hitArea = box.area;
+          hitId = box.id;
+        }
+      }
+      return hitId;
+    };
+
     const onMove = (e: MouseEvent) => {
       const dr = dragRef.current;
       if (!dr) return;
-      const { view, onDragMove } = propsRef.current;
+      const { view, onDragMove, onOverviewPan } = propsRef.current;
+      if (dr.kind === "pan") {
+        const dx = e.clientX - dr.startX;
+        const dy = e.clientY - dr.startY;
+        if (!dr.moved && Math.hypot(dx, dy) < 3) return;
+        dr.moved = true;
+        canvas.style.cursor = "grabbing";
+        const stepX = e.clientX - dr.lastX;
+        const stepY = e.clientY - dr.lastY;
+        dr.lastX = e.clientX;
+        dr.lastY = e.clientY;
+        onOverviewPan?.(view, -stepX / dr.s0, stepY / dr.s0);
+        return;
+      }
       let psr: Psr;
       if (dr.kind === "resize") {
         const dU = (e.clientX - dr.startX) / dr.s0;
@@ -442,7 +561,7 @@ export function TriOrthoView({
       dr.last = psr;
       onDragMove(psr);
     };
-    const onUp = () => {
+    const onUp = (e: MouseEvent) => {
       const dr = dragRef.current;
       if (!dr) return;
       dragRef.current = null;
@@ -450,6 +569,14 @@ export function TriOrthoView({
       canvas.style.cursor = "default";
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (dr.kind === "pan") {
+        if (!dr.moved) {
+          const rect = canvas.getBoundingClientRect();
+          const hitId = hitOverviewBox(e.clientX - rect.left, e.clientY - rect.top);
+          if (hitId) propsRef.current.onSelectBox?.(hitId, { shift: e.shiftKey });
+        }
+        return;
+      }
       if (dr.kind === "body" && !dr.moved) {
         propsRef.current.onDragCancel?.();
         return;
@@ -458,8 +585,30 @@ export function TriOrthoView({
     };
 
     const onDown = (e: MouseEvent) => {
-      const { view, selected, editable, zoom, vicinityMargin, onDragStart } = propsRef.current;
-      if (!selected) return;
+      if (e.button !== 0) return;
+      const { view, selected, overviewBox, editable, zoom, vicinityMargin, onDragStart } =
+        propsRef.current;
+      if (!selected) {
+        if (!overviewBox) return;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        canvas.focus({ preventScroll: true });
+        const { halfW } = frameOrtho(overviewBox.size, view, rect.width / rect.height, 0, zoom);
+        const s0 = rect.width / 2 / halfW;
+        e.preventDefault();
+        dragRef.current = {
+          kind: "pan",
+          s0,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          moved: false,
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+        return;
+      }
       canvas.focus({ preventScroll: true });
       if (!editable) return;
       const rect = canvas.getBoundingClientRect();
@@ -523,9 +672,22 @@ export function TriOrthoView({
       window.addEventListener("mouseup", onUp);
     };
 
+    const onDoubleClick = () => {
+      const { selected, overviewBox, onOverviewReset } = propsRef.current;
+      if (!selected && overviewBox) onOverviewReset?.();
+    };
+
     const onHover = (e: MouseEvent) => {
-      const { view, selected, editable, zoom, vicinityMargin } = propsRef.current;
-      if (dragRef.current || !editable || !selected) return;
+      const { view, selected, overviewBox, editable, zoom, vicinityMargin } = propsRef.current;
+      if (dragRef.current) return;
+      if (!selected) {
+        if (!overviewBox) return;
+        const rect = canvas.getBoundingClientRect();
+        const hitId = hitOverviewBox(e.clientX - rect.left, e.clientY - rect.top);
+        canvas.style.cursor = hitId ? "pointer" : "grab";
+        return;
+      }
+      if (!editable) return;
       const rect = canvas.getBoundingClientRect();
       const proj = projectBox(
         view,
@@ -542,8 +704,8 @@ export function TriOrthoView({
     };
 
     const onWheel = (e: WheelEvent) => {
-      const { selected, zoom, onZoomChange } = propsRef.current;
-      if (!selected || dragRef.current) return;
+      const { selected, overviewBox, zoom, onZoomChange } = propsRef.current;
+      if ((!selected && !overviewBox) || dragRef.current) return;
       e.preventDefault();
       canvas.focus({ preventScroll: true });
       const linePx = 16;
@@ -561,8 +723,8 @@ export function TriOrthoView({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { selected, zoom, onZoomChange } = propsRef.current;
-      if (!selected || dragRef.current) return;
+      const { selected, overviewBox, zoom, onZoomChange } = propsRef.current;
+      if ((!selected && !overviewBox) || dragRef.current) return;
       const direction = e.key === "+" || e.key === "=" ? 1 : e.key === "-" ? -1 : null;
       if (direction !== null && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -576,11 +738,13 @@ export function TriOrthoView({
     };
 
     canvas.addEventListener("mousedown", onDown);
+    canvas.addEventListener("dblclick", onDoubleClick);
     canvas.addEventListener("mousemove", onHover);
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("keydown", onKeyDown);
     return () => {
       canvas.removeEventListener("mousedown", onDown);
+      canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("mousemove", onHover);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("keydown", onKeyDown);
@@ -589,13 +753,15 @@ export function TriOrthoView({
     };
   }, []);
 
+  const interactive = Boolean(selected || overviewBox);
+
   return (
     <>
       <canvas
         ref={canvasRef}
-        tabIndex={selected ? 0 : -1}
-        aria-label={`${view === "top" ? "俯视" : view === "side" ? "侧视" : "正视"}精修视图，缩放 ${Math.round(zoom * 100)}%`}
-        className={`${TRI_OVERLAY} ${selected ? TRI_OVERLAY_INTERACTIVE : TRI_OVERLAY_INACTIVE}`}
+        tabIndex={interactive ? 0 : -1}
+        aria-label={`${view === "top" ? "俯视" : view === "side" ? "侧视" : "正视"}${selected ? "精修" : "概览"}视图，缩放 ${Math.round(zoom * 100)}%`}
+        className={`${TRI_OVERLAY} ${interactive ? TRI_OVERLAY_INTERACTIVE : TRI_OVERLAY_INACTIVE}`}
       />
       {angleHud && (
         <div className={TRI_ANGLE_HUD} aria-hidden="true">

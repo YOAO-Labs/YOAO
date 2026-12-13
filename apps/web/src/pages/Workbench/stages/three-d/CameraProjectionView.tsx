@@ -18,16 +18,17 @@ import type { Psr } from "./geometry/triview";
 import type { SceneBox } from "./PointCloudScene";
 
 const CAMERA_ITEM = "m-0 shrink-0";
-const CAMERA_ITEM_EXPANDED = "w-fit max-w-full";
-const CAMERA_VIEW = "relative inline-block min-h-24 bg-muted leading-none";
-const CAMERA_VIEW_THUMBNAIL = "w-[190px]";
+const CAMERA_ITEM_EXPANDED = "flex max-h-full w-fit max-w-full flex-col items-center";
+const CAMERA_VIEW = "relative inline-block bg-muted leading-none";
+const CAMERA_VIEW_THUMBNAIL = "w-full";
 const CAMERA_VIEW_EXPANDED = "w-fit max-w-full";
 const CAMERA_CANVAS = "absolute inset-0 cursor-pointer touch-none";
 const CAMERA_CANVAS_SEED = "cursor-crosshair";
 const CAMERA_CANVAS_BLOCKED = "cursor-wait";
 const CAMERA_IMG = "block";
-const CAMERA_IMG_THUMBNAIL = "h-auto w-[190px] object-cover";
-const CAMERA_IMG_EXPANDED = "h-[70vh] w-auto max-w-full object-contain";
+const CAMERA_IMG_THUMBNAIL = "h-auto w-full object-cover";
+const CAMERA_IMG_EXPANDED =
+  "h-auto max-h-[min(70vh,calc(var(--camera-edit-height,100vh)-124px))] w-auto max-w-full object-contain";
 const CAMERA_LOADING =
   "absolute inset-0 flex items-center justify-center text-sm text-muted-foreground";
 const CAMERA_FIGCAPTION = "mt-1 text-xs text-muted-foreground text-center";
@@ -1104,7 +1105,7 @@ export function CameraProjectionView({
       data-camera-lagging={isLagging ? "true" : "false"}
     >
       <div
-        className={`${CAMERA_VIEW} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
+        className={`${CAMERA_VIEW} ${!imageReady && !expanded ? "min-h-24" : ""} ${fitToPanel ? "w-full" : expanded ? CAMERA_VIEW_EXPANDED : CAMERA_VIEW_THUMBNAIL}`}
       >
         <img
           ref={imgRef}

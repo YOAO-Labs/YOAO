@@ -10,6 +10,7 @@ import {
 
 import type { WorkbenchCommonPreferences, WorkbenchPointcloudPreferences } from "@/api/auth";
 import type { SensorCalibration } from "@/types";
+import type { CameraDisplayState } from "../../layout/workbenchLayoutExecutor";
 import type { CameraPresentation } from "../../layout/workbenchLayoutSnapshot";
 import type { ViewportDisplayControlId } from "../../shell/viewportDisplayRegistry";
 import {
@@ -49,8 +50,10 @@ export interface UseThreeDDisplayControlsParams {
   colorizeOn: boolean;
   cameraCount: number;
   cameraPresentation: CameraPresentation;
+  cameraDisplayState?: CameraDisplayState;
   layoutDisabled?: boolean;
   onSetCameraPresentation?: (mode: CameraPresentation) => void;
+  onHideCameras?: () => void;
   workbenchCommon: WorkbenchCommonPreferences;
   workbenchPointcloud: WorkbenchPointcloudPreferences;
   onWorkbenchConfigChange: (patch: WorkbenchConfigPatch) => void;
@@ -76,8 +79,10 @@ export function useThreeDDisplayControls({
   colorizeOn,
   cameraCount,
   cameraPresentation,
+  cameraDisplayState,
   layoutDisabled,
   onSetCameraPresentation,
+  onHideCameras,
   workbenchCommon,
   workbenchPointcloud,
   onWorkbenchConfigChange,
@@ -325,9 +330,11 @@ export function useThreeDDisplayControls({
             <ThreeDCameraPanelsDisplayControl
               cameraCount={cameraCount}
               cameraPresentation={cameraPresentation}
+              cameraDisplayState={cameraDisplayState}
               showDepthHint={workbenchPointcloud.showDepthHint}
               layoutDisabled={layoutDisabled}
               onSetCameraPresentation={onSetCameraPresentation}
+              onHideCameras={onHideCameras}
               onToggleDepthHint={() =>
                 onWorkbenchConfigChange({
                   pointcloud: { showDepthHint: !workbenchPointcloud.showDepthHint },
@@ -344,6 +351,7 @@ export function useThreeDDisplayControls({
       aoiBox,
       applyVicinityInMainView,
       cameraCount,
+      cameraDisplayState,
       cameraPresentation,
       effectivePointColorMode,
       elevationBounds,
@@ -357,6 +365,7 @@ export function useThreeDDisplayControls({
       lockCameraOnObject,
       onCenterAoiOnSelection,
       onChangeAoi,
+      onHideCameras,
       onResetAoi,
       onSetCameraPresentation,
       onToggleAoi,
