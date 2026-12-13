@@ -189,6 +189,18 @@ test.describe("multimodal 2D camera annotation workflow", () => {
     await expect(pane2d).toHaveAttribute("data-surface-active", "true");
     await expect(pane3d).toHaveAttribute("data-surface-active", "false");
 
+    await page.getByTestId("multimodal-group-menu-trigger").click();
+    await page.getByRole("menuitem", { name: "向下拆分" }).click();
+    await expect(pane3d).toBeVisible();
+    await expect(page.locator('[data-multimodal-camera-pane="camera_front"]')).toBeVisible();
+    await expect(page.locator('[data-multimodal-camera-pane="camera_side"]')).toBeVisible();
+
+    await page.getByTestId("multimodal-tab-close-camera_side").click();
+    await expect(page.getByTestId("multimodal-tab-camera_side")).toHaveCount(0);
+    await page.getByTestId("multimodal-add-camera-trigger").click();
+    await page.getByTestId("multimodal-add-camera-item-camera_side").click();
+    await expect(page.getByTestId("multimodal-tab-camera_side")).toBeVisible();
+
     await page.setViewportSize({ width: 1120, height: 860 });
     await expect(container).toHaveAttribute("data-canvas-mode", "camera-2d");
     await expect(page.getByTestId("multimodal-split-toggle")).toBeDisabled();

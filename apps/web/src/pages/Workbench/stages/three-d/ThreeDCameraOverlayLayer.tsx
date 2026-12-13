@@ -42,6 +42,7 @@ export interface ThreeDCameraViewItem {
 export interface ThreeDCameraOverlayLayerProps {
   showFloatingPanels: boolean;
   excludedRole?: string | null;
+  excludedRoles?: ReadonlySet<string>;
   frameIndex?: number | null;
   playbackActive?: boolean;
   onDisplayedImageChange?: (detail: DisplayedCameraTelemetry) => void;
@@ -75,6 +76,7 @@ const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
 export function ThreeDCameraOverlayLayer({
   showFloatingPanels,
   excludedRole = null,
+  excludedRoles,
   frameIndex = null,
   playbackActive = false,
   onDisplayedImageChange,
@@ -161,10 +163,12 @@ export function ThreeDCameraOverlayLayer({
     />
   );
 
+  const isExcluded = (role: string) => role === excludedRole || Boolean(excludedRoles?.has(role));
+
   const horizontalGroups = (["top", "bottom", "overflow"] as const)
     .map(
       (anchor) =>
-        [anchor, (groupMap.get(anchor) ?? []).filter((cam) => cam.role !== excludedRole)] as const,
+        [anchor, (groupMap.get(anchor) ?? []).filter((cam) => !isExcluded(cam.role))] as const,
     )
     .filter(([, cams]) => cams.length > 0);
   const sideRails = (["left", "right"] as const)
@@ -174,7 +178,7 @@ export function ThreeDCameraOverlayLayer({
         const cams = groupMap.get(anchor);
         if (!cams) continue;
         cams.forEach((cam, index) => {
-          if (cam.role !== excludedRole) items.push({ cam, index });
+          if (!isExcluded(cam.role)) items.push({ cam, index });
         });
       }
       return [side, items] as const;

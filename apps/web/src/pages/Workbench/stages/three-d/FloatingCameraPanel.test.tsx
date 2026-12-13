@@ -128,4 +128,38 @@ describe("FloatingCameraPanel", () => {
     fireEvent.click(splitBtn);
     expect(onSplitCamera).toHaveBeenCalledWith("cam_left");
   });
+
+  it("hides all cameras present in excludedRoles set", () => {
+    render(
+      <ThreeDCameraOverlayLayer
+        showFloatingPanels
+        excludedRoles={new Set(["cam_front", "cam_left"])}
+        cameraGroups={[
+          [
+            "top",
+            [
+              { role: "cam_front", name: "CAM_FRONT", image_url: null },
+              { role: "cam_left", name: "CAM_LEFT", image_url: null },
+              { role: "cam_back", name: "CAM_BACK", image_url: null },
+            ],
+          ],
+        ]}
+        boxes={[]}
+        highlightedIds={new Set()}
+        onSelectBox={vi.fn()}
+        bestCameraRole={null}
+        depthOn={false}
+        autoCollapseCameras={false}
+        qualitySafeFloatBounds={{ left: 0, top: 0, right: 1200, bottom: 800, margin: 12 }}
+        cameraPanels={{}}
+        onCameraPanelPosition={vi.fn()}
+        onCameraPanelCollapsed={vi.fn()}
+        onOpenCamera2D={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('[data-floating-camera-panel="cam_front"]')).toBeNull();
+    expect(document.querySelector('[data-floating-camera-panel="cam_left"]')).toBeNull();
+    expect(document.querySelector('[data-floating-camera-panel="cam_back"]')).not.toBeNull();
+  });
 });

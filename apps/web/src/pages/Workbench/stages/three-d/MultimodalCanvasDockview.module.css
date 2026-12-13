@@ -1,0 +1,323 @@
+.canvasDock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  --dv-overlay-z-index: 2;
+  --dv-group-view-background-color: var(--sc-card);
+  --dv-tabs-and-actions-container-background-color: var(--sc-accent);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--sc-foreground);
+  --dv-activegroup-hiddenpanel-tab-color: var(--sc-muted-foreground);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--sc-secondary-foreground);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-muted-foreground);
+  --dv-scrollbar-background-color: var(--sc-muted-foreground);
+  --dv-tabs-container-scrollbar-color: var(--sc-muted-foreground);
+  --dv-tab-divider-color: transparent;
+  --dv-separator-border: var(--sc-border);
+  --dv-active-sash-color: var(--sc-primary);
+  --dv-sash-size: 6px;
+  --dv-drag-over-background-color: color-mix(in oklab, var(--sc-primary) 12%, transparent);
+  --dv-drag-over-border-color: var(--sc-primary);
+  --dv-drag-over-border: 1px solid var(--sc-primary);
+  --dv-context-menu-background-color: var(--sc-popover);
+  --dv-context-menu-color: var(--sc-popover-foreground);
+  --dv-tabs-and-actions-container-height: var(--sc-ctrl-h-sm);
+  --dv-tab-font-size: var(--sc-text-xs);
+  --dv-transition-duration: var(--sc-duration-swap);
+  --dv-border-radius: 0;
+}
+
+.canvasDock :global(.dv-dockview),
+.canvasDock :global([data-workbench-gpu-group="true"]),
+.canvasDock :global([data-workbench-gpu-group="true"] > .dv-content-container),
+.canvasDock :global(.dv-render-overlay:has([data-canvas-panel="3d"])) {
+  background: transparent;
+}
+
+.canvasDock :global(.dv-render-overlay) {
+  --dv-overlay-z-index: 2;
+}
+
+.canvasDock :global(.dv-tabs-and-actions-container) {
+  align-items: flex-end;
+  background-color: var(--dv-tabs-and-actions-container-background-color);
+  box-shadow: inset 0 -1px 0 var(--sc-border);
+}
+
+.canvasDock :global(.dv-tabs-and-actions-container .dv-void-container) {
+  align-self: stretch;
+}
+
+.canvasDock :global(.dv-tabs-container) {
+  align-items: flex-end;
+  gap: 0;
+  padding-inline: 0 8px;
+}
+
+.canvasDock :global(.dv-tabs-container.dv-horizontal .dv-tab:not(:first-child))::before {
+  content: none;
+}
+
+.canvasDock :global(.dv-tab:focus-visible)::after,
+.canvasDock :global(.dv-tab:has(:focus-visible))::after {
+  content: none !important;
+  outline: none !important;
+}
+
+.canvasDock :global(.dv-tab) {
+  height: var(--dv-tabs-and-actions-container-height);
+  min-width: 0;
+  max-width: 240px;
+  padding: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.canvasDock :global(.dv-tab:first-child) {
+  border-top-left-radius: 0;
+}
+
+.canvasDock :global(.dv-tab:focus-visible) {
+  z-index: 2;
+  outline: 2px solid var(--sc-ring);
+  outline-offset: -2px;
+}
+
+.panelTab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  height: 100%;
+  min-width: 0;
+  padding-inline: 10px 6px;
+  border-radius: 8px 8px 0 0;
+  font-size: var(--sc-text-xs);
+  line-height: 1;
+  font-weight: 400;
+  transition: color var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+.panelTab:not(:has(.panelTabClose)) {
+  padding-inline-end: 10px;
+}
+
+.panelTab::before,
+.panelTab::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvasDock :global(.dv-tab:first-child) .panelTab {
+  border-top-left-radius: 0;
+}
+
+.canvasDock :global(.dv-tab.dv-inactive-tab) .panelTab::before {
+  inset: 3px 2px;
+  z-index: -1;
+  border-radius: 6px;
+  background: var(--sc-border-strong);
+  opacity: 0;
+  transition: opacity var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+@media (hover: hover) {
+  .canvasDock :global(.dv-tab.dv-inactive-tab:hover) .panelTab {
+    color: var(--sc-foreground);
+  }
+
+  .canvasDock :global(.dv-tab.dv-inactive-tab:hover) .panelTab::before {
+    opacity: 1;
+  }
+}
+
+.canvasDock :global(.dv-tab.dv-inactive-tab) .panelTab::after {
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 1px;
+  background: var(--sc-border-strong);
+}
+
+.canvasDock :global(.dv-tab.dv-inactive-tab:first-child) .panelTab::after,
+.canvasDock :global(.dv-tab.dv-inactive-tab:hover) .panelTab::after,
+.canvasDock :global(.dv-tab:hover + .dv-tab.dv-inactive-tab) .panelTab::after,
+.canvasDock :global(.dv-tab.dv-active-tab + .dv-tab) .panelTab::after {
+  opacity: 0;
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab) {
+  z-index: 1;
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab) .panelTab {
+  background: var(--sc-card);
+  font-weight: 500;
+}
+
+.canvasDock :global(.dv-groupview.dv-inactive-group .dv-tab.dv-active-tab) .panelTab {
+  background: color-mix(in oklab, var(--sc-card) 82%, var(--sc-accent));
+  font-weight: 400;
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab) .panelTab::before,
+.canvasDock :global(.dv-tab.dv-active-tab) .panelTab::after {
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab:first-child) .panelTab::before {
+  display: none;
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab) .panelTab::before {
+  left: -8px;
+  background: radial-gradient(circle at 0 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.canvasDock :global(.dv-tab.dv-active-tab) .panelTab::after {
+  right: -8px;
+  background: radial-gradient(circle at 100% 0, transparent 8px, var(--sc-card) 8.5px);
+}
+
+.canvasDock :global(.dv-groupview.dv-inactive-group .dv-tab.dv-active-tab) .panelTab::before {
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 8px,
+    color-mix(in oklab, var(--sc-card) 82%, var(--sc-accent)) 8.5px
+  );
+}
+
+.canvasDock :global(.dv-groupview.dv-inactive-group .dv-tab.dv-active-tab) .panelTab::after {
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent 8px,
+    color-mix(in oklab, var(--sc-card) 82%, var(--sc-accent)) 8.5px
+  );
+}
+
+.panelTabLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelTabClose {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  color: var(--sc-muted-foreground);
+  transition:
+    background-color var(--sc-duration-swap) var(--sc-ease-color),
+    color var(--sc-duration-swap) var(--sc-ease-color),
+    opacity var(--sc-duration-swap) var(--sc-ease-color);
+}
+
+.panelTabClose::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+@media (hover: hover) {
+  .canvasDock :global(.dv-tab.dv-inactive-tab) .panelTabClose {
+    opacity: 0;
+  }
+
+  .canvasDock :global(.dv-tab.dv-inactive-tab:hover) .panelTabClose,
+  .canvasDock :global(.dv-tab.dv-inactive-tab:focus-within) .panelTabClose {
+    opacity: 1;
+  }
+
+  .panelTabClose:hover {
+    background: var(--sc-border-strong);
+    color: var(--sc-foreground);
+  }
+}
+
+.panelTabClose:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 1px;
+}
+
+.canvasDock :global(.dv-tabs-overflow-dropdown-default) {
+  height: 24px;
+  margin-bottom: 2px;
+  margin-inline-end: 2px;
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+}
+
+@media (hover: hover) {
+  .canvasDock :global(.dv-tabs-overflow-dropdown-default:hover) {
+    background: var(--sc-border-strong);
+    color: var(--sc-foreground);
+  }
+}
+
+.canvasDock :global(.dv-tabs-overflow-container) {
+  border: 1px solid var(--sc-border);
+  border-radius: var(--radius-md);
+  background: var(--sc-popover);
+  box-shadow: var(--sc-shadow-popover);
+  overscroll-behavior: contain;
+}
+
+.canvasDock :global(.dv-split-view-container) {
+  overflow: clip;
+}
+
+.canvasDock :global(.dv-split-view-container .dv-sash-container .dv-sash) {
+  z-index: var(--sc-z-local-4);
+}
+
+.panelThreeD {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.panelCamera {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--sc-background);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvasDock :global(.dv-drop-target-container .dv-drop-target-anchor),
+  .canvasDock :global(.dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection) {
+    transition: none !important;
+  }
+}

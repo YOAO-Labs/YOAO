@@ -2311,6 +2311,10 @@ export function useWorkbenchShellModel({
   );
   const handleMultimodalView3D = useCallback(() => {
     if (multimodalCameraRolesRef.current.length === 0) return;
+    if (multimodalBridgeRef.current) {
+      multimodalBridgeRef.current.activateThreeD();
+      return;
+    }
     const nextView = { mode: "3d" as const };
     clearSelectionIfIncompatibleForView(nextView);
     s.setCanvasView(nextView);
@@ -2319,6 +2323,10 @@ export function useWorkbenchShellModel({
     (dir: -1 | 1) => {
       const roles = multimodalCameraRolesRef.current;
       if (roles.length === 0) return;
+      if (multimodalBridgeRef.current) {
+        multimodalBridgeRef.current.cycleCamera(dir);
+        return;
+      }
       const currentRole = getMultimodalCameraRole(s.canvasView);
       const idx = currentRole ? roles.indexOf(currentRole) : -1;
       const nextRole =
@@ -2336,17 +2344,23 @@ export function useWorkbenchShellModel({
   const handleMultimodalToggleSplit = useCallback(() => {
     const roles = multimodalCameraRolesRef.current;
     if (roles.length === 0) return;
+    if (multimodalBridgeRef.current) {
+      multimodalBridgeRef.current.toggleSplit();
+      return;
+    }
     const remembered = s.getLastCameraRole();
     const fallbackRole = remembered && roles.includes(remembered) ? remembered : (roles[0] ?? null);
-    const canSplit =
-      multimodalBridgeRef.current?.canSplitView() ??
-      canEnableSplitView(typeof window !== "undefined" ? window.innerWidth : 1440);
+    const canSplit = canEnableSplitView(typeof window !== "undefined" ? window.innerWidth : 1440);
     const nextView = toggleSplitView(s.canvasView, fallbackRole, s.getLastSplitRatio(), canSplit);
     if (nextView === s.canvasView) return;
     clearSelectionIfIncompatibleForView(nextView);
     s.setCanvasView(nextView);
   }, [clearSelectionIfIncompatibleForView, s]);
   const handleMultimodalSwitchSplitSurface = useCallback(() => {
+    if (multimodalBridgeRef.current) {
+      multimodalBridgeRef.current.cycleActiveGroup();
+      return;
+    }
     s.setCanvasView((current) => switchSplitActiveSurface(current));
   }, [s]);
   const handleOpenProjectToolSettings = useCallback(() => {

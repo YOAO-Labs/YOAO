@@ -778,6 +778,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     };
     const guardShiftFloat = (event: PointerEvent) => {
       if (!event.shiftKey || !(event.target instanceof HTMLElement)) return;
+      if (event.target.closest("[data-multimodal-canvas-dock]")) return;
       const tab = event.target.closest<HTMLElement>(".dv-tab");
       const groupSpace = event.target.closest(".dv-void-container");
       const cameraGroup =
@@ -803,6 +804,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       const target = event.group;
       if (
         blocked() ||
+        (source && source.viewId !== api.id) ||
         source?.panelId === "canvas" ||
         source?.groupId === "canvas" ||
         target?.id === "parking" ||
@@ -1086,17 +1088,19 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
             floating?.style.zIndex,
           ];
         }),
-        [...workspaceHost.querySelectorAll<HTMLElement>(".dv-render-overlay")].map((overlay) => {
-          const rect = overlay.getBoundingClientRect();
-          return [
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
-            overlay.style.display,
-            overlay.style.zIndex,
-          ];
-        }),
+        [...workspaceHost.querySelectorAll<HTMLElement>(".dv-render-overlay")]
+          .filter((overlay) => !overlay.closest("[data-multimodal-canvas-dock]"))
+          .map((overlay) => {
+            const rect = overlay.getBoundingClientRect();
+            return [
+              rect.x,
+              rect.y,
+              rect.width,
+              rect.height,
+              overlay.style.display,
+              overlay.style.zIndex,
+            ];
+          }),
       ]);
       if (signature === next) return;
       signature = next;
@@ -1117,9 +1121,13 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       if (
         records.some(
           (record) =>
-            record.type === "childList" ||
-            (record.target instanceof HTMLElement &&
-              record.target.matches(".dv-resize-container, .dv-render-overlay")),
+            !(
+              record.target instanceof HTMLElement &&
+              record.target.closest("[data-multimodal-canvas-dock]")
+            ) &&
+            (record.type === "childList" ||
+              (record.target instanceof HTMLElement &&
+                record.target.matches(".dv-resize-container, .dv-render-overlay"))),
         )
       )
         schedule();
@@ -1346,6 +1354,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
             data-shared-3d={context.endsWith(":3d")}
             data-compact={compact}
             onPointerDownCapture={(event) => {
+              if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
               if (
                 (event.target as HTMLElement).closest(
                   '.dv-tab, .dv-tabs-and-actions-container, .dv-sash, [class*="dv-resize-handle-"]',
@@ -1356,6 +1365,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
               }
             }}
             onKeyDown={(event) => {
+              if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
               if (
                 (event.target as HTMLElement).closest(
                   "[data-workbench-tool-menu], [data-workbench-tool-menu-trigger]",
