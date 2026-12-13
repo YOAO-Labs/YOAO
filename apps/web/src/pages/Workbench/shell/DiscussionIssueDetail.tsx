@@ -284,18 +284,18 @@ export function DiscussionIssueDetail({
       data-testid="discussion-issue-detail"
       data-issue-id={rootId}
     >
-      <div className="flex shrink-0 flex-col gap-1 border-b border-border px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Button size="sm" variant="ghost" onClick={onBack}>
+      <div className="flex shrink-0 flex-col px-3">
+        <div className="flex h-(--sc-ctrl-h-sm) min-w-0 items-center gap-2">
+          <Button size="xs" variant="ghost" onClick={onBack}>
             <Icon name="chevLeft" size={12} /> 返回问题列表
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
             问题详情
           </span>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1">
+        <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center justify-end gap-1 border-b border-border">
           <Button
-            size="sm"
+            size="xs"
             variant="ghost"
             disabled={sequenceBlocked || sequence.previousState === "unavailable"}
             onClick={() => void handleSequence("previous")}
@@ -305,7 +305,7 @@ export function DiscussionIssueDetail({
             <Icon name="chevUp" size={12} /> 上一条
           </Button>
           <Button
-            size="sm"
+            size="xs"
             variant="ghost"
             disabled={sequenceBlocked || sequence.nextState === "unavailable"}
             onClick={() => void handleSequence("next")}
@@ -317,7 +317,7 @@ export function DiscussionIssueDetail({
           {sequence.loading && (
             <>
               <span className="text-sm text-muted-foreground">正在查找相邻问题…</span>
-              <Button size="sm" variant="ghost" onClick={sequence.cancel}>
+              <Button size="xs" variant="ghost" onClick={sequence.cancel}>
                 取消查找
               </Button>
             </>
@@ -326,7 +326,7 @@ export function DiscussionIssueDetail({
       </div>
 
       {outsideScope && root?.task_id && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm text-muted-foreground">
+        <div className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 text-sm text-muted-foreground">
           <span>
             {canRequestProjectScope
               ? "该问题不在当前任务范围内，切换到项目范围后可使用上一条 / 下一条。"
@@ -334,7 +334,7 @@ export function DiscussionIssueDetail({
           </span>
           {canRequestProjectScope && onRequestProjectScope && (
             <Button
-              size="sm"
+              size="xs"
               variant="ghost"
               onClick={onRequestProjectScope}
               data-testid={`discussion-issue-switch-project-${rootId}`}

@@ -803,7 +803,7 @@ export function SceneCrossFrameWorkbench({
               )}
             </div>
 
-            <div className="border-y border-border/70 py-2 text-xs text-muted-foreground">
+            <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center border-y border-border/70 text-xs text-muted-foreground">
               目标 F{range.start}–F{range.end} · {Math.max(0, range.count)} 个逻辑帧
               {!targetValid && <span className="ml-2 text-status-danger">范围必须为 1–100 帧</span>}
             </div>
@@ -872,7 +872,7 @@ export function SceneCrossFrameWorkbench({
             }
             aria-label="跨帧任务历史"
           >
-            <div className="mb-3 flex items-center justify-between">
+            <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between">
               <h3 className="text-sm font-semibold text-foreground">当前 Scene 作业</h3>
               <Button size="xs" variant="ghost" onClick={() => void jobsQuery.refetch()}>
                 刷新

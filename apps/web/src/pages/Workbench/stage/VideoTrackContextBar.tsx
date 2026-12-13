@@ -124,7 +124,7 @@ export function VideoTrackContextBar({
             {trackerReview && (
               <div
                 data-workbench-tracker-review
-                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+                className="flex min-h-(--sc-ctrl-h-sm) min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2.5 text-xs"
               >
                 <span
                   data-testid="video-track-review-scope"
@@ -165,7 +165,7 @@ export function VideoTrackContextBar({
               </div>
             )}
             {track && stickyHint && (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-2.5 text-xs text-muted-foreground">
                 <VideoStickyTrackHint {...stickyHint} inline />
               </div>
             )}

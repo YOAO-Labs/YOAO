@@ -18,7 +18,7 @@ function ParticipantAvatar({
   return (
     <span
       data-slot="avatar"
-      className="relative inline-flex size-7 shrink-0 rounded-full"
+      className="relative inline-flex size-(--sc-ctrl-h-xs) shrink-0 rounded-full"
       role="img"
       aria-label={label}
       title={label}
@@ -26,7 +26,7 @@ function ParticipantAvatar({
       <UserAvatar
         user={user}
         size="md"
-        className="border-0 text-sm font-normal text-muted-foreground"
+        className="size-full border-0 text-sm font-normal text-muted-foreground"
       />
       {online && (
         <span

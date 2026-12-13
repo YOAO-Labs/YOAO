@@ -167,7 +167,7 @@ export function ToolPanelHeader({
         {icon}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex min-h-7 flex-wrap items-center gap-1.5">
+        <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-1.5">
           <h2 className="m-0 text-sm font-semibold leading-none text-foreground">{title}</h2>
           {hotkey && (
             <kbd className="inline-flex h-5 items-center justify-center rounded border border-border bg-muted px-1.5 font-mono text-xs leading-none text-muted-foreground">
@@ -257,7 +257,7 @@ export function ToolPanelFooter({
   return (
     <div
       data-testid={testId}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70 pt-2.5"
+      className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/70"
     >
       <div
         role="status"
@@ -296,7 +296,7 @@ export function ToolNoticeBanner({
       data-testid={testId}
       role={tone === "danger" ? "alert" : "status"}
       className={cn(
-        "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs",
+        "flex min-h-(--sc-ctrl-h-sm) min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 text-xs",
         toneClass,
       )}
     >

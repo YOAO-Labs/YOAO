@@ -4,6 +4,7 @@ const fixture = "/e2e/fixtures/workbench-status-bar.html";
 
 async function expectUniformText(row: Locator) {
   await expect(row.getByText("AI 待审", { exact: true })).toBeVisible();
+  expect((await row.boundingBox())?.height).toBe(28);
   const mismatches = await row.evaluate((root) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const found = [];

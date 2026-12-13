@@ -33,7 +33,8 @@ const CAMERA_IMG_EXPANDED =
   "h-auto max-h-[min(70vh,calc(var(--camera-edit-height,100vh)-124px))] w-auto max-w-full object-contain";
 const CAMERA_LOADING =
   "absolute inset-0 flex items-center justify-center text-sm text-muted-foreground";
-const CAMERA_FIGCAPTION = "mt-1 text-xs text-muted-foreground text-center";
+const CAMERA_FIGCAPTION =
+  "min-h-(--sc-ctrl-h-sm) content-center text-center text-xs text-muted-foreground";
 
 const CAMERA_CLAHE_ENHANCE_PARAMS: MediaEnhanceFullParams = {
   brightness: 1.05,

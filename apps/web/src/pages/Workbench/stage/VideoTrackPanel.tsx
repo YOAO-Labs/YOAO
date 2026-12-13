@@ -377,7 +377,7 @@ export function VideoTrackPanel({
     <div className="contents">
       <div
         className={cn(
-          "sticky bottom-0 top-[calc(var(--ai-header-h,32px)+var(--manual-header-h,32px))] z-local-2 flex h-8 flex-wrap items-center justify-between gap-2 border-y border-border/60 bg-card px-3 text-foreground",
+          "sticky bottom-0 top-[calc(var(--sc-ctrl-h-sm)*2)] z-local-2 flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-y border-border/60 bg-card px-3 text-foreground",
           onToggleCollapsed && "transition-colors duration-150 hover:bg-muted",
         )}
       >

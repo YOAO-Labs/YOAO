@@ -33,7 +33,7 @@ export function CanvasToolbar({
 }: Props) {
   return (
     <div
-      className="absolute top-3 right-3 flex items-center gap-2 px-2.5 py-1.5 bg-card border border-border rounded-md shadow-md z-local-5"
+      className="absolute top-3 right-3 flex h-(--sc-ctrl-h-sm) items-center gap-2 px-2.5 bg-card border border-border rounded-md shadow-md z-local-5"
       onMouseDown={(e) => e.stopPropagation()}
     >
       <span className="text-sm text-muted-foreground">颜色</span>
@@ -51,16 +51,16 @@ export function CanvasToolbar({
         />
       ))}
       <span className="text-xs text-muted-foreground ml-1">{shapeCount} 条</span>
-      <Button size="sm" onClick={onUndo} disabled={shapeCount === 0}>
+      <Button size="xs" onClick={onUndo} disabled={shapeCount === 0}>
         <Icon name="trash" size={11} /> 撤销
       </Button>
-      <Button size="sm" onClick={onClear} disabled={shapeCount === 0}>
+      <Button size="xs" onClick={onClear} disabled={shapeCount === 0}>
         清空
       </Button>
-      <Button size="sm" onClick={onCancel}>
+      <Button size="xs" onClick={onCancel}>
         取消
       </Button>
-      <Button size="sm" variant="primary" onClick={onDone}>
+      <Button size="xs" variant="primary" onClick={onDone}>
         完成
       </Button>
     </div>

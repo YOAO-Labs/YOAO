@@ -8,7 +8,14 @@
   font-size: var(--sc-text-xs);
 }
 
+:where([data-density="workbench"]) :is(.emptyState, .root):has(> .scope) {
+  padding-block-start: 0;
+}
+
 .scope {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--sc-ctrl-h-sm);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-sm);
   font-weight: 600;

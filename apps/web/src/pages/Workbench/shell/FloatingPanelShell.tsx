@@ -191,7 +191,7 @@ export function FloatingPanelShell({
     >
       <div
         data-floating-panel-handle
-        className="flex min-h-[34px] flex-none cursor-move touch-none items-center justify-between gap-2 border-b border-border bg-card px-2 py-1.5 text-muted-foreground"
+        className="flex h-(--sc-ctrl-h-sm) flex-none cursor-move touch-none items-center justify-between gap-2 border-b border-border bg-card px-2 text-muted-foreground"
         {...drag.handleProps}
       >
         {headerContent ?? (

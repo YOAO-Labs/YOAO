@@ -286,7 +286,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         <div
           role="status"
           data-testid="continuous-creation-status"
-          className="absolute left-1/2 top-2 z-overlay flex -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs shadow-sm pointer-events-auto"
+          className="absolute left-1/2 top-2 z-overlay flex min-h-(--sc-ctrl-h-sm) -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs shadow-sm pointer-events-auto"
         >
           <span>
             连续创建 · {continuousCreation.className || "请选择类别"} ·{" "}

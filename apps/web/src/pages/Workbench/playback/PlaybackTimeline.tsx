@@ -409,7 +409,7 @@ export function PlaybackTimeline({
           ))}
         </TabsList>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-(--sc-pad-box-x) py-1">
+      <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap px-(--sc-pad-box-x) [scrollbar-width:none]">
         <div role="group" aria-label="缩放" className="flex items-center gap-0.5">
           <HeaderIconButton
             label="缩小"
@@ -462,7 +462,7 @@ export function PlaybackTimeline({
       {tabs.active === "overview" && statusLane && (
         <ul
           aria-label="任务状态图例"
-          className="flex flex-wrap gap-x-3 px-(--sc-pad-box-x) pb-1 text-xs text-muted-foreground"
+          className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap px-(--sc-pad-box-x) text-xs text-muted-foreground [scrollbar-width:none]"
         >
           {(
             [
@@ -496,8 +496,8 @@ export function PlaybackTimeline({
           ref={scrollRef}
           className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto border-t border-border"
         >
-          <div className="sticky top-0 z-base flex h-6 border-b border-border bg-card">
-            <span className="w-28 shrink-0 px-(--sc-pad-box-x) text-xs leading-6 text-muted-foreground">
+          <div className="sticky top-0 z-base flex h-(--sc-ctrl-h-sm) border-b border-border bg-card">
+            <span className="flex w-28 shrink-0 items-center px-(--sc-pad-box-x) text-xs text-muted-foreground">
               帧
             </span>
             <div className="relative min-w-0 flex-1" {...laneRowProps([])}>
@@ -1190,20 +1190,26 @@ function Ruler({
           x={x(loop.from)}
           y={0}
           width={Math.max(x(loop.to) - x(loop.from), 1)}
-          height={24}
+          height="100%"
           className="fill-status-info/15 stroke-status-info"
         />
       )}
       {minorTicks.map((tick) => (
-        <line key={tick} x1={x(tick)} x2={x(tick)} y1={19} y2={24} className="stroke-border" />
+        <line key={tick} x1={x(tick)} x2={x(tick)} y1="80%" y2="100%" className="stroke-border" />
       ))}
       {ticks.map((tick) => (
         <g key={tick}>
-          <line x1={x(tick)} x2={x(tick)} y1={14} y2={24} className="stroke-muted-foreground/60" />
+          <line
+            x1={x(tick)}
+            x2={x(tick)}
+            y1="60%"
+            y2="100%"
+            className="stroke-muted-foreground/60"
+          />
           {labels.has(tick) && (
             <text
               x={x(tick) + 3}
-              y={11}
+              y="48%"
               className="fill-muted-foreground text-2xs font-sans tabular-nums"
             >
               {tick}
@@ -1213,7 +1219,7 @@ function Ruler({
       ))}
       {frame >= win.from && frame <= win.to && (
         <path
-          d={`M${x(frame) - 5} 14L${x(frame) + 5} 14L${x(frame)} 22Z`}
+          d={`M${x(frame) - 5} 16L${x(frame) + 5} 16L${x(frame)} 24Z`}
           className="fill-primary"
         />
       )}

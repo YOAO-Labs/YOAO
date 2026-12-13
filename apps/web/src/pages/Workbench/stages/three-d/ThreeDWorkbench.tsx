@@ -241,9 +241,9 @@ const BOX_SELECT_RECT =
   "absolute left-[var(--rect-l)] top-[var(--rect-t)] w-[var(--rect-w)] h-[var(--rect-h)] z-local-3 pointer-events-none border border-canvas-selection bg-canvas-selection/10 opacity-50";
 const POINT_MASK_PATH_PREVIEW = "absolute inset-0 z-local-3 size-full pointer-events-none";
 const BTN =
-  "appearance-none px-2.5 py-1 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
+  "h-(--sc-ctrl-h-xs) appearance-none px-2.5 rounded-sm border border-border bg-background text-foreground cursor-pointer text-sm leading-none hover:border-strong hover:text-foreground disabled:text-muted-foreground/65 disabled:cursor-not-allowed disabled:opacity-65";
 const MISMATCH_BANNER =
-  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 py-1.5 text-status-caution text-sm bg-card border border-status-caution rounded-md shadow-sm";
+  "absolute top-[calc(var(--top-toolbar-height)+24px)] left-3 z-local-4 flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-2 max-w-[min(640px,calc(100%-24px))] px-2.5 text-status-caution text-sm bg-card border border-status-caution rounded-md shadow-sm";
 const QUALITY_PANEL_WIDTH = 360;
 import {
   CAMERA_STACK_VISIBLE,

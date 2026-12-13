@@ -119,7 +119,7 @@ export const CameraDockPanel = memo(function CameraDockPanel({
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] items-start gap-2">
             {orderedCameras.map(({ camera, anchor }) => (
               <section key={camera.role} className="min-w-0" aria-label={camera.name}>
-                <div className="mb-1 flex h-6 items-center justify-between gap-1">
+                <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between gap-1">
                   <span className="text-sm text-muted-foreground">{CAMERA_DIRECTIONS[anchor]}</span>
                   <div className="flex items-center gap-0.5">
                     {onMoveToCameraPose && camera.calibration && (

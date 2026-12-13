@@ -30,6 +30,9 @@ test("任务、AI 候选和人工标注在面板收窄再展开后保持单行�
   for (const width of [1440, 640, 400, 1440]) {
     await page.setViewportSize({ width, height: width === 400 ? 240 : 540 });
     for (const row of [task, candidate, manual]) await expectSingleRow(row);
+    for (const id of ["inspector-utility-bar", "section-header-ai", "section-header-manual"]) {
+      expect((await page.getByTestId(id).boundingBox())?.height).toBe(28);
+    }
     expect((await task.boundingBox())!.x).toBeGreaterThanOrEqual(12);
     for (const [row, heading] of [
       [candidate, aiHeading],

@@ -8,7 +8,7 @@ import { FRAME_MARGIN, type TriView, type Psr } from "./geometry/triview";
 const TRI_PANEL = "relative flex-1 flex min-h-0 flex-col gap-0 bg-transparent p-0";
 const TRI_ROW = "relative flex-1 min-h-0 border border-border overflow-hidden";
 const TRI_CAPTION =
-  "absolute top-1 left-1/2 z-local-2 -translate-x-1/2 px-1.5 py-px rounded-sm bg-card border border-border text-xs text-muted-foreground tabular-nums whitespace-nowrap pointer-events-none";
+  "absolute top-1 left-1/2 z-local-2 flex h-(--sc-ctrl-h-sm) -translate-x-1/2 items-center px-1.5 rounded-sm bg-card border border-border text-xs text-muted-foreground tabular-nums whitespace-nowrap pointer-events-none";
 const TRI_AXIS_GLYPH =
   "absolute left-1.5 bottom-1 z-local-2 w-[42px] h-[42px] pointer-events-none [filter:drop-shadow(0_0_5px_var(--sc-muted))]";
 const TRI_AXIS_PATH =

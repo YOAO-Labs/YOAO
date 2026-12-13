@@ -209,13 +209,13 @@ export function ContextToolbar({
           } as CSSProperties
         }
         className={cn(
-          "cursor-default",
+          "h-(--sc-ctrl-h-sm) cursor-default",
           rail
             ? canvasPointerActive
-              ? "pointer-events-none relative h-9 shrink-0 max-w-full"
-              : "pointer-events-auto relative h-9 shrink-0 max-w-full"
+              ? "pointer-events-none relative shrink-0 max-w-full"
+              : "pointer-events-auto relative shrink-0 max-w-full"
             : cn(
-                "absolute left-3 top-3 z-local-5 h-9 max-w-[calc(100%-1.5rem)] transition-opacity duration-(--sc-duration-swap) motion-reduce:transition-none",
+                "absolute left-3 top-3 z-local-5 max-w-[calc(100%-1.5rem)] transition-opacity duration-(--sc-duration-swap) motion-reduce:transition-none",
                 canvasPointerActive && "pointer-events-none opacity-55",
               ),
           styles.capsule,
@@ -255,8 +255,8 @@ export function ContextToolbar({
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="overflow-hidden rounded-[1.125rem] border border-border/60 bg-card/95 shadow-sm backdrop-blur-md">
-          <div className="flex h-[34px] min-w-0 items-center">
+        <div className="overflow-hidden rounded-[calc(var(--sc-ctrl-h-sm)/2)] border border-border/60 bg-card/95 shadow-sm backdrop-blur-md">
+          <div className="flex h-[calc(var(--sc-ctrl-h-sm)-2px)] min-w-0 items-center">
             <button
               ref={summaryRef}
               type="button"

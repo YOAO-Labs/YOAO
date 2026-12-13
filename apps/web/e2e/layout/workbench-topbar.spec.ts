@@ -71,7 +71,7 @@ async function expectUniformControls(bar: Locator) {
       if (rect.width <= 0) continue;
       count += 1;
       const height = Math.round(rect.height);
-      if (height !== 28) {
+      if (height !== 24) {
         const label =
           element.getAttribute("aria-label") ??
           element.textContent?.trim() ??
@@ -112,7 +112,12 @@ async function expectSingleRowLayout(bar: Locator) {
     visible.forEach((element, index) => {
       const a = element.getBoundingClientRect();
       const labelA = element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "";
-      if (a.left < outer.left - 1 || a.right > outer.right + 1) {
+      if (
+        a.left < outer.left - 1 ||
+        a.right > outer.right + 1 ||
+        a.top < outer.top ||
+        a.bottom > outer.bottom
+      ) {
         outside.push(labelA);
       }
       visible.slice(index + 1).forEach((other) => {
@@ -133,12 +138,12 @@ async function expectSingleRowLayout(bar: Locator) {
     return { height: outer.height, outside, overlaps };
   });
 
-  expect(result.height).toBeLessThanOrEqual(52);
+  expect(result.height).toBe(28);
   expect(result.outside).toEqual([]);
   expect(result.overlaps).toEqual([]);
 }
 
-test("annotate video topbar keeps uniform text metrics and 28px controls", async ({ page }) => {
+test("video annotation controls fit a single 28px topbar", async ({ page }) => {
   await page.goto(fixture);
   const bar = page.getByTestId("workbench-topbar");
 
@@ -164,8 +169,7 @@ test("annotate video topbar keeps uniform text metrics and 28px controls", async
         const button = bar.getByRole("button", { name });
         await expect(button).toBeVisible();
         const box = await button.boundingBox();
-        expect(Math.round(box?.width ?? 0)).toBe(28);
-        expect(Math.round(box?.height ?? 0)).toBe(28);
+        expect(box?.width).toBe(box?.height);
       }
     }
 
@@ -175,7 +179,7 @@ test("annotate video topbar keeps uniform text metrics and 28px controls", async
   }
 });
 
-test("review topbar keeps uniform text metrics and 28px controls", async ({ page }) => {
+test("review controls fit a single 28px topbar", async ({ page }) => {
   await page.route("**/api/v1/dashboard/reviewer/today-mini", (route) =>
     route.fulfill({ json: { approved_today: 7, rejected_today: 2, avg_review_seconds: 134 } }),
   );

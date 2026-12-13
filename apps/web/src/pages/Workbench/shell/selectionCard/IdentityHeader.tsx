@@ -20,7 +20,7 @@ export function annotationSourceKind(ann: AnnotationResponse): SourceKind {
   return "manual";
 }
 
-const HEADER_CLASS = "flex min-w-0 items-center gap-1.5";
+const HEADER_CLASS = "flex h-(--sc-ctrl-h-sm) min-w-0 shrink-0 items-center gap-1.5";
 const DOT_CLASS = "flex-none size-2.5 rounded-full";
 const NAME_CLASS = "truncate text-sm font-semibold text-foreground";
 

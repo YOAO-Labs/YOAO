@@ -45,7 +45,7 @@ import {
   type TimelineTabs,
 } from "./playbackDockModel";
 
-const MIN_TIMELINE_HEIGHT = 120;
+const MIN_TIMELINE_HEIGHT = 4 * 28 + 24 + 2;
 const MIN_CANVAS_HEIGHT = 320;
 const TRANSPORT_ROW_ESTIMATE = 48;
 const RESIZE_KEY_STEP = 16;
@@ -144,7 +144,7 @@ export function PlaybackDock({
       data-expanded={expanded}
       data-window-start={timelineWindow.from}
       data-window-end={timelineWindow.to}
-      className="@container relative flex shrink-0 flex-col border-t border-border bg-card text-sm"
+      className="@container relative flex shrink-0 flex-col bg-card text-sm"
     >
       <ResizeHandle
         expanded={expanded}
@@ -155,7 +155,7 @@ export function PlaybackDock({
         onLayoutChange={onLayoutChange}
       />
       {error && <ErrorStrip id={errorId} error={error} />}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-(--sc-pad-box-x) py-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-1 border-t border-border px-1.5 @min-[560px]:flex-nowrap @min-[720px]:gap-x-2 @min-[720px]:px-(--sc-pad-box-x)">
         <Transport model={model} describedBy={error?.stopsPlayback ? errorId : statusId} />
         {model ? (
           <FrameField model={model} />
@@ -163,35 +163,43 @@ export function PlaybackDock({
           <span className="font-sans tabular-nums text-muted-foreground">— / —</span>
         )}
         {model && <Scrubber model={model} timelineWindow={expanded ? timelineWindow : null} />}
-        {model && (
-          <NativeSelect
-            aria-label="播放速率"
-            value={String(model.rate)}
-            onChange={(event) => model.commands.setRate(Number(event.currentTarget.value))}
-            className="h-(--sc-ctrl-h-sm) font-sans tabular-nums"
+        <div className="ml-auto flex h-[calc(var(--sc-ctrl-h-sm)-1px)] min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] @min-[560px]:flex-initial @min-[720px]:gap-2">
+          {model && (
+            <NativeSelect
+              aria-label="播放速率"
+              value={String(model.rate)}
+              onChange={(event) => model.commands.setRate(Number(event.currentTarget.value))}
+              wrapperClassName="shrink-0"
+              className="h-(--sc-ctrl-h-xs) font-sans tabular-nums"
+            >
+              {model.rates.map((rate) => (
+                <option key={rate.value} value={rate.value}>
+                  {rate.label}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+          <span
+            id={statusId}
+            role="status"
+            title={statusText}
+            className="truncate text-xs text-muted-foreground @min-[720px]:w-[7em]"
           >
-            {model.rates.map((rate) => (
-              <option key={rate.value} value={rate.value}>
-                {rate.label}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
-        <span id={statusId} role="status" className="min-w-[6em] text-xs text-muted-foreground">
-          {statusText}
-        </span>
-        {trailing}
-        <div className="ml-auto flex items-center gap-1.5">
+            {statusText}
+          </span>
+          {trailing}
           {constrainedReason !== null && (
             <span id={hintId} className="text-xs text-muted-foreground">
               {constrainedReason}
             </span>
           )}
+        </div>
+        <div className="flex shrink-0 items-center">
           <Tooltip name={expanded ? "收起时间轴" : "展开时间轴"} side="top">
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon-xs"
               aria-label="时间轴"
               aria-expanded={expanded}
               aria-controls={panelId}
@@ -299,7 +307,7 @@ function Transport({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           aria-label={running ? "暂停" : "播放"}
           aria-keyshortcuts="Space"
           aria-disabled={playBlocked || undefined}
@@ -353,7 +361,7 @@ function TransportButton({
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon-xs"
         aria-label={label}
         disabled={disabled}
         onClick={onClick}
@@ -391,11 +399,11 @@ function FrameField({ model }: { model: PlaybackDockModel }) {
           if (event.key === "Enter") commit();
           if (event.key === "Escape") setDraft(null);
         }}
-        className="h-(--sc-ctrl-h-sm) w-[7ch] rounded-md border border-border bg-background px-1 text-center leading-none text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        className="h-(--sc-ctrl-h-xs) w-[7ch] rounded-md border border-border bg-background px-1 text-center leading-none text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       />
       <span className="text-muted-foreground">/ {maxFrame}</span>
       {timebase && (
-        <span className="hidden text-xs text-muted-foreground @min-[480px]:inline">
+        <span className="hidden text-xs text-muted-foreground @min-[720px]:inline">
           {formatTimecode(frameToTime(model.frame, timebase))}
         </span>
       )}
@@ -468,7 +476,7 @@ function Scrubber({
   return (
     <div
       data-testid="playback-dock-scrubber"
-      className="relative order-last h-6 min-w-32 basis-full rounded-sm has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring @min-[720px]:order-none @min-[720px]:flex-1 @min-[720px]:basis-0"
+      className="relative order-last h-(--sc-ctrl-h-sm) min-w-24 basis-full rounded-sm has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-ring @min-[560px]:order-none @min-[560px]:h-(--sc-ctrl-h-xs) @min-[560px]:flex-1"
     >
       <svg
         aria-hidden="true"
@@ -654,7 +662,7 @@ function ErrorStrip({ id, error }: { id: string; error: PlaybackError }) {
       id={id}
       role={error.stopsPlayback ? "alert" : undefined}
       data-testid="playback-dock-error"
-      className="flex items-center gap-2 border-b border-border bg-status-danger-soft px-(--sc-pad-box-x) py-1 text-xs text-status-danger"
+      className="flex min-h-(--sc-ctrl-h-sm) items-center gap-2 border-t border-border bg-status-danger-soft px-(--sc-pad-box-x) text-xs text-status-danger"
     >
       <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{error.message}</span>

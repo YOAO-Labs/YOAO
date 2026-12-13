@@ -255,7 +255,7 @@ export function ToolGestureHintPill({
       aria-label="当前工具操作提示"
       data-testid="tool-gesture-hint-pill"
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 py-0 pl-2 pr-2 select-none transition-[background-color,border-color,color,opacity] duration-[var(--sc-duration-swap)] ease-[var(--sc-ease-out)]",
+        "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 pl-2 pr-1 select-none transition-[background-color,border-color,color,opacity] duration-[var(--sc-duration-swap)] ease-[var(--sc-ease-out)]",
         className,
       )}
     >
@@ -263,7 +263,7 @@ export function ToolGestureHintPill({
         <Icon name={meta.icon} size={11} className="text-foreground shrink-0" />
         <span>{meta.label}</span>
         {meta.hotkey && (
-          <kbd className="inline-flex items-center rounded bg-background px-1 py-0.5 font-mono leading-none text-muted-foreground shadow-2xs">
+          <kbd className="inline-flex h-4 items-center rounded bg-background px-1 font-mono text-muted-foreground shadow-2xs">
             {meta.hotkey}
           </kbd>
         )}
@@ -282,7 +282,7 @@ export function ToolGestureHintPill({
             onClick={() => setCollapsed(true)}
             title="收起操作提示"
             aria-label="收起操作提示"
-            className="ml-0.5 inline-flex size-3.5 cursor-pointer appearance-none items-center justify-center rounded-full text-muted-foreground/70 hover:bg-background hover:text-foreground"
+            className="inline-flex size-5 cursor-pointer appearance-none items-center justify-center rounded-full text-muted-foreground/70 hover:bg-background hover:text-foreground"
           >
             <Icon name="x" size={9} />
           </button>
@@ -293,7 +293,7 @@ export function ToolGestureHintPill({
           onClick={() => setCollapsed(false)}
           title={`展开 ${meta.label} 手势操作提示`}
           aria-label={`展开 ${meta.label} 手势操作提示`}
-          className="ml-0.5 inline-flex size-3.5 cursor-pointer appearance-none items-center justify-center rounded-full text-muted-foreground/70 hover:bg-background hover:text-foreground"
+          className="inline-flex size-5 cursor-pointer appearance-none items-center justify-center rounded-full text-muted-foreground/70 hover:bg-background hover:text-foreground"
         >
           <Icon name="chevRight" size={9} />
         </button>

@@ -95,7 +95,9 @@ export function ClassPalette({
 
       {visibleRecent.length > 0 && !query.trim() && (
         <div>
-          <div className="mb-1 text-sm tracking-[0.5px] text-muted-foreground">最近使用</div>
+          <div className="flex h-(--sc-ctrl-h-sm) items-center text-sm tracking-[0.5px] text-muted-foreground">
+            最近使用
+          </div>
           <div className="flex flex-wrap gap-1">
             {visibleRecent.map((c) => (
               <button

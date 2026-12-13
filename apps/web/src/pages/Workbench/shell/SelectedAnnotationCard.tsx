@@ -13,14 +13,14 @@ import petStyles from "./pet/pet.module.css";
 
 const COLLAPSED_TAB_MIN_W = 116;
 const COLLAPSED_TAB_MAX_W = 168;
-const COLLAPSED_TAB_H = 40;
+const COLLAPSED_TAB_H = 28;
 const TAB_DRAG_THRESHOLD = 3;
 const COLLAPSE_EXIT_MS = 160;
 
 const SHELL_CLASS = "z-popover-elevated";
 const PET_LINKED_SHELL_CLASS = `z-overlay-high ring-1 ring-border-strong shadow-xl ${petStyles.carriedPanel}`;
 const TAB_CLASS =
-  "group fixed left-[var(--selection-tab-x)] top-[var(--selection-tab-y)] z-popover-elevated grid h-10 w-[var(--selection-tab-w)] cursor-grab touch-none select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-border bg-card px-2 text-sm text-foreground shadow-lg transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-px hover:border-strong hover:bg-muted hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:translate-y-0 active:scale-[0.99] motion-reduce:transition-none";
+  "group fixed left-[var(--selection-tab-x)] top-[var(--selection-tab-y)] z-popover-elevated grid h-(--sc-ctrl-h-sm) w-[var(--selection-tab-w)] cursor-grab touch-none select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-border bg-card px-2 text-sm text-foreground shadow-lg transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-px hover:border-strong hover:bg-muted hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:translate-y-0 active:scale-[0.99] motion-reduce:transition-none";
 const TAB_DRAGGING_CLASS = "cursor-grabbing border-strong shadow-xl";
 const TAB_ICON_CLASS =
   "inline-flex size-6 flex-none items-center justify-center rounded border border-border bg-muted text-foreground transition-[border-color,background-color] duration-200 group-hover:border-strong group-hover:bg-card";
@@ -31,8 +31,8 @@ const TAB_ACTION_CLASS =
 const PANEL_HEADER_CLASS = "inline-flex min-w-0 items-center gap-2";
 const PANEL_HEADER_ICON_CLASS =
   "inline-flex size-6 flex-none items-center justify-center rounded border border-strong bg-secondary text-secondary-foreground";
-const PANEL_HEADER_TEXT_CLASS = "flex min-w-0 flex-col";
-const PANEL_HEADER_META_CLASS = "text-xs text-muted-foreground";
+const PANEL_HEADER_TEXT_CLASS = "flex min-w-0 items-center gap-1.5";
+const PANEL_HEADER_META_CLASS = "shrink-0 text-xs text-muted-foreground";
 const PANEL_HEADER_TITLE_CLASS =
   "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-semibold text-foreground";
 const BODY_CLASS = "px-3 py-2.5";

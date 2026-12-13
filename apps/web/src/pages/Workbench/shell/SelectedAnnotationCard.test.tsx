@@ -122,7 +122,9 @@ describe("SelectedAnnotationCard", () => {
     expect(getByText("car")).not.toBeNull();
     expect(queryByText("卡片内容")).toBeNull();
     expect(tab.style.getPropertyValue("--selection-tab-x")).toBe("212px");
-    expect(tab.style.getPropertyValue("--selection-tab-y")).toBe("280px");
+    expect(parseFloat(tab.style.getPropertyValue("--selection-tab-y")) + 28 / 2).toBe(
+      position.y + position.h / 2,
+    );
     expect(tab.style.getPropertyValue("--selection-tab-w")).toBe("116px");
     fireEvent.click(tab);
     expect(onExpand).toHaveBeenCalledTimes(1);

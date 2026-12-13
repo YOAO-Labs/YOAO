@@ -149,7 +149,7 @@ export function StatusBar({
   return (
     <ScrollArea
       data-testid="workbench-status-bar"
-      className="flex min-w-0 shrink-0 items-center justify-between gap-4 overflow-x-auto whitespace-nowrap border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground [&_button]:text-xs"
+      className="flex h-(--sc-ctrl-h-sm) min-w-0 shrink-0 items-center justify-between gap-4 overflow-x-auto whitespace-nowrap border-t border-border bg-card px-3 text-xs text-muted-foreground [&_button]:text-xs"
     >
       <div className="flex shrink-0 items-center gap-3">
         {activeVideoSegment && (

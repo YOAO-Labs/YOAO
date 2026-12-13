@@ -308,7 +308,7 @@ export function ThreeDPlaybackDock({
                 onClick={onOpenQuality}
               >
                 <ShieldAlert aria-hidden="true" className="size-3.5" />
-                <span className="hidden @min-[480px]:inline">质检</span>
+                <span className="hidden @min-[720px]:inline">质检</span>
                 {qualityIssueCount > 0 && (
                   <span className="font-sans text-xs tabular-nums">{qualityIssueCount}</span>
                 )}
@@ -325,7 +325,7 @@ export function ThreeDPlaybackDock({
               onClick={() => onOpenTrackWorkbench?.({ view: "propagate" })}
             >
               <Layers aria-hidden="true" className="size-3.5" />
-              <span className="hidden @min-[480px]:inline">跨帧任务</span>
+              <span className="hidden @min-[720px]:inline">跨帧任务</span>
             </Button>
           </Tooltip>
         </div>

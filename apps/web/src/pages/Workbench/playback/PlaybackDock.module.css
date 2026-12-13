@@ -29,7 +29,9 @@
 .tabStrip {
   display: flex;
   align-items: flex-end;
-  padding: 4px var(--sc-pad-box-x) 0 0;
+  flex-shrink: 0;
+  height: var(--sc-ctrl-h-sm);
+  padding-inline-end: var(--sc-pad-box-x);
   background: var(--sc-accent);
 }
 
@@ -43,7 +45,7 @@
   position: relative;
   justify-content: space-between;
   max-width: 160px;
-  height: 28px;
+  height: var(--sc-ctrl-h-sm);
   flex-shrink: 1;
   gap: 8px;
   padding: 0 6px 0 12px;

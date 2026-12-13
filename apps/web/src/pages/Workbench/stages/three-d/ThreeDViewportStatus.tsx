@@ -110,7 +110,7 @@ export interface ThreeDViewportNoticeProps {
 }
 
 const NOTICE_CARD =
-  "absolute top-[calc(var(--top-toolbar-height)+12px)] left-3 z-local-4 flex flex-wrap items-center gap-2 max-w-[min(560px,calc(100%-24px))] px-2.5 py-1.5 rounded-sm bg-card border border-border text-xs text-muted-foreground";
+  "absolute top-[calc(var(--top-toolbar-height)+12px)] left-3 z-local-4 flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-2 max-w-[min(560px,calc(100%-24px))] px-2.5 rounded-sm bg-card border border-border text-xs text-muted-foreground";
 const ERR_TEXT = "text-xs text-status-danger";
 
 export function ThreeDViewportNotice({

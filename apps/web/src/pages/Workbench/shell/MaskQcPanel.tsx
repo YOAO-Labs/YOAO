@@ -415,8 +415,8 @@ export function MaskQcPanel({
   };
 
   return (
-    <ScrollArea className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <ScrollArea className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-2.5">
+      <div className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2">
         <div className="min-w-0 text-xs text-muted-foreground">
           {summary.isLoading ? (
             "正在读取质检状态…"
@@ -430,7 +430,7 @@ export function MaskQcPanel({
         </div>
         <Button
           variant="ghost"
-          size="sm"
+          size="xs"
           title={
             summary.data?.status === "not_applicable" ? "当前任务没有可质检的 Mask" : undefined
           }
@@ -532,13 +532,13 @@ export function MaskQcPanel({
       {issues.some(
         (issue) => issue.effective_status === "open" && DETERMINISTIC_REPAIR_BY_RULE[issue.code],
       ) && (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5">
+        <div className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-y border-border px-2">
           <span className="text-xs text-muted-foreground">
             已选 {selectedRepairIssueIds.size} 个可确定修复的问题
           </span>
           <Button
             variant="primary"
-            size="sm"
+            size="xs"
             disabled={selectedRepairIssueIds.size === 0}
             onClick={() => setRepairOpen(true)}
           >
@@ -646,7 +646,7 @@ export function MaskQcPanel({
 
       {activeIssue && (
         <div className="mt-1 flex flex-col gap-2 pt-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between gap-2">
             <span className="text-sm font-semibold text-foreground">问题对比</span>
             <button
               type="button"

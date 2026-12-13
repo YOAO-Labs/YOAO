@@ -271,7 +271,7 @@ function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
   ];
   return (
     <div
-      className="flex h-7 items-center gap-0.5 pe-1"
+      className="flex h-(--sc-ctrl-h-sm) items-center gap-0.5 pe-1"
       data-workbench-layout-control
       onPointerDown={(event) => event.stopPropagation()}
     >
@@ -1253,7 +1253,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           data-workbench-layout-control
           aria-label="布局"
           title="布局"
-          className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-7 @max-[1100px]:justify-center @max-[1100px]:p-0"
+          className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @max-[1100px]:w-(--sc-ctrl-h-xs) @max-[1100px]:justify-center @max-[1100px]:p-0"
         >
           <span className="@max-[1100px]:hidden">布局</span>
           <Icon name="grid" size={14} className="hidden @max-[1100px]:block" />
@@ -1320,7 +1320,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           {(owner.error || owner.readOnlyReason) && (
             <div
               role={owner.error ? "alert" : "status"}
-              className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1 text-sm text-muted-foreground"
+              className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-px text-sm text-muted-foreground"
             >
               <span>
                 {owner.error ? (

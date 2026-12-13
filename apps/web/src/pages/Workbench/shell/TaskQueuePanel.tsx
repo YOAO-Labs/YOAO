@@ -350,7 +350,7 @@ export function TaskQueuePanel({
           )}
 
           {isOwner && (!batches || batches.length === 0) && onGoToBatchSettings && (
-            <div className="mx-3 mt-1.5 flex h-8 shrink-0 items-center justify-between gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground">
+            <div className="mx-3 mt-1.5 flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground">
               <span className="min-w-0 flex-1 truncate" title="未分批次 · 任务统一在「未归类」">
                 未分批次 · 任务统一在「未归类」
               </span>
@@ -367,19 +367,19 @@ export function TaskQueuePanel({
 
           {!isOwner && (!batches || batches.length === 0) && (
             <div
-              className="mx-3 mt-1.5 flex h-8 shrink-0 items-center rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground"
+              className="mx-3 mt-1.5 flex h-(--sc-ctrl-h-sm) shrink-0 items-center rounded-[var(--radius-sm)] border border-dashed border-border bg-background px-2 text-xs text-muted-foreground"
               title="暂未被分派到批次 · 联系项目管理员分配"
             >
               <span className="min-w-0 flex-1 truncate">暂未被分派到批次 · 联系项目管理员分配</span>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1">
+          <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 overflow-x-auto whitespace-nowrap px-3 [scrollbar-width:none]">
             <div className="flex min-w-0 items-center gap-1.5">
               {sceneQueueContext && (
                 <span
                   data-testid="task-queue-scene-badge"
-                  className="inline-flex max-w-[150px] shrink-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-xs leading-none text-foreground"
+                  className="inline-flex max-w-[150px] items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-xs leading-none text-foreground"
                   title={
                     sceneQueueContext.sceneName
                       ? `场景 ${sceneQueueContext.sceneName} · 共 ${sceneQueueContext.frameCount} 帧`
@@ -393,12 +393,12 @@ export function TaskQueuePanel({
                 </span>
               )}
               {selectedBatchId && batches && (
-                <span className="text-muted-foreground text-xs font-normal">当前批次</span>
+                <span className="truncate text-muted-foreground text-xs font-normal">当前批次</span>
               )}
               {rejectedCount > 0 && (
                 <span
                   title={`${rejectedCount} 个任务被退回，需重做`}
-                  className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-1.5 py-0.5 font-sans text-xs leading-none font-semibold tabular-nums text-status-danger"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-1.5 py-0.5 font-sans text-xs leading-none font-semibold tabular-nums text-status-danger"
                 >
                   <Icon name="warning" size={10} />
                   {rejectedCount} 待重做
@@ -466,7 +466,7 @@ export function TaskQueuePanel({
       {showPalette && (
         <ScrollArea
           className={cn(
-            "relative overflow-y-auto overscroll-contain px-3.5 py-4 pt-4 pb-2.5 border-border",
+            "relative overflow-y-auto overscroll-contain px-3.5 pb-2.5 border-border",
             showQueue
               ? "flex-[0_1_var(--left-palette-height)] min-h-[112px] max-h-[min(45%,420px)] border-t"
               : "min-h-0 flex-1",
@@ -482,20 +482,20 @@ export function TaskQueuePanel({
               resetTo={PALETTE_HEIGHT_DEFAULT}
             />
           )}
-          <div className="mb-0.5 flex items-start justify-between gap-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+          <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-x-1 text-xs text-muted-foreground">
               <span className="inline-flex min-w-0 items-center gap-1 text-sm font-semibold text-foreground">
                 <Icon name={toolIcon} size={12} />
                 <span className="truncate" title={toolLabel}>
                   {toolLabel}
                 </span>
               </span>
-              <span>· {classes.length} 个类别</span>
+              <span className="shrink-0">· {classes.length} 个类别</span>
             </div>
             {onDetachPalette && !floating && (
               <button
                 type="button"
-                className="inline-flex items-center justify-center w-6 h-6 p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground"
+                className="inline-flex shrink-0 items-center justify-center size-(--sc-ctrl-h-xs) p-0 appearance-none border border-border rounded-[var(--radius-sm)] bg-background text-muted-foreground cursor-pointer hover:border-strong hover:text-foreground"
                 onClick={onDetachPalette}
                 title="分离类别面板"
                 aria-label="分离类别面板"
@@ -504,7 +504,7 @@ export function TaskQueuePanel({
               </button>
             )}
           </div>
-          <div className="mb-1.5 text-muted-foreground text-xs">
+          <div className="flex min-h-(--sc-ctrl-h-sm) items-center text-muted-foreground text-xs">
             {classPickable ? "点击选择放置类别" : "数字键 1-9、0 直接落框时使用"}
           </div>
           {classes.length === 0 && emptyClassesBanner ? (

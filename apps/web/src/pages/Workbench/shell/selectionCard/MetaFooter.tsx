@@ -33,9 +33,9 @@ function formatTime(iso: string): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-const FOOTER_CLASS = "group border-t border-border pt-1.5";
+const FOOTER_CLASS = "group";
 const SUMMARY_CLASS =
-  "flex cursor-pointer select-none list-none items-center gap-1 text-sm text-muted-foreground [&::-webkit-details-marker]:hidden hover:text-foreground";
+  "flex h-(--sc-ctrl-h-sm) cursor-pointer select-none list-none items-center gap-1 border-t border-border text-sm text-muted-foreground [&::-webkit-details-marker]:hidden hover:text-foreground";
 const CHEV_CLASS =
   "inline-flex text-muted-foreground transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none";
 const ROWS_CLASS = "mt-1.5 grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-[3px]";

@@ -277,8 +277,8 @@ export function TrackOperationsPanel({
         </p>
       ) : (
         <>
-          <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
-            <div className="flex items-center gap-2">
+          <div className="border-y border-border px-3 text-xs">
+            <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-2 gap-y-1">
               {trackNumbers?.get(selectedTrackId) != null ? (
                 <span
                   className="inline-flex items-center gap-1 font-medium text-foreground"
@@ -308,7 +308,10 @@ export function TrackOperationsPanel({
               <span className="ml-auto text-muted-foreground">当前 F{currentFrame}</span>
             </div>
             {detailQuery.data && (
-              <div className="mt-2 flex flex-wrap gap-1.5" aria-label="轨迹存在区间">
+              <div
+                className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-1.5"
+                aria-label="轨迹存在区间"
+              >
                 {detailQuery.data.intervals.map((interval) => (
                   <span
                     key={interval.id}

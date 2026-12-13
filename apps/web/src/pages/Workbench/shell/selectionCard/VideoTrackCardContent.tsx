@@ -64,7 +64,7 @@ const ICON_BUTTON_CLASS = "size-7! p-0! justify-center! rounded-lg!";
 const KF_TABLE_CLASS =
   "grid max-h-[232px] grid-cols-[max-content_max-content_minmax(1.75rem,1fr)] gap-x-2 overflow-auto";
 const KF_HEADER_CLASS =
-  "sticky top-0 z-local-1 col-span-full grid min-h-[30px] grid-cols-subgrid border-b border-border bg-background px-2 py-1.5 text-sm font-semibold text-muted-foreground [&_span:last-child]:text-right";
+  "sticky top-0 z-local-1 col-span-full grid h-(--sc-ctrl-h-sm) grid-cols-subgrid items-center border-b border-border bg-background px-2 text-sm font-semibold text-muted-foreground [&_span:last-child]:text-right";
 const KF_ROW_CLASS =
   "col-span-full grid grid-cols-subgrid items-center border-t border-border bg-card px-2 py-1.5 text-sm [&:nth-child(2)]:border-t-0";
 const KF_PREDICTION_ROW_CLASS = "bg-violet-500/5";

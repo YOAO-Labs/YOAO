@@ -146,8 +146,8 @@ export function VideoTrackQualitySidebar({
   >;
 
   return (
-    <section className="grid gap-2 border-t border-border pt-3" lang="zh">
-      <div className="flex items-center justify-between">
+    <section className="grid gap-2" lang="zh">
+      <div className="flex min-h-(--sc-ctrl-h-sm) items-center justify-between border-t border-border">
         <h3 className="text-sm font-semibold text-foreground">Track 边界质量</h3>
         <span className="tabular-nums text-xs text-muted-foreground">
           {runsQuery.data?.length ?? 0} boundaries
@@ -163,7 +163,7 @@ export function VideoTrackQualitySidebar({
           className="w-max max-w-none"
         >
           {(runsQuery.data ?? []).map((item, index) => (
-            <SegmentedControlItem key={item.id} value={item.id} className="h-10 px-2">
+            <SegmentedControlItem key={item.id} value={item.id} className="px-2">
               B{index + 1} · {item.status}
             </SegmentedControlItem>
           ))}

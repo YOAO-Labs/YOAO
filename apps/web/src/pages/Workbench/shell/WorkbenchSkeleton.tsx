@@ -40,7 +40,7 @@ export function WorkbenchSkeleton() {
       </div>
 
       <div className="flex flex-col">
-        <div className="flex gap-1.5 p-2.5 border-b border-border bg-card">
+        <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1.5 px-2.5 border-b border-border bg-card">
           <Block w={60} h={26} />
           <Block w={80} h={26} />
           <Block w={26} h={26} />
@@ -52,7 +52,7 @@ export function WorkbenchSkeleton() {
         <div className="relative flex-1 p-(--sc-pad-panel)">
           <div className="absolute inset-4 rounded-md animate-pulse motion-reduce:animate-none bg-muted" />
         </div>
-        <div className="p-2 border-t border-border bg-card">
+        <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center px-2 border-t border-border bg-card">
           <Block w="40%" h={11} />
         </div>
       </div>

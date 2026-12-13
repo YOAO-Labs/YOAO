@@ -18,7 +18,7 @@ export function ReviewerMiniPanel() {
     <dl
       data-testid="reviewer-mini-panel"
       aria-label="今日审核概览"
-      className="inline-flex h-7 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/40 px-2.5 font-sans text-xs tabular-nums"
+      className="inline-flex h-(--sc-ctrl-h-xs) items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/40 px-2.5 font-sans text-xs tabular-nums"
     >
       <Stat label="今日通过" value={isLoading ? "…" : approved.toString()} accent="success" />
       <Stat label="今日退回" value={isLoading ? "…" : rejected.toString()} accent="danger" />

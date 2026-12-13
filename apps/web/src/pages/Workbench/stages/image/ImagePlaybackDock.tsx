@@ -240,7 +240,7 @@ export function ImagePlaybackDock({
                 onClick={() => onOpenTrackWorkbench({ view: "propagate" })}
               >
                 <Layers aria-hidden="true" className="size-3.5" />
-                <span className="hidden @min-[480px]:inline">跨帧任务</span>
+                <span className="hidden @min-[720px]:inline">跨帧任务</span>
               </Button>
             </Tooltip>
           </div>

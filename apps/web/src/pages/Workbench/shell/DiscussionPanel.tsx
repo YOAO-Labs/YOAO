@@ -279,7 +279,7 @@ export function DiscussionPanel({
       className={`flex h-full min-h-0 flex-col bg-card ${floating ? "" : "border-t border-border"}`}
       data-workbench-discussion
     >
-      <div className="flex shrink-0 items-center justify-between gap-1 px-2 pt-1.5">
+      <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-1 px-2">
         {!floating && (
           <button
             type="button"
@@ -292,7 +292,7 @@ export function DiscussionPanel({
             <Icon name={collapsed ? "chevRight" : "chevDown"} size={13} />
           </button>
         )}
-        <ScrollArea className="tab-list flex-1 gap-1" role="tablist" aria-label="讨论面板">
+        <ScrollArea className="tab-list h-full flex-1 gap-1" role="tablist" aria-label="讨论面板">
           {availableTabs.map((t) => (
             <button
               key={t.key}
@@ -302,7 +302,7 @@ export function DiscussionPanel({
               aria-controls={`${id}-panel-${t.key}`}
               aria-selected={tab === t.key}
               tabIndex={tab === t.key ? 0 : -1}
-              className="tab-trigger h-7"
+              className="tab-trigger h-full"
               onClick={() => {
                 setTab(t.key);
                 if (collapsed) toggleCollapsed();

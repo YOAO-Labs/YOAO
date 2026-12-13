@@ -29,11 +29,11 @@ const CAM_PANEL_FLOATING =
   "fixed left-[var(--cam-panel-x)] top-[var(--cam-panel-y)] z-local-5 pointer-events-auto";
 const CAM_PANEL_DRAGGING = "select-none";
 const CAM_PANEL_BAR =
-  "flex h-6 items-center justify-between gap-0.5 px-1 border-b border-border cursor-grab";
+  "flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-0.5 px-1 border-b border-border cursor-grab";
 const FLOAT_TOGGLE_BTN =
   "inline-flex h-5 min-w-5 shrink-0 appearance-none items-center justify-center gap-0.5 rounded-sm border-0 bg-transparent px-1 text-xs leading-none whitespace-nowrap text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground";
 const CAM_PANEL_TAB =
-  "inline-flex h-(--sc-ctrl-h-sm) appearance-none items-center px-(--sc-ctrl-px-sm) py-0 border-0 bg-transparent text-secondary-foreground cursor-pointer text-sm leading-none whitespace-nowrap hover:bg-accent hover:text-foreground";
+  "inline-flex h-(--sc-ctrl-h-sm) appearance-none items-center rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) py-0 text-secondary-foreground shadow-sm cursor-pointer text-sm leading-none whitespace-nowrap hover:bg-accent hover:text-foreground";
 
 interface FloatingCameraPanelProps {
   role: string;
@@ -100,7 +100,7 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
   const panelSize = useMemo(
     () => ({
       w: panelWidth,
-      h: collapsed ? 32 : Math.max(112, Math.round(panelWidth * 0.8)),
+      h: collapsed ? 28 : Math.max(112, Math.round(panelWidth * 0.8)),
     }),
     [collapsed, panelWidth],
   );
@@ -168,7 +168,7 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
       <div
         ref={tabRef}
         data-floating-camera-panel={role}
-        className={`flex w-fit items-center rounded-md border border-border bg-card shadow-sm ${floatingPoint ? CAM_PANEL_FLOATING : ""}`}
+        className={`flex w-fit ${floatingPoint ? CAM_PANEL_FLOATING : ""}`}
       >
         <button
           type="button"

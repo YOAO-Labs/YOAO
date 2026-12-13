@@ -198,20 +198,16 @@ export function PointCloudQualityPanel({
       aria-label="3D 质量问题"
       data-testid="point-cloud-quality-panel"
     >
-      <header className="flex items-start gap-3 border-b border-border p-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 font-semibold text-foreground">
-            <AlertTriangle className="size-4 text-status-caution" />
-            3D 质量检查
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            只生成可定位的问题，不会自动修改框或轨迹。
-          </p>
-        </div>
+      <header className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-2 border-b border-border px-3">
+        <AlertTriangle className="size-4 text-status-caution" />
+        <span className="flex-1 font-semibold text-foreground">3D 质量检查</span>
         <Button size="xs" variant="ghost" aria-label="关闭 3D 质量面板" onClick={onClose}>
           <X className="size-3" />
         </Button>
       </header>
+      <p className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center px-3 text-xs text-muted-foreground">
+        只生成可定位的问题，不会自动修改框或轨迹。
+      </p>
 
       <Suspense fallback={null}>
         <LazyPointCloudQualityTabs tab={tab} onChange={setTab} />
@@ -278,7 +274,7 @@ export function PointCloudQualityPanel({
       )}
 
       {tab === "issues" && (
-        <div className="flex gap-2 border-b border-border px-3 py-2 text-xs text-muted-foreground">
+        <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-border px-3 text-xs text-muted-foreground [scrollbar-width:none]">
           <span className="text-status-danger">已加载阻断 {counts.blocker}</span>
           <span className="text-status-caution">已加载警告 {counts.warning}</span>
           <span>已加载提示 {counts.info}</span>

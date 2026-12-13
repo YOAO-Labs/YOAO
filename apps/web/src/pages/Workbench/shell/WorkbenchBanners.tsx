@@ -8,7 +8,8 @@ import {
 } from "@/pages/Review/rejectReasonTypes";
 import type { WorkbenchModeState } from "../modes/types";
 
-const BANNER_BASE = "flex items-center gap-1.5 border-b border-border px-3.5 py-1.5 text-sm";
+const BANNER_BASE =
+  "flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1.5 border-b border-border px-3.5 py-px text-sm";
 
 interface WorkbenchBannersProps {
   mode: "annotate" | "review";
@@ -77,7 +78,7 @@ export function WorkbenchBanners({
               </div>
             )}
           </div>
-          <Button size="sm" onClick={onRetryContent}>
+          <Button size="xs" onClick={onRetryContent}>
             重读原图
           </Button>
         </div>
@@ -98,9 +99,7 @@ export function WorkbenchBanners({
       )}
 
       {mode === "annotate" && task?.status === "review" && (
-        <div
-          className={`${BANNER_BASE} gap-2.5 bg-status-caution-soft px-3.5 py-2 text-status-caution`}
-        >
+        <div className={`${BANNER_BASE} bg-status-caution-soft text-status-caution`}>
           <Icon name="check" size={13} />
           <span className="flex-1">
             已提交质检 · 等待审核
@@ -109,9 +108,7 @@ export function WorkbenchBanners({
         </div>
       )}
       {mode === "annotate" && task?.status === "completed" && (
-        <div
-          className={`${BANNER_BASE} gap-2.5 bg-status-positive-soft px-3.5 py-2 text-status-positive`}
-        >
+        <div className={`${BANNER_BASE} bg-status-positive-soft text-status-positive`}>
           <Icon name="check" size={13} />
           <span className="flex-1">
             已通过审核 · 任务已锁定
@@ -122,7 +119,7 @@ export function WorkbenchBanners({
         </div>
       )}
       {mode === "annotate" && task?.status === "rejected" && (
-        <div className="flex items-center gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-sm text-status-danger">
+        <div className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-px text-sm text-status-danger">
           <Icon name="warning" size={13} className="flex-shrink-0" />
           <span className="flex-1">
             <b>审核员退回</b>
@@ -130,7 +127,7 @@ export function WorkbenchBanners({
           </span>
           {acceptRejection && (
             <Button
-              size="sm"
+              size="xs"
               variant="danger"
               disabled={acceptRejection.pending}
               onClick={acceptRejection.run}
@@ -141,9 +138,7 @@ export function WorkbenchBanners({
         </div>
       )}
       {mode === "annotate" && task?.status === "in_progress" && feedback && (
-        <div
-          className={`${BANNER_BASE} items-start gap-2 bg-status-caution-soft px-3.5 py-2 text-muted-foreground`}
-        >
+        <div className={`${BANNER_BASE} bg-status-caution-soft text-muted-foreground`}>
           <Icon name="rotate-ccw" size={13} className="mt-px flex-shrink-0" />
           <span>
             重做中 · <b>退回原因：</b>

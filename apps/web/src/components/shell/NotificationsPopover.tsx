@@ -125,7 +125,7 @@ function NotificationsBellTrigger({
         data-testid="notifications-trigger"
         className={cn(
           "sc-press relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-          compact ? "size-7" : "size-8",
+          compact ? "size-7 workbench:size-(--sc-ctrl-h-xs)" : "size-8",
           open && "bg-selected text-foreground",
         )}
         {...buttonProps}
@@ -135,7 +135,7 @@ function NotificationsBellTrigger({
           <span
             data-testid="notifications-unread-badge"
             aria-hidden="true"
-            className="pointer-events-none absolute -end-1 -top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-center text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-card"
+            className="pointer-events-none absolute -end-1 -top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-center text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-card workbench:top-0"
           >
             {badgeText}
           </span>

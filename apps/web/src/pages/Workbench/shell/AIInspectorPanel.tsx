@@ -77,7 +77,7 @@ import {
 } from "./workbenchAiPanelChrome";
 
 const SECTION_HEADER_CLASS =
-  "flex min-h-8 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-card px-3 py-1 text-foreground";
+  "flex h-(--sc-ctrl-h-sm) w-full shrink-0 items-center justify-between gap-2 bg-card px-3 text-foreground";
 
 export const INSPECTOR_CHEVRON_CLASS =
   "shrink-0 text-muted-foreground transition-transform duration-(--sc-duration-disclosure) ease-(--sc-ease-soft) motion-reduce:transition-none";
@@ -360,7 +360,7 @@ export function AIInspectorPanel({
       )}
     >
       {onDetach && (
-        <div className="flex justify-end border-b border-border px-3.5 py-3">
+        <div className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-end border-b border-border px-2">
           <button
             type="button"
             className="inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border border-border bg-background p-0 text-muted-foreground hover:border-strong hover:text-foreground"
@@ -375,13 +375,13 @@ export function AIInspectorPanel({
 
       {capabilityWarnings && capabilityWarnings.length > 0 && (
         <div
-          className="flex flex-col gap-1 border-b border-border bg-status-caution-soft px-3 py-2"
+          className="flex shrink-0 flex-col border-b border-border bg-status-caution-soft px-3"
           data-testid="ai-inspector-capability-warnings"
         >
           {capabilityWarnings.map((w) => (
             <div
               key={w.key}
-              className="flex items-start gap-1.5 text-sm leading-[1.4] text-status-caution"
+              className="flex min-h-(--sc-ctrl-h-sm) items-center gap-1.5 text-sm leading-[1.4] text-status-caution"
             >
               <Icon name="warning" size={11} />
               <span>{w.message}</span>
@@ -413,6 +413,7 @@ export function AIInspectorPanel({
           <SelectionBar
             placement="dock"
             compact
+            className="min-h-(--sc-ctrl-h-sm) py-0"
             count={multiCount}
             label={
               <>
@@ -690,31 +691,30 @@ export function AIPredictionPopover({
       className={AI_PANEL_SURFACE_CLASS}
     >
       <div className={AI_PANEL_HEADER_CLASS}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className={AI_PANEL_ICON_CLASS}>
-              <Icon name="bot" size={14} />
-            </span>
-            <b className="whitespace-nowrap text-sm">{aiPanelTitle}</b>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Badge variant={phase === "error" ? "danger" : "ai"} className="gap-1">
-              {running && <Icon name="loader2" size={10} />}
-              {phaseLabels[phase]}
-            </Badge>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onClose}
-              aria-label={`关闭${aiPanelTitle}`}
-              title={`关闭${aiPanelTitle}`}
-              className="px-1.5 py-0.5"
-            >
-              <Icon name="x" size={12} />
-            </Button>
-          </div>
-        </div>
+        <span className={AI_PANEL_ICON_CLASS}>
+          <Icon name="bot" size={14} />
+        </span>
+        <b className="whitespace-nowrap text-sm">{aiPanelTitle}</b>
+        <Badge
+          variant={phase === "error" ? "danger" : "ai"}
+          className="ml-auto min-w-0 shrink gap-1"
+        >
+          {running && <Icon name="loader2" size={10} />}
+          <span className="truncate" title={phaseLabels[phase]}>
+            {phaseLabels[phase]}
+          </span>
+        </Badge>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="w-(--sc-ctrl-h-xs) px-0!"
+          onClick={onClose}
+          aria-label={`关闭${aiPanelTitle}`}
+          title={`关闭${aiPanelTitle}`}
+        >
+          <Icon name="x" size={12} />
+        </Button>
       </div>
 
       <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
@@ -914,11 +914,11 @@ export function AIPredictionPopover({
           )}
         </section>
 
-        <div className="border-b border-border px-3.5 py-2">
+        <div className="flex h-(--sc-ctrl-h-sm) items-center border-b border-border px-2">
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="xs"
             data-testid="ai-prediction-advanced-toggle"
             aria-expanded={advancedOpen}
             aria-controls={advancedId}
@@ -1109,10 +1109,10 @@ function FrameFilterTabs({
       onValueChange={(next) => {
         if (next !== null) onChange(next);
       }}
-      className="inline-flex shrink-0"
+      className="inline-flex shrink-0 p-px"
     >
       {options.map((option) => (
-        <SegmentedControlItem key={option.value} value={option.value} className="h-6 px-2 text-xs">
+        <SegmentedControlItem key={option.value} value={option.value} className="px-1.5 text-xs">
           {option.label}
         </SegmentedControlItem>
       ))}
@@ -1303,15 +1303,11 @@ function BoxesList({
 }: BoxesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
-  const aiHeaderRef = useRef<HTMLDivElement>(null);
-  const manualHeaderRef = useRef<HTMLDivElement>(null);
   const aiListWrapRef = useRef<HTMLDivElement>(null);
   const manualListWrapRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [aiHeaderHeight, setAiHeaderHeight] = useState(32);
-  const [manualHeaderHeight, setManualHeaderHeight] = useState(32);
-  const [aiScrollMargin, setAiScrollMargin] = useState(32);
-  const [manualScrollMargin, setManualScrollMargin] = useState(64);
+  const [aiScrollMargin, setAiScrollMargin] = useState(0);
+  const [manualScrollMargin, setManualScrollMargin] = useState(0);
   const [frameFilter, setFrameFilter] = useState<FrameFilter>("current");
   const [modalityFilter, setModalityFilter] = useState<MultimodalInspectorFilter>("all");
   const [activePanel, setActivePanel] = useState<ActiveUtilityPanel>(null);
@@ -1511,14 +1507,8 @@ function BoxesList({
 
   useLayoutEffect(() => {
     const syncOffsets = () => {
-      const nextHeaderH = aiHeaderRef.current?.offsetHeight ?? 32;
-      const nextManualHeaderH = manualHeaderRef.current?.offsetHeight ?? 32;
-      setAiHeaderHeight(nextHeaderH);
-      setManualHeaderHeight(nextManualHeaderH);
-      setAiScrollMargin(aiListWrapRef.current?.offsetTop ?? nextHeaderH);
-      setManualScrollMargin(
-        manualListWrapRef.current?.offsetTop ?? nextHeaderH + nextManualHeaderH,
-      );
+      if (aiListWrapRef.current) setAiScrollMargin(aiListWrapRef.current.offsetTop);
+      if (manualListWrapRef.current) setManualScrollMargin(manualListWrapRef.current.offsetTop);
       const scroller = parentRef.current;
       const content = scrollContentRef.current;
       if (scroller && content) {
@@ -1531,8 +1521,6 @@ function BoxesList({
     syncOffsets();
     const observer = new ResizeObserver(syncOffsets);
     if (scrollContentRef.current) observer.observe(scrollContentRef.current);
-    if (aiHeaderRef.current) observer.observe(aiHeaderRef.current);
-    if (manualHeaderRef.current) observer.observe(manualHeaderRef.current);
     if (aiListWrapRef.current) observer.observe(aiListWrapRef.current);
     if (manualListWrapRef.current) observer.observe(manualListWrapRef.current);
     return () => observer.disconnect();
@@ -1613,7 +1601,7 @@ function BoxesList({
     <div className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
       <div
         data-testid="inspector-utility-bar"
-        className="flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 py-1.5"
+        className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-1 overflow-x-auto border-b border-border bg-card px-1.5 [scrollbar-width:none]"
       >
         <div className="flex items-center gap-0.5">
           <button
@@ -1624,7 +1612,7 @@ function BoxesList({
             title="搜索标注"
             onClick={() => togglePanel("search")}
             className={cn(
-              "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              "inline-flex size-(--sc-ctrl-h-xs) shrink-0 cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
               (activePanel === "search" || trimmedQuery.length > 0) &&
                 "border-border bg-selected text-foreground",
             )}
@@ -1639,7 +1627,7 @@ function BoxesList({
             title="筛选来源与类别"
             onClick={() => togglePanel("filter")}
             className={cn(
-              "relative inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              "relative inline-flex size-(--sc-ctrl-h-xs) shrink-0 cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
               (activePanel === "filter" || activeFilterCount > 0) &&
                 "border-border bg-selected text-foreground",
             )}
@@ -1660,7 +1648,7 @@ function BoxesList({
             title="排序方式"
             onClick={() => togglePanel("sort")}
             className={cn(
-              "inline-flex size-(--sc-ctrl-h-sm) cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+              "inline-flex size-(--sc-ctrl-h-xs) shrink-0 cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
               (activePanel === "sort" || sortMode !== "default") &&
                 "border-border bg-selected text-foreground",
             )}
@@ -1676,8 +1664,8 @@ function BoxesList({
               title={onScreenOnly ? "显示全部 3D 对象" : "仅显示当前 3D 视锥视野内的对象"}
               onClick={() => setOnScreenOnly((prev) => !prev)}
               className={cn(
-                "inline-flex h-(--sc-ctrl-h-sm) shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent text-xs leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-                showTopFrameBar ? "w-(--sc-ctrl-h-sm)" : "px-1.5",
+                "inline-flex h-(--sc-ctrl-h-xs) shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-transparent text-xs leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                showTopFrameBar ? "w-(--sc-ctrl-h-xs)" : "px-1.5",
                 onScreenOnly && "border-border bg-selected text-foreground",
               )}
             >
@@ -1694,11 +1682,8 @@ function BoxesList({
         )}
       </div>
 
-      <InspectorCollapsible
-        open={activePanel === "search"}
-        className="shrink-0 border-b border-border bg-muted/40"
-      >
-        <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+      <InspectorCollapsible open={activePanel === "search"} className="shrink-0 bg-muted/40">
+        <div className="flex h-(--sc-ctrl-h-sm) items-center gap-1.5 border-b border-border px-2.5">
           <input
             ref={searchInputRef}
             type="search"
@@ -1807,20 +1792,8 @@ function BoxesList({
               hasSelectionBar && "pb-16",
             )}
           >
-            <div
-              ref={scrollContentRef}
-              className="relative flex flex-col"
-              // eslint-disable-next-line no-restricted-syntax -- Dynamic sticky offsets from measured section header heights
-              style={
-                {
-                  "--ai-header-h": `${aiHeaderHeight}px`,
-                  "--manual-header-h": `${manualHeaderHeight}px`,
-                  "--track-header-h": resolvedVideoTrackPanel ? "32px" : "0px",
-                } as CSSProperties
-              }
-            >
+            <div ref={scrollContentRef} className="relative flex flex-col">
               <div
-                ref={aiHeaderRef}
                 data-testid="section-header-ai"
                 className={cn(
                   SECTION_HEADER_CLASS,
@@ -1912,10 +1885,10 @@ function BoxesList({
                           <InspectorCollapsible open={isExpandedAi}>
                             <div
                               data-testid="inline-ai-review-drawer"
-                              className="flex flex-col gap-1.5 border-b border-border/50 pb-2 pl-6 pr-2.5 pt-0.5"
+                              className="flex flex-col gap-1.5 border-b border-border/50 pl-6 pr-2.5"
                             >
                               {meta && (
-                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+                                <div className="flex min-h-(--sc-ctrl-h-sm) flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
                                   <span>
                                     {predictionSourceLabel(box.predictionSource)}{" "}
                                     {(box.conf * 100).toFixed(0)}%
@@ -1953,7 +1926,7 @@ function BoxesList({
 
                               <div
                                 data-testid="ai-candidate-review-actions"
-                                className="flex items-center gap-1.5 pt-0.5"
+                                className="flex min-h-(--sc-ctrl-h-sm) items-center gap-1.5"
                               >
                                 <Button
                                   type="button"
@@ -2008,11 +1981,11 @@ function BoxesList({
               </div>
 
               <div
-                ref={manualHeaderRef}
                 data-testid="section-header-manual"
                 className={cn(
                   SECTION_HEADER_CLASS,
-                  "sticky bottom-[var(--track-header-h,0px)] top-[var(--ai-header-h,32px)] z-local-2 border-y border-border/60",
+                  "sticky top-(--sc-ctrl-h-sm) z-local-2 border-y border-border/60",
+                  resolvedVideoTrackPanel ? "bottom-(--sc-ctrl-h-sm)" : "bottom-0",
                   onToggleManualSection && "transition-colors duration-150 hover:bg-muted",
                 )}
               >
@@ -2048,7 +2021,7 @@ function BoxesList({
               {hasMultimodalCameras && !manualSectionCollapsed && (
                 <div
                   data-testid="inspector-modality-filter"
-                  className="flex shrink-0 items-center border-b border-border/60 bg-card px-2.5 py-1.5"
+                  className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center overflow-x-auto border-b border-border/60 bg-card px-1.5 [scrollbar-width:none]"
                 >
                   <SegmentedControl
                     aria-label="模态筛选"
@@ -2056,18 +2029,18 @@ function BoxesList({
                     onValueChange={(next) => {
                       if (next !== null) setModalityFilter(next as MultimodalInspectorFilter);
                     }}
-                    className="grid w-full grid-cols-4"
+                    className="grid w-full grid-cols-[repeat(4,minmax(max-content,1fr))] p-px"
                   >
-                    <SegmentedControlItem value="all" className="h-6 px-1 text-xs">
+                    <SegmentedControlItem value="all" className="px-1 text-xs">
                       全部
                     </SegmentedControlItem>
-                    <SegmentedControlItem value="3d" className="h-6 px-1 text-xs">
+                    <SegmentedControlItem value="3d" className="px-1 text-xs">
                       3D
                     </SegmentedControlItem>
-                    <SegmentedControlItem value="current-camera" className="h-6 px-1 text-xs">
+                    <SegmentedControlItem value="current-camera" className="px-1 text-xs">
                       当前相机
                     </SegmentedControlItem>
-                    <SegmentedControlItem value="all-2d" className="h-6 px-1 text-xs">
+                    <SegmentedControlItem value="all-2d" className="px-1 text-xs">
                       全部 2D
                     </SegmentedControlItem>
                   </SegmentedControl>
@@ -2203,7 +2176,7 @@ function BoxesList({
                             <InspectorCollapsible open={isExpandedManual}>
                               <div
                                 data-testid="inline-manual-attr-drawer"
-                                className="flex flex-col gap-1.5 border-b border-border/50 pb-2 pl-6 pr-2.5 pt-0.5"
+                                className="flex min-h-(--sc-ctrl-h-sm) flex-col justify-center gap-1.5 border-b border-border/50 pl-6 pr-2.5 empty:hidden has-[input,select,textarea]:py-1.5"
                               >
                                 {meta && (
                                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground">

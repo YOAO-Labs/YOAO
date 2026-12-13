@@ -198,8 +198,8 @@ export function VideoChapterSidebar({
   if (!datasetItemId) return null;
 
   return (
-    <div data-testid="video-chapter-sidebar" className="grid gap-2 px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div data-testid="video-chapter-sidebar" className="grid gap-2 px-3 pb-2.5">
+      <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-semibold">章节</span>
           <span className="tabular-nums text-xs font-medium text-muted-foreground">
@@ -210,9 +210,8 @@ export function VideoChapterSidebar({
           <div className="flex items-center gap-1">
             {onToggleTimelineDraft && (
               <Button
-                size="sm"
+                size="xs"
                 variant={timelineDraftArmed ? "primary" : "ghost"}
-                className="!py-1 !px-2 !rounded-lg"
                 disabled={Boolean(editing)}
                 onClick={onToggleTimelineDraft}
                 title={timelineDraftArmed ? "取消时间轴圈选" : "在时间轴上拖选章节范围"}
@@ -222,13 +221,7 @@ export function VideoChapterSidebar({
                 圈选
               </Button>
             )}
-            <Button
-              size="sm"
-              className="!py-1 !px-2 !rounded-lg"
-              disabled={Boolean(editing)}
-              onClick={startCreate}
-              title="新建章节"
-            >
+            <Button size="xs" disabled={Boolean(editing)} onClick={startCreate} title="新建章节">
               <Icon name="plus" size={13} />
               新建
             </Button>
@@ -239,7 +232,7 @@ export function VideoChapterSidebar({
       {timelineDraftArmed && !editing && (
         <div
           data-testid="video-chapter-draft-hint"
-          className="flex items-center gap-1.5 py-1.5 text-xs text-foreground"
+          className="flex min-h-(--sc-ctrl-h-sm) items-center gap-1.5 text-xs text-foreground"
         >
           <Icon name="scan" size={12} />
           在时间轴上按住拖动圈选章节范围…

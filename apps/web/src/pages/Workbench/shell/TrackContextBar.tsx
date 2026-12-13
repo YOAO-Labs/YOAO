@@ -83,27 +83,18 @@ export function TrackContextBar({
   shortcuts = [],
   secondaryContent,
 }: TrackContextBarProps) {
-  const hasSecondaryContent = Boolean(secondaryContent);
-
   return (
-    <div
-      id={id}
-      data-testid={testId}
-      className={cn(
-        "relative z-local-5 flex min-w-0 shrink-0 border-b border-border bg-background",
-        hasSecondaryContent ? "min-h-12" : "min-h-(--sc-ctrl-h-sm)",
-      )}
-    >
+    <div id={id} data-testid={testId} className="relative z-local-5 min-w-0 shrink-0 bg-background">
       <div
         data-workbench-track-context
         role="group"
         aria-label={ariaLabel}
-        className="flex w-full min-w-0 flex-col justify-center gap-1 px-2.5 py-1 text-xs text-foreground"
+        className="flex w-full min-w-0 flex-col text-xs text-foreground"
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex min-w-0 flex-nowrap items-center gap-x-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex h-(--sc-ctrl-h-sm) min-w-0 flex-nowrap items-center gap-x-2 overflow-x-auto border-b border-border px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <span
             data-testid={frameTestId}
             className="shrink-0 whitespace-nowrap font-sans font-medium tabular-nums"

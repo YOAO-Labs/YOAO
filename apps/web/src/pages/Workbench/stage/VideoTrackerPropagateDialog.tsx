@@ -498,43 +498,39 @@ export function VideoTrackerPropagateDialog({
     >
       {tracking ? (
         <div className="flex flex-col" role="status" aria-live="polite">
-          <div
-            data-testid="tracker-panel-header"
-            className={cn(AI_PANEL_HEADER_CLASS, "flex items-start justify-between gap-3")}
-          >
-            <div className="flex min-w-0 items-start gap-2">
-              <span className={AI_PANEL_ICON_CLASS}>
-                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
-              </span>
-              <div className="flex min-w-0 flex-col gap-1">
-                <div
-                  data-testid="tracker-progress"
-                  className="flex flex-wrap items-baseline gap-x-2 gap-y-1"
+          <div data-testid="tracker-panel-header" className={AI_PANEL_HEADER_CLASS}>
+            <span className={AI_PANEL_ICON_CLASS}>
+              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+            </span>
+            <div
+              data-testid="tracker-progress"
+              className="flex min-w-0 flex-1 items-baseline gap-2"
+            >
+              <h2 className="truncate text-sm font-semibold tracking-tight" title={progressLabel}>
+                {progressLabel}
+              </h2>
+              {trackingWindow && trackingWindow.total > 1 && (
+                <span
+                  data-testid="tracker-progress-window"
+                  className="shrink-0 tabular-nums text-xs text-muted-foreground"
                 >
-                  <h2 className="text-sm font-semibold tracking-tight">{progressLabel}</h2>
-                  {trackingWindow && trackingWindow.total > 1 && (
-                    <span
-                      data-testid="tracker-progress-window"
-                      className="tabular-nums text-xs text-muted-foreground"
-                    >
-                      第 {trackingWindow.current}/{trackingWindow.total} 窗
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  正在处理 F{range.from} 到 F{range.to}，结果将先进入候选审阅。
-                </p>
-              </div>
+                  第 {trackingWindow.current}/{trackingWindow.total} 窗
+                </span>
+              )}
             </div>
             <Button
               variant="ghost"
               size="xs"
+              className="w-(--sc-ctrl-h-xs) px-0!"
               onClick={onCancel}
               aria-label={`关闭${scopeTitle}进度`}
             >
               <X data-icon="inline-start" />
             </Button>
           </div>
+          <p className="flex min-h-(--sc-ctrl-h-sm) items-center px-3.5 text-xs text-muted-foreground">
+            正在处理 F{range.from} 到 F{range.to}，结果将先进入候选审阅。
+          </p>
 
           {trackingProgressValue !== null && trackingWindow && trackingWindow.total > 1 && (
             <div className={cn(AI_PANEL_SECTION_CLASS, "flex flex-col gap-2")}>
@@ -546,44 +542,40 @@ export function VideoTrackerPropagateDialog({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <div className="flex min-h-(--sc-ctrl-h-sm) items-center justify-between gap-3 px-3.5">
             <span className="text-xs text-muted-foreground">关闭面板不会中止后台任务。</span>
-            <Button variant="ghost" size="sm" onClick={onCancel}>
+            <Button variant="ghost" size="xs" onClick={onCancel}>
               后台继续
             </Button>
           </div>
         </div>
       ) : (
         <>
-          <header
-            data-testid="tracker-panel-header"
-            className={cn(
-              AI_PANEL_HEADER_CLASS,
-              "flex flex-wrap items-start justify-between gap-3",
-            )}
-          >
-            <div className="flex min-w-0 flex-1 items-start gap-2">
-              <span className={AI_PANEL_ICON_CLASS}>
-                <Bot className="size-3.5" />
-              </span>
-              <div className="flex min-w-0 flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-semibold tracking-tight">{scopeTitle}</h2>
-                  <kbd className="inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground">
-                    Ctrl+B
-                  </kbd>
-                </div>
-              </div>
-            </div>
-            <Button variant="ghost" size="xs" onClick={onCancel} aria-label={`关闭${scopeTitle}`}>
+          <header data-testid="tracker-panel-header" className={AI_PANEL_HEADER_CLASS}>
+            <span className={AI_PANEL_ICON_CLASS}>
+              <Bot className="size-3.5" />
+            </span>
+            <h2 className="truncate text-sm font-semibold tracking-tight" title={scopeTitle}>
+              {scopeTitle}
+            </h2>
+            <kbd className="inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs leading-none text-muted-foreground">
+              Ctrl+B
+            </kbd>
+            <Button
+              className="ml-auto w-(--sc-ctrl-h-xs) px-0!"
+              variant="ghost"
+              size="xs"
+              onClick={onCancel}
+              aria-label={`关闭${scopeTitle}`}
+            >
               <X data-icon="inline-start" />
             </Button>
-            <p className="w-full text-xs text-muted-foreground">
-              {scopeDescription}结果先进入候选审阅。
-            </p>
           </header>
 
           <ScrollArea className="min-h-0 flex-1 overflow-y-auto">
+            <p className="flex min-h-(--sc-ctrl-h-sm) items-center px-3.5 text-xs text-muted-foreground">
+              {scopeDescription}结果先进入候选审阅。
+            </p>
             <section
               data-testid="tracker-scope-summary"
               className={cn(AI_PANEL_SECTION_CLASS, "flex items-start gap-2.5 bg-muted/40")}

@@ -89,12 +89,12 @@ function cn(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(" ");
 }
 
-const TOPBAR_BTN_CLASS = "h-7 text-sm";
+const TOPBAR_BTN_CLASS = "h-(--sc-ctrl-h-xs) text-sm";
 const TOPBAR_ICON_BTN_CLASS =
-  "size-7 px-0! border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
-const TOPBAR_NAV_BTN_CLASS = "size-7 px-0!";
+  "size-(--sc-ctrl-h-xs) px-0! border-transparent rounded-md bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground";
+const TOPBAR_NAV_BTN_CLASS = "size-(--sc-ctrl-h-xs) px-0!";
 const TOPBAR_AI_BTN_CLASS =
-  "h-7 text-sm enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-7 @max-[1100px]:px-0!";
+  "h-(--sc-ctrl-h-xs) text-sm enabled:aria-pressed:border-foreground enabled:aria-pressed:bg-selected disabled:pointer-events-auto disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:translate-y-0 @max-[1100px]:w-(--sc-ctrl-h-xs) @max-[1100px]:px-0!";
 
 export function Topbar({
   projectName,
@@ -236,7 +236,7 @@ export function Topbar({
           event.stopPropagation();
         }
       }}
-      className="h-7 w-28 min-w-16 shrink max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="h-(--sc-ctrl-h-xs) w-28 min-w-16 shrink max-w-full rounded-md border border-border bg-card px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       {activeVideoSegmentId ? (
         <option value="">退出当前分段</option>
@@ -264,9 +264,9 @@ export function Topbar({
   return (
     <div
       data-testid="workbench-topbar"
-      className="@container shrink-0 min-w-0 bg-card border-b border-border"
+      className="@container h-(--sc-ctrl-h-sm) shrink-0 min-w-0 bg-card border-b border-border"
     >
-      <div className="relative flex items-center gap-3 px-4 py-2 @max-[700px]:gap-1 @max-[700px]:px-2">
+      <div className="relative flex h-full items-center gap-3 px-4 @max-[700px]:gap-1 @max-[700px]:px-2">
         <div className="flex flex-[0_2_auto] items-center gap-2.5 min-w-0 max-w-[360px] @max-[1100px]:flex-none @max-[1100px]:gap-0">
           <div className="flex shrink-0 items-center gap-0.5">
             {onBack && (
@@ -334,14 +334,17 @@ export function Topbar({
               <TopbarSceneContextBadge sceneContext={sceneContext} indexLabel={indexLabel} />
             ) : (
               indexLabel && (
-                <span className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
+                <span className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium tabular-nums text-muted-foreground @max-[900px]:hidden">
                   {indexLabel}
                 </span>
               )
             )}
             {batchStatus === "pre_annotated" && (
               <div className="flex shrink-0 items-center @max-[1400px]:hidden">
-                <BatchStatusBadge status="pre_annotated" className="h-7 px-2 py-0 text-sm" />
+                <BatchStatusBadge
+                  status="pre_annotated"
+                  className="h-(--sc-ctrl-h-xs) px-2 py-0 text-sm"
+                />
               </div>
             )}
             {(task?.assignee || task?.reviewer) && (
@@ -366,7 +369,7 @@ export function Topbar({
             <>
               <Badge
                 variant="outline"
-                className="h-7 border-status-info/30 bg-status-info-soft text-sm text-status-info"
+                className="h-(--sc-ctrl-h-xs) border-status-info/30 bg-status-info-soft text-sm text-status-info"
               >
                 审核模式
               </Badge>
@@ -774,7 +777,7 @@ function TopbarSceneContextBadge({
   return (
     <span
       data-testid="topbar-scene-context"
-      className="inline-flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium text-foreground @max-[900px]:hidden"
+      className="inline-flex h-(--sc-ctrl-h-xs) max-w-[260px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted px-2 font-sans text-sm font-medium text-foreground @max-[900px]:hidden"
       title={[
         sceneContext.sceneName ? `场景 ${sceneContext.sceneName}` : "场景任务",
         `帧 F${currentFrame} / ${sceneContext.frameCount}`,

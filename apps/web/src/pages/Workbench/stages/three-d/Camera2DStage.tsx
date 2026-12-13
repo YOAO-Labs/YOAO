@@ -1206,7 +1206,7 @@ function Camera2DStageImpl({
         role="toolbar"
         aria-label="相机 2D 标注工具栏"
         data-testid="camera-2d-toolbar"
-        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1"
+        className="flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-border bg-card px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <button
           type="button"
@@ -1216,7 +1216,7 @@ function Camera2DStageImpl({
           title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
           onClick={() => setShow3DProjection((v) => !v)}
           className={clsx(
-            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
             effectiveShow3D
               ? "bg-selected text-foreground"
               : "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -1235,7 +1235,7 @@ function Camera2DStageImpl({
           }
           onClick={cyclePointDensity}
           className={clsx(
-            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
             effectivePointDensity > 0
               ? "bg-selected text-foreground"
               : "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -1253,7 +1253,7 @@ function Camera2DStageImpl({
           title="增强相机画面对比度"
           onClick={() => setEnhanceContrast((v) => !v)}
           className={clsx(
-            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
             enhanceContrast
               ? "bg-selected text-foreground"
               : "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -1271,7 +1271,7 @@ function Camera2DStageImpl({
           data-testid="camera-2d-align-3d"
           title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
           onClick={onAlign3DView}
-          className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Icon name="crosshair" size={14} />
           <span>对齐 3D 视角</span>
@@ -1283,7 +1283,7 @@ function Camera2DStageImpl({
             data-testid="camera-2d-open-calibration"
             title="查看或微调相机标定参数"
             onClick={onOpenCalibration}
-            className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
             <Icon name="slidersHorizontal" size={14} />
             <span className="font-sans tabular-nums">标定 · R{calibrationRevision}</span>
@@ -1301,7 +1301,7 @@ function Camera2DStageImpl({
             setSeedDrag(null);
           }}
           className={clsx(
-            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            "inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
             seedMode
               ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:bg-hover hover:text-foreground",
@@ -1325,7 +1325,7 @@ function Camera2DStageImpl({
         <div
           role="status"
           data-testid="camera-2d-no-tools-banner"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+          className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 text-xs text-muted-foreground"
         >
           <span>
             当前点云项目尚未启用 2D 相机矢量工具单位，启用后即可在相机画面中绘制 2D 标注。
