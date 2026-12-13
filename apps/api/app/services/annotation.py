@@ -16,11 +16,21 @@ from sqlalchemy import inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.modules.assets_catalog.spatial_contract import (
+    LockCalibrationFactsRequest,
+    SpatialFailure,
+    normalize_calibration_record,
+)
+from app.modules.labeling.annotation_transfer_contract import (
+    ANNOTATION_TRANSFER_PROTOCOL,
+    ReadCameraLinks,
+)
 from app.modules.labeling.annotation_write_contract import (
     ANNOTATION_WRITE_PROTOCOL,
     BindSceneTrackMember,
     CreateAnnotation,
     DeleteAnnotation,
+    LinkSceneTrack,
     ReadCreateReceipt,
     UpdateAnnotation,
     WriteCreateReceipt,
@@ -31,6 +41,7 @@ from app.modules.labeling.annotation_bulk_contract import (
     UpdateAnnotations,
 )
 from app.modules.labeling.cross_frame_write_policy import (
+    CAMERA_2D_GEOMETRY_TYPES,
     PROPAGATABLE_GEOMETRY_TYPES as PROPAGATABLE_GEOMETRY_TYPES,
     SCENE_TRACK_GEOMETRY_TYPES,
 )
@@ -84,7 +95,12 @@ from app.services.labeling_annotation_maintenance import (
     _orphan_user_attribute_keys as _orphan_user_attribute_keys,
     _prune_orphan_user_attributes as _prune_orphan_user_attributes,
 )
+from app.services.assets_spatial import AssetsSpatialGateway
 from app.services.labeling_annotation_data import annotation_write_command
+from app.services.labeling_annotation_transfer import (
+    AnnotationTransferRejected,
+    annotation_transfer_command,
+)
 from app.services.labeling_annotation_bulk_data import annotation_bulk_command
 from app.services.labeling_video_bbox_editing import LabelingVideoBBoxEditingService
 from app.services.labeling_cross_frame_writes import LabelingCrossFrameWriteService
@@ -98,8 +114,10 @@ from app.services.labeling_core_read_relations import (
     lock_task_for_core_read,
     prediction_meta_row,
     prediction_row,
+    scene_track_row,
     task_row,
 )
+from app.schemas.annotation import AnnotationOut
 
 logger = logging.getLogger("app.services.annotation")
 
@@ -129,10 +147,36 @@ def validate_geometry_type_transition(
     tool_unit_id: str,
     previous_geometry: dict | None,
     next_geometry: dict,
+    sensor_role: str | None = None,
 ) -> None:
     """Reject unsupported geometry type changes without storage or database I/O."""
     previous_type = str((previous_geometry or {}).get("type") or "")
     next_type = str(next_geometry.get("type") or "")
+    if sensor_role is not None:
+        if next_type not in CAMERA_2D_GEOMETRY_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": "camera_geometry_unsupported",
+                    "from_type": previous_type,
+                    "to_type": next_type,
+                },
+            )
+        if previous_type == next_type:
+            return
+        if previous_type in {"polygon", "multi_polygon"} and next_type in {
+            "polygon",
+            "multi_polygon",
+        }:
+            return
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "reason": "geometry_type_transition_not_allowed",
+                "from_type": previous_type,
+                "to_type": next_type,
+            },
+        )
     if previous_type == next_type:
         return
     region_types = {"polygon", "multi_polygon", "raster_mask"}
@@ -142,8 +186,6 @@ def validate_geometry_type_transition(
         and next_type in region_types
     ):
         return
-
-    from fastapi import HTTPException
 
     raise HTTPException(
         status_code=422,
@@ -247,7 +289,7 @@ class AnnotationService:
         if row is not None:
             state = inspect(loaded)
             for field in fields:
-                value = row[field]
+                value = getattr(row, field)
                 if field not in state.dict or state.dict[field] != value:
                     set_committed_value(loaded, field, value)
 
@@ -401,6 +443,150 @@ class AnnotationService:
                 detail="parent-child nesting is limited to one level",
             )
 
+    async def serialize_annotations_out(
+        self, annotations: list[Annotation]
+    ) -> list[AnnotationOut]:
+        if not annotations:
+            return []
+        camera_item_ids = list(
+            dict.fromkeys(
+                ann.sensor_dataset_item_id
+                for ann in annotations
+                if ann.sensor_role is not None
+                and ann.sensor_dataset_item_id is not None
+                and ann.calibration_digest is not None
+            )
+        )
+        current_digests: dict[uuid.UUID, str] = {}
+        if camera_item_ids:
+            records = await AssetsSpatialGateway(self.db).read_calibrations(
+                camera_item_ids
+            )
+            for record in records:
+                try:
+                    state = normalize_calibration_record(record)
+                except SpatialFailure:
+                    continue
+                current_digests[state.dataset_item_id] = state.digest
+        outputs: list[AnnotationOut] = []
+        for ann in annotations:
+            out = AnnotationOut.model_validate(ann)
+            if ann.sensor_role is not None and ann.calibration_digest is not None:
+                current_digest = (
+                    current_digests.get(ann.sensor_dataset_item_id)
+                    if ann.sensor_dataset_item_id is not None
+                    else None
+                )
+                stale = (
+                    current_digest is None or current_digest != ann.calibration_digest
+                )
+                out = out.model_copy(update={"calibration_stale": stale})
+            outputs.append(out)
+        return outputs
+
+    async def serialize_annotation_out(self, annotation: Annotation) -> AnnotationOut:
+        return (await self.serialize_annotations_out([annotation]))[0]
+
+    async def _resolve_camera_link(
+        self, task_id: uuid.UUID, sensor_role: str
+    ) -> uuid.UUID:
+        try:
+            link_data = await annotation_transfer_command(
+                self.db,
+                ReadCameraLinks(
+                    schema=ANNOTATION_TRANSFER_PROTOCOL,
+                    operation="read_camera_links",
+                    task_id=task_id,
+                    roles=[sensor_role],
+                ),
+            )
+        except AnnotationTransferRejected as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"reason": exc.reason, "message": str(exc)},
+            ) from exc
+        link = next(
+            (row for row in link_data.camera_links if row.role == sensor_role), None
+        )
+        if link is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": "camera_role_not_linked",
+                    "message": "camera role is not linked to this task",
+                },
+            )
+        return link.dataset_item_id
+
+    async def _resolve_and_lock_camera_calibration(
+        self,
+        *,
+        task: Task,
+        actor_id: uuid.UUID | None,
+        sensor_role: str,
+        camera_item_id: uuid.UUID,
+        require_calibrated: bool = False,
+    ) -> tuple[int | None, str | None]:
+        gateway = AssetsSpatialGateway(self.db)
+        records = await gateway.read_calibrations([camera_item_id])
+        record = records[0] if records else None
+        if record is None:
+            if require_calibrated:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason": "camera_calibration_missing",
+                        "message": "camera does not have valid calibration",
+                    },
+                )
+            return None, None
+        try:
+            state = normalize_calibration_record(record)
+        except SpatialFailure as exc:
+            if exc.code == "camera_calibration_missing" and not require_calibrated:
+                return None, None
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": exc.code,
+                    "message": "camera calibration unavailable",
+                },
+            ) from exc
+        try:
+            locked_record = await gateway.lock_calibration_facts(
+                LockCalibrationFactsRequest(
+                    actor_id=actor_id,
+                    task_id=task.id if actor_id is not None else None,
+                    camera_role=sensor_role if actor_id is not None else None,
+                    dataset_item_id=camera_item_id,
+                    expected_source_snapshot=state.source_snapshot or {},
+                )
+            )
+            locked = normalize_calibration_record(locked_record)
+        except SpatialFailure as exc:
+            if exc.code == "camera_calibration_missing" and not require_calibrated:
+                return None, None
+            if exc.code in {
+                "source_busy",
+                "source_changed",
+                "calibration_revision_conflict",
+            }:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "reason": exc.code,
+                        "message": "camera calibration changed",
+                    },
+                ) from exc
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": exc.code,
+                    "message": "camera calibration unavailable",
+                },
+            ) from exc
+        return locked.revision, locked.digest
+
     async def create(
         self,
         task_id: uuid.UUID,
@@ -417,6 +603,11 @@ class AnnotationService:
         video_segment_id: uuid.UUID | None = None,
         temporal_scope: Literal["frame", "track"] | None = None,
         track_id: str | None = None,
+        sensor_role: str | None = None,
+        sensor_visibility: (
+            Literal["visible", "occluded", "truncated", "unknown"] | None
+        ) = None,
+        scene_track_id: uuid.UUID | None = None,
         verified_mask_content: _VerifiedMaskContent | None = None,
         require_verified_mask_content: bool = False,
         native_original_receipt=None,
@@ -424,6 +615,13 @@ class AnnotationService:
         task = await get_core_row(self.db, task_row, task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
+        if sensor_role is None and (
+            sensor_visibility is not None or scene_track_id is not None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="sensor_visibility and scene_track_id require sensor_role",
+            )
         if not require_verified_mask_content:
             verified_mask_content = (
                 verified_mask_content
@@ -435,9 +633,6 @@ class AnnotationService:
                 )
             )
         await record_annotation_actor(self.db, task, user_id)
-
-        if task.project_id:
-            await self._validate_class_name(task.project_id, tool_unit_id, class_name)
 
         if parent_annotation_id is not None:
             await self._validate_parent_annotation(
@@ -459,68 +654,209 @@ class AnnotationService:
         geometry_type = geometry.get("type")
         scene_frame = None
         wants_scene_track = False
+        sensor_dataset_item_id: uuid.UUID | None = None
+        resolved_visibility: (
+            Literal["visible", "occluded", "truncated", "unknown"] | None
+        ) = None
+        calibration_revision: int | None = None
+        calibration_digest: str | None = None
+        resolved_scene_track_id: uuid.UUID | None = None
+        resolved_temporal_role: Literal["keyframe", "derived", "sample"] | None = None
+        resolved_tool_unit_id = tool_unit_id
+        resolved_class_name = class_name
 
-        if compact_track_id is not None:
-            resolved_track_id: str | None = compact_track_id
-        elif temporal_scope == "frame":
-            if requested_track_id is not None:
+        if sensor_role is not None:
+            if geometry_type not in CAMERA_2D_GEOMETRY_TYPES:
                 raise HTTPException(
                     status_code=422,
-                    detail="temporal_scope='frame' cannot specify track_id",
+                    detail={
+                        "reason": "camera_geometry_unsupported",
+                        "message": f"camera annotations do not support geometry type '{geometry_type}'",
+                    },
                 )
-            resolved_track_id = None
-        elif temporal_scope == "track":
-            if geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"geometry type '{geometry_type}' 不支持场景轨迹 (SceneTrack)",
-                )
-            from app.services.labeling_scene import resolve_task_scene_frames
+            sensor_dataset_item_id = await self._resolve_camera_link(
+                task_id, sensor_role
+            )
+            (
+                calibration_revision,
+                calibration_digest,
+            ) = await self._resolve_and_lock_camera_calibration(
+                task=task,
+                actor_id=user_id,
+                sensor_role=sensor_role,
+                camera_item_id=sensor_dataset_item_id,
+                require_calibrated=False,
+            )
+            resolved_visibility = sensor_visibility or "visible"
 
-            scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[task_id]
-            if scene_frame.scene_id is None or scene_frame.frame_index is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail="temporal_scope='track' 仅支持场景任务",
+            if scene_track_id is not None:
+                if temporal_scope == "frame":
+                    raise HTTPException(
+                        status_code=422,
+                        detail="temporal_scope='frame' cannot specify scene_track_id",
+                    )
+                target_track = await get_core_row(
+                    self.db, scene_track_row, scene_track_id, populate_existing=True
                 )
-            resolved_track_id = requested_track_id or _new_track_id()
-            wants_scene_track = True
+                if target_track is None or target_track.project_id != task.project_id:
+                    raise HTTPException(status_code=404, detail="Scene Track not found")
+                if target_track.owner_sensor_role is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "reason": "target_track_not_primary",
+                            "message": "Target Scene Track must be a primary 3D Scene Track",
+                        },
+                    )
+                if target_track.retired_at is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "reason": "track_retired",
+                            "message": "retired Scene Track cannot accept active members",
+                        },
+                    )
+                from app.services.labeling_scene import resolve_task_scene_frames
+
+                scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[
+                    task_id
+                ]
+                if (
+                    scene_frame.scene_id is None
+                    or scene_frame.scene_id != target_track.scene_id
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason": "scene_track_scene_mismatch",
+                            "message": "Scene Track does not belong to this task's Scene",
+                        },
+                    )
+                if (
+                    requested_track_id is not None
+                    and requested_track_id != target_track.track_id
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "reason": "track_id_conflict",
+                            "message": "track_id conflicts with target scene_track_id",
+                        },
+                    )
+                resolved_scene_track_id = target_track.id
+                resolved_track_id: str | None = target_track.track_id
+                resolved_class_name = target_track.class_name
+                resolved_tool_unit_id = "lidar_box_3d"
+                resolved_temporal_role = "sample"
+            else:
+                if task.project_id:
+                    await self._validate_class_name(
+                        task.project_id, resolved_tool_unit_id, resolved_class_name
+                    )
+                if temporal_scope == "frame":
+                    if requested_track_id is not None:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="temporal_scope='frame' cannot specify track_id",
+                        )
+                    resolved_track_id = None
+                elif temporal_scope == "track" or requested_track_id is not None:
+                    if geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"geometry type '{geometry_type}' 不支持场景轨迹 (SceneTrack)",
+                        )
+                    from app.services.labeling_scene import resolve_task_scene_frames
+
+                    scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[
+                        task_id
+                    ]
+                    if scene_frame.scene_id is None or scene_frame.frame_index is None:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="temporal_scope='track' 仅支持场景任务",
+                        )
+                    resolved_track_id = requested_track_id or _new_track_id()
+                    wants_scene_track = True
+                else:
+                    resolved_track_id = None
         else:
-            if requested_track_id is not None:
-                resolved_track_id = requested_track_id
-                wants_scene_track = geometry_type in SCENE_TRACK_GEOMETRY_TYPES
-            elif geometry_type == "box_3d":
-                resolved_track_id = _new_track_id()
+            if task.project_id:
+                await self._validate_class_name(
+                    task.project_id, resolved_tool_unit_id, resolved_class_name
+                )
+            if compact_track_id is not None:
+                resolved_track_id = compact_track_id
+            elif temporal_scope == "frame":
+                if requested_track_id is not None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="temporal_scope='frame' cannot specify track_id",
+                    )
+                resolved_track_id = None
+            elif temporal_scope == "track":
+                if geometry_type not in SCENE_TRACK_GEOMETRY_TYPES:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"geometry type '{geometry_type}' 不支持场景轨迹 (SceneTrack)",
+                    )
+                from app.services.labeling_scene import resolve_task_scene_frames
+
+                scene_frame = (await resolve_task_scene_frames(self.db, [task_id]))[
+                    task_id
+                ]
+                if scene_frame.scene_id is None or scene_frame.frame_index is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="temporal_scope='track' 仅支持场景任务",
+                    )
+                resolved_track_id = requested_track_id or _new_track_id()
                 wants_scene_track = True
             else:
-                resolved_track_id = None
+                if requested_track_id is not None:
+                    resolved_track_id = requested_track_id
+                    wants_scene_track = geometry_type in SCENE_TRACK_GEOMETRY_TYPES
+                elif geometry_type == "box_3d":
+                    resolved_track_id = _new_track_id()
+                    wants_scene_track = True
+                else:
+                    resolved_track_id = None
 
         annotation_id = uuid.uuid4()
         project_id = task.project_id
         resolved_annotation_type = str(geometry_type or annotation_type)
 
-        await annotation_write_command(
-            self.db,
-            CreateAnnotation(
-                schema=ANNOTATION_WRITE_PROTOCOL,
-                operation="create",
-                annotation_id=annotation_id,
-                task_id=task_id,
-                project_id=project_id,
-                actor_id=user_id,
-                annotation_type=resolved_annotation_type,
-                tool_unit_id=tool_unit_id,
-                class_name=class_name,
-                geometry=geometry,
-                confidence=confidence,
-                parent_prediction_id=parent_prediction_id,
-                parent_annotation_id=parent_annotation_id,
-                video_segment_id=video_segment_id,
-                lead_time=lead_time,
-                attributes=attributes or {},
-                track_id=resolved_track_id,
-            ),
-        )
+        create_values: dict[str, object] = {
+            "schema": ANNOTATION_WRITE_PROTOCOL,
+            "operation": "create",
+            "annotation_id": annotation_id,
+            "task_id": task_id,
+            "project_id": project_id,
+            "actor_id": user_id,
+            "annotation_type": resolved_annotation_type,
+            "tool_unit_id": resolved_tool_unit_id,
+            "class_name": resolved_class_name,
+            "geometry": geometry,
+            "confidence": confidence,
+            "parent_prediction_id": parent_prediction_id,
+            "parent_annotation_id": parent_annotation_id,
+            "video_segment_id": video_segment_id,
+            "lead_time": lead_time,
+            "attributes": attributes or {},
+            "track_id": resolved_track_id,
+        }
+        if sensor_role is not None:
+            create_values["sensor_role"] = sensor_role
+            create_values["sensor_dataset_item_id"] = sensor_dataset_item_id
+            create_values["sensor_visibility"] = resolved_visibility
+            create_values["calibration_revision"] = calibration_revision
+            create_values["calibration_digest"] = calibration_digest
+        if resolved_scene_track_id is not None:
+            create_values["scene_track_id"] = resolved_scene_track_id
+        if resolved_temporal_role is not None:
+            create_values["temporal_role"] = resolved_temporal_role
+
+        await annotation_write_command(self.db, CreateAnnotation(**create_values))
         if wants_scene_track and resolved_track_id is not None:
             if scene_frame is None:
                 from app.services.labeling_scene import resolve_task_scene_frames
@@ -1342,12 +1678,17 @@ class AnnotationService:
         task_id: uuid.UUID,
         include_cancelled: bool = False,
         video_segment_id: uuid.UUID | None = None,
+        sensor_role: str | None = None,
+        include_camera_members: bool = False,
     ) -> list[Annotation]:
         q = select(annotation_row).where(
             annotation_row.task_id == task_id,
             annotation_row.is_active.is_(True),
-            annotation_row.sensor_role.is_(None),
         )
+        if sensor_role is not None:
+            q = q.where(annotation_row.sensor_role == sensor_role)
+        elif not include_camera_members:
+            q = q.where(annotation_row.sensor_role.is_(None))
         if not include_cancelled:
             q = q.where(annotation_row.was_cancelled.is_(False))
         if video_segment_id is not None:
@@ -1388,6 +1729,8 @@ class AnnotationService:
         cursor: tuple[datetime, uuid.UUID] | None = None,
         include_cancelled: bool = False,
         video_segment_id: uuid.UUID | None = None,
+        sensor_role: str | None = None,
+        include_camera_members: bool = False,
     ) -> tuple[list[Annotation], tuple[datetime, uuid.UUID] | None]:
         """keyset 分页：created_at DESC, id DESC。next_cursor=None 时已末页。
 
@@ -1397,8 +1740,11 @@ class AnnotationService:
         q = select(annotation_row).where(
             annotation_row.task_id == task_id,
             annotation_row.is_active.is_(True),
-            annotation_row.sensor_role.is_(None),
         )
+        if sensor_role is not None:
+            q = q.where(annotation_row.sensor_role == sensor_role)
+        elif not include_camera_members:
+            q = q.where(annotation_row.sensor_role.is_(None))
         if not include_cancelled:
             q = q.where(annotation_row.was_cancelled.is_(False))
         if video_segment_id is not None:
@@ -1655,6 +2001,116 @@ class AnnotationService:
             lock_task_for_write=lock_task_for_write,
         )
 
+    async def link_scene_track(
+        self,
+        *,
+        task: Task,
+        annotation_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        target_scene_track_id: uuid.UUID | None,
+        expected_version: int,
+        expected_track_revision: int | None = None,
+    ) -> Annotation:
+        annotation = await get_core_row(
+            self.db, annotation_row, annotation_id, populate_existing=True
+        )
+        if (
+            annotation is None
+            or not annotation.is_active
+            or annotation.task_id != task.id
+        ):
+            raise HTTPException(status_code=404, detail="Annotation not found")
+        if annotation.sensor_role is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "reason": "link_track_requires_camera_annotation",
+                    "message": "Only 2D camera annotations can be linked or unlinked to a 3D Scene Track",
+                },
+            )
+        old_scene_track_id = annotation.scene_track_id
+        calibration_revision: int | None = None
+        calibration_digest: str | None = None
+        if target_scene_track_id is not None:
+            target_track = await get_core_row(
+                self.db, scene_track_row, target_scene_track_id, populate_existing=True
+            )
+            if target_track is None or target_track.project_id != task.project_id:
+                raise HTTPException(status_code=404, detail="Scene Track not found")
+            if target_track.owner_sensor_role is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "reason": "target_track_not_primary",
+                        "message": "Target Scene Track must be a primary 3D Scene Track",
+                    },
+                )
+            from app.services.labeling_scene import resolve_task_scene_frames
+
+            scene_frame = (await resolve_task_scene_frames(self.db, [task.id]))[task.id]
+            if (
+                scene_frame.scene_id is None
+                or scene_frame.scene_id != target_track.scene_id
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason": "scene_track_scene_mismatch",
+                        "message": "Scene Track does not belong to this task's Scene",
+                    },
+                )
+            if annotation.sensor_dataset_item_id is not None:
+                (
+                    calibration_revision,
+                    calibration_digest,
+                ) = await self._resolve_and_lock_camera_calibration(
+                    task=task,
+                    actor_id=actor_id,
+                    sensor_role=annotation.sensor_role,
+                    camera_item_id=annotation.sensor_dataset_item_id,
+                    require_calibrated=False,
+                )
+
+        await record_annotation_actor(self.db, task, actor_id)
+        command_values: dict[str, object] = {
+            "schema": ANNOTATION_WRITE_PROTOCOL,
+            "operation": "link_scene_track",
+            "annotation_id": annotation.id,
+            "task_id": task.id,
+            "project_id": task.project_id,
+            "actor_id": actor_id,
+            "expected_version": expected_version,
+            "target_scene_track_id": target_scene_track_id,
+        }
+        if expected_track_revision is not None:
+            command_values["expected_track_revision"] = expected_track_revision
+        if calibration_revision is not None and calibration_digest is not None:
+            command_values["calibration_revision"] = calibration_revision
+            command_values["calibration_digest"] = calibration_digest
+
+        await annotation_write_command(self.db, LinkSceneTrack(**command_values))
+        await self._refresh_loaded_annotation_fields(
+            {annotation.id},
+            (
+                "scene_track_id",
+                "track_id",
+                "class_name",
+                "temporal_role",
+                "calibration_revision",
+                "calibration_digest",
+                "version",
+                "updated_at",
+            ),
+        )
+        for track_pk in {old_scene_track_id, target_scene_track_id}:
+            if track_pk is not None:
+                await self._refresh_loaded_scene_track_fields(
+                    track_pk, ("revision", "updated_at")
+                )
+        await self.db.flush()
+        await self._update_task_stats(task.id)
+        return await self._load_after_write(annotation.id)
+
     async def update(
         self,
         annotation_id: uuid.UUID,
@@ -1665,6 +2121,10 @@ class AnnotationService:
         z_order: int | None = None,
         is_locked: bool | None = None,
         is_hidden: bool | None = None,
+        sensor_visibility: (
+            Literal["visible", "occluded", "truncated", "unknown"] | None
+        ) = None,
+        confirm_calibration: bool = False,
         mask_payload_prepared: bool = False,
         actor_id: uuid.UUID | None = None,
     ) -> Annotation | None:
@@ -1672,12 +2132,36 @@ class AnnotationService:
         annotation = await get_core_row(self.db, annotation_row, annotation_id)
         if not annotation or not annotation.is_active:
             return None
-        if annotation.sensor_role is not None:
-            raise HTTPException(
-                status_code=422,
-                detail="camera members must be edited through the point-cloud camera member API",
+        if annotation.sensor_role is None:
+            if sensor_visibility is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="sensor_visibility is only valid for camera annotations",
+                )
+            if confirm_calibration:
+                raise HTTPException(
+                    status_code=422,
+                    detail="confirm_calibration is only valid for camera annotations",
+                )
+        if (
+            annotation.sensor_role is not None
+            and annotation.scene_track_id is not None
+            and class_name is not None
+            and class_name != annotation.class_name
+        ):
+            track = await get_core_row(
+                self.db, scene_track_row, annotation.scene_track_id
             )
+            if track is not None and track.owner_sensor_role is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "reason": "camera_member_reclassify_via_3d_track",
+                        "message": "Reclassify the linked 3D Scene Track to change this camera annotation class",
+                    },
+                )
         verified_mask_content = None
+        task: Task | None = None
         if geometry is not None and not mask_payload_prepared:
             task = await get_core_row(self.db, task_row, annotation.task_id)
             verified_mask_content = await preflight_mask_payload_for_write(
@@ -1692,6 +2176,7 @@ class AnnotationService:
                 tool_unit_id=annotation.tool_unit_id,
                 previous_geometry=annotation.geometry,
                 next_geometry=geometry,
+                sensor_role=annotation.sensor_role,
             )
             if not mask_payload_prepared:
                 await prepare_mask_geometry_for_annotation_write(
@@ -1712,6 +2197,33 @@ class AnnotationService:
         else:
             next_track_id = annotation.track_id
         next_geometry = geometry if geometry is not None else annotation.geometry
+
+        calibration_revision: int | None = None
+        calibration_digest: str | None = None
+        if confirm_calibration:
+            if task is None:
+                task = await get_core_row(self.db, task_row, annotation.task_id)
+            if task is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            assert annotation.sensor_role is not None
+            if annotation.sensor_dataset_item_id is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "reason": "camera_dataset_item_missing",
+                        "message": "camera annotation is missing its dataset item",
+                    },
+                )
+            (
+                calibration_revision,
+                calibration_digest,
+            ) = await self._resolve_and_lock_camera_calibration(
+                task=task,
+                actor_id=actor_id,
+                sensor_role=annotation.sensor_role,
+                camera_item_id=annotation.sensor_dataset_item_id,
+                require_calibrated=True,
+            )
 
         project_id = annotation.project_id
         if project_id is None:
@@ -1747,6 +2259,11 @@ class AnnotationService:
             values["is_locked"] = is_locked
         if is_hidden is not None:
             values["is_hidden"] = is_hidden
+        if sensor_visibility is not None:
+            values["sensor_visibility"] = sensor_visibility
+        if calibration_revision is not None and calibration_digest is not None:
+            values["calibration_revision"] = calibration_revision
+            values["calibration_digest"] = calibration_digest
         scene_track_id = annotation.scene_track_id
         track_reclassified = (
             scene_track_id is not None
@@ -1814,6 +2331,10 @@ class AnnotationService:
             cache_fields.add("is_locked")
         if is_hidden is not None:
             cache_fields.add("is_hidden")
+        if sensor_visibility is not None:
+            cache_fields.add("sensor_visibility")
+        if calibration_revision is not None and calibration_digest is not None:
+            cache_fields.update(("calibration_revision", "calibration_digest"))
         if (scene_track_id is not None and geometry is not None) or scene_track_bound:
             cache_fields.add("temporal_role")
         if scene_track_bound:

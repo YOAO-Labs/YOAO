@@ -96,6 +96,7 @@ def validate_annotation_update_preconditions(
             tool_unit_id=existing.tool_unit_id,
             previous_geometry=existing.geometry,
             next_geometry=geometry,
+            sensor_role=existing.sensor_role,
         )
     return expected_version
 
@@ -253,6 +254,8 @@ class _AnnotationMutationSqlAdapter(AnnotationMutationPort):
         actor = self._actor
         data = command.data
         fields = data.model_dump(mode="json", exclude_unset=True)
+        if fields.get("confirm_calibration") is False:
+            fields.pop("confirm_calibration", None)
         if not fields:
             raise HTTPException(status_code=400, detail="No fields to update")
 
@@ -391,7 +394,7 @@ class _AnnotationMutationSqlAdapter(AnnotationMutationPort):
         await self._db.commit()
         self._db.expire(annotation)
         await get_core_row(self._db, annotation_row, command.annotation_id)
-        return AnnotationOut.model_validate(annotation)
+        return await self._annotations.serialize_annotation_out(annotation)
 
     async def delete(self, command: AnnotationDeleteCommand) -> bool:
         self._assert_bound(command.task_id, command.actor_id)

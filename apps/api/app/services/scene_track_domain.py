@@ -130,6 +130,7 @@ async def ensure_scene_track(
     actor_id: uuid.UUID | None,
     interval_source: str,
     member_change: bool = True,
+    owner_sensor_role: str | None = None,
 ) -> SceneTrack:
     result = await _scene_track_command(
         db,
@@ -142,6 +143,7 @@ async def ensure_scene_track(
         actor_id=actor_id,
         interval_source=interval_source,
         member_change=member_change,
+        owner_sensor_role=owner_sensor_role,
     )
     if result.track is None:
         raise SceneTrackDomainUnavailable()
@@ -163,10 +165,7 @@ async def bind_annotation_to_scene_track(
     interval_source: str,
     actor_id: uuid.UUID | None,
 ) -> SceneTrackBinding | None:
-    if (
-        annotation.sensor_role is not None
-        or (annotation.geometry or {}).get("type") not in SCENE_TRACK_GEOMETRY_TYPES
-    ):
+    if (annotation.geometry or {}).get("type") not in SCENE_TRACK_GEOMETRY_TYPES:
         return None
     if annotation.track_id is None:
         return None
@@ -186,6 +185,7 @@ async def bind_annotation_to_scene_track(
         frames={frame.frame_index},
         actor_id=actor_id,
         interval_source=interval_source,
+        owner_sensor_role=annotation.sensor_role,
     )
     annotation.scene_track_id = track.id
     annotation.temporal_role = temporal_role

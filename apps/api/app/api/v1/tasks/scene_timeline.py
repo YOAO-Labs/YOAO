@@ -132,6 +132,9 @@ async def get_task_scene_timeline(
                 task_status=frame_task.status,
                 annotation_count=summary.annotation_count if summary else 0,
                 class_counts=summary.class_counts if summary else {},
+                camera_annotation_counts=(
+                    summary.camera_annotation_counts if summary else {}
+                ),
                 selected_track=occurrence,
                 selected_track_present=selected_track_present,
             )
@@ -147,20 +150,20 @@ async def get_task_scene_timeline(
         occurrences = await get_scene_timeline_window_tracks(
             db, task_ids=visible_task_ids
         )
-        by_track: dict[str, tuple[str, set[int], set[int]]] = {}
+        by_track: dict[str, tuple[str, str | None, set[int], set[int]]] = {}
         for occ in occurrences:
             fi = frame_by_task.get(occ.task_id)
             if fi is None:
                 continue
             entry = by_track.get(occ.track_id)
             if entry is None:
-                entry = (occ.class_name, set(), set())
+                entry = (occ.class_name, occ.owner_sensor_role, set(), set())
                 by_track[occ.track_id] = entry
-            entry[1].add(fi)
+            entry[2].add(fi)
             if occ.temporal_role == "keyframe":
-                entry[2].add(fi)
+                entry[3].add(fi)
         for tid in sorted(by_track):
-            class_name, frame_set, kf_set = by_track[tid]
+            class_name, owner_sensor_role, frame_set, kf_set = by_track[tid]
             spans: list[SceneTimelineTrackSpan] = []
             for fi in sorted(frame_set):
                 if spans and spans[-1].end_frame + 1 == fi:
@@ -171,6 +174,7 @@ async def get_task_scene_timeline(
                 SceneTimelineTrackSummary(
                     track_id=tid,
                     class_name=class_name,
+                    owner_sensor_role=owner_sensor_role,
                     spans=spans,
                     keyframes=sorted(kf_set),
                 )

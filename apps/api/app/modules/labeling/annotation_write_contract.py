@@ -48,6 +48,15 @@ class CreateAnnotation(_Command):
     lead_time: float | None
     attributes: dict[str, object]
     track_id: StrictStr | None
+    sensor_role: StrictStr | None = None
+    sensor_dataset_item_id: uuid.UUID | None = None
+    sensor_visibility: Literal["visible", "occluded", "truncated", "unknown"] | None = (
+        None
+    )
+    calibration_revision: StrictInt | None = None
+    calibration_digest: StrictStr | None = None
+    scene_track_id: uuid.UUID | None = None
+    temporal_role: Literal["keyframe", "derived", "sample"] | None = None
 
 
 class UpdateAnnotation(_Command):
@@ -65,6 +74,11 @@ class UpdateAnnotation(_Command):
     z_order: StrictInt | None = None
     is_locked: StrictBool | None = None
     is_hidden: StrictBool | None = None
+    sensor_visibility: Literal["visible", "occluded", "truncated", "unknown"] | None = (
+        None
+    )
+    calibration_revision: StrictInt | None = None
+    calibration_digest: StrictStr | None = None
     track_id: StrictStr | None
 
 
@@ -87,6 +101,19 @@ class DeleteAnnotation(_Command):
     project_id: uuid.UUID
     actor_id: uuid.UUID | None
     expected_version: StrictInt
+
+
+class LinkSceneTrack(_Command):
+    operation: Literal["link_scene_track"]
+    annotation_id: uuid.UUID
+    task_id: uuid.UUID
+    project_id: uuid.UUID
+    actor_id: uuid.UUID | None
+    expected_version: StrictInt
+    target_scene_track_id: uuid.UUID | None
+    expected_track_revision: StrictInt | None = None
+    calibration_revision: StrictInt | None = None
+    calibration_digest: StrictStr | None = None
 
 
 class ReadCreateReceipt(_Command):
@@ -114,6 +141,7 @@ AnnotationWriteCommand: TypeAlias = Annotated[
     | UpdateAnnotation
     | BindSceneTrackMember
     | DeleteAnnotation
+    | LinkSceneTrack
     | ReadCreateReceipt
     | WriteCreateReceipt,
     Field(discriminator="operation"),

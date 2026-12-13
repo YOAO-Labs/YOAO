@@ -162,6 +162,7 @@ class TimelineAnnotationSummary(_Closed):
     task_id: uuid.UUID
     annotation_count: StrictInt
     class_counts: dict[StrictStr, StrictInt] = Field(default_factory=dict)
+    camera_annotation_counts: dict[StrictStr, StrictInt] = Field(default_factory=dict)
     selected_annotation_id: uuid.UUID | None
     selected_source: StrictStr | None
     selected_class_name: StrictStr | None
@@ -174,6 +175,7 @@ class TimelineWindowTrackOccurrence(_Closed):
     annotation_id: uuid.UUID
     class_name: StrictStr
     temporal_role: StrictStr
+    owner_sensor_role: StrictStr | None = None
 
 
 class SceneTrackRecord(_Closed):
@@ -187,6 +189,7 @@ class SceneTrackRecord(_Closed):
     attributes_meta: object
     revision: StrictInt
     retired_at: AwareDatetime | None
+    owner_sensor_role: StrictStr | None = None
 
 
 class SceneTrackCacheRecord(_Closed):
@@ -487,6 +490,7 @@ def scene_read_schema() -> dict[str, object]:
                         "revision",
                         "retired_at",
                         "updated_at",
+                        "owner_sensor_role",
                     ]
                 },
                 "public.scene_track_intervals": {

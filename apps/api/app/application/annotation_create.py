@@ -91,6 +91,9 @@ class _AnnotationCreateSqlAdapter(AnnotationCreatePort):
                 video_segment_id=data.video_segment_id,
                 temporal_scope=data.temporal_scope,
                 track_id=data.track_id,
+                sensor_role=data.sensor_role,
+                sensor_visibility=data.sensor_visibility,
+                scene_track_id=data.scene_track_id,
                 verified_mask_content=self._verified_mask_content,
                 require_verified_mask_content=True,
             )
@@ -98,7 +101,9 @@ class _AnnotationCreateSqlAdapter(AnnotationCreatePort):
 
             if idempotency_key is not None:
                 await refresh_core_row(self.db, annotation_row, annotation)
-                annotation_response = AnnotationOut.model_validate(annotation)
+                annotation_response = await self.annotations.serialize_annotation_out(
+                    annotation
+                )
                 await self.annotations.record_annotation_create_receipt(
                     task_id=command.task_id,
                     actor_id=command.actor_id,
@@ -124,7 +129,7 @@ class _AnnotationCreateSqlAdapter(AnnotationCreatePort):
             )
             await self.db.commit()
             await refresh_core_row(self.db, annotation_row, annotation)
-            return AnnotationOut.model_validate(annotation)
+            return await self.annotations.serialize_annotation_out(annotation)
         except HTTPException as exc:
             raise AnnotationCreateError(
                 status_code=exc.status_code, detail=exc.detail, headers=exc.headers

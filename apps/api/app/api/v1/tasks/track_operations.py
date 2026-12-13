@@ -142,19 +142,24 @@ async def get_scene_track_detail(
             "every track member task must be visible",
         )
 
+    primary_members = [
+        member for member in members if member.sensor_role == track.owner_sensor_role
+    ]
     frames_by_role: dict[str, list[int]] = {
         "keyframe": [],
         "derived": [],
         "sample": [],
     }
-    for member in members:
+    for member in primary_members:
         frame = context.task_to_frame.get(member.task_id)
         if frame is not None:
             frames_by_role.setdefault(member.temporal_role, []).append(frame)
     for frames in frames_by_role.values():
         frames.sort()
-    role_counts = dict(sorted(Counter(row.temporal_role for row in members).items()))
-    source_counts = dict(sorted(Counter(row.source for row in members).items()))
+    role_counts = dict(
+        sorted(Counter(row.temporal_role for row in primary_members).items())
+    )
+    source_counts = dict(sorted(Counter(row.source for row in primary_members).items()))
 
     current = context.anchor_frame
     contains_current = any(
@@ -163,7 +168,8 @@ async def get_scene_track_detail(
         for interval in intervals
     )
     has_future_member = any(
-        context.task_to_frame.get(member.task_id, -1) > current for member in members
+        context.task_to_frame.get(member.task_id, -1) > current
+        for member in primary_members
     )
     commands: list[str] = ["merge"]
     if contains_current:
@@ -196,6 +202,7 @@ async def get_scene_track_detail(
         scene_name=context.scene_name,
         track_id=track.track_id,
         class_name=track.class_name,
+        owner_sensor_role=track.owner_sensor_role,
         presence_mode=track.presence_mode,
         attributes=track.attributes or {},
         attributes_meta=track.attributes_meta or {},
@@ -204,7 +211,7 @@ async def get_scene_track_detail(
         current_frame=current,
         intervals=[SceneTrackIntervalOut.model_validate(row) for row in intervals],
         members=SceneTrackMemberSummary(
-            total=len(members),
+            total=len(primary_members),
             by_temporal_role=role_counts,
             by_source=source_counts,
             keyframe_frames=frames_by_role["keyframe"],

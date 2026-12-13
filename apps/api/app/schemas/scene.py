@@ -71,6 +71,7 @@ class SceneTimelineFrameSummary(BaseModel):
     task_status: str | None = None
     annotation_count: int = 0
     class_counts: dict[str, int] = Field(default_factory=dict)
+    camera_annotation_counts: dict[str, int] = Field(default_factory=dict)
     selected_track: SceneTimelineTrackOccurrence | None = None
     selected_track_present: bool | None = None
 
@@ -83,6 +84,7 @@ class SceneTimelineTrackSpan(BaseModel):
 class SceneTimelineTrackSummary(BaseModel):
     track_id: str
     class_name: str
+    owner_sensor_role: str | None = None
     spans: list[SceneTimelineTrackSpan] = Field(default_factory=list)
     keyframes: list[int] = Field(default_factory=list)
 

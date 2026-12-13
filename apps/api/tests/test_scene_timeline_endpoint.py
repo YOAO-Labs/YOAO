@@ -244,6 +244,8 @@ async def test_scene_timeline_hides_cross_batch_task_details(
         "task_id": None,
         "task_status": None,
         "annotation_count": 0,
+        "class_counts": {},
+        "camera_annotation_counts": {},
         "selected_track": None,
         "selected_track_present": None,
     }
@@ -275,6 +277,8 @@ async def test_scene_timeline_does_not_include_tasks_from_another_project(
         "task_id": None,
         "task_status": None,
         "annotation_count": 0,
+        "class_counts": {},
+        "camera_annotation_counts": {},
         "selected_track": None,
         "selected_track_present": None,
     }
@@ -367,6 +371,7 @@ async def test_scene_timeline_include_tracks_returns_window_spans_and_keyframes(
         {
             "track_id": "trk_a",
             "class_name": "car",
+            "owner_sensor_role": None,
             "spans": [
                 {"start_frame": 0, "end_frame": 1},
                 {"start_frame": 3, "end_frame": 3},
@@ -376,6 +381,7 @@ async def test_scene_timeline_include_tracks_returns_window_spans_and_keyframes(
         {
             "track_id": "trk_b",
             "class_name": "car",
+            "owner_sensor_role": None,
             "spans": [{"start_frame": 2, "end_frame": 2}],
             "keyframes": [2],
         },

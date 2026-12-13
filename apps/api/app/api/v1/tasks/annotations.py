@@ -16,6 +16,7 @@ from app.deps import (
 from app.db.models.annotation import Annotation
 from app.schemas.annotation import (
     AnnotationCreate,
+    AnnotationLinkTrackRequest,
     AnnotationListPage,
     AnnotationOut,
     AnnotationUpdate,
@@ -269,6 +270,8 @@ async def get_neighbor_annotations(
 async def get_annotations(
     task_id: uuid.UUID,
     video_segment_id: uuid.UUID | None = Query(None),
+    sensor_role: str | None = Query(default=None, pattern=r"^camera_.+", max_length=50),
+    include_camera_members: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -280,7 +283,13 @@ async def get_annotations(
             status_code=422, detail={"reason": "video_segment_required"}
         )
     svc = AnnotationService(db)
-    return await svc.list_by_task(task_id, video_segment_id=video_segment_id)
+    rows = await svc.list_by_task(
+        task_id,
+        video_segment_id=video_segment_id,
+        sensor_role=sensor_role,
+        include_camera_members=include_camera_members,
+    )
+    return await svc.serialize_annotations_out(rows)
 
 
 @router.get(
@@ -293,6 +302,8 @@ async def get_annotations_paged(
     limit: int = 200,
     cursor: str | None = None,
     video_segment_id: uuid.UUID | None = Query(None),
+    sensor_role: str | None = Query(default=None, pattern=r"^camera_.+", max_length=50),
+    include_camera_members: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
@@ -327,6 +338,8 @@ async def get_annotations_paged(
         limit=limit,
         cursor=decoded,
         video_segment_id=video_segment_id,
+        sensor_role=sensor_role,
+        include_camera_members=include_camera_members,
     )
     next_cursor: str | None = None
     if next_cursor_tuple is not None:
@@ -335,7 +348,7 @@ async def get_annotations_paged(
             f"{ts.isoformat()}|{aid}".encode()
         ).decode()
     return AnnotationListPage(
-        items=[AnnotationOut.model_validate(a) for a in items],
+        items=await svc.serialize_annotations_out(items),
         next_cursor=next_cursor,
     )
 
@@ -825,6 +838,72 @@ async def update_annotation(
         ) from exc
     response.headers["ETag"] = f'W/"{annotation.version}"'
     return annotation
+
+
+@router.post(
+    "/{task_id}/annotations/{annotation_id}/link-track",
+    response_model=AnnotationOut,
+    dependencies=[Depends(require_scopes("annotations:write"))],
+)
+async def link_annotation_track(
+    task_id: uuid.UUID,
+    annotation_id: uuid.UUID,
+    data: AnnotationLinkTrackRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: IdentityActorFacts = Depends(get_current_user),
+):
+    task = await _load_task_or_404(db, task_id)
+    access = await task_access.resolve_task_access(
+        db, task, current_user.id, lock_membership=True
+    )
+    task = await lock_task_for_core_read(db, task_id, populate_existing=True)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await task_access.assert_task_visible(db, task, current_user.id, access=access)
+    task_access.assert_annotation_write_allowed(task, access)
+    task_access.assert_task_editable(task, current_user.id, access=access)
+    await task_access.assert_review_adjustment_evidence(
+        db, task, current_user.id, access
+    )
+    svc = AnnotationService(db)
+    annotation = await svc.link_scene_track(
+        task=task,
+        annotation_id=annotation_id,
+        actor_id=current_user.id,
+        target_scene_track_id=data.target_scene_track_id,
+        expected_version=data.expected_version,
+        expected_track_revision=data.expected_track_revision,
+    )
+    await AuditService.log(
+        db,
+        actor=current_user,
+        action=AuditAction.ANNOTATION_UPDATE,
+        target_type="annotation",
+        target_id=str(annotation.id),
+        origin=audit_origin_from_request(request),
+        status_code=200,
+        detail={
+            "task_id": str(task_id),
+            "operation": "link_scene_track",
+            "target_scene_track_id": (
+                str(data.target_scene_track_id)
+                if data.target_scene_track_id is not None
+                else None
+            ),
+            "scene_track_id": (
+                str(annotation.scene_track_id)
+                if annotation.scene_track_id is not None
+                else None
+            ),
+        },
+    )
+    await db.commit()
+    await refresh_core_row(db, annotation_row, annotation)
+    out = await svc.serialize_annotation_out(annotation)
+    response.headers["ETag"] = f'W/"{out.version}"'
+    return out
 
 
 @router.post(

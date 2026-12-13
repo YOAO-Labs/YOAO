@@ -40,6 +40,7 @@ class SceneTrackDetailOut(BaseModel):
     scene_name: str | None = None
     track_id: str
     class_name: str
+    owner_sensor_role: str | None = None
     presence_mode: Literal["inferred", "explicit"]
     attributes: dict = Field(default_factory=dict)
     attributes_meta: dict = Field(default_factory=dict)

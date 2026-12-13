@@ -305,13 +305,16 @@ def _active_members(track: LoadedCommandTrack) -> list[SceneAnnotationRecord]:
     return [row for row in track.members if row.is_active]
 
 
+def _is_primary_member(track: LoadedCommandTrack, row: SceneAnnotationRecord) -> bool:
+    return (
+        row.sensor_role == track.track.owner_sensor_role
+        and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
+    )
+
+
 def _active_primary_members(track: LoadedCommandTrack) -> list[SceneAnnotationRecord]:
     return [
-        row
-        for row in track.members
-        if row.is_active
-        and row.sensor_role is None
-        and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
+        row for row in track.members if row.is_active and _is_primary_member(track, row)
     ]
 
 
@@ -374,12 +377,7 @@ async def prepare_scene_track_command(
             for row in primary.members
             if _frame_for(context, row) > request.frame_index
         ]
-        if not any(
-            row.is_active
-            and row.sensor_role is None
-            and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
-            for row in tail
-        ):
+        if not any(row.is_active and _is_primary_member(primary, row) for row in tail):
             raise _error(
                 409,
                 "split_tail_missing",
@@ -410,6 +408,12 @@ async def prepare_scene_track_command(
 
     elif request.kind == "merge":
         assert secondary is not None
+        if primary.track.owner_sensor_role != secondary.track.owner_sensor_role:
+            raise _error(
+                409,
+                "track_sensor_scope_conflict",
+                "only Scene Tracks with the same sensor ownership can be merged",
+            )
         if primary.track.class_name != secondary.track.class_name:
             raise _error(
                 409,
@@ -429,12 +433,12 @@ async def prepare_scene_track_command(
                 "Tracks with an active member on the same frame cannot be merged",
             )
         primary_camera_keys = {
-            (_frame_for(context, row), row.sensor_role)
+            (_frame_for(context, row), row.sensor_role, row.annotation_type)
             for row in _active_members(primary)
             if row.sensor_role is not None
         }
         secondary_camera_keys = {
-            (_frame_for(context, row), row.sensor_role)
+            (_frame_for(context, row), row.sensor_role, row.annotation_type)
             for row in _active_members(secondary)
             if row.sensor_role is not None
         }
@@ -535,8 +539,7 @@ async def prepare_scene_track_command(
                 row
                 for row in primary.members
                 if row.id == request.source_annotation_id
-                and row.sensor_role is None
-                and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
+                and _is_primary_member(primary, row)
             ),
             None,
         )
@@ -549,8 +552,7 @@ async def prepare_scene_track_command(
         if any(
             row.is_active
             and row.task_id == target_task_id
-            and row.sensor_role is None
-            and (row.geometry or {}).get("type") in SCENE_TRACK_GEOMETRY_TYPES
+            and _is_primary_member(primary, row)
             for row in primary.members
         ):
             raise _error(

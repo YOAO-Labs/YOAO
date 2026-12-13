@@ -2662,6 +2662,48 @@
             ],
             "title": "Parent Prediction Id"
           },
+          "scene_track_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Track Id"
+          },
+          "sensor_role": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "pattern": "^camera_.+",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Role"
+          },
+          "sensor_visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "visible",
+                  "occluded",
+                  "truncated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Visibility"
+          },
           "temporal_scope": {
             "anyOf": [
               {
@@ -3317,6 +3359,44 @@
         "title": "AnnotationHistoryResponse",
         "type": "object"
       },
+      "AnnotationLinkTrackRequest": {
+        "properties": {
+          "expected_track_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Track Revision"
+          },
+          "expected_version": {
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "target_scene_track_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Scene Track Id"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "title": "AnnotationLinkTrackRequest",
+        "type": "object"
+      },
       "AnnotationListPage": {
         "description": "keyset cursor 分页响应。next_cursor=None 表示已是末页。",
         "properties": {
@@ -3408,6 +3488,17 @@
               }
             ],
             "title": "Calibration Revision"
+          },
+          "calibration_stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calibration Stale"
           },
           "class_name": {
             "title": "Class Name",
@@ -3915,6 +4006,11 @@
             ],
             "title": "Confidence"
           },
+          "confirm_calibration": {
+            "default": false,
+            "title": "Confirm Calibration",
+            "type": "boolean"
+          },
           "geometry": {
             "anyOf": [
               {
@@ -4029,6 +4125,23 @@
               }
             ],
             "title": "Is Locked"
+          },
+          "sensor_visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "visible",
+                  "occluded",
+                  "truncated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Visibility"
           },
           "z_order": {
             "anyOf": [
@@ -49714,6 +49827,13 @@
             "title": "Annotation Count",
             "type": "integer"
           },
+          "camera_annotation_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Camera Annotation Counts",
+            "type": "object"
+          },
           "class_counts": {
             "additionalProperties": {
               "type": "integer"
@@ -49960,6 +50080,17 @@
             },
             "title": "Keyframes",
             "type": "array"
+          },
+          "owner_sensor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Sensor Role"
           },
           "spans": {
             "items": {
@@ -50509,6 +50640,17 @@
           },
           "members": {
             "$ref": "#/components/schemas/SceneTrackMemberSummary"
+          },
+          "owner_sensor_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Sensor Role"
           },
           "presence_mode": {
             "enum": [
@@ -118309,6 +118451,34 @@
               ],
               "title": "Video Segment Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "sensor_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 50,
+                  "pattern": "^camera_.+",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sensor Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_camera_members",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Camera Members",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -118596,6 +118766,34 @@
                 }
               ],
               "title": "Video Segment Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sensor_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 50,
+                  "pattern": "^camera_.+",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sensor Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_camera_members",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Camera Members",
+              "type": "boolean"
             }
           }
         ],
@@ -118989,6 +119187,74 @@
           }
         ],
         "summary": "Update Annotation",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v1/tasks/{task_id}/annotations/{annotation_id}/link-track": {
+      "post": {
+        "operationId": "link_annotation_track_api_v1_tasks__task_id__annotations__annotation_id__link_track_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "annotation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Annotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnotationLinkTrackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Link Annotation Track",
         "tags": [
           "tasks"
         ]

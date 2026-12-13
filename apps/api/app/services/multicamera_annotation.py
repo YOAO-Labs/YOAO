@@ -3,12 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
 
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task
+from app.services.labeling_core_read_relations import execute_core_read, scene_track_row
 from app.schemas.multicamera_annotation import (
     CameraAnnotationMemberOut,
     CameraProjectionResidual,
@@ -678,7 +680,36 @@ async def list_camera_members(
         scene_track_id=scene_track_id,
         include_inactive=include_inactive,
     )
-    rows = [_annotation(row) for row in graph.members]
+    rows = [
+        _annotation(row)
+        for row in graph.members
+        if row.scene_track_id is not None
+        and row.track_id is not None
+        and row.annotation_type == "bbox"
+        and isinstance(row.geometry, dict)
+        and row.geometry.get("type") == "bbox"
+        and row.calibration_revision is not None
+        and row.calibration_digest is not None
+    ]
+    candidate_track_ids = {
+        row.scene_track_id for row in rows if row.scene_track_id is not None
+    }
+    if scene_track_id is not None:
+        candidate_track_ids.add(scene_track_id)
+    primary_track_ids: set[uuid.UUID] = set()
+    if candidate_track_ids:
+        primary_track_ids = set(
+            (
+                await execute_core_read(
+                    db,
+                    select(scene_track_row.id).where(
+                        scene_track_row.id.in_(candidate_track_ids),
+                        scene_track_row.owner_sensor_role.is_(None),
+                    ),
+                )
+            ).scalars()
+        )
+    rows = [row for row in rows if row.scene_track_id in primary_track_ids]
     tracks_by_id = {row.id: _camera_track(row) for row in graph.tracks}
     sources_by_track = {
         row.scene_track_id: _annotation(row)
@@ -693,6 +724,7 @@ async def list_camera_members(
         task_scene_id = None
     if scene_track_id is not None and (
         track is None
+        or scene_track_id not in primary_track_ids
         or track.project_id != task.project_id
         or track.scene_id != task_scene_id
         or track.retired_at is not None

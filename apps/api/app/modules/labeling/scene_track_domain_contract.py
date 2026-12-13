@@ -45,6 +45,7 @@ class EnsureSceneTrack(_Command):
     actor_id: uuid.UUID | None
     interval_source: StrictStr
     member_change: StrictBool
+    owner_sensor_role: StrictStr | None = None
 
 
 class TouchSceneTrack(_Command):
@@ -211,6 +212,7 @@ def decode_scene_track_reply(request: object, value: object) -> SceneTrackDomain
             or data.track.scene_id != request.scene_id
             or data.track.track_id != request.track_id
             or data.track.class_name != request.class_name
+            or data.track.owner_sensor_role != request.owner_sensor_role
             or data.touched
             or data.camera_members
         ):
@@ -291,6 +293,7 @@ def scene_track_domain_schema() -> dict[str, object]:
                         "track_id",
                         "class_name",
                         "created_by",
+                        "owner_sensor_role",
                     ],
                     "update": ["class_name", "revision", "updated_at"],
                 },

@@ -461,6 +461,8 @@ export type KeypointNode = {
 };
 export type KeypointSchema = { nodes: KeypointNode[]; edges: [number, number][] };
 
+export type SensorVisibility = "visible" | "occluded" | "truncated" | "unknown";
+
 export interface Annotation extends AIBox {
   source: "manual" | "prediction_based";
   parent_prediction_id?: string | null;
@@ -470,6 +472,12 @@ export interface Annotation extends AIBox {
   is_hidden?: boolean;
   track_id?: string | null;
   scene_track_id?: string | null;
+  sensor_role?: string | null;
+  sensor_dataset_item_id?: string | null;
+  sensor_visibility?: SensorVisibility | null;
+  calibration_revision?: number | null;
+  calibration_digest?: string | null;
+  calibration_stale?: boolean | null;
   temporal_role?: "keyframe" | "derived" | "sample";
   version?: number;
   occluded?: boolean;
@@ -512,6 +520,12 @@ export interface AnnotationResponse {
   is_hidden?: boolean;
   track_id?: string | null;
   scene_track_id?: string | null;
+  sensor_role?: string | null;
+  sensor_dataset_item_id?: string | null;
+  sensor_visibility?: SensorVisibility | null;
+  calibration_revision?: number | null;
+  calibration_digest?: string | null;
+  calibration_stale?: boolean | null;
   temporal_role?: "keyframe" | "derived" | "sample";
   version?: number;
   created_at: string;

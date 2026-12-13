@@ -25,6 +25,8 @@ from app.schemas._jsonb_types import (
 
 logger = logging.getLogger("app.schemas.annotation")
 
+SensorVisibility = Literal["visible", "occluded", "truncated", "unknown"]
+
 
 class AnnotationCreate(BaseModel):
     video_segment_id: UUID | None = None
@@ -39,6 +41,9 @@ class AnnotationCreate(BaseModel):
     attributes: AnnotationAttributes | None = None
     temporal_scope: Literal["frame", "track"] | None = None
     track_id: str | None = Field(default=None, min_length=1, max_length=64)
+    sensor_role: str | None = Field(default=None, pattern=r"^camera_.+", max_length=50)
+    sensor_visibility: SensorVisibility | None = None
+    scene_track_id: UUID | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -69,8 +74,17 @@ class AnnotationCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_temporal_scope(self):
-        if self.temporal_scope == "frame" and self.track_id is not None:
-            raise ValueError("temporal_scope='frame' cannot specify track_id")
+        if self.temporal_scope == "frame" and (
+            self.track_id is not None or self.scene_track_id is not None
+        ):
+            raise ValueError(
+                "temporal_scope='frame' cannot specify track_id or scene_track_id"
+            )
+        if self.sensor_role is None:
+            if self.sensor_visibility is not None:
+                raise ValueError("sensor_visibility requires sensor_role")
+            if self.scene_track_id is not None:
+                raise ValueError("scene_track_id requires sensor_role")
         return self
 
 
@@ -82,11 +96,19 @@ class AnnotationUpdate(BaseModel):
     z_order: int | None = None
     is_locked: bool | None = None
     is_hidden: bool | None = None
+    sensor_visibility: SensorVisibility | None = None
+    confirm_calibration: bool = False
 
     @field_validator("geometry", mode="before")
     @classmethod
     def _normalize_legacy(cls, v):
         return normalize_legacy_geometry(v) if v is not None else v
+
+
+class AnnotationLinkTrackRequest(BaseModel):
+    target_scene_track_id: UUID | None = None
+    expected_version: int = Field(ge=1)
+    expected_track_revision: int | None = Field(default=None, ge=1)
 
 
 class AnnotationListPage(BaseModel):
@@ -263,6 +285,7 @@ class AnnotationOut(BaseModel):
     )
     calibration_revision: int | None = None
     calibration_digest: str | None = None
+    calibration_stale: bool | None = None
     temporal_role: Literal["keyframe", "derived", "sample"] = "sample"
     lead_time: float | None = None
     is_active: bool

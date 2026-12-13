@@ -9,6 +9,7 @@ import type {
   TaskLockResponse,
   ReviewClaimResponse,
   Geometry,
+  SensorVisibility,
   TaskVideoFrameTimetableResponse,
   TaskVideoManifestResponse,
   VideoManifestV2Response,
@@ -107,6 +108,9 @@ export interface AnnotationPayload {
   attributes?: Record<string, unknown>;
   temporal_scope?: "frame" | "track";
   track_id?: string | null;
+  sensor_role?: string | null;
+  sensor_visibility?: SensorVisibility | null;
+  scene_track_id?: string | null;
 }
 
 export interface AnnotationUpdatePayload {
@@ -117,6 +121,20 @@ export interface AnnotationUpdatePayload {
   z_order?: number;
   is_locked?: boolean;
   is_hidden?: boolean;
+  sensor_visibility?: SensorVisibility | null;
+  confirm_calibration?: boolean;
+}
+
+export interface AnnotationLinkTrackPayload {
+  target_scene_track_id: string | null;
+  expected_version: number;
+  expected_track_revision?: number | null;
+}
+
+export interface AnnotationListOptions {
+  videoSegmentId?: string | null;
+  sensorRole?: string | null;
+  includeCameraMembers?: boolean;
 }
 
 export interface VideoTrackConvertToBboxesPayload {
@@ -209,6 +227,7 @@ export interface SceneTrackDetail {
   scene_name: string | null;
   track_id: string;
   class_name: string;
+  owner_sensor_role?: string | null;
   presence_mode: "inferred" | "explicit";
   attributes: Record<string, unknown>;
   attributes_meta: Record<string, unknown>;
@@ -536,19 +555,45 @@ export const tasksApi = {
       init,
     ),
 
-  getAnnotations: (id: string, videoSegmentId?: string | null, init?: RequestInit) => {
-    const query = videoSegmentId ? `?video_segment_id=${videoSegmentId}` : "";
-    return apiClient.get<AnnotationResponse[]>(`/tasks/${id}/annotations${query}`, init);
+  getAnnotations: (
+    id: string,
+    videoSegmentOrOptions?: string | null | AnnotationListOptions,
+    init?: RequestInit,
+  ) => {
+    const search = new URLSearchParams();
+    if (typeof videoSegmentOrOptions === "string") {
+      if (videoSegmentOrOptions) search.set("video_segment_id", videoSegmentOrOptions);
+    } else if (videoSegmentOrOptions) {
+      if (videoSegmentOrOptions.videoSegmentId)
+        search.set("video_segment_id", videoSegmentOrOptions.videoSegmentId);
+      if (videoSegmentOrOptions.sensorRole)
+        search.set("sensor_role", videoSegmentOrOptions.sensorRole);
+      if (videoSegmentOrOptions.includeCameraMembers) search.set("include_camera_members", "true");
+    }
+    const query = search.toString();
+    return apiClient.get<AnnotationResponse[]>(
+      `/tasks/${id}/annotations${query ? `?${query}` : ""}`,
+      init,
+    );
   },
 
   getAnnotationsPage: (
     id: string,
-    params: { cursor?: string | null; limit?: number } = {},
+    params: {
+      cursor?: string | null;
+      limit?: number;
+      video_segment_id?: string | null;
+      sensor_role?: string | null;
+      include_camera_members?: boolean;
+    } = {},
     init?: RequestInit,
   ) => {
     const search = new URLSearchParams();
     if (params.limit != null) search.set("limit", String(params.limit));
     if (params.cursor) search.set("cursor", params.cursor);
+    if (params.video_segment_id) search.set("video_segment_id", params.video_segment_id);
+    if (params.sensor_role) search.set("sensor_role", params.sensor_role);
+    if (params.include_camera_members) search.set("include_camera_members", "true");
     const query = search.toString();
     return apiClient.get<AnnotationPageResponse>(
       `/tasks/${id}/annotations/page${query ? `?${query}` : ""}`,
@@ -576,6 +621,16 @@ export const tasksApi = {
       `/tasks/${taskId}/annotations/${annotationId}`,
       payload,
       etag ? { headers: { "If-Match": etag } } : undefined,
+    ),
+
+  linkAnnotationTrack: (
+    taskId: string,
+    annotationId: string,
+    payload: AnnotationLinkTrackPayload,
+  ) =>
+    apiClient.post<AnnotationResponse>(
+      `/tasks/${taskId}/annotations/${annotationId}/link-track`,
+      payload,
     ),
 
   deleteAnnotation: (taskId: string, annotationId: string) =>
