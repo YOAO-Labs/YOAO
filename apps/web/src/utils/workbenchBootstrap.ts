@@ -14,6 +14,7 @@ import { videoDerivativeOwnerKey } from "@/api/videoDerivatives";
 import { videoTrackerApi } from "@/api/videoTracker";
 import { prefetchOriginalVideoLease } from "@/hooks/useOriginalVideoPlayback";
 import { projectAccessQueryKey } from "@/hooks/useProjectAccess";
+import { annotationQueryKey } from "@/hooks/useTasks";
 import {
   projectOptions,
   taskListOptions,
@@ -89,13 +90,17 @@ export function startWorkbenchRoutePrefetch(
       .catch(() => undefined);
   }
 
-  const prefetchAnnotations = (taskId: string | null) => {
-    if (!active || !taskId || prefetchedAnnotations.has(taskId)) return;
-    prefetchedAnnotations.add(taskId);
+  const prefetchAnnotations = (taskId: string | null, includeCameraMembers = false) => {
+    const key = `${taskId ?? ""}:${includeCameraMembers ? "mm" : "base"}`;
+    if (!active || !taskId || prefetchedAnnotations.has(key)) return;
+    prefetchedAnnotations.add(key);
     void queryClient
       .prefetchQuery({
-        queryKey: ["annotations", taskId],
-        queryFn: ({ signal }) => tasksApi.getAnnotations(taskId, undefined, { signal }),
+        queryKey: annotationQueryKey(taskId, null, includeCameraMembers),
+        queryFn: ({ signal }) =>
+          includeCameraMembers
+            ? tasksApi.getAnnotations(taskId, { includeCameraMembers: true }, { signal })
+            : tasksApi.getAnnotations(taskId, undefined, { signal }),
         staleTime: 30_000,
       })
       .catch(() => undefined);
@@ -209,7 +214,7 @@ export function startWorkbenchRoutePrefetch(
       );
     startStageAssets(cachedKind, task, hasImageHint);
     if (cachedKind !== "video" && task && discussion.status !== "invalid") {
-      prefetchAnnotations(task);
+      prefetchAnnotations(task, cachedKind === "3d");
     }
   }
 
@@ -226,7 +231,7 @@ export function startWorkbenchRoutePrefetch(
         const first = data.pages[0]?.items[0];
         if (!active || !first) return undefined;
         if (cachedKind) {
-          if (cachedKind !== "video") prefetchAnnotations(first.id);
+          if (cachedKind !== "video") prefetchAnnotations(first.id, cachedKind === "3d");
           startStageAssets(
             cachedKind,
             first.id,
@@ -244,7 +249,7 @@ export function startWorkbenchRoutePrefetch(
       const kind = stageKindFromProjectType(projectData.type_key);
       writeCachedProjectStageKind(projectId, kind);
       if (kind !== "video" && task && discussion.status !== "invalid") {
-        prefetchAnnotations(task);
+        prefetchAnnotations(task, kind === "3d");
       }
       if (kind !== "image") {
         if (task) {
@@ -253,7 +258,7 @@ export function startWorkbenchRoutePrefetch(
           void queueFirstTaskPromise
             .then((first) => {
               if (!active || !first) return;
-              if (kind !== "video") prefetchAnnotations(first.id);
+              if (kind !== "video") prefetchAnnotations(first.id, kind === "3d");
               startStageAssets(kind, first.id, false);
             })
             .catch(() => undefined);

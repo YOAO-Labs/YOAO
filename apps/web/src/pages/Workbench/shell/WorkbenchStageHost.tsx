@@ -30,6 +30,7 @@ import type {
 import type { ProjectRenderingConfig } from "@/api/projects";
 import type { AiBox } from "../state/transforms";
 import type {
+  MultimodalCanvasView,
   PendingDrawing,
   SamPolarity,
   SamSubTool,
@@ -182,6 +183,17 @@ interface WorkbenchStageHostCommonProps {
   projectRenderingConfig?: ProjectRenderingConfig | null;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
+  canvasView?: MultimodalCanvasView;
+  onCanvasViewChange?: (view: MultimodalCanvasView) => void;
+  camera2DTool?: Tool;
+  onSetActiveClass?: (cls: string) => void;
+  camera2DTemporalScope?: SceneTemporalScope;
+  spacePan?: boolean;
+  recentClasses?: string[];
+  onRecordRecentClass?: (cls: string) => void;
+  onReplaceSelected?: (ids: string[]) => void;
+  onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  onOpenProjectToolSettings?: () => void;
 }
 
 interface WorkbenchStageHostVideoProps {
@@ -442,6 +454,17 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       projectRenderingConfig: stageProjectRenderingConfig,
       reviewDiffMode,
       onSetReviewDiffMode,
+      canvasView,
+      onCanvasViewChange,
+      camera2DTool,
+      onSetActiveClass,
+      camera2DTemporalScope,
+      spacePan: commonSpacePan,
+      recentClasses,
+      onRecordRecentClass,
+      onReplaceSelected,
+      onMultimodalCameraRolesChange,
+      onOpenProjectToolSettings,
     } = common;
     const [ImageWorkbench] = useState(() => getLoadedImageWorkbench() ?? LazyImageWorkbench);
     const [VideoWorkbench] = useState(() => getLoadedVideoWorkbench() ?? LazyVideoWorkbench);
@@ -646,6 +669,19 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onOpenTrackWorkbench={onOpenTrackWorkbench}
             reviewDiffMode={reviewDiffMode}
             onSetReviewDiffMode={onSetReviewDiffMode}
+            canvasView={canvasView}
+            onCanvasViewChange={onCanvasViewChange}
+            tool={camera2DTool}
+            onSetActiveClass={onSetActiveClass}
+            camera2DTemporalScope={camera2DTemporalScope}
+            fitTick={fitTick}
+            spacePan={commonSpacePan}
+            recentClasses={recentClasses}
+            onRecordRecentClass={onRecordRecentClass}
+            onReplaceSelected={onReplaceSelected}
+            onCursorMove={onCursorMove}
+            onMultimodalCameraRolesChange={onMultimodalCameraRolesChange}
+            onOpenProjectToolSettings={onOpenProjectToolSettings}
           />
         ) : stageKind === "video" ? (
           <VideoWorkbench

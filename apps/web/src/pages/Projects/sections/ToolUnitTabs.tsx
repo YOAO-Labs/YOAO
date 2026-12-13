@@ -2,7 +2,13 @@ import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
-import { TOOL_UNIT_GROUPS, type ProjectDataType, type ToolUnitId } from "@/constants/toolUnits";
+import {
+  isThreeDToolUnit,
+  orderedToolUnitsForDataType,
+  toolUnitDisplayLabel,
+  type ProjectDataType,
+  type ToolUnitId,
+} from "@/constants/toolUnits";
 import type { UnitBindingMap } from "./useProjectToolBindings";
 
 interface Props {
@@ -22,7 +28,9 @@ export function ToolUnitTabs({
   allowToggle = false,
   onToggle,
 }: Props) {
-  const visible = TOOL_UNIT_GROUPS.filter((g) => g.available && bindings[g.id] !== undefined);
+  const visible = orderedToolUnitsForDataType(dataType).filter((g) => bindings[g.id] !== undefined);
+  const firstTwoDIndex =
+    dataType === "lidar" ? visible.findIndex((g) => !isThreeDToolUnit(g.id)) : -1;
   return (
     <Tabs
       value={activeUnit}
@@ -30,13 +38,17 @@ export function ToolUnitTabs({
       activation="manual"
     >
       <TabsList aria-label="工具单位">
-        {visible.map((g) => {
+        {visible.map((g, idx) => {
           const ub = bindings[g.id];
           const enabled = !!ub?.enabled;
-          const label = toolUnitLabel(g.id, g.label, dataType);
+          const label = toolUnitDisplayLabel(g.id, g.label, dataType);
           const count = ub?.classRows.length ?? 0;
+          const showGroupDivider = firstTwoDIndex > 0 && idx === firstTwoDIndex;
           return (
             <div key={g.id} className="inline-flex shrink-0 items-center gap-1">
+              {showGroupDivider && (
+                <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-border" />
+              )}
               {allowToggle && onToggle && (
                 <input
                   type="checkbox"
@@ -60,13 +72,4 @@ export function ToolUnitTabs({
       </TabsList>
     </Tabs>
   );
-}
-
-function toolUnitLabel(unit: ToolUnitId, fallback: string, dataType?: ProjectDataType): string {
-  if (dataType === "video") {
-    if (unit === "bbox") return "矩形框 / 轨迹";
-    if (unit === "region") return "多边形";
-    if (unit === "polyline") return "折线";
-  }
-  return fallback;
 }

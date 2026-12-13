@@ -56,6 +56,8 @@ interface UsePointCloudSceneParams {
   cameraDamping: number;
   persistCameraView: boolean;
   playbackActive?: boolean;
+  paused?: boolean;
+  keyboardEnabled?: boolean;
   pointCloudUrl: string | undefined;
   pointCloudTaskId?: string;
   pointCloudLodUrl?: string | null;
@@ -135,6 +137,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     cameraDamping,
     persistCameraView,
     playbackActive = false,
+    paused = false,
+    keyboardEnabled = true,
     pointCloudUrl,
     pointCloudTaskId,
     pointCloudLodUrl,
@@ -178,6 +182,8 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   persistCameraViewRef.current = persistCameraView;
   const playbackActiveRef = useRef(playbackActive);
   playbackActiveRef.current = playbackActive;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const lastSavedCameraViewRef = useRef<PointcloudCameraState | null>(pointcloudCamera);
   const pointcloudCameraRef = useRef(pointcloudCamera);
   pointcloudCameraRef.current = pointcloudCamera;
@@ -307,6 +313,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
         created.setGridVisible(showGrid);
         created.setAxisGizmoVisible(showAxisGizmo);
         created.setCameraDamping(cameraDamping);
+        created.setPaused(pausedRef.current);
         created.setViewChangeHandler(scheduleCameraViewSaveRef.current);
         created.setTransformHandler((id, psr, commit) => {
           if (commit) onTransformCommitRef.current(id, psr);
@@ -388,6 +395,10 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   useEffect(() => {
     sceneRef.current?.setDecimateThreshold(pcdDecimate);
   }, [pcdDecimate, rendererReadyVersion, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setPaused(paused);
+  }, [paused, rendererReadyVersion, sceneRef]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -608,7 +619,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
   }, [boxes, selectedId, selectedPsrEditable, rendererReadyVersion, sceneRef]);
 
   useEffect(() => {
-    if (!selectedId || !selectedPsrEditable) return;
+    if (!keyboardEnabled || !selectedId || !selectedPsrEditable) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       const t = e.target as HTMLElement | null;
@@ -621,7 +632,7 @@ export function usePointCloudScene(params: UsePointCloudSceneParams): UsePointCl
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedPsrEditable, sceneRef, onTransformModeChange]);
+  }, [keyboardEnabled, selectedId, selectedPsrEditable, sceneRef, onTransformModeChange]);
 
   return {
     stats: loadState.stats,

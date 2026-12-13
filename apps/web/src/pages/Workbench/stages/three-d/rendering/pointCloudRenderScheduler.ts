@@ -40,6 +40,7 @@ export class PointCloudRenderScheduler {
   private frameHandle = 0;
   private dirtyMask = 0;
   private disposed = false;
+  private paused = false;
 
   constructor(
     private readonly render: (dirtyMask: number) => boolean | void,
@@ -47,15 +48,31 @@ export class PointCloudRenderScheduler {
     private readonly cancelFrame: CancelFrame = window.cancelAnimationFrame.bind(window),
   ) {}
 
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      if (this.frameHandle !== 0) {
+        this.cancelFrame(this.frameHandle);
+        this.frameHandle = 0;
+      }
+      return;
+    }
+    if (this.dirtyMask !== 0 && this.frameHandle === 0) {
+      this.frameHandle = this.requestFrame(this.flush);
+    }
+  }
+
   invalidate(mask = POINT_CLOUD_RENDER_ALL): void {
     if (this.disposed) return;
     this.dirtyMask |= mask;
-    if (this.frameHandle !== 0) return;
+    if (this.paused || this.frameHandle !== 0) return;
     this.frameHandle = this.requestFrame(this.flush);
   }
 
   dispose(): void {
     this.disposed = true;
+    this.paused = false;
     this.dirtyMask = 0;
     if (this.frameHandle !== 0) this.cancelFrame(this.frameHandle);
     this.frameHandle = 0;
@@ -63,7 +80,7 @@ export class PointCloudRenderScheduler {
 
   private readonly flush: FrameRequestCallback = () => {
     this.frameHandle = 0;
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
     const dirtyMask = this.dirtyMask;
     this.dirtyMask = 0;
     const keepRendering = this.render(dirtyMask) === true;

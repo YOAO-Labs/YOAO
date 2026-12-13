@@ -146,6 +146,11 @@ export interface BuildWorkbenchLayoutPropsParams {
   sceneTrackNumbers: ReadonlyMap<string, number>;
   activeSceneTemporalScope: WorkbenchStoreState["threeDTemporalScope"];
   onSetActiveSceneTemporalScope: (scope: WorkbenchStoreState["threeDTemporalScope"]) => void;
+  multimodalSurface?: "3d" | "camera-2d";
+  hasEnabledCamera2DUnits?: boolean;
+  onOpenProjectToolSettings?: () => void;
+  onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  recordRecentClass?: (cls: string) => void;
   activeStickySceneTrack: WorkbenchStoreState["stickySceneTrack"];
   onDetachStickySceneTrack: () => void;
   sceneQueueContext: {
@@ -394,6 +399,11 @@ export function buildWorkbenchLayoutProps(
     sceneTrackNumbers,
     activeSceneTemporalScope,
     onSetActiveSceneTemporalScope,
+    multimodalSurface,
+    hasEnabledCamera2DUnits = true,
+    onOpenProjectToolSettings,
+    onMultimodalCameraRolesChange,
+    recordRecentClass,
     activeStickySceneTrack,
     onDetachStickySceneTrack,
     sceneQueueContext,
@@ -524,25 +534,47 @@ export function buildWorkbenchLayoutProps(
       classes,
       classesConfig: stageKind === "3d" ? classesConfig : currentProject?.classes_config,
       toolLabel:
-        stageKind === "3d"
-          ? s.threeDTool === "point-mask"
-            ? "点云分割"
-            : s.threeDTool === "measure"
-              ? "测量"
-              : "3D 框"
-          : stageKind === "video"
-            ? videoToolMeta(s.videoTool).label
-            : TOOL_REGISTRY[s.tool].label,
+        stageKind === "3d" && multimodalSurface === "camera-2d"
+          ? TOOL_REGISTRY[s.tool].label
+          : stageKind === "3d"
+            ? s.threeDTool === "point-mask"
+              ? "点云分割"
+              : s.threeDTool === "measure"
+                ? "测量"
+                : "3D 框"
+            : stageKind === "video"
+              ? videoToolMeta(s.videoTool).label
+              : TOOL_REGISTRY[s.tool].label,
       toolIcon:
-        stageKind === "3d"
-          ? s.threeDTool === "point-mask"
-            ? "scissors"
-            : s.threeDTool === "measure"
-              ? "ruler"
-              : "cube"
-          : stageKind === "video"
-            ? videoToolMeta(s.videoTool).icon
-            : TOOL_REGISTRY[s.tool].icon,
+        stageKind === "3d" && multimodalSurface === "camera-2d"
+          ? TOOL_REGISTRY[s.tool].icon
+          : stageKind === "3d"
+            ? s.threeDTool === "point-mask"
+              ? "scissors"
+              : s.threeDTool === "measure"
+                ? "ruler"
+                : "cube"
+            : stageKind === "video"
+              ? videoToolMeta(s.videoTool).icon
+              : TOOL_REGISTRY[s.tool].icon,
+      emptyClassesBanner:
+        stageKind === "3d" && multimodalSurface === "camera-2d" && !hasEnabledCamera2DUnits ? (
+          <div
+            data-testid="camera-2d-class-palette-empty"
+            className="flex flex-col gap-2 py-2 text-xs text-muted-foreground"
+          >
+            <span>当前点云项目尚未启用 2D 相机矢量工具单位，请先启用并配置类别。</span>
+            {onOpenProjectToolSettings && projectId && (
+              <button
+                type="button"
+                onClick={onOpenProjectToolSettings}
+                className="inline-flex h-(--sc-ctrl-h-xs) w-fit items-center rounded-sm border border-border bg-background px-2 text-xs leading-none font-medium text-foreground transition-colors hover:bg-hover"
+              >
+                前往项目设置启用
+              </button>
+            )}
+          </div>
+        ) : undefined,
       activeClass: continuousCreation ? continuousCreation.className : s.activeClass,
       recentClasses,
       tasks,
@@ -585,6 +617,12 @@ export function buildWorkbenchLayoutProps(
       toolHotkeys: workspaceUi.toolHotkeyHints,
       toolDisabledReasons: {
         mask: imageMaskSizeDisabledReason,
+        keypoint:
+          stageKind === "3d" &&
+          multimodalSurface === "camera-2d" &&
+          (currentProject?.tool_bindings?.keypoint?.keypoint_schema?.nodes?.length ?? 0) <= 0
+            ? "请先在项目设置中配置关键点骨骼"
+            : undefined,
         "smart-point":
           interactiveAi.selectedMaskPromptSource != null
             ? interactiveAi.maskRefinementToolDisabledReason("point")
@@ -607,6 +645,7 @@ export function buildWorkbenchLayoutProps(
       videoKeypointNodeCount:
         currentProject?.tool_bindings?.keypoint?.keypoint_schema?.nodes?.length ?? 0,
       threeDMode: stageKind === "3d",
+      multimodalSurface: stageKind === "3d" ? (multimodalSurface ?? "3d") : undefined,
       threeDTool: s.threeDTool,
       onSetThreeDTool: s.setThreeDTool,
       sceneMode: Boolean(sceneHeaderContext || sceneTimelineSnapshot),
@@ -775,6 +814,17 @@ export function buildWorkbenchLayoutProps(
         projectRenderingConfig: currentProject?.rendering_config ?? null,
         reviewDiffMode: modeState.diffMode,
         onSetReviewDiffMode: modeState.onSetDiffMode,
+        canvasView: s.canvasView,
+        onCanvasViewChange: s.setCanvasView,
+        camera2DTool: s.tool,
+        onSetActiveClass: s.setActiveClass,
+        camera2DTemporalScope: s.camera2DTemporalScope,
+        spacePan,
+        recentClasses,
+        onRecordRecentClass: recordRecentClass,
+        onReplaceSelected: s.replaceSelected,
+        onMultimodalCameraRolesChange,
+        onOpenProjectToolSettings,
         overlays: (
           <WorkbenchStageOverlays
             projectId={projectId}

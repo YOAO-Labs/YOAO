@@ -5,8 +5,13 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { DeferredPopup } from "@/components/ui/DeferredPopup";
 import { ALL_TOOLS, type CanvasTool, type ToolId } from "../stage/tools";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
-import type { SceneTemporalScope, ThreeDTool, VideoTool } from "../state/useWorkbenchState";
-import { SCENE_TRACK_IMAGE_TOOLS } from "../state/useWorkbenchState";
+import type {
+  MultimodalActiveSurface,
+  SceneTemporalScope,
+  ThreeDTool,
+  VideoTool,
+} from "../state/useWorkbenchState";
+import { CAMERA_2D_VECTOR_TOOLS, SCENE_TRACK_IMAGE_TOOLS } from "../state/useWorkbenchState";
 import { videoToolScopeForTool, type VideoToolScope } from "../stage/videoToolUnits";
 import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolDockOverflow";
 import {
@@ -49,6 +54,7 @@ interface ToolDockProps {
   isVideoToolEnabled?: (t: VideoTool) => boolean;
   videoKeypointNodeCount?: number;
   threeDMode?: boolean;
+  multimodalSurface?: MultimodalActiveSurface;
   threeDTool?: ThreeDTool;
   onSetThreeDTool?: (t: ThreeDTool) => void;
   sceneMode?: boolean;
@@ -678,6 +684,7 @@ export function ToolDock({
   isVideoToolEnabled,
   videoKeypointNodeCount = 0,
   threeDMode = false,
+  multimodalSurface = "3d",
   threeDTool = "select",
   onSetThreeDTool,
   sceneMode = false,
@@ -692,7 +699,7 @@ export function ToolDock({
     if (!toolHotkeys || !Object.prototype.hasOwnProperty.call(toolHotkeys, commandId)) return null;
     return toolHotkeys[commandId] ?? { label: "" };
   };
-  if (threeDMode) {
+  if (threeDMode && multimodalSurface === "3d") {
     const scope: SceneTemporalScope = sceneTemporalScope ?? "track";
     const visibleThreeDTools = THREE_D_TOOLS.filter((t) => {
       const unit = unitForThreeDTool(t.id);
@@ -839,12 +846,21 @@ export function ToolDock({
     );
   }
 
+  const camera2DMode = threeDMode && multimodalSurface === "camera-2d";
   const imageSceneScope: SceneTemporalScope =
-    sceneMode && !reviewMode ? (sceneTemporalScope ?? "frame") : "frame";
+    (sceneMode || camera2DMode) && !reviewMode ? (sceneTemporalScope ?? "frame") : "frame";
   const visibleTools = reviewMode
     ? ALL_TOOLS.filter((t) => t.id === "select")
     : ALL_TOOLS.filter((t) => {
         if (t.id === "select") return true;
+        if (camera2DMode) {
+          if (!CAMERA_2D_VECTOR_TOOLS.has(t.id)) return false;
+          if (imageSceneScope === "track" && !SCENE_TRACK_IMAGE_TOOLS.has(t.id)) {
+            return false;
+          }
+          if (!enabledToolUnits) return true;
+          return enabledToolUnits.has(toolUnitForTool(t.id));
+        }
         if (sceneMode && imageSceneScope === "track" && !SCENE_TRACK_IMAGE_TOOLS.has(t.id)) {
           return false;
         }
@@ -904,7 +920,7 @@ export function ToolDock({
       onSelect: () => onSetTool(t.id),
     };
   });
-  if (sceneMode && !reviewMode && onSetSceneTemporalScope) {
+  if ((sceneMode || camera2DMode) && !reviewMode && onSetSceneTemporalScope) {
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
         <div className="flex shrink-0 justify-center border-r border-border bg-card pt-2">
@@ -914,7 +930,7 @@ export function ToolDock({
             onValueChange={(next) => {
               if (next !== null) onSetSceneTemporalScope(next);
             }}
-            aria-label="图像场景作用范围"
+            aria-label={camera2DMode ? "2D 相机标注作用范围" : "图像场景作用范围"}
             data-testid="scene-tool-scope"
             data-scope={imageSceneScope}
             className="shrink-0"

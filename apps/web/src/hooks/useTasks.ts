@@ -144,17 +144,38 @@ export function useVideoFrameTimetable(
   });
 }
 
+export function annotationQueryKey(
+  taskId: string | undefined,
+  videoSegmentId?: string | null,
+  includeCameraMembers = false,
+) {
+  if (videoSegmentId) {
+    return ["annotations", taskId, videoSegmentId] as const;
+  }
+  if (includeCameraMembers) {
+    return ["annotations", taskId, "include-camera-members"] as const;
+  }
+  return ["annotations", taskId] as const;
+}
+
 export function useAnnotations(
   taskId: string | undefined,
   videoSegmentId?: string | null,
   enabled = true,
+  options?: { includeCameraMembers?: boolean },
 ) {
-  const queryKey = videoSegmentId
-    ? (["annotations", taskId, videoSegmentId] as const)
-    : (["annotations", taskId] as const);
+  const includeCameraMembers = options?.includeCameraMembers ?? false;
+  const queryKey = annotationQueryKey(taskId, videoSegmentId, includeCameraMembers);
   return useQuery({
     queryKey,
-    queryFn: ({ signal }) => tasksApi.getAnnotations(taskId!, videoSegmentId, { signal }),
+    queryFn: ({ signal }) =>
+      includeCameraMembers
+        ? tasksApi.getAnnotations(
+            taskId!,
+            { videoSegmentId, includeCameraMembers: true },
+            { signal },
+          )
+        : tasksApi.getAnnotations(taskId!, videoSegmentId, { signal }),
     enabled: !!taskId && enabled,
   });
 }
@@ -162,6 +183,7 @@ export function useAnnotations(
 interface CreateAnnotationVariables extends AnnotationMutationOwner {
   readonly taskId: string | undefined;
   readonly videoSegmentId: string | null | undefined;
+  readonly includeCameraMembers: boolean;
   readonly payload: AnnotationPayload;
   readonly callbacks?: CreateAnnotationOptions;
 }
@@ -179,17 +201,20 @@ type CreateAnnotationOptions = MutateOptions<
   CreateAnnotationContext
 >;
 
-function createAnnotationQueryKey({ taskId, videoSegmentId }: CreateAnnotationVariables) {
-  return annotationQueryKey(taskId, videoSegmentId);
+function createAnnotationQueryKey({
+  taskId,
+  videoSegmentId,
+  includeCameraMembers,
+}: CreateAnnotationVariables) {
+  return annotationQueryKey(taskId, videoSegmentId, includeCameraMembers);
 }
 
-function annotationQueryKey(taskId: string | undefined, videoSegmentId?: string | null) {
-  return videoSegmentId
-    ? (["annotations", taskId, videoSegmentId] as const)
-    : (["annotations", taskId] as const);
-}
-
-export function useCreateAnnotation(taskId: string | undefined, videoSegmentId?: string | null) {
+export function useCreateAnnotation(
+  taskId: string | undefined,
+  videoSegmentId?: string | null,
+  options?: { includeCameraMembers?: boolean },
+) {
+  const includeCameraMembers = options?.includeCameraMembers ?? false;
   const qc = useQueryClient();
   const mutation = useMutation<
     AnnotationResponse,
@@ -227,6 +252,7 @@ export function useCreateAnnotation(taskId: string | undefined, videoSegmentId?:
         user_id: null,
         source: "manual",
         annotation_type: payload.annotation_type ?? "bbox",
+        tool_unit_id: payload.tool_unit_id ?? null,
         class_name: payload.class_name,
         geometry: payload.geometry,
         confidence: payload.confidence ?? 1,
@@ -236,6 +262,10 @@ export function useCreateAnnotation(taskId: string | undefined, videoSegmentId?:
         is_active: true,
         ground_truth: false,
         attributes: payload.attributes ?? {},
+        track_id: payload.track_id ?? null,
+        scene_track_id: payload.scene_track_id ?? null,
+        sensor_role: payload.sensor_role ?? null,
+        sensor_visibility: payload.sensor_visibility ?? null,
         created_at: new Date().toISOString(),
         updated_at: null,
         render_key: tmpId,
@@ -277,19 +307,20 @@ export function useCreateAnnotation(taskId: string | undefined, videoSegmentId?:
   });
   const { mutateAsync: runMutation } = mutation;
   const mutateAsync = useCallback(
-    (payload: AnnotationPayload, options?: CreateAnnotationOptions) =>
+    (payload: AnnotationPayload, mutateOptions?: CreateAnnotationOptions) =>
       runMutation({
         taskId,
         videoSegmentId,
+        includeCameraMembers,
         payload,
         ...captureAnnotationMutationOwner(),
-        callbacks: options,
+        callbacks: mutateOptions,
       }),
-    [runMutation, taskId, videoSegmentId],
+    [runMutation, taskId, videoSegmentId, includeCameraMembers],
   );
   const mutate = useCallback(
-    (payload: AnnotationPayload, options?: CreateAnnotationOptions) => {
-      void mutateAsync(payload, options).catch(() => undefined);
+    (payload: AnnotationPayload, mutateOptions?: CreateAnnotationOptions) => {
+      void mutateAsync(payload, mutateOptions).catch(() => undefined);
     },
     [mutateAsync],
   );
@@ -355,11 +386,17 @@ interface SubmittedDeleteAnnotation extends AnnotationMutationOwner {
   annotationId: string;
   taskId: string | undefined;
   videoSegmentId: string | null | undefined;
+  includeCameraMembers: boolean;
   callbacks?: DeleteAnnotationOptions;
   queueOffline: boolean;
 }
 
-export function useDeleteAnnotation(taskId: string | undefined, videoSegmentId?: string | null) {
+export function useDeleteAnnotation(
+  taskId: string | undefined,
+  videoSegmentId?: string | null,
+  options?: { includeCameraMembers?: boolean },
+) {
+  const includeCameraMembers = options?.includeCameraMembers ?? false;
   const qc = useQueryClient();
   const mutation = useMutation<void, Error, SubmittedDeleteAnnotation, DeleteAnnotationContext>({
     mutationKey: ["annotation-write", taskId],
@@ -373,8 +410,17 @@ export function useDeleteAnnotation(taskId: string | undefined, videoSegmentId?:
       return tasksApi.deleteAnnotation(submittedTaskId, annotationId);
     },
     onMutate: async (variables) => {
-      const { annotationId, taskId: submittedTaskId, videoSegmentId } = variables;
-      const queryKey = annotationQueryKey(submittedTaskId, videoSegmentId);
+      const {
+        annotationId,
+        taskId: submittedTaskId,
+        videoSegmentId,
+        includeCameraMembers: varsIncludeCameraMembers,
+      } = variables;
+      const queryKey = annotationQueryKey(
+        submittedTaskId,
+        videoSegmentId,
+        varsIncludeCameraMembers,
+      );
       await qc.cancelQueries({ queryKey });
       if (!isCurrentAnnotationMutationOwner(variables)) {
         return { prev: undefined, queryKey, ownerValid: false };
@@ -426,7 +472,12 @@ export function useDeleteAnnotation(taskId: string | undefined, videoSegmentId?:
     },
     onSettled: (_data, _err, variables, ctx, mutationContext) => {
       const queryKey =
-        ctx?.queryKey ?? annotationQueryKey(variables.taskId, variables.videoSegmentId);
+        ctx?.queryKey ??
+        annotationQueryKey(
+          variables.taskId,
+          variables.videoSegmentId,
+          variables.includeCameraMembers,
+        );
       if (isCurrentAnnotationMutationOwner(variables) && !isOfflineCandidate(_err)) {
         qc.invalidateQueries({ queryKey });
         qc.invalidateQueries({ queryKey: ["tasks"] });
@@ -439,16 +490,17 @@ export function useDeleteAnnotation(taskId: string | undefined, videoSegmentId?:
 
   const { mutateAsync: runMutation } = mutation;
   const mutateAsync = useCallback(
-    (annotationId: DeleteAnnotationInput, options?: DeleteAnnotationOptions) =>
+    (annotationId: DeleteAnnotationInput, mutateOptions?: DeleteAnnotationOptions) =>
       runMutation({
         annotationId,
         taskId,
         videoSegmentId,
+        includeCameraMembers,
         ...captureAnnotationMutationOwner(),
-        callbacks: options,
-        queueOffline: !options?.onError,
+        callbacks: mutateOptions,
+        queueOffline: !mutateOptions?.onError,
       }),
-    [runMutation, taskId, videoSegmentId],
+    [runMutation, taskId, videoSegmentId, includeCameraMembers],
   );
   const mutate = useCallback(
     (annotationId: DeleteAnnotationInput, options?: DeleteAnnotationOptions) => {
@@ -487,6 +539,7 @@ type UpdateAnnotationOptions = MutateOptions<
 interface SubmittedUpdateAnnotation extends UpdateAnnotationInput, AnnotationMutationOwner {
   taskId: string | undefined;
   videoSegmentId: string | null | undefined;
+  includeCameraMembers: boolean;
   callbacks?: UpdateAnnotationOptions;
   queueOffline: boolean;
 }
@@ -496,7 +549,9 @@ export function useUpdateAnnotation(
   onConflict?: (annotationId: string, currentVersion: number) => void,
   onSettledAnnotation?: (annotationId: string) => void,
   videoSegmentId?: string | null,
+  options?: { includeCameraMembers?: boolean },
 ) {
+  const includeCameraMembers = options?.includeCameraMembers ?? false;
   const qc = useQueryClient();
   const activeScope = useRef({ taskId, videoSegmentId });
   activeScope.current.taskId = taskId;
@@ -518,8 +573,18 @@ export function useUpdateAnnotation(
       return tasksApi.updateAnnotation(submittedTaskId, annotationId, payload, etag);
     },
     onMutate: async (variables) => {
-      const { annotationId, payload, taskId: submittedTaskId, videoSegmentId } = variables;
-      const queryKey = annotationQueryKey(submittedTaskId, videoSegmentId);
+      const {
+        annotationId,
+        payload,
+        taskId: submittedTaskId,
+        videoSegmentId,
+        includeCameraMembers: varsIncludeCameraMembers,
+      } = variables;
+      const queryKey = annotationQueryKey(
+        submittedTaskId,
+        videoSegmentId,
+        varsIncludeCameraMembers,
+      );
       await qc.cancelQueries({ queryKey });
       if (!isCurrentAnnotationMutationOwner(variables)) {
         return { prev: undefined, queryKey, ownerValid: false };
@@ -535,6 +600,12 @@ export function useUpdateAnnotation(
                 ...(payload.geometry ? { geometry: payload.geometry } : {}),
                 ...(payload.class_name ? { class_name: payload.class_name } : {}),
                 ...(payload.attributes !== undefined ? { attributes: payload.attributes } : {}),
+                ...(payload.is_locked !== undefined ? { is_locked: payload.is_locked } : {}),
+                ...(payload.is_hidden !== undefined ? { is_hidden: payload.is_hidden } : {}),
+                ...(payload.z_order !== undefined ? { z_order: payload.z_order } : {}),
+                ...(payload.sensor_visibility !== undefined
+                  ? { sensor_visibility: payload.sensor_visibility }
+                  : {}),
               }
             : a,
         ),
@@ -600,7 +671,9 @@ export function useUpdateAnnotation(
       }
     },
     onSettled: (_data, _err, vars, ctx, mutationContext) => {
-      const queryKey = ctx?.queryKey ?? annotationQueryKey(vars.taskId, vars.videoSegmentId);
+      const queryKey =
+        ctx?.queryKey ??
+        annotationQueryKey(vars.taskId, vars.videoSegmentId, vars.includeCameraMembers);
       if (isCurrentAnnotationMutationOwner(vars) && !isOfflineCandidate(_err)) {
         qc.invalidateQueries({ queryKey });
         qc.invalidateQueries({ queryKey: ["scene-timeline"] });
@@ -614,16 +687,17 @@ export function useUpdateAnnotation(
 
   const { mutateAsync: runMutation } = mutation;
   const mutateAsync = useCallback(
-    (input: UpdateAnnotationInput, options?: UpdateAnnotationOptions) =>
+    (input: UpdateAnnotationInput, mutateOptions?: UpdateAnnotationOptions) =>
       runMutation({
         ...input,
         taskId,
         videoSegmentId,
+        includeCameraMembers,
         ...captureAnnotationMutationOwner(),
-        callbacks: options,
-        queueOffline: options?.queueOffline ?? !options?.onError,
+        callbacks: mutateOptions,
+        queueOffline: mutateOptions?.queueOffline ?? !mutateOptions?.onError,
       }),
-    [runMutation, taskId, videoSegmentId],
+    [runMutation, taskId, videoSegmentId, includeCameraMembers],
   );
   const mutate = useCallback(
     (input: UpdateAnnotationInput, options?: UpdateAnnotationOptions) => {

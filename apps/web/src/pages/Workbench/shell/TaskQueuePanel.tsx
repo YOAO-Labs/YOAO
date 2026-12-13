@@ -61,6 +61,7 @@ interface TaskQueuePanelProps {
   floatingSection?: "queue" | "palette";
   classPickable?: boolean;
   onPickClass?: (cls: string) => void;
+  emptyClassesBanner?: ReactNode;
   sceneQueueContext?: {
     sceneName: string | null;
     frameCount: number;
@@ -236,6 +237,7 @@ export function TaskQueuePanel({
   floatingSection,
   classPickable = false,
   onPickClass,
+  emptyClassesBanner,
   sceneQueueContext = null,
 }: TaskQueuePanelProps) {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -505,15 +507,19 @@ export function TaskQueuePanel({
           <div className="mb-1.5 text-muted-foreground text-xs">
             {classPickable ? "点击选择放置类别" : "数字键 1-9、0 直接落框时使用"}
           </div>
-          <ClassPalette
-            classes={classes}
-            classesConfig={classesConfig}
-            recent={recentClasses}
-            activeClass={activeClass}
-            enableSearch={classes.length > 9}
-            onPick={onPickClass}
-            readOnly={!classPickable}
-          />
+          {classes.length === 0 && emptyClassesBanner ? (
+            emptyClassesBanner
+          ) : (
+            <ClassPalette
+              classes={classes}
+              classesConfig={classesConfig}
+              recent={recentClasses}
+              activeClass={activeClass}
+              enableSearch={classes.length > 9}
+              onPick={onPickClass}
+              readOnly={!classPickable}
+            />
+          )}
         </ScrollArea>
       )}
 

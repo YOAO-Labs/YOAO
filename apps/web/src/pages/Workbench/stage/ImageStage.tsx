@@ -198,6 +198,9 @@ interface ImageStageProps {
   onCursorMove: (pt: { x: number; y: number } | null) => void;
   onStageGeometry?: (g: { imgW: number; imgH: number; vpSize: { w: number; h: number } }) => void;
   overlay?: React.ReactNode;
+  underlayLayers?: React.ReactNode;
+  overlayLayers?: React.ReactNode;
+  cssImageFilterOverride?: string | null;
   polygonDraft?: PolygonDraftHandle;
   keypointDraft?: KeypointDraftHandle;
   keypointSchema?: KeypointSchema | null;
@@ -312,6 +315,9 @@ export function ImageStage({
   onCursorMove,
   onStageGeometry,
   overlay,
+  underlayLayers,
+  overlayLayers,
+  cssImageFilterOverride,
   polygonDraft,
   keypointDraft,
   keypointSchema,
@@ -387,9 +393,13 @@ export function ImageStage({
     rafId: null,
   });
   const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
+  const effectiveCssImageFilter =
+    cssImageFilterOverride !== undefined
+      ? (cssImageFilterOverride ?? "")
+      : workbenchConfig.image.cssImageFilter;
   const mediaEnhanceParams = useMemo(
-    () => resolveMediaEnhanceFullParams(workbenchConfig.image.cssImageFilter, mediaEnhanceAdvanced),
-    [mediaEnhanceAdvanced, workbenchConfig.image.cssImageFilter],
+    () => resolveMediaEnhanceFullParams(effectiveCssImageFilter, mediaEnhanceAdvanced),
+    [effectiveCssImageFilter, mediaEnhanceAdvanced],
   );
   const vpRef = useRef(vp);
   vpRef.current = vp;
@@ -1553,6 +1563,8 @@ export function ImageStage({
             </Layer>
           )}
 
+          {underlayLayers}
+
           {neighborGhostBoxes && neighborGhostBoxes.length > 0 && imgW > 0 && imgH > 0 && (
             <Layer name="neighbor-ghosts" listening={false} opacity={0.45}>
               {neighborGhostBoxes.map((ghost, idx) => {
@@ -1806,6 +1818,7 @@ export function ImageStage({
               onDrop={onIssuePinDrop}
             />
           ) : null}
+          {overlayLayers}
         </ImageCanvasStage>
         {rasterMaskIssues.length > 0 && (
           <div

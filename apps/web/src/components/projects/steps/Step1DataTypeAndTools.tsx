@@ -2,9 +2,12 @@ import { useId } from "react";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
 import {
-  TOOL_UNIT_GROUPS,
   PROJECT_DATA_TYPES,
+  isThreeDToolUnit,
+  orderedToolUnitsForDataType,
+  toolUnitDisplayLabel,
   type ProjectDataTypeSpec,
+  type ToolUnitGroupSpec,
   type ToolUnitId,
 } from "@/constants/toolUnits";
 import { defaultUnitBindings, type FormState } from "../CreateProjectWizard";
@@ -30,23 +33,81 @@ export function Step1DataTypeAndTools({
   function selectDataType(type: ProjectDataTypeSpec) {
     setForm((s) => {
       const next = defaultUnitBindings(type.legacyTypeKey);
+      const keepPrevEnabled = s.dataType === type.id;
       for (const k of Object.keys(next) as ToolUnitId[]) {
         const prev = s.unitBindings[k];
-        if (prev) next[k] = { ...next[k]!, ...prev };
+        if (prev) {
+          next[k] = {
+            ...next[k]!,
+            classRows: prev.classRows,
+            attributeFields: prev.attributeFields,
+            enabled: keepPrevEnabled ? prev.enabled : next[k]!.enabled,
+          };
+        }
       }
-      const stillEnabled = (Object.keys(next) as ToolUnitId[]).find((k) => next[k]?.enabled);
+      const ordered = orderedToolUnitsForDataType(type.id);
+      const stillEnabled = ordered.find((g) => next[g.id]?.enabled)?.id;
       return {
         ...s,
         dataType: type.id,
         typeKey: type.legacyTypeKey,
         unitBindings: next,
-        activeUnit: stillEnabled ?? "bbox",
+        activeUnit: stillEnabled ?? ordered[0]?.id ?? "bbox",
         sceneMode: type.id === "video" ? false : s.sceneMode,
         splitStrategy:
           type.id === "video" && s.splitStrategy === "by_scene" ? "none" : s.splitStrategy,
       };
     });
   }
+
+  const orderedUnits = orderedToolUnitsForDataType(form.dataType);
+  const threeDUnits =
+    form.dataType === "lidar" ? orderedUnits.filter((g) => isThreeDToolUnit(g.id)) : [];
+  const twoDUnits =
+    form.dataType === "lidar" ? orderedUnits.filter((g) => !isThreeDToolUnit(g.id)) : orderedUnits;
+
+  const renderUnitChip = (g: ToolUnitGroupSpec) => {
+    const binding = form.unitBindings[g.id];
+    if (!binding) return null;
+    const disabled = !g.available;
+    const label = toolUnitDisplayLabel(g.id, g.label, form.dataType);
+    const hint = form.dataType === "lidar" && g.id === "region" ? "2D 相机多边形矢量标注" : g.hint;
+    return (
+      <label
+        key={g.id}
+        className={clsx(
+          styles.unitChip,
+          binding.enabled && styles.unitChipActive,
+          disabled && styles.unitChipDisabled,
+        )}
+        title={disabled ? "本版未实现, 后续版本上线" : hint}
+      >
+        <input
+          type="checkbox"
+          checked={!!binding.enabled}
+          disabled={disabled}
+          onChange={(e) =>
+            setForm((s) => ({
+              ...s,
+              unitBindings: {
+                ...s.unitBindings,
+                [g.id]: {
+                  enabled: e.target.checked,
+                  classRows: s.unitBindings[g.id]?.classRows ?? [],
+                  attributeFields: s.unitBindings[g.id]?.attributeFields ?? [],
+                },
+              },
+            }))
+          }
+        />
+        <Icon name={g.icon} size={12} />
+        <div className={styles.unitChipBody}>
+          <span className={styles.unitChipLabel}>{label}</span>
+          <span className={styles.unitChipHint}>{hint}</span>
+        </div>
+      </label>
+    );
+  };
 
   return (
     <div className={styles.formStackLarge}>
@@ -128,48 +189,22 @@ export function Step1DataTypeAndTools({
             （勾选本项目要用的工具单位，每个单位有独立的类别与属性）
           </span>
         </label>
-        <div className={styles.unitChipGrid}>
-          {TOOL_UNIT_GROUPS.map((g) => {
-            const binding = form.unitBindings[g.id];
-            if (!binding) return null;
-            const disabled = !g.available;
-            return (
-              <label
-                key={g.id}
-                className={clsx(
-                  styles.unitChip,
-                  binding.enabled && styles.unitChipActive,
-                  disabled && styles.unitChipDisabled,
-                )}
-                title={disabled ? "本版未实现, 后续版本上线" : g.hint}
-              >
-                <input
-                  type="checkbox"
-                  checked={!!binding.enabled}
-                  disabled={disabled}
-                  onChange={(e) =>
-                    setForm((s) => ({
-                      ...s,
-                      unitBindings: {
-                        ...s.unitBindings,
-                        [g.id]: {
-                          enabled: e.target.checked,
-                          classRows: s.unitBindings[g.id]?.classRows ?? [],
-                          attributeFields: s.unitBindings[g.id]?.attributeFields ?? [],
-                        },
-                      },
-                    }))
-                  }
-                />
-                <Icon name={g.icon} size={12} />
-                <div className={styles.unitChipBody}>
-                  <span className={styles.unitChipLabel}>{g.label}</span>
-                  <span className={styles.unitChipHint}>{g.hint}</span>
-                </div>
-              </label>
-            );
-          })}
-        </div>
+        {form.dataType === "lidar" ? (
+          <div className="flex flex-col gap-3">
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">3D 点云工具</div>
+              <div className={styles.unitChipGrid}>{threeDUnits.map(renderUnitChip)}</div>
+            </div>
+            <div className="border-t border-border pt-3">
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+                2D 相机矢量工具（可选）
+              </div>
+              <div className={styles.unitChipGrid}>{twoDUnits.map(renderUnitChip)}</div>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.unitChipGrid}>{twoDUnits.map(renderUnitChip)}</div>
+        )}
       </div>
 
       <div>

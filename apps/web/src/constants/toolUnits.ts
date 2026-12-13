@@ -53,6 +53,27 @@ export const PROJECT_DATA_TYPES: ReadonlyArray<ProjectDataTypeSpec> = [
   },
 ];
 
+export const THREE_D_TOOL_UNIT_IDS: ReadonlyArray<ToolUnitId> = ["lidar_box_3d", "point_mask_3d"];
+
+export const CAMERA_2D_VECTOR_TOOL_UNIT_IDS: ReadonlyArray<ToolUnitId> = [
+  "bbox",
+  "rotated_bbox",
+  "region",
+  "polyline",
+  "keypoint",
+];
+
+const THREE_D_TOOL_UNIT_SET = new Set<ToolUnitId>(THREE_D_TOOL_UNIT_IDS);
+const CAMERA_2D_VECTOR_TOOL_UNIT_SET = new Set<ToolUnitId>(CAMERA_2D_VECTOR_TOOL_UNIT_IDS);
+
+export function isThreeDToolUnit(id: ToolUnitId): boolean {
+  return THREE_D_TOOL_UNIT_SET.has(id);
+}
+
+export function isCamera2DVectorToolUnit(id: ToolUnitId): boolean {
+  return CAMERA_2D_VECTOR_TOOL_UNIT_SET.has(id);
+}
+
 export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
   {
     id: "bbox",
@@ -60,7 +81,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     hint: "拖框圈选;基础几何",
     icon: "rect",
     tools: ["box"],
-    dataTypes: ["image", "video"],
+    dataTypes: ["image", "video", "lidar"],
     available: true,
   },
   {
@@ -69,7 +90,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     hint: "开放折线;车道线 / 道路",
     icon: "annotationPolyline",
     tools: ["polyline"],
-    dataTypes: ["image", "video"],
+    dataTypes: ["image", "video", "lidar"],
     available: true,
   },
   {
@@ -78,7 +99,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     hint: "带角度矩形;遥感 / 文本 / 车辆",
     icon: "rotatedBox",
     tools: ["rotated-box"],
-    dataTypes: ["image", "video"],
+    dataTypes: ["image", "video", "lidar"],
     available: true,
   },
   {
@@ -87,7 +108,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     hint: "命名节点 + 骨骼连线; COCO 范式姿态 / 部件标注",
     icon: "keypoints",
     tools: ["keypoint"],
-    dataTypes: ["image", "video"],
+    dataTypes: ["image", "video", "lidar"],
     available: true,
   },
   {
@@ -96,7 +117,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     hint: "多边形与笔刷掩码打包;实例分割",
     icon: "annotationPolygon",
     tools: ["polygon", "mask"],
-    dataTypes: ["image", "video"],
+    dataTypes: ["image", "video", "lidar"],
     available: true,
   },
   {
@@ -118,6 +139,35 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     available: true,
   },
 ];
+
+export function orderedToolUnitsForDataType(
+  dataType?: ProjectDataType,
+): ReadonlyArray<ToolUnitGroupSpec> {
+  const matching = dataType
+    ? TOOL_UNIT_GROUPS.filter((g) => g.available && g.dataTypes.includes(dataType))
+    : TOOL_UNIT_GROUPS.filter((g) => g.available);
+  if (dataType !== "lidar") return matching;
+  return [
+    ...matching.filter((g) => isThreeDToolUnit(g.id)),
+    ...matching.filter((g) => !isThreeDToolUnit(g.id)),
+  ];
+}
+
+export function toolUnitDisplayLabel(
+  unit: ToolUnitId,
+  fallback: string,
+  dataType?: ProjectDataType,
+): string {
+  if (dataType === "video") {
+    if (unit === "bbox") return "矩形框 / 轨迹";
+    if (unit === "region") return "多边形";
+    if (unit === "polyline") return "折线";
+  }
+  if (dataType === "lidar" && unit === "region") {
+    return "多边形 (polygon)";
+  }
+  return fallback;
+}
 
 export function getToolUnitGroup(id: ToolUnitId): ToolUnitGroupSpec | undefined {
   return TOOL_UNIT_GROUPS.find((g) => g.id === id);

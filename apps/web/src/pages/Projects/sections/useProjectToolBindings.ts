@@ -10,8 +10,8 @@ import type {
 import type { ClassRow } from "./ClassEditor";
 import { classColorForCanvas } from "@/pages/Workbench/stage/colors";
 import {
-  TOOL_UNIT_GROUPS,
   dataTypeFromLegacy,
+  orderedToolUnitsForDataType,
   toolUnitFromLegacy,
   type ProjectDataType,
   type ToolUnitId,
@@ -68,9 +68,7 @@ export function buildUnitBindings(project: {
 }): UnitBindingMap {
   const dataType = projectDataType(project);
   const out: UnitBindingMap = {};
-  for (const g of TOOL_UNIT_GROUPS) {
-    if (!g.available) continue;
-    if (!g.dataTypes.includes(dataType)) continue;
+  for (const g of orderedToolUnitsForDataType(dataType)) {
     out[g.id] = { enabled: false, classRows: [], attributeFields: [] };
   }
 

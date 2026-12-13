@@ -57,6 +57,7 @@ export interface UseThreeDNavigationParams {
     after: AnnotationUpdatePayload,
   ) => void;
   onToggleTriView?: () => void;
+  keyboardEnabled?: boolean;
 }
 
 export function useThreeDNavigation({
@@ -78,6 +79,7 @@ export function useThreeDNavigation({
   setForm,
   updateAnnotationWithHistory,
   onToggleTriView,
+  keyboardEnabled = true,
 }: UseThreeDNavigationParams) {
   const [allowPitchRollGizmo, setAllowPitchRollGizmo] = useState(false);
   const [lockCameraOnObject, setLockCameraOnObject] = useState(false);
@@ -117,6 +119,7 @@ export function useThreeDNavigation({
   }, [sceneRef, selectedBox?.center]);
 
   useEffect(() => {
+    if (!keyboardEnabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -134,7 +137,7 @@ export function useThreeDNavigation({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleToggleAoi, onToggleTriView]);
+  }, [handleToggleAoi, keyboardEnabled, onToggleTriView]);
 
   useEffect(() => {
     sceneRef.current?.setAllowPitchRollGizmo(allowPitchRollGizmo);
@@ -187,7 +190,7 @@ export function useThreeDNavigation({
   }, [flushPendingNudge, selectedId, taskId]);
 
   useEffect(() => {
-    if (!selectedId || !selectedBox || !selectedPsrEditable) return;
+    if (!keyboardEnabled || !selectedId || !selectedBox || !selectedPsrEditable) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -225,6 +228,7 @@ export function useThreeDNavigation({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     flushPendingNudge,
+    keyboardEnabled,
     selectedAnn?.geometry,
     selectedBox,
     selectedId,
@@ -235,6 +239,10 @@ export function useThreeDNavigation({
 
   const rightMouseHeldRef = useRef(false);
   useEffect(() => {
+    if (!keyboardEnabled) {
+      rightMouseHeldRef.current = false;
+      return;
+    }
     const keys: FlyKeyState = {
       forward: false,
       backward: false,
@@ -346,7 +354,7 @@ export function useThreeDNavigation({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", resetKeys);
     };
-  }, [sceneRef, selectedPsrEditable]);
+  }, [keyboardEnabled, sceneRef, selectedPsrEditable]);
 
   const lastFollowedTargetRef = useRef<{
     trackKey: string;

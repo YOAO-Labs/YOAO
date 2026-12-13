@@ -1,0 +1,1349 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { Layer, Rect } from "react-konva";
+import { clsx } from "clsx";
+import type { ProjectRenderingConfig, ToolBindings } from "@/api/projects";
+import type { AnnotationPayload } from "@/api/tasks";
+import { Icon } from "@/components/ui/Icon";
+import { useToastStore } from "@/components/ui/Toast";
+import { useCreateAnnotation, useDeleteAnnotation, useUpdateAnnotation } from "@/hooks/useTasks";
+import type {
+  Annotation,
+  AnnotationResponse,
+  Geometry,
+  Keypoint,
+  PointCloudCameraOut,
+  RotatedBboxGeometry,
+  SensorCalibration,
+} from "@/types";
+import { randomId } from "@/utils/id";
+import { ImageStage } from "../../stage/ImageStage";
+import { isSelfIntersecting, type Pt } from "../../stage/polygonGeom";
+import type { KeypointDraftHandle, PolygonDraftHandle } from "../../stage/tools";
+import { toolUnitForGeometryType, toolUnitForTool } from "../../stage/tools/toolUnits";
+import { getMissingRequired } from "../../shell/AttributeForm";
+import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
+import { ManualCreationPopover } from "../../shell/ManualCreationPopover";
+import {
+  creationAttributeDefaults,
+  manualDrawingPayload,
+  type ManualCreationDraft,
+} from "../../state/manualImageCreation";
+import {
+  annotationToBox,
+  bboxGeom,
+  keypointGeom,
+  polygonBounds,
+  polygonGeom,
+} from "../../state/transforms";
+import { attributeSchemaForUnit, classesForUnit } from "../../state/useToolBindings";
+import { usePolygonDraftPoints } from "../../state/usePolygonDraftPoints";
+import { createImageViewportStore, type Viewport } from "../../state/useViewportTransform";
+import {
+  SCENE_TRACK_2D_GEOMETRY_TYPES,
+  type EditingClass,
+  type Geom,
+  type PendingDrawing,
+  type SceneTemporalScope,
+  type Tool,
+} from "../../state/useWorkbenchState";
+import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
+import { Camera3DProjectionKonvaLayer } from "./Camera3DProjectionKonvaLayer";
+import { normalizeRect, type SeedRect } from "./geometry/frustum";
+import { hasEnabledCamera2DToolUnits } from "./multimodalAnnotations";
+import type { SceneBox } from "./PointCloudScene";
+import { useCameraOriginalImage } from "./useCameraOriginalImage";
+
+const POINT_DENSITY_STEPS = [0, 25, 50, 100] as const;
+const MIN_SEED_DRAG_PX = 6;
+const EMPTY_AI_BOXES: never[] = [];
+const NOOP_CURSOR = () => {};
+
+export interface Camera2DStageProps {
+  active?: boolean;
+  taskId: string;
+  projectId: string | undefined;
+  camera: PointCloudCameraOut;
+  calibrationRevision?: number | null;
+  tool: Tool;
+  activeClass: string;
+  onSetActiveClass: (cls: string) => void;
+  toolBindings?: ToolBindings;
+  projectRenderingConfig?: ProjectRenderingConfig | null;
+  cameraAnnotations: readonly AnnotationResponse[];
+  sceneBoxes: readonly SceneBox[];
+  highlighted3DBoxIds: ReadonlySet<string>;
+  pointPositions: Float32Array | null;
+  camera2DTemporalScope: SceneTemporalScope;
+  inScene: boolean;
+  readOnly: boolean;
+  spacePan: boolean;
+  fitTick: number;
+  recentClasses: string[];
+  onRecordRecentClass: (cls: string) => void;
+  boxPlaceClass?: string | null;
+  onAlign3DView?: () => void;
+  onOpenCalibration?: () => void;
+  onSeedBox?: (rect: SeedRect, calibration: SensorCalibration) => void;
+  onOpenProjectToolSettings?: () => void;
+  selected2DIds: string[];
+  onSelect2DIds: (ids: string[]) => void;
+  onCursorMove?: (pt: { x: number; y: number } | null) => void;
+}
+
+interface SeedDragState {
+  pointerId: number;
+  sx: number;
+  sy: number;
+  cx: number;
+  cy: number;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "SELECT" ||
+    el.isContentEditable
+  );
+}
+
+function clampUnit(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+function Camera2DStageImpl({
+  active = true,
+  taskId,
+  projectId,
+  camera,
+  calibrationRevision,
+  tool,
+  activeClass,
+  onSetActiveClass,
+  toolBindings,
+  projectRenderingConfig,
+  cameraAnnotations,
+  sceneBoxes,
+  highlighted3DBoxIds,
+  pointPositions,
+  camera2DTemporalScope,
+  inScene,
+  readOnly,
+  spacePan,
+  fitTick,
+  recentClasses,
+  onRecordRecentClass,
+  boxPlaceClass,
+  onAlign3DView,
+  onOpenCalibration,
+  onSeedBox,
+  onOpenProjectToolSettings,
+  selected2DIds,
+  onSelect2DIds,
+  onCursorMove,
+}: Camera2DStageProps) {
+  const pushToast = useToastStore((state) => state.push);
+  const calibrated = Boolean(camera.calibration);
+  const hasEnabled2DUnits = useMemo(
+    () => hasEnabledCamera2DToolUnits(toolBindings),
+    [toolBindings],
+  );
+
+  const [show3DProjection, setShow3DProjection] = useState(true);
+  const [pointDensity, setPointDensity] = useState<(typeof POINT_DENSITY_STEPS)[number]>(0);
+  const [enhanceContrast, setEnhanceContrast] = useState(false);
+  const [seedMode, setSeedMode] = useState(false);
+  const [seedDrag, setSeedDrag] = useState<SeedDragState | null>(null);
+  const [localFitTick, setLocalFitTick] = useState(0);
+  const [stageGeom, setStageGeom] = useState<{
+    imgW: number;
+    imgH: number;
+    vpSize: { w: number; h: number };
+  }>({ imgW: 0, imgH: 0, vpSize: { w: 0, h: 0 } });
+  const [pendingDrawing, setPendingDrawing] = useState<PendingDrawing>(null);
+  const [editingClass, setEditingClass] = useState<EditingClass>(null);
+
+  const stageHostRef = useRef<HTMLDivElement>(null);
+  const [viewportStore] = useState(createImageViewportStore);
+  const vp = useStore(viewportStore);
+  const setVp: React.Dispatch<React.SetStateAction<Viewport>> = useCallback(
+    (updater) => {
+      viewportStore.setState((prev) => (typeof updater === "function" ? updater(prev) : updater));
+    },
+    [viewportStore],
+  );
+
+  const cameraImage = useCameraOriginalImage(camera.image_url, { lane: "active" });
+
+  const createAnnotation = useCreateAnnotation(taskId, null, { includeCameraMembers: true });
+  const updateAnnotation = useUpdateAnnotation(taskId, undefined, undefined, null, {
+    includeCameraMembers: true,
+  });
+  const deleteAnnotation = useDeleteAnnotation(taskId, null, { includeCameraMembers: true });
+
+  const {
+    points: polygonDraftPoints,
+    setPoints: setPolygonDraftPoints,
+    getPoints: getPolygonDraftPoints,
+  } = usePolygonDraftPoints();
+  const [keypointDraftPoints, setKeypointDraftPoints] = useState<Keypoint[]>([]);
+  const keypointSchema = useMemo(
+    () => toolBindings?.keypoint?.keypoint_schema ?? null,
+    [toolBindings],
+  );
+
+  const userBoxes = useMemo<Annotation[]>(
+    () => cameraAnnotations.map((item) => annotationToBox(item)),
+    [cameraAnnotations],
+  );
+  const annotationById = useMemo(() => {
+    const map = new Map<string, AnnotationResponse>();
+    for (const item of cameraAnnotations) map.set(item.id, item);
+    return map;
+  }, [cameraAnnotations]);
+  const userBoxById = useMemo(() => {
+    const map = new Map<string, Annotation>();
+    for (const box of userBoxes) map.set(box.id, box);
+    return map;
+  }, [userBoxes]);
+
+  const selectedId = selected2DIds[selected2DIds.length - 1] ?? null;
+
+  useEffect(() => {
+    setSeedMode(false);
+    setSeedDrag(null);
+    setPendingDrawing(null);
+    setEditingClass(null);
+    setPolygonDraftPoints([]);
+    setKeypointDraftPoints([]);
+    setLocalFitTick((value) => value + 1);
+  }, [camera.role, taskId, setPolygonDraftPoints]);
+
+  useEffect(() => {
+    if (!calibrated && seedMode) {
+      setSeedMode(false);
+      setSeedDrag(null);
+    }
+  }, [calibrated, seedMode]);
+
+  useEffect(() => {
+    if (!active) {
+      setSeedMode(false);
+      setSeedDrag(null);
+      setPendingDrawing(null);
+      setEditingClass(null);
+    }
+  }, [active]);
+
+  useEffect(() => {
+    setPolygonDraftPoints([]);
+    setKeypointDraftPoints([]);
+  }, [tool, setPolygonDraftPoints]);
+
+  const canSeed3D = Boolean(calibrated && !readOnly && boxPlaceClass && onSeedBox);
+  const effectiveShow3D = calibrated && show3DProjection;
+  const effectivePointDensity = calibrated ? pointDensity : 0;
+  const imgW = stageGeom.imgW || camera.width || cameraImage.width || 0;
+  const imgH = stageGeom.imgH || camera.height || cameraImage.height || 0;
+
+  const commitCameraAnnotationPayload = useCallback(
+    async (payload: AnnotationPayload) => {
+      const geomType = payload.geometry.type;
+      const temporalScope: SceneTemporalScope =
+        inScene && SCENE_TRACK_2D_GEOMETRY_TYPES.has(geomType) ? camera2DTemporalScope : "frame";
+      const created = await createAnnotation.mutateAsync({
+        ...payload,
+        sensor_role: camera.role,
+        sensor_visibility: "visible",
+        temporal_scope: temporalScope,
+      });
+      onRecordRecentClass(payload.class_name);
+      onSetActiveClass(payload.class_name);
+      onSelect2DIds([created.id]);
+      return created;
+    },
+    [
+      camera.role,
+      camera2DTemporalScope,
+      createAnnotation,
+      inScene,
+      onRecordRecentClass,
+      onSelect2DIds,
+      onSetActiveClass,
+    ],
+  );
+
+  const beginManualCreation = useCallback(
+    (drawing: NonNullable<PendingDrawing>, unitTool: Tool) => {
+      if (readOnly) return;
+      const toolUnitId = toolUnitForTool(unitTool);
+      if (!toolBindings?.[toolUnitId]?.enabled) {
+        pushToast({ msg: "当前 2D 工具未在项目中启用，请先在项目设置中开启", kind: "warning" });
+        return;
+      }
+      const classes = classesForUnit(toolBindings, toolUnitId);
+      if (classes.length === 0) {
+        pushToast({ msg: "该工具单位尚未配置类别，请先在项目设置中添加类别", kind: "warning" });
+        return;
+      }
+      const schema = attributeSchemaForUnit(toolBindings, toolUnitId);
+      const preferredClass = classes.includes(activeClass) ? activeClass : "";
+      if (preferredClass) {
+        const defaults = creationAttributeDefaults(schema, preferredClass);
+        const missing = getMissingRequired(schema, preferredClass, defaults);
+        if (missing.length === 0) {
+          const draft: ManualCreationDraft = {
+            id: randomId(),
+            taskId,
+            toolUnitId,
+            className: preferredClass,
+            attributes: defaults,
+            requiredKeys: [],
+            phase: "saving",
+          };
+          void commitCameraAnnotationPayload(manualDrawingPayload(drawing, draft)).catch((err) => {
+            pushToast({
+              msg: err instanceof Error ? err.message : "保存 2D 标注失败",
+              kind: "error",
+            });
+          });
+          return;
+        }
+        setPendingDrawing({
+          ...drawing,
+          creation: {
+            id: randomId(),
+            taskId,
+            toolUnitId,
+            className: preferredClass,
+            attributes: defaults,
+            requiredKeys: missing,
+            phase: "attributes",
+          },
+        });
+        return;
+      }
+
+      setPendingDrawing({
+        ...drawing,
+        creation: {
+          id: randomId(),
+          taskId,
+          toolUnitId,
+          className: "",
+          attributes: {},
+          requiredKeys: [],
+          phase: "class",
+        },
+      });
+    },
+    [activeClass, commitCameraAnnotationPayload, pushToast, readOnly, taskId, toolBindings],
+  );
+
+  const handleCommitDrawing = useCallback(
+    (geom: Geom) => {
+      beginManualCreation({ kind: "bbox", geom }, "box");
+    },
+    [beginManualCreation],
+  );
+
+  const handleCommitRotatedBbox = useCallback(
+    (geom: Geom) => {
+      beginManualCreation({ kind: "rotated_bbox", geom }, "rotated-box");
+    },
+    [beginManualCreation],
+  );
+
+  const submitPolygon = useCallback(
+    (pts: [number, number][]) => {
+      if (pts.length < 3) {
+        setPolygonDraftPoints([]);
+        return;
+      }
+      if (!isSelfIntersecting(pts).ok) {
+        pushToast({ msg: "多边形边不能自相交，请调整顶点后重试", kind: "warning" });
+        return;
+      }
+      setPolygonDraftPoints([]);
+      beginManualCreation({ kind: "polygon", geom: polygonBounds(pts), points: pts }, "polygon");
+    },
+    [beginManualCreation, pushToast, setPolygonDraftPoints],
+  );
+
+  const submitPolyline = useCallback(
+    (pts: [number, number][]) => {
+      if (pts.length < 2) {
+        setPolygonDraftPoints([]);
+        return;
+      }
+      setPolygonDraftPoints([]);
+      beginManualCreation({ kind: "polyline", geom: polygonBounds(pts), points: pts }, "polyline");
+    },
+    [beginManualCreation, setPolygonDraftPoints],
+  );
+
+  const polygonHandle = useMemo<PolygonDraftHandle>(
+    () => ({
+      points: polygonDraftPoints,
+      closed: true,
+      addPoint: (pt) => setPolygonDraftPoints((prev) => [...prev, pt]),
+      close: () => submitPolygon(getPolygonDraftPoints()),
+      cancel: () => setPolygonDraftPoints([]),
+    }),
+    [getPolygonDraftPoints, polygonDraftPoints, setPolygonDraftPoints, submitPolygon],
+  );
+
+  const polylineHandle = useMemo<PolygonDraftHandle>(
+    () => ({
+      points: polygonDraftPoints,
+      closed: false,
+      addPoint: (pt) => setPolygonDraftPoints((prev) => [...prev, pt]),
+      close: () => submitPolyline(getPolygonDraftPoints()),
+      cancel: () => setPolygonDraftPoints([]),
+    }),
+    [getPolygonDraftPoints, polygonDraftPoints, setPolygonDraftPoints, submitPolyline],
+  );
+
+  const keypointNodeCount = keypointSchema?.nodes?.length ?? 0;
+
+  const keypointHandle = useMemo<KeypointDraftHandle>(
+    () => ({
+      points: keypointDraftPoints,
+      nodeCount: keypointNodeCount,
+      addPoint: (kp) => {
+        setKeypointDraftPoints((prev) => {
+          const next = [...prev, kp];
+          if (keypointNodeCount > 0 && next.length >= keypointNodeCount) {
+            const visible = next
+              .filter((point) => point.v > 0)
+              .map((point) => [point.x, point.y] as [number, number]);
+            const geom =
+              visible.length > 0 ? polygonBounds(visible) : { x: kp.x, y: kp.y, w: 0.01, h: 0.01 };
+            queueMicrotask(() => {
+              setKeypointDraftPoints([]);
+              beginManualCreation({ kind: "keypoint", geom, points: next }, "keypoint");
+            });
+          }
+          return next;
+        });
+      },
+      cancel: () => setKeypointDraftPoints([]),
+    }),
+    [beginManualCreation, keypointDraftPoints, keypointNodeCount],
+  );
+
+  const patchCameraAnnotation = useCallback(
+    (id: string, payload: Parameters<typeof updateAnnotation.mutate>[0]["payload"]) => {
+      const target = annotationById.get(id);
+      const etag = target?.version != null ? `W/"${target.version}"` : undefined;
+      updateAnnotation.mutate(
+        { annotationId: id, payload, etag },
+        {
+          onError: (err) => {
+            pushToast({
+              msg: err instanceof Error ? err.message : "更新 2D 标注失败",
+              kind: "error",
+            });
+          },
+        },
+      );
+    },
+    [annotationById, pushToast, updateAnnotation],
+  );
+
+  const handleDeleteBox = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      deleteAnnotation.mutate(id, {
+        onSuccess: () => {
+          onSelect2DIds(selected2DIds.filter((item) => item !== id));
+        },
+        onError: (err) => {
+          pushToast({
+            msg: err instanceof Error ? err.message : "删除 2D 标注失败",
+            kind: "error",
+          });
+        },
+      });
+    },
+    [deleteAnnotation, onSelect2DIds, pushToast, readOnly, selected2DIds],
+  );
+
+  const handleCommitMove = useCallback(
+    (id: string, before: Geom, after: Geom) => {
+      const target = annotationById.get(id);
+      if (!target) return;
+      const g = target.geometry;
+      const dx = after.x - before.x;
+      const dy = after.y - before.y;
+      let nextGeometry: Geometry;
+      if (g.type === "rotated_bbox") {
+        nextGeometry = {
+          ...g,
+          cx: clampUnit(g.cx + dx),
+          cy: clampUnit(g.cy + dy),
+        };
+      } else if (g.type === "polygon") {
+        nextGeometry = {
+          ...g,
+          points: g.points.map(([px, py]) => [clampUnit(px + dx), clampUnit(py + dy)]),
+          ...(g.holes
+            ? {
+                holes: g.holes.map((hole) =>
+                  hole.map(
+                    ([px, py]) => [clampUnit(px + dx), clampUnit(py + dy)] as [number, number],
+                  ),
+                ),
+              }
+            : {}),
+        };
+      } else if (g.type === "multi_polygon") {
+        nextGeometry = {
+          ...g,
+          polygons: g.polygons.map((poly) => ({
+            ...poly,
+            points: poly.points.map(([px, py]) => [clampUnit(px + dx), clampUnit(py + dy)]),
+            ...(poly.holes
+              ? {
+                  holes: poly.holes.map((hole) =>
+                    hole.map(
+                      ([px, py]) => [clampUnit(px + dx), clampUnit(py + dy)] as [number, number],
+                    ),
+                  ),
+                }
+              : {}),
+          })),
+        };
+      } else if (g.type === "polyline") {
+        nextGeometry = {
+          ...g,
+          points: g.points.map(([px, py]) => [clampUnit(px + dx), clampUnit(py + dy)]),
+        };
+      } else if (g.type === "keypoint") {
+        nextGeometry = {
+          ...g,
+          points: g.points.map((pt) =>
+            pt.v > 0 ? { ...pt, x: clampUnit(pt.x + dx), y: clampUnit(pt.y + dy) } : pt,
+          ),
+        };
+      } else {
+        nextGeometry = bboxGeom(after);
+      }
+      patchCameraAnnotation(id, { geometry: nextGeometry });
+    },
+    [annotationById, patchCameraAnnotation],
+  );
+
+  const handleCommitResize = useCallback(
+    (id: string, _before: Geom, after: Geom) => {
+      const target = annotationById.get(id);
+      if (!target) return;
+      if (target.geometry.type === "rotated_bbox") {
+        patchCameraAnnotation(id, {
+          geometry: {
+            ...target.geometry,
+            cx: after.x + after.w / 2,
+            cy: after.y + after.h / 2,
+            w: after.w,
+            h: after.h,
+          },
+        });
+        return;
+      }
+      patchCameraAnnotation(id, { geometry: bboxGeom(after) });
+    },
+    [annotationById, patchCameraAnnotation],
+  );
+
+  const handleCommitRotateBbox = useCallback(
+    (id: string, _before: RotatedBboxGeometry, after: RotatedBboxGeometry) => {
+      patchCameraAnnotation(id, { geometry: after });
+    },
+    [patchCameraAnnotation],
+  );
+
+  const handleCommitPolygonGeometry = useCallback(
+    (id: string, _before: Pt[], after: Pt[]) => {
+      const target = annotationById.get(id);
+      if (!target) return;
+      if (target.geometry.type === "polyline") {
+        patchCameraAnnotation(id, { geometry: { type: "polyline", points: after } });
+        return;
+      }
+      if (target.geometry.type === "multi_polygon") {
+        const polygons = target.geometry.polygons;
+        let primaryIdx = 0;
+        for (let i = 1; i < polygons.length; i += 1) {
+          if (polygons[i].points.length > polygons[primaryIdx].points.length) {
+            primaryIdx = i;
+          }
+        }
+        patchCameraAnnotation(id, {
+          geometry: {
+            type: "multi_polygon",
+            polygons: polygons.map((poly, idx) =>
+              idx === primaryIdx ? { ...poly, points: after } : poly,
+            ),
+          },
+        });
+        return;
+      }
+      patchCameraAnnotation(id, {
+        geometry: {
+          ...polygonGeom(after),
+          ...(target.geometry.type === "polygon" && target.geometry.holes
+            ? { holes: target.geometry.holes }
+            : {}),
+        },
+      });
+    },
+    [annotationById, patchCameraAnnotation],
+  );
+
+  const handleCommitKeypointGeometry = useCallback(
+    (id: string, _before: Keypoint[], after: Keypoint[]) => {
+      patchCameraAnnotation(id, { geometry: keypointGeom(after) });
+    },
+    [patchCameraAnnotation],
+  );
+
+  const handlePatchShapeFlag = useCallback(
+    (id: string, flag: "z_order" | "is_locked" | "is_hidden", value: number | boolean) => {
+      patchCameraAnnotation(id, { [flag]: value });
+    },
+    [patchCameraAnnotation],
+  );
+
+  const handleChangeUserBoxClass = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const box = userBoxById.get(id);
+      const raw = annotationById.get(id);
+      if (!box || !raw) return;
+      const unitId = raw.tool_unit_id ?? toolUnitForGeometryType(raw.geometry.type);
+      setEditingClass({
+        annotationId: id,
+        geom: { x: box.x, y: box.y, w: box.w, h: box.h },
+        currentClass: box.cls,
+        toolUnitId: unitId,
+      });
+    },
+    [annotationById, readOnly, userBoxById],
+  );
+
+  const handleSelectBox = useCallback(
+    (id: string | null, opts?: { shift?: boolean }) => {
+      if (!id) {
+        onSelect2DIds([]);
+        return;
+      }
+      if (opts?.shift) {
+        onSelect2DIds(
+          selected2DIds.includes(id)
+            ? selected2DIds.filter((item) => item !== id)
+            : [...selected2DIds, id],
+        );
+        return;
+      }
+      onSelect2DIds([id]);
+    },
+    [onSelect2DIds, selected2DIds],
+  );
+
+  const handlePendingPickClass = useCallback(
+    (cls: string) => {
+      if (!pendingDrawing?.creation) return;
+      const draft = pendingDrawing.creation;
+      const schema = attributeSchemaForUnit(toolBindings, draft.toolUnitId);
+      const defaults = creationAttributeDefaults(schema, cls);
+      const missing = getMissingRequired(schema, cls, defaults);
+      if (missing.length === 0) {
+        const nextDraft: ManualCreationDraft = {
+          ...draft,
+          className: cls,
+          attributes: defaults,
+          requiredKeys: [],
+          phase: "saving",
+        };
+        setPendingDrawing({ ...pendingDrawing, creation: nextDraft });
+        void commitCameraAnnotationPayload(manualDrawingPayload(pendingDrawing, nextDraft))
+          .then(() => {
+            setPendingDrawing(null);
+          })
+          .catch((err) => {
+            setPendingDrawing({
+              ...pendingDrawing,
+              creation: {
+                ...nextDraft,
+                phase: "error",
+                error: err instanceof Error ? err.message : "保存 2D 标注失败",
+              },
+            });
+          });
+        return;
+      }
+      setPendingDrawing({
+        ...pendingDrawing,
+        creation: {
+          ...draft,
+          className: cls,
+          attributes: defaults,
+          requiredKeys: missing,
+          phase: "attributes",
+          error: undefined,
+        },
+      });
+    },
+    [commitCameraAnnotationPayload, pendingDrawing, toolBindings],
+  );
+
+  const handlePendingSubmit = useCallback(() => {
+    if (!pendingDrawing?.creation) return;
+    const draft = pendingDrawing.creation;
+    if (!draft.className) return;
+    const schema = attributeSchemaForUnit(toolBindings, draft.toolUnitId);
+    const missing = getMissingRequired(schema, draft.className, draft.attributes);
+    if (missing.length > 0) {
+      const labelByKey = new Map(
+        (schema.fields ?? []).map((field) => [field.key, field.label || field.key]),
+      );
+      setPendingDrawing({
+        ...pendingDrawing,
+        creation: {
+          ...draft,
+          requiredKeys: missing,
+          phase: "attributes",
+          error: `请填写必填属性：${missing.map((key) => labelByKey.get(key) ?? key).join("、")}`,
+        },
+      });
+      return;
+    }
+    const savingDraft: ManualCreationDraft = { ...draft, phase: "saving", error: undefined };
+    setPendingDrawing({ ...pendingDrawing, creation: savingDraft });
+    void commitCameraAnnotationPayload(manualDrawingPayload(pendingDrawing, savingDraft))
+      .then(() => {
+        setPendingDrawing(null);
+      })
+      .catch((err) => {
+        setPendingDrawing({
+          ...pendingDrawing,
+          creation: {
+            ...savingDraft,
+            phase: "error",
+            error: err instanceof Error ? err.message : "保存 2D 标注失败",
+          },
+        });
+      });
+  }, [commitCameraAnnotationPayload, pendingDrawing, toolBindings]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isWorkbenchInteractionBlocked(event)) return;
+      if (isEditableTarget(event.target)) return;
+      const key = event.key;
+      const lower = key.toLowerCase();
+
+      if (key === "Escape") {
+        if (seedMode) {
+          event.preventDefault();
+          setSeedMode(false);
+          setSeedDrag(null);
+          return;
+        }
+        if (pendingDrawing) {
+          event.preventDefault();
+          setPendingDrawing(null);
+          return;
+        }
+        if (editingClass) {
+          event.preventDefault();
+          setEditingClass(null);
+          return;
+        }
+        if (polygonDraftPoints.length > 0) {
+          event.preventDefault();
+          setPolygonDraftPoints([]);
+          return;
+        }
+        if (keypointDraftPoints.length > 0) {
+          event.preventDefault();
+          setKeypointDraftPoints([]);
+          return;
+        }
+        if (selected2DIds.length > 0) {
+          event.preventDefault();
+          onSelect2DIds([]);
+        }
+        return;
+      }
+
+      if (pendingDrawing || editingClass) return;
+
+      if (key === "Enter" && polygonDraftPoints.length > 0) {
+        event.preventDefault();
+        if (tool === "polyline") submitPolyline(getPolygonDraftPoints());
+        else submitPolygon(getPolygonDraftPoints());
+        return;
+      }
+
+      if (key === "Backspace" && polygonDraftPoints.length > 0) {
+        event.preventDefault();
+        setPolygonDraftPoints((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      if (key === "Backspace" && keypointDraftPoints.length > 0) {
+        event.preventDefault();
+        setKeypointDraftPoints((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (lower === "s" && canSeed3D) {
+          event.preventDefault();
+          setSeedMode((prev) => !prev);
+          setSeedDrag(null);
+          return;
+        }
+
+        if ((key === "Delete" || key === "Backspace") && selectedId && !readOnly) {
+          event.preventDefault();
+          handleDeleteBox(selectedId);
+          return;
+        }
+
+        if (lower === "c" && selectedId && !readOnly) {
+          event.preventDefault();
+          handleChangeUserBoxClass(selectedId);
+          return;
+        }
+
+        if (lower === "h" && selectedId && !readOnly) {
+          const box = userBoxById.get(selectedId);
+          if (box) {
+            event.preventDefault();
+            handlePatchShapeFlag(selectedId, "is_hidden", !box.is_hidden);
+          }
+          return;
+        }
+
+        if (lower === "l" && selectedId && !readOnly) {
+          const box = userBoxById.get(selectedId);
+          if (box) {
+            event.preventDefault();
+            handlePatchShapeFlag(selectedId, "is_locked", !box.is_locked);
+          }
+          return;
+        }
+
+        if (
+          selectedId &&
+          !readOnly &&
+          imgW > 0 &&
+          imgH > 0 &&
+          (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown")
+        ) {
+          const box = userBoxById.get(selectedId);
+          if (box && !box.is_locked) {
+            event.preventDefault();
+            const stepPx = event.shiftKey ? 10 : 1;
+            const dx = (key === "ArrowRight" ? stepPx : key === "ArrowLeft" ? -stepPx : 0) / imgW;
+            const dy = (key === "ArrowDown" ? stepPx : key === "ArrowUp" ? -stepPx : 0) / imgH;
+            const before: Geom = { x: box.x, y: box.y, w: box.w, h: box.h };
+            const after: Geom = {
+              x: clampUnit(box.x + dx),
+              y: clampUnit(box.y + dy),
+              w: box.w,
+              h: box.h,
+            };
+            handleCommitMove(selectedId, before, after);
+          }
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    active,
+    canSeed3D,
+    editingClass,
+    getPolygonDraftPoints,
+    handleChangeUserBoxClass,
+    handleCommitMove,
+    handleDeleteBox,
+    handlePatchShapeFlag,
+    imgH,
+    imgW,
+    keypointDraftPoints.length,
+    onSelect2DIds,
+    pendingDrawing,
+    polygonDraftPoints.length,
+    readOnly,
+    seedMode,
+    selected2DIds.length,
+    selectedId,
+    setPolygonDraftPoints,
+    submitPolygon,
+    submitPolyline,
+    tool,
+    userBoxById,
+  ]);
+
+  const toNaturalPixel = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const el = stageHostRef.current;
+      if (!el || imgW <= 0 || imgH <= 0 || vp.scale <= 0) return null;
+      const rect = el.getBoundingClientRect();
+      const natX = (clientX - rect.left - vp.tx) / vp.scale;
+      const natY = (clientY - rect.top - vp.ty) / vp.scale;
+      return {
+        x: Math.max(0, Math.min(imgW, natX)),
+        y: Math.max(0, Math.min(imgH, natY)),
+      };
+    },
+    [imgH, imgW, vp.scale, vp.tx, vp.ty],
+  );
+
+  const handleSeedPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!seedMode || !canSeed3D || event.button !== 0) return;
+      const pt = toNaturalPixel(event.clientX, event.clientY);
+      if (!pt) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setSeedDrag({
+        pointerId: event.pointerId,
+        sx: pt.x,
+        sy: pt.y,
+        cx: pt.x,
+        cy: pt.y,
+      });
+    },
+    [canSeed3D, seedMode, toNaturalPixel],
+  );
+
+  const handleSeedPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!seedDrag || seedDrag.pointerId !== event.pointerId) return;
+      const pt = toNaturalPixel(event.clientX, event.clientY);
+      if (!pt) return;
+      setSeedDrag((prev) => (prev ? { ...prev, cx: pt.x, cy: pt.y } : prev));
+    },
+    [seedDrag, toNaturalPixel],
+  );
+
+  const handleSeedPointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!seedDrag || seedDrag.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const pt = toNaturalPixel(event.clientX, event.clientY);
+      const endX = pt ? pt.x : seedDrag.cx;
+      const endY = pt ? pt.y : seedDrag.cy;
+      const rect = normalizeRect(seedDrag.sx, seedDrag.sy, endX, endY);
+      setSeedDrag(null);
+      if (
+        camera.calibration &&
+        onSeedBox &&
+        rect.x1 - rect.x0 >= MIN_SEED_DRAG_PX &&
+        rect.y1 - rect.y0 >= MIN_SEED_DRAG_PX
+      ) {
+        onSeedBox(rect, camera.calibration);
+        setSeedMode(false);
+      }
+    },
+    [camera.calibration, onSeedBox, seedDrag, toNaturalPixel],
+  );
+
+  const pendingAnchor = useMemo(() => {
+    if (!pendingDrawing) return { left: 160, top: 120 };
+    const rect = stageHostRef.current?.getBoundingClientRect();
+    const baseLeft = rect?.left ?? 0;
+    const baseTop = rect?.top ?? 0;
+    return {
+      left: baseLeft + pendingDrawing.geom.x * imgW * vp.scale + vp.tx,
+      top: baseTop + (pendingDrawing.geom.y + pendingDrawing.geom.h) * imgH * vp.scale + vp.ty + 8,
+    };
+  }, [imgH, imgW, pendingDrawing, vp.scale, vp.tx, vp.ty]);
+
+  const seedOverlayLayer = useMemo(() => {
+    if (!seedDrag) return null;
+    const x = Math.min(seedDrag.sx, seedDrag.cx);
+    const y = Math.min(seedDrag.sy, seedDrag.cy);
+    const width = Math.abs(seedDrag.cx - seedDrag.sx);
+    const height = Math.abs(seedDrag.cy - seedDrag.sy);
+    const inv = 1 / Math.max(vp.scale, 0.05);
+    return (
+      <Layer name="camera-seed3d-preview" listening={false}>
+        <Rect
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          stroke="#38bdf8"
+          strokeWidth={2 * inv}
+          dash={[6 * inv, 4 * inv]}
+          fill="rgba(56, 189, 248, 0.14)"
+          listening={false}
+          perfectDrawEnabled={false}
+        />
+      </Layer>
+    );
+  }, [seedDrag, vp.scale]);
+
+  const cyclePointDensity = useCallback(() => {
+    setPointDensity((current) => {
+      const idx = POINT_DENSITY_STEPS.indexOf(current);
+      return POINT_DENSITY_STEPS[(idx + 1) % POINT_DENSITY_STEPS.length];
+    });
+  }, []);
+
+  const projectionLayer = useMemo(
+    () => (
+      <Camera3DProjectionKonvaLayer
+        calibration={camera.calibration}
+        boxes={sceneBoxes}
+        highlightedIds={highlighted3DBoxIds}
+        showBoxes={effectiveShow3D}
+        pointPositions={pointPositions}
+        pointDensity={effectivePointDensity}
+        imageWidth={imgW}
+        imageHeight={imgH}
+        scale={vp.scale}
+      />
+    ),
+    [
+      camera.calibration,
+      effectivePointDensity,
+      effectiveShow3D,
+      highlighted3DBoxIds,
+      imgH,
+      imgW,
+      pointPositions,
+      sceneBoxes,
+      vp.scale,
+    ],
+  );
+
+  const activeDraft = pendingDrawing?.creation;
+  const pendingClasses = useMemo(
+    () => (activeDraft ? classesForUnit(toolBindings, activeDraft.toolUnitId) : []),
+    [activeDraft, toolBindings],
+  );
+  const pendingSchema = useMemo(
+    () =>
+      activeDraft ? attributeSchemaForUnit(toolBindings, activeDraft.toolUnitId) : { fields: [] },
+    [activeDraft, toolBindings],
+  );
+
+  const editingClasses = useMemo(() => {
+    if (!editingClass?.toolUnitId) return [];
+    return classesForUnit(
+      toolBindings,
+      editingClass.toolUnitId as Parameters<typeof classesForUnit>[1],
+    );
+  }, [editingClass, toolBindings]);
+
+  const seedDisabledReason = !calibrated
+    ? "该相机未标定，无法从 2D 框反投影种 3D 框"
+    : readOnly
+      ? "只读模式不可种框"
+      : !boxPlaceClass
+        ? "项目未配置 3D 立体框类别"
+        : "从 2D 框反投影种 3D 框 (S)";
+
+  return (
+    <div
+      data-testid="camera-2d-stage"
+      data-camera-role={camera.role}
+      className="flex h-full min-h-0 flex-1 flex-col bg-background"
+    >
+      <div
+        role="toolbar"
+        aria-label="相机 2D 标注工具栏"
+        data-testid="camera-2d-toolbar"
+        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1"
+      >
+        <button
+          type="button"
+          disabled={!calibrated}
+          aria-pressed={effectiveShow3D}
+          data-testid="camera-2d-toggle-3d-projection"
+          title={calibrated ? "叠加 3D 立体框投影" : "该相机未标定，无法叠加 3D 投影"}
+          onClick={() => setShow3DProjection((v) => !v)}
+          className={clsx(
+            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            effectiveShow3D
+              ? "bg-selected text-foreground"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <Icon name="cube" size={14} />
+          <span>3D 投影</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!calibrated}
+          data-testid="camera-2d-cycle-point-density"
+          title={
+            calibrated ? "切换投影点云密度 (0% / 25% / 50% / 100%)" : "该相机未标定，无法投影点云"
+          }
+          onClick={cyclePointDensity}
+          className={clsx(
+            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            effectivePointDensity > 0
+              ? "bg-selected text-foreground"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <Icon name="sparkles" size={14} />
+          <span>投影点云</span>
+          <span className="font-sans tabular-nums">{effectivePointDensity}%</span>
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={enhanceContrast}
+          data-testid="camera-2d-toggle-contrast"
+          title="增强相机画面对比度"
+          onClick={() => setEnhanceContrast((v) => !v)}
+          className={clsx(
+            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            enhanceContrast
+              ? "bg-selected text-foreground"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <Icon name="sun" size={14} />
+          <span>对比度增强</span>
+        </button>
+
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+
+        <button
+          type="button"
+          disabled={!calibrated || !onAlign3DView}
+          data-testid="camera-2d-align-3d"
+          title={calibrated ? "将 3D 视口对齐到此相机视角" : "该相机未标定，无法对齐 3D 视角"}
+          onClick={onAlign3DView}
+          className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Icon name="crosshair" size={14} />
+          <span>对齐 3D 视角</span>
+        </button>
+
+        {onOpenCalibration && calibrationRevision != null && (
+          <button
+            type="button"
+            data-testid="camera-2d-open-calibration"
+            title="查看或微调相机标定参数"
+            onClick={onOpenCalibration}
+            className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          >
+            <Icon name="slidersHorizontal" size={14} />
+            <span className="font-sans tabular-nums">标定 · R{calibrationRevision}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={!canSeed3D}
+          aria-pressed={seedMode}
+          data-testid="camera-2d-toggle-seed3d"
+          title={seedDisabledReason}
+          onClick={() => {
+            setSeedMode((prev) => !prev);
+            setSeedDrag(null);
+          }}
+          className={clsx(
+            "inline-flex h-(--sc-ctrl-h-sm) items-center gap-1.5 rounded-sm px-2 text-xs leading-none font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-45",
+            seedMode
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          <Icon name="scan" size={14} />
+          <span>3D 种框 (S)</span>
+        </button>
+
+        <div className="ml-auto flex items-center gap-2 text-xs leading-none text-muted-foreground">
+          {!calibrated && (
+            <span className="inline-flex h-5 items-center rounded-sm bg-status-warning-soft px-1.5 text-xs leading-none font-medium text-status-warning">
+              未标定 · 仅 2D 标注
+            </span>
+          )}
+          <span className="font-sans tabular-nums">{userBoxes.length} 个 2D 标注</span>
+        </div>
+      </div>
+
+      {!hasEnabled2DUnits && !readOnly && (
+        <div
+          role="status"
+          data-testid="camera-2d-no-tools-banner"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <span>
+            当前点云项目尚未启用 2D 相机矢量工具单位，启用后即可在相机画面中绘制 2D 标注。
+          </span>
+          {onOpenProjectToolSettings && projectId && (
+            <button
+              type="button"
+              onClick={onOpenProjectToolSettings}
+              className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1 rounded-sm px-2 text-xs leading-none font-medium text-foreground underline-offset-2 hover:bg-hover hover:underline"
+            >
+              <span>前往项目设置启用</span>
+              <Icon name="arrowRight" size={12} />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div ref={stageHostRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ImageStage
+          fileUrl={cameraImage.url ?? null}
+          mediaKey={`${taskId}:${camera.role}:${camera.image_url ?? ""}`}
+          imageWidth={camera.width ?? cameraImage.width ?? null}
+          imageHeight={camera.height ?? cameraImage.height ?? null}
+          tool={seedMode ? "select" : tool}
+          activeClass={activeClass}
+          selectedId={selectedId}
+          selectedIds={selected2DIds}
+          userBoxes={userBoxes}
+          aiBoxes={EMPTY_AI_BOXES}
+          spacePan={spacePan}
+          vp={vp}
+          setVp={setVp}
+          fitTick={fitTick + localFitTick}
+          readOnly={readOnly || seedMode}
+          pendingDrawing={pendingDrawing}
+          onSelectBox={handleSelectBox}
+          onDeleteUserBox={handleDeleteBox}
+          onChangeUserBoxClass={handleChangeUserBoxClass}
+          onPatchShapeFlag={handlePatchShapeFlag}
+          onCommitDrawing={handleCommitDrawing}
+          onCommitRotatedBbox={handleCommitRotatedBbox}
+          onCommitRotateBbox={handleCommitRotateBbox}
+          onCommitMove={handleCommitMove}
+          onCommitResize={handleCommitResize}
+          onCommitPolygonGeometry={handleCommitPolygonGeometry}
+          onCommitKeypointGeometry={handleCommitKeypointGeometry}
+          onCursorMove={onCursorMove ?? NOOP_CURSOR}
+          onStageGeometry={setStageGeom}
+          polygonDraft={tool === "polyline" ? polylineHandle : polygonHandle}
+          keypointDraft={keypointHandle}
+          keypointSchema={keypointSchema}
+          projectRenderingConfig={projectRenderingConfig}
+          underlayLayers={projectionLayer}
+          overlayLayers={seedOverlayLayer}
+          cssImageFilterOverride={enhanceContrast ? "contrast(1.35) brightness(1.06)" : null}
+        />
+
+        {seedMode && canSeed3D && (
+          <div
+            data-testid="camera-2d-seed3d-overlay"
+            onPointerDown={handleSeedPointerDown}
+            onPointerMove={handleSeedPointerMove}
+            onPointerUp={handleSeedPointerUp}
+            onPointerCancel={() => setSeedDrag(null)}
+            className="absolute inset-0 z-local-2 cursor-crosshair touch-none"
+          >
+            <div className="pointer-events-none absolute left-3 top-3 rounded-sm border border-border bg-card/90 px-2 py-1 text-xs leading-none text-foreground">
+              拖拽 2D 框以反投影生成 3D 立体框 · Esc 退出
+            </div>
+          </div>
+        )}
+
+        {activeDraft && (
+          <ManualCreationPopover
+            id={activeDraft.id}
+            anchor={pendingAnchor}
+            classes={pendingClasses}
+            recent={recentClasses}
+            className={activeDraft.className}
+            schema={pendingSchema}
+            attributes={activeDraft.attributes}
+            requiredKeys={activeDraft.requiredKeys}
+            phase={activeDraft.phase}
+            error={activeDraft.error}
+            onPickClass={handlePendingPickClass}
+            onChangeAttributes={(next) =>
+              setPendingDrawing((prev) =>
+                prev?.creation
+                  ? { ...prev, creation: { ...prev.creation, attributes: next, error: undefined } }
+                  : prev,
+              )
+            }
+            onSubmit={handlePendingSubmit}
+            onCancel={() => setPendingDrawing(null)}
+            onOutside={() => setPendingDrawing(null)}
+          />
+        )}
+
+        {editingClass && editingClasses.length > 0 && (
+          <ClassPickerPopover
+            classes={editingClasses}
+            recent={recentClasses}
+            defaultClass={editingClass.currentClass}
+            title="修改类别"
+            geom={editingClass.geom}
+            imgW={imgW}
+            imgH={imgH}
+            vp={vp}
+            onPick={(cls) => {
+              patchCameraAnnotation(editingClass.annotationId, { class_name: cls });
+              onRecordRecentClass(cls);
+              setEditingClass(null);
+            }}
+            onCancel={() => setEditingClass(null)}
+          />
+        )}
+
+        {!cameraImage.url && !cameraImage.failed && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+            正在加载相机画面…
+          </div>
+        )}
+
+        {cameraImage.failed && (
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+            <span>相机画面加载失败</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
+  if (!prev.active && !next.active) return true;
+  if (prev.active !== next.active) return false;
+  return (
+    prev.taskId === next.taskId &&
+    prev.projectId === next.projectId &&
+    prev.camera === next.camera &&
+    prev.calibrationRevision === next.calibrationRevision &&
+    prev.tool === next.tool &&
+    prev.activeClass === next.activeClass &&
+    prev.toolBindings === next.toolBindings &&
+    prev.projectRenderingConfig === next.projectRenderingConfig &&
+    prev.cameraAnnotations === next.cameraAnnotations &&
+    prev.sceneBoxes === next.sceneBoxes &&
+    prev.highlighted3DBoxIds === next.highlighted3DBoxIds &&
+    prev.pointPositions === next.pointPositions &&
+    prev.camera2DTemporalScope === next.camera2DTemporalScope &&
+    prev.inScene === next.inScene &&
+    prev.readOnly === next.readOnly &&
+    prev.spacePan === next.spacePan &&
+    prev.fitTick === next.fitTick &&
+    prev.recentClasses === next.recentClasses &&
+    prev.boxPlaceClass === next.boxPlaceClass &&
+    prev.selected2DIds === next.selected2DIds
+  );
+});

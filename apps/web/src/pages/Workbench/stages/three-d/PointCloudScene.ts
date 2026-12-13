@@ -277,6 +277,7 @@ export class PointCloudScene {
   private mainPassCount = 0;
   private triPassCount = 0;
   private disposed = false;
+  private paused = false;
   private container: HTMLElement;
   private renderSurface: HTMLElement;
   private getVisibleRegions?: PointCloudVisibleRegions;
@@ -517,7 +518,7 @@ export class PointCloudScene {
     this.transform.addEventListener("dragging-changed", (event) => {
       const dragging = (event as unknown as { value: boolean }).value;
       this.transformDragging = dragging;
-      this.controls.enabled = !dragging;
+      this.controls.enabled = !dragging && !this.paused;
       if (dragging) {
         this.transformChangedDuringDrag = false;
       } else {
@@ -593,6 +594,23 @@ export class PointCloudScene {
     return this.rendererStatus;
   }
 
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    this.controls.enabled = !paused && !this.transformDragging;
+    this.renderScheduler.setPaused(paused);
+    if (!paused) {
+      const dom = this.renderer.domElement;
+      if (
+        this.container.clientWidth !== dom.clientWidth ||
+        this.container.clientHeight !== dom.clientHeight
+      ) {
+        this.resize();
+      }
+      this.invalidateAll("resume");
+    }
+  }
+
   setDecimateThreshold(value: number): void {
     if (!Number.isFinite(value) || value <= 0) {
       this.decimateThreshold = DEFAULT_DECIMATE_THRESHOLD;
@@ -626,7 +644,7 @@ export class PointCloudScene {
   }
 
   private renderFrame = (dirtyMask: number): boolean => {
-    if (this.disposed) return false;
+    if (this.disposed || this.paused) return false;
     const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
     const controlsChanged = this.controls.update();
     const { renderMain, renderTri, mainDirty, triDirty } = resolvePointCloudRenderPlan(

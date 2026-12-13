@@ -118,6 +118,9 @@ export interface UseWorkbenchHotkeysArgs {
   hasSelectedSceneTrack?: boolean;
   onToggleScenePlayback?: () => void;
   stage?: HotkeyStage;
+  multimodalSurface?: "3d" | "camera-2d";
+  onMultimodalView3D?: () => void;
+  onMultimodalCycleCamera?: (dir: -1 | 1) => void;
   requestVideoTool?: (tool: VideoTool) => void;
   samplingActive?: boolean;
   videoControlsRef?: React.RefObject<VideoStageControls | null>;
@@ -156,7 +159,7 @@ export function isWorkbenchInputFocused(el: EventTarget | null): boolean {
     el.isContentEditable ||
     Boolean(
       el.closest(
-        '[data-workbench-layout-control], [data-playback-dock], [role="tab"], [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
+        '[data-workbench-layout-control], [data-playback-dock], [role="tab"]:not([data-multimodal-canvas-tab]), [role="menu"], [role="menuitem"], [role="combobox"], [role="listbox"]',
       ),
     )
   );
@@ -213,6 +216,9 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     hasSelectedSceneTrack = false,
     onToggleScenePlayback,
     stage = videoMode ? "video" : "image",
+    multimodalSurface,
+    onMultimodalView3D,
+    onMultimodalCycleCamera,
     requestVideoTool,
     samplingActive = false,
     videoControlsRef,
@@ -302,7 +308,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
   }, [disabled, flushNudges]);
 
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || stage === "threed") return;
     if (s.tool !== "polygon" && s.tool !== "polyline") return;
     const isPolyline = s.tool === "polyline";
     const minPts = isPolyline ? 2 : 3;
@@ -347,6 +353,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     return () => window.removeEventListener("keydown", onKey, true);
   }, [
     disabled,
+    stage,
     s.tool,
     polygonDraft,
     polygonDraftPoints,
@@ -416,6 +423,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     return () => window.removeEventListener("keydown", onKey, true);
   }, [
     disabled,
+    stage,
     s.tool,
     s.pendingDrawing,
     s.editingClass,
@@ -521,6 +529,7 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
         sceneMode,
         hasSelectedSceneTrack,
         stage,
+        multimodalSurface,
         matchCommand: matcher?.match,
         commandBindingConflict: matcher?.conflict ?? false,
         onCommandBindingConflict: () => reportBindingConflict(e),
@@ -945,6 +954,15 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
           handleSubmitTask();
           return;
 
+        case "multimodalView3D":
+          e.preventDefault();
+          onMultimodalView3D?.();
+          return;
+        case "multimodalCycleCamera":
+          e.preventDefault();
+          onMultimodalCycleCamera?.(action.dir);
+          return;
+
         case "acceptAi":
         case "rejectAi": {
           e.preventDefault();
@@ -994,6 +1012,9 @@ export function useWorkbenchHotkeys(args: UseWorkbenchHotkeysArgs): UseWorkbench
     hasSelectedSceneTrack,
     onToggleScenePlayback,
     stage,
+    multimodalSurface,
+    onMultimodalView3D,
+    onMultimodalCycleCamera,
     requestVideoTool,
     samplingActive,
     videoControlsRef,

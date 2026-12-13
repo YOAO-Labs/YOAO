@@ -756,22 +756,28 @@ export const HOTKEYS: HotkeyDef[] = [
     applies: "三视图聚焦时",
   },
   {
-    id: "threed.camera.next",
-    keys: ["→"],
-    desc: "3D：相机放大浮层内切换相机",
+    id: "threed.canvas.3d",
+    keys: ["Alt", "0"],
+    desc: "3D：切换至 3D 点云视图",
     category: "canvas",
     stages: ["threed"],
-    applies: "相机放大浮层打开时",
-    note: "Esc 关闭浮层",
+    actionType: "multimodalView3D",
   },
   {
-    id: "threed.camera.prev",
-    keys: ["←"],
-    desc: "3D：相机放大浮层内切换相机",
+    id: "threed.canvas.prevCamera",
+    keys: ["Alt", "["],
+    desc: "3D：切换至上一相机视角标签页",
     category: "canvas",
     stages: ["threed"],
-    applies: "相机放大浮层打开时",
-    note: "Esc 关闭浮层",
+    actionType: "multimodalCycleCamera",
+  },
+  {
+    id: "threed.canvas.nextCamera",
+    keys: ["Alt", "]"],
+    desc: "3D：切换至下一相机视角标签页",
+    category: "canvas",
+    stages: ["threed"],
+    actionType: "multimodalCycleCamera",
   },
   {
     id: "threed.box.flipHeading",
@@ -1387,7 +1393,9 @@ export type HotkeyAction =
   | { type: "videoCycleInCategory"; dir: 1 | -1 }
   | { type: "videoStepCategory"; dir: 1 | -1 }
   | { type: "imageCycleInCategory"; dir: 1 | -1 }
-  | { type: "imageStepCategory"; dir: 1 | -1 };
+  | { type: "imageStepCategory"; dir: 1 | -1 }
+  | { type: "multimodalView3D" }
+  | { type: "multimodalCycleCamera"; dir: -1 | 1 };
 
 export interface AttributeHotkeyHit {
   key: string;
@@ -1406,6 +1414,7 @@ export interface DispatchCtx {
   sceneMode?: boolean;
   hasSelectedSceneTrack?: boolean;
   stage?: HotkeyStage;
+  multimodalSurface?: "3d" | "camera-2d";
   hasSelectedVideoTrack?: boolean;
   samplingActive?: boolean;
   matchCommand?: (commandId: string) => boolean;
@@ -1500,15 +1509,36 @@ export function dispatchKey(e: KeyboardEvent, ctx: DispatchCtx): HotkeyAction | 
   if (editableAction) return editableAction;
 
   if (stage === "threed") {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (e.key === "0") return { type: "multimodalView3D" };
+      if (e.key === "[") return { type: "multimodalCycleCamera", dir: -1 };
+      if (e.key === "]") return { type: "multimodalCycleCamera", dir: 1 };
+      return null;
+    }
     if (e.ctrlKey || e.metaKey) {
       if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
         return { type: "selectAllUser" };
+      }
+      if (ctx.multimodalSurface === "camera-2d" && !e.shiftKey && !e.altKey && e.key === "0") {
+        return { type: "fitReset" };
       }
       return null;
     }
     if (e.key === "?" && !e.altKey) return { type: "showHotkeys" };
     if (e.key === "Escape" && !e.altKey && !e.shiftKey) return { type: "cancel" };
     if (ctx.pendingActive) return null;
+    if (ctx.multimodalSurface === "camera-2d") {
+      if (e.key === " " && !e.altKey && !e.shiftKey) return { type: "spacePanOn" };
+      if (!e.altKey && !e.shiftKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "v") return { type: "setTool", tool: "select" };
+        if (lower === "b") return { type: "setTool", tool: "box" };
+        if (lower === "w") return { type: "setTool", tool: "rotated-box" };
+        if (lower === "p") return { type: "setTool", tool: "polygon" };
+        if (lower === "l" && !ctx.hasSelection) return { type: "setTool", tool: "polyline" };
+        if (lower === "f") return { type: "setTool", tool: "keypoint" };
+      }
+    }
     if (!e.altKey && e.key === "Tab") {
       return { type: "imageCycleInCategory", dir: e.shiftKey ? -1 : 1 };
     }

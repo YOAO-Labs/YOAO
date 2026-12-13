@@ -10,10 +10,10 @@ import { WizardActionTransition, WizardStepTransition } from "@/components/ui/Wi
 import { useToastStore } from "@/components/ui/Toast";
 import { useCreateProject } from "@/hooks/useProjects";
 import {
-  TOOL_UNIT_GROUPS,
   PROJECT_DATA_TYPES,
   defaultEnabledUnits,
   dataTypeFromLegacy,
+  orderedToolUnitsForDataType,
   toolUnitFromLegacy,
   type ToolUnitId,
   type ProjectDataType,
@@ -78,9 +78,7 @@ export function defaultUnitBindings(typeKey: string): UnitBindingMap {
   const dt = dataTypeFromLegacy(typeKey);
   const enabled = new Set(defaultEnabledUnits(dt));
   const out: UnitBindingMap = {};
-  for (const g of TOOL_UNIT_GROUPS) {
-    if (!g.available) continue;
-    if (!g.dataTypes.includes(dt)) continue;
+  for (const g of orderedToolUnitsForDataType(dt)) {
     out[g.id] = {
       enabled: enabled.has(g.id),
       classRows: [],

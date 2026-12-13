@@ -12,11 +12,12 @@ import {
   useState,
 } from "react";
 import type { CSSProperties } from "react";
-import { confirmDialog } from "@/components/ui/decisionDialog";
-import { viewportRegionClipPath } from "../../layout/workbenchViewportRegions";
 import { createPortal } from "react-dom";
 import { useWorkbench3DLayout } from "../../layout/Workbench3DLayoutContext";
 import { CameraDockPanel } from "./CameraDockPanel";
+import { Camera2DStage } from "./Camera2DStage";
+import { MultimodalCanvasTabBar } from "./MultimodalCanvasTabBar";
+import { orderCamerasByOrientation, partitionMultimodalAnnotations } from "./multimodalAnnotations";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 
 import type {
@@ -50,10 +51,14 @@ import {
   useObjectColorMode,
 } from "@/pages/Workbench/state/objectColorModeStore";
 import { buildTrackLabelText, shouldShowLabel } from "@/pages/Workbench/stage/annotationVisual";
-import type {
-  SceneTemporalScope,
-  StickySceneTrack,
-  ThreeDTool,
+import {
+  getMultimodalActiveSurface,
+  getMultimodalCameraRole,
+  type MultimodalCanvasView,
+  type SceneTemporalScope,
+  type StickySceneTrack,
+  type ThreeDTool,
+  type Tool,
 } from "@/pages/Workbench/state/useWorkbenchState";
 import { ApiError } from "@/api/client";
 import type {
@@ -63,7 +68,6 @@ import type {
 import type { PointMaskGeometry, SensorCalibration } from "@/types";
 import type { PointCloudQualityConfig, PointCloudQualityIssue } from "@/api/pointCloudQuality";
 import { usePointCloudQualityIssues } from "@/hooks/usePointCloudQuality";
-import { useCameraAnnotationMembers } from "@/hooks/useCameraAnnotationMembers";
 
 import type { FloatingPanelBounds } from "../../shell/useDragMove";
 import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDSelectionCardContent";
@@ -213,7 +217,6 @@ import {
   SEED_FALLBACK_RANGE_M,
   boxGeometryFromPsr,
   frontCameraForward,
-  enlargedCameraNavigationDirection,
   geometryConvention,
   isPsrFieldBad,
   isReadOnlyBlockedThreeDKey,
@@ -285,6 +288,19 @@ interface ThreeDWorkbenchProps {
   onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
   reviewDiffMode?: DiffMode;
   onSetReviewDiffMode?: (mode: DiffMode) => void;
+  canvasView?: MultimodalCanvasView;
+  onCanvasViewChange?: (view: MultimodalCanvasView) => void;
+  tool?: Tool;
+  onSetActiveClass?: (cls: string) => void;
+  camera2DTemporalScope?: SceneTemporalScope;
+  fitTick?: number;
+  spacePan?: boolean;
+  recentClasses?: string[];
+  onRecordRecentClass?: (cls: string) => void;
+  onReplaceSelected?: (ids: string[]) => void;
+  onCursorMove?: (pt: { x: number; y: number } | null) => void;
+  onMultimodalCameraRolesChange?: (roles: string[]) => void;
+  onOpenProjectToolSettings?: () => void;
 }
 
 export function ThreeDWorkbench({
@@ -326,7 +342,42 @@ export function ThreeDWorkbench({
   onOpenTrackWorkbench,
   reviewDiffMode,
   onSetReviewDiffMode,
+  canvasView: controlledCanvasView,
+  onCanvasViewChange,
+  tool = "select",
+  onSetActiveClass,
+  camera2DTemporalScope = "frame",
+  fitTick = 0,
+  spacePan = false,
+  recentClasses = [],
+  onRecordRecentClass,
+  onReplaceSelected,
+  onCursorMove,
+  onMultimodalCameraRolesChange,
+  onOpenProjectToolSettings,
 }: ThreeDWorkbenchProps) {
+  const [uncontrolledCanvasView, setUncontrolledCanvasView] = useState<MultimodalCanvasView>({
+    mode: "3d",
+  });
+  const canvasView = controlledCanvasView ?? uncontrolledCanvasView;
+  const setCanvasView = onCanvasViewChange ?? setUncontrolledCanvasView;
+  const activeSurface = getMultimodalActiveSurface(canvasView);
+  const activeCameraRole = getMultimodalCameraRole(canvasView);
+  const isCamera2DMode = canvasView.mode === "camera-2d";
+  const isThreeDSurfaceActive = activeSurface === "3d";
+  const handleSelectCanvasView = useCallback(
+    (nextView: MultimodalCanvasView) => {
+      if (
+        nextView.mode === canvasView.mode &&
+        (nextView.mode === "3d" || (canvasView.mode !== "3d" && nextView.role === canvasView.role))
+      ) {
+        return;
+      }
+      onSelectBox(null);
+      setCanvasView(nextView);
+    },
+    [canvasView, onSelectBox, setCanvasView],
+  );
   const objectColorState = useObjectColorMode();
   const stageRootRef = useRef<HTMLDivElement>(null);
   const [playbackDisplayTarget, setPlaybackDisplayTarget] = useState<{
@@ -416,7 +467,7 @@ export function ThreeDWorkbench({
   writeAllowedRef.current = !readOnly && !fittingSavePending;
   const fitRequestRef = useRef<symbol | null>(null);
   useEffect(() => {
-    if (!readOnly) return;
+    if (!readOnly || !isThreeDSurfaceActive) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -432,7 +483,7 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [handlePlaybackActiveChange, playbackActive, readOnly]);
+  }, [handlePlaybackActiveChange, isThreeDSurfaceActive, playbackActive, readOnly]);
   const dockLayout = useWorkbench3DLayout();
   const [cameraResetKey, setCameraResetKey] = useState(0);
   const originalOwner = useOriginalAssetOwner();
@@ -545,10 +596,7 @@ export function ThreeDWorkbench({
   const cameraTextureResourcesRef = useRef<CameraTextureResources | null>(null);
   const colorizedRawRef = useRef<Float32Array | null>(null);
   const adjustedColorBufferRef = useRef<Float32Array | null>(null);
-  const [enlargedRole, setEnlargedRole] = useState<string | null>(null);
   const [calibrationSheetOpen, setCalibrationSheetOpen] = useState(false);
-  const [seedMode, setSeedMode] = useState(false);
-  const [manualBboxMode, setManualBboxMode] = useState(false);
   const [boxCreationSaving, setBoxCreationSaving] = useState(false);
   const [boxCreationIssue, setBoxCreationIssue] = useState<string | null>(null);
   const boxCreationInFlightRef = useRef(false);
@@ -562,11 +610,31 @@ export function ThreeDWorkbench({
   const [completedMeasurements, setCompletedMeasurements] = useState<MeasurementPath[]>([]);
   const measurementIdRef = useRef(0);
 
-  const annotationsQuery = useAnnotations(effectiveTaskId ?? undefined);
-  const { data: annotations } = annotationsQuery;
-  const updateAnnotation = useUpdateAnnotation(taskId ?? undefined);
-  const deleteAnnotation = useDeleteAnnotation(taskId ?? undefined);
-  const createAnnotation = useCreateAnnotation(taskId ?? undefined);
+  const annotationsQuery = useAnnotations(effectiveTaskId ?? undefined, null, true, {
+    includeCameraMembers: true,
+  });
+  const partitionedAnnotations = useMemo(
+    () => partitionMultimodalAnnotations(annotationsQuery.data ?? []),
+    [annotationsQuery.data],
+  );
+  const annotations = annotationsQuery.data ? partitionedAnnotations.primaryAnnotations : undefined;
+  const cameraAnnotationsByRole = partitionedAnnotations.cameraAnnotationsByRole;
+  const cameraAnnotationCountsByRole = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const [role, list] of Object.entries(cameraAnnotationsByRole)) {
+      counts[role] = list.length;
+    }
+    return counts;
+  }, [cameraAnnotationsByRole]);
+  const updateAnnotation = useUpdateAnnotation(taskId ?? undefined, undefined, undefined, null, {
+    includeCameraMembers: true,
+  });
+  const deleteAnnotation = useDeleteAnnotation(taskId ?? undefined, null, {
+    includeCameraMembers: true,
+  });
+  const createAnnotation = useCreateAnnotation(taskId ?? undefined, null, {
+    includeCameraMembers: true,
+  });
   const history = useThreeDHistory(taskId, {
     createAnnotation,
     deleteAnnotation,
@@ -887,12 +955,6 @@ export function ThreeDWorkbench({
 
   const selectedBox = boxes.find((b) => b.id === selectedId) ?? null;
   const selectedAnn = (annotations ?? []).find((a) => a.id === selectedId) ?? null;
-  const cameraMembers = useCameraAnnotationMembers(
-    taskId,
-    selectedAnn?.scene_track_id ?? null,
-    selectedAnn?.version ?? null,
-    enlargedRole,
-  );
   const pendingQualityLocatorRef = useRef<PointCloudQualityIssue | null>(null);
   const handleTimelineNavigate = useCallback(
     async (targetTaskId: string, annotationId: string | null, preferredTrackId?: string | null) => {
@@ -987,9 +1049,11 @@ export function ThreeDWorkbench({
           common: { crossFrameOverlayEnabled: true, crossFrameOverlayK: 1 },
         });
       }
-      if (issue.locator.camera) setEnlargedRole(issue.locator.camera);
+      if (issue.locator.camera) {
+        setCanvasView({ mode: "camera-2d", role: issue.locator.camera });
+      }
     },
-    [onWorkbenchConfigChange],
+    [onWorkbenchConfigChange, setCanvasView],
   );
   const handleLocateQualityIssue = useCallback(
     (issue: PointCloudQualityIssue) => {
@@ -1201,6 +1265,8 @@ export function ThreeDWorkbench({
     cameraDamping: workbenchPointcloud.cameraDamping,
     persistCameraView: workbenchPointcloud.persistCameraView,
     playbackActive,
+    paused: isCamera2DMode,
+    keyboardEnabled: isThreeDSurfaceActive,
     pointCloudUrl: displayManifest?.point_cloud_url ?? undefined,
     pointCloudTaskId: displayManifest?.task_id,
     pointCloudLodUrl:
@@ -1242,7 +1308,7 @@ export function ThreeDWorkbench({
   }, [taskId, stats, pointCloudLoading, loadedPointCloudUrl, activePointCloudUrl]);
 
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || !isThreeDSurfaceActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.repeat) return;
@@ -1282,6 +1348,7 @@ export function ThreeDWorkbench({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    isThreeDSurfaceActive,
     readOnly,
     selectedId,
     onCrossFramePropagate,
@@ -1334,7 +1401,6 @@ export function ThreeDWorkbench({
     boxCreationInFlightRef.current = false;
     setBoxCreationSaving(false);
     setBoxCreationIssue(null);
-    setSeedMode(false);
     setMeasurementDraft([]);
     setCompletedMeasurements([]);
     measurementIdRef.current = 0;
@@ -1366,14 +1432,13 @@ export function ThreeDWorkbench({
 
   useEffect(() => {
     if (!readOnly && boxClasses.length > 0) return;
-    if (threeDTool !== "box" && !seedMode) return;
+    if (threeDTool !== "box") return;
     boxCreationRevisionRef.current += 1;
     boxCreationInFlightRef.current = false;
     setBoxCreationSaving(false);
     setBoxCreationIssue(null);
-    setSeedMode(false);
-    if (threeDTool === "box") onSetThreeDTool("select");
-  }, [boxClasses.length, onSetThreeDTool, readOnly, seedMode, threeDTool]);
+    onSetThreeDTool("select");
+  }, [boxClasses.length, onSetThreeDTool, readOnly, threeDTool]);
 
   useEffect(() => {
     if (canPlacePointMask) return;
@@ -1384,6 +1449,7 @@ export function ThreeDWorkbench({
   }, [canPlacePointMask, onSetThreeDTool, threeDTool]);
 
   useEffect(() => {
+    if (!isThreeDSurfaceActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.ctrlKey || e.metaKey) return;
@@ -1403,12 +1469,11 @@ export function ThreeDWorkbench({
         setPointMaskPolygonPoints([]);
         setPointMaskCursor(null);
       } else if (e.key === "Escape") {
-        if (threeDTool !== "select" || seedMode || boxCreationIssue) {
+        if (threeDTool !== "select" || boxCreationIssue) {
           e.preventDefault();
           setPointMaskPolygonPoints([]);
           setPointMaskCursor(null);
           setMeasurementDraft([]);
-          setSeedMode(false);
           setBoxCreationIssue(null);
           onSetThreeDTool("select");
         }
@@ -1416,7 +1481,6 @@ export function ThreeDWorkbench({
         setPointMaskPolygonPoints([]);
         setPointMaskCursor(null);
         setMeasurementDraft([]);
-        setSeedMode(false);
         setBoxCreationIssue(null);
         onSetThreeDTool("select");
       } else if (!e.altKey && (e.key === "b" || e.key === "B") && canPlaceBox) {
@@ -1434,12 +1498,12 @@ export function ThreeDWorkbench({
     canPlaceBox,
     canPlacePointMask,
     completeMeasurement,
+    isThreeDSurfaceActive,
     measurementDraft.length,
     measuring,
     onSetThreeDTool,
     pointMaskPolygonMode,
     pointMaskPolygonPoints.length,
-    seedMode,
     threeDTool,
   ]);
 
@@ -1730,7 +1794,7 @@ export function ThreeDWorkbench({
   );
 
   useEffect(() => {
-    if (!selectedId || !selectedPsrEditable) return;
+    if (!isThreeDSurfaceActive || !selectedId || !selectedPsrEditable) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.ctrlKey || e.metaKey) return;
@@ -1751,6 +1815,7 @@ export function ThreeDWorkbench({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    isThreeDSurfaceActive,
     selectedId,
     selectedPsrEditable,
     handleFitSize,
@@ -1760,7 +1825,7 @@ export function ThreeDWorkbench({
   ]);
 
   useEffect(() => {
-    if (readOnly || (selectedIds.length === 0 && !selectedId)) return;
+    if (!isThreeDSurfaceActive || readOnly || (selectedIds.length === 0 && !selectedId)) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.key !== "Delete" && e.key !== "Backspace") return;
@@ -1772,7 +1837,14 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [readOnly, selectedIds.length, selectedId, editableSelectedAnnotations, handleDeleteSelected]);
+  }, [
+    isThreeDSurfaceActive,
+    readOnly,
+    selectedIds.length,
+    selectedId,
+    editableSelectedAnnotations,
+    handleDeleteSelected,
+  ]);
 
   const handleToggleLock = useCallback(() => {
     if (!writeAllowedRef.current) return;
@@ -2135,6 +2207,7 @@ export function ThreeDWorkbench({
   }, [selectedAnn, createPastedBox]);
 
   useEffect(() => {
+    if (!isThreeDSurfaceActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -2161,7 +2234,7 @@ export function ThreeDWorkbench({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [history, copySelected, pasteClipboard, duplicateSelected]);
+  }, [isThreeDSurfaceActive, history, copySelected, pasteClipboard, duplicateSelected]);
 
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const selectionBeforeDoubleClickRef = useRef<string[]>([]);
@@ -2653,155 +2726,80 @@ export function ThreeDWorkbench({
         ] as const,
     );
   }, [cameras]);
-  const enlargedIndex = useMemo(
-    () => cameras.findIndex((c) => c.role === enlargedRole),
-    [cameras, enlargedRole],
-  );
-  const enlargedCam = useMemo(
-    () => (enlargedIndex >= 0 ? cameras[enlargedIndex] : null),
-    [cameras, enlargedIndex],
-  );
-  const enlargedCalibrationSource = useMemo(
-    () => manifest?.cameras.find((camera) => camera.role === enlargedRole) ?? null,
-    [enlargedRole, manifest?.cameras],
-  );
-  const enlargedCameraMember = useMemo(
-    () =>
-      cameraMembers.data?.items.find(
-        (member) => member.is_active && member.camera_role === enlargedCam?.role,
-      ) ?? null,
-    [cameraMembers.data?.items, enlargedCam?.role],
-  );
+  const orderedCameras = useMemo(() => orderCamerasByOrientation(cameras), [cameras]);
   useEffect(() => {
-    setManualBboxMode(false);
-  }, [enlargedCam?.role, selectedAnn?.scene_track_id, readOnly]);
-
-  const handleManualBboxCommit = useCallback(
-    async (bbox: { x: number; y: number; w: number; h: number }) => {
-      if (!writeAllowedRef.current) return;
-      if (
-        !taskId ||
-        !selectedAnn?.scene_track_id ||
-        !enlargedCam?.calibration ||
-        !enlargedCam.calibration_revision ||
-        !enlargedCam.calibration_digest ||
-        !cameraMembers.data?.track_revision
-      ) {
-        pushToast({ msg: "2D 成员上下文尚未就绪，请稍后重试", kind: "warning" });
-        return;
-      }
-      try {
-        if (enlargedCameraMember) {
-          await cameraMembers.update.mutateAsync({
-            memberId: enlargedCameraMember.id,
-            payload: {
-              bbox,
-              expected_version: enlargedCameraMember.version,
-              expected_track_revision: cameraMembers.data.track_revision,
-              expected_calibration_revision: enlargedCam.calibration_revision,
-              expected_calibration_digest: enlargedCam.calibration_digest,
-            },
-          });
-        } else {
-          await cameraMembers.create.mutateAsync({
-            source_annotation_id: selectedAnn.id,
-            camera_role: enlargedCam.role,
-            bbox,
-            visibility: "visible",
-            expected_track_revision: cameraMembers.data.track_revision,
-            expected_calibration_revision: enlargedCam.calibration_revision,
-            expected_calibration_digest: enlargedCam.calibration_digest,
-          });
-        }
-        setManualBboxMode(false);
-        pushToast({
-          msg: enlargedCameraMember ? "2D 成员已更新" : "2D 成员已创建",
-          kind: "success",
-        });
-      } catch (error) {
-        await cameraMembers.query.refetch();
-        pushToast({
-          msg: "2D 成员保存失败",
-          sub: error instanceof Error ? error.message : "数据或标定已变化，请重试",
-          kind: "error",
-        });
-      }
-    },
-    [cameraMembers, enlargedCam, enlargedCameraMember, pushToast, selectedAnn, taskId],
-  );
-
-  const handleManualVisibilityChange = useCallback(
-    async (visibility: "visible" | "occluded" | "truncated" | "unknown") => {
-      if (!writeAllowedRef.current) return;
-      if (
-        !enlargedCameraMember ||
-        !enlargedCam?.calibration_revision ||
-        !enlargedCam.calibration_digest ||
-        !cameraMembers.data?.track_revision
-      )
-        return;
-      try {
-        await cameraMembers.update.mutateAsync({
-          memberId: enlargedCameraMember.id,
-          payload: {
-            visibility,
-            expected_version: enlargedCameraMember.version,
-            expected_track_revision: cameraMembers.data.track_revision,
-            expected_calibration_revision: enlargedCam.calibration_revision,
-            expected_calibration_digest: enlargedCam.calibration_digest,
-          },
-        });
-      } catch (error) {
-        await cameraMembers.query.refetch();
-        pushToast({
-          msg: "可见性更新失败",
-          sub: error instanceof Error ? error.message : "数据已变化，请重试",
-          kind: "error",
-        });
-      }
-    },
-    [cameraMembers, enlargedCam, enlargedCameraMember, pushToast],
-  );
-
-  const handleDeleteManualBbox = useCallback(async () => {
-    if (!writeAllowedRef.current) return;
-    if (!enlargedCameraMember || !cameraMembers.data?.track_revision) return;
-    const confirmed = await confirmDialog({
-      tone: "danger",
-      title: `删除 ${enlargedCam?.name ?? "当前相机"} 的 2D 成员？`,
-      confirmLabel: "删除",
-    });
-    if (!confirmed) return;
-    if (!writeAllowedRef.current) return;
-    if (!enlargedCameraMember || !cameraMembers.data?.track_revision) return;
-    try {
-      await cameraMembers.remove.mutateAsync({
-        memberId: enlargedCameraMember.id,
-        payload: {
-          expected_version: enlargedCameraMember.version,
-          expected_track_revision: cameraMembers.data.track_revision,
-        },
-      });
-      setManualBboxMode(false);
-      pushToast({ msg: "2D 成员已删除", kind: "success" });
-    } catch (error) {
-      await cameraMembers.query.refetch();
-      pushToast({
-        msg: "2D 成员删除失败",
-        sub: error instanceof Error ? error.message : "数据已变化，请重试",
-        kind: "error",
-      });
+    onMultimodalCameraRolesChange?.(orderedCameras.map((cam) => cam.role));
+  }, [onMultimodalCameraRolesChange, orderedCameras]);
+  useEffect(() => {
+    if (!activeCameraRole) return;
+    if (isLoading || displayManifest?.task_id !== effectiveTaskId) return;
+    if (!cameras.some((cam) => cam.role === activeCameraRole)) {
+      setCanvasView({ mode: "3d" });
     }
-  }, [cameraMembers, enlargedCam?.name, enlargedCameraMember, pushToast]);
-  const triViewElevated = enlargedCam !== null;
+  }, [
+    activeCameraRole,
+    cameras,
+    displayManifest?.task_id,
+    effectiveTaskId,
+    isLoading,
+    setCanvasView,
+  ]);
+  const [warmCameraRole, setWarmCameraRole] = useState<string | null>(null);
+  useEffect(() => {
+    if (activeCameraRole) {
+      setWarmCameraRole(activeCameraRole);
+    } else if (warmCameraRole && !cameras.some((cam) => cam.role === warmCameraRole)) {
+      setWarmCameraRole(null);
+    }
+  }, [activeCameraRole, cameras, warmCameraRole]);
+  const mountedCameraRole = activeCameraRole ?? warmCameraRole;
+  const mountedCamera = useMemo(
+    () =>
+      mountedCameraRole ? (cameras.find((cam) => cam.role === mountedCameraRole) ?? null) : null,
+    [mountedCameraRole, cameras],
+  );
+  const mountedCameraCalibrationSource = useMemo(
+    () =>
+      mountedCameraRole
+        ? (manifest?.cameras.find((camera) => camera.role === mountedCameraRole) ?? null)
+        : null,
+    [mountedCameraRole, manifest?.cameras],
+  );
+  const mountedCameraAnnotations = useMemo(
+    () => (mountedCamera ? (cameraAnnotationsByRole[mountedCamera.role] ?? []) : []),
+    [cameraAnnotationsByRole, mountedCamera],
+  );
+  const handleMountedCameraOpenCalibration = useMemo(
+    () =>
+      mountedCameraCalibrationSource?.calibration &&
+      mountedCameraCalibrationSource.calibration_revision &&
+      mountedCameraCalibrationSource.calibration_digest
+        ? () => setCalibrationSheetOpen(true)
+        : undefined,
+    [mountedCameraCalibrationSource],
+  );
+  const handleCamera2DSelectIds = useCallback(
+    (ids: string[]) => {
+      if (onReplaceSelected) onReplaceSelected(ids);
+      else onSelectBox(ids[ids.length - 1] ?? null);
+    },
+    [onReplaceSelected, onSelectBox],
+  );
+  const activeCameraCalibrationSource = useMemo(
+    () =>
+      activeCameraRole
+        ? (manifest?.cameras.find((camera) => camera.role === activeCameraRole) ?? null)
+        : null,
+    [activeCameraRole, manifest?.cameras],
+  );
   const visibleCameraRolesRef = useRef<ReadonlySet<string>>(new Set());
   const visibleCameraRoles = useMemo(() => {
     const roles = new Set<string>();
-    if (enlargedRole) roles.add(enlargedRole);
+    if (activeCameraRole) roles.add(activeCameraRole);
     const dockedVisible =
       cameraPresentation === "docked" && Boolean(dockLayout?.panelVisible["camera-view"]);
     const floatingVisible =
-      cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true);
+      !isCamera2DMode && cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true);
     if (dockedVisible) {
       for (const camera of cameras) roles.add(camera.role);
     } else if (floatingVisible) {
@@ -2828,6 +2826,7 @@ export function ThreeDWorkbench({
     visibleCameraRolesRef.current = roles;
     return roles;
   }, [
+    activeCameraRole,
     autoCollapseCameras,
     cameraGroups,
     cameraPanels,
@@ -2835,26 +2834,8 @@ export function ThreeDWorkbench({
     cameras,
     dockLayout?.cameraVisible,
     dockLayout?.panelVisible,
-    enlargedRole,
+    isCamera2DMode,
   ]);
-  useLayoutEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    scene.setTriViewElevated(triViewElevated);
-    return () => scene.setTriViewElevated(false);
-  }, [rendererStatus?.actualBackend, triViewElevated]);
-  const cycleEnlargedCamera = useCallback(
-    (dir: -1 | 1) => {
-      if (cameras.length === 0) return;
-      setEnlargedRole((prev) => {
-        const idx = cameras.findIndex((c) => c.role === prev);
-        const base = idx >= 0 ? idx : dir > 0 ? -1 : 0;
-        const next = (base + dir + cameras.length) % cameras.length;
-        return cameras[next].role;
-      });
-    },
-    [cameras],
-  );
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -2862,30 +2843,10 @@ export function ThreeDWorkbench({
     scene.setViewForward(fwd?.[0] ?? 0, fwd?.[1] ?? 1);
   }, [cameras]);
   useEffect(() => {
-    if (!enlargedRole) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isWorkbenchInteractionBlocked(e)) return;
-      if (calibrationSheetOpen) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (seedMode) setSeedMode(false);
-        else setEnlargedRole(null);
-      } else {
-        const direction = enlargedCameraNavigationDirection(e);
-        if (direction === null) return;
-        e.preventDefault();
-        cycleEnlargedCamera(direction);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [calibrationSheetOpen, cycleEnlargedCamera, enlargedRole, seedMode]);
-  useEffect(() => {
-    if (!enlargedRole) {
-      setSeedMode(false);
+    if (!activeCameraRole) {
       setCalibrationSheetOpen(false);
     }
-  }, [enlargedRole]);
+  }, [activeCameraRole]);
 
   const releaseCameraTextureResources = useCallback((scene: PointCloudScene | null) => {
     scene?.setCameraTextureColorization(null);
@@ -3069,6 +3030,7 @@ export function ThreeDWorkbench({
     setForm,
     updateAnnotationWithHistory,
     onToggleTriView: dockLayout ? () => dockLayout.commands.toggle("tri-view") : undefined,
+    keyboardEnabled: isThreeDSurfaceActive,
   });
   const {
     showHeadingIndicator,
@@ -3110,6 +3072,20 @@ export function ThreeDWorkbench({
     onToggleLockCamera: () => setLockCameraOnObject((prev) => !prev),
     onToggleFollowObject: () => setFollowObject((prev) => !prev),
   });
+  const handleMountedCameraAlign3D = useMemo(
+    () =>
+      mountedCamera?.calibration
+        ? () => {
+            handleMoveToCameraPose(mountedCamera.calibration!);
+            handleSelectCanvasView({ mode: "3d" });
+          }
+        : undefined,
+    [handleMoveToCameraPose, handleSelectCanvasView, mountedCamera],
+  );
+  const mountedCameraPointPositions = useMemo(
+    () => (isCamera2DMode && stats ? (sceneRef.current?.getPointPositions() ?? null) : null),
+    [isCamera2DMode, stats],
+  );
   const showCameraPoints = depthOn || cameraPointDensity > 0;
   const getPointPositions = useMemo(() => {
     const scene = sceneRef.current;
@@ -3262,18 +3238,6 @@ export function ThreeDWorkbench({
     [selectedId, selectedAnn?.geometry, axisConvention, updateAnnotationWithHistory],
   );
 
-  const handleCancelCameraEdit = useCallback(
-    (boxId: string, original: Psr) => {
-      setDraftPsr(null);
-      if (selectedId === boxId) setForm(psrToForm(original));
-    },
-    [selectedId],
-  );
-
-  const handleCameraEditError = useCallback(() => {
-    pushToast({ msg: "相机标定不可逆，无法在图像中调整 3D 框", kind: "" });
-  }, [pushToast]);
-
   const handleReprojectSelectedToCurrentConvention = useCallback(() => {
     if (!selectedId || !selectedBox || !selectedConventionMismatch || !selectedEditable) return;
     const src = unapplyConventionToPsr(
@@ -3312,24 +3276,6 @@ export function ThreeDWorkbench({
         } as CSSProperties)
       : undefined,
   );
-  const modalRect = triFloatBounds
-    ? {
-        left: triFloatBounds.left,
-        top: triFloatBounds.top,
-        width: Math.max(0, triFloatBounds.right - triFloatBounds.left),
-        height: Math.max(0, triFloatBounds.bottom - triFloatBounds.top),
-      }
-    : viewportWrapRef.current?.getBoundingClientRect();
-  const cameraModalRef = useElementStyle<HTMLDivElement>({
-    "--camera-edit-left": (modalRect?.left ?? 0) + "px",
-    "--camera-edit-top": (modalRect?.top ?? 0) + "px",
-    "--camera-edit-width": (modalRect?.width ?? 0) + "px",
-    "--camera-edit-height": (modalRect?.height ?? 0) + "px",
-    clipPath:
-      modalRect && viewportRef.current && dockLayout
-        ? viewportRegionClipPath(dockLayout.getVisibleRegions(viewportRef.current), modalRect)
-        : undefined,
-  } as CSSProperties);
 
   const selectionCardActionsRef = useRef({
     handleToggleLock,
@@ -3557,7 +3503,7 @@ export function ThreeDWorkbench({
                   threeDTool === "box" ||
                   threeDTool === "point-mask"
                 ? "请先完成或取消绘制，再切回选择工具"
-                : enlargedRole || calibrationSheetOpen || framePicker || classPickerAnchor
+                : calibrationSheetOpen || framePicker || classPickerAnchor
                   ? "请先关闭编辑面板"
                   : null);
 
@@ -3769,24 +3715,35 @@ export function ThreeDWorkbench({
         }
       }}
     >
-      <ViewportDisplayHeader
-        surface="3d"
-        userId={userId}
-        renderControl={renderDisplayControl}
-        leadingSlot={
-          reviewDiffMode !== undefined && onSetReviewDiffMode ? (
-            <ReviewDiffModeControl diffMode={reviewDiffMode} onSetDiffMode={onSetReviewDiffMode} />
-          ) : undefined
-        }
-        trailingSlot={
-          <ThreeDViewTrailingControls
-            viewMode={pointCloudViewMode}
-            onBevView={handleBevView}
-            onResetView={handleResetView}
-          />
-        }
+      <MultimodalCanvasTabBar
+        cameras={cameras}
+        canvasView={canvasView}
+        countsByRole={cameraAnnotationCountsByRole}
+        onSelectView={handleSelectCanvasView}
       />
-      {sceneTimelineSnapshot && (
+      {!isCamera2DMode && (
+        <ViewportDisplayHeader
+          surface="3d"
+          userId={userId}
+          renderControl={renderDisplayControl}
+          leadingSlot={
+            reviewDiffMode !== undefined && onSetReviewDiffMode ? (
+              <ReviewDiffModeControl
+                diffMode={reviewDiffMode}
+                onSetDiffMode={onSetReviewDiffMode}
+              />
+            ) : undefined
+          }
+          trailingSlot={
+            <ThreeDViewTrailingControls
+              viewMode={pointCloudViewMode}
+              onBevView={handleBevView}
+              onResetView={handleResetView}
+            />
+          }
+        />
+      )}
+      {!isCamera2DMode && sceneTimelineSnapshot && (
         <TrackContextBar
           testId="three-d-track-context-bar"
           ariaLabel="当前 3D 场景轨迹"
@@ -3880,18 +3837,22 @@ export function ThreeDWorkbench({
       <div ref={viewportWrapRef} className={VIEWPORT_WRAP}>
         <div
           ref={viewportRef}
-          className={
+          className={[
             drawingSelection || measuring
               ? `${VIEWPORT} ${boxCreationSaving && placing ? CREATION_BLOCKED : PLACING}`
-              : VIEWPORT
-          }
+              : VIEWPORT,
+            isCamera2DMode ? "pointer-events-none" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           data-testid="pc-viewport"
-          tabIndex={0}
+          aria-hidden={isCamera2DMode || undefined}
+          tabIndex={isCamera2DMode ? -1 : 0}
           role="region"
           aria-label="点云标注画布"
           aria-haspopup={keyboardMenuAvailable ? "menu" : undefined}
           onKeyDown={(event) => {
-            if (!keyboardMenuAvailable) return;
+            if (!keyboardMenuAvailable || isCamera2DMode) return;
             openCanvasMenuFromKey(event, (x, y) => {
               setCtxTargetId(selectedBox?.id ?? null);
               contextMenu.openAt(x, y);
@@ -3904,8 +3865,56 @@ export function ThreeDWorkbench({
           onContextMenu={handleContextMenu}
         />
 
-        {previewRect && <div ref={boxSelectRectRef} className={BOX_SELECT_RECT} />}
-        {(previewPath.length > 0 || pointMaskPolygonPoints.length > 0) &&
+        {mountedCamera && effectiveTaskId && (
+          <div
+            data-testid="camera-2d-stage-host"
+            data-active={isCamera2DMode ? "true" : "false"}
+            aria-hidden={!isCamera2DMode || undefined}
+            className={
+              isCamera2DMode
+                ? "absolute inset-0 z-local-2 flex flex-col bg-background"
+                : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col bg-background"
+            }
+          >
+            <Camera2DStage
+              active={isCamera2DMode}
+              taskId={effectiveTaskId}
+              projectId={resolvedProjectId || undefined}
+              camera={mountedCamera}
+              calibrationRevision={mountedCameraCalibrationSource?.calibration_revision}
+              tool={tool}
+              activeClass={activeClass}
+              onSetActiveClass={onSetActiveClass ?? (() => {})}
+              toolBindings={project?.tool_bindings ?? undefined}
+              projectRenderingConfig={project?.rendering_config ?? null}
+              cameraAnnotations={mountedCameraAnnotations}
+              sceneBoxes={boxes}
+              highlighted3DBoxIds={highlightedIds}
+              pointPositions={mountedCameraPointPositions}
+              camera2DTemporalScope={camera2DTemporalScope}
+              inScene={Boolean(manifest?.scene_id)}
+              readOnly={readOnly}
+              spacePan={spacePan}
+              fitTick={fitTick}
+              recentClasses={recentClasses}
+              onRecordRecentClass={onRecordRecentClass ?? (() => {})}
+              boxPlaceClass={boxPlaceClass}
+              onAlign3DView={handleMountedCameraAlign3D}
+              onOpenCalibration={handleMountedCameraOpenCalibration}
+              onSeedBox={handleSeedBox}
+              onOpenProjectToolSettings={onOpenProjectToolSettings}
+              selected2DIds={selectedIds}
+              onSelect2DIds={handleCamera2DSelectIds}
+              onCursorMove={onCursorMove}
+            />
+          </div>
+        )}
+
+        {!isCamera2DMode && previewRect && (
+          <div ref={boxSelectRectRef} className={BOX_SELECT_RECT} />
+        )}
+        {!isCamera2DMode &&
+          (previewPath.length > 0 || pointMaskPolygonPoints.length > 0) &&
           (() => {
             const r = viewportRef.current?.getBoundingClientRect();
             const draft = r
@@ -3935,7 +3944,7 @@ export function ThreeDWorkbench({
             );
           })()}
 
-        {pointMasking && pointMaskSelectMode === "brush" && pointMaskCursor && (
+        {!isCamera2DMode && pointMasking && pointMaskSelectMode === "brush" && pointMaskCursor && (
           <svg className={POINT_MASK_PATH_PREVIEW} aria-hidden="true">
             <circle
               className="[fill:none] [stroke:var(--sc-canvas-selection)] [stroke-width:1.5] [stroke-dasharray:4_3]"
@@ -3946,60 +3955,62 @@ export function ThreeDWorkbench({
           </svg>
         )}
 
-        <ThreeDToolBar
-          tool={threeDTool}
-          readOnly={readOnly}
-          transformMode={transformMode}
-          onSetTransformMode={handleSetTransformMode}
-          allowPitchRollGizmo={allowPitchRollGizmo}
-          onToggleAllowPitchRollGizmo={() => setAllowPitchRollGizmo((prev) => !prev)}
-          hasSelectedBox={Boolean(selectedBox)}
-          selectedBoxEditable={selectedPsrEditable}
-          selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
-          onFitSizeAndBottom={handleFitDefault}
-          onFitSize={handleFitSize}
-          onFitBottom={handleFitBottom}
-          onFitYaw={handleFitYaw}
-          onFlipHeading={handleFlipHeading}
-          activeClass={activeClass}
-          canPlaceBox={canPlaceBox}
-          boxPlaceClass={boxPlaceClass}
-          boxCreationSaving={boxCreationSaving}
-          boxCreationIssue={boxCreationIssue}
-          isBoxSelecting={isBoxSelecting}
-          activeClassBoxSize={activeClassBoxSize}
-          onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
-          onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
-          onExitTool={() => onSetThreeDTool("select")}
-          pointMaskSelectMode={pointMaskSelectMode}
-          canPlacePointMask={canPlacePointMask}
-          onSetPointMaskSelectMode={(next) => {
-            if (next === "brush") {
-              setPointMaskBrushActive(true);
-            } else {
-              setPointMaskBrushActive(false);
-              onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
+        {!isCamera2DMode && (
+          <ThreeDToolBar
+            tool={threeDTool}
+            readOnly={readOnly}
+            transformMode={transformMode}
+            onSetTransformMode={handleSetTransformMode}
+            allowPitchRollGizmo={allowPitchRollGizmo}
+            onToggleAllowPitchRollGizmo={() => setAllowPitchRollGizmo((prev) => !prev)}
+            hasSelectedBox={Boolean(selectedBox)}
+            selectedBoxEditable={selectedPsrEditable}
+            selectedBoxLabel={selectedBox ? (selectedClass ?? "3D 框") : null}
+            onFitSizeAndBottom={handleFitDefault}
+            onFitSize={handleFitSize}
+            onFitBottom={handleFitBottom}
+            onFitYaw={handleFitYaw}
+            onFlipHeading={handleFlipHeading}
+            activeClass={activeClass}
+            canPlaceBox={canPlaceBox}
+            boxPlaceClass={boxPlaceClass}
+            boxCreationSaving={boxCreationSaving}
+            boxCreationIssue={boxCreationIssue}
+            isBoxSelecting={isBoxSelecting}
+            activeClassBoxSize={activeClassBoxSize}
+            onChangeActiveClassBoxSize={handleChangeActiveClassBoxSize}
+            onResetActiveClassBoxSize={handleResetActiveClassBoxSize}
+            onExitTool={() => onSetThreeDTool("select")}
+            pointMaskSelectMode={pointMaskSelectMode}
+            canPlacePointMask={canPlacePointMask}
+            onSetPointMaskSelectMode={(next) => {
+              if (next === "brush") {
+                setPointMaskBrushActive(true);
+              } else {
+                setPointMaskBrushActive(false);
+                onWorkbenchConfigChange({ pointcloud: { pointMaskSelectMode: next } });
+              }
+            }}
+            pointMaskDrawMode={pointMaskDrawMode}
+            onSetPointMaskDrawMode={setPointMaskDrawMode}
+            pointMaskDepthGate={pointMaskDepthGate}
+            onChangePointMaskDepthGate={(patch) =>
+              setPointMaskDepthGate((prev) => ({ ...prev, ...patch }))
             }
-          }}
-          pointMaskDrawMode={pointMaskDrawMode}
-          onSetPointMaskDrawMode={setPointMaskDrawMode}
-          pointMaskDepthGate={pointMaskDepthGate}
-          onChangePointMaskDepthGate={(patch) =>
-            setPointMaskDepthGate((prev) => ({ ...prev, ...patch }))
-          }
-          pointMaskBrushRadiusPx={pointMaskBrushRadiusPx}
-          onChangePointMaskBrushRadiusPx={setPointMaskBrushRadiusPx}
-          regionGrowRadiusM={regionGrowRadiusM}
-          onChangeRegionGrowRadiusM={setRegionGrowRadiusM}
-          measurementDraftCount={measurementDraft.length}
-          measurementDraftSummary={measurementDraftSummary}
-          completedMeasurements={completedMeasurements}
-          onCompleteMeasurement={completeMeasurement}
-          onClearMeasurementDraft={() => setMeasurementDraft([])}
-          onClearAllMeasurements={() => setCompletedMeasurements([])}
-          onToggleMeasurementVisible={toggleMeasurementVisible}
-          onDeleteMeasurement={deleteMeasurement}
-        />
+            pointMaskBrushRadiusPx={pointMaskBrushRadiusPx}
+            onChangePointMaskBrushRadiusPx={setPointMaskBrushRadiusPx}
+            regionGrowRadiusM={regionGrowRadiusM}
+            onChangeRegionGrowRadiusM={setRegionGrowRadiusM}
+            measurementDraftCount={measurementDraft.length}
+            measurementDraftSummary={measurementDraftSummary}
+            completedMeasurements={completedMeasurements}
+            onCompleteMeasurement={completeMeasurement}
+            onClearMeasurementDraft={() => setMeasurementDraft([])}
+            onClearAllMeasurements={() => setCompletedMeasurements([])}
+            onToggleMeasurementVisible={toggleMeasurementVisible}
+            onDeleteMeasurement={deleteMeasurement}
+          />
+        )}
 
         <ContextMenu
           open={contextMenu.open && contextMenuItems.length > 0}
@@ -4044,7 +4055,7 @@ export function ThreeDWorkbench({
           />
         )}
 
-        {conventionMismatches.length > 0 && (
+        {!isCamera2DMode && conventionMismatches.length > 0 && (
           <div className={MISMATCH_BANNER}>
             <span>{conventionMismatches.length} 个 3D 标注创建时的坐标系与当前数据集不一致。</span>
             <button
@@ -4058,13 +4069,15 @@ export function ThreeDWorkbench({
           </div>
         )}
 
-        <ThreeDViewportNotice
-          manifestError={Boolean(error)}
-          originalError={originalError}
-          loadError={loadError}
-          rendererError={rendererError}
-          pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
-        />
+        {!isCamera2DMode && (
+          <ThreeDViewportNotice
+            manifestError={Boolean(error)}
+            originalError={originalError}
+            loadError={loadError}
+            rendererError={rendererError}
+            pointMaskUnsupported={threeDTool === "point-mask" && !canPlacePointMask}
+          />
+        )}
 
         {dockLayout?.targets["tri-view"] &&
           createPortal(
@@ -4109,7 +4122,7 @@ export function ThreeDWorkbench({
               enhanceContrast={cameraEnhanceContrast}
               onToggleEnhanceContrast={handleToggleCameraEnhanceContrast}
               onMoveToCameraPose={handleMoveToCameraPose}
-              onEnlarge={setEnlargedRole}
+              onEnlarge={(role) => handleSelectCanvasView({ mode: "camera-2d", role })}
               visible={cameraPresentation === "docked" && dockLayout.panelVisible["camera-view"]}
               loading={isLoading && cameras.length === 0}
               error={error && cameras.length === 0 ? "相机数据加载失败" : null}
@@ -4120,13 +4133,14 @@ export function ThreeDWorkbench({
 
         <ThreeDCameraOverlayLayer
           showFloatingPanels={
-            cameraPresentation === "floating" && (dockLayout?.cameraVisible ?? true)
+            !isCamera2DMode &&
+            cameraPresentation === "floating" &&
+            (dockLayout?.cameraVisible ?? true)
           }
           frameIndex={displayManifest?.frame_index ?? null}
           playbackActive={playbackActive}
           onDisplayedImageChange={handleCameraImageDisplayed}
           cameraGroups={cameraGroups}
-          cameras={cameras}
           boxes={boxes}
           highlightedIds={highlightedIds}
           onSelectBox={onSelectBox}
@@ -4143,35 +4157,7 @@ export function ThreeDWorkbench({
           cameraPanels={cameraPanels}
           onCameraPanelPosition={handleCameraPanelPosition}
           onCameraPanelCollapsed={handleCameraPanelCollapsed}
-          enlargedCam={enlargedCam}
-          calibrationSheetOpen={calibrationSheetOpen}
-          cameraModalRef={cameraModalRef}
-          setEnlargedRole={setEnlargedRole}
-          readOnly={readOnly}
-          boxPlaceClass={boxPlaceClass}
-          seedMode={seedMode}
-          setSeedMode={setSeedMode}
-          manualBboxMode={manualBboxMode}
-          setManualBboxMode={setManualBboxMode}
-          setBoxCreationIssue={setBoxCreationIssue}
-          boxCreationSaving={boxCreationSaving}
-          boxCreationIssue={boxCreationIssue}
-          enlargedCalibrationSource={enlargedCalibrationSource}
-          setCalibrationSheetOpen={setCalibrationSheetOpen}
-          cycleEnlargedCamera={cycleEnlargedCamera}
-          selectedAnn={selectedAnn}
-          cameraMembers={cameraMembers}
-          enlargedCameraMember={enlargedCameraMember}
-          onManualBboxCommit={handleManualBboxCommit}
-          onManualVisibilityChange={handleManualVisibilityChange}
-          onDeleteManualBbox={handleDeleteManualBbox}
-          onSeedBox={handleSeedBox}
-          threeDTool={threeDTool}
-          selectedPsrEditable={selectedPsrEditable}
-          selectedBox={selectedBox}
-          onEditPsr={handleEditPsr}
-          onCancelCameraEdit={handleCancelCameraEdit}
-          onCameraEditError={handleCameraEditError}
+          onOpenCamera2D={(role) => handleSelectCanvasView({ mode: "camera-2d", role })}
         />
         {qualityPanelOpen && project && manifest?.scene_id && (
           <PointCloudQualityPanel
@@ -4189,20 +4175,20 @@ export function ThreeDWorkbench({
           />
         )}
         {calibrationSheetOpen &&
-          enlargedCalibrationSource?.calibration &&
-          enlargedCalibrationSource.calibration_revision &&
-          enlargedCalibrationSource.calibration_digest && (
+          activeCameraCalibrationSource?.calibration &&
+          activeCameraCalibrationSource.calibration_revision &&
+          activeCameraCalibrationSource.calibration_digest && (
             <Suspense fallback={null}>
               <SensorCalibrationSheet
                 open
                 onOpenChange={setCalibrationSheetOpen}
                 taskId={taskId}
                 projectId={resolvedProjectId || null}
-                cameraName={enlargedCalibrationSource.name}
-                cameraRole={enlargedCalibrationSource.role}
-                calibration={enlargedCalibrationSource.calibration}
-                revision={enlargedCalibrationSource.calibration_revision}
-                digest={enlargedCalibrationSource.calibration_digest}
+                cameraName={activeCameraCalibrationSource.name}
+                cameraRole={activeCameraCalibrationSource.role}
+                calibration={activeCameraCalibrationSource.calibration}
+                revision={activeCameraCalibrationSource.calibration_revision}
+                digest={activeCameraCalibrationSource.calibration_digest}
                 canManage={!readOnly && canManageCalibration}
               />
             </Suspense>
@@ -4234,7 +4220,7 @@ export function ThreeDWorkbench({
         qualityMarkers={qualityMarkers}
         qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
         onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
-        enlargedCameraOverlay={enlargedRole !== null}
+        enlargedCameraOverlay={isCamera2DMode}
         dockPreference={playbackDock}
         onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
         onSceneTracksChange={setSceneTracks}

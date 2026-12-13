@@ -247,7 +247,11 @@ export function WorkbenchLayout({
                       tool: toolDock.tool,
                       videoTool: toolDock.videoTool,
                       threeDTool: toolDock.threeDTool,
-                      stageKind: stageHost.common.stageKind,
+                      stageKind:
+                        stageHost.common.stageKind === "3d" &&
+                        toolDock.multimodalSurface === "camera-2d"
+                          ? "image"
+                          : stageHost.common.stageKind,
                       reviewMode: toolDock.reviewMode,
                     }
                   }

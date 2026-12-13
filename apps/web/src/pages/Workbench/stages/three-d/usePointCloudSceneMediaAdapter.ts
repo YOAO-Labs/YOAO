@@ -5,6 +5,7 @@ import type { SceneTimelineFrameSummary } from "@/api/generated";
 import { originalOwnerKey } from "@/api/originals";
 import { pointCloudManifestQueryKey } from "@/api/pointCloudOriginals";
 import { tasksApi } from "@/api/tasks";
+import { annotationQueryKey } from "@/hooks/useTasks";
 import { taskOptions } from "@/hooks/workbenchOpeningQueries";
 
 import type { SceneMediaAdapter } from "../../playback/sceneMediaAdapter";
@@ -92,7 +93,7 @@ export function usePointCloudSceneMediaAdapter({
         if (inFlightAnnotationsRef.current.has(targetTaskId)) continue;
         const failedAt = failedAnnotationsRef.current.get(targetTaskId);
         if (failedAt !== undefined && now - failedAt < FAILED_PREFETCH_COOLDOWN_MS) continue;
-        const state = queryClient.getQueryState(["annotations", targetTaskId]);
+        const state = queryClient.getQueryState(annotationQueryKey(targetTaskId, null, true));
         if (state?.data !== undefined && now - state.dataUpdatedAt < ANNOTATION_STALE_MS) {
           continue;
         }
@@ -104,8 +105,9 @@ export function usePointCloudSceneMediaAdapter({
       const taskId = nextTaskId;
       void queryClient
         .fetchQuery({
-          queryKey: ["annotations", taskId],
-          queryFn: ({ signal }) => tasksApi.getAnnotations(taskId, undefined, { signal }),
+          queryKey: annotationQueryKey(taskId, null, true),
+          queryFn: ({ signal }) =>
+            tasksApi.getAnnotations(taskId, { includeCameraMembers: true }, { signal }),
           staleTime: ANNOTATION_STALE_MS,
         })
         .then(() => {
@@ -173,8 +175,9 @@ export function usePointCloudSceneMediaAdapter({
       void queryClient.prefetchQuery(taskOptions(targetTaskId)).catch(() => {});
       void queryClient
         .prefetchQuery({
-          queryKey: ["annotations", targetTaskId],
-          queryFn: ({ signal }) => tasksApi.getAnnotations(targetTaskId, undefined, { signal }),
+          queryKey: annotationQueryKey(targetTaskId, null, true),
+          queryFn: ({ signal }) =>
+            tasksApi.getAnnotations(targetTaskId, { includeCameraMembers: true }, { signal }),
           staleTime: 30_000,
         })
         .catch(() => {});

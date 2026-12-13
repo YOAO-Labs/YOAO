@@ -46,6 +46,30 @@ export type VideoTool =
   | "magic-box";
 export type ThreeDTool = "select" | "box" | "point-mask" | "measure";
 export type SceneTemporalScope = "frame" | "track";
+export type MultimodalActiveSurface = "3d" | "camera-2d";
+export type MultimodalCanvasView =
+  | { mode: "3d" }
+  | { mode: "camera-2d"; role: string }
+  | { mode: "split"; role: string; activeSurface: MultimodalActiveSurface; splitRatio: number };
+
+export function getMultimodalActiveSurface(view: MultimodalCanvasView): MultimodalActiveSurface {
+  if (view.mode === "3d") return "3d";
+  if (view.mode === "camera-2d") return "camera-2d";
+  return view.activeSurface;
+}
+
+export function getMultimodalCameraRole(view: MultimodalCanvasView): string | null {
+  return view.mode === "3d" ? null : view.role;
+}
+
+export const CAMERA_2D_VECTOR_TOOLS = new Set<Tool>([
+  "select",
+  "box",
+  "rotated-box",
+  "polygon",
+  "polyline",
+  "keypoint",
+]);
 
 export interface StickySceneTrack {
   sceneId: string;
@@ -198,6 +222,9 @@ export function useWorkbenchState() {
   const threeDTemporalScope = threeDToolSelection.scope;
   const [imageSceneTemporalScope, setImageSceneTemporalScopeRaw] =
     useState<SceneTemporalScope>("frame");
+  const [canvasView, setCanvasView] = useState<MultimodalCanvasView>({ mode: "3d" });
+  const [camera2DTemporalScope, setCamera2DTemporalScopeRaw] =
+    useState<SceneTemporalScope>("frame");
   const [stickySceneTrack, setStickySceneTrack] = useState<StickySceneTrack | null>(null);
 
   const setThreeDTool = useCallback((next: SetStateAction<ThreeDTool>) => {
@@ -224,6 +251,17 @@ export function useWorkbenchState() {
 
   const setImageSceneTemporalScope = useCallback((scope: SceneTemporalScope) => {
     setImageSceneTemporalScopeRaw(scope);
+    if (scope === "track") {
+      setToolRaw((prev) => {
+        const next = SCENE_TRACK_IMAGE_TOOLS.has(prev) ? prev : "box";
+        toolRef.current = next;
+        return next;
+      });
+    }
+  }, []);
+
+  const setCamera2DTemporalScope = useCallback((scope: SceneTemporalScope) => {
+    setCamera2DTemporalScopeRaw(scope);
     if (scope === "track") {
       setToolRaw((prev) => {
         const next = SCENE_TRACK_IMAGE_TOOLS.has(prev) ? prev : "box";
@@ -433,6 +471,7 @@ export function useWorkbenchState() {
     setToolRaw(resolved);
     if (!SCENE_TRACK_IMAGE_TOOLS.has(resolved)) {
       setImageSceneTemporalScopeRaw("frame");
+      setCamera2DTemporalScopeRaw("frame");
     }
     if (resolved !== "canvas") {
       setCanvasDraft((d) =>
@@ -590,6 +629,10 @@ export function useWorkbenchState() {
     setThreeDTemporalScope,
     imageSceneTemporalScope,
     setImageSceneTemporalScope,
+    canvasView,
+    setCanvasView,
+    camera2DTemporalScope,
+    setCamera2DTemporalScope,
     stickySceneTrack,
     setStickySceneTrack,
     videoFrameIndex,

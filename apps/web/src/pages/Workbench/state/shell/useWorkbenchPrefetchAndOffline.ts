@@ -10,6 +10,7 @@ import { videoDerivativeOwnerKey } from "@/api/videoDerivatives";
 import { videoTrackerApi } from "@/api/videoTracker";
 import { prefetchOriginalVideoLease } from "@/hooks/useOriginalVideoPlayback";
 import { projectAccessQueryKey } from "@/hooks/useProjectAccess";
+import { annotationQueryKey } from "@/hooks/useTasks";
 import { useAuthStore } from "@/stores/authStore";
 import type { TaskResponse } from "@/types";
 import { prefetchDecodedOriginalImage } from "@/utils/originalImageLoad";
@@ -67,9 +68,19 @@ export function useWorkbenchPrefetchAndOffline({
     const prefetch = (t: TaskResponse | undefined, next: boolean) => {
       if (!t) return;
       if (!videoCollaborationEnabled) {
+        const includeCameraMembers = stageKind === "3d";
         queryClient.prefetchQuery({
-          queryKey: ["annotations", t.id],
-          queryFn: () => tasksApi.getAnnotations(t.id, undefined, { signal: controller.signal }),
+          queryKey: annotationQueryKey(t.id, null, includeCameraMembers),
+          queryFn: () =>
+            includeCameraMembers
+              ? tasksApi.getAnnotations(
+                  t.id,
+                  { includeCameraMembers: true },
+                  {
+                    signal: controller.signal,
+                  },
+                )
+              : tasksApi.getAnnotations(t.id, undefined, { signal: controller.signal }),
         });
       }
       queryClient.prefetchInfiniteQuery({

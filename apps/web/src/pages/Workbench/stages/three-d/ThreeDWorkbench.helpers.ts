@@ -195,15 +195,6 @@ export const HORIZONTAL_ANCHOR_CLASS: Readonly<Record<"top" | "bottom" | "overfl
   overflow: "bottom-3 left-0 right-0 justify-center flex-row",
 };
 
-export function enlargedCameraNavigationDirection(
-  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
-): -1 | 1 | null {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
-  if (event.key === "ArrowLeft") return -1;
-  if (event.key === "ArrowRight") return 1;
-  return null;
-}
-
 export function resolveThreeDTransformModeKey(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
 ): "translate" | "rotate" | "scale" | null {

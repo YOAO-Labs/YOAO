@@ -20,6 +20,7 @@ import { workbenchQueueParams } from "@/hooks/workbenchOpeningQueries";
 import { useProjectAccess } from "@/hooks/useProjectAccess";
 import { isQueryPaused } from "@/pages/shared/QueryState";
 import {
+  annotationQueryKey as buildAnnotationQueryKey,
   useTaskList,
   useTask,
   useAnnotations,
@@ -40,7 +41,7 @@ import { useBatchEventsSocket } from "@/hooks/useBatchEventsSocket";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { TaskResponse, AnnotationResponse } from "@/types";
-import type { ToolUnitId } from "@/constants/toolUnits";
+import { CAMERA_2D_VECTOR_TOOL_UNIT_IDS, type ToolUnitId } from "@/constants/toolUnits";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import {
   resolveWorkbenchReturnTo,
@@ -84,6 +85,8 @@ import {
 } from "../stage/videoStageGeometry";
 import { workbenchImagePreviewUrl } from "../stage/useWorkbenchImageSource";
 import { isAIToolId, type ToolId } from "../stage/tools";
+import { toolUnitForTool } from "../stage/tools/toolUnits";
+import { hasEnabledCamera2DToolUnits } from "../stages/three-d/multimodalAnnotations";
 import { videoToolUnit, videoToolEnabled } from "../stage/videoToolUnits";
 import { useRasterMaskRecords } from "../stage/shared/useRasterMaskRecords";
 import { useRasterMaskWorkerPool } from "../stage/shared/useRasterMaskWorkerPool";
@@ -142,7 +145,13 @@ import {
   shouldShowInManualAnnotationSection,
   videoAnnotationQueriesEnabled,
 } from "./useWorkbenchShellModel.helpers";
-import { useWorkbenchState, type VideoTool } from "./useWorkbenchState";
+import {
+  CAMERA_2D_VECTOR_TOOLS,
+  getMultimodalActiveSurface,
+  getMultimodalCameraRole,
+  useWorkbenchState,
+  type VideoTool,
+} from "./useWorkbenchState";
 import { markWorkbenchPrimaryAssetReady, useWorkbenchSecondaryReady } from "./workbenchReadySignal";
 import { isWorkbenchInteractionBlocked } from "./workbenchInteractionGuards";
 import { resolveSubmitBlockedReason, useWorkbenchTaskFlow } from "./useWorkbenchTaskFlow";
@@ -411,6 +420,25 @@ export function useWorkbenchShellModel({
     },
     [projectId, meUserId, setExemplarOutputMode],
   );
+  const multimodalSurface = getMultimodalActiveSurface(s.canvasView);
+  const multimodalCameraRole = getMultimodalCameraRole(s.canvasView);
+  const isCamera2DActive = is3DProject && multimodalSurface === "camera-2d";
+  const hasEnabledCamera2DUnits = useMemo(
+    () => hasEnabledCamera2DToolUnits(currentProject?.tool_bindings),
+    [currentProject?.tool_bindings],
+  );
+  const firstEnabledCamera2DUnit = useMemo<ToolUnitId>(
+    () =>
+      CAMERA_2D_VECTOR_TOOL_UNIT_IDS.find((unitId) =>
+        Boolean(currentProject?.tool_bindings?.[unitId]?.enabled),
+      ) ?? "bbox",
+    [currentProject?.tool_bindings],
+  );
+  const camera2DOverrideUnit: ToolUnitId | undefined = isCamera2DActive
+    ? s.tool === "select"
+      ? firstEnabledCamera2DUnit
+      : toolUnitForTool(s.tool)
+    : undefined;
   const threeDToolUnit = s.threeDTool === "point-mask" ? "point_mask_3d" : "lidar_box_3d";
   const videoOverrideUnit =
     currentProject?.type_key === "video-track"
@@ -419,8 +447,19 @@ export function useWorkbenchShellModel({
   const toolView = useToolBindings(
     currentProject ?? null,
     s.tool,
-    is3DProject ? threeDToolUnit : videoOverrideUnit,
+    is3DProject ? (isCamera2DActive ? camera2DOverrideUnit : threeDToolUnit) : videoOverrideUnit,
   );
+  const setCanvasView = s.setCanvasView;
+  useEffect(() => {
+    setCanvasView({ mode: "3d" });
+  }, [projectId, setCanvasView]);
+  const currentToolForCamera2D = s.tool;
+  const setToolForCamera2D = s.setTool;
+  useEffect(() => {
+    if (isCamera2DActive && !CAMERA_2D_VECTOR_TOOLS.has(currentToolForCamera2D)) {
+      setToolForCamera2D("select");
+    }
+  }, [currentToolForCamera2D, isCamera2DActive, setToolForCamera2D]);
   const enabledToolUnits = useMemo<Set<string> | null>(() => {
     const tb = currentProject?.tool_bindings;
     if (!tb || Object.keys(tb).length === 0) return null;
@@ -829,12 +868,10 @@ export function useWorkbenchShellModel({
   }, [projectId]);
 
   const annotationSegmentId = videoCollaborationEnabled ? activeVideoSegmentId : null;
+  const includeCameraMembersForTask = stageKind === "3d";
   const annotationQueryKey = useMemo(
-    () =>
-      annotationSegmentId
-        ? (["annotations", taskId, annotationSegmentId] as const)
-        : (["annotations", taskId] as const),
-    [annotationSegmentId, taskId],
+    () => buildAnnotationQueryKey(taskId, annotationSegmentId, includeCameraMembersForTask),
+    [annotationSegmentId, includeCameraMembersForTask, taskId],
   );
   const latestAnnotationQueryKey = useRef(annotationQueryKey);
   latestAnnotationQueryKey.current = annotationQueryKey;
@@ -851,19 +888,32 @@ export function useWorkbenchShellModel({
       videoCollaborationEnabled,
       activeVideoSegmentId,
     ),
+    { includeCameraMembers: includeCameraMembersForTask },
   );
   const unscopedAnnotationsData = qualityPreviewAnnotations ?? scopedAnnotationsData;
-  const annotationsData = useMemo(
-    () => annotationsForTask(unscopedAnnotationsData, taskId),
-    [taskId, unscopedAnnotationsData],
-  );
+  const annotationsData = useMemo(() => {
+    const forTask = annotationsForTask(unscopedAnnotationsData, taskId);
+    if (!forTask || stageKind !== "3d") return forTask;
+    if (isCamera2DActive && multimodalCameraRole) {
+      return forTask.filter((ann) => ann.sensor_role === multimodalCameraRole);
+    }
+    return forTask.filter((ann) => ann.sensor_role == null || ann.sensor_role === "");
+  }, [isCamera2DActive, multimodalCameraRole, stageKind, taskId, unscopedAnnotationsData]);
   const annotationsRef = useRef<AnnotationResponse[]>([]);
   annotationsRef.current = annotationsData ?? [];
   const activeSceneId = sceneTimelineSnapshot?.sceneId ?? sceneHeaderContext?.sceneId ?? null;
   const activeSceneTemporalScope =
-    stageKind === "3d" ? s.threeDTemporalScope : s.imageSceneTemporalScope;
+    stageKind === "3d"
+      ? isCamera2DActive
+        ? s.camera2DTemporalScope
+        : s.threeDTemporalScope
+      : s.imageSceneTemporalScope;
   const setActiveSceneTemporalScope =
-    stageKind === "3d" ? s.setThreeDTemporalScope : s.setImageSceneTemporalScope;
+    stageKind === "3d"
+      ? isCamera2DActive
+        ? s.setCamera2DTemporalScope
+        : s.setThreeDTemporalScope
+      : s.setImageSceneTemporalScope;
   const currentSceneMode = (stageKind === "3d" || stageKind === "image") && Boolean(activeSceneId);
 
   useEffect(() => {
@@ -1107,14 +1157,19 @@ export function useWorkbenchShellModel({
     };
   }, [predictionsData]);
 
-  const createAnnotation = useCreateAnnotation(taskId, annotationSegmentId);
-  const deleteAnnotationMut = useDeleteAnnotation(taskId, annotationSegmentId);
+  const createAnnotation = useCreateAnnotation(taskId, annotationSegmentId, {
+    includeCameraMembers: includeCameraMembersForTask,
+  });
+  const deleteAnnotationMut = useDeleteAnnotation(taskId, annotationSegmentId, {
+    includeCameraMembers: includeCameraMembersForTask,
+  });
   const conflictCbRef = useRef<(annotationId: string, version: number) => void>(() => {});
   const updateAnnotationMut = useUpdateAnnotation(
     taskId,
     (...args) => conflictCbRef.current(...args),
     clearPendingGeom,
     annotationSegmentId,
+    { includeCameraMembers: includeCameraMembersForTask },
   );
   const bulkUpdateMut = useAnnotationBulkUpdate(taskId ?? "");
 
@@ -2165,6 +2220,36 @@ export function useWorkbenchShellModel({
     workspaceCommands,
   });
 
+  const multimodalCameraRolesRef = useRef<string[]>([]);
+  const handleMultimodalCameraRolesChange = useCallback((roles: string[]) => {
+    multimodalCameraRolesRef.current = roles;
+  }, []);
+  const handleMultimodalView3D = useCallback(() => {
+    if (multimodalCameraRolesRef.current.length === 0) return;
+    s.setSelectedId(null);
+    s.setCanvasView({ mode: "3d" });
+  }, [s]);
+  const handleMultimodalCycleCamera = useCallback(
+    (dir: -1 | 1) => {
+      const roles = multimodalCameraRolesRef.current;
+      if (roles.length === 0) return;
+      const currentRole = getMultimodalCameraRole(s.canvasView);
+      const idx = currentRole ? roles.indexOf(currentRole) : -1;
+      const nextRole =
+        idx < 0
+          ? dir === 1
+            ? roles[0]
+            : roles[roles.length - 1]
+          : roles[(idx + dir + roles.length) % roles.length];
+      s.setSelectedId(null);
+      s.setCanvasView({ mode: "camera-2d", role: nextRole });
+    },
+    [s],
+  );
+  const handleOpenProjectToolSettings = useCallback(() => {
+    if (projectId) navigate(`/projects/${projectId}/settings?section=classes`);
+  }, [navigate, projectId]);
+
   const { spacePan, markSpacePanDrag, nudgeMap } = useWorkbenchHotkeys({
     s,
     history,
@@ -2212,6 +2297,9 @@ export function useWorkbenchShellModel({
     disabled: workbenchSettingsOpen || showHotkeys,
     classPickerActive: !!samPendingGeom || !!videoSamPendingAccept,
     stage: stageKind === "3d" ? "threed" : stageKind,
+    multimodalSurface: stageKind === "3d" ? multimodalSurface : undefined,
+    onMultimodalView3D: stageKind === "3d" ? handleMultimodalView3D : undefined,
+    onMultimodalCycleCamera: stageKind === "3d" ? handleMultimodalCycleCamera : undefined,
     videoMode: isVideoTask,
     sceneMode: stageKind === "image" && Boolean(sceneHeaderContext),
     hasSelectedSceneTrack:
@@ -2626,6 +2714,11 @@ export function useWorkbenchShellModel({
     sceneTrackNumbers,
     activeSceneTemporalScope,
     onSetActiveSceneTemporalScope: setActiveSceneTemporalScope,
+    multimodalSurface: stageKind === "3d" ? multimodalSurface : undefined,
+    hasEnabledCamera2DUnits,
+    onOpenProjectToolSettings: handleOpenProjectToolSettings,
+    onMultimodalCameraRolesChange: handleMultimodalCameraRolesChange,
+    recordRecentClass,
     activeStickySceneTrack,
     onDetachStickySceneTrack: () => s.setStickySceneTrack(null),
     sceneQueueContext,
