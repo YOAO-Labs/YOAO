@@ -859,10 +859,8 @@ async def test_cancel_probe_reads_database_instead_of_stale_identity_map(
         request=PointCloudQualityRunRequest(scope="scene_ids", scene_ids=[scene.id]),
         http_request=credentials_request(user),
     )
-    assert job is not None
-    job = await db_session.get(AsyncJob, job.id, populate_existing=True)
-    job.status = "running"
-    await db_session.flush()
+    await _enter_running(db_session, run, job)
+    assert await _cancel_requested(db_session, run) is False
     await db_session.execute(
         update(AsyncJob)
         .where(AsyncJob.id == job.id)
