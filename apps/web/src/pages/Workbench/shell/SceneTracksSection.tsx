@@ -37,6 +37,9 @@ export interface SceneTracksSectionProps {
   onOpenTrackOps?: (trackId: string) => void;
   onPlayObjectLoop?: (trackId: string) => void;
   activeLoopTrackId?: string | null;
+  modality?: "3d" | "2d";
+  cameras?: ReadonlyArray<{ role: string; name: string }>;
+  onOpenCamera2D?: (role: string, annotationId?: string | null) => void;
 }
 
 function trackBounds(
@@ -100,6 +103,9 @@ export function SceneTracksSection({
   onOpenTrackOps,
   onPlayObjectLoop,
   activeLoopTrackId = null,
+  modality,
+  cameras,
+  onOpenCamera2D,
 }: SceneTracksSectionProps) {
   const listQuery = useInspectorListQuery();
   const viewportVisibleIds = useViewportVisibleIds();
@@ -128,10 +134,28 @@ export function SceneTracksSection({
     return selectedId ? new Set([selectedId]) : new Set<string>();
   }, [selectedId, selectedIds]);
 
-  const currentAnnByTrackId = useMemo(() => {
+  const cameraNameByRole = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cam of cameras ?? []) {
+      map.set(cam.role, cam.name || cam.role);
+    }
+    return map;
+  }, [cameras]);
+
+  const showModalityBadge = useMemo(
+    () =>
+      modality === "3d" ||
+      (cameras != null && cameras.length > 0) ||
+      snapshot.tracks.some((track) => Boolean(track.owner_sensor_role)),
+    [cameras, modality, snapshot.tracks],
+  );
+
+  const currentAnnByTrackAndSensor = useMemo(() => {
     const map = new Map<string, AnnotationResponse>();
     for (const ann of currentFrameAnnotations ?? []) {
-      if (ann.track_id) map.set(ann.track_id, ann);
+      if (ann.track_id) {
+        map.set(`${ann.track_id}\u0000${ann.sensor_role ?? ""}`, ann);
+      }
     }
     return map;
   }, [currentFrameAnnotations]);
@@ -155,7 +179,9 @@ export function SceneTracksSection({
     const q = listQuery.searchQuery.trim().toLowerCase();
     const classSet = listQuery.classFilters.length > 0 ? new Set(listQuery.classFilters) : null;
     const matched = snapshot.tracks.filter((track) => {
-      const currentAnn = currentAnnByTrackId.get(track.track_id) ?? null;
+      const currentAnn =
+        currentAnnByTrackAndSensor.get(`${track.track_id}\u0000${track.owner_sensor_role ?? ""}`) ??
+        null;
       const onCurrentFrame =
         Boolean(currentAnn) || isTrackOnFrame(track.spans, snapshot.currentFrame);
       if (frameFilter === "current" && !onCurrentFrame) {
@@ -192,7 +218,7 @@ export function SceneTracksSection({
       return na - nb || a.track_id.localeCompare(b.track_id);
     });
   }, [
-    currentAnnByTrackId,
+    currentAnnByTrackAndSensor,
     frameFilter,
     listQuery.classFilters,
     listQuery.onScreenOnly,
@@ -258,7 +284,20 @@ export function SceneTracksSection({
             {filteredTracks.map((track) => {
               const num = trackNumbers.get(track.track_id);
               const bounds = trackBounds(track.spans);
-              const currentAnn = currentAnnByTrackId.get(track.track_id) ?? null;
+              const ownerRole = track.owner_sensor_role ?? null;
+              const currentAnn =
+                currentAnnByTrackAndSensor.get(`${track.track_id}\u0000${ownerRole ?? ""}`) ?? null;
+              const modalityBadge = ownerRole
+                ? {
+                    label: `${cameraNameByRole.get(ownerRole) ?? ownerRole} 2D 轨迹`,
+                    toneClass: "bg-status-info-soft text-status-info",
+                  }
+                : showModalityBadge
+                  ? {
+                      label: "3D 轨迹",
+                      toneClass: "bg-muted text-muted-foreground",
+                    }
+                  : null;
               const onCurrentFrame =
                 Boolean(currentAnn) || isTrackOnFrame(track.spans, snapshot.currentFrame);
               const selected = currentAnn
@@ -304,13 +343,23 @@ export function SceneTracksSection({
                   : [];
 
               return (
-                <div key={track.track_id} className="min-w-0">
+                <div key={`${track.track_id}\u0000${ownerRole ?? ""}`} className="min-w-0">
                   <QueueRow
                     data-testid="scene-track-row"
                     data-track-id={track.track_id}
                     aria-selected={selected}
                     selected={selected}
                     onClick={(event) => {
+                      if (ownerRole) {
+                        if (currentAnn) {
+                          onOpenCamera2D?.(ownerRole, currentAnn.id);
+                          onSelectAnnotation?.(currentAnn.id, { shift: event.shiftKey });
+                        } else {
+                          onOpenCamera2D?.(ownerRole);
+                          snapshot.selectTrack(track.track_id);
+                        }
+                        return;
+                      }
                       if (currentAnn && onSelectAnnotation) {
                         onSelectAnnotation(currentAnn.id, { shift: event.shiftKey });
                       } else {
@@ -340,6 +389,17 @@ export function SceneTracksSection({
                           selected ? "font-semibold" : "font-medium",
                         )}
                       />
+                      {modalityBadge && (
+                        <span
+                          data-testid="scene-track-modality-badge"
+                          className={cn(
+                            "shrink-0 rounded px-1 py-0.5 text-xs leading-none font-medium",
+                            modalityBadge.toneClass,
+                          )}
+                        >
+                          {modalityBadge.label}
+                        </span>
+                      )}
                       <span className="shrink-0 font-sans text-xs tabular-nums text-muted-foreground">
                         {rangeLabel}
                       </span>

@@ -428,6 +428,31 @@ function Scrubber({
     ),
   );
   const selectedObject = model.lanes.find((lane) => lane.kind === "object" && lane.selected);
+  const densityLane = model.lanes.find(
+    (lane): lane is Extract<(typeof model.lanes)[number], { kind: "density" }> =>
+      lane.kind === "density",
+  );
+  const densityByFrame = useMemo(() => {
+    if (!densityLane?.secondaryLabel) return null;
+    const map = new Map<number, { count: number; secondaryCount: number }>();
+    for (const bin of densityLane.bins) {
+      if (bin.range.from === bin.range.to) {
+        map.set(bin.range.from, {
+          count: bin.count,
+          secondaryCount: bin.secondaryCount ?? 0,
+        });
+      }
+    }
+    return map;
+  }, [densityLane]);
+  const cameraDensityFrames = useMemo(() => {
+    if (!densityLane?.secondaryLabel) return [];
+    return densityLane.bins
+      .filter((bin) => (bin.secondaryCount ?? 0) > 0 && bin.range.from === bin.range.to)
+      .map((bin) => bin.range.from);
+  }, [densityLane]);
+  const hoverDensity =
+    hoverFrame !== null && densityByFrame ? (densityByFrame.get(hoverFrame) ?? null) : null;
   const describeFrame = (value: number) =>
     `第 ${value} 帧，共 ${axis.frameCount} 帧${
       axis.timebase ? `，${formatTimecode(frameToTime(value, axis.timebase))}` : ""
@@ -493,6 +518,16 @@ function Scrubber({
               />
             </svg>
           ))}
+        {cameraDensityFrames.map((densityFrame) => (
+          <circle
+            key={`cam-density-${densityFrame}`}
+            data-testid="playback-scrubber-camera-density"
+            cx={pct(densityFrame)}
+            cy="10"
+            r="1.75"
+            className="fill-status-info"
+          />
+        ))}
         <circle cx={pct(frame)} cy="6" r="6" className="fill-primary stroke-card" strokeWidth={2} />
       </svg>
       <input
@@ -526,6 +561,9 @@ function Scrubber({
           >
             {hoverFrame}
             {axis.timebase && ` · ${formatTimecode(frameToTime(hoverFrame, axis.timebase))}`}
+            {densityLane?.secondaryLabel &&
+              hoverDensity &&
+              ` · 3D: ${hoverDensity.count} · ${densityLane.secondaryLabel}: ${hoverDensity.secondaryCount}`}
           </span>
         </span>
       )}

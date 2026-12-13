@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { tasksApi } from "@/api/tasks";
+import { tasksApi, type CrossFrameSensorScopeOptions } from "@/api/tasks";
 import { useToastStore } from "@/components/ui/Toast";
 import { resolveCrossFrameTarget } from "./crossFrameTarget";
 
@@ -12,6 +12,7 @@ interface UsePredictionPropagationParams {
   navigateToCrossFrameTask: (targetTaskId: string) => Promise<boolean>;
   pushToast: PushToast;
   queryClient: QueryClient;
+  getSensorOptions?: () => CrossFrameSensorScopeOptions | undefined;
 }
 
 export function usePredictionPropagation({
@@ -20,6 +21,7 @@ export function usePredictionPropagation({
   navigateToCrossFrameTask,
   pushToast,
   queryClient,
+  getSensorOptions,
 }: UsePredictionPropagationParams) {
   const pendingCrossFrameSelectRef = useRef<{
     taskId: string;
@@ -96,6 +98,8 @@ export function usePredictionPropagation({
             taskId,
             selId,
             resolution.taskId,
+            undefined,
+            getSensorOptions?.(),
           );
           queryClient.invalidateQueries({
             queryKey: ["annotations", resolution.taskId],
@@ -118,7 +122,15 @@ export function usePredictionPropagation({
         crossFrameInFlightRef.current = false;
       }
     },
-    [taskId, selectedId, settleCrossFrameTarget, pushToast, queryClient, warnNoMotionCompensation],
+    [
+      taskId,
+      selectedId,
+      settleCrossFrameTarget,
+      pushToast,
+      queryClient,
+      warnNoMotionCompensation,
+      getSensorOptions,
+    ],
   );
 
   const crossFramePropagateBatch = useCallback(
@@ -150,6 +162,8 @@ export function usePredictionPropagation({
           const { items, motion_compensated } = await tasksApi.propagateBatch(
             taskId,
             resolution.taskId,
+            undefined,
+            getSensorOptions?.(),
           );
           queryClient.invalidateQueries({
             queryKey: ["annotations", resolution.taskId],
@@ -177,7 +191,14 @@ export function usePredictionPropagation({
         crossFrameInFlightRef.current = false;
       }
     },
-    [taskId, settleCrossFrameTarget, pushToast, queryClient, warnNoMotionCompensation],
+    [
+      taskId,
+      settleCrossFrameTarget,
+      pushToast,
+      queryClient,
+      warnNoMotionCompensation,
+      getSensorOptions,
+    ],
   );
 
   const crossFramePropagateToTask = useCallback(
@@ -195,6 +216,8 @@ export function usePredictionPropagation({
           taskId,
           selId,
           targetTaskId,
+          undefined,
+          getSensorOptions?.(),
         );
         queryClient.invalidateQueries({ queryKey: ["annotations", targetTaskId] });
         queryClient.invalidateQueries({ queryKey: ["annotations", taskId] });
@@ -211,7 +234,15 @@ export function usePredictionPropagation({
         crossFrameInFlightRef.current = false;
       }
     },
-    [taskId, selectedId, settleCrossFrameTarget, pushToast, queryClient, warnNoMotionCompensation],
+    [
+      taskId,
+      selectedId,
+      settleCrossFrameTarget,
+      pushToast,
+      queryClient,
+      warnNoMotionCompensation,
+      getSensorOptions,
+    ],
   );
 
   const crossFrameInterpolate = useCallback(
@@ -224,6 +255,7 @@ export function usePredictionPropagation({
           taskId,
           trackId,
           toTaskId,
+          getSensorOptions?.(),
         );
         const affectedTasks = new Set(annotations.map((a) => a.task_id));
         for (const tid of affectedTasks) {
@@ -259,7 +291,14 @@ export function usePredictionPropagation({
         crossFrameInFlightRef.current = false;
       }
     },
-    [taskId, settleCrossFrameTarget, pushToast, queryClient, warnNoMotionCompensation],
+    [
+      taskId,
+      settleCrossFrameTarget,
+      pushToast,
+      queryClient,
+      warnNoMotionCompensation,
+      getSensorOptions,
+    ],
   );
 
   return {

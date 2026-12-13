@@ -9,15 +9,26 @@ import {
   type AsyncJob,
   type CrossFrameConflictPolicy,
   type CrossFrameJobCreate,
+  type CrossFrameSensorScope,
 } from "@/api/asyncJobs";
-import { tasksApi } from "@/api/tasks";
+import { tasksApi, type CrossFrameSensorScopeOptions } from "@/api/tasks";
+import type { AnnotationResponse } from "@/types";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { LazyModal as Modal } from "@/components/ui/LazyModal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToastStore } from "@/components/ui/Toast";
+import {
+  SCENE_TRACK_2D_GEOMETRY_TYPES,
+  type MultimodalActiveSurface,
+} from "../../state/useWorkbenchState";
 
 import { TrackOperationsPanel, type TrackPanelOperation } from "./TrackOperationsPanel";
+
+export interface SceneCrossFrameCameraOption {
+  role: string;
+  name: string;
+}
 
 export interface SceneCrossFrameWorkbenchProps {
   active?: boolean;
@@ -32,6 +43,12 @@ export interface SceneCrossFrameWorkbenchProps {
   boxCount: number;
   excludedCount?: number;
   modality?: "3d" | "2d";
+  cameras?: readonly SceneCrossFrameCameraOption[];
+  activeCameraRole?: string | null;
+  activeSurface?: MultimodalActiveSurface;
+  cameraAnnotationsByRole?: Readonly<Record<string, readonly AnnotationResponse[]>>;
+  selectedAnnotation?: AnnotationResponse | null;
+  allSelectedIds?: readonly string[];
   readOnly: boolean;
   initialView?: "propagate" | "track";
   initialTrackOperation?: TrackPanelOperation;
@@ -109,6 +126,73 @@ function isCrossFrameConflictPolicy(value: string): value is CrossFrameConflictP
   return value === "skip_existing" || value === "overwrite_derived" || value === "overwrite";
 }
 
+function isCrossFrameSensorScope(value: string): value is CrossFrameSensorScope {
+  return value === "primary" || value === "camera" || value === "all";
+}
+
+interface SensorScopeMetaItem {
+  value: CrossFrameSensorScope;
+  label: string;
+  hint: string;
+}
+
+const SENSOR_SCOPE_OPTIONS: ReadonlyArray<SensorScopeMetaItem> = [
+  {
+    value: "primary",
+    label: "仅 3D",
+    hint: "仅传播当前帧的 3D 立体框，不影响相机 2D 标注。",
+  },
+  {
+    value: "camera",
+    label: "仅当前相机 2D",
+    hint: "仅传播所选相机的可跨帧 2D 标注（折线不参与跨帧）。",
+  },
+  {
+    value: "all",
+    label: "3D + 已固化相机 2D",
+    hint: "同时传播当前帧的 3D 立体框与各相机已固化的 2D 标注。",
+  },
+];
+
+function inferDefaultSensorScope(
+  hasMultimodalCameras: boolean,
+  activeSurface: MultimodalActiveSurface | undefined,
+  selectedAnnotation: Pick<AnnotationResponse, "sensor_role"> | null | undefined,
+): CrossFrameSensorScope {
+  if (!hasMultimodalCameras) return "primary";
+  if (activeSurface === "camera-2d" || Boolean(selectedAnnotation?.sensor_role)) {
+    return "camera";
+  }
+  return "primary";
+}
+
+function inferDefaultSensorRole(
+  cameras: readonly SceneCrossFrameCameraOption[],
+  activeCameraRole: string | null | undefined,
+  selectedAnnotation: Pick<AnnotationResponse, "sensor_role"> | null | undefined,
+): string {
+  const selectedRole = selectedAnnotation?.sensor_role ?? null;
+  if (selectedRole && cameras.some((cam) => cam.role === selectedRole)) return selectedRole;
+  if (activeCameraRole && cameras.some((cam) => cam.role === activeCameraRole)) {
+    return activeCameraRole;
+  }
+  return cameras[0]?.role ?? "";
+}
+
+function sensorScopeBadge(
+  job: AsyncJob,
+  cameraNameByRole: ReadonlyMap<string, string>,
+): string | null {
+  const raw = job.payload.sensor_scope;
+  if (raw === "camera") {
+    const role = typeof job.payload.sensor_role === "string" ? job.payload.sensor_role : null;
+    return role ? `${cameraNameByRole.get(role) ?? role} 2D` : "相机 2D";
+  }
+  if (raw === "all") return "3D + 相机 2D";
+  if (raw === "primary") return "仅 3D";
+  return null;
+}
+
 function conflictPolicyBadge(job: AsyncJob): string | null {
   const raw = job.payload.conflict_policy;
   if (typeof raw !== "string" || !isCrossFrameConflictPolicy(raw)) return null;
@@ -161,6 +245,8 @@ function terminal(job: AsyncJob): boolean {
   return job.status === "completed" || job.status === "failed" || job.status === "cancelled";
 }
 
+const EMPTY_CAMERAS: readonly SceneCrossFrameCameraOption[] = [];
+
 export function SceneCrossFrameWorkbench({
   active = true,
   taskId,
@@ -174,6 +260,12 @@ export function SceneCrossFrameWorkbench({
   boxCount,
   excludedCount = 0,
   modality = "3d",
+  cameras = EMPTY_CAMERAS,
+  activeCameraRole = null,
+  activeSurface,
+  cameraAnnotationsByRole,
+  selectedAnnotation = null,
+  allSelectedIds,
   readOnly,
   initialView,
   initialTrackOperation,
@@ -182,9 +274,72 @@ export function SceneCrossFrameWorkbench({
 }: SceneCrossFrameWorkbenchProps) {
   const queryClient = useQueryClient();
   const pushToast = useToastStore((state) => state.push);
-  const policies = useMemo(() => conflictPolicyMeta(modality), [modality]);
+  const hasMultimodalCameras = modality === "3d" && cameras.length > 0;
+  const cameraNameByRole = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cam of cameras) {
+      map.set(cam.role, cam.name || cam.role);
+    }
+    return map;
+  }, [cameras]);
+  const [sensorScope, setSensorScope] = useState<CrossFrameSensorScope>(() =>
+    inferDefaultSensorScope(hasMultimodalCameras, activeSurface, selectedAnnotation),
+  );
+  const [sensorRole, setSensorRole] = useState<string>(() =>
+    inferDefaultSensorRole(cameras, activeCameraRole, selectedAnnotation),
+  );
+  const effectivePolicyModality: "3d" | "2d" =
+    modality === "2d" || (hasMultimodalCameras && sensorScope === "camera") ? "2d" : "3d";
+  const policies = useMemo(
+    () => conflictPolicyMeta(effectivePolicyModality),
+    [effectivePolicyModality],
+  );
+  const { effectiveBoxCount, effectiveExcludedCount, effectiveSelectedIds } = useMemo(() => {
+    if (!hasMultimodalCameras || sensorScope === "primary") {
+      return {
+        effectiveBoxCount: boxCount,
+        effectiveExcludedCount: excludedCount,
+        effectiveSelectedIds: selectedAnnotationIds,
+      };
+    }
+    const candidateSelected = allSelectedIds ?? selectedAnnotationIds;
+    if (sensorScope === "camera") {
+      const roleAnns = sensorRole ? (cameraAnnotationsByRole?.[sensorRole] ?? []) : [];
+      const eligibleCamera = roleAnns.filter((ann) =>
+        SCENE_TRACK_2D_GEOMETRY_TYPES.has(ann.geometry?.type ?? ""),
+      );
+      const eligibleIds = new Set(eligibleCamera.map((ann) => ann.id));
+      return {
+        effectiveBoxCount: eligibleCamera.length,
+        effectiveExcludedCount: roleAnns.length - eligibleCamera.length,
+        effectiveSelectedIds: candidateSelected.filter((id) => eligibleIds.has(id)),
+      };
+    }
+    const allCameraAnns = Object.values(cameraAnnotationsByRole ?? {}).flat();
+    const eligibleCamera = allCameraAnns.filter((ann) =>
+      SCENE_TRACK_2D_GEOMETRY_TYPES.has(ann.geometry?.type ?? ""),
+    );
+    const eligibleCameraIds = new Set(eligibleCamera.map((ann) => ann.id));
+    const primarySelectedIds = new Set(selectedAnnotationIds);
+    return {
+      effectiveBoxCount: boxCount + eligibleCamera.length,
+      effectiveExcludedCount: allCameraAnns.length - eligibleCamera.length,
+      effectiveSelectedIds: candidateSelected.filter(
+        (id) => primarySelectedIds.has(id) || eligibleCameraIds.has(id),
+      ),
+    };
+  }, [
+    allSelectedIds,
+    boxCount,
+    cameraAnnotationsByRole,
+    excludedCount,
+    hasMultimodalCameras,
+    selectedAnnotationIds,
+    sensorRole,
+    sensorScope,
+  ]);
   const defaultDirection: Direction = currentFrame < sceneEndFrame ? "forward" : "backward";
-  const [scope, setScope] = useState<Scope>(selectedAnnotationIds.length > 0 ? "selected" : "all");
+  const [scope, setScope] = useState<Scope>(effectiveSelectedIds.length > 0 ? "selected" : "all");
   const [view, setView] = useState<CenterView>(initialView ?? "propagate");
   const [direction, setDirection] = useState<Direction>(defaultDirection);
   const [conflictPolicy, setConflictPolicy] = useState<CrossFrameConflictPolicy>("skip_existing");
@@ -204,6 +359,56 @@ export function SceneCrossFrameWorkbench({
     if (initialView) setView(initialView);
   }, [active, initialView, requestId]);
 
+  const selectedAnnotationSensorRole = selectedAnnotation?.sensor_role ?? null;
+  const camerasRef = useRef(cameras);
+  camerasRef.current = cameras;
+  const cameraRolesSignature = cameras.map((cam) => cam.role).join("\u0000");
+
+  useEffect(() => {
+    if (!active) return;
+    setSensorScope(
+      inferDefaultSensorScope(
+        hasMultimodalCameras,
+        activeSurface,
+        selectedAnnotationSensorRole ? { sensor_role: selectedAnnotationSensorRole } : null,
+      ),
+    );
+    setSensorRole(
+      inferDefaultSensorRole(
+        camerasRef.current,
+        activeCameraRole,
+        selectedAnnotationSensorRole ? { sensor_role: selectedAnnotationSensorRole } : null,
+      ),
+    );
+  }, [
+    active,
+    activeCameraRole,
+    activeSurface,
+    hasMultimodalCameras,
+    requestId,
+    selectedAnnotationSensorRole,
+    taskId,
+  ]);
+
+  useEffect(() => {
+    if (!hasMultimodalCameras) return;
+    const currentCameras = camerasRef.current;
+    if (sensorRole && currentCameras.some((cam) => cam.role === sensorRole)) return;
+    setSensorRole(
+      inferDefaultSensorRole(
+        currentCameras,
+        activeCameraRole,
+        selectedAnnotationSensorRole ? { sensor_role: selectedAnnotationSensorRole } : null,
+      ),
+    );
+  }, [
+    activeCameraRole,
+    cameraRolesSignature,
+    hasMultimodalCameras,
+    selectedAnnotationSensorRole,
+    sensorRole,
+  ]);
+
   useEffect(() => {
     if (!active) return;
     const nextDirection: Direction = currentFrame < sceneEndFrame ? "forward" : "backward";
@@ -218,10 +423,14 @@ export function SceneCrossFrameWorkbench({
         ? Math.min(sceneEndFrame, currentFrame + 5)
         : Math.max(sceneStartFrame, currentFrame - 5),
     );
-    setScope(selectedAnnotationIds.length > 0 ? "selected" : "all");
     setConflictPolicy("skip_existing");
     setConfirmOverwriteAll(false);
-  }, [active, currentFrame, sceneEndFrame, sceneStartFrame, selectedAnnotationIds.length, taskId]);
+  }, [active, currentFrame, sceneEndFrame, sceneStartFrame, taskId]);
+
+  useEffect(() => {
+    if (!active) return;
+    setScope(effectiveSelectedIds.length > 0 ? "selected" : "all");
+  }, [active, effectiveSelectedIds.length, sensorRole, sensorScope, taskId]);
 
   const jobsQuery = useQuery({
     queryKey: ["async-jobs", "point-cloud-cross-frame", taskId],
@@ -279,7 +488,14 @@ export function SceneCrossFrameWorkbench({
           frame.frame_index === interpTargetFrame && frame.state === "available" && frame.task_id,
       );
       if (!match?.task_id) throw new Error(`第 ${interpTargetFrame} 帧不可访问`);
-      return tasksApi.interpolateRange(taskId, selectedTrackId, match.task_id);
+      const interpSensorOptions: CrossFrameSensorScopeOptions | undefined = hasMultimodalCameras
+        ? selectedAnnotation?.sensor_role
+          ? { sensor_scope: "camera", sensor_role: selectedAnnotation.sensor_role }
+          : sensorScope === "camera" && sensorRole
+            ? { sensor_scope: "camera", sensor_role: sensorRole }
+            : { sensor_scope: sensorScope }
+        : undefined;
+      return tasksApi.interpolateRange(taskId, selectedTrackId, match.task_id, interpSensorOptions);
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["annotations"] });
@@ -308,16 +524,20 @@ export function SceneCrossFrameWorkbench({
     range.count <= 100 &&
     range.start >= sceneStartFrame &&
     range.end <= sceneEndFrame;
-  const sourceCount = scope === "all" ? boxCount : selectedAnnotationIds.length;
+  const sourceCount = scope === "all" ? effectiveBoxCount : effectiveSelectedIds.length;
   const scopeValid = sourceCount > 0 && sourceCount <= 500;
+  const sensorValid = !hasMultimodalCameras || sensorScope !== "camera" || Boolean(sensorRole);
   const requiresOverwriteConfirm = conflictPolicy === "overwrite";
   const canStart =
     !readOnly &&
     targetValid &&
     scopeValid &&
+    sensorValid &&
     (!requiresOverwriteConfirm || confirmOverwriteAll) &&
     !createMutation.isPending;
   const activePolicyMeta = policies.find((item) => item.value === conflictPolicy) ?? policies[0];
+  const activeSensorScopeMeta =
+    SENSOR_SCOPE_OPTIONS.find((item) => item.value === sensorScope) ?? SENSOR_SCOPE_OPTIONS[0];
   const supportsInterpolation =
     !selectedGeometryType || INTERPOLATABLE_GEOMETRY_TYPES.has(selectedGeometryType);
   const isDock = layout === "dock";
@@ -335,11 +555,17 @@ export function SceneCrossFrameWorkbench({
     createMutation.mutate({
       operation: "propagate",
       scope,
-      annotation_ids: scope === "selected" ? selectedAnnotationIds : [],
+      annotation_ids: scope === "selected" ? effectiveSelectedIds : [],
       direction,
       start_frame: range.start,
       end_frame: range.end,
       conflict_policy: conflictPolicy,
+      ...(hasMultimodalCameras
+        ? {
+            sensor_scope: sensorScope,
+            ...(sensorScope === "camera" && sensorRole ? { sensor_role: sensorRole } : {}),
+          }
+        : {}),
     });
   };
 
@@ -359,44 +585,128 @@ export function SceneCrossFrameWorkbench({
           <section className="space-y-4" aria-label="新建跨帧任务">
             <div>
               <h3 className="text-sm font-semibold text-foreground">
-                {modality === "2d" ? "传播场景标注" : "传播 3D 框"}
+                {modality === "2d"
+                  ? "传播场景标注"
+                  : hasMultimodalCameras && sensorScope === "camera"
+                    ? "传播相机 2D 标注"
+                    : hasMultimodalCameras && sensorScope === "all"
+                      ? "传播 3D 与相机 2D 标注"
+                      : "传播 3D 框"}
               </h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 从当前 F{currentFrame} 传播；每个目标帧独立提交，取消会保留已完成帧。
               </p>
             </div>
 
+            {hasMultimodalCameras && (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="cross-frame-sensor-scope"
+                    className="block text-sm text-muted-foreground"
+                  >
+                    传感器作用域
+                  </label>
+                  <select
+                    id="cross-frame-sensor-scope"
+                    data-testid="cross-frame-sensor-scope-select"
+                    aria-label="传感器作用域"
+                    aria-describedby="cross-frame-sensor-scope-hint"
+                    value={sensorScope}
+                    disabled={readOnly}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (isCrossFrameSensorScope(next)) {
+                        setSensorScope(next);
+                      }
+                    }}
+                    className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground disabled:bg-muted"
+                  >
+                    {SENSOR_SCOPE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id="cross-frame-sensor-scope-hint"
+                    className="text-xs leading-relaxed text-muted-foreground"
+                  >
+                    {activeSensorScopeMeta.hint}
+                  </p>
+                </div>
+                {sensorScope === "camera" && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="cross-frame-sensor-role"
+                      className="block text-sm text-muted-foreground"
+                    >
+                      目标相机
+                    </label>
+                    <select
+                      id="cross-frame-sensor-role"
+                      data-testid="cross-frame-sensor-role-select"
+                      aria-label="目标相机"
+                      aria-describedby="cross-frame-sensor-role-hint"
+                      value={sensorRole}
+                      disabled={readOnly}
+                      onChange={(event) => setSensorRole(event.target.value)}
+                      className="h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-2 text-sm leading-none text-foreground disabled:bg-muted"
+                    >
+                      {cameras.map((cam) => (
+                        <option key={cam.role} value={cam.role}>
+                          {cam.name || cam.role}
+                        </option>
+                      ))}
+                    </select>
+                    <p
+                      id="cross-frame-sensor-role-hint"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      仅传播该相机视角下的 2D 标注；目标帧缺少该相机时自动跳过。
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium text-foreground">对象范围</legend>
               <label className="flex min-h-(--sc-ctrl-h-md) cursor-pointer items-center justify-between rounded-md border border-border px-(--sc-ctrl-px-md) py-1 text-sm text-foreground">
-                <span>已选择对象 ({selectedAnnotationIds.length})</span>
+                <span>已选择对象 ({effectiveSelectedIds.length})</span>
                 <input
                   type="radio"
                   name="cross-frame-scope"
                   value="selected"
                   checked={scope === "selected"}
-                  disabled={selectedAnnotationIds.length === 0}
+                  disabled={effectiveSelectedIds.length === 0}
                   onChange={() => setScope("selected")}
                 />
               </label>
               <label className="flex min-h-(--sc-ctrl-h-md) cursor-pointer items-center justify-between rounded-md border border-border px-(--sc-ctrl-px-md) py-1 text-sm text-foreground">
                 <span>
                   {modality === "2d"
-                    ? `当前帧可跨帧标注 (${boxCount})`
-                    : `当前帧全部框 (${boxCount})`}
+                    ? `当前帧可跨帧标注 (${effectiveBoxCount})`
+                    : hasMultimodalCameras && sensorScope === "camera"
+                      ? `当前相机可跨帧 2D 标注 (${effectiveBoxCount})`
+                      : hasMultimodalCameras && sensorScope === "all"
+                        ? `当前帧全部 3D 与 2D 标注 (${effectiveBoxCount})`
+                        : `当前帧全部框 (${effectiveBoxCount})`}
                 </span>
                 <input
                   type="radio"
                   name="cross-frame-scope"
                   value="all"
                   checked={scope === "all"}
-                  disabled={boxCount === 0}
+                  disabled={effectiveBoxCount === 0}
                   onChange={() => setScope("all")}
                 />
               </label>
-              {modality === "2d" && excludedCount > 0 && (
+              {effectiveExcludedCount > 0 && (
                 <p className="text-xs text-muted-foreground">
-                  另有 {excludedCount} 个折线/栅格掩码标注不参与跨帧传播。
+                  {modality === "2d"
+                    ? `另有 ${effectiveExcludedCount} 个折线/栅格掩码标注不参与跨帧传播。`
+                    : `另有 ${effectiveExcludedCount} 个折线标注不参与跨帧传播。`}
                 </p>
               )}
             </fieldset>
@@ -472,7 +782,7 @@ export function SceneCrossFrameWorkbench({
                   className="space-y-2 rounded-md border border-status-danger/30 bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
                 >
                   <p className="leading-relaxed">
-                    {modality === "2d"
+                    {effectivePolicyModality === "2d"
                       ? "高风险覆盖：将覆盖人工确认的关键帧与导入样本标注。"
                       : "高风险覆盖：将覆盖人工确认的关键帧与导入样本框，已关联的 2D 相机框不会同步更新。"}
                   </p>
@@ -484,7 +794,7 @@ export function SceneCrossFrameWorkbench({
                       className="mt-0.5"
                     />
                     <span>
-                      {modality === "2d"
+                      {effectivePolicyModality === "2d"
                         ? "我已确认覆盖目标帧中的关键帧与样本标注"
                         : "我已确认覆盖目标帧中的关键帧与样本框"}
                     </span>
@@ -579,15 +889,21 @@ export function SceneCrossFrameWorkbench({
                 {jobs.map((job) => {
                   const jobActive = job.status === "pending" || job.status === "running";
                   const policyLabel = conflictPolicyBadge(job);
+                  const scopeLabel = sensorScopeBadge(job, cameraNameByRole);
                   return (
                     <article key={job.id} className="py-3 first:pt-0 last:pb-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-sans text-sm font-medium tabular-nums text-foreground">
                           {frameRange(job)}
                         </span>
                         <Badge variant={job.status === "failed" ? "warning" : "outline"}>
                           {STATUS_LABEL[job.status]}
                         </Badge>
+                        {scopeLabel && (
+                          <Badge variant="outline" data-testid="cross-frame-job-sensor-scope">
+                            {scopeLabel}
+                          </Badge>
+                        )}
                         {policyLabel && <Badge variant="outline">{policyLabel}</Badge>}
                         <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                           {job.progress_pct}%
@@ -630,18 +946,24 @@ export function SceneCrossFrameWorkbench({
                 {jobs.map((job) => {
                   const jobActive = job.status === "pending" || job.status === "running";
                   const policyLabel = conflictPolicyBadge(job);
+                  const scopeLabel = sensorScopeBadge(job, cameraNameByRole);
                   return (
                     <article
                       key={job.id}
                       className="rounded-md border border-border bg-background p-3"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-sans text-sm font-medium tabular-nums text-foreground">
                           {frameRange(job)}
                         </span>
                         <Badge variant={job.status === "failed" ? "warning" : "outline"}>
                           {STATUS_LABEL[job.status]}
                         </Badge>
+                        {scopeLabel && (
+                          <Badge variant="outline" data-testid="cross-frame-job-sensor-scope">
+                            {scopeLabel}
+                          </Badge>
+                        )}
                         {policyLabel && <Badge variant="outline">{policyLabel}</Badge>}
                         <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                           {job.progress_pct}%

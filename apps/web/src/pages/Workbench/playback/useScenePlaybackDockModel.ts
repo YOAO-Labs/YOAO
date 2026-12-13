@@ -90,6 +90,8 @@ export interface UseScenePlaybackDockModelOptions {
   emitNavigationTrace?: boolean;
   playObjectLoop?: boolean;
   onPlayObjectLoopChange?: (loop: boolean) => void;
+  activeCameraRole?: string | null;
+  activeCameraName?: string | null;
 }
 
 export interface ScenePlaybackDockResult {
@@ -131,6 +133,8 @@ export function useScenePlaybackDockModel({
   emitNavigationTrace = false,
   playObjectLoop = false,
   onPlayObjectLoopChange,
+  activeCameraRole = null,
+  activeCameraName = null,
 }: UseScenePlaybackDockModelOptions): ScenePlaybackDockResult {
   const queryClient = useQueryClient();
   const [range, setRange] = useState<{ startFrame: number; endFrame: number }>({
@@ -777,9 +781,13 @@ export function useScenePlaybackDockModel({
       } else {
         statusFrames.set(idx, { kind: "task", status: toTaskStatus(frame.task_status) });
       }
+      const cameraCount = activeCameraRole
+        ? (frame.camera_annotation_counts?.[activeCameraRole] ?? 0)
+        : undefined;
       densityBins.push({
         range: { from: idx, to: idx },
         count: frame.annotation_count ?? 0,
+        ...(activeCameraRole ? { secondaryCount: cameraCount } : {}),
       });
       for (const [className, count] of Object.entries(frame.class_counts ?? {})) {
         if (!count || count <= 0) continue;
@@ -802,7 +810,11 @@ export function useScenePlaybackDockModel({
     }
 
     result.push({ kind: "status", frames: statusFrames });
-    result.push({ kind: "density", bins: densityBins });
+    result.push({
+      kind: "density",
+      bins: densityBins,
+      ...(activeCameraRole ? { secondaryLabel: activeCameraName || activeCameraRole } : {}),
+    });
 
     for (const [className, bins] of [...classBinsByName.entries()].sort(
       ([nameA], [nameB]) =>
@@ -887,6 +899,8 @@ export function useScenePlaybackDockModel({
 
     return result;
   }, [
+    activeCameraName,
+    activeCameraRole,
     data?.frames,
     data?.tracks,
     frameCount,

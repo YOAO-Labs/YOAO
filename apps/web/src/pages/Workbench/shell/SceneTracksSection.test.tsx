@@ -175,4 +175,130 @@ describe("SceneTracksSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除当前帧标注" }));
     expect(onDeleteAnnotation).toHaveBeenCalledWith("ann-1");
   });
+
+  it("renders 3D and camera 2D modality badges, isolates same track_id per sensor, and routes camera clicks", () => {
+    const selectTrack = vi.fn();
+    const onSelectAnnotation = vi.fn();
+    const onOpenCamera2D = vi.fn();
+    const snapshot = makeSnapshot({
+      selectTrack,
+      tracks: [
+        {
+          track_id: "trk-shared",
+          class_name: "car",
+          owner_sensor_role: null,
+          spans: [{ start_frame: 0, end_frame: 5 }],
+          keyframes: [0, 2],
+        },
+        {
+          track_id: "trk-shared",
+          class_name: "car",
+          owner_sensor_role: "camera_front",
+          spans: [{ start_frame: 0, end_frame: 5 }],
+          keyframes: [2],
+        },
+        {
+          track_id: "trk-rear-off-frame",
+          class_name: "pedestrian",
+          owner_sensor_role: "camera_rear",
+          spans: [{ start_frame: 6, end_frame: 8 }],
+          keyframes: [6],
+        },
+      ],
+    });
+    const trackNumbers = new Map([
+      ["trk-shared", 1],
+      ["trk-rear-off-frame", 2],
+    ]);
+
+    render(
+      <SceneTracksSection
+        snapshot={snapshot}
+        trackNumbers={trackNumbers}
+        selectedTrackId={null}
+        frameFilter="all"
+        modality="3d"
+        cameras={[
+          { role: "camera_front", name: "前视" },
+          { role: "camera_rear", name: "后视" },
+        ]}
+        currentFrameAnnotations={[
+          {
+            id: "ann-3d",
+            task_id: "task-1",
+            project_id: "proj-1",
+            user_id: "user-1",
+            parent_prediction_id: null,
+            parent_annotation_id: null,
+            annotation_type: "box_3d",
+            class_name: "car",
+            track_id: "trk-shared",
+            sensor_role: null,
+            temporal_role: "keyframe",
+            geometry: {
+              type: "box_3d",
+              center: [1, 2, 0.5],
+              size: [4, 2, 1.5],
+              rotation: [0, 0, 0],
+            },
+            attributes: {},
+            confidence: null,
+            source: "manual",
+            is_hidden: false,
+            is_locked: false,
+            is_active: true,
+            lead_time: null,
+            ground_truth: false,
+            z_order: 0,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+          {
+            id: "ann-cam-front",
+            task_id: "task-1",
+            project_id: "proj-1",
+            user_id: "user-1",
+            parent_prediction_id: null,
+            parent_annotation_id: null,
+            annotation_type: "bbox",
+            class_name: "car",
+            track_id: "trk-shared",
+            sensor_role: "camera_front",
+            temporal_role: "keyframe",
+            geometry: { type: "bbox", x: 0.1, y: 0.2, w: 0.3, h: 0.2 },
+            attributes: {},
+            confidence: null,
+            source: "manual",
+            is_hidden: false,
+            is_locked: false,
+            is_active: true,
+            lead_time: null,
+            ground_truth: false,
+            z_order: 0,
+            version: 1,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ]}
+        onSelectAnnotation={onSelectAnnotation}
+        onOpenCamera2D={onOpenCamera2D}
+      />,
+    );
+
+    const badges = screen.getAllByTestId("scene-track-modality-badge");
+    expect(badges.map((el) => el.textContent)).toEqual(["3D 轨迹", "前视 2D 轨迹", "后视 2D 轨迹"]);
+
+    fireEvent.click(screen.getByTestId("box-list-item-ann-3d"));
+    expect(onSelectAnnotation).toHaveBeenCalledWith("ann-3d", { shift: false });
+    expect(onOpenCamera2D).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("box-list-item-ann-cam-front"));
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_front", "ann-cam-front");
+
+    const rows = screen.getAllByTestId("scene-track-row");
+    fireEvent.click(rows[2]);
+    expect(onOpenCamera2D).toHaveBeenCalledWith("camera_rear");
+    expect(selectTrack).toHaveBeenCalledWith("trk-rear-off-frame");
+  });
 });

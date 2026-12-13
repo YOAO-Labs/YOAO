@@ -58,6 +58,13 @@ export interface SecondaryInferenceResponse {
   created_children: AnnotationResponse[];
 }
 
+export type CrossFrameSensorScope = "primary" | "camera" | "all";
+
+export interface CrossFrameSensorScopeOptions {
+  sensor_scope?: CrossFrameSensorScope;
+  sensor_role?: string | null;
+}
+
 export interface PropagateResponse {
   annotation: AnnotationResponse;
   motion_compensated: boolean;
@@ -495,22 +502,48 @@ export const tasksApi = {
     annotationId: string,
     targetTaskId: string,
     overridePsr?: Record<string, unknown> | null,
+    sensorOptions?: CrossFrameSensorScopeOptions,
   ) =>
     apiClient.post<PropagateResponse>(
       `/tasks/${taskId}/annotations/${annotationId}/propagate-to-task`,
-      { target_task_id: targetTaskId, override_psr: overridePsr ?? null },
+      {
+        target_task_id: targetTaskId,
+        override_psr: overridePsr ?? null,
+        ...(sensorOptions?.sensor_scope ? { sensor_scope: sensorOptions.sensor_scope } : {}),
+        ...(sensorOptions?.sensor_role !== undefined
+          ? { sensor_role: sensorOptions.sensor_role }
+          : {}),
+      },
     ),
 
-  propagateBatch: (taskId: string, targetTaskId: string, annotationIds?: string[]) =>
+  propagateBatch: (
+    taskId: string,
+    targetTaskId: string,
+    annotationIds?: string[],
+    sensorOptions?: CrossFrameSensorScopeOptions,
+  ) =>
     apiClient.post<PropagateBatchResponse>(`/tasks/${taskId}/annotations/propagate-batch`, {
       target_task_id: targetTaskId,
       annotation_ids: annotationIds ?? null,
+      ...(sensorOptions?.sensor_scope ? { sensor_scope: sensorOptions.sensor_scope } : {}),
+      ...(sensorOptions?.sensor_role !== undefined
+        ? { sensor_role: sensorOptions.sensor_role }
+        : {}),
     }),
 
-  interpolateRange: (taskId: string, trackId: string, toTaskId: string) =>
+  interpolateRange: (
+    taskId: string,
+    trackId: string,
+    toTaskId: string,
+    sensorOptions?: CrossFrameSensorScopeOptions,
+  ) =>
     apiClient.post<InterpolateRangeResponse>(`/tasks/${taskId}/annotations/interpolate-range`, {
       track_id: trackId,
       to_task_id: toTaskId,
+      ...(sensorOptions?.sensor_scope ? { sensor_scope: sensorOptions.sensor_scope } : {}),
+      ...(sensorOptions?.sensor_role !== undefined
+        ? { sensor_role: sensorOptions.sensor_role }
+        : {}),
     }),
 
   getVideoFrameTimetable: (id: string, params?: VideoFrameTimetableParams, init?: RequestInit) => {

@@ -61,6 +61,8 @@ export interface ThreeDPlaybackDockProps {
   playObjectLoop?: boolean;
   onPlayObjectLoopChange?: (loop: boolean) => void;
   onOpenTrackWorkbench?: (request?: TrackWorkbenchOpenRequest) => void;
+  activeCameraRole?: string | null;
+  activeCameraName?: string | null;
 }
 
 export function ThreeDPlaybackDock({
@@ -94,6 +96,8 @@ export function ThreeDPlaybackDock({
   playObjectLoop = false,
   onPlayObjectLoopChange,
   onOpenTrackWorkbench,
+  activeCameraRole = null,
+  activeCameraName = null,
 }: ThreeDPlaybackDockProps) {
   const [localLayout, setLocalLayout] = useState<PlaybackDockLayout>(
     dockPreference ?? DEFAULT_PLAYBACK_DOCK_LAYOUT,
@@ -134,6 +138,8 @@ export function ThreeDPlaybackDock({
     emitNavigationTrace: true,
     playObjectLoop,
     onPlayObjectLoopChange,
+    activeCameraRole,
+    activeCameraName,
   });
 
   useEffect(() => {

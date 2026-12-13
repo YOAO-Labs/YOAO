@@ -45,6 +45,7 @@ import {
   type Geom,
   type PendingDrawing,
   type SceneTemporalScope,
+  type StickySceneTrack,
   type Tool,
 } from "../../state/useWorkbenchState";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
@@ -80,6 +81,9 @@ export interface Camera2DStageProps {
   pointPositions: Float32Array | null;
   camera2DTemporalScope: SceneTemporalScope;
   inScene: boolean;
+  playbackActive?: boolean;
+  activeStickyTrack?: StickySceneTrack | null;
+  onDetachStickyTrack?: () => void;
   readOnly: boolean;
   spacePan: boolean;
   fitTick: number;
@@ -160,6 +164,9 @@ function Camera2DStageImpl({
   pointPositions,
   camera2DTemporalScope,
   inScene,
+  playbackActive = false,
+  activeStickyTrack = null,
+  onDetachStickyTrack,
   readOnly,
   spacePan,
   fitTick,
@@ -209,7 +216,15 @@ function Camera2DStageImpl({
     [viewportStore],
   );
 
-  const cameraImage = useCameraOriginalImage(camera.image_url, { lane: "active" });
+  const prevCameraRoleRef = useRef<string>(camera.role);
+  const sameCameraRole = prevCameraRoleRef.current === camera.role;
+  const cameraImage = useCameraOriginalImage(camera.image_url, {
+    lane: "active",
+    retainPrevious: playbackActive && sameCameraRole,
+  });
+  useEffect(() => {
+    prevCameraRoleRef.current = camera.role;
+  }, [camera.role]);
 
   const createAnnotation = useCreateAnnotation(taskId, null, { includeCameraMembers: true });
   const updateAnnotation = useUpdateAnnotation(taskId, undefined, undefined, null, {
@@ -252,8 +267,11 @@ function Camera2DStageImpl({
     setEditingClass(null);
     setPolygonDraftPoints([]);
     setKeypointDraftPoints([]);
-    setLocalFitTick((value) => value + 1);
   }, [camera.role, taskId, setPolygonDraftPoints]);
+
+  useEffect(() => {
+    setLocalFitTick((value) => value + 1);
+  }, [camera.role]);
 
   useEffect(() => {
     if (!calibrated && seedMode) {
@@ -282,21 +300,31 @@ function Camera2DStageImpl({
   const imgW = stageGeom.imgW || camera.width || cameraImage.width || 0;
   const imgH = stageGeom.imgH || camera.height || cameraImage.height || 0;
 
+  const matchedStickyTrack =
+    inScene &&
+    camera2DTemporalScope === "track" &&
+    activeStickyTrack &&
+    activeStickyTrack.ownerSensorRole === camera.role
+      ? activeStickyTrack
+      : null;
+
   const commitCameraAnnotationPayload = useCallback(
     async (payload: AnnotationPayload) => {
       const geomType = payload.geometry.type;
-      const temporalScope: SceneTemporalScope =
-        inScene && SCENE_TRACK_2D_GEOMETRY_TYPES.has(geomType) ? camera2DTemporalScope : "frame";
+      const supportsTrack = inScene && SCENE_TRACK_2D_GEOMETRY_TYPES.has(geomType);
+      const temporalScope: SceneTemporalScope = supportsTrack ? camera2DTemporalScope : "frame";
+      const sticky = temporalScope === "track" ? matchedStickyTrack : null;
       const fullPayload: AnnotationPayload = {
         ...payload,
+        ...(sticky ? { class_name: sticky.className, track_id: sticky.trackId } : {}),
         sensor_role: camera.role,
         sensor_visibility: "visible",
         temporal_scope: temporalScope,
       };
       const created = await createAnnotation.mutateAsync(fullPayload);
       onRecordHistory?.({ kind: "create", annotationId: created.id, payload: fullPayload });
-      onRecordRecentClass(payload.class_name);
-      onSetActiveClass(payload.class_name);
+      onRecordRecentClass(fullPayload.class_name);
+      onSetActiveClass(fullPayload.class_name);
       onSelect2DIds([created.id]);
       return created;
     },
@@ -305,6 +333,7 @@ function Camera2DStageImpl({
       camera2DTemporalScope,
       createAnnotation,
       inScene,
+      matchedStickyTrack,
       onRecordHistory,
       onRecordRecentClass,
       onSelect2DIds,
@@ -326,7 +355,13 @@ function Camera2DStageImpl({
         return;
       }
       const schema = attributeSchemaForUnit(toolBindings, toolUnitId);
-      const preferredClass = classes.includes(activeClass) ? activeClass : "";
+      const stickyClass =
+        matchedStickyTrack &&
+        SCENE_TRACK_2D_GEOMETRY_TYPES.has(drawing.kind ?? "bbox") &&
+        classes.includes(matchedStickyTrack.className)
+          ? matchedStickyTrack.className
+          : "";
+      const preferredClass = stickyClass || (classes.includes(activeClass) ? activeClass : "");
       if (preferredClass) {
         const defaults = creationAttributeDefaults(schema, preferredClass);
         const missing = getMissingRequired(schema, preferredClass, defaults);
@@ -376,7 +411,15 @@ function Camera2DStageImpl({
         },
       });
     },
-    [activeClass, commitCameraAnnotationPayload, pushToast, readOnly, taskId, toolBindings],
+    [
+      activeClass,
+      commitCameraAnnotationPayload,
+      matchedStickyTrack,
+      pushToast,
+      readOnly,
+      taskId,
+      toolBindings,
+    ],
   );
 
   const handleCommitDrawing = useCallback(
@@ -863,6 +906,11 @@ function Camera2DStageImpl({
         if (selected2DIds.length > 0) {
           event.preventDefault();
           onSelect2DIds([]);
+          return;
+        }
+        if (matchedStickyTrack && onDetachStickyTrack) {
+          event.preventDefault();
+          onDetachStickyTrack();
         }
         return;
       }
@@ -966,6 +1014,8 @@ function Camera2DStageImpl({
     imgH,
     imgW,
     keypointDraftPoints.length,
+    matchedStickyTrack,
+    onDetachStickyTrack,
     onSelect2DIds,
     pendingDrawing,
     polygonDraftPoints.length,
@@ -1429,6 +1479,8 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.pointPositions === next.pointPositions &&
     prev.camera2DTemporalScope === next.camera2DTemporalScope &&
     prev.inScene === next.inScene &&
+    prev.playbackActive === next.playbackActive &&
+    prev.activeStickyTrack === next.activeStickyTrack &&
     prev.readOnly === next.readOnly &&
     prev.spacePan === next.spacePan &&
     prev.fitTick === next.fitTick &&

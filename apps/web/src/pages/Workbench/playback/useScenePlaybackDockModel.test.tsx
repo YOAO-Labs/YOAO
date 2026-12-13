@@ -166,4 +166,72 @@ describe("useScenePlaybackDockModel", () => {
       vi.useRealTimers();
     }
   });
+
+  it("populates secondary per-frame 2D camera density counts when an active camera role is provided", () => {
+    const base = timeline();
+    useSceneTimelineMock.mockReturnValue({
+      ...base,
+      data: {
+        ...base.data,
+        frames: [
+          {
+            ...base.data.frames[0],
+            annotation_count: 2,
+            camera_annotation_counts: { camera_front: 1, camera_rear: 3 },
+          },
+          {
+            ...base.data.frames[1],
+            annotation_count: 0,
+            camera_annotation_counts: { camera_front: 4 },
+          },
+          {
+            ...base.data.frames[2],
+            annotation_count: 1,
+            camera_annotation_counts: { camera_rear: 2 },
+          },
+        ],
+      },
+    });
+
+    const { result, rerender } = renderHook(
+      ({ role, name }: { role: string | null; name: string | null }) =>
+        useScenePlaybackDockModel({
+          taskId: "task-0",
+          trackId: null,
+          activeCameraRole: role,
+          activeCameraName: name,
+          onNavigateFrame: async () => true,
+          mediaAdapter,
+        }),
+      {
+        initialProps: { role: "camera_front" as string | null, name: "前视" as string | null },
+        wrapper: createWrapper(),
+      },
+    );
+
+    expect(result.current.source?.kind).toBe("ready");
+    if (result.current.source?.kind !== "ready") return;
+    const densityLane = result.current.source.model.lanes.find(
+      (lane): lane is Extract<TimelineLane, { kind: "density" }> => lane.kind === "density",
+    );
+    expect(densityLane).toBeDefined();
+    expect(densityLane?.secondaryLabel).toBe("前视");
+    expect(densityLane?.bins).toEqual([
+      { range: { from: 0, to: 0 }, count: 2, secondaryCount: 1 },
+      { range: { from: 1, to: 1 }, count: 0, secondaryCount: 4 },
+      { range: { from: 2, to: 2 }, count: 1, secondaryCount: 0 },
+    ]);
+
+    rerender({ role: null, name: null });
+    if (result.current.source?.kind !== "ready") return;
+    const densityNoCamera = result.current.source.model.lanes.find(
+      (lane): lane is Extract<TimelineLane, { kind: "density" }> => lane.kind === "density",
+    );
+    expect(densityNoCamera?.secondaryLabel).toBeUndefined();
+    expect(densityNoCamera?.bins).toEqual([
+      { range: { from: 0, to: 0 }, count: 2 },
+      { range: { from: 1, to: 1 }, count: 0 },
+      { range: { from: 2, to: 2 }, count: 1 },
+    ]);
+  });
 });

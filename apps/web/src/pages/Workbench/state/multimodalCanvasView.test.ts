@@ -11,6 +11,7 @@ import {
   enterSplitView,
   getSplitDisabledReason,
   readSessionSplitRatio,
+  resolveCanvasViewForLoadedFrame,
   selectCameraTabInView,
   switchSplitActiveSurface,
   toggleSplitView,
@@ -145,5 +146,111 @@ describe("multimodalCanvasView split state transitions", () => {
     expect(readSessionSplitRatio()).toBe(0.61);
     writeSessionSplitRatio(0.05);
     expect(readSessionSplitRatio()).toBe(SPLIT_RATIO_MIN);
+  });
+});
+
+describe("resolveCanvasViewForLoadedFrame", () => {
+  it("preserves camera-2d and split views across same-scene frame switches when the camera exists", () => {
+    const camView: MultimodalCanvasView = { mode: "camera-2d", role: "camera_front" };
+    const nextCam = resolveCanvasViewForLoadedFrame({
+      canvasView: camView,
+      previousContext: { sceneId: "scene-1", taskId: "task-1" },
+      currentTaskId: "task-2",
+      currentSceneId: "scene-1",
+      availableCameraRoles: ["camera_front", "camera_rear"],
+    });
+    expect(nextCam).toEqual({ kind: "keep" });
+
+    const splitView: MultimodalCanvasView = {
+      mode: "split",
+      role: "camera_front",
+      activeSurface: "camera-2d",
+      splitRatio: 0.55,
+    };
+    const nextSplit = resolveCanvasViewForLoadedFrame({
+      canvasView: splitView,
+      previousContext: { sceneId: "scene-1", taskId: "task-2" },
+      currentTaskId: "task-3",
+      currentSceneId: "scene-1",
+      availableCameraRoles: ["camera_front"],
+    });
+    expect(nextSplit).toEqual({ kind: "keep" });
+  });
+
+  it("silently resets to 3d when switching to a different scene or non-scene task", () => {
+    const camView: MultimodalCanvasView = { mode: "camera-2d", role: "camera_front" };
+    expect(
+      resolveCanvasViewForLoadedFrame({
+        canvasView: camView,
+        previousContext: { sceneId: "scene-1", taskId: "task-1" },
+        currentTaskId: "task-9",
+        currentSceneId: "scene-2",
+        availableCameraRoles: ["camera_front"],
+      }),
+    ).toEqual({
+      kind: "reset-context",
+      nextView: { mode: "3d" },
+    });
+
+    expect(
+      resolveCanvasViewForLoadedFrame({
+        canvasView: { mode: "split", role: "camera_front", activeSurface: "3d", splitRatio: 0.48 },
+        previousContext: { sceneId: "scene-1", taskId: "task-1" },
+        currentTaskId: "task-standalone",
+        currentSceneId: null,
+        availableCameraRoles: ["camera_front"],
+      }),
+    ).toEqual({
+      kind: "reset-context",
+      nextView: { mode: "3d" },
+    });
+  });
+
+  it("falls back to 3d with a missing-camera toast notice when the loaded frame lacks the active role", () => {
+    const camView: MultimodalCanvasView = { mode: "camera-2d", role: "camera_rear" };
+    expect(
+      resolveCanvasViewForLoadedFrame({
+        canvasView: camView,
+        previousContext: { sceneId: "scene-1", taskId: "task-1" },
+        currentTaskId: "task-2",
+        currentSceneId: "scene-1",
+        availableCameraRoles: ["camera_front"],
+      }),
+    ).toEqual({
+      kind: "fallback-missing-camera",
+      nextView: { mode: "3d" },
+      missingRole: "camera_rear",
+      message: "当前帧缺少「camera_rear」相机，已切回 3D 点云视角",
+    });
+
+    expect(
+      resolveCanvasViewForLoadedFrame({
+        canvasView: {
+          mode: "split",
+          role: "camera_rear",
+          activeSurface: "camera-2d",
+          splitRatio: 0.48,
+        },
+        previousContext: { sceneId: "scene-1", taskId: "task-1" },
+        currentTaskId: "task-2",
+        currentSceneId: "scene-1",
+        availableCameraRoles: ["camera_front"],
+      }),
+    ).toEqual({
+      kind: "fallback-missing-camera",
+      nextView: { mode: "3d" },
+      missingRole: "camera_rear",
+      message: "当前帧缺少「camera_rear」相机，已切回 3D 点云视角",
+    });
+
+    expect(
+      resolveCanvasViewForLoadedFrame({
+        canvasView: { mode: "3d" },
+        previousContext: { sceneId: "scene-1", taskId: "task-1" },
+        currentTaskId: "task-2",
+        currentSceneId: "scene-1",
+        availableCameraRoles: [],
+      }),
+    ).toEqual({ kind: "keep" });
   });
 });

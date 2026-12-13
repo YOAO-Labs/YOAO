@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { asyncJobsApi, type AsyncJob } from "@/api/asyncJobs";
+import { tasksApi } from "@/api/tasks";
+import type { AnnotationResponse } from "@/types";
 import { CrossFrameJobCenter, SceneCrossFrameWorkbench } from "./CrossFrameJobCenter";
 
 vi.mock("@/components/ui/LazyModal", () => ({
@@ -213,5 +215,234 @@ describe("SceneCrossFrameWorkbench non-blocking 2D dock mode", () => {
   it("enables batch interpolation for 2D bbox tracks", () => {
     renderDock2D({ selectedGeometryType: "bbox" });
     expect(screen.getByRole("button", { name: "执行插值" })).toBeEnabled();
+  });
+});
+
+describe("SceneCrossFrameWorkbench multimodal sensor_scope", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function makeCamera2DAnnotation(overrides: Partial<AnnotationResponse> = {}): AnnotationResponse {
+    return {
+      id: "ann-cam-1",
+      task_id: "task-3d-0",
+      project_id: "proj-1",
+      user_id: "user-1",
+      parent_prediction_id: null,
+      parent_annotation_id: null,
+      annotation_type: "bbox",
+      class_name: "car",
+      track_id: "trk_cam_1",
+      sensor_role: "camera_front",
+      temporal_role: "keyframe",
+      geometry: { type: "bbox", x: 0.1, y: 0.2, w: 0.25, h: 0.2 },
+      attributes: {},
+      confidence: null,
+      source: "manual",
+      is_hidden: false,
+      is_locked: false,
+      is_active: true,
+      lead_time: null,
+      ground_truth: false,
+      z_order: 0,
+      version: 1,
+      created_at: "2026-12-12T00:00:00Z",
+      updated_at: "2026-12-12T00:00:00Z",
+      ...overrides,
+    };
+  }
+
+  function renderMultimodalDock(
+    overrides: Partial<React.ComponentProps<typeof SceneCrossFrameWorkbench>> = {},
+    jobs: AsyncJob[] = [],
+  ) {
+    vi.spyOn(asyncJobsApi, "listCrossFrame").mockResolvedValue({ items: jobs, total: jobs.length });
+    const createSpy = vi
+      .spyOn(asyncJobsApi, "createCrossFrame")
+      .mockResolvedValue(
+        makeJob({ id: "job-mm-1", status: "pending", progress_pct: 0, result: {} }),
+      );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const utils = render(
+      <QueryClientProvider client={queryClient}>
+        <SceneCrossFrameWorkbench
+          active
+          layout="dock"
+          modality="3d"
+          taskId="task-3d-0"
+          currentFrame={0}
+          sceneStartFrame={0}
+          sceneEndFrame={10}
+          selectedAnnotationIds={[]}
+          selectedTrackId={null}
+          selectedGeometryType={null}
+          boxCount={0}
+          cameras={[
+            { role: "camera_front", name: "前视" },
+            { role: "camera_rear", name: "后视" },
+          ]}
+          activeCameraRole="camera_front"
+          activeSurface="camera-2d"
+          cameraAnnotationsByRole={{
+            camera_front: [
+              makeCamera2DAnnotation({ id: "ann-cam-1" }),
+              makeCamera2DAnnotation({
+                id: "ann-cam-poly",
+                annotation_type: "polyline",
+                geometry: {
+                  type: "polyline",
+                  points: [
+                    [0.1, 0.1],
+                    [0.2, 0.2],
+                  ],
+                },
+              }),
+            ],
+            camera_rear: [makeCamera2DAnnotation({ id: "ann-rear-1", sensor_role: "camera_rear" })],
+          }}
+          allSelectedIds={["ann-cam-1"]}
+          readOnly={false}
+          {...overrides}
+        />
+      </QueryClientProvider>,
+    );
+    return { ...utils, createSpy };
+  }
+
+  it("defaults to camera scope on camera-2d surface, counts camera annotations when 3D boxCount is 0, and forwards sensor_scope + sensor_role", async () => {
+    const { createSpy } = renderMultimodalDock();
+
+    const scopeSelect = screen.getByTestId("cross-frame-sensor-scope-select") as HTMLSelectElement;
+    expect(scopeSelect.value).toBe("camera");
+    expect(scopeSelect).toHaveAttribute("aria-describedby");
+
+    const roleSelect = screen.getByTestId("cross-frame-sensor-role-select") as HTMLSelectElement;
+    expect(roleSelect.value).toBe("camera_front");
+
+    expect(screen.getByText("当前相机可跨帧 2D 标注 (1)")).toBeInTheDocument();
+    expect(screen.getByText("另有 1 个折线标注不参与跨帧传播。")).toBeInTheDocument();
+
+    const startBtn = screen.getByRole("button", { name: "启动任务" });
+    expect(startBtn).toBeEnabled();
+    fireEvent.click(startBtn);
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith("task-3d-0", {
+      operation: "propagate",
+      scope: "selected",
+      annotation_ids: ["ann-cam-1"],
+      direction: "forward",
+      start_frame: 1,
+      end_frame: 10,
+      conflict_policy: "skip_existing",
+      sensor_scope: "camera",
+      sensor_role: "camera_front",
+    });
+  });
+
+  it("defaults to primary on 3d surface and supports switching to all scope without sensor_role", async () => {
+    const { createSpy } = renderMultimodalDock({
+      activeSurface: "3d",
+      activeCameraRole: null,
+      boxCount: 2,
+      selectedAnnotationIds: [],
+      allSelectedIds: [],
+    });
+
+    const scopeSelect = screen.getByTestId("cross-frame-sensor-scope-select") as HTMLSelectElement;
+    expect(scopeSelect.value).toBe("primary");
+    expect(screen.queryByTestId("cross-frame-sensor-role-select")).not.toBeInTheDocument();
+
+    fireEvent.change(scopeSelect, { target: { value: "all" } });
+    expect(screen.getByText("当前帧全部 3D 与 2D 标注 (4)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "启动任务" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith("task-3d-0", {
+      operation: "propagate",
+      scope: "all",
+      annotation_ids: [],
+      direction: "forward",
+      start_frame: 1,
+      end_frame: 10,
+      conflict_policy: "skip_existing",
+      sensor_scope: "all",
+    });
+  });
+
+  it("forwards sensor_scope and sensor_role to interpolateRange and shows sensor scope badges on job history cards", async () => {
+    vi.spyOn(tasksApi, "getSceneTimeline").mockResolvedValue({
+      scene_id: "scene-1",
+      scene_name: "scene-0061",
+      current_frame_index: 0,
+      scene_start_frame: 0,
+      scene_end_frame: 10,
+      frames: [
+        {
+          frame_index: 5,
+          state: "available",
+          task_id: "task-3d-5",
+          task_status: "pending",
+          annotation_count: 1,
+        },
+      ],
+      tracks: [],
+    });
+    const interpSpy = vi.spyOn(tasksApi, "interpolateRange").mockResolvedValue({
+      annotations: [],
+      skipped_frames: [],
+      motion_compensated: false,
+    });
+
+    const camAnn = makeCamera2DAnnotation({ id: "ann-cam-1", track_id: "trk_cam_1" });
+    renderMultimodalDock(
+      {
+        selectedTrackId: "trk_cam_1",
+        selectedGeometryType: "bbox",
+        selectedAnnotation: camAnn,
+      },
+      [
+        makeJob({
+          id: "job-cam-history",
+          payload: {
+            start_frame: 1,
+            end_frame: 5,
+            direction: "forward",
+            scope: "all",
+            conflict_policy: "skip_existing",
+            sensor_scope: "camera",
+            sensor_role: "camera_front",
+          },
+        }),
+        makeJob({
+          id: "job-all-history",
+          payload: {
+            start_frame: 1,
+            end_frame: 5,
+            direction: "forward",
+            scope: "all",
+            conflict_policy: "skip_existing",
+            sensor_scope: "all",
+          },
+        }),
+      ],
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("cross-frame-job-sensor-scope")).toHaveLength(2),
+    );
+    expect(
+      screen.getAllByTestId("cross-frame-job-sensor-scope").map((el) => el.textContent),
+    ).toEqual(["前视 2D", "3D + 相机 2D"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "执行插值" }));
+    await waitFor(() => expect(interpSpy).toHaveBeenCalledTimes(1));
+    expect(interpSpy).toHaveBeenCalledWith("task-3d-0", "trk_cam_1", "task-3d-5", {
+      sensor_scope: "camera",
+      sensor_role: "camera_front",
+    });
   });
 });

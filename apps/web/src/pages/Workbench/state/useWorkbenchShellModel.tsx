@@ -87,7 +87,10 @@ import {
 import { workbenchImagePreviewUrl } from "../stage/useWorkbenchImageSource";
 import { isAIToolId, type ToolId } from "../stage/tools";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
-import { hasEnabledCamera2DToolUnits } from "../stages/three-d/multimodalAnnotations";
+import {
+  hasEnabledCamera2DToolUnits,
+  resolveCamera2DOwnershipKind,
+} from "../stages/three-d/multimodalAnnotations";
 import { videoToolUnit, videoToolEnabled } from "../stage/videoToolUnits";
 import { useRasterMaskRecords } from "../stage/shared/useRasterMaskRecords";
 import { useRasterMaskWorkerPool } from "../stage/shared/useRasterMaskWorkerPool";
@@ -940,8 +943,13 @@ export function useWorkbenchShellModel({
     if (!currentSceneMode || activeSceneTemporalScope !== "track") return null;
     const sticky = s.stickySceneTrack;
     if (!sticky || sticky.sceneId !== activeSceneId) return null;
+    const expectedOwnerRole = stageKind === "3d" && isCamera2DActive ? multimodalCameraRole : null;
+    if ((sticky.ownerSensorRole ?? null) !== expectedOwnerRole) return null;
     const existsOnCurrentFrame = (annotationsData ?? []).some(
-      (ann) => ann.is_active !== false && ann.track_id === sticky.trackId,
+      (ann) =>
+        ann.is_active !== false &&
+        (ann.track_id === sticky.trackId ||
+          (sticky.sceneTrackId != null && ann.scene_track_id === sticky.sceneTrackId)),
     );
     return existsOnCurrentFrame ? null : sticky;
   }, [
@@ -949,7 +957,10 @@ export function useWorkbenchShellModel({
     activeSceneTemporalScope,
     annotationsData,
     currentSceneMode,
+    isCamera2DActive,
+    multimodalCameraRole,
     s.stickySceneTrack,
+    stageKind,
   ]);
 
   useEffect(() => {
@@ -1068,12 +1079,14 @@ export function useWorkbenchShellModel({
   useEffect(() => {
     const pend = pendingCrossFrameSelectRef.current;
     if (!pend || currentTaskId !== pend.taskId) return;
-    if ((annotationsData ?? []).some((a) => a.id === pend.annotationId)) {
+    const candidates =
+      stageKind === "3d" ? (allTaskAnnotations ?? annotationsData ?? []) : (annotationsData ?? []);
+    if (candidates.some((a) => a.id === pend.annotationId)) {
       setSelectedId(pend.annotationId);
       pendingCrossFrameSelectRef.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotationsData, currentTaskId, setSelectedId]);
+  }, [allTaskAnnotations, annotationsData, currentTaskId, setSelectedId, stageKind]);
 
   const urlFocusHydratedRef = useRef(false);
 
@@ -1374,6 +1387,13 @@ export function useWorkbenchShellModel({
     },
     [tasks, selectTask],
   );
+  const getCrossFrameSensorOptions = useCallback(
+    () =>
+      stageKind === "3d" && isCamera2DActive && multimodalCameraRole
+        ? { sensor_scope: "camera" as const, sensor_role: multimodalCameraRole }
+        : undefined,
+    [isCamera2DActive, multimodalCameraRole, stageKind],
+  );
   const {
     pendingCrossFrameSelectRef,
     crossFramePropagate: propagateSceneFrame,
@@ -1386,6 +1406,7 @@ export function useWorkbenchShellModel({
     navigateToCrossFrameTask,
     pushToast,
     queryClient,
+    getSensorOptions: getCrossFrameSensorOptions,
   });
 
   const runSceneWrite = useCallback(
@@ -2599,8 +2620,50 @@ export function useWorkbenchShellModel({
 
   useEffect(() => {
     if (!currentSceneMode || !activeSceneId || !s.selectedId) return;
+    if (stageKind === "3d" && isCamera2DActive && multimodalCameraRole) {
+      if (s.camera2DTemporalScope !== "track") return;
+      const selected = visibleAnnotationsData.find(
+        (ann) =>
+          ann.id === s.selectedId &&
+          ann.sensor_role === multimodalCameraRole &&
+          ann.scene_track_id != null &&
+          Boolean(ann.track_id),
+      );
+      const trackId = selected?.track_id;
+      if (!selected || !trackId || !selected.scene_track_id) return;
+      const ownership = resolveCamera2DOwnershipKind(
+        selected,
+        multimodalBridge?.primarySceneTrackIds ?? new Set<string>(),
+        multimodalBridge?.primaryTrackIds,
+        multimodalBridge?.ownerSensorRoleByTrackId,
+      );
+      if (ownership !== "standalone-track") return;
+      const nextNumber = sceneTrackNumbers.get(trackId) ?? null;
+      s.setStickySceneTrack((prev) =>
+        prev &&
+        prev.sceneId === activeSceneId &&
+        prev.trackId === trackId &&
+        prev.sceneTrackId === selected.scene_track_id &&
+        prev.className === selected.class_name &&
+        prev.trackNumber === nextNumber &&
+        prev.ownerSensorRole === multimodalCameraRole
+          ? prev
+          : {
+              sceneId: activeSceneId,
+              trackId,
+              sceneTrackId: selected.scene_track_id,
+              className: selected.class_name,
+              trackNumber: nextNumber,
+              ownerSensorRole: multimodalCameraRole,
+            },
+      );
+      return;
+    }
     const selected = visibleAnnotationsData.find(
-      (ann) => ann.id === s.selectedId && Boolean(ann.track_id),
+      (ann) =>
+        ann.id === s.selectedId &&
+        Boolean(ann.track_id) &&
+        (ann.sensor_role == null || ann.sensor_role === ""),
     );
     const trackId = selected?.track_id;
     if (!selected || !trackId) return;
@@ -2609,17 +2672,31 @@ export function useWorkbenchShellModel({
       prev &&
       prev.sceneId === activeSceneId &&
       prev.trackId === trackId &&
+      (prev.sceneTrackId ?? null) === (selected.scene_track_id ?? null) &&
       prev.className === selected.class_name &&
-      prev.trackNumber === nextNumber
+      prev.trackNumber === nextNumber &&
+      (prev.ownerSensorRole ?? null) === null
         ? prev
         : {
             sceneId: activeSceneId,
             trackId,
+            sceneTrackId: selected.scene_track_id ?? null,
             className: selected.class_name,
             trackNumber: nextNumber,
+            ownerSensorRole: null,
           },
     );
-  }, [activeSceneId, currentSceneMode, s, sceneTrackNumbers, visibleAnnotationsData]);
+  }, [
+    activeSceneId,
+    currentSceneMode,
+    isCamera2DActive,
+    multimodalBridge,
+    multimodalCameraRole,
+    s,
+    sceneTrackNumbers,
+    stageKind,
+    visibleAnnotationsData,
+  ]);
 
   const sceneQueueContext = useMemo(() => {
     if (!sceneTimelineSnapshot) return null;

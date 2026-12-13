@@ -46,6 +46,7 @@ export type SceneFrameStatus =
 export interface DensityBin {
   range: FrameRange;
   count: number;
+  secondaryCount?: number;
 }
 
 export interface LabeledRange {
@@ -64,7 +65,7 @@ export interface TimelineMarker {
 
 export type TimelineLane =
   | { kind: "status"; frames: ReadonlyMap<FrameIndex, SceneFrameStatus> }
-  | { kind: "density"; bins: readonly DensityBin[] }
+  | { kind: "density"; bins: readonly DensityBin[]; secondaryLabel?: string }
   | { kind: "class"; classId: string; label: string; color: string; bins: readonly DensityBin[] }
   | {
       kind: "object";

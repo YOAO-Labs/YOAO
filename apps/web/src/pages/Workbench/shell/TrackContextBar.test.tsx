@@ -74,4 +74,40 @@ describe("TrackContextBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "延续到下帧" }));
     expect(onPropagate).toHaveBeenCalledTimes(1);
   });
+
+  it("renders camera 2D track modality badge and sticky track detach button", () => {
+    const onDetach = vi.fn();
+    render(
+      <TrackContextBar
+        testId="camera-2d-track-context-bar"
+        frameLabel="场景帧 F3/10"
+        track={{
+          numberLabel: "#4",
+          className: "pedestrian",
+          color: "#0ea5e9",
+          trackBadge: {
+            label: "前视 2D 轨迹",
+            tone: "info",
+            testId: "camera-2d-track-modality-badge",
+          },
+          stateLabel: "粘轨迹",
+          stateTone: "info",
+          stateTestId: "camera-2d-sticky-state",
+        }}
+        actions={[
+          {
+            id: "detach-sticky",
+            label: "脱离轨迹",
+            shortcut: "Esc",
+            onClick: onDetach,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("camera-2d-track-modality-badge")).toHaveTextContent("前视 2D 轨迹");
+    expect(screen.getByTestId("camera-2d-sticky-state")).toHaveTextContent("粘轨迹");
+    fireEvent.click(screen.getByRole("button", { name: "脱离轨迹" }));
+    expect(onDetach).toHaveBeenCalledTimes(1);
+  });
 });

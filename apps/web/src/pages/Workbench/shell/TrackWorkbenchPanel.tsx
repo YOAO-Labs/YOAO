@@ -1,9 +1,14 @@
 import type { ReactNode } from "react";
 
+import type { AnnotationResponse } from "@/types";
 import type { SceneTimelineSnapshot } from "../playback/sceneTrackContext";
 import type { StageKind } from "../stages/types";
-import { SceneCrossFrameWorkbench } from "../stages/three-d/CrossFrameJobCenter";
+import {
+  SceneCrossFrameWorkbench,
+  type SceneCrossFrameCameraOption,
+} from "../stages/three-d/CrossFrameJobCenter";
 import type { TrackPanelOperation } from "../stages/three-d/TrackOperationsPanel";
+import type { MultimodalActiveSurface } from "../state/useWorkbenchState";
 
 export interface TrackWorkbenchOpenRequest {
   view?: "propagate" | "track";
@@ -27,6 +32,12 @@ export interface TrackWorkbenchPanelProps {
   selectedGeometryType: string | null;
   eligibleAnnotationCount: number;
   excludedAnnotationCount: number;
+  cameras?: readonly SceneCrossFrameCameraOption[];
+  activeCameraRole?: string | null;
+  activeSurface?: MultimodalActiveSurface;
+  cameraAnnotationsByRole?: Readonly<Record<string, readonly AnnotationResponse[]>>;
+  selectedAnnotation?: AnnotationResponse | null;
+  allSelectedIds?: readonly string[];
   request: TrackWorkbenchRequest | null;
   renderVideoTrackWorkbench?: () => ReactNode;
 }
@@ -42,6 +53,12 @@ export function TrackWorkbenchPanel({
   selectedGeometryType,
   eligibleAnnotationCount,
   excludedAnnotationCount,
+  cameras,
+  activeCameraRole,
+  activeSurface,
+  cameraAnnotationsByRole,
+  selectedAnnotation,
+  allSelectedIds,
   request,
   renderVideoTrackWorkbench,
 }: TrackWorkbenchPanelProps) {
@@ -74,6 +91,12 @@ export function TrackWorkbenchPanel({
           trackNumbers={sceneTrackNumbers}
           boxCount={eligibleAnnotationCount}
           excludedCount={excludedAnnotationCount}
+          cameras={cameras}
+          activeCameraRole={activeCameraRole}
+          activeSurface={activeSurface}
+          cameraAnnotationsByRole={cameraAnnotationsByRole}
+          selectedAnnotation={selectedAnnotation}
+          allSelectedIds={allSelectedIds}
           readOnly={readOnly}
           initialView={request?.view ?? "propagate"}
           initialTrackOperation={request?.trackOperation}

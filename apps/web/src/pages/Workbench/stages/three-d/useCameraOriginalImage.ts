@@ -124,51 +124,91 @@ export function useCameraDisplayBitmap(
 
 export function useCameraOriginalImage(
   source: string | null | undefined,
-  options: { lane?: "active" | "prefetch" } = {},
+  options: { lane?: "active" | "prefetch"; retainPrevious?: boolean } = {},
 ): CameraOriginalImageState {
   const lane = options.lane ?? "active";
+  const retainPrevious = options.retainPrevious ?? false;
   const ownerKey = useOriginalAssetOwner();
   const key = JSON.stringify([ownerKey, source]);
   const syncReady = source ? getReadyCameraImageAddressSync(source) : null;
   const [result, setResult] = useState<CameraOriginalImageState>();
+  const retainedLeaseRef = useRef<{ ownerKey: string; release: () => void } | null>(null);
+  const lastReadyRef = useRef<{ ownerKey: string; state: CameraOriginalImageState } | null>(null);
+
   useEffect(() => {
-    if (!source) return;
+    if (retainedLeaseRef.current && retainedLeaseRef.current.ownerKey !== ownerKey) {
+      retainedLeaseRef.current.release();
+      retainedLeaseRef.current = null;
+    }
+    if (lastReadyRef.current && lastReadyRef.current.ownerKey !== ownerKey) {
+      lastReadyRef.current = null;
+    }
+  }, [ownerKey]);
+
+  useEffect(
+    () => () => {
+      retainedLeaseRef.current?.release();
+      retainedLeaseRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!source) {
+      retainedLeaseRef.current?.release();
+      retainedLeaseRef.current = null;
+      lastReadyRef.current = null;
+      return;
+    }
     const controller = new AbortController();
-    let release: (() => void) | undefined;
     void acquireReadyCameraImageAddress(source, controller.signal, lane).then(
       (address) => {
         if (controller.signal.aborted || ownerKey !== originalOwnerKey()) {
           address.release();
           return;
         }
-        release = address.release;
-        setResult({
+        const prev = retainedLeaseRef.current;
+        retainedLeaseRef.current = { ownerKey, release: address.release };
+        prev?.release();
+        const nextState: CameraOriginalImageState = {
           key,
           url: address.url,
           width: address.width,
           height: address.height,
           preDecoded: address.width > 0 && address.height > 0,
-        });
+        };
+        lastReadyRef.current = { ownerKey, state: nextState };
+        setResult(nextState);
       },
       () => {
-        if (!controller.signal.aborted && ownerKey === originalOwnerKey())
+        if (!controller.signal.aborted && ownerKey === originalOwnerKey()) {
           setResult({ key, failed: true });
+        }
       },
     );
     return () => {
       controller.abort();
-      release?.();
     };
   }, [key, lane, ownerKey, source]);
+
   if (result?.key === key) return result;
   if (syncReady) {
-    return {
+    const syncState: CameraOriginalImageState = {
       key,
       url: syncReady.url,
       width: syncReady.width,
       height: syncReady.height,
       preDecoded: syncReady.width > 0 && syncReady.height > 0,
     };
+    lastReadyRef.current = { ownerKey, state: syncState };
+    return syncState;
+  }
+  if (
+    retainPrevious &&
+    lastReadyRef.current?.ownerKey === ownerKey &&
+    lastReadyRef.current.state.url
+  ) {
+    return lastReadyRef.current.state;
   }
   return { key };
 }

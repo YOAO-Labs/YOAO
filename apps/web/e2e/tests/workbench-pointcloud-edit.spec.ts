@@ -340,6 +340,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       start_frame: 1,
       end_frame: 1,
       conflict_policy: "skip_existing",
+      sensor_scope: "primary",
     });
     await expect(panel.getByText("已完成", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(panel.getByText("成功 1 · 跳过 0 · 失败 0 · 过期 0")).toBeVisible();
@@ -736,7 +737,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(fatal, `console errors:\n${fatal.join("\n")}`).toEqual([]);
   });
 
-  test("放大相机拖动中心手柄 → 共享草稿预览 → 松手单次 PATCH，可撤销与取消", async ({
+  test("放大相机切换画布页签与 3D | 2D 并排分屏 → 3D 联动编辑单次 PATCH，可撤销且切换视角无误提交", async ({
     page,
     seed,
   }) => {
@@ -745,8 +746,8 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
 
-    await page.setViewportSize({ width: 2200, height: 1080 });
-    await page.goto(`/projects/${lidar.lidar_project_id}/annotate`);
+    await page.setViewportSize({ width: 1680, height: 1000 });
+    await page.goto(`/projects/${lidar.lidar_project_id}/annotate?task=${lidar.lidar_task_ids[0]}`);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
 
     const card = page.locator('[data-testid^="box-list-item-"]').first();
@@ -760,25 +761,42 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const enlargeCamera = page.getByTitle("放大相机").first();
     await expect(enlargeCamera).toBeVisible({ timeout: 10_000 });
     await enlargeCamera.click();
-    const canvas = page.getByLabel(/相机投影，拖动中心手柄微调 3D 框/);
-    await expect(canvas).toBeVisible({ timeout: 10_000 });
-    await expect
-      .poll(() => canvas.evaluate((el) => (el as HTMLCanvasElement).width))
-      .toBeGreaterThan(0);
 
-    const modalBody = page.getByTestId("camera-modal-body");
-    const expandedImage = modalBody.getByRole("img");
-    const [modalBodyBounds, expandedImageBounds] = await Promise.all([
-      modalBody.boundingBox(),
-      expandedImage.boundingBox(),
-    ]);
-    if (!modalBodyBounds || !expandedImageBounds) {
-      throw new Error("放大相机布局 boundingBox 不可用");
-    }
-    expect(expandedImageBounds.x).toBeGreaterThanOrEqual(modalBodyBounds.x);
-    expect(expandedImageBounds.x + expandedImageBounds.width).toBeLessThanOrEqual(
-      modalBodyBounds.x + modalBodyBounds.width,
+    await expect(page.getByTestId("camera-modal-body")).toHaveCount(0);
+    const cameraStage = page.getByTestId("camera-2d-stage");
+    await expect(cameraStage).toBeVisible({ timeout: 10_000 });
+    await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_front");
+    await expect(page.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
+      "data-canvas-mode",
+      "camera-2d",
     );
+
+    const splitToggle = page.getByTestId("multimodal-split-toggle");
+    await expect(splitToggle).toBeEnabled();
+    await splitToggle.click();
+
+    const splitContainer = page.getByTestId("multimodal-canvas-split-container");
+    await expect(splitContainer).toHaveAttribute("data-canvas-mode", "split");
+    const pane3d = page.getByTestId("multimodal-split-pane-3d");
+    const pane2d = page.getByTestId("multimodal-split-pane-2d");
+    await expect(pane3d).toBeVisible();
+    await expect(pane2d).toBeVisible();
+    const [containerBounds, pane2dBounds] = await Promise.all([
+      splitContainer.boundingBox(),
+      pane2d.boundingBox(),
+    ]);
+    if (!containerBounds || !pane2dBounds) {
+      throw new Error("并排分屏布局 boundingBox 不可用");
+    }
+    expect(pane2dBounds.x).toBeGreaterThanOrEqual(containerBounds.x);
+    expect(pane2dBounds.x + pane2dBounds.width).toBeLessThanOrEqual(
+      containerBounds.x + containerBounds.width + 1,
+    );
+
+    await pane3d.click({ position: { x: 24, y: 24 } });
+    await expect(pane3d).toHaveAttribute("data-surface-active", "true");
+    await card.click({ position: { x: 12, y: 16 } });
+    await expect(cx).toHaveValue("1");
 
     const patches: Array<{
       geometry?: { type?: string; center?: number[]; size?: number[]; rotation?: number[] };
@@ -789,78 +807,30 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       }
     });
 
-    const bounds = await canvas.boundingBox();
-    if (!bounds) throw new Error("放大相机 canvas boundingBox 不可用");
-    const handleX = bounds.x + bounds.width * (420 / 640);
-    const handleY = bounds.y + bounds.height * 0.5;
-
-    await page.mouse.move(handleX, handleY);
-    await page.mouse.down();
-    await page.mouse.move(handleX + 64, handleY, { steps: 8 });
-
-    expect(patches, "pointerup 前不得提交 PATCH").toHaveLength(0);
-    await expect.poll(async () => Number(await cx.inputValue())).toBeGreaterThan(1.2);
-
-    await page.mouse.up();
+    await cx.fill("1.5");
+    await cx.press("Enter");
     await expect.poll(() => patches.length).toBe(1);
-    await page.waitForTimeout(350);
-    expect(patches, `中心手柄松手后只能保存一次: ${JSON.stringify(patches)}`).toHaveLength(1);
+    await page.waitForTimeout(250);
+    expect(patches, `编辑提交后只能保存一次: ${JSON.stringify(patches)}`).toHaveLength(1);
     expect(patches[0].geometry?.type).toBe("box_3d");
-    expect(patches[0].geometry?.center?.[0]).toBeGreaterThan(1.2);
+    expect(patches[0].geometry?.center?.[0]).toBeCloseTo(1.5, 5);
     expect(patches[0].geometry?.center?.[1]).toBeCloseTo(0, 5);
     expect(patches[0].geometry?.center?.[2]).toBeCloseTo(1, 5);
     expect(patches[0].geometry?.size).toEqual([4, 2, 1.5]);
     expect(patches[0].geometry?.rotation).toEqual([0, 0, 0]);
 
+    await pane3d.click({ position: { x: 24, y: 24 } });
     await page.keyboard.press("Control+z");
     await expect.poll(() => patches.length).toBe(2);
     expect(patches[1].geometry?.center).toEqual([1, 0, 1]);
     await expect(cx).toHaveValue("1");
 
-    await page.mouse.move(handleX, handleY);
-    await page.mouse.down();
-    await page.mouse.move(bounds.x + bounds.width + 24, handleY, { steps: 6 });
-    await expect(cx).toHaveValue("1");
-    await page.mouse.up();
-    expect(patches, "拖出画布取消不得新增 PATCH").toHaveLength(2);
-
-    if ((await canvas.count()) === 0) await page.getByTitle("放大相机").first().click();
-    const switchCanvas = page.getByLabel(/^front 相机投影，拖动中心手柄微调 3D 框/);
-    await expect(switchCanvas).toBeVisible();
-    const switchBounds = await switchCanvas.boundingBox();
-    if (!switchBounds) throw new Error("切换相机前 canvas boundingBox 不可用");
-    const switchHandleX = switchBounds.x + switchBounds.width * (420 / 640);
-    const switchHandleY = switchBounds.y + switchBounds.height * 0.5;
-    await page.mouse.move(switchHandleX, switchHandleY);
-    await page.mouse.down();
-    await page.mouse.move(switchHandleX + 32, switchHandleY, { steps: 4 });
-    await page.getByTitle("下一视角").evaluate((button) => (button as HTMLButtonElement).click());
-    await expect(cx).toHaveValue("1");
-    await page.mouse.up();
-    expect(patches, "拖动中切换相机不得新增 PATCH").toHaveLength(2);
-
-    if ((await canvas.count()) === 0) {
-      await page.getByTitle("放大相机").first().click();
-    } else {
-      await page.getByTitle("上一视角").click();
-    }
-    const restoredCanvas = page.getByLabel(/^front 相机投影，拖动中心手柄微调 3D 框/);
-    await expect(restoredCanvas).toBeVisible();
-    await page.waitForTimeout(100);
-    const restoredBounds = await restoredCanvas.boundingBox();
-    if (!restoredBounds) throw new Error("切回 front 后放大相机 canvas boundingBox 不可用");
-    const restoredHandleX = restoredBounds.x + restoredBounds.width * (420 / 640);
-    const restoredHandleY = restoredBounds.y + restoredBounds.height * 0.5;
-    await page.mouse.move(restoredHandleX, restoredHandleY);
-    await page.mouse.down();
-    await page.mouse.move(restoredHandleX - 48, restoredHandleY, { steps: 6 });
-    await expect.poll(async () => Number(await cx.inputValue())).toBeLessThan(0.9);
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: /关闭/ })).toBeVisible();
-    await expect(cx).toHaveValue("1");
-    await page.mouse.up();
+    await page.getByTestId("multimodal-tab-camera_side").click();
+    await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_side");
+    await page.getByTestId("multimodal-tab-camera_front").click();
+    await expect(cameraStage).toHaveAttribute("data-camera-role", "camera_front");
     await page.waitForTimeout(200);
-    expect(patches, "Escape 取消不得新增 PATCH").toHaveLength(2);
+    expect(patches, "切换相机页签不得新增 PATCH").toHaveLength(2);
   });
 
   test("相机种框一次激活 → 连续创建两个框 → 保存期拒绝重复拖动", async ({ page, seed }) => {

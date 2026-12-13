@@ -1,0 +1,238 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ToolBindings } from "@/api/projects";
+import type { AnnotationPayload } from "@/api/tasks";
+import type { AnnotationResponse, PointCloudCameraOut } from "@/types";
+import type { StickySceneTrack } from "../../state/useWorkbenchState";
+
+const mutateAsyncMock = vi.fn();
+const updateMutateMock = vi.fn();
+const deleteMutateMock = vi.fn();
+
+vi.mock("@/hooks/useTasks", () => ({
+  useCreateAnnotation: () => ({ mutateAsync: mutateAsyncMock }),
+  useUpdateAnnotation: () => ({ mutate: updateMutateMock }),
+  useDeleteAnnotation: () => ({ mutate: deleteMutateMock }),
+}));
+
+vi.mock("./useCameraOriginalImage", () => ({
+  useCameraOriginalImage: () => ({
+    key: "test-camera-image",
+    url: "blob:test-camera-image",
+    width: 1280,
+    height: 720,
+    preDecoded: true,
+  }),
+}));
+
+vi.mock("./Camera3DProjectionKonvaLayer", () => ({
+  Camera3DProjectionKonvaLayer: () => null,
+}));
+
+vi.mock("react-konva", () => ({
+  Layer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  Rect: () => null,
+}));
+
+vi.mock("../../stage/ImageStage", () => ({
+  ImageStage: ({
+    onCommitDrawing,
+  }: {
+    onCommitDrawing: (geom: { x: number; y: number; w: number; h: number }) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="mock-camera2d-finish-draw"
+      onClick={() => onCommitDrawing({ x: 0.15, y: 0.2, w: 0.25, h: 0.2 })}
+    >
+      finish-draw
+    </button>
+  ),
+}));
+
+import { Camera2DStage } from "./Camera2DStage";
+
+const CAMERA: PointCloudCameraOut = {
+  dataset_item_id: "item-cam-front",
+  role: "camera_front",
+  name: "前视",
+  image_url: "/api/v1/originals/camera-front.jpg",
+  width: 1280,
+  height: 720,
+  calibration: null,
+};
+
+const TOOL_BINDINGS: ToolBindings = {
+  bbox: {
+    enabled: true,
+    classes: [{ name: "car" }, { name: "pedestrian" }],
+    attribute_schema: { fields: [] },
+  },
+};
+
+function renderStage(overrides: Partial<React.ComponentProps<typeof Camera2DStage>> = {}) {
+  const onSelect2DIds = vi.fn();
+  const onDetachStickyTrack = vi.fn();
+  const onRecordHistory = vi.fn();
+  const utils = render(
+    <Camera2DStage
+      active
+      keyboardEnabled
+      taskId="task-frame-2"
+      projectId="proj-1"
+      camera={CAMERA}
+      tool="box"
+      activeClass="car"
+      onSetActiveClass={vi.fn()}
+      toolBindings={TOOL_BINDINGS}
+      cameraAnnotations={[]}
+      sceneBoxes={[]}
+      highlighted3DBoxIds={new Set()}
+      pointPositions={null}
+      camera2DTemporalScope="track"
+      inScene
+      readOnly={false}
+      spacePan={false}
+      fitTick={0}
+      recentClasses={[]}
+      onRecordRecentClass={vi.fn()}
+      selected2DIds={[]}
+      onSelect2DIds={onSelect2DIds}
+      onDetachStickyTrack={onDetachStickyTrack}
+      onRecordHistory={onRecordHistory}
+      {...overrides}
+    />,
+  );
+  return { ...utils, onSelect2DIds, onDetachStickyTrack, onRecordHistory };
+}
+
+describe("Camera2DStage sticky 2D camera track", () => {
+  beforeEach(() => {
+    mutateAsyncMock.mockReset();
+    updateMutateMock.mockReset();
+    deleteMutateMock.mockReset();
+    mutateAsyncMock.mockImplementation(
+      async (payload: AnnotationPayload) =>
+        ({
+          id: "ann-created-2d",
+          task_id: "task-frame-2",
+          project_id: "proj-1",
+          user_id: "user-1",
+          parent_prediction_id: null,
+          parent_annotation_id: null,
+          annotation_type: "bbox",
+          class_name: payload.class_name,
+          track_id: payload.track_id ?? "trk_new",
+          sensor_role: payload.sensor_role ?? "camera_front",
+          geometry: payload.geometry,
+          attributes: payload.attributes ?? {},
+          confidence: null,
+          source: "manual",
+          is_hidden: false,
+          is_locked: false,
+          is_active: true,
+          lead_time: null,
+          ground_truth: false,
+          z_order: 0,
+          version: 1,
+          created_at: "2026-12-12T00:00:00Z",
+          updated_at: "2026-12-12T00:00:00Z",
+        }) satisfies AnnotationResponse,
+    );
+  });
+
+  it("continues a matching camera-owned sticky 2D track without sending scene_track_id", async () => {
+    const sticky: StickySceneTrack = {
+      sceneId: "scene-1",
+      trackId: "trk_cam_front_7",
+      sceneTrackId: "st-cam-7",
+      className: "pedestrian",
+      trackNumber: 7,
+      ownerSensorRole: "camera_front",
+    };
+
+    renderStage({ activeStickyTrack: sticky });
+    fireEvent.click(screen.getByTestId("mock-camera2d-finish-draw"));
+
+    await waitFor(() => expect(mutateAsyncMock).toHaveBeenCalledTimes(1));
+    const submitted = mutateAsyncMock.mock.calls[0]?.[0] as AnnotationPayload;
+    expect(submitted.class_name).toBe("pedestrian");
+    expect(submitted.track_id).toBe("trk_cam_front_7");
+    expect(submitted.sensor_role).toBe("camera_front");
+    expect(submitted.temporal_scope).toBe("track");
+    expect(submitted.scene_track_id).toBeUndefined();
+  });
+
+  it("ignores sticky tracks owned by 3D or another camera when drawing on camera_front", async () => {
+    const otherCameraSticky: StickySceneTrack = {
+      sceneId: "scene-1",
+      trackId: "trk_cam_rear_3",
+      sceneTrackId: "st-cam-3",
+      className: "pedestrian",
+      trackNumber: 3,
+      ownerSensorRole: "camera_rear",
+    };
+
+    renderStage({ activeStickyTrack: otherCameraSticky });
+    fireEvent.click(screen.getByTestId("mock-camera2d-finish-draw"));
+
+    await waitFor(() => expect(mutateAsyncMock).toHaveBeenCalledTimes(1));
+    const submitted = mutateAsyncMock.mock.calls[0]?.[0] as AnnotationPayload;
+    expect(submitted.class_name).toBe("car");
+    expect(submitted.track_id).toBeUndefined();
+    expect(submitted.sensor_role).toBe("camera_front");
+    expect(submitted.temporal_scope).toBe("track");
+  });
+
+  it("detaches matching sticky 2D track on Escape only after selection is empty", () => {
+    const sticky: StickySceneTrack = {
+      sceneId: "scene-1",
+      trackId: "trk_cam_front_7",
+      sceneTrackId: "st-cam-7",
+      className: "pedestrian",
+      trackNumber: 7,
+      ownerSensorRole: "camera_front",
+    };
+
+    const { rerender, onSelect2DIds, onDetachStickyTrack } = renderStage({
+      activeStickyTrack: sticky,
+      selected2DIds: ["ann-existing"],
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onSelect2DIds).toHaveBeenCalledWith([]);
+    expect(onDetachStickyTrack).not.toHaveBeenCalled();
+
+    rerender(
+      <Camera2DStage
+        active
+        keyboardEnabled
+        taskId="task-frame-2"
+        projectId="proj-1"
+        camera={CAMERA}
+        tool="box"
+        activeClass="car"
+        onSetActiveClass={vi.fn()}
+        toolBindings={TOOL_BINDINGS}
+        cameraAnnotations={[]}
+        sceneBoxes={[]}
+        highlighted3DBoxIds={new Set()}
+        pointPositions={null}
+        camera2DTemporalScope="track"
+        inScene
+        readOnly={false}
+        spacePan={false}
+        fitTick={0}
+        recentClasses={[]}
+        onRecordRecentClass={vi.fn()}
+        selected2DIds={[]}
+        onSelect2DIds={onSelect2DIds}
+        activeStickyTrack={sticky}
+        onDetachStickyTrack={onDetachStickyTrack}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onDetachStickyTrack).toHaveBeenCalledTimes(1);
+  });
+});

@@ -187,3 +187,49 @@ export function writeSessionSplitRatio(ratio: number): void {
     return;
   }
 }
+
+export interface CanvasViewFrameContext {
+  taskId: string | null;
+  sceneId: string | null;
+}
+
+export type CanvasViewFrameTransition =
+  | { kind: "keep" }
+  | { kind: "reset-context"; nextView: { mode: "3d" } }
+  | {
+      kind: "fallback-missing-camera";
+      nextView: { mode: "3d" };
+      missingRole: string;
+      message: string;
+    };
+
+export function resolveCanvasViewForLoadedFrame(params: {
+  canvasView: MultimodalCanvasView;
+  previousContext: CanvasViewFrameContext | null;
+  currentTaskId: string;
+  currentSceneId: string | null;
+  availableCameraRoles: readonly string[];
+}): CanvasViewFrameTransition {
+  const { canvasView, previousContext, currentTaskId, currentSceneId, availableCameraRoles } =
+    params;
+  if (canvasView.mode === "3d") {
+    return { kind: "keep" };
+  }
+  if (previousContext && previousContext.taskId !== currentTaskId) {
+    const sameScene =
+      previousContext.sceneId !== null && previousContext.sceneId === currentSceneId;
+    if (!sameScene) {
+      return { kind: "reset-context", nextView: { mode: "3d" } };
+    }
+  }
+  const role = canvasView.role;
+  if (!availableCameraRoles.includes(role)) {
+    return {
+      kind: "fallback-missing-camera",
+      nextView: { mode: "3d" },
+      missingRole: role,
+      message: `当前帧缺少「${role}」相机，已切回 3D 点云视角`,
+    };
+  }
+  return { kind: "keep" };
+}

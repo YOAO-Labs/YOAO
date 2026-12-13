@@ -108,6 +108,7 @@ export interface AsyncJobListParams {
 }
 
 export type CrossFrameConflictPolicy = NonNullable<GeneratedCrossFrameJobCreate["conflict_policy"]>;
+export type CrossFrameSensorScope = NonNullable<GeneratedCrossFrameJobCreate["sensor_scope"]>;
 
 export interface CrossFrameJobCreate {
   operation: "propagate";
@@ -117,6 +118,8 @@ export interface CrossFrameJobCreate {
   start_frame: number;
   end_frame: number;
   conflict_policy: CrossFrameConflictPolicy;
+  sensor_scope?: CrossFrameSensorScope;
+  sensor_role?: string | null;
 }
 
 export const asyncJobsApi = {

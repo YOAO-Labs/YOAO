@@ -115,4 +115,33 @@ describe("TrackWorkbenchPanel", () => {
     );
     expect(screen.getByText("视频轨迹工作区")).toBeInTheDocument();
   });
+
+  it("forwards multimodal camera context into SceneCrossFrameWorkbench", () => {
+    renderWithQuery(
+      <TrackWorkbenchPanel
+        stageKind="3d"
+        taskId="task-3d-mm"
+        readOnly={false}
+        sceneTimeline={SAMPLE_TIMELINE}
+        sceneTrackNumbers={new Map()}
+        selectedAnnotationIds={[]}
+        selectedTrackId={null}
+        selectedGeometryType={null}
+        eligibleAnnotationCount={0}
+        excludedAnnotationCount={0}
+        cameras={[
+          { role: "camera_front", name: "前视" },
+          { role: "camera_rear", name: "后视" },
+        ]}
+        activeCameraRole="camera_front"
+        activeSurface="camera-2d"
+        cameraAnnotationsByRole={{ camera_front: [] }}
+        request={null}
+      />,
+    );
+    const scopeSelect = screen.getByTestId("cross-frame-sensor-scope-select") as HTMLSelectElement;
+    const roleSelect = screen.getByTestId("cross-frame-sensor-role-select") as HTMLSelectElement;
+    expect(scopeSelect.value).toBe("camera");
+    expect(roleSelect.value).toBe("camera_front");
+  });
 });

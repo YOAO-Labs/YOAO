@@ -32,11 +32,14 @@ export {
   getSplitDisabledReason,
   isSameMultimodalCanvasView,
   readSessionSplitRatio,
+  resolveCanvasViewForLoadedFrame,
   selectCameraTabInView,
   switchSplitActiveSurface,
   toggleSplitView,
   updateSplitRatio,
   writeSessionSplitRatio,
+  type CanvasViewFrameContext,
+  type CanvasViewFrameTransition,
   type MultimodalActiveSurface,
   type MultimodalCanvasView,
 } from "./multimodalCanvasView";
@@ -88,8 +91,10 @@ export const CAMERA_2D_VECTOR_TOOLS = new Set<Tool>([
 export interface StickySceneTrack {
   sceneId: string;
   trackId: string;
+  sceneTrackId?: string | null;
   className: string;
   trackNumber?: number | null;
+  ownerSensorRole?: string | null;
 }
 
 export const SCENE_TRACK_IMAGE_TOOLS = new Set<Tool>([

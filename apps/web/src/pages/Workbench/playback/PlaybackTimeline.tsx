@@ -247,7 +247,14 @@ export function PlaybackTimeline({
     {
       key: "density",
       label,
-      graphics: <DensityBars bins={densityLane?.bins ?? []} unit="个标注" geometry={geometry} />,
+      graphics: (
+        <DensityBars
+          bins={densityLane?.bins ?? []}
+          unit="个标注"
+          geometry={geometry}
+          secondaryLabel={densityLane?.secondaryLabel}
+        />
+      ),
     },
   ];
   const trackRow = (label: ReactNode): Row[] => [
@@ -281,7 +288,18 @@ export function PlaybackTimeline({
       rows = [
         ...(statusLane ? [laneRow(statusLane)] : []),
         ...annotationRow(
-          <OpenTabLabel onOpen={() => openTab("annotations")}>标注密度</OpenTabLabel>,
+          <OpenTabLabel onOpen={() => openTab("annotations")}>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate">标注密度</span>
+              {densityLane?.secondaryLabel && (
+                <span
+                  aria-hidden="true"
+                  title={`含 ${densityLane.secondaryLabel} 2D 密度`}
+                  className="size-1.5 shrink-0 rounded-full bg-status-info"
+                />
+              )}
+            </span>
+          </OpenTabLabel>,
         ),
         ...trackRow(<OpenTabLabel onOpen={() => openTab("tracks")}>轨迹密度</OpenTabLabel>),
         ...fixedLanes
@@ -882,7 +900,14 @@ function LaneGraphics({ lane, geometry }: { lane: TimelineLane; geometry: LaneGe
         </LaneSvg>
       );
     case "density":
-      return <DensityBars bins={lane.bins} unit="个标注" geometry={geometry} />;
+      return (
+        <DensityBars
+          bins={lane.bins}
+          unit="个标注"
+          geometry={geometry}
+          secondaryLabel={lane.secondaryLabel}
+        />
+      );
     case "class":
       return (
         <DensityBars
@@ -998,35 +1023,97 @@ function DensityBars({
   geometry,
   max = Math.max(1, ...bins.map((bin) => bin.count)),
   color,
+  secondaryLabel,
 }: {
   bins: readonly DensityBin[];
   unit: string;
   geometry: LaneGeometry;
   max?: number;
   color?: string;
+  secondaryLabel?: string;
 }) {
   const { x, cell } = geometry;
   const half = cell / 2;
+  const secondaryMax = secondaryLabel
+    ? Math.max(1, ...bins.map((bin) => bin.secondaryCount ?? 0))
+    : 1;
   return (
     <LaneSvg>
       {bins
-        .filter((bin) => bin.count > 0 && visible(geometry, bin.range.from, bin.range.to))
+        .filter(
+          (bin) =>
+            (bin.count > 0 || (bin.secondaryCount ?? 0) > 0) &&
+            visible(geometry, bin.range.from, bin.range.to),
+        )
         .map((bin) => {
           const x0 = x(bin.range.from) - half;
-          const h = Math.max(1, (bin.count / max) * 18);
+          const totalWidth = Math.max(x(bin.range.to) + half - x0 - 1, 1);
+          const secondaryCount = bin.secondaryCount ?? 0;
+          const hasPrimary = bin.count > 0;
+          const hasSecondary = Boolean(secondaryLabel) && secondaryCount > 0;
+          const h = hasPrimary ? Math.max(1, (bin.count / max) * 18) : 0;
+          const secondaryH = hasSecondary ? Math.max(2, (secondaryCount / secondaryMax) * 15) : 0;
+          const frameLabel =
+            bin.range.from === bin.range.to
+              ? `帧 ${bin.range.from}`
+              : `帧 ${bin.range.from}–${bin.range.to}`;
+          const titleText = secondaryLabel
+            ? `${frameLabel} · 3D: ${bin.count} · ${secondaryLabel}: ${secondaryCount}`
+            : `帧 ${bin.range.from}–${bin.range.to} · ${bin.count} ${unit}`;
+
+          if (!secondaryLabel) {
+            return (
+              <rect
+                key={bin.range.from}
+                x={x0 + 0.5}
+                y={21 - h}
+                width={totalWidth}
+                height={h}
+                fill={color}
+                fillOpacity={color ? 0.7 : undefined}
+                className={color ? undefined : "fill-muted-foreground/45"}
+              >
+                <title>{titleText}</title>
+              </rect>
+            );
+          }
+
+          const splitBars = hasPrimary && hasSecondary && totalWidth >= 4;
+          const primaryWidth = splitBars ? Math.max(1, totalWidth * 0.52) : totalWidth;
+          const secondaryX = splitBars ? x0 + 0.5 + primaryWidth : x0 + 0.5;
+          const secondaryWidth = splitBars ? Math.max(1.5, totalWidth - primaryWidth) : totalWidth;
+
           return (
-            <rect
+            <g
               key={bin.range.from}
-              x={x0 + 0.5}
-              y={21 - h}
-              width={Math.max(x(bin.range.to) + half - x0 - 1, 1)}
-              height={h}
-              fill={color}
-              fillOpacity={color ? 0.7 : undefined}
-              className={color ? undefined : "fill-muted-foreground/45"}
+              data-testid="playback-dock-density-bin"
+              data-frame={bin.range.from}
             >
-              <title>{`帧 ${bin.range.from}–${bin.range.to} · ${bin.count} ${unit}`}</title>
-            </rect>
+              <title>{titleText}</title>
+              {hasPrimary && (
+                <rect
+                  x={x0 + 0.5}
+                  y={21 - h}
+                  width={primaryWidth}
+                  height={h}
+                  fill={color}
+                  fillOpacity={color ? 0.7 : undefined}
+                  className={color ? undefined : "fill-muted-foreground/45"}
+                />
+              )}
+              {hasSecondary && (
+                <rect
+                  data-testid="playback-dock-camera-density"
+                  data-frame={bin.range.from}
+                  x={secondaryX}
+                  y={splitBars || !hasPrimary ? 21 - secondaryH : 18}
+                  width={secondaryWidth}
+                  height={splitBars || !hasPrimary ? secondaryH : 3}
+                  rx={0.5}
+                  className="fill-status-info"
+                />
+              )}
+            </g>
           );
         })}
     </LaneSvg>

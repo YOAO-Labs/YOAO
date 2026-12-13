@@ -23,6 +23,7 @@ export interface TrackContextNavTarget {
 
 export interface TrackContextTrackInfo {
   numberLabel?: string | null;
+  trackBadge?: { label: string; tone?: TrackContextTone; testId?: string } | null;
   className: string;
   shortId?: string | null;
   color: string;
@@ -131,6 +132,17 @@ export function TrackContextBar({
                 {track.numberLabel && (
                   <span className="shrink-0 font-mono text-xs leading-none font-medium text-foreground">
                     {track.numberLabel}
+                  </span>
+                )}
+                {track.trackBadge && (
+                  <span
+                    data-testid={track.trackBadge.testId}
+                    className={cn(
+                      "shrink-0 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 font-sans text-xs leading-none font-medium",
+                      TONE_CLASSES[track.trackBadge.tone ?? "muted"],
+                    )}
+                  >
+                    {track.trackBadge.label}
                   </span>
                 )}
                 <span className="max-w-32 truncate text-xs font-medium">{track.className}</span>
