@@ -322,6 +322,39 @@ describe("ClassEditor modal creation aligned with AttributeSchemaEditor", () => 
   });
 });
 
+describe("LiDAR tool configuration", () => {
+  const lidar = {
+    data_type: "lidar",
+    type_key: "lidar",
+    tool_bindings: {
+      lidar_box_3d: { enabled: true, classes: [{ name: "car" }] },
+      bbox: { enabled: true, classes: [{ name: "pedestrian" }] },
+    },
+  };
+
+  it("saves independent 3D and camera modes for a scene project", async () => {
+    const user = userEvent.setup();
+    const project = makeProject({ ...lidar, scene_mode: true });
+    render(wrap(<ClassesSection project={project} />));
+
+    await user.click(screen.getByRole("radio", { name: "仅单帧" }));
+    await user.click(screen.getByRole("tab", { name: /矩形框/ }));
+    await user.click(screen.getByRole("radio", { name: "仅轨迹" }));
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+
+    expect(mockMutate.mock.calls[0][0].tool_bindings).toMatchObject({
+      lidar_box_3d: { video_modes: { box: true, track: false } },
+      bbox: { video_modes: { box: false, track: true } },
+    });
+  });
+
+  it("explains why tracking is unavailable outside scene mode", () => {
+    render(wrap(<ClassesSection project={makeProject({ ...lidar, scene_mode: false })} />));
+    expect(screen.queryByRole("radio", { name: "仅轨迹" })).not.toBeInTheDocument();
+    expect(screen.getByText(/需要 Scene 模式/)).toBeVisible();
+  });
+});
+
 describe("ClassesSection collapsible headers", () => {
   it("starts expanded and toggles 类别 and 对象属性 sections independently", async () => {
     const user = userEvent.setup();

@@ -1,5 +1,6 @@
-import { ClassEditor, type ClassRow } from "@/pages/Projects/sections/ClassEditor";
-import type { FormState } from "../CreateProjectWizard";
+import { ClassEditor } from "@/pages/Projects/sections/ClassEditor";
+import type { FormState, UnitBindingForm } from "../CreateProjectWizard";
+import { ToolAnnotationModes } from "../ToolAnnotationModes";
 import { UnitTabs } from "./UnitTabs";
 import styles from "../CreateProjectWizard.module.css";
 
@@ -12,16 +13,12 @@ export function Step2ClassesPerUnit({
 }) {
   const activeBinding = form.unitBindings[form.activeUnit];
   const rows = activeBinding?.classRows ?? [];
-  const onChange = (next: ClassRow[]) => {
+  const patchBinding = (changes: Partial<UnitBindingForm>) => {
     setForm((s) => ({
       ...s,
       unitBindings: {
         ...s.unitBindings,
-        [s.activeUnit]: {
-          enabled: s.unitBindings[s.activeUnit]?.enabled ?? true,
-          classRows: next,
-          attributeFields: s.unitBindings[s.activeUnit]?.attributeFields ?? [],
-        },
+        [s.activeUnit]: { ...s.unitBindings[s.activeUnit]!, ...changes },
       },
     }));
   };
@@ -32,6 +29,16 @@ export function Step2ClassesPerUnit({
         不同工具的同名类是独立记录, 可以同名不同色。
       </div>
       <UnitTabs form={form} setForm={setForm} />
+      {form.dataType === "lidar" && activeBinding?.enabled && (
+        <ToolAnnotationModes
+          dataType={form.dataType}
+          sceneMode={form.sceneMode}
+          unit={form.activeUnit}
+          modes={activeBinding.videoModes}
+          disabled={false}
+          onChange={(videoModes) => patchBinding({ videoModes })}
+        />
+      )}
       {!activeBinding?.enabled ? (
         <div className={styles.sectionHint}>
           当前工具单位未启用。回到第 1 步「工具集」勾选后再来配置。
@@ -41,7 +48,7 @@ export function Step2ClassesPerUnit({
           key={form.activeUnit}
           className="min-h-0"
           value={rows}
-          onChange={onChange}
+          onChange={(classRows) => patchBinding({ classRows })}
           max={50}
           emptyHint="暂无类别（后续可在项目设置中添加）"
         />

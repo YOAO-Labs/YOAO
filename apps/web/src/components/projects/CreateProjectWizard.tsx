@@ -24,6 +24,7 @@ import {
   type ClassesConfig,
   type AttributeField,
   type AttributeSchema,
+  type ToolBinding,
   type ToolBindings,
 } from "@/api/projects";
 import { projectTemplatesApi, type ProjectTemplateOut } from "@/api/projectTemplates";
@@ -51,6 +52,7 @@ interface Props {
 
 export interface UnitBindingForm {
   enabled: boolean;
+  videoModes?: ToolBinding["video_modes"];
   classRows: ClassRow[];
   attributeFields: AttributeField[];
 }
@@ -135,6 +137,7 @@ function buildUnitBindingsFromSource(src: {
       (binding.attribute_schema as AttributeSchema | undefined)?.fields ?? [];
     base[unitId] = {
       enabled: !!binding.enabled,
+      videoModes: binding.video_modes,
       classRows,
       attributeFields,
     };
@@ -353,6 +356,9 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
       if (!ub) continue;
       tool_bindings[unitId] = {
         enabled: true,
+        ...(ub.videoModes && (form.dataType === "video" || form.sceneMode)
+          ? { video_modes: ub.videoModes }
+          : {}),
         classes: ub.classRows.map((r, i) => ({
           name: r.name,
           color: r.color,

@@ -14,9 +14,8 @@ import {
 import type { LockableField, WorkbenchConfigPatch } from "../state/useWorkbenchConfig";
 import type { VideoTool } from "../state/useWorkbenchState";
 import { ContextToolbar, type ContextToolbarAction } from "./ContextToolbar";
-import { isWorkbenchToolIconId } from "./WorkbenchToolIcon";
+import { isWorkbenchToolIconId, StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
-  StaticToolIcon,
   TOOLBAR_SELECT_CLASS,
   ToolPanelFooter,
   ToolPanelHeader,

@@ -1,7 +1,7 @@
 import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { Badge } from "@/components/ui/Badge";
-import { Icon } from "@/components/ui/Icon";
+import { StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
   isThreeDToolUnit,
   orderedToolUnitsForDataType,
@@ -60,7 +60,7 @@ export function ToolUnitTabs({
                 />
               )}
               <TabsTab value={g.id} className="gap-1.5">
-                <Icon name={g.icon} size={13} aria-hidden="true" />
+                <StaticToolIcon id={g.icon} size={16} />
                 <span>{label}</span>
                 <Badge variant={enabled ? "outline" : "default"} className="tabular-nums">
                   {enabled ? count : "未启用"}

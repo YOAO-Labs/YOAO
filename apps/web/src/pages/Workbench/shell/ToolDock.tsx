@@ -15,11 +15,12 @@ import { CAMERA_2D_VECTOR_TOOLS, SCENE_TRACK_IMAGE_TOOLS } from "../state/useWor
 import { videoToolScopeForTool, type VideoToolScope } from "../stage/videoToolUnits";
 import { splitToolDock, type ToolDockEntry, type ToolDockMetrics } from "./toolDockOverflow";
 import {
+  cameraTrackIconId,
   isWorkbenchToolIconId,
   WorkbenchToolIcon,
   type WorkbenchToolAccentGroup,
   type WorkbenchToolIconId,
-} from "./WorkbenchToolIcon";
+} from "@/components/ui/WorkbenchToolIcon";
 
 const ROOT_CLASS =
   "relative flex flex-col items-center gap-1.5 border-r border-border bg-card px-1 py-2.5";
@@ -236,7 +237,7 @@ const THREE_D_TOOLS: Array<{
   id: ThreeDTool;
   hotkey: string;
   label: string;
-  icon: IconName;
+  icon: WorkbenchToolIconId | "cursor";
   desc: string;
 }> = [
   {
@@ -250,21 +251,21 @@ const THREE_D_TOOLS: Array<{
     id: "box",
     hotkey: "B",
     label: "连续建框",
-    icon: "cube",
+    icon: "3d-box",
     desc: "单击按类别尺寸模板放框 · 拖框自动拟合 · 中键绕框旋转 · 完成后待命",
   },
   {
     id: "point-mask",
     hotkey: "P",
     label: "分割",
-    icon: "scissors",
+    icon: "3d-point-mask",
     desc: "矩形/套索/多边形框选点云生成 3D 分割 · Alt 扣减选区",
   },
   {
     id: "measure",
     hotkey: "M",
     label: "测量",
-    icon: "ruler",
+    icon: "3d-measure",
     desc: "吸附点云测量三维距离、水平距离与高差 · Enter 完成",
   },
 ];
@@ -280,6 +281,7 @@ const cn = (...parts: Array<string | false | null | undefined>) => parts.filter(
 export interface DockTool extends ToolDockEntry {
   label: string;
   icon: IconName;
+  glyph: WorkbenchToolIconId | null;
   description: string;
   hotkey?: string;
   disabledReason?: string;
@@ -295,13 +297,6 @@ function resolveDockAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGr
   return "draw";
 }
 
-function resolveThreeDIconId(id: ThreeDTool): WorkbenchToolIconId | null {
-  if (id === "box") return "3d-box";
-  if (id === "point-mask") return "3d-point-mask";
-  if (id === "measure") return "3d-measure";
-  return null;
-}
-
 function DockToolButton({
   tool,
   active,
@@ -312,7 +307,6 @@ function DockToolButton({
   video: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
-  const customId = isWorkbenchToolIconId(tool.id) ? tool.id : null;
   const button = (
     <button
       type="button"
@@ -340,9 +334,9 @@ function DockToolButton({
         tool.disabledReason && TOOL_BTN_DISABLED,
       )}
     >
-      {customId ? (
+      {tool.glyph ? (
         <WorkbenchToolIcon
-          id={customId}
+          id={tool.glyph}
           group={resolveDockAccentGroup(tool.group)}
           size={18}
           active={active}
@@ -394,7 +388,6 @@ function ThreeDToolButton({
   onSelect: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const customId = resolveThreeDIconId(tool.id);
   return (
     <Tooltip name={tool.label} desc={tool.desc} hotkey={tool.hotkey} side="right" delay={250}>
       <button
@@ -409,9 +402,9 @@ function ThreeDToolButton({
         data-testid={`three-d-tool-btn-${tool.id}`}
         className={cn(TOOL_BTN_CLASS, active ? TOOL_BTN_ACTIVE : cn(TOOL_BTN_IDLE, TOOL_BTN_HOVER))}
       >
-        {customId ? (
+        {tool.icon !== "cursor" ? (
           <WorkbenchToolIcon
-            id={customId}
+            id={tool.icon}
             group="threed"
             size={18}
             active={active}
@@ -706,7 +699,7 @@ export function ToolDock({
     const visibleThreeDTools = THREE_D_TOOLS.filter((t) => {
       const unit = unitForThreeDTool(t.id);
       if (unit && enabledToolUnits && !enabledToolUnits.has(unit)) return false;
-      if (sceneMode && !reviewMode && scope === "track") {
+      if (sceneMode && !reviewMode && onSetSceneTemporalScope && scope === "track") {
         return t.id === "select" || t.id === "box";
       }
       return true;
@@ -716,7 +709,10 @@ export function ToolDock({
           ? {
               ...t,
               label: "3D 框轨迹",
-              desc: "在轨迹模式建框 · 自动创建或粘附当前 3D 轨迹 · Alt+T 切换单帧/轨迹",
+              icon: "3d-box-track" as const,
+              desc: onSetSceneTemporalScope
+                ? "自动创建或粘附当前 3D 轨迹 · Alt+T 切换单帧/轨迹"
+                : "自动创建或粘附当前 3D 轨迹",
             }
           : {
               ...t,
@@ -801,6 +797,7 @@ export function ToolDock({
         group: t.group,
         label: t.label,
         icon: t.icon,
+        glyph: isWorkbenchToolIconId(t.id) ? t.id : null,
         hotkey: effectiveHotkey(VIDEO_TOOL_COMMAND[t.id])?.label ?? t.hotkey,
         description: (() => {
           const h = effectiveHotkey(VIDEO_TOOL_COMMAND[t.id]);
@@ -850,7 +847,7 @@ export function ToolDock({
 
   const camera2DMode = threeDMode && multimodalSurface === "camera-2d";
   const imageSceneScope: SceneTemporalScope =
-    (sceneMode || camera2DMode) && !reviewMode ? (sceneTemporalScope ?? "frame") : "frame";
+    sceneMode && !reviewMode ? (sceneTemporalScope ?? "frame") : "frame";
   const visibleTools = reviewMode
     ? ALL_TOOLS.filter((t) => t.id === "select")
     : ALL_TOOLS.filter((t) => {
@@ -892,9 +889,10 @@ export function ToolDock({
   const tools: DockTool[] = visibleTools.map((t) => {
     const descriptor = TOOL_DESCRIPTORS[t.id];
     const baseDesc = descriptor?.desc ?? "";
+    const group = groupOf(t);
     const desc =
-      sceneMode && imageSceneScope === "track" && groupOf(t) === "track"
-        ? `${baseDesc} · 轨迹模式（创建或粘附场景轨迹，Alt+T 切换单帧/轨迹）`
+      group === "track"
+        ? `${baseDesc} · 创建或粘附场景轨迹${onSetSceneTemporalScope ? "，Alt+T 切换单帧/轨迹" : ""}`
         : baseDesc;
     const supported =
       !t.requiredPrompt || !isPromptSupported || isPromptSupported(t.requiredPrompt);
@@ -908,9 +906,15 @@ export function ToolDock({
     const h = effectiveHotkey(IMAGE_TOOL_COMMAND[t.id]);
     return {
       id: t.id,
-      group: groupOf(t),
+      group,
       label: trackLabelForImageTool(t),
       icon: t.icon as IconName,
+      glyph:
+        camera2DMode && group === "track"
+          ? cameraTrackIconId(t.id)
+          : isWorkbenchToolIconId(t.id)
+            ? t.id
+            : null,
       hotkey: h ? h.label : t.hotkey.toUpperCase(),
       description: h?.alt
         ? `${desc} · 备用 ${h.alt}`
@@ -922,7 +926,7 @@ export function ToolDock({
       onSelect: () => onSetTool(t.id),
     };
   });
-  if ((sceneMode || camera2DMode) && !reviewMode && onSetSceneTemporalScope) {
+  if (sceneMode && !reviewMode && onSetSceneTemporalScope) {
     return (
       <div className="flex h-full min-h-0 shrink-0 flex-col">
         <div className="flex shrink-0 justify-center border-r border-border bg-card pt-2">

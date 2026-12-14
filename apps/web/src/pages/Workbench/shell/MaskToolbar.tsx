@@ -38,8 +38,8 @@ import {
   MASK_EDIT_BLOCK_REASON_LABELS,
   type MaskPrimaryActions,
 } from "../state/maskPrimaryActions";
+import { StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
-  StaticToolIcon,
   ToolNoticeBanner,
   ToolPanelFooter,
   ToolPanelHeader,

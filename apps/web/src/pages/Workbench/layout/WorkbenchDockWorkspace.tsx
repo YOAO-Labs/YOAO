@@ -76,6 +76,7 @@ import { createWorkbenchViewportRegions } from "./workbenchViewportRegions";
 
 export interface WorkbenchDockWorkspaceProps {
   context: WorkspaceContext;
+  trackWorkbenchAvailable: boolean;
   legacy: Parameters<typeof migrateLegacyWorkspace>[0];
   commandsRef?: Ref<WorkbenchWorkspaceCommands>;
   onStateChange?: (state: WorkbenchWorkspaceState) => void;
@@ -326,10 +327,13 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const userId = user?.id;
   const legacyAccount = useRef(userId);
   const compact = useMediaQuery("(max-width: 1024px)");
-  const availablePanels = useMemo(
-    () => PERIPHERAL_PANELS.filter((id) => panelSupportsContext(id, context)),
-    [context],
+  const supportsPanel = useCallback(
+    (id: PanelId) =>
+      (id !== "track-workbench" || props.trackWorkbenchAvailable) &&
+      panelSupportsContext(id, context),
+    [context, props.trackWorkbenchAvailable],
   );
+  const availablePanels = useMemo(() => PERIPHERAL_PANELS.filter(supportsPanel), [supportsPanel]);
   const host = useRef<HTMLDivElement>(null);
   const [renderSurface, setRenderSurface] = useState<HTMLDivElement | null>(null);
   const [targets, setTargets] = useState<Record<ThreeDPanelId, HTMLDivElement | null>>({
@@ -514,15 +518,15 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       setCameraPresentation: (mode) => run((engine) => engine.setCameraPresentation(mode)),
       applyThreeDPreset: (id) => run((engine) => engine.applyThreeDPreset(id)),
       show: (id) => {
-        if (panelSupportsContext(id, context)) run((engine) => engine.show(id), true);
+        if (supportsPanel(id)) run((engine) => engine.show(id), true);
       },
       hide: (id) => run((engine) => engine.hide(id), true),
       toggle: (id) => {
-        if (panelSupportsContext(id, context))
+        if (supportsPanel(id))
           run((engine) => (engine.isVisible(id) ? engine.hide(id) : engine.show(id)), true);
       },
     }),
-    [context, run],
+    [supportsPanel, run],
   );
   useImperativeHandle(commandsRef, () => commands, [commands]);
 

@@ -24,6 +24,7 @@ import { Minimap } from "../../stage/Minimap";
 import { isSelfIntersecting, type Pt } from "../../stage/polygonGeom";
 import { clampScale, fitAwareScaleRange } from "../../stage/shared/viewport/zoom";
 import type { KeypointDraftHandle, PolygonDraftHandle } from "../../stage/tools";
+import { lidarUnitMode } from "../../stage/lidarToolUnits";
 import { toolUnitForGeometryType, toolUnitForTool } from "../../stage/tools/toolUnits";
 import { getMissingRequired } from "../../shell/AttributeForm";
 import { ClassPickerPopover } from "../../shell/ClassPickerPopover";
@@ -69,7 +70,6 @@ import { attributeSchemaForUnit, classesForUnit } from "../../state/useToolBindi
 import { usePolygonDraftPoints } from "../../state/usePolygonDraftPoints";
 import { createImageViewportStore, type Viewport } from "../../state/useViewportTransform";
 import {
-  SCENE_TRACK_2D_GEOMETRY_TYPES,
   type EditingClass,
   type Geom,
   type PendingDrawing,
@@ -352,8 +352,8 @@ function Camera2DStageImpl({
   const commitCameraAnnotationPayload = useCallback(
     async (payload: AnnotationPayload) => {
       const geomType = payload.geometry.type;
-      const supportsTrack = inScene && SCENE_TRACK_2D_GEOMETRY_TYPES.has(geomType);
-      const temporalScope: SceneTemporalScope = supportsTrack ? camera2DTemporalScope : "frame";
+      const mode = lidarUnitMode(toolBindings, toolUnitForGeometryType(geomType), inScene);
+      const temporalScope = mode === "both" ? camera2DTemporalScope : mode;
       const sticky = temporalScope === "track" ? matchedStickyTrack : null;
       const fullPayload: AnnotationPayload = {
         ...payload,
@@ -379,6 +379,7 @@ function Camera2DStageImpl({
       onRecordRecentClass,
       onSelect2DIds,
       onSetActiveClass,
+      toolBindings,
     ],
   );
 
@@ -398,7 +399,7 @@ function Camera2DStageImpl({
       const schema = attributeSchemaForUnit(toolBindings, toolUnitId);
       const stickyClass =
         matchedStickyTrack &&
-        SCENE_TRACK_2D_GEOMETRY_TYPES.has(drawing.kind ?? "bbox") &&
+        lidarUnitMode(toolBindings, toolUnitId, inScene) !== "frame" &&
         classes.includes(matchedStickyTrack.className)
           ? matchedStickyTrack.className
           : "";
@@ -455,6 +456,7 @@ function Camera2DStageImpl({
     [
       activeClass,
       commitCameraAnnotationPayload,
+      inScene,
       matchedStickyTrack,
       pushToast,
       readOnly,

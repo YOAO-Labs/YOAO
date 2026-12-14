@@ -86,6 +86,7 @@ import {
 } from "../stage/videoStageGeometry";
 import { workbenchImagePreviewUrl } from "../stage/useWorkbenchImageSource";
 import { isAIToolId, type ToolId } from "../stage/tools";
+import { lidarToolScopes } from "../stage/lidarToolUnits";
 import { toolUnitForTool } from "../stage/tools/toolUnits";
 import {
   hasEnabledCamera2DToolUnits,
@@ -461,13 +462,6 @@ export function useWorkbenchShellModel({
   useEffect(() => {
     setCanvasView({ mode: "3d" });
   }, [projectId, setCanvasView]);
-  const currentToolForCamera2D = s.tool;
-  const setToolForCamera2D = s.setTool;
-  useEffect(() => {
-    if (isCamera2DActive && !CAMERA_2D_VECTOR_TOOLS.has(currentToolForCamera2D)) {
-      setToolForCamera2D("select");
-    }
-  }, [currentToolForCamera2D, isCamera2DActive, setToolForCamera2D]);
   const enabledToolUnits = useMemo<Set<string> | null>(() => {
     const tb = currentProject?.tool_bindings;
     if (!tb || Object.keys(tb).length === 0) return null;
@@ -915,19 +909,57 @@ export function useWorkbenchShellModel({
   const annotationsRef = useRef<AnnotationResponse[]>([]);
   annotationsRef.current = annotationsData ?? [];
   const activeSceneId = sceneTimelineSnapshot?.sceneId ?? sceneHeaderContext?.sceneId ?? null;
-  const activeSceneTemporalScope =
-    stageKind === "3d"
-      ? isCamera2DActive
-        ? s.camera2DTemporalScope
-        : s.threeDTemporalScope
-      : s.imageSceneTemporalScope;
-  const setActiveSceneTemporalScope =
-    stageKind === "3d"
-      ? isCamera2DActive
-        ? s.setCamera2DTemporalScope
-        : s.setThreeDTemporalScope
-      : s.setImageSceneTemporalScope;
-  const currentSceneMode = (stageKind === "3d" || stageKind === "image") && Boolean(activeSceneId);
+  const currentSceneMode =
+    Boolean(activeSceneId) &&
+    (stageKind === "image" || (is3DProject && !!currentProject?.scene_mode));
+  const lidarScopes = useMemo(
+    () =>
+      is3DProject
+        ? lidarToolScopes(
+            currentProject?.tool_bindings,
+            !!currentProject?.scene_mode,
+            activeSceneId,
+            s.threeDTemporalScope,
+            s.camera2DTemporalScope,
+          )
+        : null,
+    [
+      activeSceneId,
+      currentProject?.scene_mode,
+      currentProject?.tool_bindings,
+      is3DProject,
+      s.camera2DTemporalScope,
+      s.threeDTemporalScope,
+    ],
+  );
+  const activeSceneTemporalScope = lidarScopes
+    ? isCamera2DActive
+      ? lidarScopes.camera
+      : lidarScopes.threeD
+    : s.imageSceneTemporalScope;
+  const canSwitchScope = lidarScopes
+    ? isCamera2DActive
+      ? lidarScopes.canSwitchCamera
+      : lidarScopes.canSwitchThreeD
+    : currentSceneMode;
+  const setActiveSceneTemporalScope = !canSwitchScope
+    ? undefined
+    : isCamera2DActive
+      ? s.setCamera2DTemporalScope
+      : is3DProject
+        ? s.setThreeDTemporalScope
+        : s.setImageSceneTemporalScope;
+  const currentToolForCamera2D = s.tool;
+  const setToolForCamera2D = s.setTool;
+  useEffect(() => {
+    if (!isCamera2DActive || currentToolForCamera2D === "select") return;
+    if (
+      !CAMERA_2D_VECTOR_TOOLS.has(currentToolForCamera2D) ||
+      !lidarScopes?.cameraUnits.has(toolUnitForTool(currentToolForCamera2D))
+    ) {
+      setToolForCamera2D("select");
+    }
+  }, [currentToolForCamera2D, isCamera2DActive, lidarScopes, setToolForCamera2D]);
 
   useEffect(() => {
     if (!activeSceneId) {
@@ -977,6 +1009,7 @@ export function useWorkbenchShellModel({
         return;
       }
       if (
+        setActiveSceneTemporalScope &&
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -2634,8 +2667,8 @@ export function useWorkbenchShellModel({
 
   useEffect(() => {
     if (!currentSceneMode || !activeSceneId || !s.selectedId) return;
+    if (stageKind === "3d" && activeSceneTemporalScope !== "track") return;
     if (stageKind === "3d" && isCamera2DActive && multimodalCameraRole) {
-      if (s.camera2DTemporalScope !== "track") return;
       const selected = visibleAnnotationsData.find(
         (ann) =>
           ann.id === s.selectedId &&
@@ -2702,6 +2735,7 @@ export function useWorkbenchShellModel({
     );
   }, [
     activeSceneId,
+    activeSceneTemporalScope,
     currentSceneMode,
     isCamera2DActive,
     multimodalBridge,
@@ -2888,6 +2922,7 @@ export function useWorkbenchShellModel({
     sceneTimelineSnapshot,
     onSceneTimelineSnapshotChange: setSceneTimelineSnapshot,
     sceneTrackNumbers,
+    lidarScopes,
     activeSceneTemporalScope,
     onSetActiveSceneTemporalScope: setActiveSceneTemporalScope,
     multimodalSurface: stageKind === "3d" ? multimodalSurface : undefined,

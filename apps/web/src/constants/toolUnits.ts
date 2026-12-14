@@ -1,4 +1,5 @@
 import type { IconName } from "@/components/ui/Icon";
+import type { WorkbenchToolIconId } from "@/components/ui/WorkbenchToolIcon";
 
 export type ToolUnitId =
   | "bbox"
@@ -13,7 +14,7 @@ export interface ToolUnitGroupSpec {
   id: ToolUnitId;
   label: string;
   hint: string;
-  icon: IconName;
+  icon: WorkbenchToolIconId;
   tools: ReadonlyArray<string>;
   dataTypes: ReadonlyArray<ProjectDataType>;
   available: boolean;
@@ -74,12 +75,16 @@ export function isCamera2DVectorToolUnit(id: ToolUnitId): boolean {
   return CAMERA_2D_VECTOR_TOOL_UNIT_SET.has(id);
 }
 
+export function supportsSceneTrack(unit: ToolUnitId): boolean {
+  return unit === "lidar_box_3d" || (isCamera2DVectorToolUnit(unit) && unit !== "polyline");
+}
+
 export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
   {
     id: "bbox",
     label: "矩形框 (bbox)",
     hint: "拖框圈选;基础几何",
-    icon: "rect",
+    icon: "box",
     tools: ["box"],
     dataTypes: ["image", "video", "lidar"],
     available: true,
@@ -88,7 +93,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "polyline",
     label: "折线 (polyline)",
     hint: "开放折线;车道线 / 道路",
-    icon: "annotationPolyline",
+    icon: "polyline",
     tools: ["polyline"],
     dataTypes: ["image", "video", "lidar"],
     available: true,
@@ -97,7 +102,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "rotated_bbox",
     label: "旋转框 (OBB)",
     hint: "带角度矩形;遥感 / 文本 / 车辆",
-    icon: "rotatedBox",
+    icon: "rotated-box",
     tools: ["rotated-box"],
     dataTypes: ["image", "video", "lidar"],
     available: true,
@@ -106,7 +111,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "keypoint",
     label: "关键点 (keypoint)",
     hint: "命名节点 + 骨骼连线; COCO 范式姿态 / 部件标注",
-    icon: "keypoints",
+    icon: "keypoint",
     tools: ["keypoint"],
     dataTypes: ["image", "video", "lidar"],
     available: true,
@@ -115,7 +120,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "region",
     label: "区域 (polygon + mask)",
     hint: "多边形与笔刷掩码打包;实例分割",
-    icon: "annotationPolygon",
+    icon: "polygon",
     tools: ["polygon", "mask"],
     dataTypes: ["image", "video", "lidar"],
     available: true,
@@ -124,7 +129,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "lidar_box_3d",
     label: "3D 立体框",
     hint: "点云 7-DoF 立体框;车辆 / 行人 / 障碍物",
-    icon: "cube",
+    icon: "3d-box",
     tools: ["lidar_box"],
     dataTypes: ["lidar"],
     available: true,
@@ -133,7 +138,7 @@ export const TOOL_UNIT_GROUPS: ReadonlyArray<ToolUnitGroupSpec> = [
     id: "point_mask_3d",
     label: "点云分割",
     hint: "框选点云索引集合;细粒度 3D 分割",
-    icon: "scissors",
+    icon: "3d-point-mask",
     tools: ["point_mask"],
     dataTypes: ["lidar"],
     available: true,

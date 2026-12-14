@@ -8,10 +8,9 @@ import { Icon } from "@/components/ui/Icon";
 import { OpenMenuSurface } from "@/components/ui/OpenMenuSurface";
 import type { DockTool } from "./ToolDock";
 import {
-  isWorkbenchToolIconId,
   WorkbenchToolIcon,
   type WorkbenchToolAccentGroup,
-} from "./WorkbenchToolIcon";
+} from "@/components/ui/WorkbenchToolIcon";
 
 function resolveMenuAccentGroup(group: DockTool["group"]): WorkbenchToolAccentGroup {
   if (group === "ai" || group === "sam") return "ai";
@@ -75,9 +74,9 @@ export default function ToolDockMenu({
               data-testid={`tool-overflow-item-${tool.id}`}
               data-workbench-video-tool-command={video ? "" : undefined}
             >
-              {isWorkbenchToolIconId(tool.id) ? (
+              {tool.glyph ? (
                 <WorkbenchToolIcon
-                  id={tool.id}
+                  id={tool.glyph}
                   group={resolveMenuAccentGroup(tool.group)}
                   size={16}
                 />

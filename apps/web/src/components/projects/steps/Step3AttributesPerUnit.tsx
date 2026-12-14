@@ -21,8 +21,7 @@ export function Step3AttributesPerUnit({
       unitBindings: {
         ...s.unitBindings,
         [s.activeUnit]: {
-          enabled: s.unitBindings[s.activeUnit]?.enabled ?? true,
-          classRows: s.unitBindings[s.activeUnit]?.classRows ?? [],
+          ...s.unitBindings[s.activeUnit]!,
           attributeFields: next,
         },
       },

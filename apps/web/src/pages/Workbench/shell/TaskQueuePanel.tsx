@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Button } from "@/components/ui/Button";
-import { Icon, type IconName } from "@/components/ui/Icon";
+import { Icon } from "@/components/ui/Icon";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { Thumbnail } from "@/components/Thumbnail";
 import type { TaskResponse } from "@/types";
@@ -32,7 +32,7 @@ interface TaskQueuePanelProps {
   classes: string[];
   classesConfig?: ClassesConfig;
   toolLabel: string;
-  toolIcon: IconName;
+  toolIcon: ReactNode;
   activeClass: string;
   recentClasses?: string[];
   tasks: TaskResponse[];
@@ -485,7 +485,7 @@ export function TaskQueuePanel({
           <div className="flex h-(--sc-ctrl-h-sm) items-center justify-between gap-1">
             <div className="flex min-w-0 items-center gap-x-1 text-xs text-muted-foreground">
               <span className="inline-flex min-w-0 items-center gap-1 text-sm font-semibold text-foreground">
-                <Icon name={toolIcon} size={12} />
+                {toolIcon}
                 <span className="truncate" title={toolLabel}>
                   {toolLabel}
                 </span>

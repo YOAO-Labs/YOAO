@@ -148,6 +148,28 @@ describe("Camera2DStage sticky 2D camera track", () => {
     );
   });
 
+  it.each([
+    { inScene: false, box: false, track: true },
+    { inScene: true, box: true, track: false },
+  ])("keeps a frame drawing off the previous track: %o", async ({ inScene, box, track }) => {
+    renderStage({
+      inScene,
+      toolBindings: { bbox: { ...TOOL_BINDINGS.bbox, video_modes: { box, track } } },
+      activeStickyTrack: {
+        sceneId: "scene-1",
+        trackId: "trk_cam_front_7",
+        className: "pedestrian",
+        ownerSensorRole: "camera_front",
+      },
+    });
+    fireEvent.click(screen.getByTestId("mock-camera2d-finish-draw"));
+    await waitFor(() => expect(mutateAsyncMock).toHaveBeenCalledTimes(1));
+    const submitted = mutateAsyncMock.mock.calls[0][0] as AnnotationPayload;
+    expect(submitted.temporal_scope).toBe("frame");
+    expect(submitted.track_id).toBeUndefined();
+    expect(submitted.class_name).toBe("car");
+  });
+
   it("continues a matching camera-owned sticky 2D track without sending scene_track_id", async () => {
     const sticky: StickySceneTrack = {
       sceneId: "scene-1",

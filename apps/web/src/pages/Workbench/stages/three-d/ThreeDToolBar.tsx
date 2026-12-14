@@ -15,15 +15,15 @@ import {
 import { Button } from "@/components/shadcn/ui/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Icon } from "@/components/ui/Icon";
+import { StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import { ContextToolbar, type ContextToolbarAction } from "../../shell/ContextToolbar";
 import {
-  StaticToolIcon,
   ToolNoticeBanner,
   ToolPanelFooter,
   ToolPanelHeader,
   ToolPanelSection,
 } from "../../shell/workbenchToolbarChrome";
-import type { ThreeDTool } from "../../state/useWorkbenchState";
+import type { SceneTemporalScope, ThreeDTool } from "../../state/useWorkbenchState";
 import {
   summarizeMeasurement,
   type MeasurementPath,
@@ -36,6 +36,7 @@ export type ThreeDPointMaskSelectMode = "rect" | "lasso" | "polygon" | "brush";
 
 export interface ThreeDToolBarProps {
   tool: ThreeDTool;
+  boxScope?: SceneTemporalScope;
   readOnly: boolean;
   transformMode: ThreeDTransformMode;
   onSetTransformMode: (mode: ThreeDTransformMode) => void;
@@ -95,6 +96,7 @@ const SELECT_MODE_LABEL: Record<ThreeDPointMaskSelectMode, string> = {
 
 export function ThreeDToolBar({
   tool,
+  boxScope,
   readOnly,
   transformMode,
   onSetTransformMode,
@@ -302,6 +304,7 @@ export function ThreeDToolBar({
 
   if (tool === "box") {
     const resolvedBoxClass = boxPlaceClass ?? activeClass;
+    const boxIcon = boxScope === "track" ? "3d-box-track" : "3d-box";
     const creationPhase = boxCreationSaving
       ? "saving"
       : boxCreationIssue
@@ -323,7 +326,7 @@ export function ThreeDToolBar({
             data-phase={canPlaceBox ? creationPhase : undefined}
             className="inline-flex items-center gap-2 leading-none"
           >
-            <StaticToolIcon id="3d-box" group="threed" />
+            <StaticToolIcon id={boxIcon} />
             {boxCreationIssue ? (
               <span className="truncate font-medium text-status-danger" title={boxCreationIssue}>
                 {boxCreationIssue}
@@ -358,7 +361,7 @@ export function ThreeDToolBar({
         {(close) => (
           <div className="flex min-w-0 flex-col gap-3">
             <ToolPanelHeader
-              icon={<StaticToolIcon id="3d-box" group="threed" size={16} />}
+              icon={<StaticToolIcon id={boxIcon} size={16} />}
               title="3D 连续建框"
               subtitle="单击按当前类别模板落框 · 拖拽框选点云自动拟合"
               hotkey="B"

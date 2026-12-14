@@ -3712,6 +3712,7 @@ async def _build_owned_lidar(db, scope, admission_id):
         type_label="点云标注",
         type_key="lidar",
         data_type="lidar",
+        scene_mode=True,
         owner_id=admin.id,
         tool_bindings=tool_bindings,
     )

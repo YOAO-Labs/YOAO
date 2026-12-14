@@ -20,6 +20,7 @@ export type WorkbenchToolIconId =
   | "polyline-track"
   | "mask-track"
   | "3d-box"
+  | "3d-box-track"
   | "3d-point-mask"
   | "3d-measure";
 
@@ -41,12 +42,27 @@ const WORKBENCH_TOOL_ICON_IDS = new Set<string>([
   "polyline-track",
   "mask-track",
   "3d-box",
+  "3d-box-track",
   "3d-point-mask",
   "3d-measure",
 ]);
 
 export function isWorkbenchToolIconId(id: string): id is WorkbenchToolIconId {
   return WORKBENCH_TOOL_ICON_IDS.has(id);
+}
+
+export function cameraTrackIconId(tool: string): WorkbenchToolIconId | null {
+  switch (tool) {
+    case "box":
+      return "track";
+    case "polygon":
+      return "polygon-track";
+    case "rotated-box":
+    case "keypoint":
+      return tool;
+    default:
+      return null;
+  }
 }
 
 const ACCENT_BY_GROUP: Record<WorkbenchToolAccentGroup, string> = {
@@ -92,6 +108,17 @@ export interface WorkbenchToolIconProps {
   active?: boolean;
   hovered?: boolean;
   className?: string;
+}
+
+export function StaticToolIcon({
+  id,
+  group = id.startsWith("3d-") ? "threed" : "draw",
+  size = 15,
+  className,
+}: Pick<WorkbenchToolIconProps, "id" | "size" | "className"> & {
+  group?: WorkbenchToolAccentGroup;
+}) {
+  return <WorkbenchToolIcon id={id} group={group} size={size} className={className} />;
 }
 
 export function WorkbenchToolIcon({
@@ -629,6 +656,27 @@ export function WorkbenchToolIcon({
             <path d="M12 12V21.2M12 12L20 7.4M12 12L4 7.4" fill="none" stroke={accent} />
             <rect x={10.7} y={6} width={2.6} height={2.6} fill={accent} stroke="none" />
           </motion.g>
+        );
+
+      case "3d-box-track":
+        return (
+          <g>
+            <motion.path
+              d="M3 20L7 16L11 20L15 16"
+              stroke={accent}
+              animate={play ? { pathLength: [0, 1] } : { pathLength: 1 }}
+              transition={ACTION_T}
+            />
+            <rect x={1.5} y={18.5} width={3} height={3} fill={accent} />
+            <rect x={9.5} y={18.5} width={3} height={3} fill={accent} />
+            <motion.g
+              animate={play ? { x: [-5, 0], y: [3, 0] } : { x: 0, y: 0 }}
+              transition={ACTION_T}
+            >
+              <path d="M15 2L21.5 5.75V13.25L15 17L8.5 13.25V5.75Z" stroke={ink} />
+              <path d="M9 6L15 9.5L21 6M15 9.5V16.5" stroke={accent} />
+            </motion.g>
+          </g>
         );
 
       case "3d-point-mask":

@@ -1,6 +1,6 @@
 import { Tabs, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
-import { Icon } from "@/components/ui/Icon";
+import { StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
   orderedToolUnitsForDataType,
   toolUnitDisplayLabel,
@@ -34,7 +34,7 @@ export function UnitTabs({
               className={ub?.enabled ? undefined : "opacity-50"}
               title={ub?.enabled ? undefined : "未启用此工具集 (回到第 1 步可勾选)"}
             >
-              <Icon name={g.icon} size={12} />
+              <StaticToolIcon id={g.icon} size={16} />
               <span>{label}</span>
               {!ub?.enabled && <span className={styles.unitTabBadge}>未启用</span>}
             </TabsTab>

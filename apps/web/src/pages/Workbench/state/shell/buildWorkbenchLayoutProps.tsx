@@ -1,4 +1,10 @@
 import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "react";
+import {
+  cameraTrackIconId,
+  isWorkbenchToolIconId,
+  StaticToolIcon,
+} from "@/components/ui/WorkbenchToolIcon";
+import { Icon } from "@/components/ui/Icon";
 import type { AnnotationResponse, TaskResponse } from "@/types";
 import type { ProjectResponse } from "@/api/projects";
 import type { AnnotationCommentAnchor } from "@/api/comments";
@@ -25,6 +31,7 @@ import type {
 import type { ThreeDSelectionCardModel } from "../../shell/selectionCard/ThreeDSelectionCardContent";
 import type { SceneHeaderContext } from "../../playback/playbackDockModel";
 import type { SceneTimelineSnapshot } from "../../playback/sceneTrackContext";
+import type { LidarToolScopes } from "../../stage/lidarToolUnits";
 import type {
   MultimodalWorkbenchBridge,
   ThreeDHistoryBridge,
@@ -144,8 +151,9 @@ export interface BuildWorkbenchLayoutPropsParams {
   sceneTimelineSnapshot: SceneTimelineSnapshot | null;
   onSceneTimelineSnapshotChange: (snapshot: SceneTimelineSnapshot | null) => void;
   sceneTrackNumbers: ReadonlyMap<string, number>;
+  lidarScopes: LidarToolScopes | null;
   activeSceneTemporalScope: WorkbenchStoreState["threeDTemporalScope"];
-  onSetActiveSceneTemporalScope: (scope: WorkbenchStoreState["threeDTemporalScope"]) => void;
+  onSetActiveSceneTemporalScope?: (scope: WorkbenchStoreState["threeDTemporalScope"]) => void;
   multimodalSurface?: "3d" | "camera-2d";
   hasEnabledCamera2DUnits?: boolean;
   onOpenProjectToolSettings?: () => void;
@@ -403,6 +411,7 @@ export function buildWorkbenchLayoutProps(
     sceneTimelineSnapshot,
     onSceneTimelineSnapshotChange,
     sceneTrackNumbers,
+    lidarScopes,
     activeSceneTemporalScope,
     onSetActiveSceneTemporalScope,
     multimodalSurface,
@@ -528,10 +537,26 @@ export function buildWorkbenchLayoutProps(
   const { topbarActions } = modeState;
   const { continuousCreation } = selectionAndContinuous;
   const { seedCollection } = videoDomain;
+  const paletteTool = stageKind === "video" ? s.videoTool : s.tool;
+  const paletteMeta = stageKind === "video" ? videoToolMeta(s.videoTool) : TOOL_REGISTRY[s.tool];
+  const threeDPalette = stageKind === "3d" && multimodalSurface !== "camera-2d";
+  const cameraTrackIcon =
+    multimodalSurface === "camera-2d" && lidarScopes?.camera === "track" && mode !== "review"
+      ? cameraTrackIconId(s.tool)
+      : null;
+  const threeDIcon =
+    s.threeDTool === "point-mask"
+      ? "3d-point-mask"
+      : s.threeDTool === "measure"
+        ? "3d-measure"
+        : lidarScopes?.threeD === "track"
+          ? "3d-box-track"
+          : "3d-box";
 
   return {
     workspace: {
       context: `${mode}:${stageKind}`,
+      trackWorkbenchAvailable: stageKind !== "3d" || !!currentProject?.scene_mode,
       legacy: {
         layout: { ...s.workbenchLayout, leftOpen: s.leftOpen, rightOpen: s.rightOpen },
         common: s.workbenchConfig.common,
@@ -543,30 +568,24 @@ export function buildWorkbenchLayoutProps(
       open: workspaceUi.leftOpen,
       classes,
       classesConfig: stageKind === "3d" ? classesConfig : currentProject?.classes_config,
-      toolLabel:
-        stageKind === "3d" && multimodalSurface === "camera-2d"
-          ? TOOL_REGISTRY[s.tool].label
-          : stageKind === "3d"
-            ? s.threeDTool === "point-mask"
-              ? "点云分割"
-              : s.threeDTool === "measure"
-                ? "测量"
-                : "3D 框"
-            : stageKind === "video"
-              ? videoToolMeta(s.videoTool).label
-              : TOOL_REGISTRY[s.tool].label,
-      toolIcon:
-        stageKind === "3d" && multimodalSurface === "camera-2d"
-          ? TOOL_REGISTRY[s.tool].icon
-          : stageKind === "3d"
-            ? s.threeDTool === "point-mask"
-              ? "scissors"
-              : s.threeDTool === "measure"
-                ? "ruler"
-                : "cube"
-            : stageKind === "video"
-              ? videoToolMeta(s.videoTool).icon
-              : TOOL_REGISTRY[s.tool].icon,
+      toolLabel: !threeDPalette
+        ? paletteMeta.label
+        : s.threeDTool === "point-mask"
+          ? "点云分割"
+          : s.threeDTool === "measure"
+            ? "测量"
+            : lidarScopes?.threeD === "track"
+              ? "3D 框轨迹"
+              : "3D 框",
+      toolIcon: threeDPalette ? (
+        <StaticToolIcon id={threeDIcon} />
+      ) : cameraTrackIcon ? (
+        <StaticToolIcon id={cameraTrackIcon} group="track" />
+      ) : isWorkbenchToolIconId(paletteTool) ? (
+        <StaticToolIcon id={paletteTool} />
+      ) : (
+        <Icon name={paletteMeta.icon} size={14} />
+      ),
       emptyClassesBanner:
         stageKind === "3d" && multimodalSurface === "camera-2d" && !hasEnabledCamera2DUnits ? (
           <div
@@ -649,7 +668,10 @@ export function buildWorkbenchLayoutProps(
       capabilitiesLoading: aiRouting.routing.isLoading,
       reviewMode: mode === "review",
       videoMode: isVideoTask,
-      enabledToolUnits,
+      enabledToolUnits:
+        lidarScopes && multimodalSurface === "camera-2d"
+          ? lidarScopes.cameraUnits
+          : enabledToolUnits,
       aiInteractiveEnabled: currentProject?.ai_interactive_enabled,
       isVideoToolEnabled,
       videoKeypointNodeCount:
@@ -658,7 +680,9 @@ export function buildWorkbenchLayoutProps(
       multimodalSurface: stageKind === "3d" ? (multimodalSurface ?? "3d") : undefined,
       threeDTool: s.threeDTool,
       onSetThreeDTool: s.setThreeDTool,
-      sceneMode: Boolean(sceneHeaderContext || sceneTimelineSnapshot),
+      sceneMode: lidarScopes
+        ? Boolean(onSetActiveSceneTemporalScope) || activeSceneTemporalScope === "track"
+        : Boolean(sceneHeaderContext || sceneTimelineSnapshot),
       sceneTemporalScope: activeSceneTemporalScope,
       onSetSceneTemporalScope: onSetActiveSceneTemporalScope,
     },
@@ -789,7 +813,7 @@ export function buildWorkbenchLayoutProps(
         onChangeUserBoxClass: imageActions.handleStartChangeClass,
         threeDTool: s.threeDTool,
         onSetThreeDTool: s.setThreeDTool,
-        sceneTemporalScope: activeSceneTemporalScope,
+        sceneTemporalScope: lidarScopes?.threeD ?? activeSceneTemporalScope,
         activeStickySceneTrack,
         onDetachStickySceneTrack,
         onCrossFramePropagate: crossFramePropagate,
@@ -828,7 +852,7 @@ export function buildWorkbenchLayoutProps(
         onCanvasViewChange: s.setCanvasView,
         camera2DTool: s.tool,
         onSetActiveClass: s.setActiveClass,
-        camera2DTemporalScope: s.camera2DTemporalScope,
+        camera2DTemporalScope: lidarScopes?.camera,
         spacePan,
         recentClasses,
         onRecordRecentClass: recordRecentClass,

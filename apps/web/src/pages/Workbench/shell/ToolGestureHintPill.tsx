@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
 import type { ToolId } from "../stage/tools";
@@ -8,6 +8,7 @@ export interface ToolGestureHintPillProps {
   tool?: ToolId;
   videoTool?: VideoTool;
   threeDTool?: ThreeDTool;
+  cameraToolIcon?: ReactNode;
   stageKind?: "image" | "video" | "3d";
   reviewMode?: boolean;
   className?: string;
@@ -229,6 +230,7 @@ export function ToolGestureHintPill({
   tool = "select",
   videoTool,
   threeDTool,
+  cameraToolIcon,
   stageKind = "image",
   reviewMode,
   className,
@@ -260,7 +262,11 @@ export function ToolGestureHintPill({
       )}
     >
       <span className="flex items-center gap-1 font-semibold text-foreground">
-        <Icon name={meta.icon} size={11} className="text-foreground shrink-0" />
+        {cameraToolIcon && !reviewMode ? (
+          cameraToolIcon
+        ) : (
+          <Icon name={meta.icon} size={11} className="text-foreground shrink-0" />
+        )}
         <span>{meta.label}</span>
         {meta.hotkey && (
           <kbd className="inline-flex h-4 items-center rounded bg-background px-1 font-mono text-muted-foreground shadow-2xs">

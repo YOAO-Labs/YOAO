@@ -34,6 +34,7 @@ import {
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import { randomId } from "@/utils/id";
 import type { ToolUnitId } from "@/constants/toolUnits";
+import { lidarUnitMode } from "../../stage/lidarToolUnits";
 import { toolUnitForGeometryType } from "../../stage/tools/toolUnits";
 import { attributeSchemaForUnit, classesForUnit } from "../../state/useToolBindings";
 
@@ -884,6 +885,11 @@ export function ThreeDWorkbench({
   const { id: routeProjectId } = useParams<{ id: string }>();
   const resolvedProjectId = routeProjectId ?? "";
   const { data: project } = useProject(resolvedProjectId);
+  const inScene = Boolean(
+    project?.scene_mode && manifest?.scene_id && manifest.frame_index != null,
+  );
+  const boxMode = lidarUnitMode(project?.tool_bindings, "lidar_box_3d", inScene);
+  const boxScope = boxMode === "both" ? temporalScope : boxMode;
   const projectAccess = useProjectAccess(resolvedProjectId || undefined);
   const qualityAllowed = projectAccess.isManager || projectAccess.hasCapability("review.write");
   const qualityCanScanScene = userRole === "super_admin" || project?.owner_id === userId;
@@ -1624,7 +1630,7 @@ export function ThreeDWorkbench({
   }, [taskId, stats, pointCloudLoading, loadedPointCloudUrl, activePointCloudUrl]);
 
   useEffect(() => {
-    if (readOnly || !isThreeDSurfaceActive) return;
+    if (!inScene || readOnly || !isThreeDSurfaceActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (isWorkbenchInteractionBlocked(e)) return;
       if (e.repeat) return;
@@ -1664,6 +1670,7 @@ export function ThreeDWorkbench({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    inScene,
     isThreeDSurfaceActive,
     readOnly,
     selectedId,
@@ -2177,16 +2184,14 @@ export function ThreeDWorkbench({
       boxCreationInFlightRef.current = true;
       setBoxCreationIssue(null);
       setBoxCreationSaving(true);
-      const inScene = Boolean(manifest?.scene_id);
-      const effectiveScope = inScene ? temporalScope : undefined;
       const sticky =
-        effectiveScope === "track" && activeStickyTrack && !activeStickyTrack.ownerSensorRole
+        boxScope === "track" && activeStickyTrack && !activeStickyTrack.ownerSensorRole
           ? activeStickyTrack
           : null;
       const finalPayload: AnnotationPayload = {
         ...payload,
         ...(sticky ? { class_name: sticky.className, track_id: sticky.trackId } : {}),
-        ...(effectiveScope ? { temporal_scope: effectiveScope } : {}),
+        temporal_scope: boxScope,
       };
       createAnnotation.mutate(finalPayload, {
         onSuccess: (created) => {
@@ -2219,15 +2224,7 @@ export function ThreeDWorkbench({
         },
       });
     },
-    [
-      activeStickyTrack,
-      createAnnotation,
-      history,
-      manifest?.scene_id,
-      onSelectBox,
-      taskId,
-      temporalScope,
-    ],
+    [activeStickyTrack, boxScope, createAnnotation, history, onSelectBox, taskId],
   );
 
   const handlePlace = useCallback(
@@ -2482,7 +2479,10 @@ export function ThreeDWorkbench({
       if (readOnly) return;
       pasteCountRef.current += 1;
       const offset = 2 * pasteCountRef.current;
-      const payload = pasteOffsetPayload(clip, [offset, offset, 0]);
+      const payload = {
+        ...pasteOffsetPayload(clip, [offset, offset, 0]),
+        temporal_scope: boxScope,
+      };
       createAnnotation.mutate(payload, {
         onSuccess: (created) => {
           history.push({ kind: "create", annotationId: created.id, payload });
@@ -2490,7 +2490,7 @@ export function ThreeDWorkbench({
         },
       });
     },
-    [readOnly, createAnnotation, history, onSelectBox],
+    [readOnly, boxScope, createAnnotation, history, onSelectBox],
   );
 
   const copySelected = useCallback(() => {
@@ -2956,7 +2956,6 @@ export function ThreeDWorkbench({
   };
   const contextMenuItems = useMemo(() => {
     if (!contextMenu.open) return [];
-    const canPropagate = !!manifest?.scene_id;
     const hasClipboard = clipboardRef.current != null;
     if (ctxTargetId) {
       const ann = (annotations ?? []).find((a) => a.id === ctxTargetId);
@@ -2965,8 +2964,8 @@ export function ThreeDWorkbench({
         locked: !!ann?.is_locked,
         hidden: !!ann?.is_hidden,
         hasClipboard,
-        canPropagate,
-        canInterpolate: ann?.track_id != null,
+        canPropagate: inScene,
+        canInterpolate: inScene && ann?.track_id != null,
         onPropagateNext: () => onCrossFramePropagate("next"),
         onPropagatePrev: () => onCrossFramePropagate("prev"),
         onPropagateToFrame: () =>
@@ -2996,7 +2995,7 @@ export function ThreeDWorkbench({
     return buildThreeDEmptyContextMenuItems({
       readOnly,
       hasClipboard,
-      canPropagate,
+      canPropagate: inScene,
       onPropagateBatchNext: () => onCrossFramePropagateBatch("next"),
       onPropagateBatchPrev: () => onCrossFramePropagateBatch("prev"),
       onPaste: pasteClipboard,
@@ -3006,7 +3005,7 @@ export function ThreeDWorkbench({
     contextMenu.x,
     contextMenu.y,
     ctxTargetId,
-    manifest?.scene_id,
+    inScene,
     annotations,
     readOnly,
     onCrossFramePropagate,
@@ -4515,6 +4514,10 @@ export function ThreeDWorkbench({
 
   useEffect(() => {
     if (!onTrackActionsBridgeChange) return;
+    if (!inScene) {
+      onTrackActionsBridgeChange(null);
+      return;
+    }
     onTrackActionsBridgeChange({
       openTrackOps: (targetTrackId: string) => {
         const match =
@@ -4529,7 +4532,13 @@ export function ThreeDWorkbench({
       togglePlayObjectLoop,
       activeLoopTrackId,
     });
-  }, [activeLoopTrackId, onOpenTrackWorkbench, onTrackActionsBridgeChange, togglePlayObjectLoop]);
+  }, [
+    activeLoopTrackId,
+    inScene,
+    onOpenTrackWorkbench,
+    onTrackActionsBridgeChange,
+    togglePlayObjectLoop,
+  ]);
 
   useEffect(() => () => onTrackActionsBridgeChange?.(null), [onTrackActionsBridgeChange]);
 
@@ -4803,7 +4812,7 @@ export function ThreeDWorkbench({
             emptySummary={
               camera2DTemporalScope === "track"
                 ? `选择 ${cameraLabel} 2D 轨迹查看跨帧状态`
-                : `当前 ${cameraLabel} 为单帧模式（Alt+T 切换轨迹模式）`
+                : `当前 ${cameraLabel} 为单帧模式`
             }
             previousTarget={
               isFocusedActiveCamera && selectedActiveCameraAnn && selectedActiveCameraTrackId
@@ -4873,7 +4882,7 @@ export function ThreeDWorkbench({
             highlighted3DBoxIds={highlightedIds}
             pointPositions={camera2DPointPositions}
             camera2DTemporalScope={camera2DTemporalScope}
-            inScene={Boolean(displayManifest?.scene_id)}
+            inScene={inScene}
             playbackActive={playbackActive}
             activeStickyTrack={
               activeStickyTrack?.ownerSensorRole === camera.role ? activeStickyTrack : null
@@ -4929,8 +4938,8 @@ export function ThreeDWorkbench({
       cameraAnnotationsByRole,
       committedBoxes,
       displayManifest?.cameras,
-      displayManifest?.scene_id,
       effectiveTaskId,
+      inScene,
       fitTick,
       handleActivateThreeD,
       handleCamera2DSelectIds,
@@ -5159,6 +5168,7 @@ export function ThreeDWorkbench({
         {isThreeDVisible && (
           <ThreeDToolBar
             tool={threeDTool}
+            boxScope={boxScope}
             readOnly={readOnly}
             transformMode={transformMode}
             onSetTransformMode={handleSetTransformMode}
@@ -5492,44 +5502,50 @@ export function ThreeDWorkbench({
           {canvasOverlays}
         </div>
       )}
-      <ThreeDPlaybackDock
-        stageRootRef={stageRootRef}
-        taskId={effectiveTaskId}
-        trackId={playbackActive ? (playbackTrackId ?? activeContextTrackId) : activeContextTrackId}
-        selectedTrackLabel={activeContextTrackLabel}
-        activeCameraRole={activeCameraRole}
-        activeCameraName={activeCameraDisplayName}
-        frameState={frameState}
-        onRetryFrame={() => {
-          void manifestQuery.refetch();
-          void annotationsQuery.refetch();
-          retryLoad();
-        }}
-        playbackActive={playbackActive && committingTarget === null}
-        committingTarget={committingTarget}
-        onPlaybackActiveChange={handlePlaybackActiveChange}
-        onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
-        playbackBlockedReason={playbackBlockedReason}
-        onPlaybackTrackChange={setPlaybackTrackId}
-        visible={canvasVisible}
-        prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu" && colorizeOn}
-        prefetchDecimateThreshold={performanceConfig.pcdDecimate}
-        visibleCameraRoles={visibleCameraRoles}
-        onNavigateFrame={handleTimelineNavigate}
-        onSelectTrack={handleSelectTimelineTrack}
-        qualityMarkers={qualityMarkers}
-        qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
-        onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
-        enlargedCameraOverlay={!isThreeDSurfaceActive}
-        dockPreference={playbackDock}
-        onDockPreferenceChange={(next) => onWorkbenchLayoutChange({ playbackDock: { "3d": next } })}
-        onSceneTracksChange={setSceneTracks}
-        onSceneContextChange={onSceneContextChange}
-        onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
-        playObjectLoop={playObjectLoop}
-        onPlayObjectLoopChange={setPlayObjectLoop}
-        onOpenTrackWorkbench={onOpenTrackWorkbench}
-      />
+      {project?.scene_mode && (
+        <ThreeDPlaybackDock
+          stageRootRef={stageRootRef}
+          taskId={effectiveTaskId}
+          trackId={
+            playbackActive ? (playbackTrackId ?? activeContextTrackId) : activeContextTrackId
+          }
+          selectedTrackLabel={activeContextTrackLabel}
+          activeCameraRole={activeCameraRole}
+          activeCameraName={activeCameraDisplayName}
+          frameState={frameState}
+          onRetryFrame={() => {
+            void manifestQuery.refetch();
+            void annotationsQuery.refetch();
+            retryLoad();
+          }}
+          playbackActive={playbackActive && committingTarget === null}
+          committingTarget={committingTarget}
+          onPlaybackActiveChange={handlePlaybackActiveChange}
+          onDisplayPlaybackFrame={handleDisplayPlaybackFrame}
+          playbackBlockedReason={playbackBlockedReason}
+          onPlaybackTrackChange={setPlaybackTrackId}
+          visible={canvasVisible}
+          prefetchDepthRasters={rendererStatus?.actualBackend === "webgpu" && colorizeOn}
+          prefetchDecimateThreshold={performanceConfig.pcdDecimate}
+          visibleCameraRoles={visibleCameraRoles}
+          onNavigateFrame={handleTimelineNavigate}
+          onSelectTrack={handleSelectTimelineTrack}
+          qualityMarkers={qualityMarkers}
+          qualityIssueCount={qualityIssuesQuery.data?.total ?? 0}
+          onOpenQuality={qualityAllowed ? () => setQualityPanelOpen(true) : undefined}
+          enlargedCameraOverlay={!isThreeDSurfaceActive}
+          dockPreference={playbackDock}
+          onDockPreferenceChange={(next) =>
+            onWorkbenchLayoutChange({ playbackDock: { "3d": next } })
+          }
+          onSceneTracksChange={setSceneTracks}
+          onSceneContextChange={onSceneContextChange}
+          onSceneTimelineSnapshotChange={handleSceneTimelineSnapshotChange}
+          playObjectLoop={playObjectLoop}
+          onPlayObjectLoopChange={setPlayObjectLoop}
+          onOpenTrackWorkbench={onOpenTrackWorkbench}
+        />
+      )}
     </div>
   );
 }

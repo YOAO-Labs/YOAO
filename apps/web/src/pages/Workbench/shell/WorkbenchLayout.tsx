@@ -247,6 +247,8 @@ export function WorkbenchLayout({
                       tool: toolDock.tool,
                       videoTool: toolDock.videoTool,
                       threeDTool: toolDock.threeDTool,
+                      cameraToolIcon:
+                        toolDock.multimodalSurface === "camera-2d" ? taskQueue.toolIcon : undefined,
                       stageKind:
                         stageHost.common.stageKind === "3d" &&
                         toolDock.multimodalSurface === "camera-2d"

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui/Icon";
+import { StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
   PROJECT_DATA_TYPES,
   isThreeDToolUnit,
@@ -42,6 +43,7 @@ export function Step1DataTypeAndTools({
             classRows: prev.classRows,
             attributeFields: prev.attributeFields,
             enabled: keepPrevEnabled ? prev.enabled : next[k]!.enabled,
+            videoModes: keepPrevEnabled ? prev.videoModes : undefined,
           };
         }
       }
@@ -92,15 +94,14 @@ export function Step1DataTypeAndTools({
               unitBindings: {
                 ...s.unitBindings,
                 [g.id]: {
+                  ...s.unitBindings[g.id]!,
                   enabled: e.target.checked,
-                  classRows: s.unitBindings[g.id]?.classRows ?? [],
-                  attributeFields: s.unitBindings[g.id]?.attributeFields ?? [],
                 },
               },
             }))
           }
         />
-        <Icon name={g.icon} size={12} />
+        <StaticToolIcon id={g.icon} size={16} />
         <div className={styles.unitChipBody}>
           <span className={styles.unitChipLabel}>{label}</span>
           <span className={styles.unitChipHint}>{hint}</span>
@@ -177,7 +178,11 @@ export function Step1DataTypeAndTools({
           <Icon name="layers" size={12} />
           <div className={styles.unitChipBody}>
             <span className={styles.unitChipLabel}>scene 模式</span>
-            <span className={styles.unitChipHint}>时序数据按 scene 关联、分包和连续标注</span>
+            <span className={styles.unitChipHint}>
+              {form.dataType === "lidar"
+                ? "按场景关联和分包。开启后可在「类别」步骤为各工具配置单帧或轨迹标注。"
+                : "时序数据按 scene 关联、分包和连续标注"}
+            </span>
           </div>
         </label>
       )}

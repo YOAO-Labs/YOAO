@@ -13,39 +13,11 @@ import { Lock, X } from "lucide-react";
 import { Button } from "@/components/shadcn/ui/button";
 import { cn } from "@/lib/utils";
 import { WorkbenchSwitch } from "../components/WorkbenchSwitch";
-import {
-  WorkbenchToolIcon,
-  type WorkbenchToolAccentGroup,
-  type WorkbenchToolIconId,
-} from "./WorkbenchToolIcon";
 
 export const TOOLBAR_FIELD_LABEL_CLASS = "shrink-0 whitespace-nowrap text-xs text-muted-foreground";
 
 export const TOOLBAR_SELECT_CLASS =
   "h-(--sc-ctrl-h-sm) min-w-0 w-full rounded-lg border border-border bg-muted/40 px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
-
-export function StaticToolIcon({
-  id,
-  group,
-  size = 15,
-  className,
-}: {
-  id: WorkbenchToolIconId;
-  group: WorkbenchToolAccentGroup;
-  size?: number;
-  className?: string;
-}) {
-  return (
-    <WorkbenchToolIcon
-      id={id}
-      group={group}
-      size={size}
-      hovered={false}
-      active={false}
-      className={className}
-    />
-  );
-}
 
 interface ContextToolbarRailContextValue {
   activeQuickId: string | null;

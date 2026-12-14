@@ -16,9 +16,8 @@ import type { SamPolarity, Tool } from "../state/useWorkbenchState";
 import type { TextOutputMode } from "../state/useInteractiveAI";
 import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import { TOOL_REGISTRY, type ToolId } from "../stage/tools";
-import { isWorkbenchToolIconId } from "./WorkbenchToolIcon";
+import { isWorkbenchToolIconId, StaticToolIcon } from "@/components/ui/WorkbenchToolIcon";
 import {
-  StaticToolIcon,
   TOOLBAR_FIELD_LABEL_CLASS as FIELD_LABEL_CLASS,
   TOOLBAR_SELECT_CLASS as SELECT_CLASS,
   ToolPanelHeader,

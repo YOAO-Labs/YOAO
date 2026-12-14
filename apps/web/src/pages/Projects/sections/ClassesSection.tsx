@@ -6,7 +6,7 @@ import { projectsApi, type AttributeField, type ProjectResponse } from "@/api/pr
 import { PageSection } from "@/components/layout/PageSection";
 import { Button } from "@/components/shadcn/ui/button";
 import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { ToolAnnotationModes } from "@/components/projects/ToolAnnotationModes";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
@@ -44,19 +44,6 @@ import {
   unitBindingsToPayload,
   useProjectToolBindings,
 } from "./useProjectToolBindings";
-
-type VideoModeOption = "both" | "box" | "track";
-
-function videoModesToOption(modes: { box: boolean; track: boolean }): VideoModeOption {
-  if (modes.box && modes.track) return "both";
-  return modes.track ? "track" : "box";
-}
-
-function optionToVideoModes(option: VideoModeOption): { box: boolean; track: boolean } {
-  if (option === "both") return { box: true, track: true };
-  if (option === "box") return { box: true, track: false };
-  return { box: false, track: true };
-}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -101,9 +88,6 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
   } = useProjectToolBindings(project);
 
   const dataType = projectDataType(project);
-  const isVideoGeoUnit =
-    dataType === "video" &&
-    (activeUnit === "bbox" || activeUnit === "region" || activeUnit === "polyline");
 
   const [prefillOpen, setPrefillOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -436,8 +420,6 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
           ? "saved"
           : "idle";
 
-  const modes = activeBinding?.videoModes ?? { box: true, track: true };
-
   return (
     <div className="w-full min-w-0 space-y-6">
       <ToolUnitTabs
@@ -465,34 +447,14 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                 <span className="font-medium">启用{unitLabel}</span>
               </label>
 
-              {isVideoGeoUnit && (
-                <>
-                  <span aria-hidden="true" className="hidden h-4 w-px bg-border sm:inline-block" />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-muted-foreground">标注方式</span>
-                    <SegmentedControl<VideoModeOption>
-                      aria-label={`${unitLabel}标注方式`}
-                      size="sm"
-                      disabled={!activeBinding.enabled}
-                      value={videoModesToOption(modes)}
-                      onValueChange={(next) => {
-                        if (next) patchUnit(activeUnit, { videoModes: optionToVideoModes(next) });
-                      }}
-                      className={cn(!activeBinding.enabled && "opacity-50")}
-                    >
-                      <SegmentedControlItem value="both" disabled={!activeBinding.enabled}>
-                        单帧与轨迹
-                      </SegmentedControlItem>
-                      <SegmentedControlItem value="box" disabled={!activeBinding.enabled}>
-                        仅单帧
-                      </SegmentedControlItem>
-                      <SegmentedControlItem value="track" disabled={!activeBinding.enabled}>
-                        仅轨迹
-                      </SegmentedControlItem>
-                    </SegmentedControl>
-                  </div>
-                </>
-              )}
+              <ToolAnnotationModes
+                dataType={dataType}
+                sceneMode={!!project.scene_mode}
+                unit={activeUnit}
+                modes={activeBinding.videoModes}
+                disabled={!activeBinding.enabled}
+                onChange={(videoModes) => patchUnit(activeUnit, { videoModes })}
+              />
             </div>
 
             <Button
