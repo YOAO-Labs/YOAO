@@ -36,7 +36,7 @@ CI 核心 smoke 不重试，完整功能和压力用例最多重试一次。首�
 
 ## 功能、渲染与压力测试
 
-默认 `playwright.config.ts` 排除 `@stress`；`playwright.stress.config.ts` 只选择 `@stress`，复用服务和数据隔离。压力集的一次诊断重试用于区分确定性损坏与 runner 资源饥饿，重试通过仍标记 flaky。通过可操作控件、布局尺寸、状态流转、实际像素采样和保存结果验证产品行为，而不是比较整页图。需要人工核对外观或提供演示时，按[按需截图与录屏](../../../docs-site/dev/how-to/update-screenshots.md)只操作本次相关流程，不增加采集套件。
+默认 `playwright.config.ts` 排除 `@stress`；`playwright.stress.config.ts` 只选择 `@stress`，复用服务和数据隔离。压力集的一次诊断重试用于区分确定性损坏与 runner 资源饥饿，重试通过仍标记 flaky。通过可操作控件、布局尺寸、状态流转、实际像素采样和保存结果验证产品行为，而不是比较整页图。需要人工核对外观或提供演示时，按[按需截图与录屏](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/update-screenshots)只操作本次相关流程，不增加采集套件。
 
 Mask 场景用 `@mask-native`／`@mask-readonly` 标签按
 `PLAYWRIGHT_RASTER_MASK_MATRIX` 选择，未指定矩阵时不选这两组标签；不要用条件
@@ -124,7 +124,7 @@ image_bench 'image-bench rejects fixture mismatches$' mismatch
 
 布局功能集在图片、视频、点云的标注与审核六种上下文中各做一次标签合并、一次面板浮动。每条都检查画布身份、紧凑模式切换、只写当前上下文的偏好，以及刷新后的实际布局。每种上下文连续重排 54 次的覆盖保留在 `@stress`。
 
-`CI / Plan` 用 `scripts/plan-e2e-suites.mjs` 生成 E2E 矩阵。当前 PR、推送到 `dev` 和每日定时运行都执行全量，包含布局压力测试。定时运行时间为 UTC 20:17（北京时间次日 04:17）。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。
+`CI / Plan` 用 `scripts/ci/plan-e2e-suites.mjs` 生成 E2E 矩阵。当前 PR、推送到 `dev` 和每日定时运行都执行全量，包含布局压力测试。定时运行时间为 UTC 20:17（北京时间次日 04:17）。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。
 
 `CI / Verdict` 核对 32 个 E2E 任务的 33 份必需报告。额外一份是 `mask-native` 运行的独立 `mask-worker`。某个套件漏跑或没有执行用例都会导致验收失败。`e2e-selection-report` 制品记录本次选集，独立的 Chromium 时间轴检查由 `CI / Web` 运行。
 
@@ -136,7 +136,7 @@ image_bench 'image-bench rejects fixture mismatches$' mismatch
 
 Mask 设置统一通过 `fixtures/mask-toolbar.ts` 打开：等待胶囊展开及有限动画完成，再点击更多工具，防止展开期间滚动位置变化使按下和抬起命中不同位置。图片 Mask 重编辑使用 `helpers/mask-selection.ts` 选中准确标注，并通过选中信息卡的可访问按钮进入；不要按 DOM 顺序选择同名按钮或用强制点击绕过命中检查。预测精修按准确预测行和可访问操作进入，避免依赖组件内部按钮 ID。
 
-修改测试分类后先执行各命令的 `--list --reporter=line`，确认标签不会造成漏选；修改 CI 路由时执行 `node --test scripts/plan-e2e-suites.test.mjs`。本地验证结束后按归属清理专用环境数据及本次生成的 `test-results/`、`playwright-report/`、`e2e-results.json`，按需保留脱敏的失败诊断。
+修改测试分类后先执行各命令的 `--list --reporter=line`，确认标签不会造成漏选；修改 CI 路由时执行 `node --test scripts/tests/plan-e2e-suites.test.mjs`。本地验证结束后按归属清理专用环境数据及本次生成的 `test-results/`、`playwright-report/`、`e2e-results.json`，按需保留脱敏的失败诊断。
 
 本地 E2E 由 `dev:worktree` 创建并核对当前资源根的独立数据库、Redis、存储和
 受限 API 账号，自动选择不冲突的 Web/API 端口。不能用一个带 `_test`／`_e2e`

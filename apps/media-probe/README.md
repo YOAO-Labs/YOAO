@@ -54,7 +54,7 @@ docker run --rm -p 127.0.0.1:8092:8000 \
 From `apps/media-probe`, check the generated OpenAPI file against the factory output:
 
 ```sh
-uv run --extra server --extra test python scripts/export_openapi.py --check
+uv run --extra server --extra test python scripts/ops/export_openapi.py --check
 uv run --extra server --extra test pytest -q
 ```
 

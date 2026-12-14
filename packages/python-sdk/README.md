@@ -129,7 +129,7 @@ yoao plugins uninstall --state-dir ./plugin-state --yes --json
 - `restart` 先取得终止证明再重建新容器，不会自动恢复已排空的服务池成员，且重启后须重新执行 `approve-assets`。
 - 命令因网络或超时中断时保留原状态目录，先用 `status` 查权威状态再重试，不要手工停启或替换容器。
 
-完整超管指南见[可安装推理插件](../../docs-site/user-guide/superadmin/ml-backend-registry.md#可安装推理插件)；OCI 标签契约、资格容器隔离、`incarnation` 替换、崩溃恢复与历史收据迁移（`migrate-state`）见[推理插件安装、资格与生命周期](../../docs-site/dev/concepts/plugin-installation-lifecycle.md)。
+完整超管指南见[可安装推理插件](https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/ml-backend-registry#可安装推理插件)；OCI 标签契约、资格容器隔离、`incarnation` 替换、崩溃恢复与历史收据迁移（`migrate-state`）见[推理插件安装、资格与生命周期](https://yoao-labs.github.io/YOAO-Docs/plugins/manage/inference-install)。
 
 SDK core 仍只依赖 httpx 和 pydantic（Python 3.10 额外引入纯 Python 的 tomli），并已内置五组便携契约；`client.plugins` 提供类型化安装动作，本机部署使用 `plugins` extra，无需再额外提供独立的 `yoao-*-contract` wheel；验证报告不需要 backend runtime、FastAPI 或 Torch。
 
@@ -402,7 +402,7 @@ yoao --error-format json learning runs create --project "$PROJECT_ID" --body - -
 从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本从官方发布获取固定版本的插件 wheel，校验清单及 wheel 的 SHA-256，并将制品缓存在 `.artifacts/python/plugin-sdk/`。
 
 ```bash
-python3.11 scripts/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
+python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
 ```
 
 核心安装直接使用 sdist，不装 CLI 依赖也能离线查询能力；完整测试使用从该 sdist 构建的非 editable wheel。可携带用例和冻结 JSON 夹具取自源码包，在仓库外执行。仓内用例检查 OpenAPI 快照，分发用例验证安装包能读取固定插件 wheel 生成的生命周期证据。报告目录含各自的 JUnit、仓内收集清单和制品 SHA-256。
@@ -413,6 +413,6 @@ python3.11 scripts/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
 
 新增 `comments`、`annotation_history`、`bug_reports`、`mask_formats`、`mask_qc`、`point_cloud_quality`。讨论与历史沿用实际任务权限，格式导入／修复保留精确回执和摘要，点云评估晋升校验基线版本。完整工作流见 `docs-site/dev/sdk/annotation-quality.md`。
 
-SDK 覆盖全部 558 项稳定公开 REST（含运维），十项执行器私有操作排除，另提供六条公开 WebSocket。任务、租约、相机／轨迹和几何提交见 [任务工作流](../../docs-site/dev/sdk/task-workflows.md)；可选 `streams` extra 与有界 NDJSON 监听见 [公开事件流](../../docs-site/dev/sdk/streams.md)。
+SDK 覆盖全部 558 项稳定公开 REST（含运维），十项执行器私有操作排除，另提供六条公开 WebSocket。任务、租约、相机／轨迹和几何提交见 [任务工作流](https://yoao-labs.github.io/YOAO-Docs/sdk/task-workflows)；可选 `streams` extra 与有界 NDJSON 监听见 [公开事件流](https://yoao-labs.github.io/YOAO-Docs/sdk/streams)。
 
 上传需要自行处理响应中断时，可使用 `client.datasets.upload_init(dataset_id, file_name, content_type, idempotency_key=init_key)` 与 `client.datasets.upload_complete(dataset_id, item_id, idempotency_key=complete_key)`。两个阶段分别保存自己的 UUID，完成前复用初始化键、完成重试复用原条目与完成键；SDK 不自动重试这些写入。`upload_files()` 继续提供初始化、裸签名 PUT、完成的便利流程，并为每个阶段生成 UUID。

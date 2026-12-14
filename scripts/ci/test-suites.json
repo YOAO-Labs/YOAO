@@ -1,0 +1,116 @@
+{
+  "ml_cpu": [
+    {
+      "id": "shared-protocol-v2",
+      "owner": "protocol and task contracts",
+      "paths": [
+        "packages/python-sdk/src/yoao_protocol_v2/",
+        "packages/python-sdk/src/yoao_task_contract/",
+        "packages/python-sdk/tests/contracts/protocol_v2/",
+        "packages/python-sdk/tests/contracts/task_contract/"
+      ],
+      "python": "3.10",
+      "resources": "package test dependencies; CPU",
+      "skip_policy": "no native model qualification"
+    },
+    {
+      "id": "controlled-assets",
+      "owner": "platform controlled model assets",
+      "paths": [
+        "scripts/ci/prepare-controlled-model-assets.py",
+        "scripts/tests/test_controlled_model_assets.py",
+        "packages/python-sdk/src/training_contract/",
+        "packages/python-sdk/tests/contracts/training_contract/"
+      ],
+      "python": "3.12",
+      "resources": "task and training contracts; CPU",
+      "skip_policy": "no model or GPU qualification"
+    }
+  ],
+  "owner_contracts": [
+    {
+      "directory": "packages/audit-contract",
+      "options": "--extra test"
+    },
+    {
+      "directory": "packages/workspace-contract",
+      "options": "--extra test"
+    },
+    {
+      "directory": "apps/inference",
+      "options": "--extra test --extra runtime"
+    },
+    {
+      "directory": "apps/media-probe",
+      "options": "--extra test --extra server",
+      "system_packages": "ffmpeg"
+    },
+    {
+      "directory": "apps/storage-gateway",
+      "options": "--extra test --extra server"
+    },
+    {
+      "directory": "apps/media",
+      "options": "--extra test --extra runtime --extra server",
+      "system_packages": "ffmpeg libvips-tools icc-profiles-free"
+    },
+    {
+      "directory": "apps/mask-store",
+      "options": "--extra test"
+    }
+  ],
+  "other_test_roots": [
+    {
+      "paths": ["scripts"],
+      "owner": "repository Python scripts and runtime tooling",
+      "selection_source": "ci.yml worktree-tests and backend-script-tests",
+      "resources": "API test environment and script-specific dependencies",
+      "skip_policy": "explicit prerequisites; no plugin native qualification"
+    },
+    {
+      "paths": ["apps/api/tests"],
+      "owner": "platform API and consumers",
+      "selection_source": "ci.yml pytest and backend acceptance jobs",
+      "resources": "owned PostgreSQL, Redis and MinIO",
+      "skip_policy": "explicit live qualification prerequisites only"
+    },
+    {
+      "paths": ["packages/python-sdk/tests"],
+      "owner": "Python SDK, CLI and TUI",
+      "selection_source": "ci.yml python-sdk-pytest (scripts/ci/test-sdk-distributions.py)",
+      "resources": "installed SDK wheel, sdist tests, repository snapshot and verified plugin runtime",
+      "skip_policy": "no skipped SDK or archive vector cases; not a GPU qualification"
+    },
+    {
+      "paths": ["apps/training-executor/tests"],
+      "owner": "training executor",
+      "selection_source": "ci.yml training-executor-tests",
+      "resources": "executor environment",
+      "skip_policy": "native model qualification remains separate"
+    },
+    {
+      "paths": ["apps/storage-agent/tests", "packages/site-agent-contract/tests"],
+      "owner": "storage agent and portable filesystem contracts",
+      "selection_source": "ci.yml storage-agent-tests",
+      "resources": "temporary filesystem and local TLS",
+      "skip_policy": "not a deployed agent topology qualification"
+    },
+    {
+      "paths": [
+        "examples/ml-backend/echo-ml-backend/tests",
+        "examples/ml-backend/mock-v2-backend/tests"
+      ],
+      "owner": "protocol documentation examples",
+      "selection_source": "ci.yml examples-pytest",
+      "resources": "each example's test extra",
+      "skip_policy": "no native model qualification"
+    },
+    {
+      "paths": ["apps/api/experiments/tests"],
+      "owner": "isolated audit experiment",
+      "selection_source": "backend-go-experiment.yml manual workflow",
+      "resources": "API test environment and Go",
+      "skip_policy": "manual experiment, not a default product gate"
+    }
+  ]
+}

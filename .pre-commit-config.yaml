@@ -44,7 +44,7 @@ repos:
 
       - id: regen-openapi-snapshot
         name: Check OpenAPI snapshot (apps/api)
-        entry: bash -c 'cd apps/api && uv run python ../../scripts/export_openapi.py --check'
+        entry: bash -c 'cd apps/api && uv run python ../../scripts/ops/export_openapi.py --check'
         language: system
         files: ^(apps/api/app/(config\.py|(api|schemas)/.*\.py)|packages/python-sdk/src/yoao_protocol_v2/.*\.py|apps/(inference|workspace)/src/.*\.py)$
         pass_filenames: false
@@ -52,7 +52,7 @@ repos:
 
       - id: regen-capability-registry-snapshot
         name: Check capability registry snapshot (apps/api)
-        entry: bash -c 'cd apps/api && uv run python ../../scripts/export_capability_registry.py --check'
+        entry: bash -c 'cd apps/api && uv run python ../../scripts/ops/export_capability_registry.py --check'
         language: system
         files: ^(apps/inference/src/yoao_inference/capability_registry\.py|apps/api/app/schemas/ml_capabilities\.py|apps/api/app/api/v1/ml_capabilities\.py)$
         pass_filenames: false
@@ -60,7 +60,7 @@ repos:
 
       - id: doc-version-prefix
         name: Check docs for version-prefixed style (advisory)
-        entry: node scripts/check-doc-version-prefix.mjs --staged
+        entry: node scripts/checks/check-doc-version-prefix.mjs --staged
         language: system
         files: ^(README\.md|DEV\.md)$
         exclude: ^(CHANGELOG\.md|docs/adr/|.*\.generated\.md)$
@@ -69,22 +69,22 @@ repos:
 
       - id: comment-ratchet
         name: Reject new explanatory comments
-        entry: uv run --script scripts/check_comments.py --staged
+        entry: uv run --script scripts/checks/check_comments.py --staged
         language: system
         pass_filenames: false
         stages: [pre-commit]
 
       - id: product-naming
         name: Check newly introduced product names
-        entry: node scripts/check-product-naming.mjs --staged
+        entry: node scripts/checks/check-product-naming.mjs --staged
         language: system
         pass_filenames: false
         stages: [pre-commit]
 
       - id: workflow-names
         name: Check workflow naming
-        entry: node scripts/check-workflow-names.mjs --strict
+        entry: node scripts/checks/check-workflow-names.mjs --strict
         language: system
-        files: ^\.github/workflows/.*\.ya?ml$|^scripts/check-workflow-names\.mjs$
+        files: ^\.github/workflows/.*\.ya?ml$|^scripts/checks/check-workflow-names\.mjs$
         pass_filenames: false
         verbose: true

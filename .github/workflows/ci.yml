@@ -57,7 +57,7 @@ jobs:
         id: e2e
         env:
           E2E_SHADOW_PATH: ${{ runner.temp }}/e2e-shadow.json
-        run: node scripts/plan-e2e-suites.mjs --full "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
+        run: node scripts/ci/plan-e2e-suites.mjs --full "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
       - name: Upload complete E2E selection report
         uses: actions/upload-artifact@v4
         with:
@@ -66,10 +66,10 @@ jobs:
           if-no-files-found: error
       - name: Audit independent test roots
         id: owners
-        run: node scripts/test-suite-inventory.mjs --owner-matrix >> "$GITHUB_OUTPUT"
+        run: node scripts/ci/test-suite-inventory.mjs --owner-matrix >> "$GITHUB_OUTPUT"
       - name: Select ML CPU suites
         id: ml-cpu
-        run: bash scripts/run-ml-cpu-tests.sh plan all >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/run-ml-cpu-tests.sh plan all >> "$GITHUB_OUTPUT"
 
   docs:
     name: Docs
@@ -131,7 +131,7 @@ jobs:
           fi
           uv tool run --from pre-commit==4.6.1 pre-commit run "${scope[@]}" --hook-stage manual --show-diff-on-failure
       - name: Repository Node script tests
-        run: node --test scripts/*.test.mjs scripts/test-codex-session-start.mjs
+        run: node --test scripts/tests/*.test.mjs scripts/tests/test-codex-session-start.mjs
       - name: New product names
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -139,7 +139,7 @@ jobs:
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
             BASE=$(git rev-parse HEAD^ 2>/dev/null || git hash-object -t tree /dev/null)
           fi
-          node scripts/check-product-naming.mjs --base "$BASE"
+          node scripts/checks/check-product-naming.mjs --base "$BASE"
 
   web:
     name: Web
@@ -165,9 +165,9 @@ jobs:
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/video-timeline-layout.xml
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/video-timeline-layout.json
         run: |
-          scripts/ci-install-apt.sh --playwright --only-shell chromium
+          scripts/ci/ci-install-apt.sh --playwright --only-shell chromium
           pnpm --filter web test:e2e:layout video-playback-overlay.spec.ts --reporter=list,junit,json
-          E2E_REQUIRE_ALL_TESTS=1 node scripts/summarize-e2e-results.mjs timeline-layout success "$PLAYWRIGHT_JSON_OUTPUT_NAME"
+          E2E_REQUIRE_ALL_TESTS=1 node scripts/ci/summarize-e2e-results.mjs timeline-layout success "$PLAYWRIGHT_JSON_OUTPUT_NAME"
       - name: Upload timeline layout results
         if: ${{ !cancelled() && steps.timeline-layout.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -214,7 +214,7 @@ jobs:
       - name: Stage verified Plugin-SDK artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
+        run: python3 scripts/ci/fetch-python-artifacts.py --output "$RUNNER_TEMP/plugin-sdk"
       - uses: actions/upload-artifact@v4
         with:
           name: plugin-sdk-runtime
@@ -311,7 +311,7 @@ jobs:
             packages+=(postgresql-client-16)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
-            scripts/ci-install-apt.sh "${packages[@]}"
+            scripts/ci/ci-install-apt.sh "${packages[@]}"
           fi
           echo "$pg_bin" >> "$GITHUB_PATH"
           ffmpeg -version
@@ -387,7 +387,7 @@ jobs:
         run: |
           pg_bin=/usr/lib/postgresql/16/bin
           if [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ]; then
-            scripts/ci-install-apt.sh postgresql-client-16
+            scripts/ci/ci-install-apt.sh postgresql-client-16
           fi
           echo "$pg_bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/setup-backend-test-python
@@ -402,10 +402,10 @@ jobs:
         run: uv run python ../../scripts/validate_migrations.py
       - name: Migration policy pure tests
         working-directory: apps/api
-        run: uv run python ../../scripts/test_alembic_migration_policy.py
+        run: uv run python ../../scripts/tests/test_alembic_migration_policy.py
       - name: OpenAPI snapshot drift check
         working-directory: apps/api
-        run: uv run python ../../scripts/export_openapi.py --check
+        run: uv run python ../../scripts/ops/export_openapi.py --check
 
   backend-script-tests:
     name: Scripts
@@ -425,11 +425,11 @@ jobs:
         env:
           PYTHONPATH: ../..
         run: >-
-          uv run pytest -q ../../scripts --junitxml=script-test-results.xml
-          --ignore=../../scripts/test_production_health_recover.py
-          --ignore=../../scripts/test_development_restart.py
-          --ignore=../../scripts/test_check_comments.py
-          --ignore=../../scripts/test_comment_tokens.py
+          uv run pytest -q ../../scripts/tests --junitxml=script-test-results.xml
+          --ignore=../../scripts/tests/test_production_health_recover.py
+          --ignore=../../scripts/tests/test_development_restart.py
+          --ignore=../../scripts/tests/test_check_comments.py
+          --ignore=../../scripts/tests/test_comment_tokens.py
       - name: Verify NuScenes exports with the official devkit
         working-directory: apps/api
         run: uv run --locked python -m scripts.qualify_nuscenes_export
@@ -491,12 +491,12 @@ jobs:
         working-directory: apps/api
         run: >-
           uv run python -m pytest -q --tb=short
-          ../../scripts/test_production_health_recover.py ../../scripts/test_development_restart.py
+          ../../scripts/tests/test_production_health_recover.py ../../scripts/tests/test_development_restart.py
           --junitxml=worktree-unit-results.xml
       - name: Orca and Codex worktree setup
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         working-directory: apps/api
-        run: uv run python ../../scripts/test-orca-worktree-setup.py
+        run: uv run python ../../scripts/tests/test-orca-worktree-setup.py
       - name: Worktree resource isolation acceptance
         if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.mc.outcome == 'success' }}
         working-directory: apps/api
@@ -521,14 +521,14 @@ jobs:
             packages+=(icc-profiles-free)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
-            scripts/ci-install-apt.sh "${packages[@]}"
+            scripts/ci/ci-install-apt.sh "${packages[@]}"
           fi
           PLAYWRIGHT_ML_FIXTURE_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
           export PLAYWRIGHT_ML_FIXTURE_HOST
           node scripts/dev-worktree.mjs exec --mode e2e -- \
             node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=apps/api/original-playback-http-results.xml \
-            scripts/verify_original_playback_http.mjs
+            scripts/ci/verify_original_playback_http.mjs
           python - <<'PY'
           from xml.etree import ElementTree
           cases = list(ElementTree.parse("apps/api/original-playback-http-results.xml").iter("testcase"))
@@ -613,7 +613,7 @@ jobs:
           path: .artifacts/python/plugin-sdk
       - name: Test repository contracts and installed SDK distributions
         id: sdk-tests
-        run: python scripts/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
+        run: python scripts/ci/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
       - name: Upload SDK results
         if: ${{ !cancelled() && steps.sdk-tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -692,7 +692,7 @@ jobs:
       - name: Install native tools
         if: matrix.system_packages != ''
         run: |
-          scripts/ci-install-apt.sh ${{ matrix.system_packages }}
+          scripts/ci/ci-install-apt.sh ${{ matrix.system_packages }}
       - name: Run owner tests in their own environment
         working-directory: ${{ matrix.directory }}
         run: uv run ${{ matrix.options }} pytest -q --junitxml=owner-test-results.xml
@@ -722,13 +722,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/uv
-          key: ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('packages/*/uv.lock', 'packages/*/pyproject.toml', 'scripts/test-suites.json', 'scripts/run-ml-cpu-tests.sh') }}
+          key: ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-${{ hashFiles('packages/*/uv.lock', 'packages/*/pyproject.toml', 'scripts/ci/test-suites.json', 'scripts/ci/run-ml-cpu-tests.sh') }}
           restore-keys: |
             ml-cpu-uv-${{ runner.os }}-${{ matrix.suite }}-
       - name: Run suite
         env:
           SUITE: ${{ matrix.suite }}
-        run: bash scripts/run-ml-cpu-tests.sh run "$SUITE"
+        run: bash scripts/ci/run-ml-cpu-tests.sh run "$SUITE"
       - name: Upload suite results
         if: always()
         uses: actions/upload-artifact@v4
@@ -856,7 +856,7 @@ jobs:
             packages+=(docker-compose-v2)
           fi
           if [ "${#packages[@]}" -gt 0 ]; then
-            scripts/ci-install-apt.sh "${packages[@]}"
+            scripts/ci/ci-install-apt.sh "${packages[@]}"
           fi
           ffmpeg -version
           ffprobe -version
@@ -908,11 +908,11 @@ jobs:
         working-directory: shared-build
         env:
           FINGERPRINT: ${{ needs.e2e-build.outputs.fingerprint }}
-        run: node "$GITHUB_WORKSPACE/scripts/unpack-e2e-build.mjs" "$FINGERPRINT" "$GITHUB_WORKSPACE/apps/web"
+        run: node "$GITHUB_WORKSPACE/scripts/ci/unpack-e2e-build.mjs" "$FINGERPRINT" "$GITHUB_WORKSPACE/apps/web"
       - name: Install Playwright browser
         working-directory: apps/web
         run: |
-          "$GITHUB_WORKSPACE/scripts/ci-install-apt.sh" --playwright "${PLAYWRIGHT_CHROMIUM_CHANNEL:-chromium}"
+          "$GITHUB_WORKSPACE/scripts/ci/ci-install-apt.sh" --playwright "${PLAYWRIGHT_CHROMIUM_CHANNEL:-chromium}"
           if [ "$PLAYWRIGHT_CHROMIUM_CHANNEL" = chrome ]; then
             google-chrome --version
             if [[ "${{ matrix.suite }}" == default-* || "${{ matrix.suite }}" == layout-short ]]; then
@@ -950,10 +950,10 @@ jobs:
         run: |
           mkdir -p apps/web/suite-status
           status=0
-          node scripts/summarize-e2e-results.mjs "$E2E_SUITE" "$E2E_OUTCOME" apps/web/e2e-results.json || status=$?
+          node scripts/ci/summarize-e2e-results.mjs "$E2E_SUITE" "$E2E_OUTCOME" apps/web/e2e-results.json || status=$?
           if [ "$E2E_SUITE" = "mask-native" ]; then
             E2E_REQUIRE_ALL_TESTS=1 E2E_STATUS_OUT=apps/web/suite-status/mask-worker.json \
-              node scripts/summarize-e2e-results.mjs mask-worker "$E2E_OUTCOME" apps/web/e2e-browser-integration-results.json || status=$?
+              node scripts/ci/summarize-e2e-results.mjs mask-worker "$E2E_OUTCOME" apps/web/e2e-browser-integration-results.json || status=$?
           fi
           exit "$status"
       - uses: actions/upload-artifact@v4
@@ -1026,4 +1026,4 @@ jobs:
           set -o pipefail
           jq -e 'select(.classification == "app-code" and (.suites | length > 0) and all(.suites[]; .planned == true))' \
             <<< "$E2E_REQUIRED" > required-suites.json
-          node scripts/audit-e2e-requirements.mjs required-suites.json suite-status-raw/suite-status | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/ci/audit-e2e-requirements.mjs required-suites.json suite-status-raw/suite-status | tee -a "$GITHUB_STEP_SUMMARY"

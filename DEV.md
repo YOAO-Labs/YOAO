@@ -33,11 +33,11 @@ uv run --locked python -m app.cli.build_point_cloud_lod /data/frame.pcd \
 - 静态检查：`pnpm lint`、`pnpm format:check`。
 - Web：`pnpm test`、`pnpm typecheck`。首次直接运行类型检查前用 `pnpm codegen`；`pnpm dev:web` 与 `pnpm build:web` 启动前会按需生成。
 - 后端集成：`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/...'`。将 `tests/...` 替换为本次要验证的文件。
-- SDK 分发测试在仓库根目录运行 `python3.11 scripts/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`。脚本自动下载并校验固定上游版本的插件 wheel。独立工作树初始化会复用主目录的已核验制品，或从同一发布下载，并将 SDK 测试依赖装入 `packages/python-sdk/.venv`。
+- SDK 分发测试在仓库根目录运行 `python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`。脚本自动下载并校验固定上游版本的插件 wheel。独立工作树初始化会复用主目录的已核验制品，或从同一发布下载，并将 SDK 测试依赖装入 `packages/python-sdk/.venv`。
 - nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`。此命令生成两个测试场景，使用导出包自带的脚本取回媒体，再由独立 Python 环境中的官方 devkit 核对帧链与点云坐标。
 - 浏览器 E2E：`pnpm dev:worktree -- exec --mode e2e -- pnpm test:e2e`。专项入口见 [Playwright 运行说明](apps/web/e2e/README.md)。
 - 契约：API 变更运行 `pnpm openapi:export` 和 `pnpm codegen`，提交受跟踪快照。数据库变更按 [Alembic 迁移指南](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)执行。
-- 文档：产品与开发文档站已迁移至独立仓库 `YOAO-Labs/YOAO-Docs`（[在线文档](https://yoao-labs.github.io/YOAO-Docs/)）；本仓库保留 `README.md`、`DEV.md`、`docs/adr/`、`docs/plans/`、`CHANGELOG.md` 与 `ROADMAP/`，可用 `node scripts/check-dead-links.mjs docs` 检查仓内链接。
+- 文档：产品与开发文档站已迁移至独立仓库 `YOAO-Labs/YOAO-Docs`（[在线文档](https://yoao-labs.github.io/YOAO-Docs/)）；本仓库保留 `README.md`、`DEV.md`、`docs/adr/`、`docs/plans/`、`CHANGELOG.md` 与 `ROADMAP/`，可用 `node scripts/checks/check-dead-links.mjs docs` 检查仓内链接。
 
 测试隔离、模块定向用例及证据要求见[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
 

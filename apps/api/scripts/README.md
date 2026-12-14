@@ -36,7 +36,7 @@ backend，必须在隔离维护窗口执行。报告不会写入鉴权 token 或
 manifest 内容摘要，因此 verifier 能校验脱敏后的拓扑/action 元数据，不能脱离原文件还原或复验 body。
 
 完整 manifest、单卡/双卡/跨宿主步骤、阈值与证据边界见
-[GPU 显存仲裁验收 Runbook](../../../docs-site/ops/runbooks/gpu-arbitration-acceptance.md)。
+[GPU 显存仲裁验收 Runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/gpu-arbitration-acceptance)。
 
 ## configure_gpu_collector_role.sql
 
@@ -150,7 +150,7 @@ dataset 按 DS-NU-<name> 复用;同名 scene 已存在则跳过。详见脚本�
 
 E2E 测试继续由私有 owner 通道准备和清理夹具，普通 API 和浏览器不接收 owner 凭据。
 见 [E2E 数据准备](../../web/e2e/README.md#数据准备)。界面证据或演示按
-[按需截图与录屏](../../../docs-site/dev/how-to/update-screenshots.md)采集，不需要专用 seed profile。
+[按需截图与录屏](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/update-screenshots)采集，不需要专用 seed profile。
 
 ## 超大图开发夹具
 

@@ -12,9 +12,9 @@
 
 - **议题 A · Task 退回态**：当前 `POST /tasks/{id}/review/reject` 只把 `task.status` 落回 `in_progress` + 写 `reject_reason` + audit log，**不发通知**；标注员只有打开任务才看见 banner。批次级有 `batch.rejected` 通知，task 级缺失。
   - 推荐方案：**新增 `rejected` 终态状态** + 补 `task.rejected` 通知 + 队列/Dashboard 可见徽章 + 标注员"接受退回"动作让 `rejected → in_progress`。比"沿用 in_progress + reject_reason 当哨兵"更干净，迁移成本可控（单 enum 调整 + 一处状态机分支）。
-- **议题 B · 审核工作台**：[ReviewWorkbench.tsx](../../apps/web/src/pages/Review/ReviewWorkbench.tsx)（268 行）只复用了 ImageStage，缺 ToolDock / Topbar / TaskQueuePanel / Hotkey / StatusBar / Comments / Skip 全套。
+- **议题 B · 审核工作台**：`ReviewWorkbench.tsx`（268 行）只复用了 ImageStage，缺 ToolDock / Topbar / TaskQueuePanel / Hotkey / StatusBar / Comments / Skip 全套。
   - 推荐方案：**复用 `WorkbenchShell` + `mode: "review" | "annotate"` prop**，把现有简化页的 diff / approve / reject / claim / ReviewerMiniPanel 当作 review 模式专属附加层注入；不新建独立工作台。比"造一个简化版工作台"省一半代码，且天然继承未来工作台所有性能优化（瓦片 / Hotkey 改造 / 等）。
-- 两个议题切两个里程碑：**M1 退回态**（~2-3 天）→ **M2 工作台合并**（~5-6 天）。M2 收尾后 [ReviewWorkbench.tsx](../../apps/web/src/pages/Review/ReviewWorkbench.tsx) 删除。
+- 两个议题切两个里程碑：**M1 退回态**（~2-3 天）→ **M2 工作台合并**（~5-6 天）。M2 收尾后 `ReviewWorkbench.tsx` 删除。
 
 ---
 

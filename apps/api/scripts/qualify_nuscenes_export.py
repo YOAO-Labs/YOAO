@@ -154,7 +154,9 @@ def qualify(work: Path) -> None:
         finally:
             origin.shutdown()
             thread.join()
-    oracle = Path(__file__).resolve().parents[3] / "scripts/verify-nuscenes-devkit.py"
+    oracle = (
+        Path(__file__).resolve().parents[3] / "scripts/ci/verify-nuscenes-devkit.py"
+    )
     env = {**os.environ, "MPLCONFIGDIR": str(work / "matplotlib")}
     env.pop("PYTHONPATH", None)
     subprocess.run(

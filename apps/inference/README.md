@@ -23,7 +23,7 @@ To deploy the Inference owner, start the `inference` service in [`docker-compose
 
 Database URLs and tokens accept a mutually exclusive `_FILE` alternative. The full selector list is in `.env.example` and `docker-compose.inference.yml`. Secret files are mounted only into their owner. API and ordinary Celery consumers use HTTP clients; they do not receive backend credentials, GPU private authority credentials, or lifecycle signing keys. Public Registry facts expose credential presence, not stored tokens.
 
-Set each enabled API or worker URL selector to the same private owner origin, with the bearer for that route. The owner retains separate SQL LOGINs and tokens; deployment consolidation does not add privileges to the API or merge the wire contracts. This control-plane image does not need a GPU device. A new CPU-only deployment uses GPU mode `off` with no resources, while retaining the authority and collector credentials required by the full listener. GPU policy, signing and plugin deployment remain independent of the listener layout. See the [retained overlay and cold verification recipe](../../docs-site/api/guides/inference-runtime.md#inference-compose).
+Set each enabled API or worker URL selector to the same private owner origin, with the bearer for that route. The owner retains separate SQL LOGINs and tokens; deployment consolidation does not add privileges to the API or merge the wire contracts. This control-plane image does not need a GPU device. A new CPU-only deployment uses GPU mode `off` with no resources, while retaining the authority and collector credentials required by the full listener. GPU policy, signing and plugin deployment remain independent of the listener layout. See the [retained overlay and cold verification recipe](https://yoao-labs.github.io/YOAO-Docs/api/guides/inference-runtime#inference-compose).
 
 `ModelExecutionPort.execute(FrozenModelOperation)` is the model-call boundary. The API gateway selects the actual instance, captures its endpoint in the caller transaction and attaches the exact route capability and immutable selected-instance metadata. Only the owner opens the endpoint. The owner issues a fresh short routing subject before real backend I/O and settles the actual outcome. Read-only health/setup/catalog/statistics operations do not create prediction attempts. Mutating model and lifecycle operations preserve the original scope/control lifetime and one-shot GPU grant outcome channel.
 
@@ -68,7 +68,7 @@ are not physical drain. Scope retirement does not establish GPU capacity.
 
 The `yoao-video-restore` CLI consumes a function-only LOGIN through `--database-url-file`; choose `--inspect`, `--command-file` or `--status`. Its fixed protocol binds the backup digest and external fencing facts, observes the actual controller incarnation and rotates restored authority. It does not stop external processes or revoke S3 credentials merely by accepting a digest. Object-store disaster recovery and physical GPU capacity require separate evidence.
 
-Local implementation, installed-artifact qualification, real consumers, restore and daily adoption are tracked separately in the [deployment ledger](../../docs-site/dev/concepts/module-deployment.md). CPU fixtures and signed lifecycle protocol checks do not establish NVIDIA admission capacity, another-language replacement or production SLOs.
+Local implementation, installed-artifact qualification, real consumers, restore and daily adoption are tracked separately in the [deployment ledger](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment). CPU fixtures and signed lifecycle protocol checks do not establish NVIDIA admission capacity, another-language replacement or production SLOs.
 
 ## Verification
 
@@ -76,4 +76,4 @@ Local implementation, installed-artifact qualification, real consumers, restore 
 uv run --project apps/inference --locked --extra runtime --extra test python -m pytest apps/inference/tests packages/python-sdk/tests/contracts/inference_contract
 ```
 
-Database-backed scenarios run only through the repository's disposable-resource verifier. Runtime configuration, permissions and upgrade order are documented in the [Inference runtime guide](../../docs-site/api/guides/inference-runtime.md).
+Database-backed scenarios run only through the repository's disposable-resource verifier. Runtime configuration, permissions and upgrade order are documented in the [Inference runtime guide](https://yoao-labs.github.io/YOAO-Docs/api/guides/inference-runtime).

@@ -51,7 +51,7 @@
 
 ### 3.1 真实 SAM 2/3 video backend（原 C.6 P0）
 
-> **gsam2 `sam2_video` 已于 v0.10.35/36 落地**（独立显存池 + `/health.video_pool` 观测 + 模型市场 image/video 模态拆分 + sam_variant 选择）。详见 [CHANGELOG](../CHANGELOG.md)、[v0.10.35 计划](../docs/plans/archive/2026-05-22-v0.10.35-video-tracker-backend-and-sampling-units.md)、[ml-backend-protocol.md](../docs-site/dev/reference/ml-backend-protocol.md) `type=video_tracker`。
+> **gsam2 `sam2_video` 已于 v0.10.35/36 落地**（独立显存池 + `/health.video_pool` 观测 + 模型市场 image/video 模态拆分 + sam_variant 选择）。详见 [CHANGELOG](../CHANGELOG.md)、[v0.10.35 计划](../docs/plans/archive/2026-05-22-v0.10.35-video-tracker-backend-and-sampling-units.md)、[ml-backend-protocol.md](https://yoao-labs.github.io/YOAO-Docs/plugins/protocols/inference-v2) `type=video_tracker`。
 
 **跨窗有状态续追已落地**：SAM2 与 SAM3 interactive backend 可声明 session capability 和 context 帧上限；
 runner 在同一 context span 内复用不透明 token 与推理 state，并在 span 边界保留末帧 geometry 续种兼容路径。

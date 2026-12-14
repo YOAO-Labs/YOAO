@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "scripts/build-docs-redirect.mjs"
+      - "scripts/ci/build-docs-redirect.mjs"
       - ".github/workflows/docs-deploy.yml"
   workflow_dispatch:
 
@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: "22"
       - name: Build static redirect bundle
-        run: node scripts/build-docs-redirect.mjs .tmp/docs-redirect
+        run: node scripts/ci/build-docs-redirect.mjs .tmp/docs-redirect
       - uses: actions/configure-pages@v5
         with:
           enablement: true

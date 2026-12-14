@@ -5,16 +5,16 @@ runs:
   steps:
     - name: Internal Markdown links
       shell: bash
-      run: node scripts/check-dead-links.mjs docs
+      run: node scripts/checks/check-dead-links.mjs docs
     - name: ADR numbering and status
       if: ${{ !cancelled() }}
       shell: bash
-      run: node scripts/check-adr.mjs
+      run: node scripts/checks/check-adr.mjs
     - name: Plans freshness
       if: ${{ !cancelled() }}
       shell: bash
-      run: node scripts/check-plans-freshness.mjs
+      run: node scripts/checks/check-plans-freshness.mjs
     - name: Changelog vs git tag
       if: ${{ !cancelled() }}
       shell: bash
-      run: node scripts/check-changelog-version.mjs
+      run: node scripts/checks/check-changelog-version.mjs

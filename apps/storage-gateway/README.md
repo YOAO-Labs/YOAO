@@ -93,7 +93,7 @@ requested nuScenes metadata, dimensions, size, or hash facts. Database
 nuScenes imports still include the caller's spatial and Labeling writes, but
 object-store uploads and overwrites are external I/O: SQL rollback leaves
 those bytes in place. The protocol and grants are documented in the
-[same-database module data guide](../../docs-site/api/guides/module-data.md)
+[backend layers guide](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers)
 and [ADR-0104](../../docs/adr/0104-operator-source-registration.md).
 
 Connection list/read responses contain public facts and `secret_set`, never

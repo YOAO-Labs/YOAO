@@ -12,7 +12,9 @@ const outPath = resolve(outDir, "capabilityVocab.gen.ts");
 
 if (!existsSync(snapshotPath)) {
   console.error(`[gen-capability-vocab] snapshot 不存在: ${snapshotPath}`);
-  console.error("先运行: cd apps/api && uv run python ../../scripts/export_capability_registry.py");
+  console.error(
+    "先运行: cd apps/api && uv run python ../../scripts/ops/export_capability_registry.py",
+  );
   process.exit(1);
 }
 

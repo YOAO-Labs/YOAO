@@ -11,7 +11,7 @@ For work spanning branches or deleted worktrees, distinguish historical evidence
 
 ## Primary checkout
 
-The main development API/Web may be owned by the user services `aap-development-api.service` and `aap-development-web.service`, while Celery workers and Beat belong to the primary Compose project. Read the [local development runbook](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-restart), inspect PID/cwd and Compose labels, and use the installed `ai-annotation-platform-dev-restart` wrapper when configured. Its source is `scripts/development-restart.py`; it validates ownership and readiness before restarting. Do not kill an unknown process merely because it owns port 3000 or 8000, and do not use `dev:worktree` to manage the primary checkout.
+The main development API/Web may be owned by the user services `aap-development-api.service` and `aap-development-web.service`, while Celery workers and Beat belong to the primary Compose project. Read the [local development runbook](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-restart), inspect PID/cwd and Compose labels, and use the installed `ai-annotation-platform-dev-restart` wrapper when configured. Its source is `scripts/ops/development-restart.py`; it validates ownership and readiness before restarting. Do not kill an unknown process merely because it owns port 3000 or 8000, and do not use `dev:worktree` to manage the primary checkout.
 
 Changes under `packages/`, backend dependency manifests, Dockerfiles, or copied build inputs can require rebuilding each running ML backend that consumes them. Determine the affected, currently enabled services from Compose inputs; preserve model/checkpoint volumes, recreate only those services, and verify their actual health/setup endpoints afterward. A platform API restart does not reload ML backend images.
 
@@ -23,7 +23,7 @@ The script shares `.env` and optional `.env.local`. It shares the three Node dep
 
 `apps/api/.venv`, `packages/python-sdk/.venv`, and `apps/web/src/api/generated` must remain local. Setup syncs the locked API and SDK test environments and runs `pnpm codegen`. SDK tests use the pinned Plugin-SDK release. Setup verifies the manifest and wheel in the local or primary checkout and downloads the pinned artifacts when a cache is unavailable. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
 
-A setup fix must exist in the base commit used for future worktrees. Recheck that base's manifests and lockfile; a successful install in one feature branch does not fix the primary branch. For setup-script changes, use `scripts/test-orca-worktree-setup.py`.
+A setup fix must exist in the base commit used for future worktrees. Recheck that base's manifests and lockfile; a successful install in one feature branch does not fix the primary branch. For setup-script changes, use `scripts/tests/test-orca-worktree-setup.py`.
 
 ## Runtime refresh
 

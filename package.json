@@ -2,13 +2,13 @@
   "name": "yoao",
   "private": true,
   "scripts": {
-    "prepare": "bash scripts/install-git-hooks.sh",
+    "prepare": "bash scripts/ops/install-git-hooks.sh",
     "dev:worktree": "node scripts/dev-worktree.mjs",
     "dev:web": "pnpm --filter web dev",
     "build:web": "pnpm --filter web build",
     "dev:api": "cd apps/api && uv run alembic upgrade head && MIGRATION_DATABASE_URL= uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 3",
     "lint": "pnpm lint:comments && pnpm lint:python && pnpm lint:web",
-    "lint:comments": "uv run --script scripts/check_comments.py",
+    "lint:comments": "uv run --script scripts/checks/check_comments.py",
     "lint:python": "uvx --from ruff==0.15.22 ruff check .",
     "lint:python:fix": "uvx --from ruff==0.15.22 ruff check --fix .",
     "lint:web": "pnpm --filter web lint",
@@ -22,9 +22,9 @@
     "test": "pnpm --filter web test",
     "test:e2e": "pnpm --filter web test:e2e",
     "codegen": "pnpm --filter web codegen",
-    "openapi:export": "cd apps/api && uv run python ../../scripts/export_openapi.py",
-    "openapi:check": "cd apps/api && uv run python ../../scripts/export_openapi.py --check",
-    "docs:impact": "node scripts/check-doc-impact.mjs"
+    "openapi:export": "cd apps/api && uv run python ../../scripts/ops/export_openapi.py",
+    "openapi:check": "cd apps/api && uv run python ../../scripts/ops/export_openapi.py --check",
+    "docs:impact": "node scripts/checks/check-doc-impact.mjs"
   },
   "packageManager": "pnpm@10.28.1+sha512.7d7dbbca9e99447b7c3bf7a73286afaaf6be99251eb9498baefa7d406892f67b879adb3a1d7e687fc4ccc1a388c7175fbaae567a26ab44d1067b54fcb0d6a316",
   "engines": {

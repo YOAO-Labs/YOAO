@@ -38,9 +38,9 @@ After successful destruction, the mode's infrastructure manifest is removed but 
 
 ## Regression checks
 
-- `node --test scripts/dev-worktree.test.mjs`
+- `node --test scripts/tests/dev-worktree.test.mjs`
 - `apps/api/.venv/bin/python -m unittest discover -s scripts -p 'test_worktree*.py' -v`
-- `apps/api/.venv/bin/python scripts/test-orca-worktree-setup.py`
+- `apps/api/.venv/bin/python scripts/tests/test-orca-worktree-setup.py`
 - `apps/api/.venv/bin/python scripts/verify_worktree_isolation.py -v` creates/deletes random owned resources on validated local infrastructure. This is a live, state-changing acceptance test, not a read-only probe.
 - `apps/api/.venv/bin/python scripts/verify_worktree_maintenance.py` uses disposable PostgreSQL with separate roles plus owned Redis/buckets to exercise all five maintenance tasks and worker shutdown. It does not alter the shared PostgreSQL roles or data.
 
