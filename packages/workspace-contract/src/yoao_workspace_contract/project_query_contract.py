@@ -663,10 +663,6 @@ def decode_project_query_request(payload) -> ProjectQueryRequest:
     return _decode(ProjectQueryRequest, payload, ProjectQueryInvalidRequest)
 
 
-def decode_project_query_policy(payload) -> ProjectQueryPolicy:
-    return _decode(ProjectQueryPolicy, payload, ProjectQueryUnavailable)
-
-
 def project_query_request(
     operation,
     actor_id,

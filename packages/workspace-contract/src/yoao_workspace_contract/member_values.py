@@ -20,7 +20,6 @@ PROJECT_MEMBER_COLUMNS = (
     "updated_at",
     "weekly_target",
 )
-PROJECT_MEMBER_MENTION_COLUMNS = PROJECT_MEMBER_COLUMNS + ("user_name", "user_email")
 
 
 class ProjectMemberRowsUnavailable(Exception):
@@ -40,13 +39,6 @@ class ProjectMemberRow:
     weekly_target: int | None
 
 
-@dataclass(frozen=True, slots=True)
-class ProjectMemberMentionRow:
-    member: ProjectMemberRow
-    user_name: str
-    user_email: str | None
-
-
 def _uuid(value) -> uuid.UUID:
     if type(value) is not str:
         raise ProjectMemberRowsUnavailable()
@@ -64,10 +56,6 @@ def _text(value) -> str:
     if type(value) is not str:
         raise ProjectMemberRowsUnavailable()
     return value
-
-
-def _optional_text(value) -> str | None:
-    return None if value is None else _text(value)
 
 
 def _integer(value, *, optional=False) -> int | None:
@@ -145,24 +133,3 @@ def decode_project_member_rows(
     ):
         raise ProjectMemberRowsUnavailable()
     return rows
-
-
-def decode_project_member_mention_rows(
-    rows_json: str, *, target_id: uuid.UUID
-) -> list[ProjectMemberMentionRow]:
-    """Decode all member columns and joined names before directory deduplication."""
-
-    rows = _rows(rows_json, PROJECT_MEMBER_MENTION_COLUMNS)
-    decoded = []
-    for value in rows:
-        member = _parse_member(
-            {key: value[key] for key in PROJECT_MEMBER_COLUMNS}, target_id
-        )
-        decoded.append(
-            ProjectMemberMentionRow(
-                member=member,
-                user_name=_text(value["user_name"]),
-                user_email=_optional_text(value["user_email"]),
-            )
-        )
-    return decoded

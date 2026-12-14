@@ -16,7 +16,6 @@ from yoao_workspace_contract.access import (
     MANAGER_CAPABILITIES,
     MANAGER_PLATFORM_ROLES,
     PROJECT_ROLES,
-    ProjectAccess,
     project_role_capabilities,
 )
 from .project_query_contract import (
@@ -122,18 +121,6 @@ def decode_project_row(row_json, *, target_id=None):
     return raw_project_row(value, target_id=target_id)
 
 
-def decode_project_rows(rows_json):
-    try:
-        rows = json.loads(
-            rows_json, object_pairs_hook=_unique_object, parse_constant=_reject_constant
-        )
-    except (ValueError, TypeError, UnicodeError):
-        raise ProjectQueryUnavailable() from None
-    if type(rows) is not list:
-        raise ProjectQueryUnavailable()
-    return [raw_project_row(row) for row in rows]
-
-
 def project_json_value(row, field):
     value = row[field]
     return _json_column(value) if value is not None else None
@@ -168,47 +155,6 @@ def materialize_project_base_row(row_json, *, target_id=None):
     if row is None:
         return None
     return _materialize_project_base_row(row)
-
-
-def materialize_project_row(row, *, with_my_role=False):
-    expected = set(PROJECT_ROW_COLUMNS) | set(PROJECT_ENRICHMENT_COLUMNS)
-    if with_my_role:
-        expected.add("my_project_role")
-    if type(row) is not dict or set(row) != expected:
-        raise ProjectQueryUnavailable()
-    base_row = {key: row[key] for key in PROJECT_ROW_COLUMNS}
-    raw_project_row(base_row)
-    data = dict(row)
-    data.update(_materialize_project_base_row(base_row))
-    data["ml_backend_id"] = (
-        uuid.UUID(data["ml_backend_id"]) if data["ml_backend_id"] is not None else None
-    )
-    for field in ("member_count", "ai_completed_tasks"):
-        if (
-            type(data[field]) is not str
-            or re.fullmatch(r"0|[1-9][0-9]*", data[field]) is None
-        ):
-            raise ProjectQueryUnavailable()
-        data[field] = int(data[field])
-    return data
-
-
-def project_access_data(access: ProjectAccess) -> dict:
-    """Build the legacy nine-field ProjectAccessOut shape."""
-
-    return {
-        "project_id": str(access.project_id),
-        "user_id": str(access.user_id),
-        "platform_role": access.platform_role,
-        "project_role": access.project_role,
-        "membership_id": (
-            str(access.membership_id) if access.membership_id is not None else None
-        ),
-        "membership_version": access.membership_version,
-        "access_kind": access.access_kind,
-        "is_manager": access.is_manager,
-        "capabilities": sorted(access.capabilities),
-    }
 
 
 _STATS_COUNTS = (
@@ -495,57 +441,3 @@ def decode_project_query_reply(request, payload):
     if isinstance(reply, ProjectQuerySuccess):
         validate_project_query_data(request, reply.data_json)
     return reply
-
-
-def materialize_project_query_data(reply):
-    """Restore public Python scalars after the selected owner's successful reply."""
-    reply = decode_project_query_reply(reply.request, reply)
-    if not isinstance(reply, ProjectQuerySuccess):
-        raise ProjectQueryUnavailable()
-    request = reply.request
-    value = validate_project_query_data(request, reply.data_json)
-    if request.operation == "list_projects":
-        return [materialize_project_row(row, with_my_role=True) for row in value]
-    if request.operation == "query_projects":
-        return {
-            "items": [
-                materialize_project_row(row, with_my_role=True)
-                for row in value["items"]
-            ],
-            "has_more": value["has_more"],
-            "total": int(value["total"]) if value["total"] is not None else None,
-        }
-    if request.operation in ("get_project", "get_project_projection"):
-        return (
-            materialize_project_row(
-                value, with_my_role=request.operation == "get_project"
-            )
-            if value is not None
-            else None
-        )
-    if request.operation == "project_stats":
-        return {
-            **value,
-            **{key: int(value[key]) for key in _STATS_COUNTS},
-            **{key: [int(item) for item in value[key]] for key in _STATS_SERIES},
-        }
-    if request.operation == "project_readiness":
-        return {
-            **value,
-            "project_id": uuid.UUID(value["project_id"]),
-            **{key: int(value[key]) for key in _READINESS_COUNTS},
-        }
-    if request.operation in ("require_project_manager", "require_project_visible"):
-        return {"project_id": uuid.UUID(value["project_id"])}
-    if request.operation == "get_project_access":
-        return {
-            **value,
-            "project_id": uuid.UUID(value["project_id"]),
-            "user_id": uuid.UUID(value["user_id"]),
-            "membership_id": (
-                uuid.UUID(value["membership_id"])
-                if value["membership_id"] is not None
-                else None
-            ),
-        }
-    return value
