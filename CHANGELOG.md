@@ -40,6 +40,11 @@
 
 ### Added
 
+- 插件市场升级分级启停、系统出网白名单与受控宿主机容器部署闭环：
+  - 新增 `GET/PUT/DELETE /api/v1/settings/plugins`（前向 Alembic 迁移 `bo0553` 扩展 `yoao_settings_v1`），在「系统设置 > 高级设置」集中管理推理私网/回环、格式适配器、通知渠道及插件目录 URL 源（`PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST`）共 7 项插件出网白名单（数据库覆盖优先、环境变量回退，保留链路本地/多播/保留段 SSRF 硬拦截）与加密密钥/训练器运行就绪态检查。
+  - 新增 `project_admin` 插件启动权限与脱敏运行态视图（`GET /api/v1/plugins/instances`、`POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start` 及 `/plugins`「已部署实例」页签），物理剥离内网地址、访问令牌与容器标识；项目管理员仅可启动已通过超级管理员部署与安全核验的插件实例，停用、退役与安全治理仍由超级管理员独占。
+  - 新增受控宿主机插件部署队列（`PLUGIN_DEPLOY_OPERATIONS_DIR`、`apps/api/app/services/plugin_deploy_operations.py`、`GET/POST /api/v1/admin/plugin-deployments/*`）与宿主机执行器 `scripts/ops/plugin-deployer-runner.py`（API 永不挂载 Docker Socket），支持在具体插件详情页的「部署与启动」页签内可视化部署 `@sha256:` 固定摘要推理容器、启停退役既有受管容器，以及自动执行训练器容器断网 `describe -> register -> smoke-qualify` 接入流程。
+  - 为插件目录卡片、「我的已启用」、「已部署实例」、「平台实例治理」表格及插件详情页统一提供独立的开启/关闭 `Switch` 开关（与「使用 / 绑定 / 部署与启动」动作清晰分离），并将顶栏「从 URL 安装」与「注册平台插件」合并为单一「添加插件到目录」入口（支持 URL 预检导入与手动录入目录清单，仅加入目录不直接启动服务）；真实部署与端点接入统一收口至各插件详情的「部署与启动」页签，并按扩展点与部署方式拆分为专用弹窗（直连推理、训练器清单、格式适配器、通知渠道、推理容器部署、训练器容器自动接入与任务进度视图），去除通用类型切换器。
 - 新增全角色可见的三层插件市场（`/plugins`，侧栏「系统与设置 > 插件市场」）：
   - 全部角色均可浏览内置版本化目录（收录 `YOAO-Plugins` 10 款官方插件与 3 款 `yoao-theme/v1` 声明式外观主题），点击卡片直达 `README` 文档与声明式清单标签详情页，并支持通过第三方 Git/清单 URL 离线安全预检（`POST /api/v1/plugins/inspect-url`）检出扩展。
   - 个人作用域支持按账号持久化与跨设备同步的声明式外观主题（`UIPreferences.active_theme_plugin` / `custom_url_plugins`，经全局 `<ActiveThemePluginHost />` 生效且不污染画布数据色），以及个人外部通知渠道地址绑定、发送验证与通知偏好面板按事件 `external_channels` 推送开关。
@@ -65,6 +70,7 @@
 
 ### Changed
 
+- 修复插件市场多项表单与高级设置断点：移除直连推理注册后重复调用 `activateDirect` 导致的 409 冲突并恢复受控模型回流/评估高级授权表单、删除孤立旧组件 `DirectInferencePluginModal.tsx`；训练器 Web 登记改为结构化表单且资格核验改由浏览器端 `canonicalJsonSha256` 校验真实 `qualification-report.json`；补齐通知渠道 `PATCH` 令牌轮换与端点配置、推理容器权重资产清单按项勾选审批以及官方目录 CLI 部署命令示例。
 - 原模型市场「插件安装」子视图（`/model-market?tab=registry&registry_view=plugins`）自动重定向至 `/plugins?tab=governance&ext=inference`，统一由插件市场承载全部后端插件生命周期治理。
 - 3D 工作台缩小了相机预览下方的名称栏，统一了放大图标。悬浮相机用 `×` 收起，不再显示分屏按钮。右键点击画布分栏按钮可打开窗格操作菜单。
 - 工作台面板标题栏改用图标直接悬浮或重新停靠当前面板。点击 `+` 可将尚未显示的面板添加到当前标签组。

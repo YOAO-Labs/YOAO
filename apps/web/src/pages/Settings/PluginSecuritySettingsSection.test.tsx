@@ -1,0 +1,110 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { pluginSettingsApi, type PluginSettingsResponse } from "@/api/pluginSettings";
+import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
+
+const MOCK_SETTINGS: PluginSettingsResponse = {
+  version: "v1-abc",
+  readiness: {
+    format_adapter_encryption_key_configured: true,
+    notification_channel_encryption_key_configured: false,
+    training_enabled: true,
+    training_heartbeat_timeout_seconds: 60,
+    notification_channel_verify_rate_limit_per_minute: 5,
+    notification_channel_sweep_interval_seconds: 10,
+  },
+  allowlists: [
+    {
+      key: "inference_plugin_private_host_allowlist",
+      group: "inference",
+      label: "直连推理私网主机白名单",
+      env_var: "INFERENCE_PLUGIN_PRIVATE_HOST_ALLOWLIST",
+      description: "放行私网推理主机",
+      entries: ["10.0.1.0/24"],
+      deployment_default: [],
+      source: "database",
+      updated_at: "2026-12-14T00:00:00Z",
+      updated_by: "admin",
+    },
+    {
+      key: "plugin_catalog_source_host_allowlist",
+      group: "catalog",
+      label: "URL 第三方插件源白名单",
+      env_var: "PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST",
+      description: "放行内网 Git 仓库",
+      entries: [],
+      deployment_default: [],
+      source: "deployment",
+      updated_at: null,
+      updated_by: null,
+    },
+  ],
+};
+
+function renderSection() {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={["/settings?section=system#plugin-egress-allowlists"]}>
+        <PluginSecuritySettingsSection />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("PluginSecuritySettingsSection", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue(MOCK_SETTINGS);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders readiness badges and saves an added allowlist entry with expected_version", async () => {
+    const updateSpy = vi
+      .spyOn(pluginSettingsApi, "updateAllowlists")
+      .mockResolvedValue(MOCK_SETTINGS);
+
+    renderSection();
+
+    expect(await screen.findByText("格式适配器密钥 已配置")).toBeTruthy();
+    expect(screen.getByText("通知渠道密钥 未配置")).toBeTruthy();
+    expect(screen.getByText("10.0.1.0/24")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("添加条目到直连推理私网主机白名单"), {
+      target: { value: ".corp.local" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存覆盖" }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({
+        expected_version: "v1-abc",
+        allowlists: {
+          inference_plugin_private_host_allowlist: ["10.0.1.0/24", ".corp.local"],
+        },
+      });
+    });
+  });
+
+  it("rejects loopback entries in non-loopback allowlists before calling API", async () => {
+    const updateSpy = vi.spyOn(pluginSettingsApi, "updateAllowlists");
+    renderSection();
+
+    await screen.findByText("10.0.1.0/24");
+    fireEvent.change(screen.getByLabelText("添加条目到直连推理私网主机白名单"), {
+      target: { value: "127.0.0.1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    expect(await screen.findByText(/不允许放行回环地址/)).toBeTruthy();
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+});

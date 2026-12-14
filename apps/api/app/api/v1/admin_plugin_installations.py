@@ -33,7 +33,6 @@ from yoao_inference_contract.plugin_assets import (
     PluginAssetApprovalState,
     PluginAssetApprovalUpdate,
 )
-from app.config import settings
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
 from app.schemas.ml_backend import _validate_ml_backend_url
@@ -47,6 +46,7 @@ from app.services.inference_gpu import gpu_authority_client
 from app.services.inference_topology_data import InferenceTopologyData
 from app.services.ml_routing.authority import RoutingAuthority, RoutingRejected
 from app.services.ml_routing.contracts import MLBackendQuiescenceError
+from app.services.plugin_egress_settings import get_inference_plugin_allowlists
 from app.services.plugin_installation_observation import (
     PluginLocalGPUCollision,
     PluginObservationRejected,
@@ -124,7 +124,14 @@ async def _installation(
     return result
 
 
-async def _audit(db, admin, request, action, result):
+async def _audit(db, admin, request, action, result, extra_detail=None):
+    detail = {
+        "installation_id": str(result.installation.installation_id),
+        "revision": result.installation.revision,
+        "actor_role": getattr(admin, "role", None),
+    }
+    if extra_detail:
+        detail.update(extra_detail)
     await AuditService.log(
         db,
         actor=admin,
@@ -133,10 +140,7 @@ async def _audit(db, admin, request, action, result):
         target_id=str(result.registry_id),
         request=request,
         status_code=200,
-        detail={
-            "installation_id": str(result.installation.installation_id),
-            "revision": result.installation.revision,
-        },
+        detail=detail,
     )
 
 
@@ -204,12 +208,13 @@ async def register_direct(
     db: AsyncSession = Depends(get_db),
     admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ):
+    private_allowlist, loopback_allowlist = await get_inference_plugin_allowlists(db)
     try:
         normalized_url = validate_inference_plugin_url(data.url)
         resolve_pinned_inference_ips(
             normalized_url,
-            private_host_allowlist=settings.inference_plugin_private_host_allowlist,
-            loopback_host_allowlist=settings.inference_plugin_loopback_host_allowlist,
+            private_host_allowlist=private_allowlist,
+            loopback_host_allowlist=loopback_allowlist,
             enforce_private_and_loopback=True,
         )
     except (InferenceHostDenied, InferenceAllowlistInvalid) as exc:
@@ -446,6 +451,111 @@ async def set_asset_approval(
     return result
 
 
+async def activate_direct_inference_installation(
+    *,
+    db: AsyncSession,
+    actor: IdentityActorFacts,
+    request: Request,
+    installation_id: UUID,
+    expected_revision: int,
+    existing: PluginInstallationResponse | None = None,
+) -> PluginInstallationResponse:
+    """Re-probe, reconcile routing, and activate a disabled direct inference plugin."""
+    topology = InferenceTopologyData(db)
+    target = (
+        existing if existing is not None else await _installation(db, installation_id)
+    )
+    if target.installation.execution_mode != "direct":
+        raise _conflict()
+    if (
+        target.installation.revision != expected_revision
+        or target.installation.status != "disabled"
+    ):
+        raise _conflict()
+    try:
+        observed = await observe_direct_plugin_endpoint(db, target)
+    except PluginLocalGPUCollision as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_direct_gpu_local_collision",
+                "message": str(exc),
+            },
+        ) from None
+    except PluginObservationRejected:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_endpoint_mismatch",
+                "message": "Authenticated endpoint facts do not match the installation.",
+            },
+        ) from None
+    except (InferenceHostDenied, RuntimeError) as exc:
+        if is_host_denied_error(exc):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "plugin_installation_host_denied",
+                    "message": str(exc),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_endpoint_unavailable",
+                "message": str(exc),
+            },
+        ) from None
+    await db.commit()
+    routing_id = _operation_id(
+        installation_id, "direct", observed["boot_id"], "bind-routing"
+    )
+    try:
+        await topology.authorize_plugin_routing_replacement(
+            installation_id,
+            expected_revision,
+            routing_id,
+            endpoint=observed["endpoint"],
+            container_id="direct",
+            boot_id=observed["boot_id"],
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_routing_replacement_rejected",
+                "reason": str(error),
+            },
+        ) from None
+    await db.commit()
+    await _reconcile_routing(target.registry_id, routing_id)
+    evidence = {
+        "endpoint": observed["endpoint"],
+        "boot_id": observed["boot_id"],
+        "control_epoch": None,
+        "terminal_drain_supported": observed["terminal_drain_supported"],
+    }
+    try:
+        result = await topology.command_plugin_installation(
+            installation_id, expected_revision, "activate", evidence
+        )
+    except ValueError:
+        raise _conflict() from None
+    await _audit(
+        db,
+        actor,
+        request,
+        "activated",
+        result,
+        extra_detail={
+            "from_status": target.installation.status,
+            "to_status": result.installation.status,
+        },
+    )
+    await db.commit()
+    return result
+
+
 @router.post(
     "/installations/{installation_id}/activate",
     response_model=PluginInstallationResponse,
@@ -465,83 +575,14 @@ async def activate(
                 status_code=422,
                 detail={"error_code": "plugin_direct_receipt_unexpected"},
             )
-        if (
-            existing.installation.revision != data.expected_revision
-            or existing.installation.status != "disabled"
-        ):
-            raise _conflict()
-        try:
-            observed = await observe_direct_plugin_endpoint(db, existing)
-        except PluginLocalGPUCollision as exc:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_direct_gpu_local_collision",
-                    "message": str(exc),
-                },
-            ) from None
-        except PluginObservationRejected:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_endpoint_mismatch",
-                    "message": "Authenticated endpoint facts do not match the installation.",
-                },
-            ) from None
-        except (InferenceHostDenied, RuntimeError) as exc:
-            if is_host_denied_error(exc):
-                raise HTTPException(
-                    status_code=422,
-                    detail={
-                        "error_code": "plugin_installation_host_denied",
-                        "message": str(exc),
-                    },
-                ) from None
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error_code": "plugin_endpoint_unavailable",
-                    "message": str(exc),
-                },
-            ) from None
-        await db.commit()
-        routing_id = _operation_id(
-            installation_id, "direct", observed["boot_id"], "bind-routing"
+        return await activate_direct_inference_installation(
+            db=db,
+            actor=admin,
+            request=request,
+            installation_id=installation_id,
+            expected_revision=data.expected_revision,
+            existing=existing,
         )
-        try:
-            await topology.authorize_plugin_routing_replacement(
-                installation_id,
-                data.expected_revision,
-                routing_id,
-                endpoint=observed["endpoint"],
-                container_id="direct",
-                boot_id=observed["boot_id"],
-            )
-        except ValueError as error:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "plugin_routing_replacement_rejected",
-                    "reason": str(error),
-                },
-            ) from None
-        await db.commit()
-        await _reconcile_routing(existing.registry_id, routing_id)
-        evidence = {
-            "endpoint": observed["endpoint"],
-            "boot_id": observed["boot_id"],
-            "control_epoch": None,
-            "terminal_drain_supported": observed["terminal_drain_supported"],
-        }
-        try:
-            result = await topology.command_plugin_installation(
-                installation_id, data.expected_revision, "activate", evidence
-            )
-        except ValueError:
-            raise _conflict() from None
-        await _audit(db, admin, request, "activated", result)
-        await db.commit()
-        return result
 
     if data.receipt is None:
         raise HTTPException(

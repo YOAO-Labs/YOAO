@@ -7,11 +7,15 @@ import {
   type RegisterFormatAdapterRequest,
 } from "@/api/adminFormatAdapters";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
+import {
+  adminPluginDeploymentsApi,
+  PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
+} from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { notificationChannelsApi } from "@/api/notificationChannels";
-import { pluginsApi } from "@/api/plugins";
+import { pluginsApi, type ManageablePluginInstanceOut } from "@/api/plugins";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
@@ -49,8 +53,17 @@ import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 
 import { applyDeclarativeThemeStyle, customPrefToCatalogItem } from "./ActiveThemePluginHost";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
-import { PluginDetailView } from "./PluginDetailView";
+import { PluginDetailView, type PluginPowerSwitchState } from "./PluginDetailView";
 import { PluginCardCover } from "./PluginCardCover";
+import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
+import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
+import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
+import { NotificationChannelConnectModal } from "./NotificationChannelConnectModal";
+import {
+  PluginDeployJobProgressModal,
+  type PluginContainerDeployTarget,
+  type PluginDeployModalState,
+} from "./PluginDeployJobViews";
 import {
   EXTENSION_POINT_LABELS,
   GovernanceConfirmDialog,
@@ -58,7 +71,6 @@ import {
   NotificationChannelBindModal,
   PartialSourceAlert,
   RUNTIME_KIND_LABELS,
-  RegisterPlatformPluginModal,
   STATUS_BADGE_META,
   type GovernanceConfirmKind,
 } from "./PluginMarketModals";
@@ -68,6 +80,7 @@ import {
   ADMIN_TRAINER_PLUGINS_QUERY_KEY,
   CUSTOM_URL_PLUGINS_QUERY_KEY,
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
+  MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
   PERSONAL_PLUGIN_PREFS_QUERY_KEY,
   PLUGIN_CATALOG_STATUS_QUERY_KEY,
   PLUGIN_MARKET_URL_DEFAULTS,
@@ -83,6 +96,7 @@ import {
   type LifecycleGroupFilter,
   type NotificationChannelAdminRecord,
   type PersonalPluginPreferencesState,
+  type PlatformRegisterPrefill,
   type PluginCategory,
   type PluginDetailTab,
   type PluginMarketTab,
@@ -93,6 +107,9 @@ import {
   type TrainerPluginRecord,
   type UserNotificationChannelRecord,
 } from "./pluginMarketTypes";
+import { ProjectAdminInstancesTab, type TrackedStartJobBanner } from "./ProjectAdminInstancesTab";
+import { TrainerContainerOnboardModal } from "./TrainerContainerOnboardModal";
+import { TrainerRegisterModal } from "./TrainerRegisterModal";
 import { UrlPluginInstallModal } from "./UrlPluginInstallModal";
 
 const CATEGORY_LABELS: Record<CatalogCategoryFilter, string> = {
@@ -139,6 +156,27 @@ const DEFAULT_PERSONAL_PREFS: PersonalPluginPreferencesState = {
   installed_frontend_plugins: [],
 };
 
+const CUSTOM_CATALOG_STORAGE_KEY = "yoao:plugin-market:custom-catalog:v1";
+
+function loadStoredCustomCatalogPlugins(): StaticCatalogPluginManifest[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_CATALOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StaticCatalogPluginManifest[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredCustomCatalogPlugins(items: StaticCatalogPluginManifest[]): void {
+  try {
+    window.localStorage.setItem(CUSTOM_CATALOG_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    return;
+  }
+}
+
 export interface PluginMarketPageProps {
   showValidationDemoInRegister?: boolean;
 }
@@ -148,7 +186,8 @@ export function PluginMarketPage({
 }: PluginMarketPageProps = {}): ReactNode {
   const actor = usePluginMarketActor();
   const isSuperAdmin = actor.role === "super_admin";
-  const isManager = isSuperAdmin || actor.role === "project_admin";
+  const isProjectAdmin = actor.role === "project_admin";
+  const isManager = isSuperAdmin || isProjectAdmin;
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -159,16 +198,32 @@ export function PluginMarketPage({
   });
 
   const activeTab: PluginMarketTab =
-    !isSuperAdmin && url.tab === "governance" ? "catalog" : url.tab;
+    !isSuperAdmin && url.tab === "governance"
+      ? "catalog"
+      : !isProjectAdmin && url.tab === "instances"
+        ? isSuperAdmin
+          ? "governance"
+          : "catalog"
+        : url.tab;
 
   useEffect(() => {
     if (!isSuperAdmin && url.tab === "governance") {
       patchUrl({ tab: "catalog" });
+    } else if (!isProjectAdmin && url.tab === "instances") {
+      patchUrl({ tab: isSuperAdmin ? "governance" : "catalog" });
     }
-  }, [isSuperAdmin, url.tab, patchUrl]);
+  }, [isSuperAdmin, isProjectAdmin, url.tab, patchUrl]);
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [politeNotice, setPoliteNotice] = useState("");
+  const [startingInstanceKey, setStartingInstanceKey] = useState<string | null>(null);
+  const [trackedStartJob, setTrackedStartJob] = useState<{
+    jobId: string;
+    instanceName: string;
+  } | null>(null);
+  const [deployModalState, setDeployModalState] = useState<PluginDeployModalState>({
+    kind: "closed",
+  });
   const [approvedAssetIds, setApprovedAssetIds] = useState<ReadonlySet<string>>(() => new Set());
   const [quiescedRevisions, setQuiescedRevisions] = useState<Record<string, number>>({});
   const [probingUid, setProbingUid] = useState<string | null>(null);
@@ -177,12 +232,63 @@ export function PluginMarketPage({
     entry: InstalledPluginEntry;
     kind: GovernanceConfirmKind;
   } | null>(null);
+  const [registerPrefill, setRegisterPrefill] = useState<PlatformRegisterPrefill | null>(null);
+
+  const openRegisterModal = (prefill: PlatformRegisterPrefill | BackendExtensionPoint) => {
+    if (typeof prefill === "string") {
+      setRegisterPrefill(null);
+      patchUrl({ installUrl: "", ext: prefill, register: prefill });
+      return;
+    }
+    setRegisterPrefill(prefill);
+    patchUrl({
+      installUrl: "",
+      ext: prefill.extensionPoint,
+      register: prefill.extensionPoint,
+    });
+  };
 
   const catalogStatusQ = useQuery({
     queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY,
     queryFn: () => pluginsApi.getCatalogStatus() as Promise<PublicBackendPluginStatusItem[]>,
     staleTime: 60_000,
   });
+
+  const manageableInstancesQ = useQuery({
+    queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
+    queryFn: () => pluginsApi.listManageableInstances(),
+    staleTime: 30_000,
+    enabled: isProjectAdmin,
+  });
+
+  const deployerStatusQ = useQuery({
+    queryKey: PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
+    queryFn: () => adminPluginDeploymentsApi.getStatus(),
+    staleTime: 15_000,
+    enabled: isSuperAdmin,
+    retry: false,
+  });
+
+  const trackedStartJobQ = useQuery({
+    queryKey: ["plugin-start-job", trackedStartJob?.jobId],
+    queryFn: () => adminPluginDeploymentsApi.readJob(trackedStartJob!.jobId),
+    enabled: Boolean(isProjectAdmin && trackedStartJob?.jobId),
+    refetchInterval: (query) => {
+      const st = query.state.data?.status;
+      if (!st || st === "queued" || st === "running") return 2000;
+      return false;
+    },
+  });
+
+  useEffect(() => {
+    const job = trackedStartJobQ.data;
+    if (!job || !trackedStartJob) return;
+    if (job.status === "succeeded") {
+      void queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+      setPoliteNotice(`推理容器「${trackedStartJob.instanceName}」已启动并激活`);
+    }
+  }, [trackedStartJobQ.data, trackedStartJob, queryClient]);
 
   const personalPrefsKey = PERSONAL_PLUGIN_PREFS_QUERY_KEY(actor.userId);
   const personalPrefsQ = useQuery({
@@ -201,7 +307,7 @@ export function PluginMarketPage({
   const customUrlPluginsKey = CUSTOM_URL_PLUGINS_QUERY_KEY(actor.userId);
   const customUrlPluginsQ = useQuery({
     queryKey: customUrlPluginsKey,
-    queryFn: async (): Promise<StaticCatalogPluginManifest[]> => [],
+    queryFn: async (): Promise<StaticCatalogPluginManifest[]> => loadStoredCustomCatalogPlugins(),
     staleTime: 60_000,
   });
 
@@ -306,6 +412,10 @@ export function PluginMarketPage({
   }, [persistedUrlThemes, sessionUrlPlugins]);
   const userChannels = useMemo(() => userChannelsQ.data ?? [], [userChannelsQ.data]);
   const backendStatuses = useMemo(() => catalogStatusQ.data ?? [], [catalogStatusQ.data]);
+  const manageableInstances = useMemo(
+    () => manageableInstancesQ.data ?? [],
+    [manageableInstancesQ.data],
+  );
 
   useEffect(() => {
     const activeThemeId = personalPrefs.active_theme_plugin;
@@ -347,6 +457,61 @@ export function PluginMarketPage({
           item.backendBinding.matchPluginIds.includes(status.plugin_id),
       ) ?? null
     );
+  };
+
+  const resolveManageableMatch = (
+    item: StaticCatalogPluginManifest,
+  ): ManageablePluginInstanceOut | null => {
+    if (!isProjectAdmin) return null;
+    if (item.category === "ui_theme" || item.category === "workbench_preset") return null;
+    const matches = manageableInstances.filter(
+      (inst) =>
+        inst.extension_point === item.backendBinding.extensionPoint &&
+        item.backendBinding.matchPluginIds.includes(inst.plugin_id),
+    );
+    return matches.find((inst) => inst.can_start) ?? matches[0] ?? null;
+  };
+
+  const handleStartManageableInstance = async (instance: ManageablePluginInstanceOut) => {
+    const key = `${instance.extension_point}:${instance.instance_id}`;
+    setStartingInstanceKey(key);
+    try {
+      const res = await pluginsApi.startInstance(
+        instance.extension_point,
+        instance.instance_id,
+        instance.revision,
+      );
+      await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
+      await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+      if (instance.extension_point === "notification_channel") {
+        await queryClient.invalidateQueries({ queryKey: userChannelsKey });
+      }
+      if (res.status === "queued" && res.job_id) {
+        setTrackedStartJob({ jobId: res.job_id, instanceName: instance.display_name });
+      }
+      const msg =
+        res.status === "queued"
+          ? `已提交「${instance.display_name}」容器启动任务，请等待健康检查完成`
+          : `已启动插件「${instance.display_name}」`;
+      setPoliteNotice(msg);
+      pushToast({ msg, kind: "success" });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
+        await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+        pushToast({
+          msg: "插件状态或版本已被更新，已自动刷新最新列表，请确认后重试。",
+          kind: "warning",
+        });
+        return;
+      }
+      pushToast({
+        msg: err instanceof Error ? err.message : "启动插件失败，请稍后重试",
+        kind: "error",
+      });
+    } finally {
+      setStartingInstanceKey(null);
+    }
   };
 
   const persistPersonalPrefs = async (next: PersonalPluginPreferencesState, successMsg: string) => {
@@ -402,39 +567,43 @@ export function PluginMarketPage({
   };
 
   const upsertCustomUrlPlugin = (manifest: StaticCatalogPluginManifest) => {
-    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => [
-      manifest,
-      ...prev.filter((item) => item.catalogId !== manifest.catalogId),
-    ]);
+    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
+      const next = [manifest, ...prev.filter((item) => item.catalogId !== manifest.catalogId)];
+      saveStoredCustomCatalogPlugins(next);
+      return next;
+    });
   };
 
   const handleInstallUrlPersonalTheme = (pref: CustomThemePluginPreference) => {
     const existingCustom = personalPrefs.custom_url_plugins ?? [];
     const nextCustom = [pref, ...existingCustom.filter((c) => c.plugin_id !== pref.plugin_id)];
-    const nextInstalled = Array.from(
-      new Set([...personalPrefs.installed_frontend_plugins, pref.plugin_id]),
-    );
     const next: PersonalPluginPreferencesState = {
-      active_theme_plugin: pref.plugin_id,
-      installed_frontend_plugins: nextInstalled,
+      active_theme_plugin: personalPrefs.active_theme_plugin,
+      installed_frontend_plugins: [...personalPrefs.installed_frontend_plugins],
       custom_url_plugins: nextCustom,
     };
-    patchUrl({ installUrl: "", plugin: pref.plugin_id, pTab: "readme" }, { replace: false });
-    void persistPersonalPrefs(next, `已从 URL 安装并启用个人主题「${pref.display_name}」`);
+    patchUrl({ installUrl: "", plugin: pref.plugin_id, pTab: "setup" }, { replace: false });
+    void persistPersonalPrefs(
+      next,
+      `已将主题「${pref.display_name}」添加到目录，可通过开关按需开启`,
+    );
   };
 
-  const handlePreviewUrlCatalogPlugin = (manifest: StaticCatalogPluginManifest) => {
+  const handleAddCatalogPlugin = (manifest: StaticCatalogPluginManifest) => {
     upsertCustomUrlPlugin(manifest);
-    patchUrl({ installUrl: "", plugin: manifest.catalogId, pTab: "readme" }, { replace: false });
-    const msg = `已载入插件「${manifest.displayName}」的清单与 README 预览`;
+    patchUrl({ installUrl: "", plugin: manifest.catalogId, pTab: "setup" }, { replace: false });
+    const msg = `已将插件「${manifest.displayName}」添加到目录，可在详情页「部署与启动」中完成部署`;
     setPoliteNotice(msg);
+    pushToast({ msg, kind: "success" });
   };
 
   const handleRemoveUrlPlugin = (catalogId: string) => {
     const target = allCatalogItems.find((item) => item.catalogId === catalogId);
-    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) =>
-      prev.filter((item) => item.catalogId !== catalogId),
-    );
+    queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
+      const next = prev.filter((item) => item.catalogId !== catalogId);
+      saveStoredCustomCatalogPlugins(next);
+      return next;
+    });
     const nextCustom = (personalPrefs.custom_url_plugins ?? []).filter(
       (item) => item.plugin_id !== catalogId,
     );
@@ -754,6 +923,266 @@ export function PluginMarketPage({
       q: "",
     });
 
+  const ownedContainerIds = useMemo(
+    () => new Set(deployerStatusQ.data?.owned_installations ?? []),
+    [deployerStatusQ.data?.owned_installations],
+  );
+
+  const openDeployModal = (target: PluginContainerDeployTarget) => {
+    if (target.kind === "inference") {
+      const { kind: _kind, ...prefill } = target;
+      setDeployModalState({ kind: "inference", prefill });
+    } else {
+      const { kind: _kind, ...prefill } = target;
+      setDeployModalState({ kind: "trainer", prefill });
+    }
+  };
+
+  const handleManagedContainerAction = async (
+    entry: InstalledPluginEntry,
+    action: "start_inference_container" | "stop_inference_container" | "retire_inference_container",
+  ) => {
+    const status = deployerStatusQ.data;
+    if (!status?.available || !status.deployment || !status.runner_id) {
+      pushToast({
+        msg: status?.reason ?? "宿主机插件部署器当前不可用，请检查 Runner 状态。",
+        kind: "error",
+      });
+      return;
+    }
+    const actionLabel =
+      action === "start_inference_container"
+        ? "启动推理容器"
+        : action === "stop_inference_container"
+          ? "停止推理容器"
+          : "退役推理容器";
+    try {
+      const created = await adminPluginDeploymentsApi.submitJob({
+        action,
+        expected_deployment: status.deployment,
+        expected_runner_id: status.runner_id,
+        manage_inference: {
+          installation_id: entry.primaryId,
+          expected_revision: entry.revision,
+        },
+      });
+      setDeployModalState({
+        kind: "job",
+        jobId: created.id,
+        title: `${actionLabel} · ${entry.displayName}`,
+      });
+      void deployerStatusQ.refetch();
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "提交宿主机容器操作失败",
+        kind: "error",
+      });
+    }
+  };
+
+  const trackedJobBanner: TrackedStartJobBanner | null = useMemo(() => {
+    if (!trackedStartJob) return null;
+    const job = trackedStartJobQ.data;
+    const lastEvent = job?.events[job.events.length - 1];
+    return {
+      jobId: trackedStartJob.jobId,
+      instanceName: trackedStartJob.instanceName,
+      status: job?.status ?? "queued",
+      phase: job?.phase ?? "queued",
+      latestMessage: lastEvent?.message ?? null,
+      error: job?.error ?? null,
+    };
+  }, [trackedStartJob, trackedStartJobQ.data]);
+
+  const handleToggleAdminEntry = (entry: InstalledPluginEntry, nextChecked: boolean) => {
+    const isInfContainer =
+      entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+    const runnerOwns =
+      isInfContainer &&
+      Boolean(deployerStatusQ.data?.available) &&
+      ownedContainerIds.has(entry.primaryId);
+    if (nextChecked) {
+      if (isInfContainer && runnerOwns) {
+        void handleManagedContainerAction(entry, "start_inference_container");
+      } else {
+        void mutateEntryStatus(entry, "enable");
+      }
+      return;
+    }
+    if (isInfContainer && runnerOwns) {
+      void handleManagedContainerAction(entry, "stop_inference_container");
+      return;
+    }
+    setConfirmState({ entry, kind: "disable" });
+  };
+
+  const resolveMatchingAdminEntries = (
+    item: StaticCatalogPluginManifest,
+  ): InstalledPluginEntry[] => {
+    if (!isSuperAdmin) return [];
+    if (item.category === "ui_theme" || item.category === "workbench_preset") return [];
+    return installedEntries.filter(
+      (entry) =>
+        entry.lifecycleGroup !== "retired" &&
+        entry.extensionPoint === item.backendBinding.extensionPoint &&
+        item.backendBinding.matchPluginIds.includes(entry.pluginId),
+    );
+  };
+
+  const resolveMatchingManageableInstances = (
+    item: StaticCatalogPluginManifest,
+  ): ManageablePluginInstanceOut[] => {
+    if (!isProjectAdmin) return [];
+    if (item.category === "ui_theme" || item.category === "workbench_preset") return [];
+    return manageableInstances.filter(
+      (inst) =>
+        inst.extension_point === item.backendBinding.extensionPoint &&
+        item.backendBinding.matchPluginIds.includes(inst.plugin_id),
+    );
+  };
+
+  const resolveCatalogPowerSwitch = (item: StaticCatalogPluginManifest): PluginPowerSwitchState => {
+    if (item.category === "ui_theme") {
+      const checked = personalPrefs.active_theme_plugin === item.catalogId;
+      return {
+        checked,
+        disabled: false,
+        label: checked ? "已开启" : "已关闭",
+        title: checked ? `关闭主题：${item.displayName}` : `开启主题：${item.displayName}`,
+        onToggle: () => toggleThemePlugin(item.catalogId),
+      };
+    }
+    if (item.category === "workbench_preset") {
+      const checked = personalPrefs.installed_frontend_plugins.includes(item.catalogId);
+      return {
+        checked,
+        disabled: false,
+        label: checked ? "已开启" : "已关闭",
+        title: checked ? `关闭预设：${item.displayName}` : `开启预设：${item.displayName}`,
+        onToggle: () => togglePresetPlugin(item.catalogId),
+      };
+    }
+
+    const backendMatch = resolveBackendMatch(item);
+    const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
+
+    if (isSuperAdmin) {
+      const entries = resolveMatchingAdminEntries(item);
+      const activeEntry = entries.find(
+        (e) => e.rawStatus === "active" || e.rawStatus === "enabled",
+      );
+      const targetEntry = activeEntry ?? entries[0] ?? null;
+      if (!targetEntry) {
+        return {
+          checked: false,
+          disabled: true,
+          label: "未部署",
+          title: "尚未部署实例，请进入插件详情「部署与启动」完成部署",
+          onToggle: () => {},
+        };
+      }
+      const isActive = targetEntry.rawStatus === "active" || targetEntry.rawStatus === "enabled";
+      const isInfContainer =
+        targetEntry.extensionPoint === "inference" && targetEntry.runtimeKind === "container";
+      const runnerOwns =
+        isInfContainer &&
+        Boolean(deployerStatusQ.data?.available) &&
+        ownedContainerIds.has(targetEntry.primaryId);
+
+      if (isActive) {
+        const disabled = isInfContainer && !runnerOwns;
+        return {
+          checked: true,
+          disabled,
+          label: "已开启",
+          title: disabled
+            ? "宿主机部署器未在线，请连接部署器或使用 CLI 停止该容器"
+            : `关闭：${item.displayName}`,
+          onToggle: (next) => {
+            if (!next) handleToggleAdminEntry(targetEntry, false);
+          },
+        };
+      }
+
+      if (targetEntry.extensionPoint === "trainer" && targetEntry.rawStatus === "registered") {
+        return {
+          checked: false,
+          disabled: true,
+          label: "待核验",
+          title: "训练器需先在详情页提交隔离冒烟资格核验报告（qualify）",
+          onToggle: () => {},
+        };
+      }
+      if (isInfContainer) {
+        const canStart =
+          targetEntry.rawStatus === "disabled" && targetEntry.assetApproved && runnerOwns;
+        return {
+          checked: false,
+          disabled: !canStart,
+          label: "已关闭",
+          title: canStart
+            ? `开启推理容器：${item.displayName}`
+            : !targetEntry.assetApproved
+              ? "需先审批模型权重资产清单"
+              : "宿主机部署器未在线或未纳管该推理容器",
+          onToggle: (next) => {
+            if (next && canStart) handleToggleAdminEntry(targetEntry, true);
+          },
+        };
+      }
+      return {
+        checked: false,
+        disabled: false,
+        label: "已关闭",
+        title: `开启：${item.displayName}`,
+        onToggle: (next) => {
+          if (next) handleToggleAdminEntry(targetEntry, true);
+        },
+      };
+    }
+
+    if (isProjectAdmin) {
+      const match = resolveManageableMatch(item);
+      if (backendActive) {
+        return {
+          checked: true,
+          disabled: true,
+          label: "已开启",
+          title: "停用平台插件仅限超级管理员",
+          onToggle: () => {},
+        };
+      }
+      if (match?.can_start) {
+        const key = `${match.extension_point}:${match.instance_id}`;
+        const busy = startingInstanceKey !== null;
+        return {
+          checked: false,
+          disabled: busy,
+          label: startingInstanceKey === key ? "启动中" : "已关闭",
+          title: `开启：${item.displayName}`,
+          onToggle: (next) => {
+            if (next && !busy) void handleStartManageableInstance(match);
+          },
+        };
+      }
+      return {
+        checked: false,
+        disabled: true,
+        label: match ? "不可开启" : "未部署",
+        title: match?.start_blocker_reason ?? "等待超级管理员部署与安全核验",
+        onToggle: () => {},
+      };
+    }
+
+    return {
+      checked: backendActive,
+      disabled: true,
+      label: backendActive ? "已开启" : backendMatch ? "已关闭" : "未部署",
+      title: "平台级插件开关由管理员控制",
+      onToggle: () => {},
+    };
+  };
+
   const refreshGovernance = () => {
     void catalogStatusQ.refetch();
     if (isSuperAdmin) {
@@ -761,6 +1190,7 @@ export function PluginMarketPage({
       void trainerAdminQ.refetch();
       void formatAdminQ.refetch();
       void channelAdminQ.refetch();
+      void deployerStatusQ.refetch();
     }
   };
 
@@ -782,10 +1212,22 @@ export function PluginMarketPage({
         <PluginDetailView
           item={selectedPluginItem}
           activeTab={url.pTab}
-          returnTabLabel={activeTab === "mine" ? "我的已启用" : "插件目录"}
+          returnTabLabel={
+            activeTab === "mine"
+              ? "我的已启用"
+              : activeTab === "instances"
+                ? "已部署实例"
+                : "插件目录"
+          }
           isManager={isManager}
           isSuperAdmin={isSuperAdmin}
           backendMatch={resolveBackendMatch(selectedPluginItem)}
+          powerSwitch={resolveCatalogPowerSwitch(selectedPluginItem)}
+          matchingAdminEntries={resolveMatchingAdminEntries(selectedPluginItem)}
+          matchingManageableInstances={resolveMatchingManageableInstances(selectedPluginItem)}
+          startingInstanceKey={startingInstanceKey}
+          deployerAvailable={Boolean(deployerStatusQ.data?.available)}
+          ownedContainerIds={ownedContainerIds}
           isThemeActive={
             selectedPluginItem.category === "ui_theme" &&
             personalPrefs.active_theme_plugin === selectedPluginItem.catalogId
@@ -803,11 +1245,13 @@ export function PluginMarketPage({
           }
           onBack={() => patchUrl({ plugin: "", pTab: "readme" })}
           onTabChange={(nextTab) => patchUrl({ pTab: nextTab })}
-          onToggleTheme={() => toggleThemePlugin(selectedPluginItem.catalogId)}
-          onTogglePreset={() => togglePresetPlugin(selectedPluginItem.catalogId)}
           onOpenBind={(channelId) => patchUrl({ bind: channelId })}
           onOpenGovernance={(ext) => patchUrl({ plugin: "", tab: "governance", ext, q: "" })}
-          onOpenRegister={(ext) => patchUrl({ plugin: "", tab: "governance", ext, register: ext })}
+          onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
+          onToggleAdminEntry={handleToggleAdminEntry}
+          onStartInstance={(inst) => void handleStartManageableInstance(inst)}
+          onOpenRegister={openRegisterModal}
+          onOpenDeploy={isSuperAdmin ? openDeployModal : undefined}
           onRemoveUrlPlugin={handleRemoveUrlPlugin}
         />
       ) : (
@@ -825,35 +1269,17 @@ export function PluginMarketPage({
                 )}
               </div>
             }
-            description="自助启用个人护眼主题、快捷键预设与外部消息通知，支持通过仓库 URL 检出第三方插件清单，或按权限治理平台推理、训练与数据格式扩展。"
+            description="按目录浏览和添加插件，在具体插件详情页完成部署与启停，并通过开关区分插件启停状态与业务使用入口。"
             actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={() => patchUrl({ installUrl: "1" })}
-                >
-                  <Icon name="link" size={12} />从 URL 安装
-                </Button>
-                {isSuperAdmin && activeTab === "governance" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() =>
-                      patchUrl({
-                        register: url.ext === "all" ? "inference" : url.ext,
-                      })
-                    }
-                  >
-                    <Icon name="plus" size={12} />
-                    {url.ext === "all"
-                      ? "注册平台插件"
-                      : `注册${EXTENSION_POINT_LABELS[url.ext]}插件`}
-                  </Button>
-                )}
-              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                onClick={() => patchUrl({ installUrl: "1" })}
+              >
+                <Icon name="plus" size={12} />
+                添加插件到目录
+              </Button>
             }
           />
 
@@ -877,6 +1303,15 @@ export function PluginMarketPage({
                 我的已启用
                 <span className="text-xs tabular-nums text-muted-foreground">{myEnabledCount}</span>
               </TabsTrigger>
+              {isProjectAdmin && (
+                <TabsTrigger value="instances">
+                  <Icon name="layers" size={13} />
+                  已部署实例
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {manageableInstancesQ.isPending ? "…" : manageableInstances.length}
+                  </span>
+                </TabsTrigger>
+              )}
               {isSuperAdmin && (
                 <TabsTrigger value="governance">
                   <Icon name="shield" size={13} />
@@ -1021,6 +1456,7 @@ export function PluginMarketPage({
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {filteredCatalog.map((item) => {
                       const backendMatch = resolveBackendMatch(item);
+                      const powerSwitch = resolveCatalogPowerSwitch(item);
                       const isThemeActive =
                         item.category === "ui_theme" &&
                         personalPrefs.active_theme_plugin === item.catalogId;
@@ -1038,21 +1474,15 @@ export function PluginMarketPage({
                         <CatalogPluginCard
                           key={item.catalogId}
                           item={item}
-                          role={actor.role}
                           isManager={isManager}
                           isSuperAdmin={isSuperAdmin}
                           backendMatch={backendMatch}
+                          powerSwitch={powerSwitch}
                           isThemeActive={isThemeActive}
                           isPresetInstalled={isPresetInstalled}
                           userChannel={userChannel ?? null}
-                          onOpenDetail={() => openPluginDetail(item.catalogId)}
-                          onToggleTheme={() => toggleThemePlugin(item.catalogId)}
-                          onTogglePreset={() => togglePresetPlugin(item.catalogId)}
+                          onOpenDetail={(tab) => openPluginDetail(item.catalogId, tab)}
                           onOpenBind={(channelId) => patchUrl({ bind: channelId })}
-                          onOpenGovernance={(ext) => patchUrl({ tab: "governance", ext, q: "" })}
-                          onOpenRegister={(ext) =>
-                            patchUrl({ tab: "governance", ext, register: ext })
-                          }
                         />
                       );
                     })}
@@ -1086,7 +1516,9 @@ export function PluginMarketPage({
                       <article
                         key={item.catalogId}
                         onClick={(event) => {
-                          if ((event.target as HTMLElement).closest("button, a")) return;
+                          if ((event.target as HTMLElement).closest('button, a, [role="switch"]')) {
+                            return;
+                          }
                           openPluginDetail(item.catalogId);
                         }}
                         className="flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-border bg-card p-(--sc-pad-panel) transition-colors hover:border-strong"
@@ -1107,9 +1539,17 @@ export function PluginMarketPage({
                                 {item.displayName}
                               </button>
                             </div>
-                            <Badge variant="success" dot className="shrink-0">
-                              个人已启用
-                            </Badge>
+                            <Switch
+                              size="sm"
+                              checked
+                              aria-label={`开关：${item.displayName}`}
+                              title={isTheme ? "关闭主题并恢复默认外观" : "关闭工作台预设"}
+                              onCheckedChange={() =>
+                                isTheme
+                                  ? toggleThemePlugin(item.catalogId)
+                                  : togglePresetPlugin(item.catalogId)
+                              }
+                            />
                           </div>
                           <p className="m-0 text-xs text-muted-foreground">{item.summary}</p>
                         </div>
@@ -1117,31 +1557,16 @@ export function PluginMarketPage({
                           <span className="font-mono text-xs text-muted-foreground">
                             v{item.version}
                           </span>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              aria-label={`README：${item.displayName}`}
-                              onClick={() => openPluginDetail(item.catalogId)}
-                            >
-                              <Icon name="book" size={12} />
-                              README
-                            </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="default"
-                              aria-label={`停用：${item.displayName}`}
-                              onClick={() =>
-                                isTheme
-                                  ? toggleThemePlugin(item.catalogId)
-                                  : togglePresetPlugin(item.catalogId)
-                              }
-                            >
-                              {isTheme ? "恢复默认主题" : "移除预设"}
-                            </Button>
-                          </div>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            aria-label={`查看详情：${item.displayName}`}
+                            onClick={() => openPluginDetail(item.catalogId)}
+                          >
+                            <Icon name="book" size={12} />
+                            查看详情
+                          </Button>
                         </div>
                       </article>
                     );
@@ -1217,6 +1642,34 @@ export function PluginMarketPage({
                 </div>
               )}
             </TabsContent>
+
+            {isProjectAdmin && (
+              <TabsContent value="instances">
+                <ProjectAdminInstancesTab
+                  instances={manageableInstances}
+                  isLoading={manageableInstancesQ.isPending}
+                  isError={manageableInstancesQ.isError}
+                  errorMessage={
+                    manageableInstancesQ.error instanceof Error
+                      ? manageableInstancesQ.error.message
+                      : null
+                  }
+                  isFetching={manageableInstancesQ.isFetching}
+                  extFilter={url.ext}
+                  searchQuery={url.q}
+                  startingKey={startingInstanceKey}
+                  trackedJobBanner={trackedJobBanner}
+                  onDismissTrackedJob={() => setTrackedStartJob(null)}
+                  onExtChange={(ext) => patchUrl({ ext })}
+                  onSearchChange={(q) => patchUrl({ q })}
+                  onRefresh={() => {
+                    void manageableInstancesQ.refetch();
+                    void catalogStatusQ.refetch();
+                  }}
+                  onStartInstance={(inst) => void handleStartManageableInstance(inst)}
+                />
+              </TabsContent>
+            )}
 
             {isSuperAdmin && (
               <TabsContent value="governance">
@@ -1429,19 +1882,28 @@ export function PluginMarketPage({
                         尚无已登记的平台级插件实例
                       </div>
                       <p className="m-0 max-w-md text-xs text-muted-foreground">
-                        可直接在页面注册 HTTP 直连推理、格式适配器或通知渠道服务，或在宿主机使用{" "}
-                        <span className="font-mono text-foreground">yoao plugins install</span>{" "}
-                        部署受管 OCI 容器插件。
+                        请在「插件目录」中选择目标插件（或点击顶部「添加插件到目录」导入第三方清单），进入对应插件详情页的「部署与启动」标签完成容器部署或端点接入。
                       </p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        onClick={() => patchUrl({ register: "inference" })}
-                      >
-                        <Icon name="plus" size={12} />
-                        注册平台插件
-                      </Button>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          onClick={() => patchUrl({ tab: "catalog" })}
+                        >
+                          <Icon name="grid" size={12} />
+                          前往插件目录部署
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          onClick={() => patchUrl({ installUrl: "1" })}
+                        >
+                          <Icon name="plus" size={12} />
+                          添加插件到目录
+                        </Button>
+                      </div>
                     </div>
                   ) : filteredGovernance.length === 0 ? (
                     <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
@@ -1469,6 +1931,7 @@ export function PluginMarketPage({
                           <TableHead>来源 / 运行方式</TableHead>
                           <TableHead>状态与门禁</TableHead>
                           <TableHead>能力与资源摘要</TableHead>
+                          <TableHead>开关</TableHead>
                           <TableHead className="text-right">操作</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -1477,8 +1940,17 @@ export function PluginMarketPage({
                           <GovernanceTableRow
                             key={entry.uid}
                             entry={entry}
+                            runnerOwnsContainer={
+                              entry.extensionPoint === "inference" &&
+                              entry.runtimeKind === "container" &&
+                              Boolean(deployerStatusQ.data?.available) &&
+                              ownedContainerIds.has(entry.primaryId)
+                            }
                             onOpenDetail={() => patchUrl({ detail: entry.uid })}
-                            onEnable={() => void mutateEntryStatus(entry, "enable")}
+                            onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
+                            onContainerAction={(action) =>
+                              void handleManagedContainerAction(entry, action)
+                            }
                             onRequestConfirm={(kind) => setConfirmState({ entry, kind })}
                             onQuiesce={() => {
                               void (async () => {
@@ -1523,10 +1995,7 @@ export function PluginMarketPage({
         isSuperAdmin={isSuperAdmin}
         onClose={() => patchUrl({ installUrl: "" })}
         onInstallPersonalTheme={handleInstallUrlPersonalTheme}
-        onPreviewCatalogPlugin={handlePreviewUrlCatalogPlugin}
-        onOpenPlatformRegister={(ext) =>
-          patchUrl({ installUrl: "", plugin: "", tab: "governance", ext, register: ext })
-        }
+        onAddCatalogPlugin={handleAddCatalogPlugin}
       />
 
       <NotificationChannelBindModal
@@ -1538,60 +2007,119 @@ export function PluginMarketPage({
         onUnbind={(id) => void handleUnbindChannel(id)}
       />
 
-      <RegisterPlatformPluginModal
-        open={Boolean(url.register)}
-        initialExt={url.register || "inference"}
+      <DirectInferenceConnectModal
+        open={url.register === "inference"}
+        prefill={registerPrefill?.extensionPoint === "inference" ? registerPrefill : null}
         showInitialValidationDemo={showValidationDemoInRegister}
-        onClose={() => patchUrl({ register: "" })}
-        onRegistered={async (created) => {
-          if (created.extensionPoint === "inference") {
-            const registered = await adminInferencePluginsApi.registerDirect({
-              name: created.displayName,
-              url: created.endpointUrl,
-              auth_token: created.authToken,
-              source_tier: created.sourceTier,
-              display_name: created.displayName,
-            });
-            if (created.activateImmediately && registered.installation.installation_id) {
-              await adminInferencePluginsApi.activateDirect(
-                registered.installation.installation_id,
-                registered.installation.revision,
-              );
-            }
-            await queryClient.invalidateQueries({
-              queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
-            });
-          } else if (created.extensionPoint === "format_adapter") {
-            const payload: RegisterFormatAdapterRequest = {
-              endpoint_url: created.endpointUrl,
-              auth_token: created.authToken,
-              mode: "direct",
-              source_tier: created.sourceTier,
-              activate: created.activateImmediately,
-              display_name: created.displayName,
-            };
-            await adminFormatAdaptersApi.register(payload);
-            await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
-          } else if (created.extensionPoint === "notification_channel") {
-            await notificationChannelsApi.registerAdmin({
-              endpoint_url: created.endpointUrl,
-              auth_token: created.authToken,
-              mode: "direct",
-              source_tier: created.sourceTier,
-              display_name: created.displayName,
-              rate_limit_per_minute: created.rateLimitPerMinute,
-            });
-            await queryClient.invalidateQueries({
-              queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
-            });
-          } else {
-            const parsed = JSON.parse(created.manifestJson);
-            await adminTrainerPluginsApi.register(parsed);
-            await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
-          }
-          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+        onClose={() => {
+          setRegisterPrefill(null);
           patchUrl({ register: "" });
-          const msg = `已登记${EXTENSION_POINT_LABELS[created.extensionPoint]}插件「${created.displayName}」`;
+        }}
+        onSubmit={async (created) => {
+          await adminInferencePluginsApi.registerDirect({
+            name: created.name,
+            url: created.endpointUrl,
+            auth_token: created.authToken,
+            source_tier: created.sourceTier,
+            display_name: created.displayName,
+            description: created.description,
+            homepage: created.homepage,
+            publisher: created.publisher,
+            license: created.license,
+            asset_manifest_sha256: created.assetManifestSha256,
+            approved_managed_model_compatibility: created.approvedManagedModelCompatibility,
+            approved_managed_evaluation: created.approvedManagedEvaluation,
+          });
+          await queryClient.invalidateQueries({
+            queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
+          });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+          const msg = `已接入${EXTENSION_POINT_LABELS.inference}插件「${created.displayName}」`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        }}
+      />
+
+      <TrainerRegisterModal
+        open={url.register === "trainer"}
+        prefill={registerPrefill?.extensionPoint === "trainer" ? registerPrefill : null}
+        onClose={() => {
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+        }}
+        onSubmit={async (created) => {
+          await adminTrainerPluginsApi.register(created.request);
+          await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+          const msg = `已登记${EXTENSION_POINT_LABELS.trainer}插件「${created.displayName}」`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        }}
+      />
+
+      <FormatAdapterConnectModal
+        open={url.register === "format_adapter"}
+        prefill={registerPrefill?.extensionPoint === "format_adapter" ? registerPrefill : null}
+        onClose={() => {
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+        }}
+        onSubmit={async (created) => {
+          const payload: RegisterFormatAdapterRequest = {
+            endpoint_url: created.endpointUrl,
+            auth_token: created.authToken,
+            mode: created.mode,
+            source_tier: created.sourceTier,
+            activate: created.activateImmediately,
+            display_name: created.displayName,
+            description: created.description,
+            homepage: created.homepage,
+            manifest: created.manifest,
+          };
+          await adminFormatAdaptersApi.register(payload);
+          await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+          const msg = `已接入${EXTENSION_POINT_LABELS.format_adapter}插件「${created.displayName}」`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        }}
+      />
+
+      <NotificationChannelConnectModal
+        open={url.register === "notification_channel"}
+        prefill={
+          registerPrefill?.extensionPoint === "notification_channel" ? registerPrefill : null
+        }
+        onClose={() => {
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+        }}
+        onSubmit={async (created) => {
+          await notificationChannelsApi.registerAdmin({
+            endpoint_url: created.endpointUrl,
+            auth_token: created.authToken,
+            mode: "direct",
+            status: created.activateImmediately ? "active" : "prepared",
+            source_tier: created.sourceTier,
+            display_name: created.displayName,
+            description: created.description,
+            homepage: created.homepage,
+            rate_limit_per_minute: created.rateLimitPerMinute,
+          });
+          await queryClient.invalidateQueries({
+            queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
+          });
+          await queryClient.invalidateQueries({ queryKey: userChannelsKey });
+          await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+          setRegisterPrefill(null);
+          patchUrl({ register: "" });
+          const msg = `已接入${EXTENSION_POINT_LABELS.notification_channel}插件「${created.displayName}」`;
           setPoliteNotice(msg);
           pushToast({ msg, kind: "success" });
         }}
@@ -1601,97 +2129,103 @@ export function PluginMarketPage({
         entry={governanceDetailEntry}
         open={governanceDetailEntry !== null}
         onClose={() => patchUrl({ detail: "" })}
-        onQualifyTrainer={(pluginId, sha256) => {
+        onQualifyTrainer={async (pluginId, { sha256, report }) => {
           const target = installedEntries.find(
             (e) => e.extensionPoint === "trainer" && e.primaryId === pluginId,
           );
           if (!target) return;
-          void (async () => {
-            try {
-              await adminTrainerPluginsApi.qualify(pluginId, {
-                expected_revision: target.revision,
-                qualification_report_sha256: sha256,
-                qualification_report: {},
-              });
-              await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
-              await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
-              const msg = `训练器「${pluginId}」隔离冒烟报告核验通过，状态晋升为已核验待启用`;
-              setPoliteNotice(msg);
-              pushToast({ msg, kind: "success" });
-            } catch (err) {
-              pushToast({
-                msg: err instanceof Error ? err.message : "资格核验提交失败",
-                kind: "error",
-              });
+          try {
+            await adminTrainerPluginsApi.qualify(pluginId, {
+              expected_revision: target.revision,
+              qualification_report_sha256: sha256,
+              qualification_report: report,
+            });
+            await queryClient.invalidateQueries({ queryKey: ADMIN_TRAINER_PLUGINS_QUERY_KEY });
+            await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+            const msg = `训练器「${pluginId}」隔离冒烟报告核验通过，状态晋升为已核验待启用`;
+            setPoliteNotice(msg);
+            pushToast({ msg, kind: "success" });
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              refreshGovernance();
             }
-          })();
+            pushToast({
+              msg: err instanceof Error ? err.message : "资格核验提交失败",
+              kind: "error",
+            });
+            throw err;
+          }
         }}
-        onApproveInferenceAssets={(installationId) => {
+        onApproveInferenceAssets={async (installationId, selectedKeys, state) => {
           const target = installedEntries.find(
             (e) => e.extensionPoint === "inference" && e.primaryId === installationId,
           );
-          void (async () => {
-            try {
-              const state = await adminInferencePluginsApi.getAssets(installationId);
-              if (!state.decision) {
-                pushToast({
-                  msg: "当前推理插件暂无待审批的权重资产清单",
-                  kind: "",
-                });
-                return;
-              }
-              await adminInferencePluginsApi.setAssets(installationId, {
-                descriptor: state.decision.descriptor,
-                descriptor_sha256: state.decision.descriptor_sha256,
-                inventory: state.decision.inventory,
-                approved: state.decision.descriptor.selections.map((sel) => ({
-                  model_id: sel.model_id,
-                  variants: sel.variants,
-                })),
-                expected_installation_revision:
-                  target?.revision ?? state.decision.expected_installation_revision,
-                expected_revision: state.revision,
-              });
-              setApprovedAssetIds((prev) => new Set(prev).add(installationId));
-              await queryClient.invalidateQueries({
-                queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
-              });
-              const msg = "推理容器权重资产清单已批准";
-              setPoliteNotice(msg);
-              pushToast({ msg, kind: "success" });
-            } catch (err) {
-              pushToast({
-                msg: err instanceof Error ? err.message : "资产清单审批失败",
-                kind: "error",
-              });
+          if (!state.decision) return;
+          try {
+            await adminInferencePluginsApi.setAssets(installationId, {
+              descriptor: state.decision.descriptor,
+              descriptor_sha256: state.decision.descriptor_sha256,
+              inventory: state.decision.inventory,
+              approved: selectedKeys,
+              container_id: state.decision.container_id,
+              image_id: state.decision.image_id,
+              runtime_instance_id: state.decision.runtime_instance_id,
+              expected_installation_revision:
+                target?.revision ?? state.decision.expected_installation_revision,
+              expected_revision: state.revision,
+            });
+            setApprovedAssetIds((prev) => new Set(prev).add(installationId));
+            await queryClient.invalidateQueries({
+              queryKey: INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
+            });
+            const msg = `推理容器权重资产清单已批准（${selectedKeys.length} 项模型组合）`;
+            setPoliteNotice(msg);
+            pushToast({ msg, kind: "success" });
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              refreshGovernance();
             }
-          })();
+            pushToast({
+              msg: err instanceof Error ? err.message : "资产清单审批失败",
+              kind: "error",
+            });
+            throw err;
+          }
         }}
-        onUpdateChannelRateLimit={(channelId, rateLimit) => {
+        onUpdateChannel={async (channelId, patch) => {
           const target = installedEntries.find(
             (e) => e.extensionPoint === "notification_channel" && e.primaryId === channelId,
           );
           if (!target) return;
-          void (async () => {
-            try {
-              await notificationChannelsApi.updateAdmin(channelId, {
-                expected_revision: target.revision,
-                rate_limit_per_minute: rateLimit,
-              });
-              await queryClient.invalidateQueries({
-                queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
-              });
-              const msg = `通知渠道「${channelId}」限流配额已更新为 ${rateLimit} 次/分钟`;
-              setPoliteNotice(msg);
-              pushToast({ msg, kind: "success" });
-            } catch (err) {
-              pushToast({
-                msg: err instanceof Error ? err.message : "限流更新失败",
-                kind: "error",
-              });
+          try {
+            await notificationChannelsApi.updateAdmin(channelId, {
+              expected_revision: target.revision,
+              ...patch,
+            });
+            await queryClient.invalidateQueries({
+              queryKey: ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY,
+            });
+            await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+            const msg = patch.auth_token
+              ? `通知渠道「${channelId}」访问令牌与配置已更新`
+              : `通知渠道「${channelId}」配置已更新`;
+            setPoliteNotice(msg);
+            pushToast({ msg, kind: "success" });
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              refreshGovernance();
             }
-          })();
+            pushToast({
+              msg: err instanceof Error ? err.message : "渠道配置更新失败",
+              kind: "error",
+            });
+            throw err;
+          }
         }}
+        onEnableEntry={async (entry) => {
+          await mutateEntryStatus(entry, "enable");
+        }}
+        onOpenBindChannel={(channelId) => patchUrl({ bind: channelId })}
         onProbe={(uid) => {
           const target = installedEntries.find((e) => e.uid === uid);
           if (!target) return;
@@ -1764,6 +2298,56 @@ export function PluginMarketPage({
           void mutateEntryStatus(entry, kind);
         }}
       />
+
+      {isSuperAdmin && (
+        <>
+          <InferenceContainerDeployModal
+            open={deployModalState.kind === "inference"}
+            prefill={deployModalState.kind === "inference" ? deployModalState.prefill : null}
+            deployerStatus={deployerStatusQ.data ?? null}
+            statusLoading={deployerStatusQ.isPending}
+            onRefreshStatus={() => void deployerStatusQ.refetch()}
+            onClose={() => setDeployModalState({ kind: "closed" })}
+            onJobCompleted={() => {
+              refreshGovernance();
+              setPoliteNotice("推理容器部署任务已完成，插件状态已同步刷新");
+            }}
+            onOpenInstallationDetail={(installationId) =>
+              patchUrl({ tab: "governance", detail: `inference:${installationId}` })
+            }
+          />
+
+          <TrainerContainerOnboardModal
+            open={deployModalState.kind === "trainer"}
+            prefill={deployModalState.kind === "trainer" ? deployModalState.prefill : null}
+            deployerStatus={deployerStatusQ.data ?? null}
+            statusLoading={deployerStatusQ.isPending}
+            onRefreshStatus={() => void deployerStatusQ.refetch()}
+            onClose={() => setDeployModalState({ kind: "closed" })}
+            onJobCompleted={() => {
+              refreshGovernance();
+              setPoliteNotice("训练器容器自动接入已完成，插件状态已同步刷新");
+            }}
+          />
+
+          <PluginDeployJobProgressModal
+            open={deployModalState.kind === "job"}
+            jobId={deployModalState.kind === "job" ? deployModalState.jobId : null}
+            title={deployModalState.kind === "job" ? deployModalState.title : undefined}
+            deployerStatus={deployerStatusQ.data ?? null}
+            statusLoading={deployerStatusQ.isPending}
+            onRefreshStatus={() => void deployerStatusQ.refetch()}
+            onClose={() => setDeployModalState({ kind: "closed" })}
+            onJobCompleted={() => {
+              refreshGovernance();
+              setPoliteNotice("宿主机容器任务已完成，插件状态已同步刷新");
+            }}
+            onOpenInstallationDetail={(installationId) =>
+              patchUrl({ tab: "governance", detail: `inference:${installationId}` })
+            }
+          />
+        </>
+      )}
     </Page>
   );
 }
@@ -1773,30 +2357,23 @@ function CatalogPluginCard({
   isManager,
   isSuperAdmin,
   backendMatch,
+  powerSwitch,
   isThemeActive,
   isPresetInstalled,
   userChannel,
   onOpenDetail,
-  onToggleTheme,
-  onTogglePreset,
   onOpenBind,
-  onOpenGovernance,
-  onOpenRegister,
 }: {
   item: StaticCatalogPluginManifest;
-  role: string;
   isManager: boolean;
   isSuperAdmin: boolean;
   backendMatch: PublicBackendPluginStatusItem | null;
+  powerSwitch: PluginPowerSwitchState;
   isThemeActive: boolean;
   isPresetInstalled: boolean;
   userChannel: UserNotificationChannelRecord | null;
-  onOpenDetail: () => void;
-  onToggleTheme: () => void;
-  onTogglePreset: () => void;
+  onOpenDetail: (tab?: PluginDetailTab) => void;
   onOpenBind: (channelId: string) => void;
-  onOpenGovernance: (ext: BackendExtensionPoint) => void;
-  onOpenRegister: (ext: BackendExtensionPoint) => void;
 }): ReactNode {
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
@@ -1806,10 +2383,10 @@ function CatalogPluginCard({
   if (item.category === "ui_theme") {
     statusBadge = isThemeActive ? (
       <Badge variant="success" dot>
-        个人已启用
+        个人已开启
       </Badge>
     ) : (
-      <Badge variant="outline">个人即装即用</Badge>
+      <Badge variant="outline">个人免审批</Badge>
     );
   } else if (item.category === "workbench_preset") {
     statusBadge = isPresetInstalled ? (
@@ -1817,7 +2394,7 @@ function CatalogPluginCard({
         已应用到工作台
       </Badge>
     ) : (
-      <Badge variant="outline">个人即装即用</Badge>
+      <Badge variant="outline">个人免审批</Badge>
     );
   } else if (isNotif && userChannel?.bound) {
     statusBadge = (
@@ -1836,86 +2413,27 @@ function CatalogPluginCard({
     statusBadge = <Badge variant="default">平台未部署</Badge>;
   }
 
-  let primaryAction: ReactNode = null;
-  if (item.category === "ui_theme") {
-    primaryAction = (
+  let usageAction: ReactNode = null;
+  if (isNotif && backendActive && backendMatch) {
+    usageAction = (
       <Button
         type="button"
         size="xs"
-        variant={isThemeActive ? "default" : "primary"}
-        aria-label={`${isThemeActive ? "恢复默认主题" : "启用主题"}：${item.displayName}`}
-        onClick={onToggleTheme}
+        variant={userChannel?.bound ? "default" : "primary"}
+        aria-label={`${userChannel?.bound ? "管理个人绑定" : "绑定我的账号"}：${item.displayName}`}
+        onClick={() => onOpenBind(backendMatch.plugin_id)}
       >
-        {isThemeActive ? "恢复默认主题" : "启用主题"}
+        {userChannel?.bound ? "管理绑定" : "绑定账号"}
       </Button>
     );
-  } else if (item.category === "workbench_preset") {
-    primaryAction = (
-      <Button
-        type="button"
-        size="xs"
-        variant={isPresetInstalled ? "default" : "primary"}
-        aria-label={`${isPresetInstalled ? "移除预设" : "应用预设"}：${item.displayName}`}
-        onClick={onTogglePreset}
-      >
-        {isPresetInstalled ? "移除预设" : "应用预设"}
-      </Button>
-    );
-  } else if (isNotif) {
-    if (backendActive && backendMatch) {
-      primaryAction = (
-        <Button
-          type="button"
-          size="xs"
-          variant={userChannel?.bound ? "default" : "primary"}
-          aria-label={`${userChannel?.bound ? "管理个人绑定" : "绑定我的账号"}：${item.displayName}`}
-          onClick={() => onOpenBind(backendMatch.plugin_id)}
-        >
-          {userChannel?.bound ? "管理个人绑定" : "绑定我的账号"}
-        </Button>
-      );
-    } else if (isSuperAdmin) {
-      primaryAction = (
-        <Button
-          type="button"
-          size="xs"
-          variant="default"
-          aria-label={`部署渠道服务：${item.displayName}`}
-          onClick={() => onOpenRegister("notification_channel")}
-        >
-          部署渠道服务
-        </Button>
-      );
-    }
-  } else if (isSuperAdmin) {
-    primaryAction = backendMatch ? (
-      <Button
-        type="button"
-        size="xs"
-        variant="default"
-        aria-label={`治理实例：${item.displayName}`}
-        onClick={() => onOpenGovernance(item.backendBinding.extensionPoint)}
-      >
-        治理实例
-      </Button>
-    ) : item.backendBinding.supportsWebDirectRegistration ? (
-      <Button
-        type="button"
-        size="xs"
-        variant="default"
-        aria-label={`直连注册：${item.displayName}`}
-        onClick={() => onOpenRegister(item.backendBinding.extensionPoint)}
-      >
-        直连注册
-      </Button>
-    ) : null;
   } else if (
+    !isPersonalFrontend &&
     isManager &&
     backendActive &&
     item.backendBinding.projectActionHref &&
     item.backendBinding.projectActionLabel
   ) {
-    primaryAction = (
+    usageAction = (
       <Link
         to={item.backendBinding.projectActionHref}
         className="inline-flex h-(--sc-ctrl-h-xs) items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none font-medium text-foreground no-underline hover:bg-accent"
@@ -1923,13 +2441,25 @@ function CatalogPluginCard({
         {item.backendBinding.projectActionLabel}
       </Link>
     );
+  } else if (!isPersonalFrontend && isSuperAdmin) {
+    usageAction = (
+      <Button
+        type="button"
+        size="xs"
+        variant="default"
+        aria-label={`部署与启动：${item.displayName}`}
+        onClick={() => onOpenDetail("setup")}
+      >
+        部署与启动
+      </Button>
+    );
   }
 
   return (
     <article
       onClick={(event) => {
-        if ((event.target as HTMLElement).closest("button, a")) return;
-        onOpenDetail();
+        if ((event.target as HTMLElement).closest('button, a, [role="switch"]')) return;
+        onOpenDetail("readme");
       }}
       className="group flex min-h-96 cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-strong"
     >
@@ -1941,26 +2471,38 @@ function CatalogPluginCard({
 
       <div className="flex flex-1 flex-col justify-between gap-3 p-(--sc-pad-panel)">
         <div className="flex flex-col gap-2">
-          <div className="flex flex-col gap-0.5">
-            <button
-              type="button"
-              onClick={onOpenDetail}
-              className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:underline"
-            >
-              {item.displayName}
-            </button>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <span>{item.publisher}</span>
-              <span>·</span>
-              <span>
-                {item.installedFromUrl
-                  ? "URL 第三方"
-                  : item.sourceTier === "official"
-                    ? "官方"
-                    : "第三方"}
-              </span>
-              <span>·</span>
-              <span>{isPersonalFrontend || isNotif ? "个人作用域" : "项目与平台能力"}</span>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <button
+                type="button"
+                onClick={() => onOpenDetail("readme")}
+                className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:underline"
+              >
+                {item.displayName}
+              </button>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span>{item.publisher}</span>
+                <span>·</span>
+                <span>
+                  {item.installedFromUrl
+                    ? "自定义目录"
+                    : item.sourceTier === "official"
+                      ? "官方"
+                      : "第三方"}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+              <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
+              <Switch
+                size="sm"
+                checked={powerSwitch.checked}
+                disabled={powerSwitch.disabled}
+                aria-label={`开关：${item.displayName}`}
+                title={powerSwitch.title}
+                onCheckedChange={powerSwitch.onToggle}
+              />
             </div>
           </div>
 
@@ -1983,12 +2525,12 @@ function CatalogPluginCard({
               size="xs"
               variant="ghost"
               aria-label={`README：${item.displayName}`}
-              onClick={onOpenDetail}
+              onClick={() => onOpenDetail("readme")}
             >
               <Icon name="book" size={12} />
-              README
+              详情
             </Button>
-            {primaryAction}
+            {usageAction}
           </div>
         </div>
       </div>
@@ -1998,14 +2540,20 @@ function CatalogPluginCard({
 
 function GovernanceTableRow({
   entry,
+  runnerOwnsContainer,
   onOpenDetail,
-  onEnable,
+  onToggle,
+  onContainerAction,
   onRequestConfirm,
   onQuiesce,
 }: {
   entry: InstalledPluginEntry;
+  runnerOwnsContainer: boolean;
   onOpenDetail: () => void;
-  onEnable: () => void;
+  onToggle: (checked: boolean) => void;
+  onContainerAction: (
+    action: "start_inference_container" | "stop_inference_container" | "retire_inference_container",
+  ) => void;
   onRequestConfirm: (kind: GovernanceConfirmKind) => void;
   onQuiesce: () => void;
 }): ReactNode {
@@ -2022,6 +2570,30 @@ function GovernanceTableRow({
     (entry.extensionPoint !== "trainer" ||
       entry.rawStatus === "qualified" ||
       entry.rawStatus === "disabled");
+
+  const canEnableContainer =
+    isInferenceContainer &&
+    runnerOwnsContainer &&
+    entry.rawStatus === "disabled" &&
+    entry.assetApproved;
+
+  const canTurnOff = isActive && (!isInferenceContainer || runnerOwnsContainer);
+  const canTurnOn = canEnableInWeb || canEnableContainer;
+  const switchDisabled = isRetired || (isActive ? !canTurnOff : !canTurnOn);
+
+  const switchTitle = isRetired
+    ? "已退役实例不可开关"
+    : isActive
+      ? canTurnOff
+        ? `关闭：${entry.displayName}`
+        : "请连接宿主机部署器或使用 CLI 停止该推理容器"
+      : canTurnOn
+        ? `开启：${entry.displayName}`
+        : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
+          ? "需先提交隔离冒烟资格核验报告（qualify）"
+          : isInferenceContainer && !entry.assetApproved
+            ? "需先审批模型权重资产清单"
+            : "宿主机部署器未在线或未纳管该推理容器";
 
   const needsTrainerQualify =
     entry.extensionPoint === "trainer" && entry.rawStatus === "registered";
@@ -2084,7 +2656,7 @@ function GovernanceTableRow({
       <TableCell>
         <div className="flex flex-col gap-1">
           <span className="text-xs tabular-nums text-foreground">{entry.gateSummary}</span>
-          {cliCommand && !isActive && !isRetired && (
+          {cliCommand && !isActive && !isRetired && !runnerOwnsContainer && (
             <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>容器激活请执行 CLI</span>
               <CopyValueButton
@@ -2094,6 +2666,20 @@ function GovernanceTableRow({
               />
             </div>
           )}
+        </div>
+      </TableCell>
+
+      <TableCell>
+        <div className="inline-flex items-center gap-2">
+          <Switch
+            size="sm"
+            checked={isActive}
+            disabled={switchDisabled}
+            aria-label={`开关：${entry.displayName}`}
+            title={switchTitle}
+            onCheckedChange={onToggle}
+          />
+          <span className="text-xs text-muted-foreground">{isActive ? "已开启" : "已关闭"}</span>
         </div>
       </TableCell>
 
@@ -2121,18 +2707,6 @@ function GovernanceTableRow({
             </Button>
           )}
 
-          {canEnableInWeb && (
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              aria-label={`启用：${entry.displayName}`}
-              onClick={onEnable}
-            >
-              启用
-            </Button>
-          )}
-
           {!isRetired && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -2143,11 +2717,6 @@ function GovernanceTableRow({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={onOpenDetail}>查看清单与只读探活</DropdownMenuItem>
-                {isActive && (
-                  <DropdownMenuItem onClick={() => onRequestConfirm("disable")}>
-                    停用插件
-                  </DropdownMenuItem>
-                )}
                 {entry.extensionPoint === "inference" &&
                   entry.runtimeKind === "direct" &&
                   entry.rawStatus === "disabled" && (
@@ -2160,6 +2729,13 @@ function GovernanceTableRow({
                     onClick={() => onRequestConfirm("cancel_prepared")}
                   >
                     取消预留占位
+                  </DropdownMenuItem>
+                ) : !isActive && isInferenceContainer && runnerOwnsContainer ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onContainerAction("retire_inference_container")}
+                  >
+                    退役并清理容器
                   </DropdownMenuItem>
                 ) : !isActive && !isInferenceContainer ? (
                   <DropdownMenuItem

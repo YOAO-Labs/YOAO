@@ -15,6 +15,8 @@
 
 **性能监控的宿主机归属**：已上报的 GPU 或 MIG UUID 唯一匹配 `GPU_ARBITER_RESOURCES_JSON` 时，性能页使用该资源的 `node_id`。对 CPU 服务或未登记的 GPU，在 `ML_STATS_BACKEND_NODES_JSON` 填写“后端注册 UUID → 节点 ID”的 JSON 对象，格式见 [`.env.example`](.env.example)。同一端点的任一绑定都可用于声明。绑定之间或声明与观测不一致时，端点保留读数，但不归入机器。修改映射后重新创建消费 `default` 队列的 `celery-worker`。
 
+**受控宿主机插件部署器与插件出网白名单**：API 不挂载 Docker Socket；如需在插件市场前端执行推理/训练器容器部署或由 `project_admin` 触发推理容器拉起，请在目标宿主机单独运行 `scripts/ops/plugin-deployer-runner.py`（通过 `PLUGIN_DEPLOY_OPERATIONS_DIR` 指定的 `0700` 私有目录与 API 通信，显式绑定 `--allowed-image-hosts`、非 `host` 的 `--docker-network`、`--allowed-ports` 与 `--token-file`）。内网插件仓库 URL 预检白名单可通过 `PLUGIN_CATALOG_SOURCE_HOST_ALLOWLIST` 或超级管理员在「系统设置 > 高级设置」中在线覆写（与推理、格式适配器、通知渠道出网白名单统一由 `yoao_settings_v1` 管理）。
+
 ## 大点云按需加载
 
 从有权限的任务点云清单读取 `original_identity`，用其 `download_path` 下载原始 PCD，并核对 `sha256`。在 `apps/api` 下运行：

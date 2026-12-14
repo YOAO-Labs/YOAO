@@ -33,7 +33,6 @@ from app.modules.labeling.format_adapter_store_postgres import (
     FormatAdapterStorePostgresData,
 )
 
-from app.config import settings
 from app.db.enums import UserRole
 from app.deps import get_db, require_roles
 from app.services.audit import AuditService
@@ -42,6 +41,7 @@ from app.services.mask_formats.dynamic_registry import (
     build_format_adapter_http_client,
     format_adapter_encryption_key,
 )
+from app.services.plugin_egress_settings import get_format_adapter_allowlists
 
 router = APIRouter()
 
@@ -158,17 +158,21 @@ async def register_format_adapter_plugin(
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
+    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
     try:
         validate_adapter_endpoint_url(
             body.endpoint_url,
-            host_allowlist=settings.format_adapter_host_allowlist,
-            allow_insecure_http_hosts=settings.format_adapter_allow_insecure_http_hosts,
+            host_allowlist=host_allowlist,
+            allow_insecure_http_hosts=insecure_hosts,
         )
     except FormatAdapterHostDenied as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
     ciphertext, token_sha256 = _encrypt_or_503(body.auth_token)
-    client = build_format_adapter_http_client()
+    client = build_format_adapter_http_client(
+        host_allowlist=host_allowlist,
+        allow_insecure_http_hosts=insecure_hosts,
+    )
     try:
         setup = await client.fetch_setup(body.endpoint_url, body.auth_token)
     except FormatAdapterHostDenied as exc:
@@ -273,7 +277,11 @@ async def probe_format_adapter_plugin(
             status_code=409, detail="retired format adapter plugin cannot be probed"
         )
     auth_token = _decrypt_or_503(secret.auth_token_ciphertext)
-    client = build_format_adapter_http_client()
+    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
+    client = build_format_adapter_http_client(
+        host_allowlist=host_allowlist,
+        allow_insecure_http_hosts=insecure_hosts,
+    )
     healthy = False
     try:
         healthy = await client.check_health(secret.endpoint_url)

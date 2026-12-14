@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -28,10 +30,22 @@ def channel_encryption_key() -> str:
     )
 
 
-def build_channel_http_client() -> NotificationChannelHttpClient:
+def build_channel_http_client(
+    *,
+    host_allowlist: Sequence[str] | None = None,
+    allow_insecure_http_hosts: Sequence[str] | None = None,
+) -> NotificationChannelHttpClient:
     return NotificationChannelHttpClient(
-        allow_insecure_http_hosts=settings.notification_channel_allow_insecure_http_hosts,
-        host_allowlist=settings.notification_channel_host_allowlist,
+        allow_insecure_http_hosts=(
+            settings.notification_channel_allow_insecure_http_hosts
+            if allow_insecure_http_hosts is None
+            else allow_insecure_http_hosts
+        ),
+        host_allowlist=(
+            settings.notification_channel_host_allowlist
+            if host_allowlist is None
+            else host_allowlist
+        ),
     )
 
 

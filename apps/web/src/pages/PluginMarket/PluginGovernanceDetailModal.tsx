@@ -1,0 +1,1022 @@
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+
+import {
+  adminInferencePluginsApi,
+  type PluginAssetApprovalState,
+} from "@/api/adminInferencePlugins";
+import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
+import { Checkbox } from "@/components/shadcn/ui/checkbox";
+import { Input } from "@/components/shadcn/ui/input";
+import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { Icon } from "@/components/ui/Icon";
+import { Modal } from "@/components/ui/Modal";
+import { cn } from "@/lib/utils";
+
+import {
+  canonicalJsonSha256,
+  inspectTrainerQualificationReport,
+  parseStrictJsonObject,
+} from "./pluginCanonicalHash";
+import type {
+  BackendExtensionPoint,
+  InstalledPluginEntry,
+  PluginSourceTier,
+  RawBackendPluginStatus,
+} from "./pluginMarketTypes";
+
+const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-foreground";
+const HINT_CLASS = "mt-1 text-xs text-muted-foreground";
+const FIELD_ERROR_CLASS = "mt-1 text-xs text-status-danger";
+const SELECT_CLASS =
+  "h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground aria-invalid:border-destructive";
+const TEXTAREA_CLASS =
+  "w-full resize-y rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-2 text-sm text-foreground placeholder:text-muted-foreground aria-invalid:border-destructive";
+
+const EXTENSION_POINT_LABELS: Record<BackendExtensionPoint, string> = {
+  inference: "推理服务",
+  trainer: "训练器",
+  format_adapter: "格式适配器",
+  notification_channel: "通知渠道",
+};
+
+const STATUS_BADGE_META: Record<
+  RawBackendPluginStatus,
+  { label: string; variant: "success" | "accent" | "warning" | "default"; dot: boolean }
+> = {
+  active: { label: "已启用", variant: "success", dot: true },
+  enabled: { label: "已启用", variant: "success", dot: true },
+  qualified: { label: "已核验待启用", variant: "accent", dot: true },
+  prepared: { label: "已预留", variant: "accent", dot: true },
+  registered: { label: "待资格核验", variant: "warning", dot: true },
+  disabled: { label: "已停用", variant: "warning", dot: true },
+  retired: { label: "已退役", variant: "default", dot: false },
+};
+
+const RUNTIME_KIND_LABELS: Record<"direct" | "container" | "local_process", string> = {
+  direct: "HTTP 直连",
+  container: "受管容器",
+  local_process: "本地隔离进程",
+};
+
+function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="m-0 min-w-0 text-sm text-foreground">{value}</dd>
+    </div>
+  );
+}
+
+function formatAssetBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function selectionKeyString(modelId: string, variants: Record<string, string>): string {
+  const sortedEntries = Object.entries(variants).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `${modelId}::${JSON.stringify(sortedEntries)}`;
+}
+
+export interface GovernanceInstanceDetailModalProps {
+  entry: InstalledPluginEntry | null;
+  open: boolean;
+  onClose: () => void;
+  onQualifyTrainer: (
+    pluginId: string,
+    payload: { sha256: string; report: Record<string, unknown> },
+  ) => Promise<void> | void;
+  onApproveInferenceAssets: (
+    installationId: string,
+    selectedKeys: Array<{ model_id: string; variants: Record<string, string> }>,
+    assetState: PluginAssetApprovalState,
+  ) => Promise<void> | void;
+  onUpdateChannel: (
+    channelId: string,
+    patch: Omit<NotificationChannelUpdateIn, "expected_revision">,
+  ) => Promise<void> | void;
+  onEnableEntry?: (entry: InstalledPluginEntry) => Promise<void> | void;
+  onOpenBindChannel?: (channelId: string) => void;
+  onProbe: (uid: string) => void;
+  probing: boolean;
+  probeMessage: string | null;
+}
+
+export function GovernanceInstanceDetailModal({
+  entry,
+  open,
+  onClose,
+  onQualifyTrainer,
+  onApproveInferenceAssets,
+  onUpdateChannel,
+  onEnableEntry,
+  onOpenBindChannel,
+  onProbe,
+  probing,
+  probeMessage,
+}: GovernanceInstanceDetailModalProps): ReactNode {
+  const idPrefix = useId();
+  const reportFileRef = useRef<HTMLInputElement | null>(null);
+
+  const [reportText, setReportText] = useState("");
+  const [computedSha, setComputedSha] = useState<string | null>(null);
+  const [qualifyError, setQualifyError] = useState<string | null>(null);
+  const [qualifying, setQualifying] = useState(false);
+
+  const [channelRate, setChannelRate] = useState("60");
+  const [channelEndpoint, setChannelEndpoint] = useState("");
+  const [channelNewToken, setChannelNewToken] = useState("");
+  const [channelDisplayName, setChannelDisplayName] = useState("");
+  const [channelDescription, setChannelDescription] = useState("");
+  const [channelHomepage, setChannelHomepage] = useState("");
+  const [channelSourceTier, setChannelSourceTier] = useState<PluginSourceTier>("third_party");
+  const [channelAdvancedOpen, setChannelAdvancedOpen] = useState(false);
+  const [channelUpdateError, setChannelUpdateError] = useState<string | null>(null);
+  const [updatingChannel, setUpdatingChannel] = useState(false);
+
+  const [assetState, setAssetState] = useState<PluginAssetApprovalState | null>(null);
+  const [loadingAssets, setLoadingAssets] = useState(false);
+  const [assetLoadError, setAssetLoadError] = useState<string | null>(null);
+  const [selectedAssetKeys, setSelectedAssetKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [approvingAssets, setApprovingAssets] = useState(false);
+
+  const [enabling, setEnabling] = useState(false);
+
+  useEffect(() => {
+    if (!entry || !open) return;
+    setReportText("");
+    setComputedSha(null);
+    setQualifyError(null);
+    setChannelUpdateError(null);
+    setChannelNewToken("");
+    if (entry.extensionPoint === "notification_channel") {
+      setChannelRate(String(entry.raw.rate_limit_per_minute));
+      setChannelEndpoint(entry.raw.endpoint_url);
+      setChannelDisplayName(entry.raw.display_name);
+      setChannelDescription(entry.raw.description ?? "");
+      setChannelHomepage(entry.raw.homepage ?? "");
+      setChannelSourceTier(entry.raw.source_tier);
+      setChannelAdvancedOpen(entry.raw.consecutive_auth_errors > 0);
+    }
+  }, [entry, open]);
+
+  const parsedTrainerReport = useMemo(() => {
+    if (!entry || entry.extensionPoint !== "trainer" || !reportText.trim()) return null;
+    const parsed = parseStrictJsonObject(reportText, "资格核验报告");
+    if (!parsed.ok) return { ok: false as const, error: parsed.error };
+    const check = inspectTrainerQualificationReport(parsed.value, {
+      pluginId: entry.primaryId,
+      version: entry.version,
+      executionMode: entry.raw.execution_mode,
+      capabilitiesDigest: entry.raw.capabilities_digest,
+      artifact: entry.artifact,
+    });
+    return { ok: true as const, value: parsed.value, check };
+  }, [entry, reportText]);
+
+  useEffect(() => {
+    if (!parsedTrainerReport || !parsedTrainerReport.ok) {
+      setComputedSha(null);
+      return;
+    }
+    let cancelled = false;
+    void canonicalJsonSha256(parsedTrainerReport.value)
+      .then((digest) => {
+        if (!cancelled) setComputedSha(digest);
+      })
+      .catch(() => {
+        if (!cancelled) setComputedSha(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [parsedTrainerReport]);
+
+  const inferenceAssetSha =
+    entry?.extensionPoint === "inference"
+      ? (entry.raw.installation.manifest.asset_manifest_sha256 ?? null)
+      : null;
+
+  useEffect(() => {
+    if (!open || !entry || entry.extensionPoint !== "inference" || !inferenceAssetSha) {
+      setAssetState(null);
+      setAssetLoadError(null);
+      setSelectedAssetKeys(new Set());
+      return;
+    }
+    let cancelled = false;
+    setLoadingAssets(true);
+    setAssetLoadError(null);
+    void adminInferencePluginsApi
+      .getAssets(entry.primaryId)
+      .then((state) => {
+        if (cancelled) return;
+        setAssetState(state);
+        const selections = state.decision?.descriptor.selections ?? [];
+        const approved = state.decision?.approved ?? [];
+        const initialKeys =
+          approved.length > 0
+            ? approved.map((item) => selectionKeyString(item.model_id, item.variants))
+            : selections.map((item) => selectionKeyString(item.model_id, item.variants));
+        setSelectedAssetKeys(new Set(initialKeys));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAssetState(null);
+        setAssetLoadError(err instanceof Error ? err.message : "无法读取容器权重资产清单");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAssets(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entry?.uid, entry?.primaryId, entry?.revision, inferenceAssetSha]);
+
+  if (!entry) {
+    return (
+      <Modal open={false} onClose={onClose} title="插件实例治理详情" width={720}>
+        {null}
+      </Modal>
+    );
+  }
+
+  const statusMeta = STATUS_BADGE_META[entry.rawStatus];
+  const isRetired = entry.rawStatus === "retired";
+  const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
+  const isInferenceContainer =
+    entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+  const supportsProbe = entry.extensionPoint !== "trainer" && !isRetired;
+
+  const canEnableInWeb =
+    !isRetired &&
+    !isActive &&
+    !isInferenceContainer &&
+    (entry.extensionPoint !== "trainer" ||
+      entry.rawStatus === "qualified" ||
+      entry.rawStatus === "disabled");
+
+  const handleReportFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setReportText(text);
+      setQualifyError(null);
+    } catch {
+      setQualifyError("无法读取所选报告 JSON 文件。");
+    }
+  };
+
+  const handleTrainerQualifySubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!parsedTrainerReport || !parsedTrainerReport.ok) {
+      setQualifyError(parsedTrainerReport?.error ?? "请先粘贴或上传合法的冒烟核验报告 JSON。");
+      return;
+    }
+    if (!parsedTrainerReport.check.valid) {
+      setQualifyError(parsedTrainerReport.check.issues[0]);
+      return;
+    }
+    setQualifyError(null);
+    setQualifying(true);
+    try {
+      const digest = computedSha ?? (await canonicalJsonSha256(parsedTrainerReport.value));
+      await onQualifyTrainer(entry.primaryId, {
+        sha256: digest,
+        report: parsedTrainerReport.value,
+      });
+      setReportText("");
+    } catch (err) {
+      setQualifyError(err instanceof Error ? err.message : "资格核验提交失败");
+    } finally {
+      setQualifying(false);
+    }
+  };
+
+  const handleChannelUpdateSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (entry.extensionPoint !== "notification_channel") return;
+    const parsedRate = Number.parseInt(channelRate, 10);
+    if (!Number.isFinite(parsedRate) || parsedRate < 1 || parsedRate > 600) {
+      setChannelUpdateError("每分钟最大投递数须为 1–600 之间的整数。");
+      return;
+    }
+    const patch: Omit<NotificationChannelUpdateIn, "expected_revision"> = {};
+    if (parsedRate !== entry.raw.rate_limit_per_minute) {
+      patch.rate_limit_per_minute = parsedRate;
+    }
+    const trimmedEndpoint = channelEndpoint.trim();
+    if (trimmedEndpoint && trimmedEndpoint !== entry.raw.endpoint_url) {
+      patch.endpoint_url = trimmedEndpoint;
+    }
+    const trimmedToken = channelNewToken.trim();
+    if (trimmedToken) {
+      if (trimmedToken.length < 32) {
+        setChannelUpdateError("新访问令牌至少需要 32 位字符。");
+        return;
+      }
+      patch.auth_token = trimmedToken;
+    }
+    const trimmedDisplay = channelDisplayName.trim();
+    if (trimmedDisplay && trimmedDisplay !== entry.raw.display_name) {
+      patch.display_name = trimmedDisplay;
+    }
+    const trimmedDesc = channelDescription.trim();
+    if (trimmedDesc !== (entry.raw.description ?? "")) {
+      patch.description = trimmedDesc || null;
+    }
+    const trimmedHp = channelHomepage.trim();
+    if (trimmedHp !== (entry.raw.homepage ?? "")) {
+      patch.homepage = trimmedHp || null;
+    }
+    if (channelSourceTier !== entry.raw.source_tier) {
+      patch.source_tier = channelSourceTier;
+    }
+    if (Object.keys(patch).length === 0) {
+      setChannelUpdateError("没有检测到变更字段，请修改至少一项配置后再保存。");
+      return;
+    }
+    setChannelUpdateError(null);
+    setUpdatingChannel(true);
+    try {
+      await onUpdateChannel(entry.primaryId, patch);
+      setChannelNewToken("");
+    } catch (err) {
+      setChannelUpdateError(err instanceof Error ? err.message : "渠道配置更新失败");
+    } finally {
+      setUpdatingChannel(false);
+    }
+  };
+
+  const handleApproveAssetsSubmit = async () => {
+    if (!assetState?.decision) return;
+    const chosen = assetState.decision.descriptor.selections
+      .filter((sel) => selectedAssetKeys.has(selectionKeyString(sel.model_id, sel.variants)))
+      .map((sel) => ({ model_id: sel.model_id, variants: sel.variants }));
+    if (chosen.length === 0) return;
+    setApprovingAssets(true);
+    try {
+      await onApproveInferenceAssets(entry.primaryId, chosen, assetState);
+    } finally {
+      setApprovingAssets(false);
+    }
+  };
+
+  const trainerResourceEntries =
+    entry.extensionPoint === "trainer" && entry.raw.resource
+      ? Object.entries(entry.raw.resource).filter(([, val]) => val !== null && val !== undefined)
+      : [];
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`${EXTENSION_POINT_LABELS[entry.extensionPoint]}详情 · ${entry.displayName}`}
+      width={720}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {entry.extensionPoint === "notification_channel" && isActive && onOpenBindChannel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  onClose();
+                  onOpenBindChannel(entry.primaryId);
+                }}
+              >
+                <Icon name="bell" size={12} />
+                绑定本人接收账号
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEnableInWeb && onEnableEntry && (
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={enabling}
+                onClick={() => {
+                  setEnabling(true);
+                  void Promise.resolve(onEnableEntry(entry)).finally(() => setEnabling(false));
+                }}
+              >
+                {enabling ? <Spinner className="size-3.5" /> : <Icon name="play" size={12} />}
+                立即启用
+              </Button>
+            )}
+            <Button type="button" variant="ghost" onClick={onClose}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
+            {entry.sourceTier === "official" ? "官方" : "第三方"}
+          </Badge>
+          <Badge variant="default">{RUNTIME_KIND_LABELS[entry.runtimeKind]}</Badge>
+          <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
+            {statusMeta.label}
+          </Badge>
+          <Badge variant="outline" className="tabular-nums">
+            修订版本 r{entry.revision}
+          </Badge>
+          {entry.attentionBadge && (
+            <Badge variant={entry.attentionBadge.variant}>{entry.attentionBadge.label}</Badge>
+          )}
+        </div>
+
+        {entry.description && (
+          <p className="m-0 text-sm text-muted-foreground">{entry.description}</p>
+        )}
+
+        <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+          <h3 className="m-0 text-sm font-semibold text-foreground">权威身份与契约摘要</h3>
+          <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2.5 max-sm:grid-cols-1">
+            <DetailField
+              label="插件标识"
+              value={<span className="font-mono text-xs">{entry.pluginId}</span>}
+            />
+            <DetailField
+              label="版本与线协议"
+              value={
+                <span className="font-mono text-xs">
+                  v{entry.version} · {entry.protocolVersion}
+                </span>
+              }
+            />
+            <DetailField
+              label="治理实例主键"
+              value={
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                  <span className="break-all font-mono text-xs">{entry.primaryId}</span>
+                  <CopyValueButton value={entry.primaryId} kind="id" label="复制实例主键" />
+                </span>
+              }
+            />
+            <DetailField label="发布方与许可" value={`${entry.publisher} · ${entry.license}`} />
+            {entry.artifact && (
+              <div className="col-span-2 max-sm:col-span-1">
+                <DetailField
+                  label="不可变 OCI 制品摘要"
+                  value={
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                      <span className="break-all font-mono text-xs">{entry.artifact}</span>
+                      <CopyValueButton value={entry.artifact} kind="hash" label="复制制品摘要" />
+                    </span>
+                  }
+                />
+              </div>
+            )}
+            {entry.extensionPoint === "inference" &&
+              entry.raw.installation.manifest.asset_manifest_sha256 && (
+                <div className="col-span-2 max-sm:col-span-1">
+                  <DetailField
+                    label="资产清单 SHA-256（全文展示）"
+                    value={
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                        <span className="break-all font-mono text-xs">
+                          {entry.raw.installation.manifest.asset_manifest_sha256}
+                        </span>
+                        <CopyValueButton
+                          value={entry.raw.installation.manifest.asset_manifest_sha256}
+                          kind="hash"
+                          label="复制资产清单哈希"
+                        />
+                      </span>
+                    }
+                  />
+                </div>
+              )}
+          </dl>
+        </section>
+
+        {entry.extensionPoint === "trainer" && (
+          <>
+            <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+              <h3 className="m-0 text-sm font-semibold text-foreground">
+                训练框架、入口与资源配额
+              </h3>
+              <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2.5 max-sm:grid-cols-1">
+                <DetailField
+                  label="框架标识"
+                  value={<span className="font-mono text-xs">{entry.raw.framework_id}</span>}
+                />
+                <DetailField
+                  label="支持任务与架构"
+                  value={
+                    <span className="text-xs tabular-nums">
+                      {entry.raw.supported_tasks.length > 0
+                        ? entry.raw.supported_tasks.join(" / ")
+                        : "未声明"}{" "}
+                      · {entry.raw.architectures_count} 种架构
+                    </span>
+                  }
+                />
+                <div className="col-span-2 max-sm:col-span-1">
+                  <DetailField
+                    label="隔离执行入口 (entrypoint)"
+                    value={
+                      <span className="break-all font-mono text-xs">
+                        {entry.raw.entrypoint.join(" ")}
+                      </span>
+                    }
+                  />
+                </div>
+                <div className="col-span-2 max-sm:col-span-1">
+                  <DetailField
+                    label="能力快照 SHA-256 (capabilities_digest)"
+                    value={
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                        <span className="break-all font-mono text-xs">
+                          {entry.raw.capabilities_digest}
+                        </span>
+                        <CopyValueButton
+                          value={entry.raw.capabilities_digest}
+                          kind="hash"
+                          label="复制能力快照哈希"
+                        />
+                      </span>
+                    }
+                  />
+                </div>
+              </dl>
+              {trainerResourceEntries.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {trainerResourceEntries.map(([key, val]) => (
+                    <Badge key={key} variant="outline" className="tabular-nums">
+                      <span className="font-mono">{key}</span>: {String(val)}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="flex flex-col gap-3 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="m-0 text-sm font-semibold text-foreground">
+                    训练器三步资格门禁（发现不等于资格）
+                  </h3>
+                  <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                    上传或粘贴断网沙箱冒烟核验报告 JSON，前端自动按规范 JSON 计算 SHA-256
+                    并向后端提交校验。
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <Badge variant="success">1. 清单已登记</Badge>
+                  <Badge variant={entry.raw.qualification_report_sha256 ? "success" : "warning"}>
+                    2. 资格核验
+                  </Badge>
+                  <Badge variant={entry.rawStatus === "enabled" ? "success" : "outline"}>
+                    3. 生产启用
+                  </Badge>
+                </div>
+              </div>
+
+              {entry.raw.qualification_report_sha256 ? (
+                <dl className="m-0 grid grid-cols-1 gap-2">
+                  <DetailField
+                    label="已核验隔离冒烟报告 SHA-256"
+                    value={
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                        <span className="break-all font-mono text-xs">
+                          {entry.raw.qualification_report_sha256}
+                        </span>
+                        <CopyValueButton
+                          value={entry.raw.qualification_report_sha256}
+                          kind="hash"
+                          label="复制冒烟报告哈希"
+                        />
+                      </span>
+                    }
+                  />
+                </dl>
+              ) : (
+                <form
+                  noValidate
+                  onSubmit={(e) => void handleTrainerQualifySubmit(e)}
+                  className="flex flex-col gap-2.5"
+                >
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`${idPrefix}-qual-report`}
+                        className="text-xs font-medium text-foreground"
+                      >
+                        隔离冒烟资格核验报告 JSON (
+                        <span className="font-mono">qualification-report.json</span>)
+                      </label>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => reportFileRef.current?.click()}
+                      >
+                        <Icon name="upload" size={12} />
+                        上传报告文件
+                      </Button>
+                      <input
+                        ref={reportFileRef}
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        onChange={(e) => void handleReportFileUpload(e)}
+                      />
+                    </div>
+                    <textarea
+                      id={`${idPrefix}-qual-report`}
+                      rows={5}
+                      value={reportText}
+                      placeholder={`{"passed":true,"plugin_id":"${entry.primaryId}","version":"${entry.version}","execution_mode":"${entry.raw.execution_mode}","capabilities_digest":"${entry.raw.capabilities_digest}",...}`}
+                      aria-invalid={Boolean(qualifyError)}
+                      aria-describedby={qualifyError ? `${idPrefix}-qual-err` : undefined}
+                      onChange={(e) => {
+                        setReportText(e.target.value);
+                        setQualifyError(null);
+                      }}
+                      className={cn(TEXTAREA_CLASS, "font-mono text-xs")}
+                    />
+                  </div>
+
+                  {parsedTrainerReport && parsedTrainerReport.ok && (
+                    <div className="flex flex-col gap-1.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          variant={parsedTrainerReport.check.valid ? "success" : "warning"}
+                          dot
+                        >
+                          {parsedTrainerReport.check.valid
+                            ? "关键绑定字段与当前登记记录一致"
+                            : "报告字段存在不匹配项"}
+                        </Badge>
+                        {computedSha && (
+                          <span className="text-muted-foreground">
+                            自动计算 SHA-256：
+                            <span className="font-mono text-foreground">
+                              {computedSha.slice(0, 16)}…
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      {!parsedTrainerReport.check.valid && (
+                        <ul className="m-0 flex flex-col gap-0.5 pl-4 text-status-danger">
+                          {parsedTrainerReport.check.issues.map((issue) => (
+                            <li key={issue}>{issue}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {qualifyError && (
+                    <p id={`${idPrefix}-qual-err`} className={FIELD_ERROR_CLASS}>
+                      {qualifyError}
+                    </p>
+                  )}
+
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      disabled={qualifying || !reportText.trim()}
+                    >
+                      {qualifying ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <Icon name="clipboardCheck" size={12} />
+                      )}
+                      {qualifying ? "正在核验并提交…" : "提交资格核验报告并晋升"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </section>
+          </>
+        )}
+
+        {entry.extensionPoint === "inference" && inferenceAssetSha && (
+          <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-sm font-semibold text-foreground">容器权重资产清单审批</h3>
+                <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                  勾选批准当前安装允许加载的模型权重组合；默认拒绝未显式批准的模型资产。
+                </p>
+              </div>
+              {entry.assetApproved && (
+                <Badge variant="success" dot>
+                  资产清单已批准
+                </Badge>
+              )}
+            </div>
+
+            {loadingAssets ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Spinner className="size-3.5" />
+                正在读取容器资产清单明细…
+              </div>
+            ) : assetLoadError ? (
+              <p className="m-0 text-xs text-status-danger">{assetLoadError}</p>
+            ) : !assetState?.decision ? (
+              <p className="m-0 text-xs text-muted-foreground">
+                当前安装尚未上报待审批的资产描述清单（请先在宿主机完成资产准备与启动上报）。
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="divide-y divide-border border-y border-border">
+                  {assetState.decision.descriptor.selections.map((sel) => {
+                    const key = selectionKeyString(sel.model_id, sel.variants);
+                    const checked = selectedAssetKeys.has(key);
+                    const totalBytes = sel.assets.reduce((acc, item) => acc + item.size_bytes, 0);
+                    const variantLabel = Object.entries(sel.variants)
+                      .map(([k, v]) => `${k}=${v}`)
+                      .join(", ");
+                    const cbId = `${idPrefix}-asset-${key}`;
+                    return (
+                      <label
+                        key={key}
+                        htmlFor={cbId}
+                        className="flex cursor-pointer items-start justify-between gap-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Checkbox
+                            id={cbId}
+                            checked={checked}
+                            onCheckedChange={(next) => {
+                              setSelectedAssetKeys((prev) => {
+                                const copy = new Set(prev);
+                                if (next === true) copy.add(key);
+                                else copy.delete(key);
+                                return copy;
+                              });
+                            }}
+                            className="mt-0.5"
+                          />
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <span className="font-mono font-medium text-foreground">
+                              {sel.model_id}
+                              {variantLabel ? ` (${variantLabel})` : ""}
+                            </span>
+                            <span className="text-muted-foreground tabular-nums">
+                              {sel.asset_free
+                                ? "无额外权重文件"
+                                : `${sel.assets.length} 个权重文件 · 共 ${formatAssetBytes(totalBytes)}`}
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    已选 {selectedAssetKeys.size} /{" "}
+                    {assetState.decision.descriptor.selections.length} 项模型组合
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={approvingAssets || selectedAssetKeys.size === 0}
+                    onClick={() => void handleApproveAssetsSubmit()}
+                  >
+                    {approvingAssets && <Spinner className="size-3.5" />}
+                    {entry.assetApproved
+                      ? `更新资产审批 (r${entry.revision})`
+                      : `批准已选资产清单 (r${entry.revision})`}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {entry.extensionPoint === "format_adapter" && (
+          <section className="flex flex-col gap-2 border-t border-border pt-4">
+            <h3 className="m-0 text-sm font-semibold text-foreground">
+              动态导入导出选项 Schema 预览
+            </h3>
+            <p className="m-0 text-xs text-muted-foreground">
+              启用后自动注入项目导入向导与导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (
+                <Badge key={propKey} variant="outline">
+                  <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
+                </Badge>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {entry.extensionPoint === "notification_channel" && !isRetired && (
+          <section className="flex flex-col gap-3 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="m-0 text-sm font-semibold text-foreground">
+                渠道速率限制、凭据轮换与端点配置
+              </h3>
+              <span className="text-xs text-muted-foreground">
+                Token 摘要{" "}
+                <span className="font-mono text-foreground">
+                  {entry.raw.auth_token_sha256.slice(0, 12)}…
+                </span>
+              </span>
+            </div>
+
+            {entry.raw.consecutive_auth_errors > 0 && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution tabular-nums"
+              >
+                <Icon name="alert-triangle" size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  该渠道已连续鉴权失败 {entry.raw.consecutive_auth_errors}{" "}
+                  次，建议立即在下方轮换访问令牌并重新探活。
+                </span>
+              </div>
+            )}
+
+            <form
+              noValidate
+              onSubmit={(e) => void handleChannelUpdateSubmit(e)}
+              className="flex flex-col gap-3"
+            >
+              <div className="flex flex-wrap items-end gap-2.5">
+                <div className="min-w-[180px] flex-1">
+                  <label htmlFor={`${idPrefix}-ch-rate`} className={LABEL_CLASS}>
+                    每分钟最大投递数 (1–600)
+                  </label>
+                  <Input
+                    id={`${idPrefix}-ch-rate`}
+                    type="number"
+                    min={1}
+                    max={600}
+                    value={channelRate}
+                    onChange={(e) => setChannelRate(e.target.value)}
+                    className="tabular-nums"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={channelAdvancedOpen}
+                  onClick={() => setChannelAdvancedOpen((prev) => !prev)}
+                >
+                  <Icon name={channelAdvancedOpen ? "chevDown" : "chevRight"} size={12} />
+                  轮换令牌与端点配置
+                </Button>
+                <Button type="submit" size="sm" variant="default" disabled={updatingChannel}>
+                  {updatingChannel && <Spinner className="size-3.5" />}
+                  保存渠道配置
+                </Button>
+              </div>
+
+              {channelAdvancedOpen && (
+                <div className="flex flex-col gap-3 border-t border-border pt-3">
+                  <div>
+                    <label htmlFor={`${idPrefix}-ch-endpoint`} className={LABEL_CLASS}>
+                      服务基础地址
+                    </label>
+                    <Input
+                      id={`${idPrefix}-ch-endpoint`}
+                      value={channelEndpoint}
+                      onChange={(e) => setChannelEndpoint(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${idPrefix}-ch-token`} className={LABEL_CLASS}>
+                      轮换共享访问令牌 (留空保持现有凭据不变)
+                    </label>
+                    <Input
+                      id={`${idPrefix}-ch-token`}
+                      type="password"
+                      autoComplete="new-password"
+                      value={channelNewToken}
+                      placeholder="填写新 Bearer Token（至少 32 位）以触发探活并轮换"
+                      onChange={(e) => setChannelNewToken(e.target.value)}
+                      className="font-mono"
+                    />
+                    <p className={HINT_CLASS}>
+                      更新端点或轮换令牌时，服务端会实时请求 /setup 核验 channel_id
+                      一致性后原子写入新密文。
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+                    <div>
+                      <label htmlFor={`${idPrefix}-ch-name`} className={LABEL_CLASS}>
+                        显示名称
+                      </label>
+                      <Input
+                        id={`${idPrefix}-ch-name`}
+                        maxLength={64}
+                        value={channelDisplayName}
+                        onChange={(e) => setChannelDisplayName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`${idPrefix}-ch-tier`} className={LABEL_CLASS}>
+                        来源治理层级
+                      </label>
+                      <select
+                        id={`${idPrefix}-ch-tier`}
+                        value={channelSourceTier}
+                        onChange={(e) => setChannelSourceTier(e.target.value as PluginSourceTier)}
+                        className={SELECT_CLASS}
+                      >
+                        <option value="third_party">第三方 / 团队自建</option>
+                        <option value="official">官方认证制品</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor={`${idPrefix}-ch-hp`} className={LABEL_CLASS}>
+                      主页地址（可选）
+                    </label>
+                    <Input
+                      id={`${idPrefix}-ch-hp`}
+                      maxLength={255}
+                      value={channelHomepage}
+                      placeholder="https://example.com/plugin"
+                      onChange={(e) => setChannelHomepage(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${idPrefix}-ch-desc`} className={LABEL_CLASS}>
+                      简介（可选）
+                    </label>
+                    <textarea
+                      id={`${idPrefix}-ch-desc`}
+                      rows={2}
+                      maxLength={280}
+                      value={channelDescription}
+                      onChange={(e) => setChannelDescription(e.target.value)}
+                      className={TEXTAREA_CLASS}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {channelUpdateError && <p className={FIELD_ERROR_CLASS}>{channelUpdateError}</p>}
+            </form>
+          </section>
+        )}
+
+        {supportsProbe && (
+          <section className="flex flex-col gap-2.5 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-sm font-semibold text-foreground">只读实时探活</h3>
+                <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                  只读请求端点 <span className="font-mono">/health</span> 与{" "}
+                  <span className="font-mono">/setup</span>，不改写任何已冻结清单或审批记录。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={probing}
+                onClick={() => onProbe(entry.uid)}
+              >
+                {probing ? <Spinner className="size-3.5" /> : <Icon name="activity" size={12} />}
+                {probing ? "正在探活…" : "只读探活"}
+              </Button>
+            </div>
+            {probeMessage && (
+              <div className="flex items-start gap-2 rounded-md border border-status-positive bg-status-positive-soft px-3 py-2 text-xs text-status-positive">
+                <Icon name="checkCircle" size={14} className="mt-0.5 shrink-0" />
+                <span>{probeMessage}</span>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </Modal>
+  );
+}

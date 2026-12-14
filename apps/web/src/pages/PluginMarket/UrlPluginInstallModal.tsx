@@ -1,15 +1,26 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import type { CustomThemePluginPreference } from "@/api/auth";
 import { pluginsApi, type PluginUrlInspectResponse } from "@/api/plugins";
 import { Input } from "@/components/shadcn/ui/input";
+import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Textarea } from "@/components/shadcn/ui/textarea";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
+import { parseStrictJsonObject } from "./pluginCanonicalHash";
 import type { BackendExtensionPoint, StaticCatalogPluginManifest } from "./pluginMarketTypes";
 import { URL_PLUGIN_QUICK_SAMPLES, resolveInitialUrlFromSlug } from "./urlPluginRegistry";
 
@@ -19,9 +30,17 @@ export interface UrlPluginInstallModalProps {
   isSuperAdmin: boolean;
   onClose: () => void;
   onInstallPersonalTheme: (pref: CustomThemePluginPreference) => void;
-  onPreviewCatalogPlugin: (manifest: StaticCatalogPluginManifest) => void;
-  onOpenPlatformRegister: (ext: BackendExtensionPoint, sourceUrl: string) => void;
+  onAddCatalogPlugin: (manifest: StaticCatalogPluginManifest) => void;
 }
+
+type AddCatalogMode = "url" | "manual";
+
+const MANUAL_CATEGORY_ITEMS: { value: BackendExtensionPoint; label: string }[] = [
+  { value: "inference", label: "推理模型插件" },
+  { value: "trainer", label: "训练框架插件" },
+  { value: "format_adapter", label: "数据格式适配器" },
+  { value: "notification_channel", label: "通知渠道插件" },
+];
 
 function toCustomThemePreference(
   res: PluginUrlInspectResponse,
@@ -48,7 +67,7 @@ function toCustomThemePreference(
   };
 }
 
-function toPreviewCatalogManifest(
+function toCatalogManifestFromUrl(
   res: PluginUrlInspectResponse,
 ): StaticCatalogPluginManifest | null {
   const m = res.manifest;
@@ -71,11 +90,29 @@ function toPreviewCatalogManifest(
     installedFromUrl: res.source_url,
     customReadmeMarkdown: res.readme_markdown ?? undefined,
     customContentHash: res.content_hash ?? undefined,
+    customRawManifestJson: res.raw_manifest_json ?? undefined,
+    defaultArtifact: m.artifact ?? undefined,
     backendBinding: {
       extensionPoint: extPoint,
       matchPluginIds: [m.plugin_id],
       supportsWebDirectRegistration: extPoint !== "trainer",
       cliInstallCommand: m.artifact ? `yoao plugins install ${m.artifact}` : undefined,
+      projectActionLabel:
+        extPoint === "inference"
+          ? "前往服务池与项目绑定"
+          : extPoint === "trainer"
+            ? "前往训练队列"
+            : extPoint === "format_adapter"
+              ? "前往数据集中心"
+              : undefined,
+      projectActionHref:
+        extPoint === "inference"
+          ? "/models"
+          : extPoint === "trainer"
+            ? "/training"
+            : extPoint === "format_adapter"
+              ? "/datasets"
+              : undefined,
     },
   };
 }
@@ -86,14 +123,26 @@ export function UrlPluginInstallModal({
   isSuperAdmin,
   onClose,
   onInstallPersonalTheme,
-  onPreviewCatalogPlugin,
-  onOpenPlatformRegister,
+  onAddCatalogPlugin,
 }: UrlPluginInstallModalProps): ReactNode {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<AddCatalogMode>("url");
   const [urlInput, setUrlInput] = useState("");
   const [inspecting, setInspecting] = useState(false);
   const [outcome, setOutcome] = useState<PluginUrlInspectResponse | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
+
+  const [manualCategory, setManualCategory] = useState<BackendExtensionPoint>("inference");
+  const [manualPluginId, setManualPluginId] = useState("");
+  const [manualDisplayName, setManualDisplayName] = useState("");
+  const [manualVersion, setManualVersion] = useState("1.0.0");
+  const [manualPublisher, setManualPublisher] = useState("");
+  const [manualLicense, setManualLicense] = useState("Apache-2.0");
+  const [manualSummary, setManualSummary] = useState("");
+  const [manualHomepage, setManualHomepage] = useState("");
+  const [manualArtifact, setManualArtifact] = useState("");
+  const [manualRawManifest, setManualRawManifest] = useState("");
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const runInspection = async (targetUrl: string) => {
     const trimmed = targetUrl.trim();
@@ -131,6 +180,14 @@ export function UrlPluginInstallModal({
 
   useEffect(() => {
     if (!open) return;
+    setManualError(null);
+    if (initialSlugOrUrl === "manual") {
+      setMode("manual");
+      setOutcome(null);
+      setRequestError(null);
+      return;
+    }
+    setMode("url");
     if (initialSlugOrUrl && initialSlugOrUrl !== "1") {
       const resolved = resolveInitialUrlFromSlug(initialSlugOrUrl);
       setUrlInput(resolved);
@@ -142,272 +199,472 @@ export function UrlPluginInstallModal({
     }
   }, [open, initialSlugOrUrl]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const applyManifestJsonToManual = (rawText: string) => {
+    setManualRawManifest(rawText);
+    setManualError(null);
+    if (!rawText.trim()) return;
+    const parsed = parseStrictJsonObject(rawText, "manifest.json");
+    if (!parsed.ok) return;
+    const obj = parsed.value;
+    const ext = obj.extension_point;
+    if (
+      ext === "inference" ||
+      ext === "trainer" ||
+      ext === "format_adapter" ||
+      ext === "notification_channel"
+    ) {
+      setManualCategory(ext);
+    }
+    if (typeof obj.plugin_id === "string" && obj.plugin_id.trim()) {
+      setManualPluginId(obj.plugin_id.trim());
+    }
+    if (typeof obj.display_name === "string" && obj.display_name.trim()) {
+      setManualDisplayName(obj.display_name.trim());
+    }
+    if (typeof obj.version === "string" && obj.version.trim()) {
+      setManualVersion(obj.version.trim());
+    }
+    if (typeof obj.publisher === "string" && obj.publisher.trim()) {
+      setManualPublisher(obj.publisher.trim());
+    }
+    if (typeof obj.license === "string" && obj.license.trim()) {
+      setManualLicense(obj.license.trim());
+    }
+    if (typeof obj.description === "string" && obj.description.trim()) {
+      setManualSummary(obj.description.trim());
+    }
+    if (typeof obj.homepage === "string" && obj.homepage.trim()) {
+      setManualHomepage(obj.homepage.trim());
+    }
+    if (typeof obj.artifact === "string" && obj.artifact.trim()) {
+      setManualArtifact(obj.artifact.trim());
+    }
+  };
+
+  const handleManualFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    applyManifestJsonToManual(text);
+    event.target.value = "";
+  };
+
+  const handleUrlSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void runInspection(urlInput);
   };
 
+  const handleManualAdd = () => {
+    setManualError(null);
+    const pluginId = manualPluginId.trim();
+    const displayName = manualDisplayName.trim();
+    if (!pluginId) {
+      setManualError("请填写插件标识（plugin_id），例如 corp.infer.custom-detector。");
+      return;
+    }
+    if (!displayName) {
+      setManualError("请填写插件显示名称。");
+      return;
+    }
+    let capabilities: string[] = [];
+    if (manualRawManifest.trim()) {
+      const parsed = parseStrictJsonObject(manualRawManifest, "manifest.json");
+      if (!parsed.ok) {
+        setManualError(parsed.error);
+        return;
+      }
+      if (Array.isArray(parsed.value.capabilities)) {
+        capabilities = parsed.value.capabilities.map(String);
+      }
+    }
+
+    const catalogItem: StaticCatalogPluginManifest = {
+      catalogId: pluginId,
+      category: manualCategory,
+      scopeTier: manualCategory === "notification_channel" ? "personal" : "project",
+      displayName,
+      version: manualVersion.trim() || "1.0.0",
+      publisher: manualPublisher.trim() || "团队自建",
+      license: manualLicense.trim() || "Proprietary",
+      sourceTier: "third_party",
+      summary:
+        manualSummary.trim() ||
+        `手动录入的 ${displayName} 插件目录条目，可在详情页完成部署与启停。`,
+      capabilities: capabilities.length > 0 ? capabilities : [manualCategory],
+      homepage: manualHomepage.trim() || undefined,
+      installedFromUrl: manualHomepage.trim() || `manual://${pluginId}`,
+      customRawManifestJson: manualRawManifest.trim() || undefined,
+      defaultArtifact: manualArtifact.trim() || undefined,
+      backendBinding: {
+        extensionPoint: manualCategory,
+        matchPluginIds: [pluginId],
+        supportsWebDirectRegistration: manualCategory !== "trainer",
+        projectActionLabel:
+          manualCategory === "inference"
+            ? "前往服务池与项目绑定"
+            : manualCategory === "trainer"
+              ? "前往训练队列"
+              : manualCategory === "format_adapter"
+                ? "前往数据集中心"
+                : undefined,
+        projectActionHref:
+          manualCategory === "inference"
+            ? "/models"
+            : manualCategory === "trainer"
+              ? "/training"
+              : manualCategory === "format_adapter"
+                ? "/datasets"
+                : undefined,
+      },
+    };
+    onAddCatalogPlugin(catalogItem);
+  };
+
   const hasUrlError = Boolean(requestError) || (outcome !== null && !outcome.ok);
   const themePref = outcome ? toCustomThemePreference(outcome) : null;
-  const previewManifest = outcome ? toPreviewCatalogManifest(outcome) : null;
+  const urlCatalogManifest = outcome ? toCatalogManifestFromUrl(outcome) : null;
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground">
-        服务端离线零代码预检：校验 manifest.json、tokens.json 词法与对比度，不执行远端脚本。
+        仅将插件添加到市场目录，不直接启动服务或容器；真实部署与开关请在插件详情页操作。
       </span>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onClose}>
           取消
         </Button>
-        {themePref && (
+        {mode === "url" && themePref && (
           <Button
             type="button"
             size="sm"
             variant="primary"
             onClick={() => onInstallPersonalTheme(themePref)}
           >
-            <Icon name="download" size={13} />
-            安装并查看 README
+            <Icon name="plus" size={13} />
+            添加到目录并查看详情
           </Button>
         )}
-        {previewManifest && outcome?.manifest && (
-          <>
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              onClick={() => onPreviewCatalogPlugin(previewManifest)}
-            >
-              <Icon name="book" size={13} />
-              预览 README 详情
-            </Button>
-            {isSuperAdmin && outcome.manifest.extension_point !== "theme" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() =>
-                  onOpenPlatformRegister(
-                    outcome.manifest!.extension_point as BackendExtensionPoint,
-                    outcome.source_url,
-                  )
-                }
-              >
-                <Icon name="shield" size={13} />
-                前往平台实例注册
-              </Button>
-            )}
-          </>
+        {mode === "url" && urlCatalogManifest && (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            onClick={() => onAddCatalogPlugin(urlCatalogManifest)}
+          >
+            <Icon name="plus" size={13} />
+            添加到插件目录
+          </Button>
+        )}
+        {mode === "manual" && (
+          <Button type="button" size="sm" variant="primary" onClick={handleManualAdd}>
+            <Icon name="plus" size={13} />
+            添加到插件目录
+          </Button>
         )}
       </div>
     </div>
   );
 
   return (
-    <Modal open={open} onClose={onClose} title="从 URL 安装第三方插件" width={640} footer={footer}>
+    <Modal open={open} onClose={onClose} title="添加插件到目录" width={660} footer={footer}>
       <div className="flex flex-col gap-4">
-        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-2">
-          <label htmlFor="plugin-url-input" className="text-xs font-medium text-foreground">
-            Git 仓库地址、子路径或 manifest.json 清单链接
-          </label>
-          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-            <Input
-              ref={inputRef}
-              id="plugin-url-input"
-              type="url"
-              value={urlInput}
-              onChange={(event) => setUrlInput(event.target.value)}
-              placeholder="https://github.com/owner/repo@v1.0.0 或 .../tree/main/plugins/..."
-              aria-invalid={hasUrlError || undefined}
-              aria-describedby={
-                hasUrlError ? "plugin-url-hint plugin-url-error" : "plugin-url-hint"
-              }
-              className="min-w-0 flex-1 font-mono text-sm"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant="default"
-              disabled={inspecting}
-              className="shrink-0"
+        {isSuperAdmin && (
+          <div className="flex items-center justify-between gap-2">
+            <SegmentedControl
+              aria-label="选择添加插件目录的方式"
+              value={mode}
+              onValueChange={(next) => {
+                setMode((next ?? "url") as AddCatalogMode);
+                setManualError(null);
+              }}
             >
-              {inspecting ? <Spinner className="size-3.5" /> : <Icon name="scan" size={13} />}
-              {inspecting ? "检测中…" : "检测仓库清单"}
-            </Button>
+              <SegmentedControlItem value="url">从仓库 / 清单 URL 导入</SegmentedControlItem>
+              <SegmentedControlItem value="manual">手动录入目录清单</SegmentedControlItem>
+            </SegmentedControl>
           </div>
-          <p id="plugin-url-hint" className="m-0 text-xs text-muted-foreground">
-            自动探测目标目录下的 <span className="font-mono text-foreground">manifest.json</span>、
-            <span className="font-mono text-foreground">README.zh-CN.md</span> /{" "}
-            <span className="font-mono text-foreground">README.md</span> 与声明载荷文件；严禁在 URL
-            中携带明文用户名或 Token。
-          </p>
+        )}
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-xs text-muted-foreground">快捷示例：</span>
-            {URL_PLUGIN_QUICK_SAMPLES.map((sample) => (
-              <button
-                key={sample.slug}
-                type="button"
-                disabled={inspecting}
-                onClick={() => {
-                  setUrlInput(sample.url);
-                  void runInspection(sample.url);
-                }}
-                className="inline-flex h-(--sc-ctrl-h-xs) items-center gap-1 rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+        {mode === "url" ? (
+          <>
+            <form noValidate onSubmit={handleUrlSubmit} className="flex flex-col gap-2">
+              <label htmlFor="plugin-url-input" className="text-xs font-medium text-foreground">
+                Git 仓库地址、子路径或 manifest.json 清单链接
+              </label>
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                <Input
+                  ref={inputRef}
+                  id="plugin-url-input"
+                  type="url"
+                  value={urlInput}
+                  onChange={(event) => setUrlInput(event.target.value)}
+                  placeholder="https://github.com/owner/repo@v1.0.0 或 .../tree/main/plugins/..."
+                  aria-invalid={hasUrlError || undefined}
+                  aria-describedby={
+                    hasUrlError ? "plugin-url-hint plugin-url-error" : "plugin-url-hint"
+                  }
+                  className="min-w-0 flex-1 font-mono text-sm"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="default"
+                  disabled={inspecting}
+                  className="shrink-0"
+                >
+                  {inspecting ? <Spinner className="size-3.5" /> : <Icon name="scan" size={13} />}
+                  {inspecting ? "检测中…" : "检测仓库清单"}
+                </Button>
+              </div>
+              <p id="plugin-url-hint" className="m-0 text-xs text-muted-foreground">
+                离线只读探测 <span className="font-mono text-foreground">manifest.json</span>、
+                <span className="font-mono text-foreground">README.md</span>{" "}
+                与声明载荷文件，不执行远端脚本，也不立即连接后端或启动容器。
+              </p>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-xs text-muted-foreground">快捷示例：</span>
+                {URL_PLUGIN_QUICK_SAMPLES.map((sample) => (
+                  <button
+                    key={sample.slug}
+                    type="button"
+                    disabled={inspecting}
+                    onClick={() => {
+                      setUrlInput(sample.url);
+                      void runInspection(sample.url);
+                    }}
+                    className="inline-flex h-(--sc-ctrl-h-xs) items-center gap-1 rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                  >
+                    <span>{sample.label}</span>
+                    <span className="text-muted-foreground">· {sample.badgeText}</span>
+                  </button>
+                ))}
+              </div>
+            </form>
+
+            {requestError && (
+              <div
+                id="plugin-url-error"
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
               >
-                <span>{sample.label}</span>
-                <span className="text-muted-foreground">· {sample.badgeText}</span>
-              </button>
-            ))}
-          </div>
-        </form>
-
-        {requestError && (
-          <div
-            id="plugin-url-error"
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
-          >
-            <Icon name="warning" size={14} className="mt-0.5 shrink-0" />
-            <span>{requestError}</span>
-          </div>
-        )}
-
-        {outcome && !outcome.ok && (
-          <div
-            id="plugin-url-error"
-            role="alert"
-            className="flex flex-col gap-2 border-t border-border pt-3"
-          >
-            <div className="flex items-start gap-2 rounded-md border border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger">
-              <Icon name="warning" size={14} className="mt-0.5 shrink-0" />
-              <div className="flex flex-col gap-1">
-                <span className="font-semibold">{outcome.title ?? "清单检测失败"}</span>
-                {outcome.message && <span>{outcome.message}</span>}
-                {outcome.recovery_hint && (
-                  <span className="text-foreground">{outcome.recovery_hint}</span>
-                )}
-              </div>
-            </div>
-
-            {outcome.files && outcome.files.length > 0 && (
-              <div className="flex flex-col gap-1.5 pt-1">
-                <span className="text-xs font-medium text-foreground">目标目录文件扫描记录</span>
-                {outcome.files.map((file) => (
-                  <div
-                    key={file.path}
-                    className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-1.5 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-foreground">{file.path}</span>
-                      <span className="text-muted-foreground">{file.detail}</span>
-                    </div>
-                    <Badge variant={file.status === "valid" ? "success" : "danger"} dot>
-                      {file.status === "valid"
-                        ? "已检测到"
-                        : file.status === "missing"
-                          ? "缺失"
-                          : "校验未通过"}
-                    </Badge>
-                  </div>
-                ))}
+                <Icon name="warning" size={14} className="mt-0.5 shrink-0" />
+                <span>{requestError}</span>
               </div>
             )}
-          </div>
-        )}
 
-        {outcome?.ok && outcome.manifest && (
-          <div className="flex flex-col gap-3 border-t border-border pt-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-foreground">
-                    {outcome.manifest.display_name}
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    v{outcome.manifest.version}
-                  </span>
-                  <Badge variant={outcome.needs_approval ? "warning" : "success"} dot>
-                    {outcome.needs_approval ? "需超管审批指纹" : "纯数据扩展 · 免审批"}
-                  </Badge>
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  发布方：{outcome.manifest.publisher} · 许可：{outcome.manifest.license} · 协议{" "}
-                  <span className="font-mono text-foreground">
-                    {outcome.manifest.protocol_version}
-                  </span>
-                </span>
-              </div>
-              {outcome.content_hash && (
-                <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <span className="font-mono">{outcome.content_hash.slice(0, 12)}…</span>
-                  <CopyValueButton value={outcome.content_hash} label="整包 SHA-256" />
-                </div>
-              )}
-            </div>
-
-            {outcome.needs_approval ? (
-              <div className="flex items-start justify-between gap-2 rounded-md border border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution">
-                <div className="flex items-start gap-2">
-                  <Icon name="shieldAlert" size={14} className="mt-0.5 shrink-0" />
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-semibold">
-                      已触发执行门禁（approval_required）：检测到隔离服务或容器扩展声明
-                    </span>
-                    <span className="text-foreground">
-                      {isSuperAdmin
-                        ? `您当前为超级管理员，核对指纹 ${outcome.approval_fingerprint ?? ""} 后可前往平台实例治理台完成登记。`
-                        : `普通成员可先预览 README 与 manifest.json；实际部署须由超级管理员核验指纹 ${outcome.approval_fingerprint ?? ""} 后完成。`}
-                    </span>
+            {outcome && !outcome.ok && (
+              <div
+                id="plugin-url-error"
+                role="alert"
+                className="flex flex-col gap-2 border-t border-border pt-3"
+              >
+                <div className="flex items-start gap-2 rounded-md border border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger">
+                  <Icon name="warning" size={14} className="mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-1">
+                    <span className="font-semibold">{outcome.title ?? "清单检测失败"}</span>
+                    <span>{outcome.message}</span>
+                    {outcome.recovery_hint && (
+                      <span className="text-muted-foreground">{outcome.recovery_hint}</span>
+                    )}
                   </div>
                 </div>
-                {outcome.approval_fingerprint && (
-                  <CopyValueButton
-                    value={`${outcome.source_url} (${outcome.approval_fingerprint})`}
-                    label="审批指纹"
+              </div>
+            )}
+
+            {outcome && outcome.ok && outcome.manifest && (
+              <div className="flex flex-col gap-3 border-t border-border pt-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        {outcome.manifest.display_name}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        v{outcome.manifest.version}
+                      </span>
+                      <Badge variant={outcome.needs_approval ? "warning" : "success"} dot>
+                        {outcome.needs_approval ? "添加后在详情页部署" : "纯数据免审批"}
+                      </Badge>
+                    </div>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {outcome.manifest.plugin_id} · {outcome.manifest.protocol_version}
+                    </span>
+                  </div>
+                  {outcome.content_hash && (
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <span className="font-mono">{outcome.content_hash.slice(0, 12)}…</span>
+                      <CopyValueButton value={outcome.content_hash} label="内容摘要" />
+                    </div>
+                  )}
+                </div>
+
+                {outcome.manifest.description && (
+                  <p className="m-0 text-xs text-body">{outcome.manifest.description}</p>
+                )}
+
+                {(outcome.files?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(outcome.files ?? []).map((file) => (
+                      <Badge
+                        key={file.path}
+                        variant={
+                          file.status === "valid"
+                            ? "success"
+                            : file.status === "missing"
+                              ? "danger"
+                              : "warning"
+                        }
+                      >
+                        {file.path}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">插件扩展类型</span>
+                <Select
+                  label="插件扩展类型"
+                  className="w-full"
+                  value={manualCategory}
+                  onValueChange={(next) => setManualCategory(next)}
+                  items={MANUAL_CATEGORY_ITEMS}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="manual-plugin-id" className="text-xs font-medium text-foreground">
+                  插件标识（plugin_id）
+                </label>
+                <Input
+                  id="manual-plugin-id"
+                  value={manualPluginId}
+                  onChange={(e) => setManualPluginId(e.target.value)}
+                  placeholder="例如：corp.infer.defect-detector"
+                  className="font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <label
+                  htmlFor="manual-display-name"
+                  className="text-xs font-medium text-foreground"
+                >
+                  插件显示名称
+                </label>
+                <Input
+                  id="manual-display-name"
+                  value={manualDisplayName}
+                  onChange={(e) => setManualDisplayName(e.target.value)}
+                  placeholder="例如：自建缺陷检测推理插件"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="manual-version" className="text-xs font-medium text-foreground">
+                  版本号
+                </label>
+                <Input
+                  id="manual-version"
+                  value={manualVersion}
+                  onChange={(e) => setManualVersion(e.target.value)}
+                  placeholder="1.0.0"
+                  className="font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="manual-publisher" className="text-xs font-medium text-foreground">
+                  发布方（可选）
+                </label>
+                <Input
+                  id="manual-publisher"
+                  value={manualPublisher}
+                  onChange={(e) => setManualPublisher(e.target.value)}
+                  placeholder="例如：内部算法团队"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="manual-homepage" className="text-xs font-medium text-foreground">
+                  仓库或文档主页（可选）
+                </label>
+                <Input
+                  id="manual-homepage"
+                  value={manualHomepage}
+                  onChange={(e) => setManualHomepage(e.target.value)}
+                  placeholder="https://gitlab.internal.corp/ai/plugin"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="manual-summary" className="text-xs font-medium text-foreground">
+                简介说明（可选）
+              </label>
+              <Input
+                id="manual-summary"
+                value={manualSummary}
+                onChange={(e) => setManualSummary(e.target.value)}
+                placeholder="简要说明模型能力、适配格式或适用场景"
+              />
+            </div>
+
+            {(manualCategory === "inference" || manualCategory === "trainer") && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="manual-artifact" className="text-xs font-medium text-foreground">
+                  默认容器镜像摘要（可选，@sha256）
+                </label>
+                <Input
+                  id="manual-artifact"
+                  value={manualArtifact}
+                  onChange={(e) => setManualArtifact(e.target.value)}
+                  placeholder="ghcr.io/org/plugin@sha256:..."
+                  className="font-mono"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="manual-manifest-json"
+                  className="text-xs font-medium text-foreground"
+                >
+                  粘贴或导入 manifest.json（可选，导入后自动填充以上字段）
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-foreground underline underline-offset-2">
+                  <span>选择 JSON 文件</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="sr-only"
+                    onChange={(e) => void handleManualFileUpload(e)}
                   />
-                )}
+                </label>
               </div>
-            ) : (
-              <div className="flex items-start gap-2 rounded-md border border-status-positive bg-status-positive-soft px-3 py-2 text-xs text-status-positive">
-                <Icon name="checkCircle" size={14} className="mt-0.5 shrink-0" />
-                <span>{outcome.execution_summary}</span>
-              </div>
-            )}
+              <Textarea
+                id="manual-manifest-json"
+                rows={4}
+                value={manualRawManifest}
+                onChange={(e) => applyManifestJsonToManual(e.target.value)}
+                placeholder='{"manifest_schema":"yoao-extension-manifest/v1", ...}'
+                className="font-mono text-xs"
+              />
+            </div>
 
-            {outcome.files && outcome.files.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">
-                  文件静态检测结果（{outcome.files.length} 项）
-                </span>
-                {outcome.files.map((file) => (
-                  <div
-                    key={file.path}
-                    className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-1.5 text-xs last:border-b-0"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="font-mono font-medium text-foreground">{file.path}</span>
-                      <span className="text-muted-foreground">{file.detail}</span>
-                    </div>
-                    <Badge
-                      variant={
-                        file.status === "valid"
-                          ? "success"
-                          : file.status === "missing"
-                            ? "default"
-                            : "danger"
-                      }
-                      dot={file.status !== "missing"}
-                    >
-                      {file.status === "valid"
-                        ? "核验通过"
-                        : file.status === "missing"
-                          ? "未提供"
-                          : "校验失败"}
-                    </Badge>
-                  </div>
-                ))}
+            {manualError && (
+              <div
+                role="alert"
+                className="rounded-md bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+              >
+                {manualError}
               </div>
             )}
           </div>

@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 806,
+  "operation_count": 815,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -2786,6 +2786,79 @@
       }
     },
     {
+      "name": "DELETE /api/v1/settings/plugins/allowlists/{key}",
+      "method": "DELETE",
+      "path": "/api/v1/settings/plugins/allowlists/{key}",
+      "operation_id": "reset_plugin_allowlist_api_v1_settings_plugins_allowlists__key__delete",
+      "summary": "Reset Plugin Allowlist",
+      "description": null,
+      "tags": [
+        "settings"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Key",
+            "type": "string",
+            "enum": [
+              "inference_plugin_private_host_allowlist",
+              "inference_plugin_loopback_host_allowlist",
+              "format_adapter_host_allowlist",
+              "format_adapter_allow_insecure_http_hosts",
+              "notification_channel_host_allowlist",
+              "notification_channel_allow_insecure_http_hosts",
+              "plugin_catalog_source_host_allowlist"
+            ]
+          }
+        },
+        {
+          "name": "expected_version",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Expected Version",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSettingsOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "DELETE /api/v1/storage-connections/allowlist",
       "method": "DELETE",
       "path": "/api/v1/storage-connections/allowlist",
@@ -4246,6 +4319,83 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-deployments/jobs/{job_id}",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}",
+      "operation_id": "read_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__get",
+      "summary": "Read Plugin Deploy Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/admin/plugin-deployments/status",
+      "method": "GET",
+      "path": "/api/v1/admin/plugin-deployments/status",
+      "operation_id": "get_plugin_deployer_status_api_v1_admin_plugin_deployments_status_get",
+      "summary": "Get Plugin Deployer Status",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployerStatusOut"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/preannotate-queue",
@@ -13154,6 +13304,38 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/PublicPluginCatalogStatusItem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/plugins/instances",
+      "method": "GET",
+      "path": "/api/v1/plugins/instances",
+      "operation_id": "list_manageable_plugin_instances_api_v1_plugins_instances_get",
+      "summary": "List Manageable Plugin Instances",
+      "description": "Return desensitized platform plugin instances for managers (project_admin / super_admin).",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Manageable Plugin Instances Api V1 Plugins Instances Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ManageablePluginInstanceOut"
                 }
               }
             }
@@ -23126,6 +23308,34 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/settings/plugins",
+      "method": "GET",
+      "path": "/api/v1/settings/plugins",
+      "operation_id": "get_plugin_settings_api_v1_settings_plugins_get",
+      "summary": "Get Plugin Settings",
+      "description": null,
+      "tags": [
+        "settings"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSettingsOut"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/settings/system",
@@ -35333,6 +35543,103 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/jobs",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/jobs",
+      "operation_id": "submit_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs_post",
+      "summary": "Submit Plugin Deploy Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "202": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginDeployJobSubmission"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge",
+      "operation_id": "acknowledge_interrupted_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__acknowledge_post",
+      "summary": "Acknowledge Interrupted Plugin Deploy Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "POST /api/v1/admin/preannotate-queue/bulk-clear",
       "method": "POST",
       "path": "/api/v1/admin/preannotate-queue/bulk-clear",
@@ -41170,6 +41477,79 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginUrlInspectRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/plugins/instances/{extension_point}/{instance_id}/start",
+      "method": "POST",
+      "path": "/api/v1/plugins/instances/{extension_point}/{instance_id}/start",
+      "operation_id": "start_manageable_plugin_instance_api_v1_plugins_instances__extension_point___instance_id__start_post",
+      "summary": "Start Manageable Plugin Instance",
+      "description": "Start an already-deployed and vetted plugin instance (project_admin or super_admin).",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "extension_point",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Extension Point",
+            "type": "string",
+            "enum": [
+              "inference",
+              "trainer",
+              "format_adapter",
+              "notification_channel"
+            ]
+          }
+        },
+        {
+          "name": "instance_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Instance Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstanceStartResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginInstanceStartRequest"
             }
           }
         }
@@ -56048,6 +56428,54 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ProjectMLBackendEnablement"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/settings/plugins/allowlists",
+      "method": "PUT",
+      "path": "/api/v1/settings/plugins/allowlists",
+      "operation_id": "update_plugin_allowlists_api_v1_settings_plugins_allowlists_put",
+      "summary": "Update Plugin Allowlists",
+      "description": null,
+      "tags": [
+        "settings"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginSettingsOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginAllowlistsUpdateIn"
             }
           }
         }

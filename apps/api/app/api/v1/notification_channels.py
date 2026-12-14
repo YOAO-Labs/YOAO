@@ -30,6 +30,7 @@ from app.services.notification_channel_delivery import (
     build_channel_http_client,
     channel_encryption_key,
 )
+from app.services.plugin_egress_settings import get_notification_channel_allowlists
 from app.modules.notifications.channel_contract import (
     ChannelVerifyAddressRequest,
     ExtensionManifestV1,
@@ -350,7 +351,11 @@ async def register_admin_notification_channel(
 ):
     ciphertext, token_sha = _encrypt_or_503(data.auth_token)
 
-    client = build_channel_http_client()
+    host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
+    client = build_channel_http_client(
+        host_allowlist=host_allowlist,
+        allow_insecure_http_hosts=insecure_hosts,
+    )
     try:
         setup = await client.setup(
             endpoint_url=data.endpoint_url, auth_token=data.auth_token
@@ -489,7 +494,11 @@ async def probe_admin_notification_channel(
         raise HTTPException(status_code=409, detail="Channel credentials unavailable")
     token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
 
-    client = build_channel_http_client()
+    host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
+    client = build_channel_http_client(
+        host_allowlist=host_allowlist,
+        allow_insecure_http_hosts=insecure_hosts,
+    )
     healthy = await client.health(endpoint_url=str(secret["endpoint_url"]))
     health_detail: dict[str, Any] | None = {"status": "ok"} if healthy else None
     setup_ok = False
@@ -573,10 +582,12 @@ async def update_admin_notification_channel(
                 )
             probe_token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
 
+        host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
         try:
-            setup = await build_channel_http_client().setup(
-                endpoint_url=target_url, auth_token=probe_token
-            )
+            setup = await build_channel_http_client(
+                host_allowlist=host_allowlist,
+                allow_insecure_http_hosts=insecure_hosts,
+            ).setup(endpoint_url=target_url, auth_token=probe_token)
         except ChannelHostDenied as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except ChannelSetupError as exc:
@@ -843,7 +854,11 @@ async def verify_user_notification_channel_address(
     await _enforce_verify_rate_limit(user.id, validated)
     token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
 
-    outcome = await build_channel_http_client().verify_address(
+    host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)
+    outcome = await build_channel_http_client(
+        host_allowlist=host_allowlist,
+        allow_insecure_http_hosts=insecure_hosts,
+    ).verify_address(
         endpoint_url=str(secret["endpoint_url"]),
         auth_token=token,
         request=req,

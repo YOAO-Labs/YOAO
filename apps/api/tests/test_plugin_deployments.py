@@ -1,0 +1,676 @@
+"""Tests for Slice 4 controlled plugin container deployment queue, API RBAC, and host runner."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from app.services.plugin_deploy_operations import (
+    DeployerConflict,
+    DeployerTargetChanged,
+    DeployerValidationError,
+    PluginDeployJobStore,
+    validate_digest_pinned_image,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+RUNNER_PATH = REPO_ROOT / "scripts/ops/plugin-deployer-runner.py"
+
+
+def _load_runner_module():
+    spec = importlib.util.spec_from_file_location("plugin_deployer_runner", RUNNER_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_heartbeat(
+    store: PluginDeployJobStore,
+    *,
+    deployment: str = "host-a",
+    runner_id: str = "runner-1",
+    docker_network: str = "yoao-plugins",
+    allowed_image_hosts: list[str] | None = None,
+    allowed_ports: list[int] | None = None,
+    available_gpus: list[dict] | None = None,
+    owned_installations: list[str] | None = None,
+    timestamp: float | None = None,
+):
+    store.write(
+        "heartbeat.json",
+        {
+            "timestamp": time.time() if timestamp is None else timestamp,
+            "deployment": deployment,
+            "runner_id": runner_id,
+            "allowed_image_hosts": allowed_image_hosts or ["ghcr.io"],
+            "docker_network": docker_network,
+            "allowed_ports": allowed_ports or [18100, 18101],
+            "available_gpus": available_gpus
+            or [
+                {
+                    "gpu_resource_id": "node0/gpu-0",
+                    "physical_gpu_uuid": "GPU-11111111-2222-3333-4444-555555555555",
+                    "name": "NVIDIA L40S",
+                    "memory_mb": 46068,
+                }
+            ],
+            "owned_installations": owned_installations or [],
+        },
+    )
+
+
+def test_queue_security_permissions_symlink_cas_conflict_and_acknowledge(tmp_path):
+    queue_dir = tmp_path / "queue"
+    store = PluginDeployJobStore(queue_dir)
+    store.prepare()
+    mode = stat.S_IMODE(os.lstat(queue_dir).st_mode)
+    assert mode == 0o700
+
+    symlink_dir = tmp_path / "queue-link"
+    symlink_dir.symlink_to(queue_dir)
+    with pytest.raises(ValueError, match="symlinks"):
+        PluginDeployJobStore(symlink_dir).prepare()
+
+    _write_heartbeat(store, docker_network="host")
+    assert store.heartbeat() is None
+
+    _write_heartbeat(store, timestamp=time.time() - 60)
+    assert store.heartbeat() is None
+
+    inst_id = str(uuid4())
+    _write_heartbeat(store, owned_installations=[inst_id])
+    assert store.heartbeat() is not None
+
+    valid_img = f"ghcr.io/yoao-labs/infer@sha256:{'a' * 64}"
+    assert validate_digest_pinned_image(valid_img, ["ghcr.io"]) == valid_img
+    with pytest.raises(ValueError, match="@sha256"):
+        validate_digest_pinned_image("ghcr.io/yoao-labs/infer:latest", ["ghcr.io"])
+    with pytest.raises(ValueError, match="白名单"):
+        validate_digest_pinned_image(
+            f"evil.example/infer@sha256:{'a' * 64}", ["ghcr.io"]
+        )
+
+    with pytest.raises(DeployerTargetChanged):
+        store.reserve(
+            action="onboard_trainer_container",
+            payload={
+                "image": valid_img,
+                "source_tier": "official",
+                "auto_enable": False,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="wrong-host",
+            expected_runner_id="runner-1",
+        )
+
+    with pytest.raises(DeployerValidationError, match="端口"):
+        store.reserve(
+            action="deploy_inference_container",
+            payload={
+                "name": "bad-port",
+                "image": valid_img,
+                "host_port": 9999,
+                "cpus": 2,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="host-a",
+            expected_runner_id="runner-1",
+        )
+
+    job = store.reserve(
+        action="onboard_trainer_container",
+        payload={"image": valid_img, "source_tier": "official", "auto_enable": False},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="host-a",
+        expected_runner_id="runner-1",
+    )
+    store.publish(job["id"])
+
+    with pytest.raises(DeployerConflict) as exc_info:
+        store.reserve(
+            action="onboard_trainer_container",
+            payload={
+                "image": valid_img,
+                "source_tier": "official",
+                "auto_enable": False,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="host-a",
+            expected_runner_id="runner-1",
+        )
+    assert exc_info.value.job_id == job["id"]
+
+    store.event(
+        job,
+        "preparing",
+        "runner crashed",
+        status="interrupted",
+        kind="error",
+        uncertain=True,
+    )
+    assert store.status()["requires_inspection"] is True
+    assert store.status()["available"] is False
+    with pytest.raises(DeployerConflict):
+        store.reserve(
+            action="onboard_trainer_container",
+            payload={
+                "image": valid_img,
+                "source_tier": "official",
+                "auto_enable": False,
+            },
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="host-a",
+            expected_runner_id="runner-1",
+        )
+
+    store.acknowledge(job["id"])
+    assert store.status()["requires_inspection"] is False
+    assert store.status()["available"] is True
+
+
+@pytest.mark.asyncio
+async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
+    tmp_path, monkeypatch
+):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.api.v1 import plugins as plugins_api
+    from app.deps import get_current_user, get_db
+    from app.main import app
+    from app.services import plugin_deploy_operations as ops_mod
+    from app.services.audit import AuditService
+    from app.services.identity_contracts import IdentityActorFacts
+
+    queue_dir = tmp_path / "deploy-queue"
+    store = PluginDeployJobStore(queue_dir)
+    inst_id = uuid4()
+    _write_heartbeat(store, owned_installations=[str(inst_id)])
+
+    monkeypatch.setattr(
+        ops_mod, "plugin_deploy_operations_directory", lambda: queue_dir
+    )
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    audit_calls: list[dict] = []
+
+    async def fake_audit_log(_db, **kwargs):
+        audit_calls.append(kwargs)
+
+    monkeypatch.setattr(AuditService, "log", fake_audit_log)
+
+    container_inst = SimpleNamespace(
+        registry_id=inst_id,
+        installation=SimpleNamespace(
+            installation_id=inst_id,
+            execution_mode="container",
+            status="disabled",
+            revision=3,
+            source_tier="official",
+            manifest=SimpleNamespace(
+                plugin_id="yoao.infer.libreyolo",
+                version="1.0.0",
+                display_name="LibreYOLO 容器",
+                description=None,
+                homepage=None,
+                capabilities=["detect"],
+                asset_manifest_sha256="b" * 64,
+            ),
+        ),
+    )
+
+    class FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def list_plugin_installations(self):
+            return [container_inst]
+
+        async def get_plugin_installation(self, uid):
+            return container_inst if uid == inst_id else None
+
+        async def get_plugin_asset_approval(self, uid):
+            return {
+                "revision": 1,
+                "decision": {
+                    "descriptor_sha256": "b" * 64,
+                    "approved": [{"model_id": "m1", "variants": {}}],
+                },
+            }
+
+    monkeypatch.setattr(plugins_api, "InferenceTopologyData", FakeTopology)
+
+    class FakeDB:
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    pm_user_id = uuid4()
+    other_pm_id = uuid4()
+    admin_user_id = uuid4()
+    actor_state = {"id": pm_user_id, "role": "project_admin"}
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=actor_state["id"],
+            name="actor",
+            email="actor@example.com",
+            role=actor_state["role"],
+            is_active=True,
+        )
+
+    async def fake_db():
+        yield FakeDB()
+
+    app.dependency_overrides[get_current_user] = fake_user
+    app.dependency_overrides[get_db] = fake_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            assert (
+                await client.get("/api/v1/admin/plugin-deployments/status")
+            ).status_code == 403
+            assert (
+                await client.post(
+                    "/api/v1/admin/plugin-deployments/jobs",
+                    json={
+                        "action": "onboard_trainer_container",
+                        "expected_deployment": "host-a",
+                        "expected_runner_id": "runner-1",
+                        "onboard_trainer": {
+                            "image": f"ghcr.io/yoao/tr@sha256:{'a' * 64}",
+                            "source_tier": "official",
+                            "auto_enable": False,
+                        },
+                    },
+                )
+            ).status_code == 403
+
+            r_start = await client.post(
+                f"/api/v1/plugins/instances/inference/{inst_id}/start",
+                json={"expected_revision": 3},
+            )
+            assert r_start.status_code == 202
+            body = r_start.json()
+            assert body["status"] == "queued"
+            job_id = body["job_id"]
+            assert job_id is not None
+
+            r_own = await client.get(f"/api/v1/admin/plugin-deployments/jobs/{job_id}")
+            assert r_own.status_code == 200
+            assert r_own.json()["deployment"] == "managed-host"
+
+            actor_state["id"] = other_pm_id
+            assert (
+                await client.get(f"/api/v1/admin/plugin-deployments/jobs/{job_id}")
+            ).status_code == 403
+
+            job_doc = store.read(f"{job_id}.json")
+            store.event(job_doc, "complete", "ok", status="succeeded", kind="success")
+
+            actor_state["id"] = admin_user_id
+            actor_state["role"] = "super_admin"
+            r_status = await client.get("/api/v1/admin/plugin-deployments/status")
+            assert r_status.status_code == 200
+            assert r_status.json()["available"] is True
+            assert str(inst_id) in r_status.json()["owned_installations"]
+
+            r_bad_img = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "onboard_trainer_container",
+                    "expected_deployment": "host-a",
+                    "expected_runner_id": "runner-1",
+                    "onboard_trainer": {
+                        "image": "ghcr.io/yoao/tr:latest",
+                        "source_tier": "official",
+                        "auto_enable": False,
+                    },
+                },
+            )
+            assert r_bad_img.status_code == 422
+
+            r_ok = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "onboard_trainer_container",
+                    "expected_deployment": "host-a",
+                    "expected_runner_id": "runner-1",
+                    "onboard_trainer": {
+                        "image": f"ghcr.io/yoao/tr@sha256:{'c' * 64}",
+                        "source_tier": "official",
+                        "auto_enable": False,
+                    },
+                },
+            )
+            assert r_ok.status_code == 202
+            trainer_job_id = r_ok.json()["id"]
+
+            actor_state["id"] = pm_user_id
+            actor_state["role"] = "project_admin"
+            assert (
+                await client.get(
+                    f"/api/v1/admin/plugin-deployments/jobs/{trainer_job_id}"
+                )
+            ).status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
+    runner_mod = _load_runner_module()
+    store = PluginDeployJobStore(tmp_path / "ops")
+    state_root = tmp_path / "state"
+
+    with pytest.raises(ValueError, match="non-host"):
+        runner_mod.PluginDeployerRunner(
+            deployment="local",
+            api_url="http://127.0.0.1:8000",
+            store=store,
+            state_root=state_root,
+            allowed_image_hosts=["ghcr.io"],
+            docker_network="host",
+            allowed_ports=[18100],
+        )
+
+    from training_contract.trainer_plugin import (
+        TrainerCapabilitiesV1,
+        canonical_json_digest,
+    )
+    from yoao.container_runtime import ContainerImageInfo
+
+    trainer_img = f"ghcr.io/yoao-labs/trainer-libreyolo@sha256:{'d' * 64}"
+    infer_img = f"ghcr.io/yoao-labs/infer-libreyolo@sha256:{'e' * 64}"
+    trainer_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "trainer",
+        "protocol_version": "yoao-trainer/v1",
+        "plugin_id": "yoao.trainer.libreyolo",
+        "version": "1.0.0",
+        "display_name": "LibreYOLO Trainer",
+        "publisher": "YOAO",
+        "license": "MIT",
+        "entrypoint": ["python3", "-m", "libreyolo_trainer"],
+        "capabilities": ["train"],
+        "resource": {"memory_mb": 1024, "cpus": 2},
+        "artifact": "should-be-stripped",
+        "extension": {"framework_id": "libreyolo"},
+    }
+    caps_payload = {
+        "protocol_version": "yoao-trainer/v1",
+        "framework_id": "libreyolo",
+        "framework_version": "1.0.0",
+        "supported_tasks": ["detect"],
+        "supported_dataset_contracts": ["coco_detection_v1"],
+        "architectures": [
+            {
+                "id": "libreyolo9t",
+                "family": "yolo",
+                "tasks": ["detect"],
+            }
+        ],
+    }
+    caps_digest = canonical_json_digest(
+        TrainerCapabilitiesV1.model_validate(caps_payload)
+    )
+
+    infer_manifest = {
+        "plugin_id": "yoao.infer.libreyolo",
+        "version": "1.0.0",
+        "display_name": "LibreYOLO Infer",
+        "publisher": "YOAO",
+        "license": "Apache-2.0",
+        "sdk_compatibility": ">=1",
+        "entrypoint": ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"],
+        "capabilities": ["inference", "detection"],
+        "models": [
+            {
+                "id": "yolo9t",
+                "task": "detect",
+                "is_interactive": False,
+                "supported_prompts": ["none"],
+                "supported_inputs": ["full_image"],
+                "supported_geometric_outputs": ["bbox"],
+            }
+        ],
+        "pools": {"models": {"cap": 1}},
+        "resource": {"device": "cpu", "memory_mb": 1024},
+        "asset_manifest_sha256": "a" * 64,
+        "allowed_asset_sources": [],
+    }
+
+    oneshot_networks: list[str] = []
+
+    class FakeRuntime:
+        def inspect_image(self, image: str):
+            if image == trainer_img:
+                return ContainerImageInfo(
+                    image_id=f"sha256:{'1' * 64}",
+                    repo_digests=(trainer_img,),
+                    labels={"io.yoao.plugin.manifest": json.dumps(trainer_manifest)},
+                )
+            if image == infer_img:
+                return ContainerImageInfo(
+                    image_id=f"sha256:{'2' * 64}",
+                    repo_digests=(infer_img,),
+                    labels={"io.yoao.plugin.manifest": json.dumps(infer_manifest)},
+                )
+            raise RuntimeError("image not found")
+
+        def run_oneshot(self, spec):
+            oneshot_networks.append(spec.network)
+            assert spec.network == "none"
+            assert spec.command[-1] == "describe"
+            return json.dumps(caps_payload)
+
+    trainer_calls: list[tuple[str, dict]] = []
+
+    class FakeTrainerClient:
+        def register(
+            self, manifest, capabilities, *, execution_mode, source_tier, artifact
+        ):
+            assert "artifact" not in manifest
+            trainer_calls.append(
+                ("register", {"artifact": artifact, "tier": source_tier})
+            )
+            return SimpleNamespace(
+                plugin_id="yoao.trainer.libreyolo",
+                framework_id="libreyolo",
+                version="1.0.0",
+                status="registered",
+                revision=1,
+                capabilities_digest=caps_digest,
+            )
+
+        def qualify(
+            self,
+            plugin_id,
+            *,
+            expected_revision,
+            qualification_report_sha256,
+            qualification_report,
+        ):
+            assert qualification_report["passed"] is True
+            assert qualification_report["network_mode"] == "none"
+            assert (
+                canonical_json_digest(qualification_report)
+                == qualification_report_sha256
+            )
+            trainer_calls.append(("qualify", {"revision": expected_revision}))
+            return SimpleNamespace(
+                plugin_id=plugin_id,
+                framework_id="libreyolo",
+                version="1.0.0",
+                status="qualified",
+                revision=2,
+                capabilities_digest=caps_digest,
+            )
+
+        def enable(self, plugin_id, *, expected_revision):
+            trainer_calls.append(("enable", {"revision": expected_revision}))
+            return SimpleNamespace(
+                plugin_id=plugin_id,
+                framework_id="libreyolo",
+                version="1.0.0",
+                status="enabled",
+                revision=3,
+                capabilities_digest=caps_digest,
+            )
+
+    deployed_inst_id = uuid4()
+    deployment_calls: list[str] = []
+
+    class FakeDeployment:
+        def __init__(self, state_dir: Path):
+            self.state_dir = state_dir
+
+        def _resp(self, status: str, rev: int):
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=deployed_inst_id,
+                    status=status,
+                    revision=rev,
+                    manifest=SimpleNamespace(
+                        plugin_id="yoao.infer.libreyolo",
+                        asset_manifest_sha256=None,
+                    ),
+                )
+            )
+
+        def prepare(self, config):
+            deployment_calls.append("prepare")
+            (self.state_dir / "receipt.json").write_text(
+                json.dumps(
+                    {"installation_id": str(deployed_inst_id), "phase": "prepared"}
+                ),
+                encoding="utf-8",
+            )
+            return self._resp("prepared", 1)
+
+        def prepare_assets(self):
+            deployment_calls.append("prepare_assets")
+
+        def install(self, *, qualify=False):
+            deployment_calls.append(f"install:qualify={qualify}")
+            (self.state_dir / "receipt.json").write_text(
+                json.dumps(
+                    {"installation_id": str(deployed_inst_id), "phase": "active"}
+                ),
+                encoding="utf-8",
+            )
+            return self._resp("active", 2)
+
+        def disable(self):
+            deployment_calls.append("disable")
+            return self._resp("disabled", 3)
+
+        def restart(self):
+            deployment_calls.append("restart")
+            return self._resp("active", 4)
+
+        def uninstall(self):
+            deployment_calls.append("uninstall")
+            (self.state_dir / "receipt.json").write_text(
+                json.dumps(
+                    {"installation_id": str(deployed_inst_id), "phase": "retired"}
+                ),
+                encoding="utf-8",
+            )
+            return self._resp("retired", 5)
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="local-host",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18100],
+        api_client=SimpleNamespace(trainer_plugins=FakeTrainerClient()),
+        runtime=FakeRuntime(),
+        deployment_factory=lambda sd: FakeDeployment(sd),
+        runner_id="runner-unit",
+    )
+    runner.write_heartbeat()
+
+    j_tr = store.reserve(
+        action="onboard_trainer_container",
+        payload={"image": trainer_img, "source_tier": "official", "auto_enable": True},
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-host",
+        expected_runner_id="runner-unit",
+    )
+    store.publish(j_tr["id"])
+    done_tr = runner.poll_once()
+    assert done_tr is not None and done_tr["status"] == "succeeded"
+    assert done_tr["result"]["status"] == "enabled"
+    assert [c[0] for c in trainer_calls] == ["register", "qualify", "enable"]
+    assert oneshot_networks == ["none", "none"]
+
+    j_dep = store.reserve(
+        action="deploy_inference_container",
+        payload={
+            "name": "libreyolo-cpu",
+            "image": infer_img,
+            "host_port": 18100,
+            "cpus": 2,
+            "prepare_assets": True,
+            "run_qualify": False,
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-host",
+        expected_runner_id="runner-unit",
+    )
+    store.publish(j_dep["id"])
+    done_dep = runner.poll_once()
+    assert done_dep is not None and done_dep["status"] == "succeeded"
+    assert done_dep["result"]["installation_id"] == str(deployed_inst_id)
+
+    assert str(deployed_inst_id) in store.heartbeat()["owned_installations"]
+
+    for action, expected_status in (
+        ("stop_inference_container", "disabled"),
+        ("start_inference_container", "active"),
+        ("retire_inference_container", "retired"),
+    ):
+        j = store.reserve(
+            action=action,
+            payload={"installation_id": str(deployed_inst_id), "expected_revision": 2},
+            requested_by_id=str(uuid4()),
+            requested_by_role="super_admin",
+            expected_deployment="local-host",
+            expected_runner_id="runner-unit",
+        )
+        store.publish(j["id"])
+        res = runner.poll_once()
+        assert res is not None and res["status"] == "succeeded"
+        assert res["result"]["status"] == expected_status
+
+    assert deployment_calls == [
+        "prepare",
+        "install:qualify=False",
+        "disable",
+        "restart",
+        "uninstall",
+    ]
+    assert str(deployed_inst_id) not in store.heartbeat()["owned_installations"]

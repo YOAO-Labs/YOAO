@@ -36,6 +36,7 @@ MANIFEST = BuiltinModuleManifest(
             prefix="/plugins",
             tags=("plugins",),
         ),
+        RouterMount(module_path="app.api.v1.admin_plugin_deployments"),
         RouterMount(
             module_path="app.api.v1.internal",
             prefix="/internal",

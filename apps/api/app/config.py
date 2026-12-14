@@ -219,6 +219,7 @@ class Settings(BaseSettings):
         "format_adapter_allow_insecure_http_hosts",
         "inference_plugin_private_host_allowlist",
         "inference_plugin_loopback_host_allowlist",
+        "plugin_catalog_source_host_allowlist",
         mode="before",
     )
     @classmethod
@@ -313,6 +314,7 @@ class Settings(BaseSettings):
     format_adapter_allow_insecure_http_hosts: Annotated[list[str], NoDecode] = []
     inference_plugin_private_host_allowlist: Annotated[list[str], NoDecode] = []
     inference_plugin_loopback_host_allowlist: Annotated[list[str], NoDecode] = []
+    plugin_catalog_source_host_allowlist: Annotated[list[str], NoDecode] = []
     identity_presence_database_url: str = Field(default="", repr=False)
     identity_presence_database_url_file: str = ""
     identity_recovery_database_url: str = Field(default="", repr=False)
@@ -543,8 +545,17 @@ class Settings(BaseSettings):
         if len(_PARENTS) > 3
         else Path("/run/aap-backend-manager")
     )
+    plugin_deploy_operations_dir: str = str(
+        _PARENTS[3] / "data" / "plugin-deployer"
+        if len(_PARENTS) > 3
+        else Path("/run/aap-plugin-deployer")
+    )
 
-    @field_validator("ml_managed_auth_dir", "ml_backend_operations_dir")
+    @field_validator(
+        "ml_managed_auth_dir",
+        "ml_backend_operations_dir",
+        "plugin_deploy_operations_dir",
+    )
     @classmethod
     def _deployment_local_directory(cls, value: str) -> str:
         path = Path(value)

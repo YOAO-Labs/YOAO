@@ -3,8 +3,10 @@ import { createContext, useContext } from "react";
 import {
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   resolveInferencePluginSummary,
+  type ManagedModelCompatibility,
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
+import type { RegisterTrainerPluginRequest } from "@/api/adminTrainerPlugins";
 import type { CustomThemePluginPreference, ShortcutOverrideBucket } from "@/api/auth";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { UrlStateCodec } from "@/hooks/useUrlFilterState";
@@ -14,6 +16,7 @@ import type { PlatformRole } from "@/types";
 export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
+export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
 export const PERSONAL_PLUGIN_PREFS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "personal-preferences", userId] as const;
 export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
@@ -86,6 +89,7 @@ export interface TrainerPluginRecord {
   protocol_version: string;
   artifact: string | null;
   entrypoint: readonly string[];
+  resource?: Readonly<Record<string, unknown>>;
   capabilities: readonly string[];
   supported_tasks: readonly string[];
   architectures_count: number;
@@ -285,6 +289,8 @@ export type StaticCatalogPluginManifest =
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
       customContentHash?: string;
+      customRawManifestJson?: string;
+      defaultArtifact?: string;
       backendBinding: {
         extensionPoint: BackendExtensionPoint;
         matchPluginIds: readonly string[];
@@ -381,6 +387,103 @@ export type InstalledPluginEntry =
       extensionPoint: "notification_channel";
       raw: NotificationChannelAdminRecord;
     });
+
+export interface PlatformRegisterPrefill {
+  extensionPoint: BackendExtensionPoint;
+  sourceUrl?: string;
+  name?: string;
+  displayName?: string;
+  description?: string;
+  homepage?: string;
+  publisher?: string;
+  license?: string;
+  artifact?: string;
+  rawManifestJson?: string;
+  sourceTier?: PluginSourceTier;
+}
+
+export function buildRegisterPrefillFromCatalogItem(
+  item: Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }>,
+): PlatformRegisterPrefill {
+  return {
+    extensionPoint: item.backendBinding.extensionPoint,
+    sourceUrl: item.installedFromUrl,
+    name: item.catalogId,
+    displayName: item.displayName,
+    description: item.summary,
+    homepage: item.homepage,
+    publisher: item.publisher,
+    license: item.license,
+    artifact: item.defaultArtifact,
+    rawManifestJson: item.customRawManifestJson,
+    sourceTier: item.sourceTier,
+  };
+}
+
+export type PlatformPluginRegistrationPayload =
+  | {
+      extensionPoint: "inference";
+      name: string;
+      displayName: string;
+      endpointUrl: string;
+      authToken: string;
+      sourceTier: PluginSourceTier;
+      description?: string;
+      homepage?: string;
+      publisher?: string;
+      license?: string;
+      assetManifestSha256?: string;
+      approvedManagedModelCompatibility: ManagedModelCompatibility[];
+      approvedManagedEvaluation: boolean;
+    }
+  | {
+      extensionPoint: "trainer";
+      displayName: string;
+      request: RegisterTrainerPluginRequest;
+    }
+  | {
+      extensionPoint: "format_adapter";
+      displayName: string;
+      endpointUrl: string;
+      authToken: string;
+      mode: "direct" | "managed";
+      sourceTier: PluginSourceTier;
+      activateImmediately: boolean;
+      description?: string;
+      homepage?: string;
+      manifest?: Record<string, unknown>;
+    }
+  | {
+      extensionPoint: "notification_channel";
+      displayName: string;
+      endpointUrl: string;
+      authToken: string;
+      sourceTier: PluginSourceTier;
+      activateImmediately: boolean;
+      rateLimitPerMinute: number;
+      description?: string;
+      homepage?: string;
+    };
+
+export type DirectInferenceRegistrationPayload = Extract<
+  PlatformPluginRegistrationPayload,
+  { extensionPoint: "inference" }
+>;
+
+export type TrainerRegistrationPayload = Extract<
+  PlatformPluginRegistrationPayload,
+  { extensionPoint: "trainer" }
+>;
+
+export type FormatAdapterRegistrationPayload = Extract<
+  PlatformPluginRegistrationPayload,
+  { extensionPoint: "format_adapter" }
+>;
+
+export type NotificationChannelRegistrationPayload = Extract<
+  PlatformPluginRegistrationPayload,
+  { extensionPoint: "notification_channel" }
+>;
 
 export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLifecycleGroup {
   switch (status) {
@@ -604,7 +707,7 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
   };
 }
 
-export type PluginMarketTab = "catalog" | "mine" | "governance";
+export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginDetailTab = "readme" | "manifest" | "setup";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
@@ -646,7 +749,7 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
   register: "",
 };
 
-const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "governance"];
+const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
 const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "manifest", "setup"];
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",

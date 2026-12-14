@@ -1,40 +1,57 @@
-"""All-role desensitized plugin catalog status and URL manifest preflight endpoints."""
+"""All-role desensitized plugin catalog status, URL manifest preflight, and manager start endpoints."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
-from typing import Literal
+from typing import Any, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.admin_plugin_installations import (
+    activate_direct_inference_installation,
+)
 from app.core.ratelimit import limiter
-from app.deps import get_current_user, get_db
+from app.db.enums import UserRole
+from app.deps import get_current_user, get_db, require_roles
 from app.modules.labeling.format_adapter_store_postgres import (
+    FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )
+from app.modules.notifications.channel_contract import validate_channel_id
 from app.modules.notifications.channel_store_postgres import (
     NotificationChannelStorePostgresData,
 )
+from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
+from app.services.plugin_egress_settings import (
+    get_plugin_catalog_allowlisted_hosts,
+)
 from app.services.plugin_url_inspector import (
     PluginUrlInspectResponse,
     inspect_plugin_url,
 )
-from app.services.trainer_plugins_data import TrainerPluginsPostgresData
+from app.services.trainer_plugins_data import (
+    TrainerPluginsPostgresData,
+    TrainerPluginStoreError,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
+
+ExtensionPoint = Literal[
+    "inference", "trainer", "format_adapter", "notification_channel"
+]
 
 
 class PublicPluginCatalogStatusItem(BaseModel):
     """Desensitized platform plugin availability item safe for all authenticated roles."""
 
-    extension_point: Literal[
-        "inference", "trainer", "format_adapter", "notification_channel"
-    ]
+    extension_point: ExtensionPoint
     plugin_id: str
     version: str
     display_name: str
@@ -53,10 +70,230 @@ class PublicPluginCatalogStatusItem(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
 
 
+class ManageablePluginInstanceOut(BaseModel):
+    """Desensitized runtime instance projection for project_admin and super_admin."""
+
+    extension_point: ExtensionPoint
+    instance_id: str
+    plugin_id: str
+    version: str
+    display_name: str
+    description: str | None = None
+    homepage: str | None = None
+    source_tier: Literal["official", "third_party"] = "third_party"
+    execution_mode: Literal["direct", "container", "local_process"]
+    status: Literal[
+        "prepared",
+        "registered",
+        "qualified",
+        "active",
+        "enabled",
+        "disabled",
+    ]
+    revision: int
+    capabilities: list[str] = Field(default_factory=list)
+    can_start: bool
+    start_blocker_reason: str | None = None
+    requires_host_runner: bool = False
+    runner_available: bool = False
+
+
+class PluginInstanceStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: StrictInt = Field(ge=1)
+
+
+class PluginInstanceStartResponse(BaseModel):
+    extension_point: ExtensionPoint
+    instance_id: str
+    status: Literal["active", "enabled", "queued"]
+    revision: int
+    job_id: str | None = None
+    message: str
+
+
 class PluginUrlInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_url: StrictStr = Field(min_length=1, max_length=1024)
+
+
+def _get_runner_owned_installations() -> tuple[bool, frozenset[str]]:
+    """Return (runner_online, owned_installation_ids) from the host plugin deployer queue."""
+    try:
+        from app.services.plugin_deploy_operations import (
+            PluginDeployJobStore,
+            plugin_deploy_operations_directory,
+        )
+    except ImportError:
+        return False, frozenset()
+    heartbeat = PluginDeployJobStore(plugin_deploy_operations_directory()).heartbeat()
+    if not heartbeat:
+        return False, frozenset()
+    owned = heartbeat.get("owned_installations") or []
+    return True, frozenset(str(item) for item in owned if isinstance(item, str))
+
+
+async def _enqueue_inference_container_start(
+    *,
+    db: AsyncSession,
+    actor: IdentityActorFacts,
+    request: Request,
+    installation_id: UUID,
+    expected_revision: int,
+) -> PluginInstanceStartResponse:
+    """Queue a controlled container restart/start job on the host plugin deployer runner."""
+    try:
+        from app.services.plugin_deploy_operations import (
+            DeployerConflict,
+            DeployerUnavailable,
+            PluginDeployJobStore,
+            plugin_deploy_operations_directory,
+        )
+    except ImportError:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "host_runner_unavailable",
+                "message": "宿主机插件部署器尚未接入，请联系超级管理员在宿主机启动或部署该推理容器。",
+            },
+        ) from None
+
+    store = PluginDeployJobStore(plugin_deploy_operations_directory())
+    heartbeat = store.heartbeat()
+    if not heartbeat:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "host_runner_unavailable",
+                "message": "宿主机插件部署器未在线或心跳已过期，请联系超级管理员检查宿主机状态。",
+            },
+        )
+    owned = {
+        str(item)
+        for item in (heartbeat.get("owned_installations") or [])
+        if isinstance(item, str)
+    }
+    if str(installation_id) not in owned:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "host_runner_unavailable",
+                "message": "当前宿主机部署器未纳管该推理容器收据，请联系超级管理员处理。",
+            },
+        )
+
+    try:
+        job = store.reserve(
+            action="start_inference_container",
+            payload={
+                "installation_id": str(installation_id),
+                "expected_revision": expected_revision,
+            },
+            requested_by_id=str(actor.id),
+            requested_by_role=actor.role,
+            expected_deployment=heartbeat["deployment"],
+            expected_runner_id=heartbeat["runner_id"],
+        )
+    except DeployerUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "host_runner_unavailable",
+                "message": "宿主机插件部署器当前不可用，请稍后重试或联系超级管理员。",
+            },
+        ) from None
+    except DeployerConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deploy_conflict",
+                "message": "已有插件部署或启停任务正在执行，或存在待核查的中断任务。",
+                "job_id": exc.job_id,
+            },
+        ) from None
+
+    try:
+        await AuditService.log(
+            db,
+            actor=actor,
+            action=AuditAction.PLUGIN_INSTANCE_STARTED,
+            target_type="ml_backend",
+            target_id=str(installation_id),
+            request=request,
+            status_code=202,
+            detail={
+                "extension_point": "inference",
+                "instance_id": str(installation_id),
+                "execution_mode": "container",
+                "actor_role": actor.role,
+                "from_status": "disabled",
+                "to_status": "queued",
+                "expected_revision": expected_revision,
+                "job_id": job["id"],
+            },
+        )
+        await db.commit()
+    except BaseException:
+        store.abort_reservation(job["id"])
+        raise
+
+    published = store.publish(job["id"])
+    return PluginInstanceStartResponse(
+        extension_point="inference",
+        instance_id=str(installation_id),
+        status="queued",
+        revision=expected_revision,
+        job_id=published["id"],
+        message="已提交宿主机推理容器启动任务，请等待容器健康检查并激活。",
+    )
+
+
+async def _is_inference_asset_approved(
+    topology: InferenceTopologyData,
+    installation_id: UUID,
+    asset_manifest_sha256: str | None,
+) -> bool:
+    if not asset_manifest_sha256:
+        return True
+    approval = await topology.get_plugin_asset_approval(installation_id)
+    if not isinstance(approval, Mapping):
+        return False
+    decision = approval.get("decision")
+    if not isinstance(decision, Mapping):
+        return False
+    return decision.get("descriptor_sha256") == asset_manifest_sha256 and bool(
+        decision.get("approved")
+    )
+
+
+def _map_notification_transition_error(reply: Mapping[str, Any]) -> None:
+    if reply.get("ok") is True:
+        return
+    code = reply.get("error")
+    if code == "not_found":
+        raise HTTPException(status_code=404, detail="Notification channel not found")
+    if code == "revision_conflict":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "revision_conflict",
+                "current_revision": reply.get("current_revision"),
+                "message": "通知渠道状态版本已变更，请刷新后重试。",
+            },
+        )
+    if code == "invalid_transition":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "invalid_transition",
+                "message": "当前通知渠道状态不允许启动。",
+            },
+        )
+    raise HTTPException(
+        status_code=400, detail=f"Invalid channel transition: {code or 'unknown'}"
+    )
 
 
 @router.get(
@@ -166,6 +403,503 @@ async def get_plugin_catalog_status(
     return items
 
 
+@router.get(
+    "/instances",
+    response_model=list[ManageablePluginInstanceOut],
+)
+async def list_manageable_plugin_instances(
+    db: AsyncSession = Depends(get_db),
+    _actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
+    ),
+) -> list[ManageablePluginInstanceOut]:
+    """Return desensitized platform plugin instances for managers (project_admin / super_admin)."""
+    items: list[ManageablePluginInstanceOut] = []
+    runner_online, owned_installations = _get_runner_owned_installations()
+
+    try:
+        topology = InferenceTopologyData(db)
+        installations = await topology.list_plugin_installations()
+        for inst_resp in installations:
+            inst = inst_resp.installation
+            if inst.status == "retired":
+                continue
+            manifest = inst.manifest
+            inst_id = str(inst.installation_id)
+            exec_mode: Literal["direct", "container"] = (
+                "direct" if inst.execution_mode == "direct" else "container"
+            )
+            requires_runner = exec_mode == "container"
+            runner_owns = runner_online and inst_id in owned_installations
+            can_start = False
+            blocker: str | None = None
+
+            if inst.status == "active":
+                can_start = False
+                blocker = None
+            elif exec_mode == "direct":
+                if inst.status == "disabled":
+                    can_start = True
+                else:
+                    blocker = "等待超级管理员完成首次探活与激活"
+            else:
+                if inst.status != "disabled":
+                    blocker = "等待超级管理员完成容器首次部署与核验"
+                else:
+                    asset_approved = await _is_inference_asset_approved(
+                        topology,
+                        inst.installation_id,
+                        manifest.asset_manifest_sha256,
+                    )
+                    if not asset_approved:
+                        blocker = "等待超级管理员审批模型权重资产清单"
+                    elif not runner_owns:
+                        blocker = (
+                            "宿主机插件部署器未在线或未纳管该推理容器，请联系超级管理员"
+                        )
+                    else:
+                        can_start = True
+
+            items.append(
+                ManageablePluginInstanceOut(
+                    extension_point="inference",
+                    instance_id=inst_id,
+                    plugin_id=manifest.plugin_id,
+                    version=manifest.version,
+                    display_name=manifest.display_name or manifest.plugin_id,
+                    description=manifest.description,
+                    homepage=manifest.homepage,
+                    source_tier=inst.source_tier or "third_party",
+                    execution_mode=exec_mode,
+                    status=inst.status,
+                    revision=inst.revision,
+                    capabilities=list(manifest.capabilities),
+                    can_start=can_start,
+                    start_blocker_reason=blocker,
+                    requires_host_runner=requires_runner,
+                    runner_available=runner_owns if requires_runner else False,
+                )
+            )
+    except Exception:
+        log.warning("Failed to list manageable inference plugins", exc_info=True)
+
+    try:
+        trainers = await TrainerPluginsPostgresData(db).list_plugins(
+            include_retired=False
+        )
+        for trainer in trainers:
+            if trainer.status == "retired":
+                continue
+            can_start = trainer.status in ("qualified", "disabled")
+            blocker = (
+                "等待超级管理员完成断网冒烟资格核验（qualify）"
+                if trainer.status == "registered"
+                else None
+            )
+            items.append(
+                ManageablePluginInstanceOut(
+                    extension_point="trainer",
+                    instance_id=trainer.plugin_id,
+                    plugin_id=trainer.plugin_id,
+                    version=trainer.version,
+                    display_name=trainer.display_name,
+                    description=trainer.description,
+                    homepage=trainer.homepage,
+                    source_tier=trainer.source_tier,
+                    execution_mode=trainer.execution_mode,
+                    status=trainer.status,
+                    revision=trainer.revision,
+                    capabilities=list(trainer.capabilities),
+                    can_start=can_start,
+                    start_blocker_reason=blocker,
+                    requires_host_runner=False,
+                    runner_available=False,
+                )
+            )
+    except Exception:
+        log.warning("Failed to list manageable trainer plugins", exc_info=True)
+
+    try:
+        adapters = await FormatAdapterStorePostgresData(db).list_plugins(
+            include_retired=False
+        )
+        for adapter in adapters:
+            if adapter.status == "retired":
+                continue
+            can_start = adapter.status in ("prepared", "disabled")
+            items.append(
+                ManageablePluginInstanceOut(
+                    extension_point="format_adapter",
+                    instance_id=adapter.format_id,
+                    plugin_id=adapter.format_id,
+                    version=adapter.adapter_version,
+                    display_name=adapter.display_name,
+                    description=adapter.description,
+                    homepage=adapter.homepage,
+                    source_tier=adapter.source_tier,
+                    execution_mode="container"
+                    if adapter.mode == "managed"
+                    else "direct",
+                    status=adapter.status,
+                    revision=adapter.revision,
+                    capabilities=list(adapter.capabilities),
+                    can_start=can_start,
+                    start_blocker_reason=None,
+                    requires_host_runner=False,
+                    runner_available=False,
+                )
+            )
+    except Exception:
+        log.warning("Failed to list manageable format adapters", exc_info=True)
+
+    try:
+        channels = await NotificationChannelStorePostgresData(db).list_channels(
+            include_retired=False
+        )
+        for ch in channels:
+            ch_id = str(ch.get("channel_id") or "")
+            status = ch.get("status") or "disabled"
+            if not ch_id or status == "retired":
+                continue
+            can_start = status in ("prepared", "disabled")
+            items.append(
+                ManageablePluginInstanceOut(
+                    extension_point="notification_channel",
+                    instance_id=ch_id,
+                    plugin_id=ch_id,
+                    version=str(ch.get("version") or "1.0.0"),
+                    display_name=str(ch.get("display_name") or ch_id),
+                    description=ch.get("description"),
+                    homepage=ch.get("homepage"),
+                    source_tier=(
+                        "official"
+                        if ch.get("source_tier") == "official"
+                        else "third_party"
+                    ),
+                    execution_mode=(
+                        "container" if ch.get("mode") == "managed" else "direct"
+                    ),
+                    status=status,
+                    revision=int(ch.get("revision") or 1),
+                    capabilities=list(ch.get("capabilities") or []),
+                    can_start=can_start,
+                    start_blocker_reason=None,
+                    requires_host_runner=False,
+                    runner_available=False,
+                )
+            )
+    except Exception:
+        log.warning("Failed to list manageable notification channels", exc_info=True)
+
+    return items
+
+
+@router.post(
+    "/instances/{extension_point}/{instance_id}/start",
+    response_model=PluginInstanceStartResponse,
+)
+async def start_manageable_plugin_instance(
+    extension_point: ExtensionPoint,
+    instance_id: str,
+    body: PluginInstanceStartRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.PROJECT_ADMIN, UserRole.SUPER_ADMIN)
+    ),
+) -> PluginInstanceStartResponse:
+    """Start an already-deployed and vetted plugin instance (project_admin or super_admin)."""
+    if extension_point == "trainer":
+        store = TrainerPluginsPostgresData(db)
+        existing = await store.get_plugin(instance_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="trainer plugin not found")
+        if existing.status == "registered":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "trainer_plugin_not_qualified",
+                    "message": "训练器尚未完成超级管理员资格核验（qualify），无法启动。",
+                },
+            )
+        if existing.status == "retired":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_retired",
+                    "message": "已退役的训练器插件不可启动。",
+                },
+            )
+        if existing.status == "enabled":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_already_active",
+                    "message": "训练器插件已处于启用状态。",
+                },
+            )
+        try:
+            record = await store.transition_plugin(
+                {
+                    "plugin_id": instance_id,
+                    "expected_revision": body.expected_revision,
+                    "target_status": "enabled",
+                }
+            )
+        except TrainerPluginStoreError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=exc.reason
+            ) from None
+
+        await AuditService.log(
+            db,
+            actor=actor,
+            action=AuditAction.PLUGIN_INSTANCE_STARTED,
+            target_type="trainer_plugin",
+            target_id=record.plugin_id,
+            request=request,
+            status_code=200,
+            detail={
+                "extension_point": "trainer",
+                "instance_id": record.plugin_id,
+                "actor_role": actor.role,
+                "from_status": existing.status,
+                "to_status": record.status,
+                "revision": record.revision,
+            },
+        )
+        await db.commit()
+        return PluginInstanceStartResponse(
+            extension_point="trainer",
+            instance_id=record.plugin_id,
+            status="enabled",
+            revision=record.revision,
+            message="训练器插件已启动。",
+        )
+
+    if extension_point == "inference":
+        try:
+            inst_uuid = UUID(instance_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "invalid_instance_id",
+                    "message": "推理实例 ID 格式无效。",
+                },
+            ) from None
+        topology = InferenceTopologyData(db)
+        existing_inst = await topology.get_plugin_installation(inst_uuid)
+        if existing_inst is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error_code": "plugin_installation_not_found"},
+            )
+        inst = existing_inst.installation
+        if inst.status == "retired":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_retired",
+                    "message": "已退役的推理插件不可启动。",
+                },
+            )
+        if inst.status == "active":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_already_active",
+                    "message": "推理插件已处于运行状态。",
+                },
+            )
+        if inst.execution_mode == "direct":
+            if inst.status != "disabled":
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "error_code": "inference_plugin_not_vetted",
+                        "message": "该直连推理插件尚未完成首次探活核验，请由超级管理员处理。",
+                    },
+                )
+            activated = await activate_direct_inference_installation(
+                db=db,
+                actor=actor,
+                request=request,
+                installation_id=inst_uuid,
+                expected_revision=body.expected_revision,
+                existing=existing_inst,
+            )
+            return PluginInstanceStartResponse(
+                extension_point="inference",
+                instance_id=str(inst_uuid),
+                status="active",
+                revision=activated.installation.revision,
+                message="直连推理插件已重新探活并启动。",
+            )
+
+        if inst.status != "disabled":
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "inference_container_not_vetted",
+                    "message": "该推理容器尚未完成首次部署与核验，请由超级管理员处理。",
+                },
+            )
+        if inst.revision != body.expected_revision:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_installation_conflict",
+                    "message": "推理实例版本已变更，请刷新后重试。",
+                },
+            )
+        asset_approved = await _is_inference_asset_approved(
+            topology,
+            inst_uuid,
+            inst.manifest.asset_manifest_sha256,
+        )
+        if not asset_approved:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "inference_assets_not_approved",
+                    "message": "该推理容器的模型权重资产尚未通过超级管理员审批，无法启动。",
+                },
+            )
+        queued = await _enqueue_inference_container_start(
+            db=db,
+            actor=actor,
+            request=request,
+            installation_id=inst_uuid,
+            expected_revision=body.expected_revision,
+        )
+        response.status_code = 202
+        return queued
+
+    if extension_point == "format_adapter":
+        store = FormatAdapterStorePostgresData(db)
+        existing_fmt = await store.get_plugin(instance_id)
+        if existing_fmt is None:
+            raise HTTPException(
+                status_code=404, detail="format adapter plugin not found"
+            )
+        if existing_fmt.status == "retired":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_retired",
+                    "message": "已退役的格式适配器不可启动。",
+                },
+            )
+        if existing_fmt.status == "active":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "plugin_instance_already_active",
+                    "message": "格式适配器已处于运行状态。",
+                },
+            )
+        try:
+            record = await store.transition_plugin(
+                {
+                    "format_id": instance_id,
+                    "expected_revision": body.expected_revision,
+                    "target_status": "active",
+                }
+            )
+        except FormatAdapterStoreError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=exc.reason
+            ) from None
+
+        await AuditService.log(
+            db,
+            actor=actor,
+            action=AuditAction.PLUGIN_INSTANCE_STARTED,
+            target_type="format_adapter_plugin",
+            target_id=record.format_id,
+            request=request,
+            status_code=200,
+            detail={
+                "extension_point": "format_adapter",
+                "instance_id": record.format_id,
+                "actor_role": actor.role,
+                "from_status": existing_fmt.status,
+                "to_status": record.status,
+                "revision": record.revision,
+            },
+        )
+        await db.commit()
+        return PluginInstanceStartResponse(
+            extension_point="format_adapter",
+            instance_id=record.format_id,
+            status="active",
+            revision=record.revision,
+            message="格式适配器已启动。",
+        )
+
+    try:
+        validated_channel_id = validate_channel_id(instance_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    ch_store = NotificationChannelStorePostgresData(db)
+    existing_ch = await ch_store.get_channel(validated_channel_id)
+    if existing_ch is None:
+        raise HTTPException(status_code=404, detail="Notification channel not found")
+    from_status = str(existing_ch.get("status") or "")
+    if from_status == "retired":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_instance_retired",
+                "message": "已退役的通知渠道不可启动。",
+            },
+        )
+    if from_status == "active":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_instance_already_active",
+                "message": "通知渠道已处于运行状态。",
+            },
+        )
+    reply = await ch_store.transition_channel(
+        {
+            "channel_id": validated_channel_id,
+            "action": "activate",
+            "expected_revision": body.expected_revision,
+        }
+    )
+    _map_notification_transition_error(reply)
+    channel = reply["channel"]
+    await AuditService.log(
+        db,
+        actor=actor,
+        action=AuditAction.PLUGIN_INSTANCE_STARTED,
+        target_type="notification_channel",
+        target_id=str(channel["id"]),
+        request=request,
+        status_code=200,
+        detail={
+            "extension_point": "notification_channel",
+            "instance_id": validated_channel_id,
+            "actor_role": actor.role,
+            "from_status": from_status,
+            "to_status": channel["status"],
+            "revision": channel["revision"],
+        },
+    )
+    await db.commit()
+    return PluginInstanceStartResponse(
+        extension_point="notification_channel",
+        instance_id=validated_channel_id,
+        status="active",
+        revision=int(channel["revision"]),
+        message="通知渠道已启动。",
+    )
+
+
 @router.post(
     "/inspect-url",
     response_model=PluginUrlInspectResponse,
@@ -174,8 +908,10 @@ async def get_plugin_catalog_status(
 async def inspect_third_party_plugin_url(
     request: Request,
     payload: PluginUrlInspectRequest,
+    db: AsyncSession = Depends(get_db),
     _user: IdentityActorFacts = Depends(get_current_user),
 ) -> PluginUrlInspectResponse:
     """Offline-safe preflight inspection of a third-party plugin repository or manifest URL."""
     _ = request
-    return await inspect_plugin_url(payload.source_url)
+    allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
+    return await inspect_plugin_url(payload.source_url, allowlisted_hosts=allowlisted)

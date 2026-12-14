@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,10 +39,22 @@ def format_adapter_encryption_key() -> str:
     return ""
 
 
-def build_format_adapter_http_client() -> FormatAdapterHttpClient:
+def build_format_adapter_http_client(
+    *,
+    host_allowlist: Sequence[str] | None = None,
+    allow_insecure_http_hosts: Sequence[str] | None = None,
+) -> FormatAdapterHttpClient:
     return FormatAdapterHttpClient(
-        host_allowlist=settings.format_adapter_host_allowlist,
-        allow_insecure_http_hosts=settings.format_adapter_allow_insecure_http_hosts,
+        host_allowlist=(
+            settings.format_adapter_host_allowlist
+            if host_allowlist is None
+            else host_allowlist
+        ),
+        allow_insecure_http_hosts=(
+            settings.format_adapter_allow_insecure_http_hosts
+            if allow_insecure_http_hosts is None
+            else allow_insecure_http_hosts
+        ),
     )
 
 
@@ -108,9 +121,15 @@ async def resolve_format_adapter(
         secret.auth_token_ciphertext,
         format_adapter_encryption_key(),
     )
+    from app.services.plugin_egress_settings import get_format_adapter_allowlists
+
+    host_allowlist, insecure_hosts = await get_format_adapter_allowlists(db)
     return RemoteFormatAdapter(
         descriptor_from_plugin(secret),
         endpoint_url=secret.endpoint_url,
         auth_token=auth_token,
-        client=build_format_adapter_http_client(),
+        client=build_format_adapter_http_client(
+            host_allowlist=host_allowlist,
+            allow_insecure_http_hosts=insecure_hosts,
+        ),
     )

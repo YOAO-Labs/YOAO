@@ -196,7 +196,62 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "connector_host_allowlist",
         effect="连接器目标主机白名单；由连接器专用接口管理。",
     ),
+    "inference_plugin_private_host_allowlist": SettingSpec(
+        "inference_plugin_private_host_allowlist",
+        "json",
+        "inference_plugin_private_host_allowlist",
+        effect="直连推理插件私网主机/CIDR 出网白名单；留空仅允许公网或显式放行的主机。",
+    ),
+    "inference_plugin_loopback_host_allowlist": SettingSpec(
+        "inference_plugin_loopback_host_allowlist",
+        "json",
+        "inference_plugin_loopback_host_allowlist",
+        effect="直连推理插件本机回环地址出网白名单（仅限受控同机部署场景）。",
+    ),
+    "format_adapter_host_allowlist": SettingSpec(
+        "format_adapter_host_allowlist",
+        "json",
+        "format_adapter_host_allowlist",
+        effect="格式适配器插件私网主机出网白名单；留空仅允许公网 HTTPS。",
+    ),
+    "format_adapter_allow_insecure_http_hosts": SettingSpec(
+        "format_adapter_allow_insecure_http_hosts",
+        "json",
+        "format_adapter_allow_insecure_http_hosts",
+        effect="格式适配器允许明文 HTTP 的私网/容器主机列表；留空强制 HTTPS。",
+    ),
+    "notification_channel_host_allowlist": SettingSpec(
+        "notification_channel_host_allowlist",
+        "json",
+        "notification_channel_host_allowlist",
+        effect="通知渠道插件私网主机出网白名单；留空仅允许公网 HTTPS。",
+    ),
+    "notification_channel_allow_insecure_http_hosts": SettingSpec(
+        "notification_channel_allow_insecure_http_hosts",
+        "json",
+        "notification_channel_allow_insecure_http_hosts",
+        effect="通知渠道允许明文 HTTP 的私网/容器主机列表；留空强制 HTTPS。",
+    ),
+    "plugin_catalog_source_host_allowlist": SettingSpec(
+        "plugin_catalog_source_host_allowlist",
+        "json",
+        "plugin_catalog_source_host_allowlist",
+        effect="插件市场 URL 清单预检允许的内网仓库或清单主机；留空仅允许公网 HTTPS。",
+    ),
 }
+
+PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
+    "inference_plugin_private_host_allowlist",
+    "inference_plugin_loopback_host_allowlist",
+    "format_adapter_host_allowlist",
+    "format_adapter_allow_insecure_http_hosts",
+    "notification_channel_host_allowlist",
+    "notification_channel_allow_insecure_http_hosts",
+    "plugin_catalog_source_host_allowlist",
+)
+_DEDICATED_JSON_KEYS: frozenset[str] = frozenset(
+    ("connector_host_allowlist", *PLUGIN_ALLOWLIST_KEYS)
+)
 
 EDITABLE_KEYS: dict[str, str] = {
     key: spec.value_type for key, spec in SETTING_SPECS.items()
@@ -205,7 +260,7 @@ SENSITIVE_KEYS: set[str] = {
     key for key, spec in SETTING_SPECS.items() if spec.sensitive
 }
 SYSTEM_SETTINGS_METADATA_KEYS = tuple(
-    key for key in SETTING_SPECS if key != "connector_host_allowlist"
+    key for key in SETTING_SPECS if key not in _DEDICATED_JSON_KEYS
 )
 
 _CACHE_TTL_SECONDS = 30
@@ -215,6 +270,7 @@ _KNOBS = {
     "offline_threshold_minutes",
     "task_create_sync_threshold",
     "video_chunk_warmup_lookahead",
+    *PLUGIN_ALLOWLIST_KEYS,
 }
 _IMPORT_LIMITS = ("dataset_import_max_files", "dataset_import_max_total_bytes")
 
@@ -430,6 +486,20 @@ class SystemSettingsService:
         await _flush(db)
         raw = await db.scalar(_CONNECTOR_OVERRIDE)
         return _effective("connector_host_allowlist", raw), raw is not None
+
+    @staticmethod
+    async def plugin_allowlist_state(
+        db: AsyncSession, key: str
+    ) -> tuple[list[str], bool]:
+        if key not in PLUGIN_ALLOWLIST_KEYS:
+            raise ValueError(f"非法插件白名单键: {key}")
+        await _flush(db)
+        raw = await db.scalar(_RUNTIME_KNOB, {"key": key})
+        effective = _effective(key, raw)
+        entries = (
+            [str(item) for item in effective] if isinstance(effective, list) else []
+        )
+        return entries, raw is not None
 
     @staticmethod
     async def get(db: AsyncSession, key: str) -> Any:

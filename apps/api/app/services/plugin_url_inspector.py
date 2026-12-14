@@ -393,6 +393,75 @@ def validate_extension_manifest_v1(
     )
 
 
+def _is_hard_blocked_url_host(hostname: str) -> bool:
+    """Block link-local, multicast, unspecified, loopback, and reserved IPs even if listed."""
+    cleaned = hostname.strip().lower().rstrip(".")
+    if not cleaned or cleaned == "localhost" or cleaned.endswith(".localhost"):
+        return True
+    stripped_v6 = (
+        cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
+    )
+    try:
+        ip = ipaddress.ip_address(stripped_v6)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+    except ValueError:
+        return bool(_NUMERIC_HOST_RE.fullmatch(cleaned))
+    return (
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_unspecified
+        or ip.is_reserved
+    )
+
+
+def _host_in_allowlist(hostname: str, allowlisted_hosts: frozenset[str]) -> bool:
+    if not allowlisted_hosts or _is_hard_blocked_url_host(hostname):
+        return False
+    candidate = hostname.strip().lower().rstrip(".")
+    stripped_v6 = (
+        candidate[1:-1]
+        if candidate.startswith("[") and candidate.endswith("]")
+        else candidate
+    )
+    try:
+        candidate_ip = ipaddress.ip_address(stripped_v6)
+        if (
+            isinstance(candidate_ip, ipaddress.IPv6Address)
+            and candidate_ip.ipv4_mapped is not None
+        ):
+            candidate_ip = candidate_ip.ipv4_mapped
+    except ValueError:
+        candidate_ip = None
+
+    for raw_entry in allowlisted_hosts:
+        entry = raw_entry.strip().lower()
+        if not entry:
+            continue
+        if candidate_ip is not None:
+            try:
+                net = ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                continue
+            if candidate_ip.version == net.version and candidate_ip in net:
+                return True
+            continue
+        if "/" in entry:
+            continue
+        try:
+            ipaddress.ip_address(entry)
+            continue
+        except ValueError:
+            pass
+        if entry.startswith("."):
+            if candidate == entry[1:] or candidate.endswith(entry):
+                return True
+        elif candidate == entry:
+            return True
+    return False
+
+
 def resolve_source_layout(
     raw_url: str, *, allowlisted_hosts: frozenset[str] = frozenset()
 ) -> ResolvedSourceLayout:
@@ -431,7 +500,7 @@ def resolve_source_layout(
         raise ValueError("url_credentials_refused")
 
     host_lower = parsed.hostname.lower().rstrip(".")
-    is_allowlisted = host_lower in allowlisted_hosts
+    is_allowlisted = _host_in_allowlist(host_lower, allowlisted_hosts)
     if parsed.scheme != "https" and not is_allowlisted:
         raise ValueError("insecure_http_refused")
     if not is_allowlisted and is_forbidden_public_host(host_lower):

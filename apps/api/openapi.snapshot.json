@@ -17940,6 +17940,107 @@
         "title": "DeleteUserPayload",
         "type": "object"
       },
+      "DeployInferenceContainerPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "cpus": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "gt": 0,
+            "le": 256,
+            "title": "Cpus"
+          },
+          "gpu_resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Resource Id"
+          },
+          "host_port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_gpu_uuid": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Gpu Uuid"
+          },
+          "prepare_assets": {
+            "default": true,
+            "title": "Prepare Assets",
+            "type": "boolean"
+          },
+          "run_qualify": {
+            "default": false,
+            "title": "Run Qualify",
+            "type": "boolean"
+          },
+          "source_tier": {
+            "default": "third_party",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "host_port",
+          "cpus"
+        ],
+        "title": "DeployInferenceContainerPayload",
+        "type": "object"
+      },
       "DetectedPluginFileOut": {
         "properties": {
           "detail": {
@@ -28356,6 +28457,159 @@
         "title": "MLIntegrationsOverview",
         "type": "object"
       },
+      "ManageInferenceContainerPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "expected_revision"
+        ],
+        "title": "ManageInferenceContainerPayload",
+        "type": "object"
+      },
+      "ManageablePluginInstanceOut": {
+        "description": "Desensitized runtime instance projection for project_admin and super_admin.",
+        "properties": {
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "execution_mode": {
+            "enum": [
+              "direct",
+              "container",
+              "local_process"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
+          "extension_point": {
+            "enum": [
+              "inference",
+              "trainer",
+              "format_adapter",
+              "notification_channel"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "requires_host_runner": {
+            "default": false,
+            "title": "Requires Host Runner",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "runner_available": {
+            "default": false,
+            "title": "Runner Available",
+            "type": "boolean"
+          },
+          "source_tier": {
+            "default": "third_party",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "start_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Blocker Reason"
+          },
+          "status": {
+            "enum": [
+              "prepared",
+              "registered",
+              "qualified",
+              "active",
+              "enabled",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "extension_point",
+          "instance_id",
+          "plugin_id",
+          "version",
+          "display_name",
+          "execution_mode",
+          "status",
+          "revision",
+          "can_start"
+        ],
+        "title": "ManageablePluginInstanceOut",
+        "type": "object"
+      },
       "ManagedAuthInitialize": {
         "additionalProperties": false,
         "properties": {
@@ -37233,6 +37487,36 @@
         "title": "OffboardingUnresolvedResult",
         "type": "object"
       },
+      "OnboardTrainerContainerPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_enable": {
+            "default": false,
+            "title": "Auto Enable",
+            "type": "boolean"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image",
+            "type": "string"
+          },
+          "source_tier": {
+            "default": "third_party",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "OnboardTrainerContainerPayload",
+        "type": "object"
+      },
       "OnboardingPreferences": {
         "additionalProperties": false,
         "description": "Cross-device state for the employee/project start checklist.",
@@ -38767,6 +39051,145 @@
         "title": "PluginActivateRequest",
         "type": "object"
       },
+      "PluginAllowlistItemOut": {
+        "properties": {
+          "deployment_default": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deployment Default",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "group": {
+            "enum": [
+              "inference",
+              "format_adapter",
+              "notification_channel",
+              "catalog"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "inference_plugin_private_host_allowlist",
+              "inference_plugin_loopback_host_allowlist",
+              "format_adapter_host_allowlist",
+              "format_adapter_allow_insecure_http_hosts",
+              "notification_channel_host_allowlist",
+              "notification_channel_allow_insecure_http_hosts",
+              "plugin_catalog_source_host_allowlist"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "deployment",
+              "database"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "label",
+          "env_var",
+          "description",
+          "entries",
+          "deployment_default",
+          "source"
+        ],
+        "title": "PluginAllowlistItemOut",
+        "type": "object"
+      },
+      "PluginAllowlistsUpdateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "allowlists": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "inference_plugin_private_host_allowlist",
+                "inference_plugin_loopback_host_allowlist",
+                "format_adapter_host_allowlist",
+                "format_adapter_allow_insecure_http_hosts",
+                "notification_channel_host_allowlist",
+                "notification_channel_allow_insecure_http_hosts",
+                "plugin_catalog_source_host_allowlist"
+              ]
+            },
+            "title": "Allowlists",
+            "type": "object"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          }
+        },
+        "required": [
+          "allowlists"
+        ],
+        "title": "PluginAllowlistsUpdateIn",
+        "type": "object"
+      },
       "PluginAsset": {
         "additionalProperties": false,
         "properties": {
@@ -38997,6 +39420,341 @@
         "title": "PluginAssetSelection",
         "type": "object"
       },
+      "PluginDeployEventOut": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "info",
+              "success",
+              "error"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "message",
+          "kind"
+        ],
+        "title": "PluginDeployEventOut",
+        "type": "object"
+      },
+      "PluginDeployGpuSlotOut": {
+        "properties": {
+          "gpu_resource_id": {
+            "title": "Gpu Resource Id",
+            "type": "string"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "physical_gpu_uuid": {
+            "title": "Physical Gpu Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gpu_resource_id",
+          "physical_gpu_uuid"
+        ],
+        "title": "PluginDeployGpuSlotOut",
+        "type": "object"
+      },
+      "PluginDeployJobOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "deploy_inference_container",
+              "start_inference_container",
+              "stop_inference_container",
+              "retire_inference_container",
+              "onboard_trainer_container"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/PluginDeployEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "queued",
+              "validating",
+              "pulling",
+              "preparing",
+              "describing",
+              "qualifying",
+              "activating",
+              "stopping",
+              "retiring",
+              "complete"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "requires_inspection": {
+            "default": false,
+            "title": "Requires Inspection",
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "status",
+          "phase",
+          "created_at",
+          "updated_at",
+          "deployment",
+          "events"
+        ],
+        "title": "PluginDeployJobOut",
+        "type": "object"
+      },
+      "PluginDeployJobSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "deploy_inference_container",
+              "start_inference_container",
+              "stop_inference_container",
+              "retire_inference_container",
+              "onboard_trainer_container"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "deploy_inference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployInferenceContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_deployment": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Deployment",
+            "type": "string"
+          },
+          "expected_runner_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Runner Id",
+            "type": "string"
+          },
+          "manage_inference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageInferenceContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "onboard_trainer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardTrainerContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "expected_deployment",
+          "expected_runner_id"
+        ],
+        "title": "PluginDeployJobSubmission",
+        "type": "object"
+      },
+      "PluginDeployerStatusOut": {
+        "properties": {
+          "allowed_image_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Image Hosts",
+            "type": "array"
+          },
+          "allowed_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Allowed Ports",
+            "type": "array"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "available_gpus": {
+            "items": {
+              "$ref": "#/components/schemas/PluginDeployGpuSlotOut"
+            },
+            "title": "Available Gpus",
+            "type": "array"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "docker_network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docker Network"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PluginDeployJobOut"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "owned_installations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Owned Installations",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requires_inspection": {
+            "default": false,
+            "title": "Requires Inspection",
+            "type": "boolean"
+          },
+          "runner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Id"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "PluginDeployerStatusOut",
+        "type": "object"
+      },
       "PluginInstallation": {
         "additionalProperties": false,
         "properties": {
@@ -39097,6 +39855,76 @@
           "installation"
         ],
         "title": "PluginInstallationResponse",
+        "type": "object"
+      },
+      "PluginInstanceStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "PluginInstanceStartRequest",
+        "type": "object"
+      },
+      "PluginInstanceStartResponse": {
+        "properties": {
+          "extension_point": {
+            "enum": [
+              "inference",
+              "trainer",
+              "format_adapter",
+              "notification_channel"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "enabled",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "extension_point",
+          "instance_id",
+          "status",
+          "revision",
+          "message"
+        ],
+        "title": "PluginInstanceStartResponse",
         "type": "object"
       },
       "PluginLaunchReceipt": {
@@ -39576,6 +40404,44 @@
         "title": "PluginResourceRequirements",
         "type": "object"
       },
+      "PluginRuntimeReadinessOut": {
+        "properties": {
+          "format_adapter_encryption_key_configured": {
+            "title": "Format Adapter Encryption Key Configured",
+            "type": "boolean"
+          },
+          "notification_channel_encryption_key_configured": {
+            "title": "Notification Channel Encryption Key Configured",
+            "type": "boolean"
+          },
+          "notification_channel_sweep_interval_seconds": {
+            "title": "Notification Channel Sweep Interval Seconds",
+            "type": "integer"
+          },
+          "notification_channel_verify_rate_limit_per_minute": {
+            "title": "Notification Channel Verify Rate Limit Per Minute",
+            "type": "integer"
+          },
+          "training_enabled": {
+            "title": "Training Enabled",
+            "type": "boolean"
+          },
+          "training_heartbeat_timeout_seconds": {
+            "title": "Training Heartbeat Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "format_adapter_encryption_key_configured",
+          "notification_channel_encryption_key_configured",
+          "training_enabled",
+          "training_heartbeat_timeout_seconds",
+          "notification_channel_verify_rate_limit_per_minute",
+          "notification_channel_sweep_interval_seconds"
+        ],
+        "title": "PluginRuntimeReadinessOut",
+        "type": "object"
+      },
       "PluginSelectionKey": {
         "additionalProperties": false,
         "properties": {
@@ -39598,6 +40464,31 @@
           "variants"
         ],
         "title": "PluginSelectionKey",
+        "type": "object"
+      },
+      "PluginSettingsOut": {
+        "properties": {
+          "allowlists": {
+            "items": {
+              "$ref": "#/components/schemas/PluginAllowlistItemOut"
+            },
+            "title": "Allowlists",
+            "type": "array"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/PluginRuntimeReadinessOut"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "allowlists",
+          "readiness"
+        ],
+        "title": "PluginSettingsOut",
         "type": "object"
       },
       "PluginUrlInspectRequest": {
@@ -78464,6 +79355,174 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/jobs": {
+      "post": {
+        "operationId": "submit_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Plugin Deploy Job",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/jobs/{job_id}": {
+      "get": {
+        "operationId": "read_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Plugin Deploy Job",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge": {
+      "post": {
+        "operationId": "acknowledge_interrupted_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Acknowledge Interrupted Plugin Deploy Job",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/status": {
+      "get": {
+        "operationId": "get_plugin_deployer_status_api_v1_admin_plugin_deployments_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployerStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plugin Deployer Status",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
     "/api/v1/admin/preannotate-queue": {
       "get": {
         "operationId": "list_preannotate_queue_api_v1_admin_preannotate_queue_get",
@@ -94604,6 +95663,110 @@
           }
         ],
         "summary": "Inspect Third Party Plugin Url",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/instances": {
+      "get": {
+        "description": "Return desensitized platform plugin instances for managers (project_admin / super_admin).",
+        "operationId": "list_manageable_plugin_instances_api_v1_plugins_instances_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ManageablePluginInstanceOut"
+                  },
+                  "title": "Response List Manageable Plugin Instances Api V1 Plugins Instances Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Manageable Plugin Instances",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/instances/{extension_point}/{instance_id}/start": {
+      "post": {
+        "description": "Start an already-deployed and vetted plugin instance (project_admin or super_admin).",
+        "operationId": "start_manageable_plugin_instance_api_v1_plugins_instances__extension_point___instance_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extension_point",
+            "required": true,
+            "schema": {
+              "enum": [
+                "inference",
+                "trainer",
+                "format_adapter",
+                "notification_channel"
+              ],
+              "title": "Extension Point",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "title": "Instance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstanceStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstanceStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Manageable Plugin Instance",
         "tags": [
           "plugins"
         ]
@@ -112500,6 +113663,150 @@
         "summary": "Global Search",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/v1/settings/plugins": {
+      "get": {
+        "operationId": "get_plugin_settings_api_v1_settings_plugins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plugin Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/plugins/allowlists": {
+      "put": {
+        "operationId": "update_plugin_allowlists_api_v1_settings_plugins_allowlists_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginAllowlistsUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Plugin Allowlists",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/plugins/allowlists/{key}": {
+      "delete": {
+        "operationId": "reset_plugin_allowlist_api_v1_settings_plugins_allowlists__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "enum": [
+                "inference_plugin_private_host_allowlist",
+                "inference_plugin_loopback_host_allowlist",
+                "format_adapter_host_allowlist",
+                "format_adapter_allow_insecure_http_hosts",
+                "notification_channel_host_allowlist",
+                "notification_channel_allow_insecure_http_hosts",
+                "plugin_catalog_source_host_allowlist"
+              ],
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Plugin Allowlist",
+        "tags": [
+          "settings"
         ]
       }
     },

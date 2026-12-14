@@ -36,6 +36,7 @@ import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password"
 import { LogoutButton } from "./LogoutButton";
 import { SystemSettingsSection } from "./SystemSettingsSection";
 import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
+import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
 import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
@@ -82,6 +83,7 @@ export function SettingsPage() {
         {section === "system" && isAdmin && (
           <div className="flex flex-col gap-4">
             <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
+            <PluginSecuritySettingsSection />
             <MLBackendOperationsSection />
             <ConnectorAllowlistSettings />
           </div>
