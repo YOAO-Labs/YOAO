@@ -17,7 +17,6 @@ from yoao_media_images.transport import ImageOverviewRequest, ImageTileRequest
 from app.api.v1.tasks._shared import (
     _load_task_or_404,
 )
-from app.config import settings
 from app.core.ratelimit import limiter
 from app.services import image_pyramid_data as pyramid_data
 from app.services.image_pyramid_data import AssetFacts, GenerationFacts
@@ -56,8 +55,9 @@ from app.services import (
     image_pyramid_objects as objects,
 )
 from app.services import image_pyramid_storage as physical, storage_access
-from app.services.assets_images import image_gateway, image_policy
+from app.services.assets_images import effective_image_policy, image_gateway
 from app.services.content_snapshot import ContentError
+from app.services.system_settings_service import SystemSettingsService
 from app.services.storage import storage_service
 from functools import wraps
 from sqlalchemy.exc import DBAPIError
@@ -466,12 +466,13 @@ async def _admit_native_pyramid(
     error; an explicit retry surfaces the owner's failure instead.
     """
     operation_id = uuid.uuid4()
+    policy = await effective_image_policy(db)
     request = (RetryOwnedPyramidRequest if retry else PrepareOwnedPyramidRequest)(
         operation_id=operation_id,
         actor_id=authority.actor_id,
         task_id=task.id,
         purpose="pyramid",
-        policy=image_policy(),
+        policy=policy,
         force=force,
         delegation=originals.authorization(authority),
     )
@@ -563,9 +564,12 @@ async def get_image_pyramid(
             status_value = "failed"
             retryable = True
             elapsed = max(0.0, (utcnow() - latest.updated_at).total_seconds())
+            cooldown_seconds = await SystemSettingsService.get(
+                db, "image_pyramid_retry_cooldown_seconds"
+            )
             retry_after_ms = max(
                 0,
-                int((settings.image_pyramid_retry_cooldown_seconds - elapsed) * 1000),
+                int((cooldown_seconds - elapsed) * 1000),
             )
             error_code = latest.error_code
         IMAGE_PYRAMID_API_REQUESTS_TOTAL.labels(
@@ -584,11 +588,12 @@ async def get_image_pyramid(
             height=(latest.height if latest is not None else None) or owner.height,
         )
 
+    auto_generate = await SystemSettingsService.get(db, "image_pyramid_auto_generate")
     projection = None
     if native_generation(generation):
         projection = await _owner_projection(db, task, generation, current_user.id)
         if isinstance(projection, str):
-            if projection == "stale" and settings.image_pyramid_auto_generate:
+            if projection == "stale" and auto_generate:
                 await originals.check(db, authority, lock=True)
                 await db.commit()
                 await _admit_native_pyramid(db, task, authority, retry=False)
@@ -610,7 +615,7 @@ async def get_image_pyramid(
         height = projection.height
         required = projection.required
         if projection.status != "ready":
-            if projection.status == "stale" and settings.image_pyramid_auto_generate:
+            if projection.status == "stale" and auto_generate:
                 await originals.check(db, authority, lock=True)
                 await db.commit()
                 await _admit_native_pyramid(db, task, authority, retry=False)
@@ -635,7 +640,7 @@ async def get_image_pyramid(
     elif not source_matches_generation(owner, generation):
         await originals.check(db, authority, lock=True)
         await _invalidate_ready(db, asset, generation, "source_changed")
-        if settings.image_pyramid_auto_generate:
+        if auto_generate:
             await db.commit()
             await _admit_native_pyramid(db, task, authority, retry=False)
         IMAGE_PYRAMID_API_REQUESTS_TOTAL.labels(
@@ -682,7 +687,7 @@ async def get_image_pyramid(
         )
 
     if generation.output_id is None:
-        if settings.image_pyramid_auto_generate:
+        if auto_generate:
             await db.commit()
             await _admit_native_pyramid(db, task, authority, retry=False)
         IMAGE_PYRAMID_API_REQUESTS_TOTAL.labels(
@@ -698,7 +703,12 @@ async def get_image_pyramid(
             width=generation.width or owner.width,
             height=generation.height or owner.height,
         )
-    url_expiry_seconds = objects.url_expiry_seconds(generation)
+    configured_expiry = await SystemSettingsService.get(
+        db, "image_pyramid_url_expiry_seconds"
+    )
+    url_expiry_seconds = objects.url_expiry_seconds(
+        generation, configured_expiry=configured_expiry
+    )
     expiry = utcnow() + timedelta(seconds=url_expiry_seconds)
 
     await db.commit()
@@ -733,7 +743,7 @@ async def get_image_pyramid(
             raise
         await originals.check(db, authority, lock=True)
         await _invalidate_ready(db, asset, generation, exc.code)
-        if settings.image_pyramid_auto_generate:
+        if auto_generate:
             await originals.check(db, authority, lock=True)
             await db.commit()
             await _admit_native_pyramid(db, task, authority, retry=False)
@@ -830,12 +840,13 @@ async def create_image_pyramid_asset_urls(
     db: AsyncSession = Depends(get_db),
     current_user: IdentityActorFacts = Depends(get_current_user),
 ):
-    if len(payload.items) > settings.image_pyramid_asset_url_batch_max:
+    batch_max = await SystemSettingsService.get(db, "image_pyramid_asset_url_batch_max")
+    if len(payload.items) > batch_max:
         raise HTTPException(
             status_code=422,
             detail={
                 "reason": "batch_too_large",
-                "max_items": settings.image_pyramid_asset_url_batch_max,
+                "max_items": batch_max,
             },
         )
     task = await _load_task_or_404(db, task_id)
@@ -1000,7 +1011,12 @@ async def _asset_urls(
             seen.add(identity)
             unique.append(item)
 
-    url_expiry_seconds = objects.url_expiry_seconds(generation)
+    configured_expiry = await SystemSettingsService.get(
+        db, "image_pyramid_url_expiry_seconds"
+    )
+    url_expiry_seconds = objects.url_expiry_seconds(
+        generation, configured_expiry=configured_expiry
+    )
     expiry = utcnow() + timedelta(seconds=url_expiry_seconds)
     output: list[ImagePyramidAssetUrl] = []
     for item in unique:
@@ -1121,9 +1137,10 @@ async def retry_image_pyramid(
                 status=latest.status,
             )
         if latest is not None and latest.status == "failed" and not invalidated_stale:
-            next_retry = latest.updated_at + timedelta(
-                seconds=settings.image_pyramid_retry_cooldown_seconds
+            cooldown_seconds = await SystemSettingsService.get(
+                db, "image_pyramid_retry_cooldown_seconds"
             )
+            next_retry = latest.updated_at + timedelta(seconds=cooldown_seconds)
             if next_retry > utcnow():
                 retry_after = max(1, int((next_retry - utcnow()).total_seconds()))
                 raise HTTPException(

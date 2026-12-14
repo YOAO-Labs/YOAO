@@ -82,6 +82,7 @@ from app.schemas.export import (
     LidarExportPreflightResponse,
 )
 from app.config import settings
+from app.services.system_settings_service import SystemSettingsService
 from app.services.pipeline_validation import (
     check_capability_violations,
     check_parent_geometry_roi,
@@ -2176,13 +2177,18 @@ async def trigger_preannotation(
         from yoao_media_video_inputs import values as video_values
 
         try:
+            max_frames = (
+                None
+                if replay
+                else await SystemSettingsService.get(db, "frame_preannotate_max_frames")
+            )
             video_selection = (
                 _restore_video_input_selection(body, explicit_task_ids, job.payload)
                 if replay
                 else _build_video_input_selection(
                     body,
                     explicit_task_ids,
-                    max_frames=settings.frame_preannotate_max_frames,
+                    max_frames=max_frames,
                 )
             )
             header = await _capture_video_input_manifest(
@@ -2546,7 +2552,9 @@ async def trigger_preannotation(
             await db.commit()
 
     soft_time_limit = (
-        settings.tracker_soft_time_limit_seconds if has_tracker_stage else None
+        await SystemSettingsService.get(db, "tracker_soft_time_limit_seconds")
+        if has_tracker_stage
+        else None
     )
     batch_request = BatchPredictionRequest(
         project_id=str(project.id),

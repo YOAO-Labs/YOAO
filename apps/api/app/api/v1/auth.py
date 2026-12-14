@@ -4,7 +4,6 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.account_commands import execute_account, get_account_commands
-from app.config import settings
 from app.core.password import validate_password_strength
 from app.core.ratelimit import limiter
 from app.deps import bearer_scheme, get_current_principal, get_db
@@ -13,6 +12,7 @@ from app.schemas.invitation import OpenRegisterRequest, RegisterResponse
 from app.schemas.user import LoginRequest, Token, UserOut
 from app.services import login_failed_counter
 from app.services.captcha_service import verify_turnstile_token
+from app.services.system_settings_service import SystemSettingsService
 from app.services.recovery_service import (
     consume_email_verification_direct,
     consume_password_reset_direct,
@@ -75,9 +75,16 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ):
     client_ip = request.client.host if request.client else ""
-    failed_before = await login_failed_counter.get_count(client_ip)
-    if failed_before >= settings.login_captcha_threshold:
-        captcha_verified = await verify_turnstile_token(data.captcha_token, client_ip)
+    window_seconds = await SystemSettingsService.get(db, "login_failed_window_seconds")
+    captcha_threshold = await SystemSettingsService.get(db, "login_captcha_threshold")
+    failed_before = await login_failed_counter.get_count(
+        client_ip, window_seconds=window_seconds
+    )
+    if failed_before >= captcha_threshold:
+        turnstile_enabled = await SystemSettingsService.get(db, "turnstile_enabled")
+        captcha_verified = await verify_turnstile_token(
+            data.captcha_token, client_ip, enabled=turnstile_enabled
+        )
         if not captcha_verified:
             raise HTTPException(
                 status_code=400,
@@ -114,8 +121,11 @@ async def forgot_password(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    turnstile_enabled = await SystemSettingsService.get(db, "turnstile_enabled")
     if not await verify_turnstile_token(
-        data.captcha_token, request.client.host if request.client else None
+        data.captcha_token,
+        request.client.host if request.client else None,
+        enabled=turnstile_enabled,
     ):
         raise HTTPException(status_code=400, detail="captcha_failed")
 
@@ -180,8 +190,11 @@ async def register_open(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    turnstile_enabled = await SystemSettingsService.get(db, "turnstile_enabled")
     captcha_verified = await verify_turnstile_token(
-        payload.captcha_token, request.client.host if request.client else None
+        payload.captcha_token,
+        request.client.host if request.client else None,
+        enabled=turnstile_enabled,
     )
     return await register_open_direct(db, payload, captcha_verified, request)
 

@@ -24,6 +24,7 @@ from yoao_media_images import contract as c
 from yoao_media_images.policy import ImagePolicy
 from app.config import settings
 from app.services.assets_executor_db import executor_sessions
+from app.services.system_settings_service import SystemSettingsService
 
 _LOGGER = logging.getLogger(__name__)
 _WAKEUPS: OrderedDict[tuple[UUID, int], float] = OrderedDict()
@@ -48,6 +49,36 @@ def image_policy() -> ImagePolicy:
         gc_grace_hours=settings.image_pyramid_gc_grace_hours,
         url_expiry_seconds=settings.image_pyramid_url_expiry_seconds,
         asset_url_batch_max=settings.image_pyramid_asset_url_batch_max,
+        vips_concurrency=settings.image_pyramid_vips_concurrency,
+    )
+
+
+async def effective_image_policy(db: AsyncSession) -> ImagePolicy:
+    auto_generate = await SystemSettingsService.get(db, "image_pyramid_auto_generate")
+    retry_cooldown = await SystemSettingsService.get(
+        db, "image_pyramid_retry_cooldown_seconds"
+    )
+    gc_grace = await SystemSettingsService.get(db, "image_pyramid_gc_grace_hours")
+    url_expiry = await SystemSettingsService.get(db, "image_pyramid_url_expiry_seconds")
+    batch_max = await SystemSettingsService.get(db, "image_pyramid_asset_url_batch_max")
+    return ImagePolicy(
+        profile_version=settings.image_pyramid_profile_version,
+        normalization_version=settings.image_pyramid_normalization_version,
+        auto_generate_pyramids=auto_generate,
+        optional_pixels=settings.image_pyramid_optional_pixels,
+        required_pixels=settings.image_pyramid_required_pixels,
+        max_pixels=settings.image_pyramid_max_pixels,
+        max_dimension=settings.image_pyramid_max_dimension,
+        max_tiles=settings.image_pyramid_max_tiles,
+        max_source_bytes=settings.image_pyramid_max_source_bytes,
+        max_derived_bytes=settings.image_pyramid_max_derived_bytes,
+        max_temp_bytes=settings.image_pyramid_max_temp_bytes,
+        job_timeout_seconds=settings.image_pyramid_job_timeout_seconds,
+        lease_seconds=settings.image_pyramid_lease_seconds,
+        retry_cooldown_seconds=retry_cooldown,
+        gc_grace_hours=gc_grace,
+        url_expiry_seconds=url_expiry,
+        asset_url_batch_max=batch_max,
         vips_concurrency=settings.image_pyramid_vips_concurrency,
     )
 

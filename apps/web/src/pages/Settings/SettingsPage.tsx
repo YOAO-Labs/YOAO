@@ -27,7 +27,6 @@ const AvatarPickerDialog = lazy(() =>
 import { ROLE_LABELS } from "@/constants/roles";
 import { NotificationPreferencesPanel } from "@/components/notifications/NotificationPreferencesPanel";
 import { ApiKeysPanel } from "@/components/users/ApiKeysPanel";
-import { ConnectorAllowlistSettings } from "@/components/connections/ConnectorAllowlistSettings";
 import type { UserRole } from "@/types";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
@@ -35,14 +34,12 @@ import { getSettingsNavigation, NAV } from "@/components/shell/navigation";
 import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
 import { LogoutButton } from "./LogoutButton";
 import { SystemSettingsSection } from "./SystemSettingsSection";
-import { MLBackendOperationsSection } from "./MLBackendOperationsSection";
-import { PluginSecuritySettingsSection } from "./PluginSecuritySettingsSection";
 import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
 const INPUT_CLASS =
-  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground outline-none";
+  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 const INPUT_BUTTON_CLASS =
   "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed";
 const ACTIONS_END_CLASS = "flex justify-end";
@@ -81,12 +78,7 @@ export function SettingsPage() {
         {section === "apikeys" && <ApiKeysSection />}
         {section === "notifications" && <NotificationPreferencesSection />}
         {section === "system" && isAdmin && (
-          <div className="flex flex-col gap-4">
-            <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
-            <PluginSecuritySettingsSection />
-            <MLBackendOperationsSection />
-            <ConnectorAllowlistSettings />
-          </div>
+          <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
         )}
       </div>
     </>

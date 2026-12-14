@@ -300,7 +300,9 @@ async def register_open_direct(
         raise HTTPException(status_code=400, detail="captcha_failed")
 
     now = datetime.now(timezone.utc)
-    require_verification = settings.email_verification_required
+    require_verification = await SystemSettingsService.get(
+        db, "require_email_verification"
+    )
     user = await db.scalar(
         insert(User)
         .values(
@@ -357,11 +359,19 @@ async def register_open_direct(
         },
     )
     user_out = await serialize_user_out(db, user)
+    expire_minutes = (
+        None
+        if require_verification
+        else await SystemSettingsService.get(db, "access_token_expire_minutes")
+    )
     access_token = (
         None
         if require_verification
         else create_access_token(
-            str(user.id), user.role, gen=user.credential_generation
+            str(user.id),
+            user.role,
+            expires_delta=timedelta(minutes=expire_minutes),
+            gen=user.credential_generation,
         )
     )
     await db.commit()

@@ -182,7 +182,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     key: "system",
     label: "高级设置",
     icon: "settings",
-    description: "管理开放注册、邮件服务、模型运维与连接器白名单",
+    description: "管理账号安全、邮件通知、导入预算、图像与视频参数、AI 预标、出网白名单与部署基线",
   },
 ];
 

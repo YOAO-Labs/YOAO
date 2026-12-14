@@ -31,6 +31,7 @@ from app.services.notification_channel_delivery import (
     channel_encryption_key,
 )
 from app.services.plugin_egress_settings import get_notification_channel_allowlists
+from app.services.system_settings_service import SystemSettingsService
 from app.modules.notifications.channel_contract import (
     ChannelVerifyAddressRequest,
     ExtensionManifestV1,
@@ -79,9 +80,15 @@ def _get_verify_redis() -> aioredis.Redis:
     return aioredis.Redis(connection_pool=_get_verify_redis_pool())
 
 
-async def _enforce_verify_rate_limit(user_id: uuid.UUID, channel_id: str) -> None:
+async def _enforce_verify_rate_limit(
+    user_id: uuid.UUID, channel_id: str, *, limit: int | None = None
+) -> None:
     key = f"notif:ch:verify:{user_id}:{channel_id}"
-    limit = settings.notification_channel_verify_rate_limit_per_minute
+    effective_limit = (
+        limit
+        if limit is not None
+        else settings.notification_channel_verify_rate_limit_per_minute
+    )
     client = _get_verify_redis()
     try:
         count = await client.incr(key)
@@ -96,7 +103,7 @@ async def _enforce_verify_rate_limit(user_id: uuid.UUID, channel_id: str) -> Non
         ) from None
     finally:
         await client.aclose(close_connection_pool=False)
-    if count > limit:
+    if count > effective_limit:
         retry_after = str(max(1, int(ttl) if ttl and ttl > 0 else 60))
         raise HTTPException(
             status_code=429,
@@ -851,7 +858,10 @@ async def verify_user_notification_channel_address(
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
-    await _enforce_verify_rate_limit(user.id, validated)
+    verify_limit = await SystemSettingsService.get(
+        db, "notification_channel_verify_rate_limit_per_minute"
+    )
+    await _enforce_verify_rate_limit(user.id, validated, limit=verify_limit)
     token = _decrypt_or_503(secret.get("auth_token_ciphertext"))
 
     host_allowlist, insecure_hosts = await get_notification_channel_allowlists(db)

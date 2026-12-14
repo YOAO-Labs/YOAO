@@ -64,6 +64,31 @@ const OUTCOME_LABELS = {
   error: "同步失败",
 };
 
+const zhDateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+const zhTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function formatZhDateTime(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : zhDateTimeFormatter.format(parsed);
+}
+
+function formatZhTime(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : zhTimeFormatter.format(parsed);
+}
+
 function activeJob(job: MLBackendOperationJob | undefined) {
   return job?.status === "queued" || job?.status === "running";
 }
@@ -186,13 +211,13 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
 
   return (
     <section aria-labelledby="ml-operations-title">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-        <div>
-          <h3 id="ml-operations-title" className="m-0 text-sm font-semibold">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+        <div className="min-w-0">
+          <h2 id="ml-operations-title" className="m-0 text-sm font-semibold">
             ML 服务认证与维护
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            查看部署指定地址的认证状态，维护由本机 Compose 管理的服务容器。
+          </h2>
+          <p className="m-0 mt-1 text-xs text-muted-foreground">
+            查看部署指定可信地址的认证状态，并维护由本机 Compose 托管的模型服务容器。
           </p>
         </div>
         <Button
@@ -204,30 +229,39 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
             if (displayedJobId) void job.refetch();
           }}
         >
-          <Icon name="refresh" size={13} />
+          <Icon name="refresh" size={14} />
           刷新状态
         </Button>
       </div>
-      <div className="space-y-4 p-4">
-        <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-          <p>
-            这里只列出部署配置的可信地址，不是已安装插件清单。每个地址使用独立凭据，页面不显示密钥。
-          </p>
-          <p>
-            外部服务仍可手动配置认证。认证方式 None 表示不发送认证信息，不代表使用系统托管凭据。
-          </p>
-          <p>凭据已保存或同步成功仅表示认证配置结果；容器健康和模型业务就绪需要分别检查。</p>
-          <p>初始化不会自动注册服务或启用项目；同步后请在模型市场执行实例健康检查。</p>
-        </div>
+      <div className="space-y-5 pt-4">
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium text-foreground">
+            认证与容器维护边界说明
+          </summary>
+          <ul className="m-0 mt-2 list-disc space-y-1 ps-5">
+            <li>
+              这里仅列出部署配置的可信地址，不是已安装插件清单；每个地址使用独立凭据且页面不回显密钥。
+            </li>
+            <li>
+              外部服务仍可手动配置认证；认证方式 None 表示不发送认证信息，不代表使用系统托管凭据。
+            </li>
+            <li>
+              凭据初始化或同步成功仅表示认证配置生效；容器健康与模型推理就绪需在模型市场分别检查。
+            </li>
+            <li>初始化不会自动注册服务或启用项目。</li>
+          </ul>
+        </details>
         {actionError && <ErrorNotice message={actionError} />}
         {auth.isError ? (
           <ErrorNotice message={`无法读取认证状态：${errorMessage(auth.error)}`} />
         ) : auth.isPending ? (
-          <p className="text-sm text-muted-foreground">正在读取认证状态…</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            正在读取认证状态…
+          </p>
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold">已配置的可信服务地址</h4>
+              <h3 className="m-0 text-sm font-semibold">已配置的可信服务地址</h3>
               <Button
                 size="sm"
                 disabled={busy || !auth.data.items.length}
@@ -236,11 +270,11 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
                 {initializing === "all" ? "正在初始化 / 同步…" : "初始化 / 同步全部"}
               </Button>
             </div>
-            <div className="divide-y divide-border">
+            <div className="divide-y divide-border border-y border-border">
               {!auth.data.items.length && (
-                <p className="px-3 py-3 text-xs text-muted-foreground">
-                  当前部署未配置可信地址。如需使用系统托管认证，请由部署管理员配置
-                  ML_MANAGED_BACKEND_URLS。
+                <p className="m-0 py-3 text-xs text-muted-foreground">
+                  当前部署未配置可信地址。如需使用系统托管认证，请在部署环境配置{" "}
+                  <code className="font-mono text-foreground">ML_MANAGED_BACKEND_URLS</code>。
                 </p>
               )}
               {auth.data.items.map((item) => {
@@ -273,7 +307,6 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
                         <Button
                           size="xs"
                           disabled={busy || !canMaintain}
-                          title={!canMaintain ? reason : undefined}
                           aria-label={`维护 ${PROVIDER_NAMES[provider]} 镜像与容器`}
                           onClick={() => {
                             if (operations.data?.deployment && operations.data.runner_id) {
@@ -289,7 +322,7 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
                         </Button>
                       </div>
                     </div>
-                    <p className="break-all text-xs text-muted-foreground">
+                    <p className="m-0 break-all font-mono text-xs text-muted-foreground">
                       {item.service_name} · {item.url}
                     </p>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -313,34 +346,31 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
                     </div>
                     {item.outcome && (
                       <p
-                        className={`text-xs ${item.outcome === "error" || item.outcome === "unavailable" ? "text-status-danger" : "text-muted-foreground"}`}
+                        className={`m-0 text-xs ${item.outcome === "error" || item.outcome === "unavailable" ? "text-status-danger" : "text-muted-foreground"}`}
                       >
                         {OUTCOME_LABELS[item.outcome]}
                         {item.message ? `：${item.message}` : ""}
                       </p>
                     )}
-                    {operations.data?.available &&
-                      service &&
-                      !service.can_maintain &&
-                      service.reason && (
-                        <p className="text-xs text-muted-foreground">
-                          维护不可用：{service.reason}
-                        </p>
-                      )}
+                    {!canMaintain && (
+                      <p className="m-0 text-xs text-muted-foreground">维护不可用：{reason}</p>
+                    )}
                   </div>
                 );
               })}
             </div>
           </>
         )}
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold">镜像与容器维护</h4>
+        <div className="space-y-2 border-t border-border pt-4">
+          <h3 className="m-0 text-sm font-semibold">镜像与容器维护</h3>
           {operations.isPending ? (
-            <p className="text-xs text-muted-foreground">正在读取维护能力…</p>
+            <p role="status" className="m-0 text-xs text-muted-foreground">
+              正在读取维护能力…
+            </p>
           ) : operations.isError ? (
             <ErrorNotice message={`无法读取维护能力：${errorMessage(operations.error)}`} />
           ) : (
-            <p className="text-xs text-muted-foreground">
+            <p className="m-0 text-xs text-muted-foreground">
               {operations.data.available
                 ? `当前部署：${operations.data.deployment ?? "未标识"}。每次只维护一个服务。`
                 : `维护不可用：${operations.data.reason ?? "维护执行器未接入"}`}
@@ -357,7 +387,7 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
           {job.data ? (
             <JobDetails job={job.data} />
           ) : (
-            <p className="text-xs text-muted-foreground">暂无维护任务</p>
+            <p className="m-0 text-xs text-muted-foreground">暂无维护任务</p>
           )}
         </div>
       </div>
@@ -418,8 +448,8 @@ function JobDetails({ job }: { job: MLBackendOperationJob }) {
         </Badge>
         <span className="text-muted-foreground">{PHASE_LABELS[job.phase]}</span>
       </div>
-      <p className="break-all text-xs text-muted-foreground">
-        部署 {job.deployment} · 更新于 {new Date(job.updated_at).toLocaleString()}
+      <p className="m-0 break-all text-xs tabular-nums text-muted-foreground">
+        部署 {job.deployment} · 更新于 {formatZhDateTime(job.updated_at)}
       </p>
       {job.error && <ErrorNotice message={job.error} />}
       {job.status === "interrupted" && (
@@ -443,9 +473,7 @@ function JobDetails({ job }: { job: MLBackendOperationJob }) {
               key={`${event.at}:${index}`}
               className={event.kind === "error" ? "text-status-danger" : "text-muted-foreground"}
             >
-              <time className="mr-2 font-mono tabular-nums">
-                {new Date(event.at).toLocaleTimeString()}
-              </time>
+              <time className="me-2 font-mono tabular-nums">{formatZhTime(event.at)}</time>
               {event.message}
             </li>
           ))}

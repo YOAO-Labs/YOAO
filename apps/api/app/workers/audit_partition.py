@@ -9,8 +9,8 @@ import re
 
 from sqlalchemy import text
 
-from app.config import settings
 from app.services.audit_partition_service import AuditPartitionService
+from app.services.system_settings_service import SystemSettingsService
 from app.workers._db import task_session
 from app.workers.celery_app import celery_app
 
@@ -38,11 +38,12 @@ async def _ensure_async(months_ahead: int) -> dict:
     name="app.workers.audit_partition.archive_old_audit_partitions",
 )
 def archive_old_audit_partitions(self) -> dict:
-    retain = settings.audit_retention_months
-    return asyncio.run(_archive_async(retain, getattr(self.request, "id", None)))
+    return asyncio.run(_archive_async(None, getattr(self.request, "id", None)))
 
 
-async def _archive_async(retain_months: int, celery_task_id: str | None = None) -> dict:
+async def _archive_async(
+    retain_months: int | None, celery_task_id: str | None = None
+) -> dict:
     """Commit job ownership before I/O and preserve each published month."""
     from app.services import jobs_lifecycle_data as async_job_svc
     from app.services import storage_access
@@ -54,6 +55,10 @@ async def _archive_async(retain_months: int, celery_task_id: str | None = None) 
     )
 
     async with task_session() as db:
+        if retain_months is None:
+            retain_months = await SystemSettingsService.get(
+                db, "audit_retention_months"
+            )
         if celery_task_id:
             key = int.from_bytes(
                 hashlib.sha256(celery_task_id.encode()).digest()[:4],

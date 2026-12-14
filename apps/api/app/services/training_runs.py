@@ -63,6 +63,7 @@ from training_contract.trainer_plugin import TRAINER_PROTOCOL_VERSION, TrainRece
 from app.services import training_initialization as initialization
 from app.services import training_recipes as recipes
 from app.services.learning_context import LearningActorContext
+from app.services.system_settings_service import SystemSettingsService
 
 ACTIVE = {
     "queued",
@@ -663,7 +664,10 @@ async def observe_lost(db, lease, *, run=None, attempt=None):
             return
         run = await data.executor_run(db, preliminary.run_id, lock=True)
         attempt = await data.get_attempt(db, lease.attempt_id, lock=True)
-    cutoff = now() - timedelta(seconds=settings.training_heartbeat_timeout_seconds)
+    heartbeat_timeout = await SystemSettingsService.get(
+        db, "training_heartbeat_timeout_seconds"
+    )
+    cutoff = now() - timedelta(seconds=heartbeat_timeout)
     if (
         run
         and attempt

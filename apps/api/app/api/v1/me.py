@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.identity.contract import Principal
-from app.config import settings
 from app.core.ratelimit import limiter
 from app.deps import bearer_scheme, get_current_principal, get_current_user, get_db
 from app.schemas.me import AvatarRefUpdate, PasswordChange, ProfileUpdate
@@ -28,6 +27,7 @@ from app.services.avatar_image import (
     normalize_avatar,
 )
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.system_settings_service import SystemSettingsService
 
 router = APIRouter()
 
@@ -265,7 +265,7 @@ async def submit_task_events(
     ]
 
     queued = False
-    if settings.task_events_async:
+    if await SystemSettingsService.get(db, "task_events_async"):
         queued = _enqueue_task_events(payload_list)
 
     if not queued:

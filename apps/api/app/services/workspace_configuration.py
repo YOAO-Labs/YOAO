@@ -19,6 +19,7 @@ from app.modules.workspace.configuration_contract import (
 )
 from app.config import settings
 from app.services.inference_limits import capability_limits_from_settings
+from app.services.system_settings_service import SystemSettingsService
 from app.services.workspace_configuration_data import WorkspaceConfigurationData
 
 
@@ -34,14 +35,15 @@ class ConfigurationExecution:
     guide_request: ConfigurationRequest | None = None
 
 
-def _configuration_manager(db):
+async def _configuration_manager(db):
     from app.services.inference_backend_probe import backend_probe
 
+    setup_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
     return ConfigurationManager(
         WorkspaceConfigurationData(db),
         capability_limits=capability_limits_from_settings(),
         video_segment_size_frames=settings.video_segment_size_frames,
-        setup_timeout=settings.ml_health_timeout,
+        setup_timeout=setup_timeout,
         backend_probe=backend_probe(),
     )
 
@@ -63,7 +65,7 @@ async def execute_guide_action(
         target_id=target_id,
         payload={} if payload is None else payload,
     )
-    manager = _configuration_manager(db)
+    manager = await _configuration_manager(db)
     try:
         return await manager.run_guide_action(request, action, args)
     except ConfigurationUnavailable:
@@ -80,7 +82,7 @@ async def execute_configuration(
         payload={} if payload is None else payload,
     )
     try:
-        reply = await _configuration_manager(db).execute(request)
+        reply = await (await _configuration_manager(db)).execute(request)
         if not reply.ok:
             raise HTTPException(
                 status_code=reply.error.status_code,

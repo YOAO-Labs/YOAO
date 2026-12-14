@@ -14,7 +14,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.config import settings
 from app.services import key_removal_accounting as removal
 from app.services import storage_access
 from app.services import storage_migration_artifact_reads as migration_reads
@@ -22,6 +21,7 @@ from app.services import storage_migration_read_publications as read_publication
 from app.services import video_derivative_originals as originals
 from app.services import video_derivative_storage as physical
 from app.services.content_snapshot import ContentError
+from app.services.system_settings_service import SystemSettingsService
 
 
 def utcnow():
@@ -632,16 +632,18 @@ async def reconcile(db, *, limit=100, grace_seconds=3600):
     ):
         reject("video_derivative_gc_invalid")
     now = utcnow()
+    frame_ttl_days = await SystemSettingsService.get(db, "video_frame_cache_ttl_days")
+    chunk_ttl_days = await SystemSettingsService.get(db, "video_chunk_cache_ttl_days")
     await _expire_cache(
         db,
         "frame",
-        now - timedelta(days=settings.video_frame_cache_ttl_days),
+        now - timedelta(days=frame_ttl_days),
         limit,
     )
     await _expire_cache(
         db,
         "chunk",
-        now - timedelta(days=settings.video_chunk_cache_ttl_days),
+        now - timedelta(days=chunk_ttl_days),
         limit,
     )
     await _expire_building(db, now, limit)

@@ -60,7 +60,11 @@ function normalizeDraftEntry(raw: string) {
   return suffix ? `.${domain}` : domain;
 }
 
-export function ConnectorAllowlistSettings() {
+export function ConnectorAllowlistSettings({
+  surface = "card",
+}: {
+  surface?: "flat" | "card";
+} = {}) {
   const query = useConnectorAllowlist();
   const updateMutation = useUpdateConnectorAllowlist();
   const resetMutation = useResetConnectorAllowlist();
@@ -125,13 +129,24 @@ export function ConnectorAllowlistSettings() {
     if (mode === "reset") void reset();
   };
 
+  const wrap = (content: React.ReactNode) =>
+    surface === "flat" ? (
+      <section aria-labelledby="connector-allowlist-title" className="flex flex-col">
+        {content}
+      </section>
+    ) : (
+      <Card>{content}</Card>
+    );
+
   if (query.isError || (!query.isLoading && !query.data)) {
-    return (
-      <Card>
-        <div className="px-4 py-3">
-          <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
+    return wrap(
+      <>
+        <div className={surface === "flat" ? "pb-3" : "px-4 py-3"}>
+          <h3 id="connector-allowlist-title" className="m-0 text-sm font-semibold">
+            存储连接器主机白名单
+          </h3>
         </div>
-        <div className="flex flex-col gap-3 p-4">
+        <div className={surface === "flat" ? "flex flex-col gap-3" : "flex flex-col gap-3 p-4"}>
           <Alert variant="destructive">
             <Icon name="warning" />
             <AlertTitle>无法读取白名单</AlertTitle>
@@ -143,18 +158,29 @@ export function ConnectorAllowlistSettings() {
             重试
           </Button>
         </div>
-      </Card>
+      </>,
     );
   }
 
   if (query.isLoading || !initialized) {
-    return (
-      <Card>
-        <div className="px-4 py-3">
-          <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
+    return wrap(
+      <>
+        <div className={surface === "flat" ? "pb-3" : "px-4 py-3"}>
+          <h3 id="connector-allowlist-title" className="m-0 text-sm font-semibold">
+            存储连接器主机白名单
+          </h3>
         </div>
-        <div className="p-4 text-sm text-muted-foreground">加载中...</div>
-      </Card>
+        <div
+          role="status"
+          className={
+            surface === "flat"
+              ? "py-4 text-sm text-muted-foreground"
+              : "p-4 text-sm text-muted-foreground"
+          }
+        >
+          加载中…
+        </div>
+      </>,
     );
   }
 
@@ -168,115 +194,142 @@ export function ConnectorAllowlistSettings() {
 
   return (
     <>
-      <Card>
-        <div className="flex items-start justify-between gap-3 px-4 py-3">
-          <div className="flex flex-col gap-1">
-            <h3 className="m-0 text-sm font-semibold">连接器主机白名单</h3>
-            <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-              控制 S3、OSS 与 SFTP 连接器可访问的目标主机
-            </p>
-          </div>
-          <Badge variant={query.data.source === "database" ? "warning" : "outline"}>
-            {query.data.source === "database" ? "数据库覆盖" : "部署默认"}
-          </Badge>
-        </div>
-
-        <div className="flex flex-col gap-4 p-4">
-          <Alert variant="warning">
-            <Icon name="warning" />
-            <AlertTitle>空名单会拒绝全部连接器出网</AlertTitle>
-            <AlertDescription>
-              Loopback、link-local、multicast、未指定和保留地址始终被拒绝。CIDR
-              或域名范围越宽，授权面越大。
-            </AlertDescription>
-          </Alert>
-
-          <FieldGroup className="gap-3">
-            <Field data-invalid={draftError ? true : undefined}>
-              <FieldLabel htmlFor="connector-allowlist-entry">添加条目</FieldLabel>
-              <form className="flex items-start gap-2" onSubmit={addEntry}>
-                <Input
-                  id="connector-allowlist-entry"
-                  value={draft}
-                  onChange={(event) => {
-                    setDraft(event.target.value);
-                    if (draftError) setDraftError(null);
-                  }}
-                  aria-invalid={draftError ? true : undefined}
-                  placeholder="10.0.3.0/24 或 .aliyuncs.com"
-                  maxLength={253}
-                  disabled={pending}
-                />
-                <Button type="submit" size="sm" disabled={pending || entries.length >= 256}>
-                  <Icon name="plus" />
-                  添加
-                </Button>
-              </form>
-              <FieldDescription>
-                支持单 IP、CIDR、精确域名和前导点后缀域名，不含 scheme、端口或路径。
-              </FieldDescription>
-              <FieldError>{draftError}</FieldError>
-            </Field>
-          </FieldGroup>
-
-          <div aria-label="当前白名单条目">
-            {entries.length === 0 ? (
-              <div className="py-4 text-center text-sm text-muted-foreground">
-                当前为空，保存后所有连接器创建、更新、测试与导入都会被拒绝。
+      {wrap(
+        <>
+          <div
+            className={
+              surface === "flat"
+                ? "flex items-start justify-between gap-3 border-b border-border pb-3"
+                : "flex items-start justify-between gap-3 px-4 py-3"
+            }
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 id="connector-allowlist-title" className="m-0 text-sm font-semibold">
+                  存储连接器主机白名单
+                </h3>
+                {query.data.source === "database" && <Badge variant="accent">已覆盖</Badge>}
               </div>
-            ) : (
-              entries.map((entry) => (
-                <div
-                  key={entry}
-                  className="flex min-h-10 items-center justify-between gap-3 py-1.5"
-                >
-                  <code className="min-w-0 break-all text-sm text-foreground">{entry}</code>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={`移除 ${entry}`}
-                    onClick={() =>
-                      setEntries((current) => current.filter((item) => item !== entry))
-                    }
-                    disabled={pending}
-                  >
-                    移除
-                  </Button>
-                </div>
-              ))
+              <p className="m-0 max-w-prose text-xs text-muted-foreground">
+                控制 S3、OSS 与 SFTP
+                存储连接器可访问的目标主机；留空会拒绝全部连接器出网，链路本地与保留网段始终硬阻断。
+              </p>
+            </div>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {entries.length} 条
+            </span>
+          </div>
+
+          <div
+            className={surface === "flat" ? "flex flex-col gap-4 pt-4" : "flex flex-col gap-4 p-4"}
+          >
+            {entries.length === 0 && (
+              <Alert variant="warning">
+                <Icon name="warning" />
+                <AlertTitle>空名单会拒绝全部连接器出网</AlertTitle>
+                <AlertDescription>
+                  Loopback、link-local、multicast、未指定和保留地址始终被拒绝。CIDR
+                  或域名范围越宽，授权面越大。
+                </AlertDescription>
+              </Alert>
             )}
-          </div>
 
-          {mutationError && (
-            <Alert variant="destructive">
-              <Icon name="warning" />
-              <AlertTitle>操作未完成</AlertTitle>
-              <AlertDescription>
-                <CopyableError message={(mutationError as Error).message} />
-              </AlertDescription>
-            </Alert>
-          )}
+            <FieldGroup className="gap-3">
+              <Field data-invalid={draftError ? true : undefined}>
+                <FieldLabel htmlFor="connector-allowlist-entry">添加主机条目</FieldLabel>
+                <form className="flex items-start gap-2" onSubmit={addEntry}>
+                  <Input
+                    id="connector-allowlist-entry"
+                    value={draft}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      if (draftError) setDraftError(null);
+                    }}
+                    aria-invalid={draftError ? true : undefined}
+                    placeholder="10.0.3.0/24 或 .aliyuncs.com"
+                    maxLength={253}
+                    disabled={pending}
+                    className="font-mono"
+                  />
+                  <Button type="submit" size="sm" disabled={pending || entries.length >= 256}>
+                    <Icon name="plus" />
+                    添加
+                  </Button>
+                </form>
+                <FieldDescription>
+                  支持单 IP、CIDR、精确域名和前导点后缀域名，不含 scheme、端口或路径。
+                </FieldDescription>
+                <FieldError>{draftError}</FieldError>
+              </Field>
+            </FieldGroup>
 
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              onClick={() => setConfirmMode("reset")}
-              disabled={query.data.source !== "database" || pending}
-            >
-              恢复部署默认
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => (entries.length === 0 ? setConfirmMode("empty") : void save())}
-              disabled={!dirty || pending}
-            >
-              {updateMutation.isPending ? "保存中..." : "保存覆盖"}
-            </Button>
+            {entries.length === 0 ? (
+              <p className="m-0 py-2 text-xs text-muted-foreground">
+                当前为空，保存后所有连接器创建、更新、测试与导入都会被拒绝。
+              </p>
+            ) : (
+              <ul
+                aria-label="当前白名单条目"
+                className="m-0 list-none divide-y divide-border border-y border-border p-0"
+              >
+                {entries.map((entry) => (
+                  <li
+                    key={entry}
+                    className="flex min-h-9 items-center justify-between gap-3 py-1.5"
+                  >
+                    <code className="min-w-0 break-all font-mono text-xs text-foreground">
+                      {entry}
+                    </code>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`移除 ${entry}`}
+                      onClick={() =>
+                        setEntries((current) => current.filter((item) => item !== entry))
+                      }
+                      disabled={pending}
+                    >
+                      移除
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {mutationError && (
+              <Alert variant="destructive">
+                <Icon name="warning" />
+                <AlertTitle>操作未完成</AlertTitle>
+                <AlertDescription>
+                  <CopyableError message={(mutationError as Error).message} />
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setConfirmMode("reset")}
+                disabled={query.data.source !== "database" || pending}
+              >
+                恢复部署默认
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                onClick={() => (entries.length === 0 ? setConfirmMode("empty") : void save())}
+                disabled={!dirty || pending}
+              >
+                {updateMutation.isPending ? "保存中…" : "保存覆盖"}
+              </Button>
+            </div>
           </div>
-        </div>
-      </Card>
+        </>,
+      )}
 
       <AlertDialog
         open={confirmMode !== null}

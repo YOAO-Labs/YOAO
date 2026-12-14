@@ -172,9 +172,7 @@ function AllowlistEditorBlock({
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-foreground">{item.label}</span>
-            <Badge variant={item.source === "database" ? "warning" : "outline"}>
-              {item.source === "database" ? "数据库覆盖" : "部署默认"}
-            </Badge>
+            {item.source === "database" && <Badge variant="accent">已覆盖</Badge>}
           </div>
           <p className="m-0 text-xs text-muted-foreground">
             {item.description}（对应环境变量{" "}
@@ -213,9 +211,12 @@ function AllowlistEditorBlock({
           当前为空（默认遵循最小权限：不放行额外私网或明文主机）。
         </div>
       ) : (
-        <div className="divide-y divide-border border-y border-border">
+        <ul
+          aria-label={`${item.label}条目`}
+          className="m-0 list-none divide-y divide-border border-y border-border p-0"
+        >
           {entries.map((entry) => (
-            <div key={entry} className="flex items-center justify-between gap-3 py-1.5">
+            <li key={entry} className="flex items-center justify-between gap-3 py-1.5">
               <span className="min-w-0 break-all font-mono text-xs text-foreground">{entry}</span>
               <Button
                 type="button"
@@ -227,9 +228,9 @@ function AllowlistEditorBlock({
               >
                 移除
               </Button>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -283,7 +284,11 @@ function AllowlistEditorBlock({
   );
 }
 
-export function PluginSecuritySettingsSection(): ReactNode {
+export function PluginSecuritySettingsSection({
+  surface = "card",
+}: {
+  surface?: "flat" | "card";
+} = {}): ReactNode {
   const { hash } = useLocation();
   const [activeGroup, setActiveGroup] = useState<PluginAllowlistGroup>("inference");
   const query = useQuery({
@@ -293,38 +298,47 @@ export function PluginSecuritySettingsSection(): ReactNode {
 
   useEffect(() => {
     if (hash !== "#plugin-egress-allowlists" || query.isPending) return;
+    const prefersReducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const timer = window.setTimeout(() => {
-      document
-        .getElementById("plugin-egress-allowlists")
-        ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      document.getElementById("plugin-egress-allowlists")?.scrollIntoView?.({
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
     }, 150);
     return () => window.clearTimeout(timer);
   }, [hash, query.isPending]);
 
+  const wrap = (content: ReactNode) =>
+    surface === "flat" ? <div className="flex flex-col">{content}</div> : <Card>{content}</Card>;
+
   if (query.isError) {
     return (
       <section id="plugin-egress-allowlists" aria-labelledby="plugin-egress-title">
-        <Card>
-          <div className="px-4 py-3">
-            <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold">
-              插件出网白名单与运行就绪状态
-            </h3>
-          </div>
-          <div className="flex flex-col gap-3 p-4">
-            <Alert variant="destructive">
-              <Icon name="warning" />
-              <AlertTitle>无法读取插件设置</AlertTitle>
-              <AlertDescription>
-                <CopyableError
-                  message={query.error instanceof Error ? query.error.message : "请刷新重试"}
-                />
-              </AlertDescription>
-            </Alert>
-            <Button className="self-start" onClick={() => void query.refetch()}>
-              重试
-            </Button>
-          </div>
-        </Card>
+        {wrap(
+          <>
+            <div className={surface === "flat" ? "pb-3" : "px-4 py-3"}>
+              <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold">
+                插件出网白名单与运行就绪状态
+              </h3>
+            </div>
+            <div className={surface === "flat" ? "flex flex-col gap-3" : "flex flex-col gap-3 p-4"}>
+              <Alert variant="destructive">
+                <Icon name="warning" />
+                <AlertTitle>无法读取插件设置</AlertTitle>
+                <AlertDescription>
+                  <CopyableError
+                    message={query.error instanceof Error ? query.error.message : "请刷新重试"}
+                  />
+                </AlertDescription>
+              </Alert>
+              <Button className="self-start" onClick={() => void query.refetch()}>
+                重试
+              </Button>
+            </div>
+          </>,
+        )}
       </section>
     );
   }
@@ -334,111 +348,136 @@ export function PluginSecuritySettingsSection(): ReactNode {
 
   return (
     <section id="plugin-egress-allowlists" aria-labelledby="plugin-egress-title">
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="flex flex-col gap-1">
-            <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold text-foreground">
-              插件出网白名单与运行就绪状态
-            </h3>
-            <p className="m-0 text-xs text-muted-foreground">
-              管理推理插件、格式适配器、通知渠道与第三方插件源 URL 预检的私网/明文 HTTP
-              放行名单，并检查凭据加密密钥状态。
-            </p>
-          </div>
-          <Link
-            to="/plugins?tab=governance"
-            className="inline-flex h-(--sc-ctrl-h-xs) items-center gap-1 rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none font-medium text-foreground no-underline hover:bg-accent"
+      {wrap(
+        <>
+          <div
+            className={
+              surface === "flat"
+                ? "flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3"
+                : "flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3"
+            }
           >
-            前往插件市场治理台
-            <Icon name="arrowRight" size={12} />
-          </Link>
-        </div>
-
-        {query.isPending || !data ? (
-          <div className="p-4 text-sm text-muted-foreground">正在加载插件安全设置…</div>
-        ) : (
-          <div className="flex flex-col gap-4 p-4">
-            <div className="flex flex-col gap-2 border-b border-border pb-4">
-              <div className="text-xs font-medium text-foreground">基础设施就绪状态（只读）</div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant={
-                    data.readiness.format_adapter_encryption_key_configured ? "success" : "warning"
-                  }
-                  dot
-                >
-                  格式适配器密钥{" "}
-                  {data.readiness.format_adapter_encryption_key_configured ? "已配置" : "未配置"}
-                </Badge>
-                <Badge
-                  variant={
-                    data.readiness.notification_channel_encryption_key_configured
-                      ? "success"
-                      : "warning"
-                  }
-                  dot
-                >
-                  通知渠道密钥{" "}
-                  {data.readiness.notification_channel_encryption_key_configured
-                    ? "已配置"
-                    : "未配置"}
-                </Badge>
-                <Badge variant={data.readiness.training_enabled ? "success" : "outline"} dot>
-                  在线学习与训练执行器 {data.readiness.training_enabled ? "已开启" : "未开启"}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                <span>训练心跳超时：{data.readiness.training_heartbeat_timeout_seconds} 秒</span>
-                <span>
-                  通知地址验证限流：
-                  {data.readiness.notification_channel_verify_rate_limit_per_minute} 次/分钟
-                </span>
-                <span>
-                  通知投递巡检间隔：{data.readiness.notification_channel_sweep_interval_seconds} 秒
-                </span>
-              </div>
-              {(!data.readiness.format_adapter_encryption_key_configured ||
-                !data.readiness.notification_channel_encryption_key_configured) && (
-                <p className="m-0 text-xs text-status-caution">
-                  未配置独立 Fernet 加密密钥的扩展点在注册写入时会失败关闭（503），请在部署环境配置{" "}
-                  <span className="font-mono">FORMAT_ADAPTER_ENCRYPTION_KEY</span> /{" "}
-                  <span className="font-mono">NOTIFICATION_CHANNEL_ENCRYPTION_KEY</span>。
-                </p>
-              )}
+            <div className="flex min-w-0 flex-col gap-1">
+              <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold text-foreground">
+                插件出网白名单与运行就绪状态
+              </h3>
+              <p className="m-0 max-w-prose text-xs text-muted-foreground">
+                管理推理插件、格式适配器、通知渠道与第三方插件源 URL 预检的私网/明文 HTTP
+                放行名单，并检查凭据加密密钥状态。
+              </p>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SegmentedControl
-                aria-label="按插件扩展域切换出网白名单"
-                value={activeGroup}
-                onValueChange={(next) => {
-                  if (next) setActiveGroup(next as PluginAllowlistGroup);
-                }}
-              >
-                {(Object.keys(GROUP_LABELS) as PluginAllowlistGroup[]).map((group) => (
-                  <SegmentedControlItem key={group} value={group}>
-                    {GROUP_LABELS[group]}
-                  </SegmentedControlItem>
-                ))}
-              </SegmentedControl>
-              <span className="text-xs text-muted-foreground">
-                链路本地（169.254.0.0/16）、多播与保留网段始终硬阻断
-              </span>
-            </div>
-
-            <div className="divide-y divide-border">
-              {visibleItems.map((item) => (
-                <AllowlistEditorBlock
-                  key={item.key}
-                  item={item}
-                  version={data.version}
-                  onSaved={() => void query.refetch()}
-                />
-              ))}
-            </div>
+            <Link
+              to="/plugins?tab=governance"
+              className="inline-flex h-(--sc-ctrl-h-sm) shrink-0 items-center gap-1 rounded-md border border-strong bg-transparent px-(--sc-ctrl-px-sm) text-xs leading-none font-medium text-foreground no-underline hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              前往插件市场治理台
+              <Icon name="arrowRight" size={12} />
+            </Link>
           </div>
-        )}
-      </Card>
+
+          {query.isPending || !data ? (
+            <div
+              role="status"
+              className={
+                surface === "flat"
+                  ? "py-4 text-sm text-muted-foreground"
+                  : "p-4 text-sm text-muted-foreground"
+              }
+            >
+              正在加载插件安全设置…
+            </div>
+          ) : (
+            <div
+              className={
+                surface === "flat" ? "flex flex-col gap-4 pt-4" : "flex flex-col gap-4 p-4"
+              }
+            >
+              <div className="flex flex-col gap-2 border-b border-border pb-4">
+                <div className="text-xs font-medium text-foreground">基础设施就绪状态（只读）</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={
+                      data.readiness.format_adapter_encryption_key_configured
+                        ? "success"
+                        : "warning"
+                    }
+                    dot
+                  >
+                    格式适配器密钥{" "}
+                    {data.readiness.format_adapter_encryption_key_configured ? "已配置" : "未配置"}
+                  </Badge>
+                  <Badge
+                    variant={
+                      data.readiness.notification_channel_encryption_key_configured
+                        ? "success"
+                        : "warning"
+                    }
+                    dot
+                  >
+                    通知渠道密钥{" "}
+                    {data.readiness.notification_channel_encryption_key_configured
+                      ? "已配置"
+                      : "未配置"}
+                  </Badge>
+                  <Badge variant={data.readiness.training_enabled ? "success" : "outline"} dot>
+                    在线学习与训练执行器 {data.readiness.training_enabled ? "已开启" : "未开启"}
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                  <span>训练心跳超时：{data.readiness.training_heartbeat_timeout_seconds} 秒</span>
+                  <span>
+                    通知地址验证限流：
+                    {data.readiness.notification_channel_verify_rate_limit_per_minute} 次/分钟
+                  </span>
+                  <span>
+                    通知投递巡检间隔：{data.readiness.notification_channel_sweep_interval_seconds}{" "}
+                    秒
+                  </span>
+                </div>
+                {(!data.readiness.format_adapter_encryption_key_configured ||
+                  !data.readiness.notification_channel_encryption_key_configured) && (
+                  <p className="m-0 text-xs text-status-caution">
+                    未配置独立 Fernet
+                    加密密钥的扩展点在注册写入时会失败关闭（503），请在部署环境配置{" "}
+                    <span className="font-mono">FORMAT_ADAPTER_ENCRYPTION_KEY</span> /{" "}
+                    <span className="font-mono">NOTIFICATION_CHANNEL_ENCRYPTION_KEY</span>。
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SegmentedControl
+                  aria-label="按插件扩展域切换出网白名单"
+                  value={activeGroup}
+                  onValueChange={(next) => {
+                    if (next) setActiveGroup(next as PluginAllowlistGroup);
+                  }}
+                >
+                  {(Object.keys(GROUP_LABELS) as PluginAllowlistGroup[]).map((group) => (
+                    <SegmentedControlItem key={group} value={group}>
+                      {GROUP_LABELS[group]}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+                <span className="text-xs text-muted-foreground">
+                  链路本地（169.254.0.0/16）、多播与保留网段始终硬阻断
+                </span>
+              </div>
+
+              <div className="divide-y divide-border">
+                {visibleItems.map((item) => (
+                  <AllowlistEditorBlock
+                    key={item.key}
+                    item={item}
+                    version={data.version}
+                    onSaved={() => void query.refetch()}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </>,
+      )}
     </section>
   );
 }

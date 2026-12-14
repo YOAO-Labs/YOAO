@@ -618,9 +618,13 @@ async def register_via_invitation_direct(
             "project_id": str(inv.project_id) if inv.project_id else None,
         },
     )
+    expire_minutes = await SystemSettingsService.get(db, "access_token_expire_minutes")
     response = RegisterResponse(
         access_token=create_access_token(
-            str(user.id), user.role, gen=user.credential_generation
+            str(user.id),
+            user.role,
+            expires_delta=timedelta(minutes=expire_minutes),
+            gen=user.credential_generation,
         ),
         user=UserOut(**await serialize_user_out(db, user)),
         acceptance=acceptance,

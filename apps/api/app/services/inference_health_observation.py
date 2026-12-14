@@ -107,6 +107,9 @@ class HealthObservationClient:
         self.outcome = None
 
     async def health_meta(self, *, gpu_health_challenge=None):
+        from app.services.system_settings_service import SystemSettingsService
+
+        self.timeout = await SystemSettingsService.get(self.db, "ml_health_timeout")
         request_id = uuid.uuid4()
         try:
             endpoint_subject = await BackendEndpointManager(

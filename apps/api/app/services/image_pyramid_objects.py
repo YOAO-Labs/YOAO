@@ -26,6 +26,7 @@ from app.services import storage_migration_read_publications as read_publication
 from app.services.content_snapshot import ContentError
 from app.services.image_pyramid import PYRAMID_FORMAT, ImagePyramidError, load_owner
 from app.services.storage import storage_service
+from app.services.system_settings_service import SystemSettingsService
 
 
 def purpose(identifier):
@@ -36,15 +37,20 @@ def reject(code="image_pyramid_output_changed"):
     raise ContentError(code)
 
 
-def url_expiry_seconds(generation):
+def url_expiry_seconds(generation, *, configured_expiry: int | None = None):
     from app.services.image_pyramid import native_generation
 
+    effective_expiry = (
+        configured_expiry
+        if configured_expiry is not None
+        else settings.image_pyramid_url_expiry_seconds
+    )
     if native_generation(generation):
         return min(
-            settings.image_pyramid_url_expiry_seconds,
+            effective_expiry,
             generation.policy["url_expiry_seconds"],
         )
-    return settings.image_pyramid_url_expiry_seconds
+    return effective_expiry
 
 
 @dataclass(frozen=True)
@@ -602,7 +608,8 @@ async def reconcile(db, storage):
     """Retire known, unused outputs before exact saved-prefix physical deletion."""
     from app.services.image_pyramid import fail_generation, utcnow
 
-    cutoff = utcnow() - timedelta(hours=settings.image_pyramid_gc_grace_hours)
+    gc_grace_hours = await SystemSettingsService.get(db, "image_pyramid_gc_grace_hours")
+    cutoff = utcnow() - timedelta(hours=gc_grace_hours)
     for asset_id, number in await data.expired(db):
         await fail_generation(
             db,

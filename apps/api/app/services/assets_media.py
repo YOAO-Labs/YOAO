@@ -221,7 +221,12 @@ async def _wake(job_id: UUID | None, generation: int):
         raise
 
 
-def _executor(*, session_factory=None):
+def _executor(
+    *,
+    session_factory=None,
+    frame_ttl_days: int | None = None,
+    chunk_ttl_days: int | None = None,
+):
     from app.services.media_probe import configured_probe_client
     from yoao_media_runtime.config import MediaExecutionSettings
     from yoao_media_runtime.worker import MediaExecutor
@@ -231,8 +236,16 @@ def _executor(*, session_factory=None):
         media_storage(),
         uuid4(),
         settings=MediaExecutionSettings(
-            frame_ttl_days=settings.video_frame_cache_ttl_days,
-            chunk_ttl_days=settings.video_chunk_cache_ttl_days,
+            frame_ttl_days=(
+                frame_ttl_days
+                if frame_ttl_days is not None
+                else settings.video_frame_cache_ttl_days
+            ),
+            chunk_ttl_days=(
+                chunk_ttl_days
+                if chunk_ttl_days is not None
+                else settings.video_chunk_cache_ttl_days
+            ),
         ),
         probe_client=configured_probe_client(),
     )
@@ -452,7 +465,25 @@ async def media_execution_session():
         yield None
         return
     async with executor_sessions("video") as factory:
-        executor = _executor(session_factory=factory)
+        frame_ttl_days = settings.video_frame_cache_ttl_days
+        chunk_ttl_days = settings.video_chunk_cache_ttl_days
+        try:
+            from app.services.system_settings_service import SystemSettingsService
+
+            async with factory() as db:
+                frame_ttl_days = await SystemSettingsService.get(
+                    db, "video_frame_cache_ttl_days"
+                )
+                chunk_ttl_days = await SystemSettingsService.get(
+                    db, "video_chunk_cache_ttl_days"
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        executor = _executor(
+            session_factory=factory,
+            frame_ttl_days=frame_ttl_days,
+            chunk_ttl_days=chunk_ttl_days,
+        )
         try:
             yield executor
         finally:

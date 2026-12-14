@@ -66,6 +66,26 @@ class SystemSettingMetadata(BaseModel):
     in_range: bool
 
 
+class RuntimeBaselineItem(BaseModel):
+    """Non-secret deployment-locked operational parameter for super-admin visibility."""
+
+    group: Literal[
+        "core",
+        "security",
+        "gpu_routing",
+        "inference_training",
+        "video",
+        "imaging_masks",
+        "audit_workers",
+    ]
+    key: str
+    env_var: str
+    label: str
+    value: Any
+    unit: str | None = None
+    description: str
+
+
 class SystemSettingsOut(BaseModel):
     environment: str
     invitation_ttl_days: int
@@ -78,8 +98,32 @@ class SystemSettingsOut(BaseModel):
     dataset_import_max_total_bytes: int
     task_create_sync_threshold: int
     video_chunk_warmup_lookahead: int
+    access_token_expire_minutes: int
+    require_email_verification: bool
+    login_captcha_threshold: int
+    login_failed_window_seconds: int
+    turnstile_enabled: bool
+    notification_channel_verify_rate_limit_per_minute: int
+    image_pyramid_auto_generate: bool
+    image_pyramid_retry_cooldown_seconds: int
+    image_pyramid_url_expiry_seconds: int
+    image_pyramid_asset_url_batch_max: int
+    image_pyramid_gc_grace_hours: int
+    video_frame_cache_ttl_days: int
+    video_chunk_cache_ttl_days: int
+    video_segment_lock_ttl_seconds: int
+    tracker_soft_time_limit_seconds: int
+    frame_preannotate_max_frames: int
+    frame_preannotate_chunk_size: int
+    frame_preannotate_max_boxes_per_frame: int
+    frame_preannotate_segment_soft_time_limit_seconds: int
+    ml_health_timeout: int
+    training_heartbeat_timeout_seconds: int
+    audit_retention_months: int
+    task_events_async: bool
     version: str
     metadata: dict[str, SystemSettingMetadata]
+    runtime_baseline: list[RuntimeBaselineItem] = Field(default_factory=list)
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -103,6 +147,47 @@ class SystemSettingsUpdate(BaseModel):
     dataset_import_max_total_bytes: StrictInt | None = Field(default=None, ge=1)
     task_create_sync_threshold: StrictInt | None = Field(default=None, ge=0)
     video_chunk_warmup_lookahead: StrictInt | None = Field(default=None, ge=0)
+    access_token_expire_minutes: StrictInt | None = Field(default=None, ge=15, le=43200)
+    require_email_verification: StrictBool | None = None
+    login_captcha_threshold: StrictInt | None = Field(default=None, ge=1, le=100)
+    login_failed_window_seconds: StrictInt | None = Field(default=None, ge=60, le=86400)
+    turnstile_enabled: StrictBool | None = None
+    notification_channel_verify_rate_limit_per_minute: StrictInt | None = Field(
+        default=None, ge=1, le=60
+    )
+    image_pyramid_auto_generate: StrictBool | None = None
+    image_pyramid_retry_cooldown_seconds: StrictInt | None = Field(
+        default=None, ge=0, le=86400
+    )
+    image_pyramid_url_expiry_seconds: StrictInt | None = Field(
+        default=None, ge=60, le=86400
+    )
+    image_pyramid_asset_url_batch_max: StrictInt | None = Field(
+        default=None, ge=1, le=512
+    )
+    image_pyramid_gc_grace_hours: StrictInt | None = Field(default=None, ge=1, le=720)
+    video_frame_cache_ttl_days: StrictInt | None = Field(default=None, ge=1, le=365)
+    video_chunk_cache_ttl_days: StrictInt | None = Field(default=None, ge=1, le=365)
+    video_segment_lock_ttl_seconds: StrictInt | None = Field(
+        default=None, ge=30, le=3600
+    )
+    tracker_soft_time_limit_seconds: StrictInt | None = Field(
+        default=None, ge=60, le=14400
+    )
+    frame_preannotate_max_frames: StrictInt | None = Field(default=None, ge=1, le=10000)
+    frame_preannotate_chunk_size: StrictInt | None = Field(default=None, ge=1, le=300)
+    frame_preannotate_max_boxes_per_frame: StrictInt | None = Field(
+        default=None, ge=1, le=1000
+    )
+    frame_preannotate_segment_soft_time_limit_seconds: StrictInt | None = Field(
+        default=None, ge=60, le=7200
+    )
+    ml_health_timeout: StrictInt | None = Field(default=None, ge=2, le=120)
+    training_heartbeat_timeout_seconds: StrictInt | None = Field(
+        default=None, ge=30, le=600
+    )
+    audit_retention_months: StrictInt | None = Field(default=None, ge=1, le=120)
+    task_events_async: StrictBool | None = None
     expected_version: StrictStr | None = None
 
 

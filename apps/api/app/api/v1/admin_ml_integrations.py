@@ -40,6 +40,7 @@ from app.application.ml_registry_deletion import (
     delete_registry as delete_registry_command,
 )
 from app.config import settings
+from app.services.system_settings_service import SystemSettingsService
 from app.db.enums import UserRole
 from app.db.models.project import Project
 from app.deps import get_db, require_roles, require_scopes
@@ -293,8 +294,9 @@ async def probe_backend(
             detail="Invalid request-only endpoint",
         ) from None
     try:
+        health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
         fact = await backend_control_service(db).manual_probe(
-            endpoint, timeout_seconds=settings.ml_health_timeout
+            endpoint, timeout_seconds=health_timeout
         )
     except Exception as exc:
         return ProbeResponse(
@@ -1367,8 +1369,9 @@ async def observe_backends(
         for url, registered in zip(urls, registrations, strict=True)
     )
     control = backend_control_service(db)
+    health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
     reply = await control.environment_observation(
-        endpoints, timeout_seconds=settings.ml_health_timeout
+        endpoints, timeout_seconds=health_timeout
     )
     targets = []
     for fact, registered in zip(reply.results, registrations, strict=True):
@@ -1598,9 +1601,8 @@ async def smoke_test_backend(
                 raise RuntimeError("已注册模型服务的 /health 不可达")
             health = health or {}
         else:
-            fact = await control.manual_probe(
-                endpoint, timeout_seconds=settings.ml_health_timeout
-            )
+            health_timeout = await SystemSettingsService.get(db, "ml_health_timeout")
+            fact = await control.manual_probe(endpoint, timeout_seconds=health_timeout)
             if fact.status_code != 200 or fact.error is not None:
                 result = SmokeTestResponse(
                     ok=False,

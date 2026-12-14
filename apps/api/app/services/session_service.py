@@ -12,7 +12,6 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.core.security import create_access_token, decode_access_token, verify_password
 from app.db.models.audit_log import AuditLog
 from app.db.models.user import User
@@ -25,6 +24,7 @@ from app.modules.identity.contract import (
     IdentityUnavailable,
 )
 from app.services import login_failed_counter
+from app.services.system_settings_service import SystemSettingsService
 from app.services.audit import AuditAction, AuditService, audit_origin_from_request
 from app.services.identity_contracts import IdentityGatewayUnavailable
 from app.services.identity_gateway import get_identity_gateway
@@ -72,7 +72,12 @@ async def login_direct(
         await db.execute(select(User).where(User.email == normalized))
     ).scalar_one_or_none()
     if user is None or not verify_password(password, user.password_hash):
-        failed = await login_failed_counter.increment(client_ip)
+        window_seconds = await SystemSettingsService.get(
+            db, "login_failed_window_seconds"
+        )
+        failed = await login_failed_counter.increment(
+            client_ip, window_seconds=window_seconds
+        )
         await AuditService.log(
             db,
             actor=None,
@@ -99,7 +104,10 @@ async def login_direct(
         )
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账户已被停用")
-    if settings.email_verification_required and user.email_verified_at is None:
+    require_verification = await SystemSettingsService.get(
+        db, "require_email_verification"
+    )
+    if require_verification and user.email_verified_at is None:
         raise HTTPException(
             status_code=400,
             detail={
@@ -125,7 +133,13 @@ async def login_direct(
         request=request,
         detail={"email": user.email, "result": "success"},
     )
-    token = create_access_token(str(user.id), user.role, gen=user.credential_generation)
+    expire_minutes = await SystemSettingsService.get(db, "access_token_expire_minutes")
+    token = create_access_token(
+        str(user.id),
+        user.role,
+        expires_delta=timedelta(minutes=expire_minutes),
+        gen=user.credential_generation,
+    )
     await db.commit()
     await login_failed_counter.reset(client_ip)
     return token
@@ -253,8 +267,12 @@ async def refresh_token_direct(
     )
     if revoked is None:
         raise HTTPException(status_code=401, detail="token_revoked")
+    expire_minutes = await SystemSettingsService.get(db, "access_token_expire_minutes")
     replacement = create_access_token(
-        str(user.id), user.role, gen=user.credential_generation
+        str(user.id),
+        user.role,
+        expires_delta=timedelta(minutes=expire_minutes),
+        gen=user.credential_generation,
     )
     await db.commit()
     return replacement
@@ -281,6 +299,12 @@ async def logout_all_direct(
         request=request,
         detail={"credential_generation": new_gen},
     )
-    token = create_access_token(str(user.id), user.role, gen=new_gen)
+    expire_minutes = await SystemSettingsService.get(db, "access_token_expire_minutes")
+    token = create_access_token(
+        str(user.id),
+        user.role,
+        expires_delta=timedelta(minutes=expire_minutes),
+        gen=new_gen,
+    )
     await db.commit()
     return token

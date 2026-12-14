@@ -24,6 +24,7 @@ from app.modules.labeling.video_control_contract import (
 
 from app.config import settings
 from app.services.project_access import get_workspace_project
+from app.services.system_settings_service import SystemSettingsService
 from app.db.models.dataset import VideoSegment
 from app.db.models.task import Task
 from app.db.models.user import User
@@ -309,6 +310,9 @@ async def claim_segment(
 ) -> VideoSegmentOut:
     await _load_segment_for_update(db, ctx, segment_id, task=task)
     now = _now()
+    lock_ttl_seconds = await SystemSettingsService.get(
+        db, "video_segment_lock_ttl_seconds"
+    )
     row, _ = await _mutate_segment(
         db,
         ctx,
@@ -318,7 +322,7 @@ async def claim_segment(
         request_type=ClaimVideoSegment,
         operation="claim_segment",
         now=now,
-        lock_ttl_seconds=settings.video_segment_lock_ttl_seconds,
+        lock_ttl_seconds=lock_ttl_seconds,
         privileged=privileged,
     )
     await db.flush()
@@ -336,6 +340,9 @@ async def heartbeat_segment(
 ) -> VideoSegmentOut:
     await _load_segment_for_update(db, ctx, segment_id, task=task)
     now = _now()
+    lock_ttl_seconds = await SystemSettingsService.get(
+        db, "video_segment_lock_ttl_seconds"
+    )
     row, _ = await _mutate_segment(
         db,
         ctx,
@@ -345,7 +352,7 @@ async def heartbeat_segment(
         request_type=HeartbeatVideoSegment,
         operation="heartbeat_segment",
         now=now,
-        lock_ttl_seconds=settings.video_segment_lock_ttl_seconds,
+        lock_ttl_seconds=lock_ttl_seconds,
         privileged=privileged,
     )
     await db.flush()

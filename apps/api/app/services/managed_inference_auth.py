@@ -69,15 +69,24 @@ def local_managed_headers(url: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def verify_managed_auth(url: str, token: str, provider: str) -> None:
+async def verify_managed_auth(
+    url: str,
+    token: str,
+    provider: str,
+    *,
+    timeout_seconds: int | None = None,
+) -> None:
     if not is_managed_url(url, provider):
         raise HTTPException(
             422,
             "系统托管仅支持部署为该服务指定的可信地址；其他地址请按服务端配置选择认证方式。",
         )
+    effective_timeout = (
+        timeout_seconds if timeout_seconds is not None else settings.ml_health_timeout
+    )
     try:
         async with httpx.AsyncClient(
-            timeout=settings.ml_health_timeout, follow_redirects=False, trust_env=False
+            timeout=effective_timeout, follow_redirects=False, trust_env=False
         ) as client:
             response = await client.get(
                 f"{url.rstrip('/')}/managed-auth",

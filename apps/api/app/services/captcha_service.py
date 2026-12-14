@@ -23,9 +23,12 @@ _TIMEOUT_SECONDS = 3.0
 async def verify_turnstile_token(
     token: Optional[str],
     remote_ip: Optional[str] = None,
+    *,
+    enabled: bool | None = None,
 ) -> bool:
     """校验 Turnstile token。返回 True 即放行。"""
-    if not settings.turnstile_enabled:
+    effective_enabled = settings.turnstile_enabled if enabled is None else enabled
+    if not effective_enabled:
         return True
 
     if not settings.turnstile_secret_key:

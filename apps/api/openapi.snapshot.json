@@ -50781,6 +50781,64 @@
         "title": "RoundOut",
         "type": "object"
       },
+      "RuntimeBaselineItem": {
+        "description": "Non-secret deployment-locked operational parameter for super-admin visibility.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "group": {
+            "enum": [
+              "core",
+              "security",
+              "gpu_routing",
+              "inference_training",
+              "video",
+              "imaging_masks",
+              "audit_workers"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "group",
+          "key",
+          "env_var",
+          "label",
+          "value",
+          "description"
+        ],
+        "title": "RuntimeBaselineItem",
+        "type": "object"
+      },
       "RuntimeHints": {
         "description": "前端 modal 启动时一次性查; 提供注册 form 的 placeholder hint.",
         "properties": {
@@ -60031,9 +60089,17 @@
       },
       "SystemSettingsOut": {
         "properties": {
+          "access_token_expire_minutes": {
+            "title": "Access Token Expire Minutes",
+            "type": "integer"
+          },
           "allow_open_registration": {
             "title": "Allow Open Registration",
             "type": "boolean"
+          },
+          "audit_retention_months": {
+            "title": "Audit Retention Months",
+            "type": "integer"
           },
           "dataset_import_max_files": {
             "title": "Dataset Import Max Files",
@@ -60047,12 +60113,56 @@
             "title": "Environment",
             "type": "string"
           },
+          "frame_preannotate_chunk_size": {
+            "title": "Frame Preannotate Chunk Size",
+            "type": "integer"
+          },
+          "frame_preannotate_max_boxes_per_frame": {
+            "title": "Frame Preannotate Max Boxes Per Frame",
+            "type": "integer"
+          },
+          "frame_preannotate_max_frames": {
+            "title": "Frame Preannotate Max Frames",
+            "type": "integer"
+          },
+          "frame_preannotate_segment_soft_time_limit_seconds": {
+            "title": "Frame Preannotate Segment Soft Time Limit Seconds",
+            "type": "integer"
+          },
           "frontend_base_url": {
             "title": "Frontend Base Url",
             "type": "string"
           },
+          "image_pyramid_asset_url_batch_max": {
+            "title": "Image Pyramid Asset Url Batch Max",
+            "type": "integer"
+          },
+          "image_pyramid_auto_generate": {
+            "title": "Image Pyramid Auto Generate",
+            "type": "boolean"
+          },
+          "image_pyramid_gc_grace_hours": {
+            "title": "Image Pyramid Gc Grace Hours",
+            "type": "integer"
+          },
+          "image_pyramid_retry_cooldown_seconds": {
+            "title": "Image Pyramid Retry Cooldown Seconds",
+            "type": "integer"
+          },
+          "image_pyramid_url_expiry_seconds": {
+            "title": "Image Pyramid Url Expiry Seconds",
+            "type": "integer"
+          },
           "invitation_ttl_days": {
             "title": "Invitation Ttl Days",
+            "type": "integer"
+          },
+          "login_captcha_threshold": {
+            "title": "Login Captcha Threshold",
+            "type": "integer"
+          },
+          "login_failed_window_seconds": {
+            "title": "Login Failed Window Seconds",
             "type": "integer"
           },
           "max_invitations_per_day": {
@@ -60066,9 +60176,28 @@
             "title": "Metadata",
             "type": "object"
           },
+          "ml_health_timeout": {
+            "title": "Ml Health Timeout",
+            "type": "integer"
+          },
+          "notification_channel_verify_rate_limit_per_minute": {
+            "title": "Notification Channel Verify Rate Limit Per Minute",
+            "type": "integer"
+          },
           "offline_threshold_minutes": {
             "title": "Offline Threshold Minutes",
             "type": "integer"
+          },
+          "require_email_verification": {
+            "title": "Require Email Verification",
+            "type": "boolean"
+          },
+          "runtime_baseline": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeBaselineItem"
+            },
+            "title": "Runtime Baseline",
+            "type": "array"
           },
           "smtp": {
             "$ref": "#/components/schemas/SmtpStatus"
@@ -60077,12 +60206,40 @@
             "title": "Task Create Sync Threshold",
             "type": "integer"
           },
+          "task_events_async": {
+            "title": "Task Events Async",
+            "type": "boolean"
+          },
+          "tracker_soft_time_limit_seconds": {
+            "title": "Tracker Soft Time Limit Seconds",
+            "type": "integer"
+          },
+          "training_heartbeat_timeout_seconds": {
+            "title": "Training Heartbeat Timeout Seconds",
+            "type": "integer"
+          },
+          "turnstile_enabled": {
+            "title": "Turnstile Enabled",
+            "type": "boolean"
+          },
           "version": {
             "title": "Version",
             "type": "string"
           },
+          "video_chunk_cache_ttl_days": {
+            "title": "Video Chunk Cache Ttl Days",
+            "type": "integer"
+          },
           "video_chunk_warmup_lookahead": {
             "title": "Video Chunk Warmup Lookahead",
+            "type": "integer"
+          },
+          "video_frame_cache_ttl_days": {
+            "title": "Video Frame Cache Ttl Days",
+            "type": "integer"
+          },
+          "video_segment_lock_ttl_seconds": {
+            "title": "Video Segment Lock Ttl Seconds",
             "type": "integer"
           }
         },
@@ -60098,6 +60255,29 @@
           "dataset_import_max_total_bytes",
           "task_create_sync_threshold",
           "video_chunk_warmup_lookahead",
+          "access_token_expire_minutes",
+          "require_email_verification",
+          "login_captcha_threshold",
+          "login_failed_window_seconds",
+          "turnstile_enabled",
+          "notification_channel_verify_rate_limit_per_minute",
+          "image_pyramid_auto_generate",
+          "image_pyramid_retry_cooldown_seconds",
+          "image_pyramid_url_expiry_seconds",
+          "image_pyramid_asset_url_batch_max",
+          "image_pyramid_gc_grace_hours",
+          "video_frame_cache_ttl_days",
+          "video_chunk_cache_ttl_days",
+          "video_segment_lock_ttl_seconds",
+          "tracker_soft_time_limit_seconds",
+          "frame_preannotate_max_frames",
+          "frame_preannotate_chunk_size",
+          "frame_preannotate_max_boxes_per_frame",
+          "frame_preannotate_segment_soft_time_limit_seconds",
+          "ml_health_timeout",
+          "training_heartbeat_timeout_seconds",
+          "audit_retention_months",
+          "task_events_async",
           "version",
           "metadata"
         ],
@@ -60138,6 +60318,19 @@
         "additionalProperties": false,
         "description": "admin UI PATCH 入参，全部 Optional：未提供字段不变更。\nsmtp_password 传空串视为清除；未提供则不动现有值。",
         "properties": {
+          "access_token_expire_minutes": {
+            "anyOf": [
+              {
+                "maximum": 43200.0,
+                "minimum": 15.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Token Expire Minutes"
+          },
           "allow_open_registration": {
             "anyOf": [
               {
@@ -60148,6 +60341,19 @@
               }
             ],
             "title": "Allow Open Registration"
+          },
+          "audit_retention_months": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audit Retention Months"
           },
           "dataset_import_max_files": {
             "anyOf": [
@@ -60184,6 +60390,58 @@
             ],
             "title": "Expected Version"
           },
+          "frame_preannotate_chunk_size": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Preannotate Chunk Size"
+          },
+          "frame_preannotate_max_boxes_per_frame": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Preannotate Max Boxes Per Frame"
+          },
+          "frame_preannotate_max_frames": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Preannotate Max Frames"
+          },
+          "frame_preannotate_segment_soft_time_limit_seconds": {
+            "anyOf": [
+              {
+                "maximum": 7200.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Preannotate Segment Soft Time Limit Seconds"
+          },
           "frontend_base_url": {
             "anyOf": [
               {
@@ -60195,6 +60453,69 @@
               }
             ],
             "title": "Frontend Base Url"
+          },
+          "image_pyramid_asset_url_batch_max": {
+            "anyOf": [
+              {
+                "maximum": 512.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Pyramid Asset Url Batch Max"
+          },
+          "image_pyramid_auto_generate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Pyramid Auto Generate"
+          },
+          "image_pyramid_gc_grace_hours": {
+            "anyOf": [
+              {
+                "maximum": 720.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Pyramid Gc Grace Hours"
+          },
+          "image_pyramid_retry_cooldown_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Pyramid Retry Cooldown Seconds"
+          },
+          "image_pyramid_url_expiry_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Pyramid Url Expiry Seconds"
           },
           "invitation_ttl_days": {
             "anyOf": [
@@ -60209,6 +60530,32 @@
             ],
             "title": "Invitation Ttl Days"
           },
+          "login_captcha_threshold": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Captcha Threshold"
+          },
+          "login_failed_window_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Failed Window Seconds"
+          },
           "max_invitations_per_day": {
             "anyOf": [
               {
@@ -60222,6 +60569,32 @@
             ],
             "title": "Max Invitations Per Day"
           },
+          "ml_health_timeout": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ml Health Timeout"
+          },
+          "notification_channel_verify_rate_limit_per_minute": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Channel Verify Rate Limit Per Minute"
+          },
           "offline_threshold_minutes": {
             "anyOf": [
               {
@@ -60234,6 +60607,17 @@
               }
             ],
             "title": "Offline Threshold Minutes"
+          },
+          "require_email_verification": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Email Verification"
           },
           "smtp_from": {
             "anyOf": [
@@ -60308,6 +60692,67 @@
             ],
             "title": "Task Create Sync Threshold"
           },
+          "task_events_async": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Events Async"
+          },
+          "tracker_soft_time_limit_seconds": {
+            "anyOf": [
+              {
+                "maximum": 14400.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracker Soft Time Limit Seconds"
+          },
+          "training_heartbeat_timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Heartbeat Timeout Seconds"
+          },
+          "turnstile_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnstile Enabled"
+          },
+          "video_chunk_cache_ttl_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Chunk Cache Ttl Days"
+          },
           "video_chunk_warmup_lookahead": {
             "anyOf": [
               {
@@ -60319,6 +60764,32 @@
               }
             ],
             "title": "Video Chunk Warmup Lookahead"
+          },
+          "video_frame_cache_ttl_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Frame Cache Ttl Days"
+          },
+          "video_segment_lock_ttl_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Segment Lock Ttl Seconds"
           }
         },
         "title": "SystemSettingsUpdate",

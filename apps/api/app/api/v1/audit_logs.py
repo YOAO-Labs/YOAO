@@ -25,7 +25,7 @@ from app.db.enums import UserRole
 from app.services.audit_read_relations import audit_event
 from app.db.models.project import Project
 from app.services.labeling_discussion_relations import annotation_feedback_facts
-from app.config import settings
+from app.services.system_settings_service import SystemSettingsService
 from app.schemas.audit import (
     AuditArchiveOut,
     AuditArchiveRowsOut,
@@ -414,7 +414,8 @@ async def get_monthly_audit_summary(
     """Return authorized monthly audit aggregates from the local calculator."""
     month_start, month_end = _month_bounds(month)
     current_month = datetime.now(timezone.utc).date().replace(day=1)
-    retention_start = _shift_month(current_month, -settings.audit_retention_months)
+    retention_months = await SystemSettingsService.get(db, "audit_retention_months")
+    retention_start = _shift_month(current_month, -retention_months)
     if month_start < retention_start:
         raise HTTPException(
             status_code=422,

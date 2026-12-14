@@ -199,6 +199,7 @@ class JobsFramePreannotationDispatcher:
 
         from app.services import jobs_lifecycle_data as async_job_svc
         from app.services.jobs_dispatch import jobs_dispatch_data
+        from app.services.system_settings_service import SystemSettingsService
 
         if (
             not request.actor_id
@@ -210,8 +211,12 @@ class JobsFramePreannotationDispatcher:
         uuid.UUID(request.actor_id)
         job_id = uuid.UUID(request.job_id)
         uuid.UUID(request.accepted_video_manifest_id)
+        chunk_size = await SystemSettingsService.get(db, "frame_preannotate_chunk_size")
+        segment_soft_time_limit = await SystemSettingsService.get(
+            db, "frame_preannotate_segment_soft_time_limit_seconds"
+        )
         segments, total_frames = plan_video_task_segments(
-            request.video_task_plans, settings.frame_preannotate_chunk_size
+            request.video_task_plans, chunk_size
         )
         if not segments:
             return PreparedFramePreannotationDispatch(
@@ -236,11 +241,7 @@ class JobsFramePreannotationDispatcher:
                     "accepted_video_sealed_digest": request.accepted_video_sealed_digest,
                     "celery_root_task_id": request.root_execution_id,
                 },
-                "options": {
-                    "soft_time_limit": (
-                        settings.frame_preannotate_segment_soft_time_limit_seconds
-                    )
-                },
+                "options": {"soft_time_limit": segment_soft_time_limit},
             }
             for segment in segments
         ]
@@ -623,6 +624,11 @@ async def _run_segment(
             )
     try:
         async with SessionLocal() as db:
+            from app.services.system_settings_service import SystemSettingsService
+
+            box_cap = await SystemSettingsService.get(
+                db, "frame_preannotate_max_boxes_per_frame"
+            )
             async_job = await async_job_svc.get_job(
                 db, uuid.UUID(job_id), populate_existing=True
             )
