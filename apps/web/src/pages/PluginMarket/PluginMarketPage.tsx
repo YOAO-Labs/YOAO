@@ -10,6 +10,8 @@ import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import {
   adminPluginDeploymentsApi,
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
+  resolveDeployerNodes,
+  type PluginDeployerNodeOut,
 } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference } from "@/api/auth";
@@ -923,9 +925,25 @@ export function PluginMarketPage({
       q: "",
     });
 
+  const deployerNodes = useMemo(
+    () => resolveDeployerNodes(deployerStatusQ.data),
+    [deployerStatusQ.data],
+  );
+
+  const ownedContainerNodeMap = useMemo(() => {
+    const map = new Map<string, PluginDeployerNodeOut>();
+    for (const node of deployerNodes) {
+      if (!node.online) continue;
+      for (const id of node.owned_installations) {
+        map.set(id, node);
+      }
+    }
+    return map;
+  }, [deployerNodes]);
+
   const ownedContainerIds = useMemo(
-    () => new Set(deployerStatusQ.data?.owned_installations ?? []),
-    [deployerStatusQ.data?.owned_installations],
+    () => new Set(ownedContainerNodeMap.keys()),
+    [ownedContainerNodeMap],
   );
 
   const openDeployModal = (target: PluginContainerDeployTarget) => {
@@ -943,9 +961,13 @@ export function PluginMarketPage({
     action: "start_inference_container" | "stop_inference_container" | "retire_inference_container",
   ) => {
     const status = deployerStatusQ.data;
-    if (!status?.available || !status.deployment || !status.runner_id) {
+    const ownerNode = ownedContainerNodeMap.get(entry.primaryId);
+    if (!ownerNode || !ownerNode.available) {
       pushToast({
-        msg: status?.reason ?? "宿主机插件部署器当前不可用，请检查 Runner 状态。",
+        msg:
+          ownerNode?.reason ??
+          status?.reason ??
+          "纳管该容器的部署节点当前不可用，请检查 Runner 状态。",
         kind: "error",
       });
       return;
@@ -959,8 +981,8 @@ export function PluginMarketPage({
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action,
-        expected_deployment: status.deployment,
-        expected_runner_id: status.runner_id,
+        expected_deployment: ownerNode.deployment,
+        expected_runner_id: ownerNode.runner_id,
         manage_inference: {
           installation_id: entry.primaryId,
           expected_revision: entry.revision,
@@ -1228,6 +1250,17 @@ export function PluginMarketPage({
           startingInstanceKey={startingInstanceKey}
           deployerAvailable={Boolean(deployerStatusQ.data?.available)}
           ownedContainerIds={ownedContainerIds}
+          recentDeployJobs={deployerStatusQ.data?.jobs ?? []}
+          onOpenDeployJob={
+            isSuperAdmin
+              ? (job) =>
+                  setDeployModalState({
+                    kind: "job",
+                    jobId: job.id,
+                    title: `容器任务进度与日志 · ${job.deployment}`,
+                  })
+              : undefined
+          }
           isThemeActive={
             selectedPluginItem.category === "ui_theme" &&
             personalPrefs.active_theme_plugin === selectedPluginItem.catalogId

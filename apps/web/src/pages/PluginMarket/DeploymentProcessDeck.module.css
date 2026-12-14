@@ -1,0 +1,59 @@
+.deckStage {
+  isolation: isolate;
+  perspective: 900px;
+}
+
+.readyCard {
+  height: 132px;
+  z-index: 24;
+  transform-origin: 50% 100%;
+}
+
+.cardSlot {
+  height: 132px;
+  perspective: 900px;
+  z-index: var(--deck-z, 20);
+}
+
+.originTop {
+  transform-origin: 50% 0%;
+}
+
+.originBottom {
+  transform-origin: 50% 100%;
+}
+
+.cardHeader {
+  height: 30px;
+}
+
+.spark {
+  background-color: var(--deck-accent, var(--sc-status-positive));
+}
+
+.spinnerIcon {
+  color: var(--deck-accent, var(--sc-status-info-alt));
+}
+
+.doneSweep {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--deck-accent, var(--sc-status-info-alt)) 28%, transparent),
+    transparent
+  );
+}
+
+.matrixWrapper {
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+}
+
+.matrixGlow {
+  left: var(--front, 0px);
+  background: radial-gradient(
+    closest-side,
+    var(--deck-accent, var(--sc-status-info-alt)),
+    transparent
+  );
+}

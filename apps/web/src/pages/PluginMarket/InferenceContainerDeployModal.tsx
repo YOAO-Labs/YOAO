@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 
 import {
   adminPluginDeploymentsApi,
+  resolveDeployerNodes,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
@@ -42,6 +43,7 @@ export function InferenceContainerDeployModal({
 }: InferenceContainerDeployModalProps): ReactNode {
   const idPrefix = useId();
 
+  const [selectedDeployment, setSelectedDeployment] = useState<string>("");
   const [name, setName] = useState("");
   const [image, setImage] = useState("");
   const [hostPort, setHostPort] = useState("");
@@ -53,6 +55,8 @@ export function InferenceContainerDeployModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+
+  const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -69,25 +73,48 @@ export function InferenceContainerDeployModal({
   }, [open, prefill]);
 
   useEffect(() => {
-    if (!open) return;
-    const ports = deployerStatus?.allowed_ports ?? [];
+    if (!open || nodes.length === 0) return;
+    if (!selectedDeployment || !nodes.some((n) => n.deployment === selectedDeployment)) {
+      const preferred = nodes.find((n) => n.available) ?? nodes[0];
+      setSelectedDeployment(preferred.deployment);
+    }
+  }, [open, nodes, selectedDeployment]);
+
+  const selectedNode = useMemo(() => {
+    if (selectedDeployment) {
+      const match = nodes.find((n) => n.deployment === selectedDeployment);
+      if (match) return match;
+    }
+    return nodes.find((n) => n.available) ?? nodes[0] ?? null;
+  }, [nodes, selectedDeployment]);
+
+  useEffect(() => {
+    if (!open || !selectedNode) return;
+    const ports = selectedNode.allowed_ports;
     if (ports.length > 0 && (!hostPort || !ports.includes(Number(hostPort)))) {
       setHostPort(String(ports[0]));
     }
-  }, [open, deployerStatus?.allowed_ports, hostPort]);
+    if (
+      gpuChoice !== "cpu" &&
+      !selectedNode.available_gpus.some((slot) => slot.gpu_resource_id === gpuChoice)
+    ) {
+      setGpuChoice("cpu");
+      setRunQualify(false);
+    }
+  }, [open, selectedNode, hostPort, gpuChoice]);
 
   const selectedGpuSlot = useMemo(() => {
     if (gpuChoice === "cpu") return null;
-    return (
-      deployerStatus?.available_gpus.find((slot) => slot.gpu_resource_id === gpuChoice) ?? null
-    );
-  }, [deployerStatus, gpuChoice]);
+    return selectedNode?.available_gpus.find((slot) => slot.gpu_resource_id === gpuChoice) ?? null;
+  }, [selectedNode, gpuChoice]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!deployerStatus?.available || !deployerStatus.deployment || !deployerStatus.runner_id) {
-      setErrorMsg("宿主机插件部署器当前不可用，无法提交部署任务。");
+    if (!selectedNode?.available) {
+      setErrorMsg(
+        selectedNode?.reason ?? "所选部署节点当前不可用，请切换在线节点或刷新状态后重试。",
+      );
       return;
     }
     const trimmedName = name.trim();
@@ -115,8 +142,8 @@ export function InferenceContainerDeployModal({
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action: "deploy_inference_container",
-        expected_deployment: deployerStatus.deployment,
-        expected_runner_id: deployerStatus.runner_id,
+        expected_deployment: selectedNode.deployment,
+        expected_runner_id: selectedNode.runner_id,
         deploy_inference: {
           catalog_id: prefill?.catalogId ?? null,
           name: trimmedName,
@@ -147,18 +174,21 @@ export function InferenceContainerDeployModal({
   const cpusId = `${idPrefix}-cpus`;
 
   const modalTitle = activeJobId
-    ? "推理容器部署进度"
+    ? "推理容器部署进度与日志"
     : prefill?.displayName
       ? `部署推理容器 · ${prefill.displayName}`
       : "部署推理容器";
 
   return (
-    <Modal open={open} onClose={onClose} title={modalTitle} width={680}>
+    <Modal open={open} onClose={onClose} title={modalTitle} width={740}>
       <div className="flex flex-col gap-4">
         <DeployerStatusBanner
           deployerStatus={deployerStatus}
           statusLoading={statusLoading}
           showOfflineGuide={!activeJobId}
+          selectedDeployment={selectedNode?.deployment ?? null}
+          onSelectDeployment={activeJobId ? undefined : setSelectedDeployment}
+          showRemoteGuide={!activeJobId}
           onRefreshStatus={onRefreshStatus}
         />
 
@@ -180,7 +210,7 @@ export function InferenceContainerDeployModal({
                 id={nameId}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：libreyolo-gpu0"
+                placeholder="例如：rapidocr-172-26-1-17"
                 required
               />
             </div>
@@ -199,26 +229,26 @@ export function InferenceContainerDeployModal({
                 required
               />
               <span id={imageHintId} className="text-xs text-muted-foreground">
-                仅接受带 64 位 sha256 摘要的镜像。当前允许仓库：
-                {deployerStatus?.allowed_image_hosts.length ? (
-                  <span className="font-mono">{deployerStatus.allowed_image_hosts.join(", ")}</span>
+                仅接受带 64 位 sha256 摘要的镜像。当前节点允许仓库：
+                {selectedNode?.allowed_image_hosts.length ? (
+                  <span className="font-mono">{selectedNode.allowed_image_hosts.join(", ")}</span>
                 ) : (
-                  <span>未检测到在线部署器</span>
+                  <span>未检测到在线部署节点</span>
                 )}
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-foreground">宿主端口</span>
+                <span className="text-xs font-medium text-foreground">目标机发布端口</span>
                 <Select
-                  label="宿主端口"
+                  label="目标机发布端口"
                   className="w-full"
                   placeholder="选择可用端口"
                   value={hostPort || null}
                   onValueChange={(next) => setHostPort(next)}
-                  disabled={!deployerStatus?.allowed_ports.length}
-                  items={(deployerStatus?.allowed_ports ?? []).map((port) => ({
+                  disabled={!selectedNode?.allowed_ports.length}
+                  items={(selectedNode?.allowed_ports ?? []).map((port) => ({
                     value: String(port),
                     label: String(port),
                   }))}
@@ -251,7 +281,7 @@ export function InferenceContainerDeployModal({
                   onValueChange={(next) => setGpuChoice(next)}
                   items={[
                     { value: "cpu", label: "仅 CPU（不绑定 GPU）" },
-                    ...(deployerStatus?.available_gpus ?? []).map((slot) => ({
+                    ...(selectedNode?.available_gpus ?? []).map((slot) => ({
                       value: slot.gpu_resource_id,
                       label: slot.name
                         ? `${slot.gpu_resource_id} · ${slot.name}`
@@ -313,7 +343,7 @@ export function InferenceContainerDeployModal({
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || !deployerStatus?.available}
+                disabled={submitting || !selectedNode?.available}
               >
                 {submitting ? "提交中…" : "提交推理容器部署"}
               </Button>

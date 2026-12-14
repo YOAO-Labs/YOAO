@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginMarketPage } from "./PluginMarketPage";
@@ -824,5 +825,197 @@ describe("PluginMarketPage", () => {
         }),
       );
     });
+  });
+
+  it("switches target deployment node to remote host, streams live logs, and animates deployment deck", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      reason: null,
+      deployment: "local-host",
+      runner_id: "runner-local",
+      endpoint_host: "172.17.0.1",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18100],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "local-host",
+          runner_id: "runner-local",
+          endpoint_host: "172.17.0.1",
+          hostname: "local-box",
+          transport: "local",
+          online: true,
+          available: true,
+          reason: null,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100],
+          available_gpus: [],
+          owned_installations: [],
+          requires_inspection: false,
+          active_job_id: null,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+        {
+          deployment: "gpu-node-17",
+          runner_id: "runner-remote-17",
+          endpoint_host: "172.26.1.17",
+          hostname: "gpu-node-17",
+          transport: "http",
+          online: true,
+          available: true,
+          reason: null,
+          allowed_image_hosts: ["172.26.1.23:5050"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [8005],
+          available_gpus: [],
+          owned_installations: [],
+          requires_inspection: false,
+          active_job_id: null,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+      ],
+      jobs: [],
+    });
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-remote-17",
+      action: "deploy_inference_container",
+      status: "running",
+      phase: "pulling",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:02Z",
+      deployment: "gpu-node-17",
+      endpoint_host: "172.26.1.17",
+      events: [
+        {
+          at: "2026-12-14T10:00:01Z",
+          phase: "pulling",
+          message: "正在拉取不可变镜像",
+          kind: "info",
+        },
+      ],
+      logs: [
+        {
+          seq: 1,
+          at: "2026-12-14T10:00:01Z",
+          phase: "pulling",
+          stream: "system",
+          line: "$ docker pull 172.26.1.23:5050/yoao/rapidocr@sha256:...",
+        },
+        {
+          seq: 2,
+          at: "2026-12-14T10:00:02Z",
+          phase: "pulling",
+          stream: "stdout",
+          line: "Digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        },
+      ],
+      error: null,
+      result: null,
+      requires_inspection: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
+      id: "job-remote-17",
+      action: "deploy_inference_container",
+      status: "running",
+      phase: "pulling",
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:02Z",
+      deployment: "gpu-node-17",
+      endpoint_host: "172.26.1.17",
+      events: [
+        {
+          at: "2026-12-14T10:00:01Z",
+          phase: "pulling",
+          message: "正在拉取不可变镜像",
+          kind: "info",
+        },
+      ],
+      logs: [
+        {
+          seq: 1,
+          at: "2026-12-14T10:00:01Z",
+          phase: "pulling",
+          stream: "system",
+          line: "$ docker pull 172.26.1.23:5050/yoao/rapidocr@sha256:...",
+        },
+        {
+          seq: 2,
+          at: "2026-12-14T10:00:02Z",
+          phase: "pulling",
+          stream: "stdout",
+          line: "Digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        },
+      ],
+      error: null,
+      result: null,
+      requires_inspection: false,
+    });
+
+    const remoteDigest = `172.26.1.23:5050/yoao/rapidocr@sha256:${"c".repeat(64)}`;
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+
+    fireEvent.click(await screen.findByRole("button", { name: /宿主机容器部署/ }));
+    expect(await screen.findByText("2 台部署节点在线")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /接入远程部署节点/ }));
+    fireEvent.change(screen.getByLabelText("目标机 IP / 域名"), {
+      target: { value: "172.26.1.99" },
+    });
+    expect(
+      screen.getByText(/--transport http .*--endpoint-host 172\.26\.1\.99/),
+    ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    const nodeTrigger = screen.getByRole("combobox", { name: "目标部署节点" });
+    await user.click(nodeTrigger);
+    await user.click(await screen.findByRole("option", { name: /gpu-node-17 \(172\.26\.1\.17\)/ }));
+
+    fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "rapidocr-17" } });
+    fireEvent.change(screen.getByLabelText(/不可变 OCI 镜像摘要/), {
+      target: { value: remoteDigest },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "提交推理容器部署" }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "deploy_inference_container",
+          expected_deployment: "gpu-node-17",
+          expected_runner_id: "runner-remote-17",
+          deploy_inference: expect.objectContaining({
+            name: "rapidocr-17",
+            image: remoteDigest,
+            host_port: 8005,
+          }),
+        }),
+      );
+    });
+
+    expect(await screen.findByRole("list", { name: "插件部署阶段进度" })).toBeInTheDocument();
+    const logList = await screen.findByRole("list", { name: "部署实时日志列表" });
+    expect(within(logList).getByText(/Digest: sha256:cccc/)).toBeInTheDocument();
+    expect(screen.getByText(/gpu-node-17 · 172\.26\.1\.17/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "阶段摘要" }));
+    expect(within(logList).queryByText(/Digest: sha256:cccc/)).not.toBeInTheDocument();
+    expect(within(logList).getByText("正在拉取不可变镜像")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全部输出" }));
+    expect(within(logList).getByText(/Digest: sha256:cccc/)).toBeInTheDocument();
   });
 });

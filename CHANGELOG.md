@@ -40,6 +40,10 @@
 
 ### Added
 
+- 升级宿主机插件部署器支持多节点远程部署、实时流式日志与阶段进度动画：
+  - 后端队列（`apps/api/app/services/plugin_deploy_operations.py`）与 API（`GET /api/v1/admin/plugin-deployments/status` 及新增仅限超管的 `POST /api/v1/admin/plugin-deployments/runners/{heartbeat,claim,jobs/{job_id}/progress}`）支持多台在线宿主机节点按节点隔离注册、并发领取与待核查锁定，并记录带 `seq / phase / stream / line` 的实时流式部署日志（对非超管保持脱敏隔离）；受管容器启停自动路由到目标所属节点。
+  - `scripts/ops/plugin-deployer-runner.py` 新增 `--transport http` 独立远程模式（无需共享目录、无需 `apps/api`，仅依赖 `yoao` SDK 与 Docker 即可在远程宿主机运行）与 `docker pull` 逐行流式日志上报，并修复带端口镜像仓库主机白名单校验与 CUDA 激活 503 单次探活重试。
+  - 前端插件市场容器部署弹窗新增多节点在线状态与目标部署节点切换（自动联动允许镜像仓库、端口池与 GPU 槽位）、内置远程节点 `--transport http` 命令生成器、支持「全部输出 / 阶段摘要」与自动滚底的实时部署日志台、插件详情「最近容器部署任务与日志」回看表，以及 3D 堆叠卡片与 Bayer 点阵流光进度的 `DeploymentProcessDeck` 部署动画（完整适配亮/暗主题与减弱动态效果偏好）。
 - 扩展「系统设置 > 高级设置」运行时可调参数与部署基线视图（前向 Alembic 迁移 `bo0554` 扩展 `yoao_settings_v1`）：
   - 在原有 14 项系统设置基础上新增 23 项运行时动态生效参数（共 37 项可调参数，含 8 组出网白名单），覆盖登录令牌有效期、注册邮箱验证、Turnstile 人机验证与登录失败窗口、通知渠道地址验证限流、超大图金字塔自动生成/冷却/签名链接/批量上限/回收宽限、视频派生缓存保留/分段编辑锁/跟踪软超时、逐帧预标帧数/分段/目标框/软超时、模型探活超时、训练心跳超时、审计日志保留月数与任务工时事件异步开关，并全部接入对应 API、服务与 Worker 真实消费链路。
   - `GET /api/v1/settings/system` 新增只读脱敏 `runtime_baseline` 清单（49 项环境变量锁定参数，覆盖核心存储、上传与导出、图像瓦片与视频转码、GPU 仲裁与路由、任务队列及安全运维基线），便于在管理后台统一检索核对当前生效配置且不暴露任何密钥。

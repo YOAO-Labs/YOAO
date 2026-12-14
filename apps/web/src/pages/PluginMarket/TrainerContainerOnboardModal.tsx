@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   adminPluginDeploymentsApi,
+  resolveDeployerNodes,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
@@ -40,12 +41,15 @@ export function TrainerContainerOnboardModal({
 }: TrainerContainerOnboardModalProps): ReactNode {
   const idPrefix = useId();
 
+  const [selectedDeployment, setSelectedDeployment] = useState<string>("");
   const [image, setImage] = useState("");
   const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
   const [autoEnable, setAutoEnable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+
+  const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,11 +61,29 @@ export function TrainerContainerOnboardModal({
     setAutoEnable(false);
   }, [open, prefill]);
 
+  useEffect(() => {
+    if (!open || nodes.length === 0) return;
+    if (!selectedDeployment || !nodes.some((n) => n.deployment === selectedDeployment)) {
+      const preferred = nodes.find((n) => n.available) ?? nodes[0];
+      setSelectedDeployment(preferred.deployment);
+    }
+  }, [open, nodes, selectedDeployment]);
+
+  const selectedNode = useMemo(() => {
+    if (selectedDeployment) {
+      const match = nodes.find((n) => n.deployment === selectedDeployment);
+      if (match) return match;
+    }
+    return nodes.find((n) => n.available) ?? nodes[0] ?? null;
+  }, [nodes, selectedDeployment]);
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
-    if (!deployerStatus?.available || !deployerStatus.deployment || !deployerStatus.runner_id) {
-      setErrorMsg("宿主机插件部署器当前不可用，无法提交自动接入任务。");
+    if (!selectedNode?.available) {
+      setErrorMsg(
+        selectedNode?.reason ?? "所选部署节点当前不可用，请切换在线节点或刷新状态后重试。",
+      );
       return;
     }
     const trimmedImage = image.trim();
@@ -74,8 +96,8 @@ export function TrainerContainerOnboardModal({
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action: "onboard_trainer_container",
-        expected_deployment: deployerStatus.deployment,
-        expected_runner_id: deployerStatus.runner_id,
+        expected_deployment: selectedNode.deployment,
+        expected_runner_id: selectedNode.runner_id,
         onboard_trainer: {
           image: trimmedImage,
           source_tier: sourceTier,
@@ -97,18 +119,21 @@ export function TrainerContainerOnboardModal({
   const imageHintId = `${idPrefix}-image-hint`;
 
   const modalTitle = activeJobId
-    ? "训练器自动接入进度"
+    ? "训练器自动接入进度与日志"
     : prefill?.displayName
       ? `训练器容器自动接入 · ${prefill.displayName}`
       : "训练器容器自动接入";
 
   return (
-    <Modal open={open} onClose={onClose} title={modalTitle} width={680}>
+    <Modal open={open} onClose={onClose} title={modalTitle} width={740}>
       <div className="flex flex-col gap-4">
         <DeployerStatusBanner
           deployerStatus={deployerStatus}
           statusLoading={statusLoading}
           showOfflineGuide={!activeJobId}
+          selectedDeployment={selectedNode?.deployment ?? null}
+          onSelectDeployment={activeJobId ? undefined : setSelectedDeployment}
+          showRemoteGuide={!activeJobId}
           onRefreshStatus={onRefreshStatus}
         />
 
@@ -135,11 +160,11 @@ export function TrainerContainerOnboardModal({
                 required
               />
               <span id={imageHintId} className="text-xs text-muted-foreground">
-                仅接受带 64 位 sha256 摘要的镜像。当前允许仓库：
-                {deployerStatus?.allowed_image_hosts.length ? (
-                  <span className="font-mono">{deployerStatus.allowed_image_hosts.join(", ")}</span>
+                仅接受带 64 位 sha256 摘要的镜像。当前节点允许仓库：
+                {selectedNode?.allowed_image_hosts.length ? (
+                  <span className="font-mono">{selectedNode.allowed_image_hosts.join(", ")}</span>
                 ) : (
-                  <span>未检测到在线部署器</span>
+                  <span>未检测到在线部署节点</span>
                 )}
               </span>
             </div>
@@ -187,7 +212,7 @@ export function TrainerContainerOnboardModal({
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || !deployerStatus?.available}
+                disabled={submitting || !selectedNode?.available}
               >
                 {submitting ? "提交中…" : "提交训练器自动接入"}
               </Button>

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
 import { Switch } from "@/components/shadcn/ui/switch";
@@ -95,6 +96,8 @@ export interface PluginDetailViewProps {
   startingInstanceKey?: string | null;
   deployerAvailable?: boolean;
   ownedContainerIds?: ReadonlySet<string>;
+  recentDeployJobs?: readonly PluginDeployJobOut[];
+  onOpenDeployJob?: (job: PluginDeployJobOut) => void;
   isThemeActive: boolean;
   isPresetInstalled: boolean;
   userChannel: UserNotificationChannelRecord | null;
@@ -123,6 +126,8 @@ export function PluginDetailView({
   startingInstanceKey = null,
   deployerAvailable = false,
   ownedContainerIds,
+  recentDeployJobs = [],
+  onOpenDeployJob,
   isThemeActive,
   isPresetInstalled,
   userChannel,
@@ -912,6 +917,85 @@ export function PluginDetailView({
                   </div>
                 </section>
               )}
+
+              {isSuperAdmin &&
+                (item.category === "inference" || item.category === "trainer") &&
+                recentDeployJobs.length > 0 &&
+                onOpenDeployJob && (
+                  <section className="flex flex-col gap-2.5 border-b border-border pb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="m-0 text-sm font-semibold text-foreground">
+                          最近容器部署任务与日志
+                        </h2>
+                        <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                          可随时回看各部署节点的阶段进度动画与完整实时日志。
+                        </p>
+                      </div>
+                    </div>
+                    <Table containerClassName={listStyles.surface}>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>目标节点</TableHead>
+                          <TableHead>阶段 / 状态</TableHead>
+                          <TableHead>更新时间</TableHead>
+                          <TableHead className="text-right">操作</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {recentDeployJobs.slice(0, 5).map((job) => (
+                          <TableRow key={job.id}>
+                            <TableCell>
+                              <div className="flex flex-col gap-0.5">
+                                <span className="font-mono text-xs font-medium text-foreground">
+                                  {job.deployment}
+                                  {job.endpoint_host ? ` (${job.endpoint_host})` : ""}
+                                </span>
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {job.id.slice(0, 8)} · {job.action}
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge
+                                variant={
+                                  job.status === "succeeded"
+                                    ? "success"
+                                    : job.status === "failed" || job.status === "interrupted"
+                                      ? "danger"
+                                      : "accent"
+                                }
+                                dot
+                              >
+                                {job.phase} · {job.status}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
+                              {(() => {
+                                const ms = Date.parse(job.updated_at);
+                                if (Number.isNaN(ms))
+                                  return job.updated_at.slice(0, 19).replace("T", " ");
+                                const d = new Date(ms);
+                                const pad = (n: number) => String(n).padStart(2, "0");
+                                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                              })()}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="default"
+                                onClick={() => onOpenDeployJob(job)}
+                              >
+                                查看进度与日志
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </section>
+                )}
 
               {item.backendBinding.cliInstallCommand && (
                 <div className="overflow-hidden rounded-xl border border-border bg-card">

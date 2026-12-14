@@ -128,11 +128,16 @@ def _get_runner_owned_installations() -> tuple[bool, frozenset[str]]:
         )
     except ImportError:
         return False, frozenset()
-    heartbeat = PluginDeployJobStore(plugin_deploy_operations_directory()).heartbeat()
-    if not heartbeat:
+    nodes = PluginDeployJobStore(plugin_deploy_operations_directory()).online_nodes()
+    if not nodes:
         return False, frozenset()
-    owned = heartbeat.get("owned_installations") or []
-    return True, frozenset(str(item) for item in owned if isinstance(item, str))
+    owned = {
+        str(item)
+        for node in nodes
+        for item in (node.get("owned_installations") or [])
+        if isinstance(item, str)
+    }
+    return True, frozenset(owned)
 
 
 async def _enqueue_inference_container_start(
@@ -161,8 +166,8 @@ async def _enqueue_inference_container_start(
         ) from None
 
     store = PluginDeployJobStore(plugin_deploy_operations_directory())
-    heartbeat = store.heartbeat()
-    if not heartbeat:
+    nodes = store.online_nodes()
+    if not nodes:
         raise HTTPException(
             status_code=503,
             detail={
@@ -170,17 +175,13 @@ async def _enqueue_inference_container_start(
                 "message": "宿主机插件部署器未在线或心跳已过期，请联系超级管理员检查宿主机状态。",
             },
         )
-    owned = {
-        str(item)
-        for item in (heartbeat.get("owned_installations") or [])
-        if isinstance(item, str)
-    }
-    if str(installation_id) not in owned:
+    heartbeat = store.node_for_installation(str(installation_id))
+    if not heartbeat:
         raise HTTPException(
             status_code=503,
             detail={
                 "error_code": "host_runner_unavailable",
-                "message": "当前宿主机部署器未纳管该推理容器收据，请联系超级管理员处理。",
+                "message": "当前在线部署节点未纳管该推理容器收据，请联系超级管理员处理。",
             },
         )
 

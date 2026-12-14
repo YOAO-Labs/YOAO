@@ -674,3 +674,235 @@ def test_runner_executes_inference_lifecycle_and_trainer_onboarding(tmp_path):
         "uninstall",
     ]
     assert str(deployed_inst_id) not in store.heartbeat()["owned_installations"]
+
+
+@pytest.mark.asyncio
+async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
+    tmp_path, monkeypatch
+):
+    """Multi-node remote HTTP runners report heartbeats, isolate conflicts per node, and stream logs."""
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.deps import get_current_user, get_db
+    from app.main import app
+    from app.services import plugin_deploy_operations as ops_mod
+    from app.services.audit import AuditService
+    from app.services.identity_contracts import IdentityActorFacts
+
+    queue_dir = tmp_path / "multi-node-queue"
+    store = PluginDeployJobStore(queue_dir)
+    monkeypatch.setattr(
+        ops_mod, "plugin_deploy_operations_directory", lambda: queue_dir
+    )
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    async def fake_audit_log(_db, **_kwargs):
+        return None
+
+    monkeypatch.setattr(AuditService, "log", fake_audit_log)
+
+    class FakeDB:
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    admin_id = uuid4()
+    actor_role = {"role": "super_admin"}
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=admin_id,
+            name="super",
+            email="super@example.com",
+            role=actor_role["role"],
+            is_active=True,
+        )
+
+    async def fake_db():
+        yield FakeDB()
+
+    app.dependency_overrides[get_current_user] = fake_user
+    app.dependency_overrides[get_db] = fake_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            actor_role["role"] = "project_admin"
+            r_forbid = await client.post(
+                "/api/v1/admin/plugin-deployments/runners/heartbeat",
+                json={
+                    "deployment": "remote-17",
+                    "runner_id": "runner-17",
+                    "endpoint_host": "172.26.1.17",
+                    "allowed_image_hosts": ["ghcr.io"],
+                    "docker_network": "yoao-plugins",
+                    "allowed_ports": [8005],
+                },
+            )
+            assert r_forbid.status_code == 403
+
+            actor_role["role"] = "super_admin"
+            r_hb1 = await client.post(
+                "/api/v1/admin/plugin-deployments/runners/heartbeat",
+                json={
+                    "deployment": "local-host",
+                    "runner_id": "runner-local",
+                    "endpoint_host": "172.17.0.1",
+                    "hostname": "host-23",
+                    "allowed_image_hosts": ["ghcr.io", "127.0.0.1:5050"],
+                    "docker_network": "yoao-plugins",
+                    "allowed_ports": [18100, 18101],
+                    "available_gpus": [],
+                    "owned_installations": [],
+                    "recover": True,
+                },
+            )
+            assert r_hb1.status_code == 200
+            assert r_hb1.json()["online_nodes"] == 1
+
+            r_hb2 = await client.post(
+                "/api/v1/admin/plugin-deployments/runners/heartbeat",
+                json={
+                    "deployment": "remote-17",
+                    "runner_id": "runner-17",
+                    "endpoint_host": "172.26.1.17",
+                    "hostname": "gpu-node-17",
+                    "allowed_image_hosts": ["ghcr.io", "172.26.1.23:5050"],
+                    "docker_network": "yoao-plugins",
+                    "allowed_ports": [8005, 18105],
+                    "available_gpus": [],
+                    "owned_installations": [],
+                    "recover": True,
+                },
+            )
+            assert r_hb2.status_code == 200
+            assert r_hb2.json()["online_nodes"] == 2
+
+            r_status = await client.get("/api/v1/admin/plugin-deployments/status")
+            assert r_status.status_code == 200
+            status_body = r_status.json()
+            assert status_body["available"] is True
+            node_map = {n["deployment"]: n for n in status_body["nodes"]}
+            assert set(node_map.keys()) == {"local-host", "remote-17"}
+            assert node_map["remote-17"]["endpoint_host"] == "172.26.1.17"
+            assert node_map["remote-17"]["transport"] == "http"
+            assert node_map["remote-17"]["allowed_ports"] == [8005, 18105]
+
+            rapidocr_img = f"172.26.1.23:5050/aap/rapidocr@sha256:{'f' * 64}"
+            r_sub17 = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "deploy_inference_container",
+                    "expected_deployment": "remote-17",
+                    "expected_runner_id": "runner-17",
+                    "deploy_inference": {
+                        "catalog_id": "rapidocr",
+                        "name": "rapidocr-17",
+                        "image": rapidocr_img,
+                        "host_port": 8005,
+                        "cpus": 2,
+                        "prepare_assets": True,
+                        "run_qualify": False,
+                        "source_tier": "third_party",
+                    },
+                },
+            )
+            assert r_sub17.status_code == 202
+            job17_id = r_sub17.json()["id"]
+            assert r_sub17.json()["deployment"] == "remote-17"
+            assert r_sub17.json()["endpoint_host"] == "172.26.1.17"
+
+            r_sub_local = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "onboard_trainer_container",
+                    "expected_deployment": "local-host",
+                    "expected_runner_id": "runner-local",
+                    "onboard_trainer": {
+                        "image": f"ghcr.io/yoao-labs/trainer@sha256:{'a' * 64}",
+                        "source_tier": "official",
+                        "auto_enable": False,
+                    },
+                },
+            )
+            assert r_sub_local.status_code == 202
+
+            r_conflict = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "onboard_trainer_container",
+                    "expected_deployment": "remote-17",
+                    "expected_runner_id": "runner-17",
+                    "onboard_trainer": {
+                        "image": f"ghcr.io/yoao-labs/trainer@sha256:{'b' * 64}",
+                        "source_tier": "official",
+                        "auto_enable": False,
+                    },
+                },
+            )
+            assert r_conflict.status_code == 409
+
+            r_claim = await client.post(
+                "/api/v1/admin/plugin-deployments/runners/claim",
+                json={"deployment": "remote-17", "runner_id": "runner-17"},
+            )
+            assert r_claim.status_code == 200
+            claimed = r_claim.json()["job"]
+            assert claimed is not None
+            assert claimed["id"] == job17_id
+            assert claimed["status"] == "running"
+            assert claimed["phase"] == "validating"
+
+            r_prog = await client.post(
+                f"/api/v1/admin/plugin-deployments/runners/jobs/{job17_id}/progress",
+                json={
+                    "deployment": "remote-17",
+                    "runner_id": "runner-17",
+                    "phase": "pulling",
+                    "message": "正在拉取 RapidOCR 镜像",
+                    "log_lines": [
+                        {"stream": "stdout", "line": "Pulling from aap/rapidocr"},
+                        {"stream": "stdout", "line": "Digest: sha256:" + "f" * 64},
+                    ],
+                },
+            )
+            assert r_prog.status_code == 200
+            prog_body = r_prog.json()
+            assert prog_body["phase"] == "pulling"
+            assert any(
+                "Pulling from aap/rapidocr" in item["line"]
+                for item in prog_body["logs"]
+            )
+
+            r_spoof = await client.post(
+                f"/api/v1/admin/plugin-deployments/runners/jobs/{job17_id}/progress",
+                json={
+                    "deployment": "local-host",
+                    "runner_id": "runner-local",
+                    "phase": "complete",
+                    "status": "succeeded",
+                },
+            )
+            assert r_spoof.status_code == 409
+
+            r_done = await client.post(
+                f"/api/v1/admin/plugin-deployments/runners/jobs/{job17_id}/progress",
+                json={
+                    "deployment": "remote-17",
+                    "runner_id": "runner-17",
+                    "phase": "complete",
+                    "status": "succeeded",
+                    "kind": "success",
+                    "message": "部署完成",
+                    "result": {"installation_id": str(uuid4()), "status": "active"},
+                },
+            )
+            assert r_done.status_code == 200
+            assert r_done.json()["status"] == "succeeded"
+            assert len(r_done.json()["logs"]) >= 4
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
