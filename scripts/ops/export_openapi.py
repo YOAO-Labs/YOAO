@@ -18,9 +18,24 @@ import json
 import sys
 from pathlib import Path
 
-_API_DIR = Path(__file__).resolve().parents[2] / "apps" / "api"
-if str(_API_DIR) not in sys.path:
-    sys.path.insert(0, str(_API_DIR))
+
+def _check_snapshot(snapshot_path: Path, schema: object) -> int:
+    try:
+        current = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"::error::snapshot 不存在：{snapshot_path}")
+    except json.JSONDecodeError as exc:
+        print(f"::error::OpenAPI snapshot 不是有效的 JSON：{exc}")
+    else:
+        if json.dumps(current, sort_keys=True) == json.dumps(schema, sort_keys=True):
+            print("✓ openapi snapshot 与当前路由一致")
+            return 0
+        print("::error::OpenAPI snapshot 与当前路由不一致。")
+
+    print(
+        "请运行 pnpm openapi:export，然后把 apps/api/openapi.snapshot.json 一并提交。"
+    )
+    return 1
 
 
 def main() -> int:
@@ -32,32 +47,18 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    from app.main import app  # noqa: E402  延迟导入
+    repo_root = Path(__file__).resolve().parents[2]
+    api_dir = repo_root / "apps" / "api"
+    if str(api_dir) not in sys.path:
+        sys.path.insert(0, str(api_dir))
+    from app.main import app
 
     schema = app.openapi()
-    schema_str = json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-
-    repo_root = Path(__file__).resolve().parents[2]
-    snapshot_path = repo_root / "apps" / "api" / "openapi.snapshot.json"
-
+    snapshot_path = api_dir / "openapi.snapshot.json"
     if args.check:
-        if not snapshot_path.exists():
-            print(f"::error::snapshot 不存在：{snapshot_path}")
-            print(
-                "先运行：cd apps/api && uv run python ../../scripts/ops/export_openapi.py"
-            )
-            return 1
-        current = snapshot_path.read_text(encoding="utf-8")
-        if current.strip() != schema_str.strip():
-            print("::error::OpenAPI snapshot 与当前路由不一致。")
-            print(
-                "请运行：cd apps/api && uv run python ../../scripts/ops/export_openapi.py"
-            )
-            print("然后把 apps/api/openapi.snapshot.json 一并提交。")
-            return 1
-        print("✓ openapi snapshot 与当前路由一致")
-        return 0
+        return _check_snapshot(snapshot_path, schema)
 
+    schema_str = json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     snapshot_path.write_text(schema_str, encoding="utf-8")
     print(f"✓ wrote {snapshot_path.relative_to(repo_root)}")
 
