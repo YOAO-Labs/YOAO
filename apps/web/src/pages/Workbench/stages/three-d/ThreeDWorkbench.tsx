@@ -3177,6 +3177,14 @@ export function ThreeDWorkbench({
     isFrameLoaded,
     setCanvasView,
   ]);
+  const handleSelectProjectedBox = useCallback(
+    (id: string) => {
+      handleActivateThreeD();
+      if (onReplaceSelected) onReplaceSelected([id]);
+      else onSelectBox(id);
+    },
+    [handleActivateThreeD, onReplaceSelected, onSelectBox],
+  );
   const handleCamera2DSelectIds = useCallback(
     (ids: string[]) => {
       if (onReplaceSelected) onReplaceSelected(ids);
@@ -4027,7 +4035,7 @@ export function ThreeDWorkbench({
       projectedBbox: NormalizedBbox2D,
       existingMember: AnnotationResponse | null,
     ) => {
-      if (readOnly || !taskId) return;
+      if (readOnly || !taskId || !toolBindings?.bbox?.enabled || !box3D.scene_track_id) return;
       const projectedGeom: Geometry = {
         type: "bbox",
         x: projectedBbox.x,
@@ -4067,28 +4075,17 @@ export function ThreeDWorkbench({
         return;
       }
 
-      const payload: AnnotationPayload = box3D.scene_track_id
-        ? {
-            client_request_id: randomId(),
-            annotation_type: "bbox",
-            tool_unit_id: "lidar_box_3d",
-            class_name: box3D.class_name,
-            geometry: projectedGeom,
-            sensor_role: cameraRole,
-            sensor_visibility: "visible",
-            scene_track_id: box3D.scene_track_id,
-            ...(box3D.track_id ? { track_id: box3D.track_id } : {}),
-          }
-        : {
-            client_request_id: randomId(),
-            annotation_type: "bbox",
-            tool_unit_id: "bbox",
-            class_name: box3D.class_name,
-            geometry: projectedGeom,
-            sensor_role: cameraRole,
-            sensor_visibility: "visible",
-            temporal_scope: "frame",
-          };
+      const payload: AnnotationPayload = {
+        client_request_id: randomId(),
+        annotation_type: "bbox",
+        tool_unit_id: "lidar_box_3d",
+        class_name: box3D.class_name,
+        geometry: projectedGeom,
+        sensor_role: cameraRole,
+        sensor_visibility: "visible",
+        scene_track_id: box3D.scene_track_id,
+        ...(box3D.track_id ? { track_id: box3D.track_id } : {}),
+      };
       try {
         const created = await createAnnotation.mutateAsync(payload);
         camera2DHistory.push({
@@ -4101,7 +4098,15 @@ export function ThreeDWorkbench({
         pushToast({ msg: "固化 3D 投影失败", sub: String(err), kind: "error" });
       }
     },
-    [camera2DHistory, createAnnotation, pushToast, readOnly, taskId, updateAnnotation],
+    [
+      camera2DHistory,
+      createAnnotation,
+      pushToast,
+      readOnly,
+      taskId,
+      toolBindings,
+      updateAnnotation,
+    ],
   );
 
   const handleStartChangeCamera2DClass = useCallback(
@@ -4913,6 +4918,7 @@ export function ThreeDWorkbench({
             onOpenProjectToolSettings={onOpenProjectToolSettings}
             selected2DIds={selectedIds}
             onSelect2DIds={handleCamera2DSelectIds}
+            onSelect3DBox={handleSelectProjectedBox}
             onCursorMove={onCursorMove}
             primarySceneTrackIds={primarySceneTrackIds}
             primaryTrackIds={primaryTrackIds}
@@ -4941,6 +4947,7 @@ export function ThreeDWorkbench({
       fitTick,
       handleActivateThreeD,
       handleCamera2DSelectIds,
+      handleSelectProjectedBox,
       handleMoveToCameraPose,
       handleSeedBox,
       highlightedIds,

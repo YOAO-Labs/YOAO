@@ -219,18 +219,20 @@ export function Box3DMultiCameraMatrix({
                     )}
 
                     <div className="flex flex-wrap items-center gap-1">
-                      {projectedBbox && multimodal.onAdoptProjection && (
+                      {projectedBbox && (
                         <Button
                           type="button"
                           variant="default"
                           size="xs"
                           disabled={!canAdopt}
                           title={
-                            !box3D.scene_track_id
-                              ? "该 3D 框尚未绑定场景轨迹"
-                              : memberLocked
-                                ? "该 2D 成员已锁定"
-                                : "使用当前 3D 投影框创建或更新 2D 成员"
+                            !multimodal.onAdoptProjection
+                              ? "请先在项目设置中启用 2D 矩形框工具"
+                              : !box3D.scene_track_id
+                                ? "该 3D 框尚未绑定场景轨迹"
+                                : memberLocked
+                                  ? "该 2D 成员已锁定"
+                                  : "使用当前 3D 投影框创建或更新 2D 成员"
                           }
                           onClick={() =>
                             void multimodal.onAdoptProjection?.(

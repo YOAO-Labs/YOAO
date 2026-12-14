@@ -4,6 +4,7 @@ import type { AnnotationResponse, Box3DGeometry, SensorCalibration } from "@/typ
 import { createLiveDraftPsrStore } from "../stages/three-d/liveDraftPsrStore";
 import { annotationToBox } from "../state/transforms";
 import { AIInspectorPanel, type MultimodalInspectorConfig } from "./AIInspectorPanel";
+import { SceneTracksSection } from "./SceneTracksSection";
 
 const FRONT_CALIB: SensorCalibration = {
   extrinsic: [
@@ -250,6 +251,82 @@ describe("AIInspectorPanel multimodal filter and 3D multi-camera matrix", () => 
     return { ann3D, camFrontMember, camSideStandalone, camUncalibMember, userBoxes, multimodal };
   }
 
+  it("3D 框只在轨迹中出现，人工列表可打开已固化的相机成员并保留单帧框", () => {
+    const { ann3D, camFrontMember, camSideStandalone, userBoxes, multimodal } = buildScenario();
+    const single = makeAnnotation({ ...ann3D, id: "single", track_id: null, scene_track_id: null });
+    const cameraTrack = makeAnnotation({
+      id: "camera-track",
+      sensor_role: "camera_front",
+      track_id: "front-track",
+      scene_track_id: "st-front",
+    });
+    render(
+      <AIInspectorPanel
+        open
+        isSceneTask
+        width={320}
+        onResize={vi.fn()}
+        aiBoxes={[]}
+        userBoxes={[...userBoxes, annotationToBox(single), annotationToBox(cameraTrack)]}
+        selectedId={ann3D.id}
+        selectedAnnotation={ann3D}
+        imageWidth={1280}
+        imageHeight={720}
+        onSelect={vi.fn()}
+        onAcceptPrediction={vi.fn()}
+        onClearSelection={vi.fn()}
+        onDeleteUserBox={vi.fn()}
+        multimodal={multimodal}
+        videoTrackPanel={
+          <SceneTracksSection
+            snapshot={{
+              sceneId: "scene",
+              sceneName: "scene",
+              currentFrame: 0,
+              sceneStart: 0,
+              sceneEnd: 1,
+              frameCount: 2,
+              frames: [],
+              tracks: [
+                {
+                  track_id: "trk-3d-1",
+                  class_name: "car",
+                  spans: [{ start_frame: 0, end_frame: 1 }],
+                  keyframes: [0],
+                },
+              ],
+              seekToFrame: vi.fn(),
+              selectTrack: vi.fn(),
+            }}
+            trackNumbers={new Map([["trk-3d-1", 1]])}
+            selectedTrackId={ann3D.track_id ?? null}
+            currentFrameAnnotations={multimodal.allAnnotations}
+            frameFilter="current"
+            modality="3d"
+          />
+        }
+      />,
+    );
+
+    expect(screen.getByTestId("scene-track-row")).toHaveTextContent("car");
+    expect(screen.getByTestId("multicamera-matrix-row-camera_front")).toHaveTextContent("已固化");
+    expect(screen.getAllByTestId(`box-list-item-${ann3D.id}`)).toHaveLength(1);
+    expect(screen.getByTestId("box-list-item-ann-cam-uncalib")).toHaveTextContent("3D 联动");
+    expect(screen.getByTestId(`box-list-item-${camSideStandalone.id}`)).toBeInTheDocument();
+    const filters = within(screen.getByTestId("inspector-modality-filter"));
+    fireEvent.click(filters.getByText("当前相机"));
+    expect(screen.queryByTestId("box-list-item-camera-track")).toBeNull();
+    const member = screen.getByTestId(`box-list-item-${camFrontMember.id}`);
+    expect(member).toHaveTextContent("3D 联动");
+    fireEvent.click(member);
+    expect(multimodal.onOpenCamera2D).toHaveBeenCalledWith("camera_front", camFrontMember.id);
+    fireEvent.click(filters.getByText("3D"));
+    expect(screen.queryByTestId(`box-list-item-${camFrontMember.id}`)).toBeNull();
+    expect(screen.getByTestId("box-list-item-single")).toBeInTheDocument();
+    expect(screen.getAllByTestId(`box-list-item-${ann3D.id}`)).toHaveLength(1);
+    expect(screen.queryByTestId(`box-list-item-${camSideStandalone.id}`)).toBeNull();
+  });
+
   it("filters manual list across 全部 / 3D / 当前相机 / 全部 2D and opens camera tab on 2D row click", () => {
     const { userBoxes, multimodal } = buildScenario();
     const onSelect = vi.fn();
@@ -328,6 +405,32 @@ describe("AIInspectorPanel multimodal filter and 3D multi-camera matrix", () => 
     expect(screen.getByTestId("inspector-modality-empty")).toHaveTextContent(
       "当前处于 3D 视图，切换至相机标签页后显示当前相机标注",
     );
+  });
+
+  it("未启用 2D 矩形框时仍可查看投影和已有成员，但无法固化", () => {
+    const { ann3D, userBoxes, multimodal } = buildScenario();
+    render(
+      <AIInspectorPanel
+        open
+        width={320}
+        onResize={vi.fn()}
+        aiBoxes={[]}
+        userBoxes={userBoxes}
+        selectedId={ann3D.id}
+        selectedAnnotation={ann3D}
+        imageWidth={1280}
+        imageHeight={720}
+        onSelect={vi.fn()}
+        onAcceptPrediction={vi.fn()}
+        onClearSelection={vi.fn()}
+        onDeleteUserBox={vi.fn()}
+        multimodal={{ ...multimodal, onAdoptProjection: undefined }}
+      />,
+    );
+    const row = within(screen.getByTestId("multicamera-matrix-row-camera_front_wide"));
+    expect(row.getByText("仅投影")).toBeInTheDocument();
+    expect(row.getByRole("button", { name: "采用当前投影" })).toBeDisabled();
+    expect(screen.getByTestId("multicamera-matrix-row-camera_front")).toHaveTextContent("已固化");
   });
 
   it("renders the 3D box multi-camera 2D member matrix with residuals, stale badge, and actions", () => {

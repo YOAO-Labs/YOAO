@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle } from "react";
+import { createRef, forwardRef, useImperativeHandle } from "react";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SensorCalibration } from "@/types";
@@ -74,9 +74,11 @@ describe("Camera3DProjectionKonvaLayer live 3D drag subscription", () => {
     };
     const boxes: readonly SceneBox[] = [committedBox];
     const highlightedIds = new Set(["box-1"]);
+    const pick = createRef<(x: number, y: number) => string | null>();
 
     render(
       <Camera3DProjectionKonvaLayer
+        pickRef={pick}
         calibration={PINHOLE_CALIBRATION}
         boxes={boxes}
         highlightedIds={highlightedIds}
@@ -94,6 +96,7 @@ describe("Camera3DProjectionKonvaLayer live 3D drag subscription", () => {
     const before = makeFakeCanvasContext();
     capturedSceneFunc!({ _context: before.raw });
     const beforeMinX = Math.min(...before.moves.map(([x]) => x));
+    expect(pick.current?.(640, 360)).toBe("box-1");
 
     store.set({
       id: "box-1",
@@ -111,6 +114,8 @@ describe("Camera3DProjectionKonvaLayer live 3D drag subscription", () => {
     capturedSceneFunc!({ _context: duringDrag.raw });
     const dragMinX = Math.min(...duringDrag.moves.map(([x]) => x));
     expect(dragMinX).toBeGreaterThan(beforeMinX + 150);
+    expect(pick.current?.(640, 360)).toBeNull();
+    expect(pick.current?.(840, 360)).toBe("box-1");
 
     store.set(null);
     expect(batchDrawSpy).toHaveBeenCalledTimes(2);

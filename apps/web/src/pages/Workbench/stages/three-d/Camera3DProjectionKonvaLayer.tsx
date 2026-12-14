@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useImperativeHandle, useMemo, useRef, type Ref } from "react";
 import type Konva from "konva";
 import { Layer, Shape } from "react-konva";
 import type { SensorCalibration } from "@/types";
@@ -95,6 +95,45 @@ export function projectBoxesToCameraPixels(
     if (wf) projected.push(wf);
   }
   return projected;
+}
+
+export function pickProjectedBox(
+  wireframes: readonly ProjectedBoxWireframe[],
+  x: number,
+  y: number,
+): string | null {
+  let picked: string | null = null;
+  let smallestArea = Infinity;
+  for (const { id, edges } of wireframes) {
+    let left = Infinity;
+    let right = -Infinity;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [x0, y0, x1, y1] of edges) {
+      minX = Math.min(minX, x0, x1);
+      maxX = Math.max(maxX, x0, x1);
+      minY = Math.min(minY, y0, y1);
+      maxY = Math.max(maxY, y0, y1);
+      if (y < Math.min(y0, y1) || y > Math.max(y0, y1)) continue;
+      if (y0 === y1) {
+        left = Math.min(left, x0, x1);
+        right = Math.max(right, x0, x1);
+      } else {
+        const crossing = x0 + ((y - y0) * (x1 - x0)) / (y1 - y0);
+        left = Math.min(left, crossing);
+        right = Math.max(right, crossing);
+      }
+    }
+    if (x < left || x > right) continue;
+    const area = (maxX - minX) * (maxY - minY);
+    if (area < smallestArea) {
+      smallestArea = area;
+      picked = id;
+    }
+  }
+  return picked;
 }
 
 export function resolveLiveProjectedWireframes(
@@ -205,6 +244,7 @@ export function projectPointCloudToCameraPixels(
 }
 
 export interface Camera3DProjectionKonvaLayerProps {
+  pickRef?: Ref<(x: number, y: number) => string | null>;
   calibration: SensorCalibration | null | undefined;
   boxes: readonly SceneBox[];
   highlightedIds: ReadonlySet<string>;
@@ -218,6 +258,7 @@ export interface Camera3DProjectionKonvaLayerProps {
 }
 
 export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonvaLayer({
+  pickRef,
   calibration,
   boxes,
   highlightedIds,
@@ -267,6 +308,13 @@ export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonv
   }, [liveDraftPsrStore]);
 
   const canRenderBoxes = showBoxes && boxes.length > 0;
+  const painted = useRef<readonly ProjectedBoxWireframe[]>([]);
+  useImperativeHandle(
+    pickRef,
+    () => (x: number, y: number) =>
+      layerRef.current && canRenderBoxes ? pickProjectedBox(painted.current, x, y) : null,
+    [canRenderBoxes],
+  );
   if (
     !calibration ||
     (!canRenderBoxes && projectedPoints.length === 0) ||
@@ -304,6 +352,7 @@ export const Camera3DProjectionKonvaLayer = memo(function Camera3DProjectionKonv
               )
             : wireframes;
 
+          painted.current = effectiveWireframes;
           if (effectiveWireframes.length > 0) {
             const dashOn = 6 * invScale;
             const dashOff = 4 * invScale;

@@ -40,10 +40,7 @@ import type { useImageAnnotationActions } from "../../stages/image/useImageAnnot
 import type { useVideoAnnotationActions } from "../../stages/video/useVideoAnnotationActions";
 import { useActiveIssueStore } from "../useActiveIssueStore";
 import { attributeSchemaForUnit } from "../useToolBindings";
-import {
-  buildPredictParams,
-  shouldShowInManualAnnotationSection,
-} from "../useWorkbenchShellModel.helpers";
+import { buildPredictParams } from "../useWorkbenchShellModel.helpers";
 import type { useWorkbenchState } from "../useWorkbenchState";
 import type { useDiscussionDraftStore } from "../DiscussionDraftProvider";
 import type { useWorkbenchAiRequest } from "../useWorkbenchAiRequest";
@@ -1251,18 +1248,8 @@ export function buildWorkbenchLayoutProps(
       onFillAttribute: handleFillAttribute,
       aiBoxes: modeState.diffMode !== "final" ? imageActions.aiBoxes : [],
       predictionSourceFilter: imageActions.predictionSourceFilter,
-      userBoxes:
-        stageKind === "3d" && multimodalBridge && multimodalBridge.cameras.length > 0
-          ? (inspectorUserBoxes ?? userBoxes)
-          : !isVideoTask && sceneTimelineSnapshot
-            ? userBoxes.filter((box) =>
-                shouldShowInManualAnnotationSection(
-                  { geometry: { type: box.geometry?.type ?? "bbox" }, track_id: box.track_id },
-                  isVideoTask,
-                  true,
-                ),
-              )
-            : userBoxes,
+      userBoxes: inspectorUserBoxes ?? userBoxes,
+      isSceneTask: !isVideoTask && Boolean(sceneTimelineSnapshot),
       multimodal:
         stageKind === "3d" && multimodalBridge && multimodalBridge.cameras.length > 0
           ? {
@@ -1273,7 +1260,9 @@ export function buildWorkbenchLayoutProps(
               primaryTrackIds: multimodalBridge.primaryTrackIds,
               ownerSensorRoleByTrackId: multimodalBridge.ownerSensorRoleByTrackId,
               onOpenCamera2D: multimodalBridge.openCamera2D,
-              onAdoptProjection: multimodalBridge.adoptProjection,
+              onAdoptProjection: currentProject?.tool_bindings?.bbox?.enabled
+                ? multimodalBridge.adoptProjection
+                : undefined,
               onConfirmCalibration: multimodalBridge.confirmCalibration,
               onUpdateVisibility: multimodalBridge.updateVisibility,
               liveDraftPsrStore: multimodalBridge.liveDraftPsrStore,

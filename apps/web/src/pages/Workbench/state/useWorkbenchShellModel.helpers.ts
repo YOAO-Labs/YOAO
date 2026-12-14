@@ -86,12 +86,12 @@ export function resolveMaskEditorSize(
 }
 
 export function shouldShowInManualAnnotationSection(
-  annotation: { geometry: { type: string }; track_id?: string | null },
+  annotation: { geometry?: { type: string }; track_id?: string | null },
   isVideoTask: boolean,
   isSceneTask = false,
 ): boolean {
   if (isVideoTask) {
-    const geometryType = annotation.geometry.type;
+    const geometryType = annotation.geometry?.type;
     return geometryType !== "video_track_bbox" && geometryType !== "video_track_mask";
   }
   if (isSceneTask && annotation.track_id) return false;

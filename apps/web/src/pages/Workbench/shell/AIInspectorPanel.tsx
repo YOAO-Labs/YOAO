@@ -46,6 +46,7 @@ import type { CapabilityWarning } from "../state/useCapabilityValidation";
 import type { WorkbenchAiRequestPresentation } from "../state/useWorkbenchAiRequest";
 import type { VideoSelectionCommand } from "../state/videoSelectionCommand";
 import { useViewportVisibleIds } from "../state/viewportFrustumStore";
+import { shouldShowInManualAnnotationSection } from "../state/useWorkbenchShellModel.helpers";
 import { isWorkbenchInputFocused } from "../state/useWorkbenchHotkeys";
 import {
   PREDICTION_SOURCE_FILTERS,
@@ -149,6 +150,7 @@ interface AIInspectorPanelProps {
   width: number;
   onResize: (w: number) => void;
   isVideoTask?: boolean;
+  isSceneTask?: boolean;
   attrCollapsed?: boolean;
   onToggleAttrCollapsed?: () => void;
   aiSectionCollapsed?: boolean;
@@ -209,6 +211,19 @@ export type {
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
+function isLinkedCameraMember(box: Annotation, config?: MultimodalInspectorConfig | null) {
+  return Boolean(
+    box.sensor_role &&
+    config &&
+    resolveCamera2DOwnershipKind(
+      box,
+      config.primarySceneTrackIds ?? EMPTY_STRING_SET,
+      config.primaryTrackIds,
+      config.ownerSensorRoleByTrackId,
+    ) === "linked-3d",
+  );
+}
+
 function cn(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
@@ -266,12 +281,24 @@ export function AIInspectorPanel({
   attrCollapsed: attrCollapsedProp,
   onToggleAttrCollapsed,
   isVideoTask,
+  isSceneTask = false,
   aiSectionCollapsed = false,
   onToggleAiSection,
   manualSectionCollapsed = false,
   onToggleManualSection,
   multimodal = null,
 }: AIInspectorPanelProps) {
+  const manualBoxes = useMemo(
+    () =>
+      isSceneTask
+        ? userBoxes.filter(
+            (box) =>
+              shouldShowInManualAnnotationSection(box, false, true) ||
+              isLinkedCameraMember(box, multimodal),
+          )
+        : userBoxes,
+    [isSceneTask, multimodal, userBoxes],
+  );
   const selSet =
     selectedIds && selectedIds.length > 0
       ? new Set(selectedIds)
@@ -403,7 +430,7 @@ export function AIInspectorPanel({
       <BoxesList
         aiBoxes={aiBoxes}
         predictionSourceFilter={predictionSourceFilter}
-        userBoxes={userBoxes}
+        userBoxes={manualBoxes}
         orphanUserBoxIds={orphanUserBoxIds}
         rasterMaskStatusById={rasterMaskStatusById}
         onRetryRasterMask={onRetryRasterMask}
@@ -2078,6 +2105,7 @@ function BoxesList({
                       const entry = orderedUserBoxes[vItem.index];
                       if (!entry) return null;
                       const { box, depth } = entry;
+                      const linkedCameraMember = isLinkedCameraMember(box, multimodal);
                       const isExpandedManual =
                         multiCount <= 1 && selSet.has(box.id) && selSet.size === 1;
                       const meta = isExpandedManual
@@ -2114,18 +2142,7 @@ function BoxesList({
                                   ? (cameraNameByRole.get(box.sensor_role) ?? box.sensor_role)
                                   : null
                               }
-                              ownershipLabel={
-                                box.sensor_role &&
-                                multimodal &&
-                                resolveCamera2DOwnershipKind(
-                                  box,
-                                  multimodal.primarySceneTrackIds ?? EMPTY_STRING_SET,
-                                  multimodal.primaryTrackIds,
-                                  multimodal.ownerSensorRoleByTrackId,
-                                ) === "linked-3d"
-                                  ? "3D 联动"
-                                  : null
-                              }
+                              ownershipLabel={linkedCameraMember ? "3D 联动" : null}
                               calibrationStale={box.calibration_stale === true}
                               rasterMaskStatus={rasterMaskStatusById?.get(box.id)}
                               onRetryRasterMask={
@@ -2145,16 +2162,7 @@ function BoxesList({
                                 !readOnly &&
                                 !box.is_locked &&
                                 onChangeUserBoxClass &&
-                                !(
-                                  box.sensor_role &&
-                                  multimodal &&
-                                  resolveCamera2DOwnershipKind(
-                                    box,
-                                    multimodal.primarySceneTrackIds ?? EMPTY_STRING_SET,
-                                    multimodal.primaryTrackIds,
-                                    multimodal.ownerSensorRoleByTrackId,
-                                  ) === "linked-3d"
-                                )
+                                !linkedCameraMember
                                   ? () => onChangeUserBoxClass(box.id)
                                   : undefined
                               }

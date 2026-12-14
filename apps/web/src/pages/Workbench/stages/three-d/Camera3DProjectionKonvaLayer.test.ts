@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SensorCalibration } from "@/types";
 import type { SceneBox } from "./PointCloudScene";
 import {
+  pickProjectedBox,
   projectBoxesToCameraPixels,
   projectPointCloudToCameraPixels,
   resolveLiveProjectedWireframes,
@@ -54,6 +55,21 @@ describe("Camera3DProjectionKonvaLayer coordinate projection", () => {
     expect(Math.max(...allY)).toBeCloseTo(expectedNearBottom, 4);
     expect(wf.labelAnchor?.x).toBeCloseTo(expectedNearLeft, 4);
     expect(wf.labelAnchor?.y).toBeCloseTo(expectedNearTop, 4);
+  });
+
+  it("picks the smallest overlapping projection and ignores empty corners outside its silhouette", () => {
+    const wires = projectBoxesToCameraPixels(
+      [
+        makeSceneBox({ id: "small", size: [1, 1, 1] }),
+        makeSceneBox({ id: "large", rotation: [0, 0, Math.PI / 4] }),
+      ],
+      PINHOLE_CALIBRATION,
+      new Set(),
+    );
+    expect(pickProjectedBox(wires, 640, 360)).toBe("small");
+    expect(pickProjectedBox(wires, 740, 360)).toBe("large");
+    expect(pickProjectedBox(wires, 770, 490)).toBeNull();
+    expect(pickProjectedBox([], 640, 360)).toBeNull();
   });
 
   it("culls 3D boxes completely behind the camera", () => {

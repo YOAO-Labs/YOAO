@@ -125,6 +125,7 @@ export interface Camera2DStageProps {
   onOpenProjectToolSettings?: () => void;
   selected2DIds: string[];
   onSelect2DIds: (ids: string[]) => void;
+  onSelect3DBox?: (id: string) => void;
   onCursorMove?: (pt: { x: number; y: number } | null) => void;
   primarySceneTrackIds?: ReadonlySet<string>;
   primaryTrackIds?: ReadonlySet<string>;
@@ -209,6 +210,7 @@ function Camera2DStageImpl({
   onOpenProjectToolSettings,
   selected2DIds,
   onSelect2DIds,
+  onSelect3DBox,
   onCursorMove,
   primarySceneTrackIds = EMPTY_STRING_SET,
   primaryTrackIds,
@@ -1179,9 +1181,22 @@ function Camera2DStageImpl({
     });
   }, []);
 
+  const pickProjection = useRef<((x: number, y: number) => string | null) | null>(null);
+  const handleSelectProjection = useCallback(
+    (x: number, y: number) => {
+      if (!onSelect3DBox || !effectiveShow3D || playbackActive || seedMode) return false;
+      const id = pickProjection.current?.(x, y);
+      if (!id) return false;
+      onSelect3DBox(id);
+      return true;
+    },
+    [effectiveShow3D, onSelect3DBox, playbackActive, seedMode],
+  );
+
   const projectionLayer = useMemo(
     () => (
       <Camera3DProjectionKonvaLayer
+        pickRef={pickProjection}
         calibration={camera.calibration}
         boxes={sceneBoxes}
         highlightedIds={highlighted3DBoxIds}
@@ -1650,6 +1665,7 @@ function Camera2DStageImpl({
           keypointSchema={keypointSchema}
           projectRenderingConfig={projectRenderingConfig}
           underlayLayers={projectionLayer}
+          onSelectUnderlay={handleSelectProjection}
           overlayLayers={seedOverlayLayer}
           overlay={
             showMinimap && stageGeom.imgW > 0 && stageGeom.vpSize.w > 0 ? (
@@ -1771,6 +1787,7 @@ export const Camera2DStage = memo(Camera2DStageImpl, (prev, next) => {
     prev.recentClasses === next.recentClasses &&
     prev.boxPlaceClass === next.boxPlaceClass &&
     prev.selected2DIds === next.selected2DIds &&
+    prev.onSelect3DBox === next.onSelect3DBox &&
     prev.primarySceneTrackIds === next.primarySceneTrackIds &&
     prev.primaryTrackIds === next.primaryTrackIds &&
     prev.ownerSensorRoleByTrackId === next.ownerSensorRoleByTrackId &&

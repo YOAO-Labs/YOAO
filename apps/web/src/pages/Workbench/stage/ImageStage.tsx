@@ -199,6 +199,7 @@ interface ImageStageProps {
   onStageGeometry?: (g: { imgW: number; imgH: number; vpSize: { w: number; h: number } }) => void;
   overlay?: React.ReactNode;
   underlayLayers?: React.ReactNode;
+  onSelectUnderlay?: (imageX: number, imageY: number) => boolean;
   overlayLayers?: React.ReactNode;
   cssImageFilterOverride?: string | null;
   polygonDraft?: PolygonDraftHandle;
@@ -316,6 +317,7 @@ export function ImageStage({
   onStageGeometry,
   overlay,
   underlayLayers,
+  onSelectUnderlay,
   overlayLayers,
   cssImageFilterOverride,
   polygonDraft,
@@ -856,6 +858,14 @@ export function ImageStage({
         pickTopRasterMaskAt(displayedPredictionMaskRecords, pt);
       if (hit) {
         onSelectBox(hit.id, { shift: e.evt.shiftKey });
+        return;
+      }
+      if (
+        e.evt.button === 0 &&
+        !pendingDrawing &&
+        isNormalizedImagePoint(pt) &&
+        onSelectUnderlay?.(pt.x * imgW, pt.y * imgH)
+      ) {
         return;
       }
     }
