@@ -1044,7 +1044,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect(sheet.getByText("Revision 1", { exact: true })).toBeVisible();
   });
 
-  test("选中框 → Q 一键贴合 → 即时 PATCH 落库", async ({ page, seed }) => {
+  test("选中框 → Q 下降 → Z 一键贴合 → 即时 PATCH 落库", async ({ page, seed }) => {
     const data = await seed.owned();
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
@@ -1080,11 +1080,21 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       await card.click({ position: { x: 12, y: 16 } });
     }
 
+    const before = await waitForPointCloudViewStable(page);
+    await page.keyboard.down("q");
+    try {
+      await expect
+        .poll(async () => (await readPointCloudViewState(page)).target[2])
+        .toBeLessThan(before.target[2]);
+    } finally {
+      await page.keyboard.up("q");
+    }
+
     const patchPromise = page.waitForRequest(
       (req) => req.method() === "PATCH" && /\/annotations\/[0-9a-f-]+/.test(req.url()),
       { timeout: 10_000 },
     );
-    await page.keyboard.press("q");
+    await page.keyboard.press("z");
     const patch = await patchPromise;
 
     const body = patch.postDataJSON() as { geometry?: { type?: string; center?: number[] } };
@@ -1092,7 +1102,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(Array.isArray(body.geometry?.center)).toBe(true);
   });
 
-  test("选中框 → W gizmo 拖拽 → setTransformHandler PATCH 落库", async ({ page, seed }) => {
+  test("选中框 → G gizmo 拖拽 → setTransformHandler PATCH 落库", async ({ page, seed }) => {
     const data = await seed.owned();
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
@@ -1108,7 +1118,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await page.getByRole("button", { name: "俯视" }).click();
     await page.waitForTimeout(400);
     await focusPointCloudBox(page, card);
-    await page.keyboard.press("w");
+    await page.keyboard.press("g");
 
     const patches: Array<{ geometry?: { type?: string; center?: number[] } }> = [];
     page.on("request", (r) => {

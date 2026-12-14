@@ -2122,25 +2122,11 @@ export function ThreeDWorkbench({
       if (key === "f" && e.shiftKey && !e.altKey) {
         e.preventDefault();
         handleFlipHeading();
-        return;
       }
-      if (key !== "q") return;
-      e.preventDefault();
-      if (e.shiftKey) handleFitSize();
-      else if (e.altKey) handleFitBottom();
-      else handleFitDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [
-    isThreeDSurfaceActive,
-    selectedId,
-    selectedPsrEditable,
-    handleFitSize,
-    handleFitBottom,
-    handleFitDefault,
-    handleFlipHeading,
-  ]);
+  }, [isThreeDSurfaceActive, selectedId, selectedPsrEditable, handleFlipHeading]);
 
   useEffect(() => {
     if (!isThreeDSurfaceActive || readOnly || (selectedIds.length === 0 && !selectedId)) return;
@@ -3432,6 +3418,7 @@ export function ThreeDWorkbench({
     selectedBox,
     selectedAnn,
     selectedPsrEditable,
+    fitBox: { size: handleFitSize, bottom: handleFitBottom, size_and_bottom: handleFitDefault },
     selectedTrackId,
     playbackTrackId,
     setDraftPsr,

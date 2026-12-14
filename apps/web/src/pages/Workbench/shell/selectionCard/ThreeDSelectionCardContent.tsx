@@ -330,34 +330,34 @@ export function ThreeDSelectionCardContent({
       {selectedPsrEditable && (
         <div className={SECTION_CLASS} data-floating-panel-no-drag>
           <div className="grid grid-cols-4 gap-1" role="group" aria-label="自动贴合">
-            <Tooltip name="贴合" side="top" hotkey="Q" desc="收尺寸 + 贴地">
+            <Tooltip name="贴合" side="top" hotkey="Z" desc="收尺寸 + 贴地">
               <Button
                 variant="default"
                 size="xs"
                 onClick={model.onFitDefault}
-                aria-keyshortcuts="Q"
+                aria-keyshortcuts="Z"
                 className="w-full justify-center"
               >
                 贴合
               </Button>
             </Tooltip>
-            <Tooltip name="只收尺寸" side="top" hotkey="Shift+Q">
+            <Tooltip name="只收尺寸" side="top" hotkey="Shift+Z">
               <Button
                 variant="default"
                 size="xs"
                 onClick={model.onFitSize}
-                aria-keyshortcuts="Shift+Q"
+                aria-keyshortcuts="Shift+Z"
                 className="w-full justify-center"
               >
                 收尺寸
               </Button>
             </Tooltip>
-            <Tooltip name="只贴地" side="top" hotkey="Alt+Q">
+            <Tooltip name="只贴地" side="top" hotkey="Alt+Z">
               <Button
                 variant="default"
                 size="xs"
                 onClick={model.onFitBottom}
-                aria-keyshortcuts="Alt+Q"
+                aria-keyshortcuts="Alt+Z"
                 className="w-full justify-center"
               >
                 贴地

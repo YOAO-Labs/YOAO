@@ -221,9 +221,16 @@ describe("3D Phase 0 键位与删除辅助规则", () => {
     expect(
       isReadOnlyBlockedThreeDKey({ key: "t", ctrlKey: false, metaKey: false, shiftKey: false }),
     ).toBe(true);
+    for (const key of "wasdqe") {
+      for (const shiftKey of [false, true]) {
+        expect(isReadOnlyBlockedThreeDKey({ key, ctrlKey: false, metaKey: false, shiftKey })).toBe(
+          false,
+        );
+      }
+    }
     expect(
-      isReadOnlyBlockedThreeDKey({ key: "w", ctrlKey: false, metaKey: false, shiftKey: false }),
-    ).toBe(false);
+      isReadOnlyBlockedThreeDKey({ key: "z", ctrlKey: false, metaKey: false, shiftKey: false }),
+    ).toBe(true);
   });
 
   it("selectDeletableThreeDAnnotations includes unlocked box_3d and point_mask_3d while excluding locked items", () => {

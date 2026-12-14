@@ -665,7 +665,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.selection.fit",
-    keys: ["Q"],
+    keys: ["Z"],
     desc: "3D：选中框自动拟合（收尺寸 + 贴地）",
     category: "selection",
     stages: ["threed"],
@@ -673,7 +673,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.selection.fitShrink",
-    keys: ["Shift", "Q"],
+    keys: ["Shift", "Z"],
     desc: "3D：选中框仅收尺寸",
     category: "selection",
     stages: ["threed"],
@@ -681,7 +681,7 @@ export const HOTKEYS: HotkeyDef[] = [
   },
   {
     id: "threed.selection.fitGround",
-    keys: ["Alt", "Q"],
+    keys: ["Alt", "Z"],
     desc: "3D：选中框仅贴地",
     category: "selection",
     stages: ["threed"],
@@ -728,6 +728,16 @@ export const HOTKEYS: HotkeyDef[] = [
     category: "canvas",
     stages: ["video"],
     note: "物理 Digit0 + Shift；避免与第十个类别键冲突",
+  },
+  {
+    id: "threed.view.fly",
+    keys: ["W", "A", "S", "D", "Q", "E"],
+    keysAlt: true,
+    desc: "3D：相机漫游",
+    category: "canvas",
+    stages: ["threed"],
+    applies: "3D 主视口",
+    note: "W/S 前后，A/D 左右，Q 下降，E 上升。按住 Shift 加速。",
   },
   {
     id: "threed.view.triZoomReset",

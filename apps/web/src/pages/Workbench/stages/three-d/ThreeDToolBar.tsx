@@ -167,8 +167,8 @@ export function ThreeDToolBar({
       },
       {
         id: "fit",
-        label: "一键贴合点云 (Q)",
-        shortLabel: "一键贴合 (Q)",
+        label: "一键贴合点云 (Z)",
+        shortLabel: "一键贴合 (Z)",
         icon: <Sparkles className="size-3.5" />,
         disabled: !canTransform,
         onSelect: onFitSizeAndBottom,
@@ -251,7 +251,7 @@ export function ThreeDToolBar({
                   disabled={!canTransform}
                   onClick={onFitSizeAndBottom}
                 >
-                  贴合 (Q)
+                  贴合 (Z)
                 </Button>
                 <Button
                   type="button"
@@ -260,7 +260,7 @@ export function ThreeDToolBar({
                   disabled={!canTransform}
                   onClick={onFitSize}
                 >
-                  收尺寸 (Shift+Q)
+                  收尺寸 (Shift+Z)
                 </Button>
                 <Button
                   type="button"
@@ -269,7 +269,7 @@ export function ThreeDToolBar({
                   disabled={!canTransform}
                   onClick={onFitBottom}
                 >
-                  贴地 (Alt+Q)
+                  贴地 (Alt+Z)
                 </Button>
                 <Button
                   type="button"

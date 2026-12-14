@@ -10,6 +10,7 @@ import {
 
 import type { AnnotationPayload, AnnotationUpdatePayload } from "@/api/tasks";
 import type { AnnotationResponse } from "@/types";
+import type { CuboidFitMode } from "../../engine-gpu/cuboidFitCompute";
 import { isWorkbenchInteractionBlocked } from "../../state/workbenchInteractionGuards";
 import {
   createAoiBoxAroundSelection,
@@ -45,6 +46,7 @@ export interface UseThreeDNavigationParams {
   selectedBox: SceneBox | null;
   selectedAnn: AnnotationResponse | null;
   selectedPsrEditable: boolean;
+  fitBox: Record<CuboidFitMode, () => void>;
   selectedTrackId: string | null;
   playbackTrackId: string | null;
   setDraftPsr: Dispatch<
@@ -73,6 +75,7 @@ export function useThreeDNavigation({
   selectedBox,
   selectedAnn,
   selectedPsrEditable,
+  fitBox,
   selectedTrackId,
   playbackTrackId,
   setDraftPsr,
@@ -237,12 +240,12 @@ export function useThreeDNavigation({
     setForm,
   ]);
 
-  const rightMouseHeldRef = useRef(false);
+  const activeFit = selectedBox && selectedPsrEditable ? fitBox : null;
+  const activeFitRef = useRef(activeFit);
+  activeFitRef.current = activeFit;
+
   useEffect(() => {
-    if (!keyboardEnabled) {
-      rightMouseHeldRef.current = false;
-      return;
-    }
+    if (!keyboardEnabled) return;
     const keys: FlyKeyState = {
       forward: false,
       backward: false,
@@ -293,15 +296,7 @@ export function useThreeDNavigation({
       keys.up = false;
       keys.down = false;
       keys.boost = false;
-      rightMouseHeldRef.current = false;
       stopLoop();
-    };
-
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 2) rightMouseHeldRef.current = true;
-    };
-    const onMouseUp = (e: MouseEvent) => {
-      if (e.button === 2) rightMouseHeldRef.current = false;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -316,15 +311,25 @@ export function useThreeDNavigation({
         return;
       }
 
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      keys.boost = e.shiftKey;
+      if (e.ctrlKey || e.metaKey) return;
       const k = e.key.toLowerCase();
+      if (k === "z") {
+        const fit = activeFitRef.current;
+        if (!fit || e.repeat) return;
+        e.preventDefault();
+        if (e.shiftKey) fit.size();
+        else if (e.altKey) fit.bottom();
+        else fit.size_and_bottom();
+        return;
+      }
+      if (e.altKey) return;
+      keys.boost = e.shiftKey;
       if (k === "w") keys.forward = true;
       else if (k === "s") keys.backward = true;
       else if (k === "a") keys.left = true;
       else if (k === "d") keys.right = true;
       else if (k === "e") keys.up = true;
-      else if (k === "q" && (!selectedPsrEditable || rightMouseHeldRef.current)) keys.down = true;
+      else if (k === "q") keys.down = true;
       else return;
       ensureLoop();
     };
@@ -341,20 +346,16 @@ export function useThreeDNavigation({
       if (!hasActiveFlyKey()) stopLoop();
     };
 
-    window.addEventListener("mousedown", onMouseDown);
-    window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", resetKeys);
     return () => {
       resetKeys();
-      window.removeEventListener("mousedown", onMouseDown);
-      window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", resetKeys);
     };
-  }, [keyboardEnabled, sceneRef, selectedPsrEditable]);
+  }, [keyboardEnabled, sceneRef]);
 
   const lastFollowedTargetRef = useRef<{
     trackKey: string;

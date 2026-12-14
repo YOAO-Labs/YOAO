@@ -118,8 +118,9 @@ describe("multimodal activeSurface hotkey isolation", () => {
     expect(byId.get("threed.canvas.switchSplitSurface")).toEqual(["Alt", "`"]);
   });
 
-  it("gates useThreeDNavigation global keydown handlers when keyboardEnabled is false", () => {
+  function renderNavigation(keyboardEnabled: boolean, selected: boolean) {
     const flyStep = vi.fn();
+    const fitBox = { size: vi.fn(), bottom: vi.fn(), size_and_bottom: vi.fn() };
     const setStandardView = vi.fn();
     const setAoiBox = vi.fn();
     const setAllowPitchRollGizmo = vi.fn();
@@ -156,7 +157,7 @@ describe("multimodal activeSurface hotkey isolation", () => {
     };
 
     const { rerender } = renderHook(
-      ({ keyboardEnabled }: { keyboardEnabled: boolean }) =>
+      ({ keyboardEnabled, selected, editable }) =>
         useThreeDNavigation({
           sceneRef,
           rendererStatus: null,
@@ -166,10 +167,11 @@ describe("multimodal activeSurface hotkey isolation", () => {
           axisConvention: "iso_8855",
           annotations: [],
           boxes: [selectedBox],
-          selectedId: "box-1",
-          selectedBox,
+          selectedId: selected ? selectedBox.id : null,
+          selectedBox: selected ? selectedBox : null,
           selectedAnn: null,
-          selectedPsrEditable: true,
+          selectedPsrEditable: editable,
+          fitBox,
           selectedTrackId: null,
           playbackTrackId: null,
           setDraftPsr,
@@ -178,8 +180,18 @@ describe("multimodal activeSurface hotkey isolation", () => {
           onToggleTriView,
           keyboardEnabled,
         }),
-      { initialProps: { keyboardEnabled: false } },
+      { initialProps: { keyboardEnabled, selected, editable: true } },
     );
+    return { rerender, flyStep, fitBox, onToggleTriView, setDraftPsr, setStandardView };
+  }
+
+  it("gates useThreeDNavigation global keydown handlers when keyboardEnabled is false", () => {
+    const { rerender, onToggleTriView, setDraftPsr, setStandardView, fitBox } = renderNavigation(
+      false,
+      true,
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+    expect(fitBox.size_and_bottom).not.toHaveBeenCalled();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", altKey: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", altKey: true }));
@@ -191,12 +203,76 @@ describe("multimodal activeSurface hotkey isolation", () => {
     expect(setDraftPsr).not.toHaveBeenCalled();
     expect(setStandardView).not.toHaveBeenCalled();
 
-    rerender({ keyboardEnabled: true });
+    rerender({ keyboardEnabled: true, selected: true, editable: true });
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", altKey: true }));
     window.dispatchEvent(new KeyboardEvent("keydown", { code: "Numpad7", key: "7" }));
     expect(onToggleTriView).toHaveBeenCalledTimes(1);
     expect(setStandardView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["w", "forward"],
+    ["a", "left"],
+    ["s", "backward"],
+    ["d", "right"],
+    ["q", "down"],
+    ["e", "up"],
+  ])("%s always flies %s regardless of box selection", (key, direction) => {
+    vi.useFakeTimers();
+    try {
+      const { rerender, flyStep, fitBox } = renderNavigation(true, false);
+      for (const selected of [false, true]) {
+        rerender({ keyboardEnabled: true, selected, editable: true });
+        for (const shiftKey of [false, true]) {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey }));
+          vi.advanceTimersByTime(20);
+          expect(flyStep).toHaveBeenCalledWith(
+            expect.objectContaining({ [direction]: true, boost: shiftKey }),
+            expect.any(Number),
+          );
+          window.dispatchEvent(new KeyboardEvent("keyup", { key }));
+          flyStep.mockClear();
+          vi.advanceTimersByTime(20);
+          expect(flyStep).not.toHaveBeenCalled();
+        }
+      }
+      expect(fitBox.size_and_bottom).not.toHaveBeenCalled();
+      expect(fitBox.size).not.toHaveBeenCalled();
+      expect(fitBox.bottom).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fits only an editable selection with Z and leaves undo and redo alone", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender, flyStep, fitBox } = renderNavigation(true, false);
+      const press = (options: KeyboardEventInit = {}) =>
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ...options }));
+      press();
+      rerender({ keyboardEnabled: true, selected: true, editable: false });
+      press();
+      rerender({ keyboardEnabled: true, selected: true, editable: true });
+      press({ ctrlKey: true });
+      press({ metaKey: true, shiftKey: true });
+      press({ key: "q", altKey: true });
+      expect(fitBox.size_and_bottom).not.toHaveBeenCalled();
+      expect(fitBox.size).not.toHaveBeenCalled();
+      expect(fitBox.bottom).not.toHaveBeenCalled();
+      press();
+      press({ repeat: true });
+      press({ key: "Z", shiftKey: true });
+      press({ altKey: true });
+      vi.advanceTimersByTime(20);
+      expect(flyStep).not.toHaveBeenCalled();
+      expect(fitBox.size_and_bottom).toHaveBeenCalledTimes(1);
+      expect(fitBox.size).toHaveBeenCalledTimes(1);
+      expect(fitBox.bottom).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
