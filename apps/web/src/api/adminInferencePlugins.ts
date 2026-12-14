@@ -4,6 +4,8 @@ import type {
   InferencePluginSummary,
   ManagedModelCompatibility,
   PluginActivateRequest,
+  PluginAssetApprovalState,
+  PluginAssetApprovalUpdate,
   PluginInstallation,
   PluginInstallationCommand,
   PluginInstallationResponse,
@@ -21,6 +23,8 @@ export type {
   InferencePluginSummary,
   ManagedModelCompatibility,
   PluginActivateRequest,
+  PluginAssetApprovalState,
+  PluginAssetApprovalUpdate,
   PluginInstallation,
   PluginInstallationCommand,
   PluginInstallationResponse,
@@ -77,6 +81,15 @@ export const adminInferencePluginsApi = {
     apiClient.silentPost<PluginInstallationResponse>(
       `/admin/ml-integrations/plugins/installations/${id}/cancel-prepared`,
       { expected_revision: expectedRevision } satisfies PluginInstallationCommand,
+    ),
+  getAssets: (id: string) =>
+    apiClient.get<PluginAssetApprovalState>(
+      `/admin/ml-integrations/plugins/installations/${id}/assets`,
+    ),
+  setAssets: (id: string, payload: PluginAssetApprovalUpdate) =>
+    apiClient.put<PluginAssetApprovalState>(
+      `/admin/ml-integrations/plugins/installations/${id}/assets`,
+      payload,
     ),
 };
 

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NotificationPreferenceItem } from "@/api/notifications";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useInRouterContext } from "react-router-dom";
+import type { NotificationPreferenceItem, NotificationPreferencePatch } from "@/api/notifications";
+import {
+  notificationChannelsApi,
+  type UserNotificationChannelOut,
+} from "@/api/notificationChannels";
 import {
   useNotificationPreferences,
   useUpdateNotificationPreference,
@@ -56,7 +62,7 @@ const PREFERENCE_GROUPS: { key: string; label: string; match: (type: string) => 
   { key: "account", label: "账号事件", match: (t) => t.startsWith("user.") },
 ];
 
-type PreferencePatch = { in_app?: boolean; toast?: boolean };
+type PreferencePatch = NotificationPreferencePatch;
 
 function notificationCategoryMatchesQuery(query: string): boolean {
   return !!query && ("通知".includes(query) || "通知偏好".includes(query));
@@ -78,13 +84,21 @@ export function notificationPreferencesMatchQuery(
 
 interface PreferenceRowProps {
   item: NotificationPreferenceItem;
+  boundActiveChannels: UserNotificationChannelOut[];
   pending: PreferencePatch | undefined;
   failure: PreferencePatch | undefined;
   saving: boolean;
   onChange: (item: NotificationPreferenceItem, patch: PreferencePatch) => void;
 }
 
-function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceRowProps) {
+function PreferenceRow({
+  item,
+  boundActiveChannels,
+  pending,
+  failure,
+  saving,
+  onChange,
+}: PreferenceRowProps) {
   const inApp = pending?.in_app ?? item.in_app;
   const toast = pending?.toast ?? item.toast;
   const label = notificationTypeLabel(item.type);
@@ -112,7 +126,7 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
         {saving ? (
           <span className="text-xs text-muted-foreground" role="status">
             保存中…
@@ -148,6 +162,40 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
             弹出提示
           </span>
         </label>
+        {boundActiveChannels.map((ch) => {
+          const checked =
+            pending?.external_channels?.[ch.channel_id] ??
+            item.external_channels?.[ch.channel_id] ??
+            false;
+          return (
+            <label
+              key={ch.channel_id}
+              className={`inline-flex items-center gap-1.5 ${inApp ? "cursor-pointer" : "cursor-not-allowed"}`}
+              title={
+                inApp
+                  ? `通过外部渠道「${ch.display_name}」推送该类事件`
+                  : "先开启接收通知才能启用外部渠道推送"
+              }
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={saving || !inApp}
+                aria-label={`${label} ${ch.display_name}`}
+                onChange={(e) =>
+                  onChange(item, {
+                    external_channels: { [ch.channel_id]: e.target.checked },
+                  })
+                }
+              />
+              <span
+                className={`text-xs workbench:text-sm ${inApp ? "text-muted-foreground" : "text-muted-foreground/60"}`}
+              >
+                {ch.display_name}
+              </span>
+            </label>
+          );
+        })}
       </div>
     </div>
   );
@@ -155,11 +203,28 @@ function PreferenceRow({ item, pending, failure, saving, onChange }: PreferenceR
 
 export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: string }) {
   const userId = useAuthStore((s) => s.user?.id);
+  const inRouter = useInRouterContext();
   const prefsQ = useNotificationPreferences();
   const updatePref = useUpdateNotificationPreference();
+  const channelsQ = useQuery({
+    queryKey: ["notification-channels", "user", userId ?? null],
+    queryFn: () => notificationChannelsApi.listUserChannels(),
+    enabled: !!userId,
+    staleTime: 30_000,
+    retry: false,
+  });
   const [pendingByType, setPendingByType] = useState<Record<string, PreferencePatch>>({});
   const [failureByType, setFailureByType] = useState<Record<string, PreferencePatch>>({});
   const sessionRef = useRef(0);
+
+  const boundChannels = useMemo(
+    () => (channelsQ.data ?? []).filter((ch) => ch.bound),
+    [channelsQ.data],
+  );
+  const boundActiveChannels = useMemo(
+    () => boundChannels.filter((ch) => ch.status === "active"),
+    [boundChannels],
+  );
 
   useEffect(() => {
     setPendingByType({});
@@ -236,12 +301,62 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
     );
   }
 
+  const manageChannelsLink = inRouter ? (
+    <Link
+      to="/plugins?cat=notification_channel"
+      className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
+    >
+      在插件市场管理外部渠道
+    </Link>
+  ) : (
+    <a
+      href="/plugins?cat=notification_channel"
+      className="font-medium text-primary underline underline-offset-2 hover:text-primary/80"
+    >
+      在插件市场管理外部渠道
+    </a>
+  );
+
   return (
     <div data-testid="notification-preferences-panel">
       <p className="mb-2 text-xs text-muted-foreground">
         设置随账号同步，适用于主界面及所有标注、审核工作台。关闭接收后新事件不再保存或推送；
         弹出提示只影响可见页面中的瞬时提醒，不影响通知列表与角标。
       </p>
+      <div
+        data-testid="notification-external-channels-summary"
+        className="mb-3 flex flex-wrap items-center justify-between gap-2 border-y border-border py-2 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          <span className="font-medium text-foreground">已绑定外部通知渠道：</span>
+          {channelsQ.isPending ? (
+            <span>正在加载渠道…</span>
+          ) : boundChannels.length === 0 ? (
+            <span>暂未绑定外部渠道</span>
+          ) : (
+            boundChannels.map((ch) => (
+              <span
+                key={ch.channel_id}
+                className="inline-flex items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 leading-none text-foreground"
+              >
+                <span>{ch.display_name}</span>
+                <span
+                  className={
+                    ch.status !== "active"
+                      ? "text-status-warning"
+                      : ch.verified_at
+                        ? "text-status-positive"
+                        : "text-muted-foreground"
+                  }
+                >
+                  {ch.status !== "active" ? "已停用" : ch.verified_at ? "已验证" : "待验证"}
+                </span>
+              </span>
+            ))
+          )}
+        </div>
+        {manageChannelsLink}
+      </div>
       {matched.length === 0 ? (
         <p className="py-4 text-sm text-muted-foreground">没有匹配的通知类型。</p>
       ) : (
@@ -262,6 +377,7 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
                   <PreferenceRow
                     key={item.type}
                     item={item}
+                    boundActiveChannels={boundActiveChannels}
                     pending={pendingByType[item.type]}
                     failure={failureByType[item.type]}
                     saving={!!pendingByType[item.type]}

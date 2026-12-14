@@ -13,6 +13,7 @@ export const ROLE_PAGE_ACCESS: Record<UserRole, PageKey[]> = {
     "training",
     "audit",
     "bugs",
+    "plugins",
     "settings",
     "project-templates",
     "admin-people",
@@ -31,14 +32,23 @@ export const ROLE_PAGE_ACCESS: Record<UserRole, PageKey[]> = {
     "model-market",
     "training",
     "bugs",
+    "plugins",
     "settings",
     "project-templates",
     "admin-people",
     "admin-health",
     "my-performance",
   ],
-  employee: ["dashboard", "annotate", "review", "datasets", "settings", "my-performance"],
-  viewer: ["dashboard", "datasets", "settings"],
+  employee: [
+    "dashboard",
+    "annotate",
+    "review",
+    "datasets",
+    "plugins",
+    "settings",
+    "my-performance",
+  ],
+  viewer: ["dashboard", "datasets", "plugins", "settings"],
 };
 
 export type Permission =

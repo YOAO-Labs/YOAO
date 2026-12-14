@@ -1,3 +1,4 @@
+import re
 from typing import Annotated, Any, Literal
 from pydantic import (
     BaseModel,
@@ -456,6 +457,100 @@ class OnboardingPreferences(BaseModel):
     projects: dict[str, OnboardingProjectState] = Field(default_factory=dict)
 
 
+_PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
+_THEME_TOKEN_NAME_RE = re.compile(r"^--sc-[a-z0-9]+(?:-[a-z0-9]+)*$")
+_THEME_SAFE_VALUE_RE = re.compile(
+    r"^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch)\([0-9a-zA-Z.,%/\s+-]{1,80}\)|[0-9]{1,4}(?:\.[0-9]{1,4})?(?:px|rem|em|%)|0)$"
+)
+_THEME_FORBIDDEN_SUBSTRINGS = (
+    "url(",
+    "expression(",
+    "javascript:",
+    ";",
+    "{",
+    "}",
+    "<",
+    ">",
+    "@import",
+)
+
+
+def validate_theme_tokens_map(
+    raw: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """Validate yoao-theme/v1 { light?: { --sc-*: val }, dark?: { --sc-*: val } }."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("theme tokens must define at least one mode (light or dark)")
+    cleaned: dict[str, dict[str, str]] = {}
+    for mode, tokens in raw.items():
+        if mode not in ("light", "dark"):
+            raise ValueError(f"unsupported theme mode: {mode}")
+        if not isinstance(tokens, dict) or not (1 <= len(tokens) <= 256):
+            raise ValueError(f"theme mode {mode} must define 1..256 tokens")
+        mode_out: dict[str, str] = {}
+        for name, value in tokens.items():
+            if not isinstance(name, str) or not _THEME_TOKEN_NAME_RE.fullmatch(name):
+                raise ValueError(f"invalid semantic token name: {name}")
+            if not isinstance(value, str):
+                raise ValueError(f"invalid value for token {name}")
+            stripped = value.strip()
+            if not stripped or len(stripped) > 128:
+                raise ValueError(f"invalid value length for token {name}")
+            lowered = stripped.lower()
+            if any(bad in lowered for bad in _THEME_FORBIDDEN_SUBSTRINGS):
+                raise ValueError(f"forbidden CSS construct in token {name}")
+            if not _THEME_SAFE_VALUE_RE.fullmatch(stripped):
+                raise ValueError(f"unsupported CSS value for token {name}")
+            mode_out[name] = stripped
+        cleaned[mode] = mode_out
+    return cleaned
+
+
+class CustomThemePluginPreference(BaseModel):
+    """用户通过 URL 检出并安装的纯声明式主题插件（yoao-theme/v1）。"""
+
+    model_config = {"extra": "forbid"}
+
+    plugin_id: str = Field(
+        min_length=1, max_length=128, pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    )
+    version: str = Field(min_length=1, max_length=64)
+    display_name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=280)
+    publisher: str = Field(min_length=1, max_length=128)
+    license: str = Field(min_length=1, max_length=64)
+    homepage: str | None = Field(default=None, max_length=255)
+    source_url: str = Field(min_length=1, max_length=512)
+    content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    base_appearance: Literal["light", "dark"]
+    tokens: dict[str, dict[str, str]]
+    readme_markdown: str = Field(default="", max_length=65536)
+    icon_data_url: str | None = Field(default=None, max_length=92_000)
+
+    @field_validator("tokens")
+    @classmethod
+    def _validate_tokens(
+        cls, value: dict[str, dict[str, str]]
+    ) -> dict[str, dict[str, str]]:
+        return validate_theme_tokens_map(value)
+
+    @field_validator("icon_data_url")
+    @classmethod
+    def _validate_icon_data_url(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        allowed_prefixes = (
+            "data:image/png;base64,",
+            "data:image/webp;base64,",
+            "data:image/svg+xml;base64,",
+        )
+        if not value.startswith(allowed_prefixes):
+            raise ValueError(
+                "icon_data_url must be a base64 PNG, WebP, or sanitized SVG data URL"
+            )
+        return value
+
+
 class UIPreferences(BaseModel):
     """全局 UI 偏好（工作台之外）；跟随账号跨设备。
 
@@ -467,6 +562,30 @@ class UIPreferences(BaseModel):
     theme: Literal["light", "dark", "system"] = "system"
     secondary_bar_hidden: bool = False
     changelog_seen_version: str = ""
+    active_theme_plugin: str | None = Field(
+        default=None, max_length=128, pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    )
+    installed_frontend_plugins: list[str] = Field(default_factory=list, max_length=64)
+    custom_url_plugins: list[CustomThemePluginPreference] = Field(
+        default_factory=list, max_length=32
+    )
+
+    @field_validator("installed_frontend_plugins")
+    @classmethod
+    def _validate_installed_frontend_plugins(cls, value: list[str]) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            if (
+                not isinstance(item, str)
+                or len(item) > 128
+                or not _PLUGIN_ID_RE.fullmatch(item)
+            ):
+                raise ValueError(f"invalid frontend plugin id: {item!r}")
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
 
 
 class UserPreferences(BaseModel):

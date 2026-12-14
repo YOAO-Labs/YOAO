@@ -43,7 +43,8 @@
     "mask:packed-cpu-bench": "node scripts/benchmark-mask-packed-cpu.mjs",
     "mask:webgpu-operation-bench": "node scripts/benchmark-mask-webgpu-operation.mjs",
     "mask:webgpu-separable-bench": "node scripts/benchmark-mask-webgpu-separable.mjs",
-    "gen:avatars": "node scripts/gen-pixel-avatars.mjs"
+    "gen:avatars": "node scripts/gen-pixel-avatars.mjs",
+    "sync:official-plugins": "node scripts/sync-official-plugins.mjs"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",

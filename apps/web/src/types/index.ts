@@ -628,6 +628,7 @@ export type PageKey =
   | "training"
   | "audit"
   | "bugs"
+  | "plugins"
   | "settings"
   | "project-templates"
   | "admin-people"

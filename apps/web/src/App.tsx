@@ -139,6 +139,10 @@ const BugReportDrawer = lazy(() =>
 const SettingsPage = lazy(() =>
   import("@/pages/Settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
+const PluginMarketPage = lazy(() =>
+  import("@/pages/PluginMarket/PluginMarketPage").then((m) => ({ default: m.PluginMarketPage })),
+);
+import { ActiveThemePluginHost } from "@/pages/PluginMarket/ActiveThemePluginHost";
 const ModelMarketPage = lazy(() =>
   import("@/pages/ModelMarket/ModelMarketPage").then((m) => ({ default: m.ModelMarketPage })),
 );
@@ -361,6 +365,7 @@ export function App() {
     <DiscussionDraftProvider {...discussionSession}>
       <DecisionQueueAuthBoundary />
       <WhatsNewDialog />
+      <ActiveThemePluginHost />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -661,6 +666,14 @@ export function App() {
           >
             <Route path="new" element={<TrainingCreatePage />} />
           </Route>
+          <Route
+            path="/plugins"
+            element={
+              <RequirePagePermission pageKey="plugins">
+                <PluginMarketPage />
+              </RequirePagePermission>
+            }
+          />
           <Route
             path="/project-templates"
             element={

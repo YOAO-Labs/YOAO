@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 804,
+  "operation_count": 806,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -13129,6 +13129,38 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/plugins/catalog-status",
+      "method": "GET",
+      "path": "/api/v1/plugins/catalog-status",
+      "operation_id": "get_plugin_catalog_status_api_v1_plugins_catalog_status_get",
+      "summary": "Get Plugin Catalog Status",
+      "description": "Return desensitized enabled/registered status for platform plugins across all 4 domains.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Get Plugin Catalog Status Api V1 Plugins Catalog Status Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PublicPluginCatalogStatusItem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/point-cloud-quality/issues/{issue_id}",
@@ -41090,6 +41122,54 @@
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/plugins/inspect-url",
+      "method": "POST",
+      "path": "/api/v1/plugins/inspect-url",
+      "operation_id": "inspect_third_party_plugin_url_api_v1_plugins_inspect_url_post",
+      "summary": "Inspect Third Party Plugin Url",
+      "description": "Offline-safe preflight inspection of a third-party plugin repository or manifest URL.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUrlInspectResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUrlInspectRequest"
             }
           }
         }

@@ -1,0 +1,927 @@
+"""Offline-safe URL preflight inspector for YOAO third-party plugin manifests."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import ipaddress
+import json
+import math
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+import httpx
+from pydantic import BaseModel, Field
+
+from app.modules.identity.preference_models import validate_theme_tokens_map
+
+EXTENSION_MANIFEST_SCHEMA = "yoao-extension-manifest/v1"
+MAX_MANIFEST_BYTES = 65_536
+MAX_TOKENS_BYTES = 65_536
+MAX_README_BYTES = 262_144
+MAX_LICENSE_BYTES = 32_768
+MAX_ICON_BYTES = 65_536
+
+_UNSAFE_SVG_RE = re.compile(
+    r"(?:<\s*(?:script|foreignobject|iframe|object|embed|meta)\b"
+    r"|\bon[a-z]+\s*="
+    r"|javascript\s*:"
+    r"|(?:xlink:)?href\s*=\s*['\"]\s*(?:https?:|//|javascript:)"
+    r"|url\s*\(\s*['\"]?\s*(?:https?:|//))",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_and_encode_icon(
+    raw_bytes: bytes, path_hint: str
+) -> tuple[str | None, str]:
+    """Validate and base64-encode a plugin icon (PNG/WebP/sanitized SVG, <= 64 KB)."""
+    if not raw_bytes:
+        return None, "图标文件为空"
+    if len(raw_bytes) > MAX_ICON_BYTES:
+        return None, f"图标体积 {len(raw_bytes)}B 超过 64KB 上限"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return f"data:image/png;base64,{b64}", "PNG 图标（已通过魔数与 64KB 上限校验）"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return (
+            f"data:image/webp;base64,{b64}",
+            "WebP 图标（已通过魔数与 64KB 上限校验）",
+        )
+    if path_hint.lower().endswith(".svg"):
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, "SVG 图标不是有效 UTF-8 文本"
+        stripped = text.lstrip()
+        if "<svg" not in stripped[:512].lower():
+            return None, "SVG 图标缺少 <svg> 根元素"
+        if _UNSAFE_SVG_RE.search(text):
+            return None, "SVG 图标包含脚本、事件处理器或外链引用，已被安全拦截"
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return (
+            f"data:image/svg+xml;base64,{b64}",
+            "SVG 图标（已通过静态安全清洗与 64KB 上限校验）",
+        )
+    return None, "仅允许 PNG、WebP 或安全清洗后的 SVG 图标"
+
+
+_PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
+_OCI_DIGEST_RE = re.compile(
+    r"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$"
+)
+_CREDENTIAL_URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+(?::[^/\s@]*)?@")
+_GITHUB_SHORTHAND_RE = re.compile(
+    r"^github:([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)(?:@([a-zA-Z0-9_./-]+))?$"
+)
+_NUMERIC_HOST_RE = re.compile(
+    r"^(?:[0-9]+|0[xX][0-9a-fA-F]+)(?:\.(?:[0-9]+|0[xX][0-9a-fA-F]+)){0,3}$"
+)
+_SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
+
+_PROTOCOL_BY_POINT: dict[str, str] = {
+    "inference": "yoao-inference/v2",
+    "trainer": "yoao-trainer/v1",
+    "notification_channel": "yoao-notification-channel/v1",
+    "format_adapter": "yoao-format-adapter/v1",
+    "theme": "yoao-theme/v1",
+}
+
+_CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
+    "inference": frozenset(
+        {
+            "inference",
+            "detection",
+            "segmentation",
+            "interactive",
+            "video_tracking",
+            "ocr",
+            "classification",
+            "obb",
+            "pose",
+            "doc_layout",
+            "managed_models",
+            "managed_evaluation",
+        }
+    ),
+    "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
+    "notification_channel": frozenset({"deliver", "verify_address"}),
+    "format_adapter": frozenset({"import", "export"}),
+    "theme": frozenset({"light", "dark"}),
+}
+
+_TOP_LEVEL_MANIFEST_KEYS = frozenset(
+    {
+        "manifest_schema",
+        "extension_point",
+        "plugin_id",
+        "version",
+        "display_name",
+        "description",
+        "homepage",
+        "publisher",
+        "license",
+        "protocol_version",
+        "entrypoint",
+        "capabilities",
+        "resource",
+        "extension",
+        "artifact",
+        "icon",
+    }
+)
+
+
+class DetectedPluginFileOut(BaseModel):
+    path: str
+    role_label: str
+    required: bool
+    status: Literal["valid", "missing", "invalid"]
+    size_bytes: int = 0
+    detail: str
+
+
+class InspectedManifestSummaryOut(BaseModel):
+    manifest_schema: str
+    extension_point: Literal[
+        "inference", "trainer", "notification_channel", "format_adapter", "theme"
+    ]
+    plugin_id: str
+    version: str
+    display_name: str
+    description: str
+    homepage: str | None = None
+    publisher: str
+    license: str
+    protocol_version: str
+    capabilities: list[str]
+    artifact: str | None = None
+    icon: str | None = None
+    extension: dict[str, Any] = Field(default_factory=dict)
+
+
+class PluginUrlInspectResponse(BaseModel):
+    ok: bool
+    error_code: str | None = None
+    title: str | None = None
+    message: str | None = None
+    recovery_hint: str | None = None
+    source_url: str
+    normalized_source: str | None = None
+    pinned_ref: str | None = None
+    content_hash: str | None = None
+    execution: Literal["data", "container", "direct", "local_process"] | None = None
+    needs_approval: bool = True
+    approval_fingerprint: str | None = None
+    execution_summary: str | None = None
+    grants: list[str] = Field(default_factory=list)
+    files: list[DetectedPluginFileOut] = Field(default_factory=list)
+    manifest: InspectedManifestSummaryOut | None = None
+    raw_manifest_json: str | None = None
+    readme_markdown: str | None = None
+    theme_tokens: dict[str, dict[str, str]] | None = None
+    icon_data_url: str | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedSourceLayout:
+    normalized_source: str
+    pinned_ref: str
+    raw_base_urls: tuple[str, ...]
+
+
+UrlFetcher = Callable[[str, int], Awaitable[tuple[int, bytes]]]
+
+
+def is_forbidden_public_host(hostname: str) -> bool:
+    """Reject localhost, private/link-local/reserved IPs, and numeric IP aliases."""
+    cleaned = hostname.strip().lower().rstrip(".")
+    if not cleaned or cleaned == "localhost" or cleaned.endswith(".localhost"):
+        return True
+    stripped_v6 = (
+        cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
+    )
+    try:
+        ip = ipaddress.ip_address(stripped_v6)
+    except ValueError:
+        if _NUMERIC_HOST_RE.fullmatch(cleaned):
+            return True
+        return False
+    return not ip.is_global
+
+
+def _validate_safe_relative_path(raw: str) -> str:
+    if (
+        not isinstance(raw, str)
+        or not raw
+        or "\\" in raw
+        or PurePosixPath(raw).is_absolute()
+        or any(part in ("", ".", "..") for part in raw.split("/"))
+    ):
+        raise ValueError(f"Non-canonical relative file path: {raw!r}")
+    return raw
+
+
+def _loads_strict_json(raw: bytes, *, max_bytes: int, label: str) -> dict[str, Any]:
+    if len(raw) > max_bytes:
+        raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+    text = raw.decode("utf-8")
+
+    def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{label} contains duplicate key: {key}")
+            out[key] = value
+        return out
+
+    def _reject_non_finite(token: str) -> Any:
+        raise ValueError(f"{label} contains non-finite number: {token}")
+
+    parsed = json.loads(
+        text,
+        object_pairs_hook=_reject_duplicates,
+        parse_constant=_reject_non_finite,
+    )
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{label} must contain a JSON object")
+    return parsed
+
+
+def _check_printable_text(value: Any, *, max_len: int, label: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a string")
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > max_len
+        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+    ):
+        raise ValueError(f"{label} must be 1..{max_len} printable characters")
+    return cleaned
+
+
+def validate_extension_manifest_v1(
+    parsed: dict[str, Any],
+) -> InspectedManifestSummaryOut:
+    """Validate manifest.json strictly against yoao-extension-manifest/v1."""
+    extra = set(parsed.keys()) - _TOP_LEVEL_MANIFEST_KEYS
+    if extra:
+        raise ValueError(
+            f"manifest contains unexpected key(s): {', '.join(sorted(extra))}"
+        )
+    if parsed.get("manifest_schema") != EXTENSION_MANIFEST_SCHEMA:
+        raise ValueError(f"manifest_schema must be {EXTENSION_MANIFEST_SCHEMA}")
+
+    point = parsed.get("extension_point")
+    if point not in _PROTOCOL_BY_POINT:
+        raise ValueError(f"unsupported extension_point: {point!r}")
+
+    plugin_id = parsed.get("plugin_id")
+    if (
+        not isinstance(plugin_id, str)
+        or len(plugin_id) > 128
+        or not _PLUGIN_ID_RE.fullmatch(plugin_id)
+    ):
+        raise ValueError("plugin_id must match ^[a-z0-9]+(?:[._-][a-z0-9]+)*$ (1..128)")
+
+    version = _check_printable_text(parsed.get("version"), max_len=128, label="version")
+    publisher = _check_printable_text(
+        parsed.get("publisher"), max_len=255, label="publisher"
+    )
+    license_name = _check_printable_text(
+        parsed.get("license"), max_len=255, label="license"
+    )
+
+    raw_display = parsed.get("display_name")
+    display_name = (
+        _check_printable_text(raw_display, max_len=64, label="display_name")
+        if raw_display is not None
+        else plugin_id
+    )
+    raw_desc = parsed.get("description")
+    description = (
+        _check_printable_text(raw_desc, max_len=280, label="description")
+        if raw_desc is not None
+        else ""
+    )
+
+    homepage = parsed.get("homepage")
+    if homepage is not None:
+        if not isinstance(homepage, str) or len(homepage) > 255:
+            raise ValueError("homepage must be a string <= 255 characters")
+        hp = urlparse(homepage)
+        if (
+            hp.scheme != "https"
+            or not hp.hostname
+            or is_forbidden_public_host(hp.hostname)
+        ):
+            raise ValueError("homepage must be a public https:// URL")
+
+    protocol_version = parsed.get("protocol_version")
+    if protocol_version != _PROTOCOL_BY_POINT[point]:
+        raise ValueError(
+            f"extension_point {point} requires protocol_version {_PROTOCOL_BY_POINT[point]}"
+        )
+
+    artifact = parsed.get("artifact")
+    if artifact is not None:
+        if not isinstance(artifact, str) or not _OCI_DIGEST_RE.fullmatch(artifact):
+            raise ValueError(
+                "artifact must be a digest-pinned OCI reference (@sha256:...)"
+            )
+
+    capabilities = parsed.get("capabilities")
+    if not isinstance(capabilities, list) or not (1 <= len(capabilities) <= 16):
+        raise ValueError("capabilities must be a non-empty array (1..16 items)")
+    allowed_caps = _CAPABILITIES_BY_POINT[point]
+    seen_caps: set[str] = set()
+    for cap in capabilities:
+        if not isinstance(cap, str) or cap not in allowed_caps:
+            raise ValueError(f"unsupported capability {cap!r} for {point}")
+        if cap in seen_caps:
+            raise ValueError(f"duplicate capability: {cap}")
+        seen_caps.add(cap)
+
+    extension = parsed.get("extension")
+    if extension is not None:
+        if not isinstance(extension, dict):
+            raise ValueError("extension must be a JSON object")
+        if "source_tier" in extension:
+            raise ValueError("manifest must not self-declare source_tier")
+    else:
+        extension = {}
+
+    entrypoint = parsed.get("entrypoint")
+    if entrypoint is not None:
+        if (
+            not isinstance(entrypoint, list)
+            or not (1 <= len(entrypoint) <= 64)
+            or not all(isinstance(part, str) and part.strip() for part in entrypoint)
+        ):
+            raise ValueError("entrypoint must be a non-empty array of strings")
+        if entrypoint[0].lower() in _SHELL_EXECUTABLES:
+            raise ValueError("entrypoint must not invoke a shell executable")
+
+    if point != "theme" and point != "inference" and entrypoint is None:
+        raise ValueError(f"{point} manifest requires entrypoint")
+
+    icon = parsed.get("icon")
+    if icon is not None and (not isinstance(icon, str) or len(icon.strip()) > 128):
+        raise ValueError("icon must be a relative file path string <= 128 characters")
+
+    return InspectedManifestSummaryOut(
+        manifest_schema=EXTENSION_MANIFEST_SCHEMA,
+        extension_point=point,
+        plugin_id=plugin_id,
+        version=version,
+        display_name=display_name,
+        description=description,
+        homepage=homepage,
+        publisher=publisher,
+        license=license_name,
+        protocol_version=protocol_version,
+        capabilities=list(capabilities),
+        artifact=artifact,
+        icon=icon.strip() if isinstance(icon, str) and icon.strip() else None,
+        extension=extension,
+    )
+
+
+def resolve_source_layout(
+    raw_url: str, *, allowlisted_hosts: frozenset[str] = frozenset()
+) -> ResolvedSourceLayout:
+    """Resolve GitHub shorthand, repo URL, tree subpath URL, or raw manifest.json URL."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise ValueError("empty_source_url")
+    if _CREDENTIAL_URL_RE.match(cleaned):
+        raise ValueError("url_credentials_refused")
+
+    gh_short = _GITHUB_SHORTHAND_RE.fullmatch(cleaned)
+    if gh_short:
+        owner, repo, ref = gh_short.group(1), gh_short.group(2), gh_short.group(3)
+        repo = repo[:-4] if repo.endswith(".git") else repo
+        refs = (ref,) if ref else ("main", "master")
+        bases = tuple(
+            f"https://raw.githubusercontent.com/{owner}/{repo}/{r}" for r in refs
+        )
+        return ResolvedSourceLayout(
+            normalized_source=f"github:{owner}/{repo}@{refs[0]}",
+            pinned_ref=refs[0],
+            raw_base_urls=bases,
+        )
+
+    ref_override: str | None = None
+    at_match = re.search(r"@(v?[0-9A-Za-z][0-9A-Za-z._-]{0,63})$", cleaned)
+    url_without_ref = cleaned
+    if at_match and "://" in cleaned:
+        url_without_ref = cleaned[: at_match.start()]
+        ref_override = at_match.group(1)
+
+    parsed = urlparse(url_without_ref)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError("invalid_source_url")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("url_credentials_refused")
+
+    host_lower = parsed.hostname.lower().rstrip(".")
+    is_allowlisted = host_lower in allowlisted_hosts
+    if parsed.scheme != "https" and not is_allowlisted:
+        raise ValueError("insecure_http_refused")
+    if not is_allowlisted and is_forbidden_public_host(host_lower):
+        raise ValueError("host_denied")
+
+    path_parts = [p for p in parsed.path.split("/") if p]
+    if host_lower == "github.com" and len(path_parts) >= 2:
+        owner = path_parts[0]
+        repo = path_parts[1][:-4] if path_parts[1].endswith(".git") else path_parts[1]
+        subpath = ""
+        refs: tuple[str, ...]
+        if len(path_parts) >= 4 and path_parts[2] in ("tree", "blob"):
+            ref = path_parts[3]
+            sub_parts = path_parts[4:]
+            if (
+                path_parts[2] == "blob"
+                and sub_parts
+                and sub_parts[-1] == "manifest.json"
+            ):
+                sub_parts = sub_parts[:-1]
+            subpath = "/".join(sub_parts)
+            refs = (ref,)
+        else:
+            refs = (ref_override,) if ref_override else ("main", "master")
+        suffix = f"/{subpath}" if subpath else ""
+        bases = tuple(
+            f"https://raw.githubusercontent.com/{owner}/{repo}/{r}{suffix}"
+            for r in refs
+        )
+        norm = f"github:{owner}/{repo}{suffix}@{refs[0]}"
+        return ResolvedSourceLayout(
+            normalized_source=norm,
+            pinned_ref=refs[0],
+            raw_base_urls=bases,
+        )
+
+    base_url = url_without_ref.rstrip("/")
+    if base_url.endswith("/manifest.json"):
+        base_url = base_url[: -len("/manifest.json")]
+    return ResolvedSourceLayout(
+        normalized_source=base_url,
+        pinned_ref=ref_override or "direct",
+        raw_base_urls=(base_url,),
+    )
+
+
+async def default_http_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
+    """Fetch a single static text file with strict size cap and no redirects to private IPs."""
+    timeout = httpx.Timeout(8.0, connect=4.0)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        resp = await client.get(
+            url,
+            headers={
+                "User-Agent": "YOAO-Plugin-Inspector/1.0",
+                "Accept": "application/json, text/plain, text/markdown;q=0.9",
+            },
+        )
+        if resp.status_code != 200:
+            return resp.status_code, b""
+        content = resp.content
+        if len(content) > max_bytes:
+            return 413, b""
+        return 200, content
+
+
+def _contrast_ratio_hex(fg_hex: str, bg_hex: str) -> float | None:
+    def _parse(h: str) -> tuple[int, int, int] | None:
+        c = h.strip().lstrip("#")
+        if len(c) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", c):
+            return None
+        return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+    def _lum(rgb: tuple[int, int, int]) -> float:
+        vals = []
+        for ch in rgb:
+            n = ch / 255.0
+            vals.append(
+                n / 12.92 if n <= 0.04045 else math.pow((n + 0.055) / 1.055, 2.4)
+            )
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+    fg, bg = _parse(fg_hex), _parse(bg_hex)
+    if fg is None or bg is None:
+        return None
+    l1, l2 = _lum(fg), _lum(bg)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+async def inspect_plugin_url(
+    raw_url: str,
+    *,
+    allowlisted_hosts: frozenset[str] = frozenset(),
+    fetcher: UrlFetcher = default_http_fetcher,
+) -> PluginUrlInspectResponse:
+    """Inspect a third-party plugin URL offline-safely without executing any remote code."""
+    try:
+        layout = resolve_source_layout(raw_url, allowlisted_hosts=allowlisted_hosts)
+    except ValueError as exc:
+        code = str(exc)
+        if code == "empty_source_url":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="请输入插件仓库或清单 URL",
+                message="支持 GitHub / GitLab 仓库地址、子路径链接、github:owner/repo@ref 或 manifest.json 直链。",
+                recovery_hint="例如 https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/format-adapter/labelme-json",
+                source_url=raw_url,
+            )
+        if code == "url_credentials_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="已拒绝携带内嵌凭据的 URL",
+                message="检测到链接包含明文用户名或访问令牌。为防止密钥进入日志或注册表，平台严禁在 URL 中内嵌凭据。",
+                recovery_hint="请改用公开 Release / Tag 链接，或由宿主机凭据助手托管私有仓库认证。",
+                source_url=raw_url,
+            )
+        if code == "insecure_http_refused":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="仅允许 HTTPS 插件来源地址",
+                message="未在管理员白名单中放行的非加密 HTTP 来源被拒绝。",
+                recovery_hint="请使用 https:// 协议访问代码仓库或清单文件。",
+                source_url=raw_url,
+            )
+        if code == "host_denied":
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code=code,
+                title="目标主机未在允许的插件来源范围内",
+                message="已拦截指向回环地址、内网 IP 或保留网段的插件来源链接，防止服务端 SSRF 探测。",
+                recovery_hint="请提供公网 HTTPS 仓库链接，或联系超级管理员在出网白名单中显式放行内网 Git 主机。",
+                source_url=raw_url,
+            )
+        return PluginUrlInspectResponse(
+            ok=False,
+            error_code="invalid_source_url",
+            title="URL 格式无效",
+            message="无法解析所输入的插件来源链接。",
+            recovery_hint="请以 https:// 或 github:owner/repo@ref 格式输入。",
+            source_url=raw_url,
+        )
+
+    manifest_bytes: bytes | None = None
+    active_base = layout.raw_base_urls[0]
+    manifest_status = 404
+    for base in layout.raw_base_urls:
+        try:
+            code, body = await fetcher(f"{base}/manifest.json", MAX_MANIFEST_BYTES)
+        except httpx.HTTPError:
+            code, body = 502, b""
+        manifest_status = code
+        if code == 200:
+            manifest_bytes = body
+            active_base = base
+            break
+
+    if manifest_bytes is None:
+        return PluginUrlInspectResponse(
+            ok=False,
+            error_code="manifest_not_found"
+            if manifest_status == 404
+            else "manifest_fetch_failed",
+            title=(
+                "未检测到必需的 manifest.json 清单文件"
+                if manifest_status == 404
+                else "无法拉取远端 manifest.json"
+            ),
+            message=(
+                "预检器已扫描目标路径根目录，未找到符合 yoao-extension-manifest/v1 的 manifest.json。"
+                if manifest_status == 404
+                else f"远端返回 HTTP {manifest_status} 或网络不可达，无法完成清单核验。"
+            ),
+            recovery_hint="请确认仓库根目录或子路径下存在 manifest.json，且分支/标签名称正确。",
+            source_url=raw_url,
+            normalized_source=layout.normalized_source,
+            files=[
+                DetectedPluginFileOut(
+                    path="manifest.json",
+                    role_label="扩展主清单",
+                    required=True,
+                    status="missing",
+                    size_bytes=0,
+                    detail="目标路径下未检测到 manifest.json",
+                )
+            ],
+        )
+
+    try:
+        parsed_manifest = _loads_strict_json(
+            manifest_bytes, max_bytes=MAX_MANIFEST_BYTES, label="manifest.json"
+        )
+        manifest = validate_extension_manifest_v1(parsed_manifest)
+    except (ValueError, UnicodeDecodeError) as exc:
+        return PluginUrlInspectResponse(
+            ok=False,
+            error_code="manifest_invalid",
+            title="manifest.json 未通过 yoao-extension-manifest/v1 校验",
+            message=str(exc),
+            recovery_hint="可在本地运行 yoao-plugin validate ./manifest.json 或 yoao-plugin-js validate ./manifest.json 定位字段问题。",
+            source_url=raw_url,
+            normalized_source=layout.normalized_source,
+            files=[
+                DetectedPluginFileOut(
+                    path="manifest.json",
+                    role_label="扩展主清单",
+                    required=True,
+                    status="invalid",
+                    size_bytes=len(manifest_bytes),
+                    detail=str(exc),
+                )
+            ],
+        )
+
+    files: list[DetectedPluginFileOut] = [
+        DetectedPluginFileOut(
+            path="manifest.json",
+            role_label="扩展主清单",
+            required=True,
+            status="valid",
+            size_bytes=len(manifest_bytes),
+            detail=f"通过 {manifest.manifest_schema} 校验（{manifest.extension_point} / {manifest.protocol_version}）",
+        )
+    ]
+
+    hasher = hashlib.sha256()
+    hasher.update(b"manifest.json\0")
+    hasher.update(manifest_bytes)
+
+    readme_markdown = ""
+    readme_path = "README.md"
+    for candidate in ("README.zh-CN.md", "README.md"):
+        try:
+            r_code, r_body = await fetcher(
+                f"{active_base}/{candidate}", MAX_README_BYTES
+            )
+        except httpx.HTTPError:
+            r_code, r_body = 502, b""
+        if r_code == 200 and r_body:
+            readme_path = candidate
+            readme_markdown = r_body.decode("utf-8", errors="replace")
+            hasher.update(candidate.encode("utf-8") + b"\0")
+            hasher.update(r_body)
+            files.append(
+                DetectedPluginFileOut(
+                    path=candidate,
+                    role_label="详情页说明文档",
+                    required=False,
+                    status="valid",
+                    size_bytes=len(r_body),
+                    detail="UTF-8 Markdown，将在详情页通过安全 AST 渲染（剥离原始 HTML）",
+                )
+            )
+            break
+    else:
+        files.append(
+            DetectedPluginFileOut(
+                path=readme_path,
+                role_label="详情页说明文档",
+                required=False,
+                status="missing",
+                size_bytes=0,
+                detail="仓库未提供 README.zh-CN.md 或 README.md，将使用清单摘要展示",
+            )
+        )
+
+    try:
+        l_code, l_body = await fetcher(f"{active_base}/LICENSE", MAX_LICENSE_BYTES)
+    except httpx.HTTPError:
+        l_code, l_body = 502, b""
+    if l_code == 200 and l_body:
+        hasher.update(b"LICENSE\0")
+        hasher.update(l_body)
+        files.append(
+            DetectedPluginFileOut(
+                path="LICENSE",
+                role_label="许可证声明",
+                required=False,
+                status="valid",
+                size_bytes=len(l_body),
+                detail=f"许可证标识 {manifest.license}",
+            )
+        )
+
+    icon_data_url: str | None = None
+    declared_icon = parsed_manifest.get("icon")
+    icon_candidates: list[str] = []
+    if isinstance(declared_icon, str) and declared_icon.strip():
+        try:
+            icon_candidates.append(_validate_safe_relative_path(declared_icon.strip()))
+        except ValueError:
+            files.append(
+                DetectedPluginFileOut(
+                    path=declared_icon.strip()[:120],
+                    role_label="插件品牌图标",
+                    required=False,
+                    status="invalid",
+                    size_bytes=0,
+                    detail="manifest.icon 必须为不含 .. 的规范相对路径，已自动回退用途默认图标",
+                )
+            )
+    else:
+        icon_candidates.extend(["icon.png", "icon.webp", "icon.svg"])
+
+    for icon_path in icon_candidates:
+        try:
+            i_code, i_body = await fetcher(
+                f"{active_base}/{icon_path}", MAX_ICON_BYTES + 1
+            )
+        except httpx.HTTPError:
+            i_code, i_body = 502, b""
+        if i_code == 200 and i_body:
+            encoded, detail = _sanitize_and_encode_icon(i_body, icon_path)
+            if encoded:
+                icon_data_url = encoded
+                hasher.update(icon_path.encode("utf-8") + b"\0")
+                hasher.update(i_body)
+                files.append(
+                    DetectedPluginFileOut(
+                        path=icon_path,
+                        role_label="插件品牌图标",
+                        required=False,
+                        status="valid",
+                        size_bytes=len(i_body),
+                        detail=detail,
+                    )
+                )
+            else:
+                files.append(
+                    DetectedPluginFileOut(
+                        path=icon_path,
+                        role_label="插件品牌图标",
+                        required=False,
+                        status="invalid",
+                        size_bytes=len(i_body),
+                        detail=f"{detail}，已自动回退用途默认图标",
+                    )
+                )
+            break
+
+    validated_tokens: dict[str, dict[str, str]] | None = None
+    if manifest.extension_point == "theme":
+        raw_tokens_file = manifest.extension.get("tokens_file", "tokens.json")
+        try:
+            tokens_file = _validate_safe_relative_path(str(raw_tokens_file))
+        except ValueError as exc:
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code="invalid_tokens_path",
+                title="主题令牌文件路径不合法",
+                message=str(exc),
+                recovery_hint="extension.tokens_file 必须为不含 .. 的规范相对路径，例如 tokens.json。",
+                source_url=raw_url,
+                normalized_source=layout.normalized_source,
+                files=files,
+            )
+        try:
+            t_code, t_body = await fetcher(
+                f"{active_base}/{tokens_file}", MAX_TOKENS_BYTES
+            )
+        except httpx.HTTPError:
+            t_code, t_body = 502, b""
+        if t_code != 200 or not t_body:
+            files.append(
+                DetectedPluginFileOut(
+                    path=tokens_file,
+                    role_label="声明式色板令牌",
+                    required=True,
+                    status="missing",
+                    size_bytes=0,
+                    detail=f"未读取到清单声明的 {tokens_file}（HTTP {t_code}）",
+                )
+            )
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code="tokens_file_missing",
+                title=f"缺少声明式主题文件 {tokens_file}",
+                message="yoao-theme/v1 主题扩展必须提供有效的 --sc-* 令牌 JSON 文件。",
+                recovery_hint="请检查 manifest.json 中的 extension.tokens_file 是否指向仓库内实际文件。",
+                source_url=raw_url,
+                normalized_source=layout.normalized_source,
+                files=files,
+            )
+        try:
+            parsed_tokens = _loads_strict_json(
+                t_body, max_bytes=MAX_TOKENS_BYTES, label=tokens_file
+            )
+            validated_tokens = validate_theme_tokens_map(parsed_tokens)
+        except (ValueError, UnicodeDecodeError) as exc:
+            files.append(
+                DetectedPluginFileOut(
+                    path=tokens_file,
+                    role_label="声明式色板令牌",
+                    required=True,
+                    status="invalid",
+                    size_bytes=len(t_body),
+                    detail=str(exc),
+                )
+            )
+            return PluginUrlInspectResponse(
+                ok=False,
+                error_code="tokens_invalid",
+                title="主题色板未通过 yoao-theme/v1 安全校验",
+                message=str(exc),
+                recovery_hint="仅允许 --sc-* 语义变量与安全颜色/长度字面量，禁止 url()、@import 或脚本注入。",
+                source_url=raw_url,
+                normalized_source=layout.normalized_source,
+                files=files,
+            )
+
+        for mode_name, mode_tokens in validated_tokens.items():
+            card = mode_tokens.get("--sc-card") or mode_tokens.get("--sc-background")
+            fg = mode_tokens.get("--sc-foreground")
+            if card and fg:
+                ratio = _contrast_ratio_hex(fg, card)
+                if ratio is not None and ratio < 4.5:
+                    files.append(
+                        DetectedPluginFileOut(
+                            path=tokens_file,
+                            role_label="声明式色板令牌",
+                            required=True,
+                            status="invalid",
+                            size_bytes=len(t_body),
+                            detail=f"{mode_name} 模式正文对比度仅 {ratio:.2f}:1，低于 WCAG AA 4.5:1 要求",
+                        )
+                    )
+                    return PluginUrlInspectResponse(
+                        ok=False,
+                        error_code="theme_contrast_failed",
+                        title="主题色板未通过 WCAG 2.2 AA 对比度门禁",
+                        message=f"{mode_name} 模式 --sc-foreground 与基底对比度为 {ratio:.2f}:1，低于 4.5:1 门槛。",
+                        recovery_hint="请提高正文与背景之间的明度对比度后重新检测。",
+                        source_url=raw_url,
+                        normalized_source=layout.normalized_source,
+                        files=files,
+                    )
+
+        hasher.update(tokens_file.encode("utf-8") + b"\0")
+        hasher.update(t_body)
+        files.append(
+            DetectedPluginFileOut(
+                path=tokens_file,
+                role_label="声明式色板令牌",
+                required=True,
+                status="valid",
+                size_bytes=len(t_body),
+                detail=f"通过 yoao-theme/v1 白名单与禁注入校验（覆盖模式：{', '.join(validated_tokens.keys())}）",
+            )
+        )
+
+    content_hash = hasher.hexdigest()
+    is_data_only = manifest.extension_point == "theme"
+    if is_data_only:
+        execution: Literal["data", "container", "direct", "local_process"] = "data"
+        grants = [
+            "仅写入当前登录账号 ui.custom_url_plugins 与 active_theme_plugin 偏好，零脚本执行，零网络出站"
+        ]
+        execution_summary = "纯声明式数据扩展（yoao-theme/v1，execution: data），不运行任何脚本或进程，全角色免超管审批可直接安装启用。"
+    else:
+        ext_mode = manifest.extension.get("execution_mode")
+        execution = (
+            "direct"
+            if ext_mode == "direct"
+            or manifest.extension_point in ("format_adapter", "notification_channel")
+            else "container"
+        )
+        grants = [
+            f"扩展点 {manifest.extension_point}（{manifest.protocol_version}）涉及受管容器或独立 HTTP 端点",
+            "安装与启用必须由超级管理员核验审批指纹并在平台实例治理台完成准入",
+            "核心不授予插件数据库直连或长期高权限用户 Token",
+        ]
+        execution_summary = f"隔离服务扩展（execution: {execution}），须由超级管理员核验审批指纹后部署，普通成员可先预览 README 与 manifest.json。"
+
+    return PluginUrlInspectResponse(
+        ok=True,
+        source_url=raw_url,
+        normalized_source=layout.normalized_source,
+        pinned_ref=layout.pinned_ref,
+        content_hash=content_hash,
+        execution=execution,
+        needs_approval=not is_data_only,
+        approval_fingerprint=None if is_data_only else f"ap1-{content_hash[:16]}",
+        execution_summary=execution_summary,
+        grants=grants,
+        files=files,
+        manifest=manifest,
+        raw_manifest_json=json.dumps(parsed_manifest, indent=2, ensure_ascii=False),
+        readme_markdown=readme_markdown,
+        theme_tokens=validated_tokens,
+        icon_data_url=icon_data_url,
+    )

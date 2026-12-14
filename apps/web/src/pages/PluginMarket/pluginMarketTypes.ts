@@ -1,0 +1,758 @@
+import { createContext, useContext } from "react";
+
+import {
+  INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
+  resolveInferencePluginSummary,
+  type PluginInstallationResponse,
+} from "@/api/adminInferencePlugins";
+import type { CustomThemePluginPreference, ShortcutOverrideBucket } from "@/api/auth";
+import { usePermissions } from "@/hooks/usePermissions";
+import type { UrlStateCodec } from "@/hooks/useUrlFilterState";
+import { useAuthStore } from "@/stores/authStore";
+import type { PlatformRole } from "@/types";
+
+export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
+
+export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
+export const PERSONAL_PLUGIN_PREFS_QUERY_KEY = (userId: string | null) =>
+  ["plugins", "personal-preferences", userId] as const;
+export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
+  ["plugins", "custom-url-installed", userId] as const;
+export const USER_NOTIFICATION_CHANNELS_QUERY_KEY = (userId: string | null) =>
+  ["notification-channels", "user", userId] as const;
+export const ADMIN_TRAINER_PLUGINS_QUERY_KEY = ["admin", "trainer-plugins"] as const;
+export const ADMIN_FORMAT_ADAPTERS_QUERY_KEY = ["admin", "format-adapters"] as const;
+export const ADMIN_NOTIFICATION_CHANNELS_QUERY_KEY = ["admin", "notification-channels"] as const;
+
+export type BackendExtensionPoint =
+  | "inference"
+  | "trainer"
+  | "format_adapter"
+  | "notification_channel";
+
+export type PluginCategory =
+  | "ui_theme"
+  | "workbench_preset"
+  | "notification_channel"
+  | "inference"
+  | "trainer"
+  | "format_adapter";
+
+export type PluginScopeTier = "personal" | "project" | "platform";
+
+export type PluginSourceTier = "official" | "third_party";
+
+export type PluginRuntimeKind = "frontend" | "direct" | "container" | "local_process";
+
+export type NormalizedLifecycleGroup = "active" | "pending_gate" | "disabled" | "retired";
+
+export type RawBackendPluginStatus =
+  | "prepared"
+  | "registered"
+  | "qualified"
+  | "active"
+  | "enabled"
+  | "disabled"
+  | "retired";
+
+export interface PublicBackendPluginStatusItem {
+  extension_point: BackendExtensionPoint;
+  plugin_id: string;
+  version: string;
+  display_name: string;
+  description: string | null;
+  homepage: string | null;
+  source_tier: PluginSourceTier;
+  status: RawBackendPluginStatus;
+  capabilities: readonly string[];
+  project_route_hint?: string | null;
+}
+
+export interface TrainerPluginRecord {
+  id: string;
+  plugin_id: string;
+  version: string;
+  extension_point: "trainer";
+  framework_id: string;
+  display_name: string;
+  description: string | null;
+  homepage: string | null;
+  publisher: string | null;
+  license: string | null;
+  source_tier: PluginSourceTier;
+  execution_mode: "container" | "local_process";
+  status: "registered" | "qualified" | "enabled" | "disabled" | "retired";
+  revision: number;
+  protocol_version: string;
+  artifact: string | null;
+  entrypoint: readonly string[];
+  capabilities: readonly string[];
+  supported_tasks: readonly string[];
+  architectures_count: number;
+  capabilities_digest: string;
+  qualification_report_sha256: string | null;
+  qualified_at: string | null;
+  enabled_at: string | null;
+  updated_at: string;
+}
+
+export interface FormatAdapterOptionProperty {
+  type: "string" | "integer" | "boolean";
+  title?: string;
+  description?: string;
+  default?: string | number | boolean;
+  enum?: readonly (string | number)[];
+}
+
+export interface FormatAdapterOptionSchema {
+  type?: "object";
+  title?: string;
+  description?: string;
+  required?: readonly string[];
+  properties?: Readonly<Record<string, FormatAdapterOptionProperty>>;
+}
+
+export interface FormatAdapterPluginRecord {
+  id: string;
+  format_id: string;
+  display_name: string;
+  description: string | null;
+  homepage: string | null;
+  source_tier: PluginSourceTier;
+  mode: "direct" | "managed";
+  status: "prepared" | "active" | "disabled" | "retired";
+  revision: number;
+  endpoint_url: string;
+  protocol_version: string;
+  adapter_version: string;
+  manifest_version: string;
+  media_types: readonly ("image" | "video" | "lidar")[];
+  capabilities: readonly ("import" | "export")[];
+  option_schema: FormatAdapterOptionSchema;
+  artifact: string | null;
+  updated_at: string;
+}
+
+export interface NotificationAddressProperty {
+  type: "string" | "integer" | "boolean";
+  title: string;
+  description?: string;
+  placeholder?: string;
+  enum?: readonly string[];
+  minLength?: number;
+  maxLength?: number;
+}
+
+export interface NotificationAddressSchema {
+  type: "object";
+  required?: readonly string[];
+  properties: Readonly<Record<string, NotificationAddressProperty>>;
+}
+
+export interface NotificationChannelAdminRecord {
+  id: string;
+  channel_id: string;
+  display_name: string;
+  description: string | null;
+  homepage: string | null;
+  source_tier: PluginSourceTier;
+  mode: "direct" | "managed";
+  status: "prepared" | "active" | "disabled" | "retired";
+  revision: number;
+  endpoint_url: string;
+  auth_token_sha256: string;
+  protocol_version: string;
+  capabilities: readonly string[];
+  address_schema: NotificationAddressSchema;
+  rate_limit_per_minute: number;
+  consecutive_auth_errors: number;
+  updated_at: string;
+}
+
+export interface UserNotificationChannelRecord {
+  channel_id: string;
+  display_name: string;
+  description: string | null;
+  homepage: string | null;
+  source_tier: PluginSourceTier;
+  status: "active" | "disabled";
+  capabilities: readonly string[];
+  address_schema: NotificationAddressSchema;
+  bound: boolean;
+  address: Readonly<Record<string, string | number | boolean>> | null;
+  locale: string;
+  verified_at: string | null;
+  updated_at: string | null;
+  enabled_event_count: number;
+  total_event_count: number;
+  rate_limited_seconds?: number;
+}
+
+export interface PersonalPluginPreferencesState {
+  active_theme_plugin: string | null;
+  installed_frontend_plugins: readonly string[];
+  custom_url_plugins?: readonly CustomThemePluginPreference[];
+}
+
+export type CustomThemeCatalogItem = Extract<StaticCatalogPluginManifest, { category: "ui_theme" }>;
+
+export type ThemeTokenPalette = Readonly<{
+  "--sc-background": string;
+  "--sc-card": string;
+  "--sc-popover": string;
+  "--sc-foreground": string;
+  "--sc-body": string;
+  "--sc-secondary": string;
+  "--sc-muted-foreground": string;
+  "--sc-accent": string;
+  "--sc-border": string;
+  "--sc-border-strong": string;
+  "--sc-input": string;
+  "--sc-ring": string;
+  "--sc-primary"?: string;
+  "--sc-primary-foreground"?: string;
+  "--sc-primary-hover"?: string;
+  "--sc-positive"?: string;
+  "--sc-caution"?: string;
+  "--sc-danger"?: string;
+}>;
+
+export interface DeclarativeThemePayload {
+  baseAppearance: "light" | "dark";
+  tokens: ThemeTokenPalette;
+  modes?: Readonly<{
+    light?: ThemeTokenPalette;
+    dark?: ThemeTokenPalette;
+  }>;
+  contrastSummary: string;
+}
+
+export interface WorkbenchPresetPayload {
+  highlights: readonly string[];
+  commonShortcuts: ShortcutOverrideBucket;
+}
+
+export type StaticCatalogPluginManifest =
+  | {
+      catalogId: string;
+      category: "ui_theme";
+      scopeTier: "personal";
+      displayName: string;
+      version: string;
+      publisher: string;
+      license: string;
+      sourceTier: PluginSourceTier;
+      summary: string;
+      capabilities: readonly string[];
+      homepage?: string;
+      brandIconSrc?: string;
+      installedFromUrl?: string;
+      customReadmeMarkdown?: string;
+      customContentHash?: string;
+      themePayload: DeclarativeThemePayload;
+    }
+  | {
+      catalogId: string;
+      category: "workbench_preset";
+      scopeTier: "personal";
+      displayName: string;
+      version: string;
+      publisher: string;
+      license: string;
+      sourceTier: PluginSourceTier;
+      summary: string;
+      capabilities: readonly string[];
+      homepage?: string;
+      brandIconSrc?: string;
+      installedFromUrl?: string;
+      customReadmeMarkdown?: string;
+      customContentHash?: string;
+      presetPayload: WorkbenchPresetPayload;
+    }
+  | {
+      catalogId: string;
+      category: BackendExtensionPoint;
+      scopeTier: "personal" | "project" | "platform";
+      displayName: string;
+      version: string;
+      publisher: string;
+      license: string;
+      sourceTier: PluginSourceTier;
+      summary: string;
+      capabilities: readonly string[];
+      homepage?: string;
+      brandIconSrc?: string;
+      installedFromUrl?: string;
+      customReadmeMarkdown?: string;
+      customContentHash?: string;
+      backendBinding: {
+        extensionPoint: BackendExtensionPoint;
+        matchPluginIds: readonly string[];
+        supportsWebDirectRegistration: boolean;
+        cliInstallCommand?: string;
+        allowlistSettingHint?: string;
+        projectActionLabel?: string;
+        projectActionHref?: string;
+      };
+    };
+
+export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process";
+
+export interface DetectedPluginFile {
+  path: string;
+  roleLabel: string;
+  required: boolean;
+  status: "valid" | "missing" | "invalid";
+  sizeBytes: number;
+  detail: string;
+}
+
+export interface PluginPackageInspection {
+  sourceUrl: string;
+  normalizedSource: string;
+  pinnedRef: string;
+  commitSha: string;
+  contentHash: string;
+  execution: PluginExecutionProfile;
+  needsApproval: boolean;
+  approvalFingerprint: string | null;
+  executionSummary: string;
+  grants: readonly string[];
+  files: readonly DetectedPluginFile[];
+  rawManifestJson: string;
+  readmeMarkdown: string;
+}
+
+export type UrlPluginInspectionOutcome =
+  | {
+      ok: true;
+      manifest: StaticCatalogPluginManifest;
+      inspection: PluginPackageInspection;
+    }
+  | {
+      ok: false;
+      errorCode: string;
+      title: string;
+      message: string;
+      recoveryHint: string;
+      files: readonly DetectedPluginFile[];
+    };
+
+export interface InstalledPluginBase {
+  uid: string;
+  extensionPoint: BackendExtensionPoint;
+  primaryId: string;
+  pluginId: string;
+  version: string;
+  displayName: string;
+  description: string | null;
+  homepage: string | null;
+  publisher: string;
+  license: string;
+  sourceTier: PluginSourceTier;
+  runtimeKind: Exclude<PluginRuntimeKind, "frontend">;
+  rawStatus: RawBackendPluginStatus;
+  lifecycleGroup: NormalizedLifecycleGroup;
+  revision: number;
+  protocolVersion: string;
+  capabilities: readonly string[];
+  artifact: string | null;
+  gateSummary: string;
+  needsAttention: boolean;
+  attentionBadge: { label: string; variant: "warning" | "danger" } | null;
+}
+
+export type InstalledPluginEntry =
+  | (InstalledPluginBase & {
+      extensionPoint: "inference";
+      assetApproved: boolean;
+      quiescedAtCurrentRevision: boolean;
+      raw: PluginInstallationResponse;
+    })
+  | (InstalledPluginBase & {
+      extensionPoint: "trainer";
+      raw: TrainerPluginRecord;
+    })
+  | (InstalledPluginBase & {
+      extensionPoint: "format_adapter";
+      raw: FormatAdapterPluginRecord;
+    })
+  | (InstalledPluginBase & {
+      extensionPoint: "notification_channel";
+      raw: NotificationChannelAdminRecord;
+    });
+
+export function toLifecycleGroup(status: RawBackendPluginStatus): NormalizedLifecycleGroup {
+  switch (status) {
+    case "active":
+    case "enabled":
+      return "active";
+    case "prepared":
+    case "registered":
+    case "qualified":
+      return "pending_gate";
+    case "disabled":
+      return "disabled";
+    case "retired":
+      return "retired";
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+export function normalizeInstalledPlugins(input: {
+  inference: readonly PluginInstallationResponse[];
+  trainers: readonly TrainerPluginRecord[];
+  formats: readonly FormatAdapterPluginRecord[];
+  channels: readonly NotificationChannelAdminRecord[];
+  approvedInferenceAssetIds?: ReadonlySet<string>;
+  quiescedInferenceRevisions?: Readonly<Record<string, number>>;
+}): InstalledPluginEntry[] {
+  const entries: InstalledPluginEntry[] = [];
+
+  for (const item of input.inference) {
+    const summary = resolveInferencePluginSummary(item);
+    const inst = item.installation;
+    const isContainer = summary.execution_mode === "container";
+    const requiresAssetApproval = Boolean(inst.manifest.asset_manifest_sha256);
+    const assetApproved = requiresAssetApproval
+      ? summary.status === "active" ||
+        Boolean(input.approvedInferenceAssetIds?.has(inst.installation_id))
+      : true;
+    const quiesced = input.quiescedInferenceRevisions?.[inst.installation_id] === inst.revision;
+    const compatCount = inst.manifest.managed_model_compatibility?.length ?? 0;
+    const pendingAssetGate = !assetApproved && summary.status !== "retired";
+
+    entries.push({
+      uid: `inference:${inst.installation_id}`,
+      extensionPoint: "inference",
+      primaryId: inst.installation_id,
+      pluginId: summary.plugin_id,
+      version: summary.version,
+      displayName: summary.display_name ?? summary.plugin_id,
+      description: summary.description ?? null,
+      homepage: summary.homepage ?? null,
+      publisher: inst.manifest.publisher,
+      license: inst.manifest.license,
+      sourceTier: summary.source_tier,
+      runtimeKind: isContainer ? "container" : "direct",
+      rawStatus: summary.status,
+      lifecycleGroup: toLifecycleGroup(summary.status),
+      revision: inst.revision,
+      protocolVersion: inst.manifest.protocol_version ?? "yoao-inference/v2",
+      capabilities: inst.manifest.capabilities,
+      artifact: inst.manifest.artifact ?? null,
+      gateSummary: `${summary.device.toUpperCase()} · ${
+        summary.locally_arbitrated_gpu ? "本机仲裁" : "非本机仲裁"
+      } · ${inst.manifest.models.length} 个模型${
+        compatCount > 0 ? ` · ${compatCount} 项受控回流` : ""
+      }`,
+      needsAttention: pendingAssetGate,
+      attentionBadge: pendingAssetGate ? { label: "待资产审批", variant: "warning" } : null,
+      assetApproved,
+      quiescedAtCurrentRevision: quiesced,
+      raw: item,
+    });
+  }
+
+  for (const trainer of input.trainers) {
+    entries.push({
+      uid: `trainer:${trainer.plugin_id}`,
+      extensionPoint: "trainer",
+      primaryId: trainer.plugin_id,
+      pluginId: trainer.plugin_id,
+      version: trainer.version,
+      displayName: trainer.display_name,
+      description: trainer.description,
+      homepage: trainer.homepage,
+      publisher: trainer.publisher ?? "unspecified",
+      license: trainer.license ?? "unspecified",
+      sourceTier: trainer.source_tier,
+      runtimeKind: trainer.execution_mode,
+      rawStatus: trainer.status,
+      lifecycleGroup: toLifecycleGroup(trainer.status),
+      revision: trainer.revision,
+      protocolVersion: trainer.protocol_version,
+      capabilities: trainer.capabilities,
+      artifact: trainer.artifact,
+      gateSummary: `${trainer.framework_id} · ${trainer.supported_tasks.join("/")} · ${
+        trainer.architectures_count
+      } 种架构`,
+      needsAttention: trainer.status === "registered",
+      attentionBadge: null,
+      raw: trainer,
+    });
+  }
+
+  for (const fmt of input.formats) {
+    const capText = fmt.capabilities.map((cap) => (cap === "import" ? "导入" : "导出")).join("/");
+    entries.push({
+      uid: `format_adapter:${fmt.format_id}`,
+      extensionPoint: "format_adapter",
+      primaryId: fmt.format_id,
+      pluginId: fmt.format_id,
+      version: fmt.adapter_version,
+      displayName: fmt.display_name,
+      description: fmt.description,
+      homepage: fmt.homepage,
+      publisher: fmt.source_tier === "official" ? "YOAO Labs" : "第三方团队",
+      license: "Apache-2.0",
+      sourceTier: fmt.source_tier,
+      runtimeKind: fmt.mode === "managed" ? "container" : "direct",
+      rawStatus: fmt.status,
+      lifecycleGroup: toLifecycleGroup(fmt.status),
+      revision: fmt.revision,
+      protocolVersion: fmt.protocol_version,
+      capabilities: fmt.capabilities,
+      artifact: fmt.artifact,
+      gateSummary: `${fmt.media_types.join("/")} · ${capText} · ${
+        Object.keys(fmt.option_schema.properties ?? {}).length
+      } 项配置参数`,
+      needsAttention: false,
+      attentionBadge: null,
+      raw: fmt,
+    });
+  }
+
+  for (const ch of input.channels) {
+    entries.push({
+      uid: `notification_channel:${ch.channel_id}`,
+      extensionPoint: "notification_channel",
+      primaryId: ch.channel_id,
+      pluginId: ch.channel_id,
+      version: "1.0.0",
+      displayName: ch.display_name,
+      description: ch.description,
+      homepage: ch.homepage,
+      publisher: ch.source_tier === "official" ? "YOAO Labs" : "企业自建集成",
+      license: "MIT",
+      sourceTier: ch.source_tier,
+      runtimeKind: ch.mode === "managed" ? "container" : "direct",
+      rawStatus: ch.status,
+      lifecycleGroup: toLifecycleGroup(ch.status),
+      revision: ch.revision,
+      protocolVersion: ch.protocol_version,
+      capabilities: ch.capabilities,
+      artifact: null,
+      gateSummary: `限流 ${ch.rate_limit_per_minute} 次/分 · ${
+        ch.capabilities.includes("verify_address") ? "支持投递与地址验证" : "仅单向投递"
+      }`,
+      needsAttention: ch.consecutive_auth_errors > 0 && ch.status !== "retired",
+      attentionBadge:
+        ch.consecutive_auth_errors > 0 && ch.status !== "retired"
+          ? {
+              label: `连续鉴权失败 ${ch.consecutive_auth_errors} 次`,
+              variant: ch.consecutive_auth_errors >= 3 ? "danger" : "warning",
+            }
+          : null,
+      raw: ch,
+    });
+  }
+
+  return entries;
+}
+
+function srgbChannelToLinear(channel: number): number {
+  const normalized = channel / 255;
+  return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const cleaned = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return null;
+  return [
+    Number.parseInt(cleaned.slice(0, 2), 16),
+    Number.parseInt(cleaned.slice(2, 4), 16),
+    Number.parseInt(cleaned.slice(4, 6), 16),
+  ];
+}
+
+export function measureHexContrastRatio(fgHex: string, bgHex: string): number | null {
+  const fg = parseHexRgb(fgHex);
+  const bg = parseHexRgb(bgHex);
+  if (!fg || !bg) return null;
+  const lumFg =
+    0.2126 * srgbChannelToLinear(fg[0]) +
+    0.7152 * srgbChannelToLinear(fg[1]) +
+    0.0722 * srgbChannelToLinear(fg[2]);
+  const lumBg =
+    0.2126 * srgbChannelToLinear(bg[0]) +
+    0.7152 * srgbChannelToLinear(bg[1]) +
+    0.0722 * srgbChannelToLinear(bg[2]);
+  const lighter = Math.max(lumFg, lumBg);
+  const darker = Math.min(lumFg, lumBg);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function validateThemeContrast(payload: DeclarativeThemePayload): {
+  valid: boolean;
+  bodyRatio: number;
+  mutedRatio: number;
+  inputBorderRatio: number;
+} {
+  const card = payload.tokens["--sc-card"];
+  const bodyRatio = measureHexContrastRatio(payload.tokens["--sc-foreground"], card) ?? 0;
+  const mutedRatio = measureHexContrastRatio(payload.tokens["--sc-muted-foreground"], card) ?? 0;
+  const inputBorderRatio = measureHexContrastRatio(payload.tokens["--sc-input"], card) ?? 0;
+  return {
+    valid: bodyRatio >= 4.5 && mutedRatio >= 4.5 && inputBorderRatio >= 3,
+    bodyRatio,
+    mutedRatio,
+    inputBorderRatio,
+  };
+}
+
+export type PluginMarketTab = "catalog" | "mine" | "governance";
+export type PluginDetailTab = "readme" | "manifest" | "setup";
+export type CatalogCategoryFilter = "all" | PluginCategory;
+export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
+export type SourceTierFilter = "all" | PluginSourceTier;
+export type RuntimeModeFilter = "all" | "direct" | "container" | "local_process";
+export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
+
+export interface PluginMarketUrlState {
+  tab: PluginMarketTab;
+  cat: CatalogCategoryFilter;
+  ext: GovernanceExtensionFilter;
+  q: string;
+  tier: SourceTierFilter;
+  mode: RuntimeModeFilter;
+  status: LifecycleGroupFilter;
+  retired: boolean;
+  plugin: string;
+  pTab: PluginDetailTab;
+  installUrl: string;
+  detail: string;
+  bind: string;
+  register: "" | BackendExtensionPoint;
+}
+
+export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
+  tab: "catalog",
+  cat: "all",
+  ext: "all",
+  q: "",
+  tier: "all",
+  mode: "all",
+  status: "all",
+  retired: false,
+  plugin: "",
+  pTab: "readme",
+  installUrl: "",
+  detail: "",
+  bind: "",
+  register: "",
+};
+
+const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "governance"];
+const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "manifest", "setup"];
+const VALID_CATS: readonly CatalogCategoryFilter[] = [
+  "all",
+  "ui_theme",
+  "workbench_preset",
+  "notification_channel",
+  "inference",
+  "trainer",
+  "format_adapter",
+];
+const VALID_EXTS: readonly GovernanceExtensionFilter[] = [
+  "all",
+  "inference",
+  "trainer",
+  "format_adapter",
+  "notification_channel",
+];
+const VALID_TIERS: readonly SourceTierFilter[] = ["all", "official", "third_party"];
+const VALID_MODES: readonly RuntimeModeFilter[] = ["all", "direct", "container", "local_process"];
+const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
+  "all",
+  "active",
+  "pending_gate",
+  "disabled",
+];
+const VALID_REGISTERS: readonly BackendExtensionPoint[] = [
+  "inference",
+  "trainer",
+  "format_adapter",
+  "notification_channel",
+];
+
+function pickEnum<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): T {
+  if (raw && (allowed as readonly string[]).includes(raw)) {
+    return raw as T;
+  }
+  return fallback;
+}
+
+export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
+  parse: (search) => {
+    const params = new URLSearchParams(typeof search === "string" ? search : search.toString());
+    const rawRegister = params.get("register")?.trim() ?? "";
+    const register = (VALID_REGISTERS as readonly string[]).includes(rawRegister)
+      ? (rawRegister as BackendExtensionPoint)
+      : "";
+    return {
+      state: {
+        tab: pickEnum(params.get("tab"), VALID_TABS, "catalog"),
+        cat: pickEnum(params.get("cat"), VALID_CATS, "all"),
+        ext: pickEnum(params.get("ext"), VALID_EXTS, "all"),
+        q: params.get("q") ?? "",
+        tier: pickEnum(params.get("tier"), VALID_TIERS, "all"),
+        mode: pickEnum(params.get("mode"), VALID_MODES, "all"),
+        status: pickEnum(params.get("status"), VALID_STATUSES, "all"),
+        retired: params.get("retired") === "1",
+        plugin: params.get("plugin")?.trim() ?? "",
+        pTab: pickEnum(params.get("pTab"), VALID_DETAIL_TABS, "readme"),
+        installUrl: params.get("installUrl")?.trim() ?? "",
+        detail: params.get("detail")?.trim() ?? "",
+        bind: params.get("bind")?.trim() ?? "",
+        register,
+      },
+      issues: [],
+    };
+  },
+  encode: (current, state) => {
+    const next = new URLSearchParams(current);
+    const syncKey = (key: string, val: string, fallback: string) => {
+      if (val === fallback) next.delete(key);
+      else next.set(key, val);
+    };
+    syncKey("tab", state.tab, PLUGIN_MARKET_URL_DEFAULTS.tab);
+    syncKey("cat", state.cat, PLUGIN_MARKET_URL_DEFAULTS.cat);
+    syncKey("ext", state.ext, PLUGIN_MARKET_URL_DEFAULTS.ext);
+    syncKey("q", state.q, PLUGIN_MARKET_URL_DEFAULTS.q);
+    syncKey("tier", state.tier, PLUGIN_MARKET_URL_DEFAULTS.tier);
+    syncKey("mode", state.mode, PLUGIN_MARKET_URL_DEFAULTS.mode);
+    syncKey("status", state.status, PLUGIN_MARKET_URL_DEFAULTS.status);
+    syncKey("retired", state.retired ? "1" : "", "");
+    syncKey("plugin", state.plugin, "");
+    syncKey("pTab", state.plugin ? state.pTab : "readme", "readme");
+    syncKey("installUrl", state.installUrl, "");
+    syncKey("detail", state.detail, "");
+    syncKey("bind", state.bind, "");
+    syncKey("register", state.register, "");
+    return next;
+  },
+};
+
+export interface PluginMarketActor {
+  role: PlatformRole;
+  userId: string | null;
+  userName: string;
+}
+
+export const PluginMarketActorContext = createContext<PluginMarketActor | null>(null);
+
+export function usePluginMarketActor(): PluginMarketActor {
+  const override = useContext(PluginMarketActorContext);
+  const { role } = usePermissions();
+  const user = useAuthStore((state) => state.user);
+  if (override) return override;
+  return {
+    role,
+    userId: user?.id ?? null,
+    userName: user?.name ?? "当前账号",
+  };
+}

@@ -464,6 +464,7 @@ watched_tags = ["*"]
 "GET /api/v1/notification-preferences" = { status = "covered" }
 "GET /api/v1/notifications" = { status = "covered" }
 "GET /api/v1/notifications/unread-count" = { status = "covered" }
+"GET /api/v1/plugins/catalog-status" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/point-cloud-quality/issues/{issue_id}" = { status = "covered" }
 "GET /api/v1/project-pipelines" = { status = "covered" }
 "GET /api/v1/project-pipelines/{pipeline_id}" = { status = "covered" }
@@ -579,6 +580,7 @@ watched_tags = ["*"]
 "POST /api/v1/notifications/clear-read" = { status = "covered" }
 "POST /api/v1/notifications/mark-all-read" = { status = "covered" }
 "POST /api/v1/notifications/{notification_id}/read" = { status = "covered" }
+"POST /api/v1/plugins/inspect-url" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/project-pipelines" = { status = "covered" }
 "POST /api/v1/project-templates" = { status = "covered" }
 "POST /api/v1/project-templates/{template_id}/duplicate" = { status = "covered" }

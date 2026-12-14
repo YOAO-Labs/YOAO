@@ -263,10 +263,29 @@ export interface AIToolPreferences {
 
 export type ThemePref = "light" | "dark" | "system";
 
+export interface CustomThemePluginPreference {
+  plugin_id: string;
+  version: string;
+  display_name: string;
+  description: string;
+  publisher: string;
+  license: string;
+  homepage?: string | null;
+  source_url: string;
+  content_hash: string;
+  base_appearance: "light" | "dark";
+  tokens: Record<string, Record<string, string>>;
+  readme_markdown: string;
+  icon_data_url?: string | null;
+}
+
 export interface UIPreferences {
   theme?: ThemePref;
   secondary_bar_hidden?: boolean;
   changelog_seen_version?: string;
+  active_theme_plugin?: string | null;
+  installed_frontend_plugins?: string[];
+  custom_url_plugins?: CustomThemePluginPreference[];
 }
 
 export interface OnboardingProjectState {

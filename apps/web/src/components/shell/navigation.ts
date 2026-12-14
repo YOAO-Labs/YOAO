@@ -22,6 +22,7 @@ export type DestinationId =
   | "adminHealth"
   | "bugs"
   | "myPerformance"
+  | "plugins"
   | "settings";
 
 export interface NavDestination {
@@ -75,10 +76,18 @@ export const NAV: Record<DestinationId, NavDestination> = {
     icon: "gauge",
     label: "我的绩效",
   },
+  plugins: { page: "plugins", path: "/plugins", icon: "box", label: "插件市场" },
   settings: { page: "settings", path: "/settings", icon: "settings", label: "设置" },
 };
 
-export const ACCOUNT_DESTINATIONS = [NAV.users, NAV.audit, NAV.adminHealth, NAV.bugs, NAV.settings];
+export const ACCOUNT_DESTINATIONS = [
+  NAV.users,
+  NAV.audit,
+  NAV.adminHealth,
+  NAV.bugs,
+  NAV.plugins,
+  NAV.settings,
+];
 
 export interface SubNavItem {
   key: string;

@@ -11907,6 +11907,121 @@
         "title": "CursorSkip",
         "type": "object"
       },
+      "CustomThemePluginPreference": {
+        "additionalProperties": false,
+        "description": "用户通过 URL 检出并安装的纯声明式主题插件（yoao-theme/v1）。",
+        "properties": {
+          "base_appearance": {
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "title": "Base Appearance",
+            "type": "string"
+          },
+          "content_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 280,
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "icon_data_url": {
+            "anyOf": [
+              {
+                "maxLength": 92000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Data Url"
+          },
+          "license": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "plugin_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "publisher": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Publisher",
+            "type": "string"
+          },
+          "readme_markdown": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Readme Markdown",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "tokens": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Tokens",
+            "type": "object"
+          },
+          "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "version",
+          "display_name",
+          "publisher",
+          "license",
+          "source_url",
+          "content_hash",
+          "base_appearance",
+          "tokens"
+        ],
+        "title": "CustomThemePluginPreference",
+        "type": "object"
+      },
       "DataManagerAiReviewSummary": {
         "properties": {
           "by_model_version": {
@@ -17823,6 +17938,49 @@
           }
         },
         "title": "DeleteUserPayload",
+        "type": "object"
+      },
+      "DetectedPluginFileOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "role_label": {
+            "title": "Role Label",
+            "type": "string"
+          },
+          "size_bytes": {
+            "default": 0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "valid",
+              "missing",
+              "invalid"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "role_label",
+          "required",
+          "status",
+          "detail"
+        ],
+        "title": "DetectedPluginFileOut",
         "type": "object"
       },
       "DetectionDiagnostic": {
@@ -25004,6 +25162,112 @@
           "image_digest"
         ],
         "title": "InitializationRuntime",
+        "type": "object"
+      },
+      "InspectedManifestSummaryOut": {
+        "properties": {
+          "artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "extension": {
+            "additionalProperties": true,
+            "title": "Extension",
+            "type": "object"
+          },
+          "extension_point": {
+            "enum": [
+              "inference",
+              "trainer",
+              "notification_channel",
+              "format_adapter",
+              "theme"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "manifest_schema": {
+            "title": "Manifest Schema",
+            "type": "string"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "protocol_version": {
+            "title": "Protocol Version",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_schema",
+          "extension_point",
+          "plugin_id",
+          "version",
+          "display_name",
+          "description",
+          "publisher",
+          "license",
+          "protocol_version",
+          "capabilities"
+        ],
+        "title": "InspectedManifestSummaryOut",
         "type": "object"
       },
       "InstanceModelItem": {
@@ -39336,6 +39600,235 @@
         "title": "PluginSelectionKey",
         "type": "object"
       },
+      "PluginUrlInspectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "source_url": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_url"
+        ],
+        "title": "PluginUrlInspectRequest",
+        "type": "object"
+      },
+      "PluginUrlInspectResponse": {
+        "properties": {
+          "approval_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Fingerprint"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "data",
+                  "container",
+                  "direct",
+                  "local_process"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
+          },
+          "execution_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Summary"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DetectedPluginFileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "grants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "icon_data_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Data Url"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectedManifestSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "needs_approval": {
+            "default": true,
+            "title": "Needs Approval",
+            "type": "boolean"
+          },
+          "normalized_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Source"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "pinned_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Ref"
+          },
+          "raw_manifest_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Manifest Json"
+          },
+          "readme_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown"
+          },
+          "recovery_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Hint"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "theme_tokens": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Tokens"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "ok",
+          "source_url"
+        ],
+        "title": "PluginUrlInspectResponse",
+        "type": "object"
+      },
       "PointCloudCameraOut": {
         "properties": {
           "calibration": {
@@ -46790,6 +47283,93 @@
           "protocol_notes"
         ],
         "title": "ProtocolTaskItem",
+        "type": "object"
+      },
+      "PublicPluginCatalogStatusItem": {
+        "description": "Desensitized platform plugin availability item safe for all authenticated roles.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "extension_point": {
+            "enum": [
+              "inference",
+              "trainer",
+              "format_adapter",
+              "notification_channel"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "source_tier": {
+            "default": "third_party",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "prepared",
+              "registered",
+              "qualified",
+              "active",
+              "enabled",
+              "disabled",
+              "retired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "extension_point",
+          "plugin_id",
+          "version",
+          "display_name",
+          "status"
+        ],
+        "title": "PublicPluginCatalogStatusItem",
         "type": "object"
       },
       "QualifyTrainerPluginRequest": {
@@ -67952,10 +68532,39 @@
         "additionalProperties": false,
         "description": "全局 UI 偏好（工作台之外）；跟随账号跨设备。\n\n主题原先只存 localStorage（仅本机），升级到服务端偏好后换设备登录即保持。\n'system' = 跟随操作系统 prefers-color-scheme。",
         "properties": {
+          "active_theme_plugin": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Theme Plugin"
+          },
           "changelog_seen_version": {
             "default": "",
             "title": "Changelog Seen Version",
             "type": "string"
+          },
+          "custom_url_plugins": {
+            "items": {
+              "$ref": "#/components/schemas/CustomThemePluginPreference"
+            },
+            "maxItems": 32,
+            "title": "Custom Url Plugins",
+            "type": "array"
+          },
+          "installed_frontend_plugins": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Installed Frontend Plugins",
+            "type": "array"
           },
           "secondary_bar_hidden": {
             "default": false,
@@ -93919,6 +94528,84 @@
         "summary": "Mark Read",
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/api/v1/plugins/catalog-status": {
+      "get": {
+        "description": "Return desensitized enabled/registered status for platform plugins across all 4 domains.",
+        "operationId": "get_plugin_catalog_status_api_v1_plugins_catalog_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicPluginCatalogStatusItem"
+                  },
+                  "title": "Response Get Plugin Catalog Status Api V1 Plugins Catalog Status Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plugin Catalog Status",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/inspect-url": {
+      "post": {
+        "description": "Offline-safe preflight inspection of a third-party plugin repository or manifest URL.",
+        "operationId": "inspect_third_party_plugin_url_api_v1_plugins_inspect_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUrlInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUrlInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Third Party Plugin Url",
+        "tags": [
+          "plugins"
         ]
       }
     },
