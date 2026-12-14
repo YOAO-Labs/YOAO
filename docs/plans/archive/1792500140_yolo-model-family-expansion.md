@@ -1,6 +1,6 @@
 # YOLO family expansion and training runtime upgrade
 
-> Status: implementation, local CPU qualification and in-place development rollout delivered. Target-GPU, deployment-capacity and two-host acceptance remain separate gates; see sections 12–13 for the exact evidence and limits.
+> Status: archived. The model matrix shipped. [Outcome](#outcome) identifies the later plugin architecture and the limits of the qualification evidence.
 > Baseline: `d10bc4a174629a092ab27a3f9d728de0a9e18172`, inspected on 2026-10-20 in `feat/online-learning-opt`.
 > Requested scope: Ultralytics YOLOv8, YOLO11 and YOLO26 at every standard scale; LibreYOLO YOLO9 at every scale actually implemented upstream; update the training executor and YOLO Backend to the latest stable framework releases.
 
@@ -308,10 +308,10 @@ The official [YOLO asset manifest](https://github.com/YOAO-Labs/YOAO-Plugins/blo
 
 The following final reports are retained under this plan's evidence directory; temporary checkpoints, image fixtures and duplicate reports are not release artifacts:
 
-- [Qualification summary](evidence/1792500140_yolo-model-family-expansion/qualification-summary.json).
-- [Ultralytics training, interruption, resume and managed installation](evidence/1792500140_yolo-model-family-expansion/ultralytics-training-report.json).
-- [Ultralytics initialization and train-split evaluation](evidence/1792500140_yolo-model-family-expansion/ultralytics-initialization-final-report.json).
-- [LibreYOLO training, interruption, resume and managed installation](evidence/1792500140_yolo-model-family-expansion/libre-training-final-report.json).
+- [Qualification summary](../evidence/1792500140_yolo-model-family-expansion/qualification-summary.json).
+- [Ultralytics training, interruption, resume and managed installation](../evidence/1792500140_yolo-model-family-expansion/ultralytics-training-report.json).
+- [Ultralytics initialization and train-split evaluation](../evidence/1792500140_yolo-model-family-expansion/ultralytics-initialization-final-report.json).
+- [LibreYOLO training, interruption, resume and managed installation](../evidence/1792500140_yolo-model-family-expansion/libre-training-final-report.json).
 
 All **34/34** real official pretrained models completed CPU training, interruption after a durable epoch, full-state resume to three epochs, best-weight reload and installation through real loopback managed HTTP routes with native checkpoint inspection. These checks used synthetic fixtures at `imgsz=128`, `batch=1`. All 30 Ultralytics combinations also passed exact weights-only transfer with fresh training state. Six nano family/task combinations completed actual scratch training and optional train-split evaluation at `imgsz=128`, `batch=2`; this is not a claim that all 30 scales completed scratch training. Source hashes in these reports match the public asset manifest.
 
@@ -330,7 +330,7 @@ All **34/34** real official pretrained models completed CPU training, interrupti
 
 The full documentation build, generated parameter-table check (114 Ultralytics / 92 LibreYOLO fields), ADR validation and Ruff check/format of 79 changed Python files passed.
 
-Controlled lifecycle fixtures now support schema 3 with explicit `task`, `base_model` and `framework_version`. Detection and segmentation produce distinct exact-artifact checks and topology records. Legacy segmentation schemas remain accepted only for their declared historical identities. The tool uses the actual prepared SHA asset paths and fails closed on a bad mapping instead of accepting a stale filename copy. Operational commands and pass criteria are documented in the [online-learning acceptance guide](../../docs-site/dev/how-to/validate-segmentation-online-learning.md) and [GPU arbitration runbook](../../docs-site/ops/runbooks/gpu-arbitration-acceptance.md).
+Controlled lifecycle fixtures now support schema 3 with explicit `task`, `base_model` and `framework_version`. Detection and segmentation produce distinct exact-artifact checks and topology records. Legacy segmentation schemas remain accepted only for their declared historical identities. The tool uses the actual prepared SHA asset paths and fails closed on a bad mapping instead of accepting a stale filename copy. Operational commands and pass criteria are documented in the [online-learning acceptance guide](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/validate-segmentation-online-learning) and [GPU arbitration runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/gpu-arbitration-acceptance).
 
 ### Remaining deployment gates
 
@@ -381,4 +381,10 @@ The development Backend and eight worker/beat consumers were rebuilt and recreat
 
 A final real CUDA evaluation completed all four members and retained separate training/inference identities. Its low-threshold report has 0 TP, 261 FP and 17 FN, so this does not qualify model quality or CPU/GPU numerical equivalence. The final evaluation remains available in the development project; intermediate evaluations and temporary training artifacts were removed.
 
-Exact image IDs, input and weight hashes, source hashes, scope and test results are in [the compatibility report](evidence/1792500140_yolo-model-family-expansion/inference-runtime-compatibility-report.json). The Backend remains in the unverified lifecycle mode. GPU-fault, capacity, complete lifecycle and two-host deployment gates remain open; exhaustive legacy full-scale numerical comparisons were not performed.
+Exact image IDs, input and weight hashes, source hashes, scope and test results are in [the compatibility report](../evidence/1792500140_yolo-model-family-expansion/inference-runtime-compatibility-report.json). The Backend remains in the unverified lifecycle mode. GPU-fault, capacity, complete lifecycle and two-host deployment gates remain open; exhaustive legacy full-scale numerical comparisons were not performed.
+
+## Outcome
+
+- The catalog and local qualification covered 30 Ultralytics detection and segmentation variants and four LibreYOLO9 detectors. The [qualification summary](../evidence/1792500140_yolo-model-family-expansion/qualification-summary.json) and sections 12–14 record the CPU checks, development rollout (`0a708a9c6`) and limited legacy inference compatibility (`b1b8e6103`). Existing YOLO9 E records remain historical. Neither E training nor arbitrary cross-version resume was qualified.
+- [Trainer plugins](1795600466_trainer-pluginization.md) superseded the bundled executor and catalog configuration in this plan. Use [ADR-0189](../../adr/archive/0189-trainer-extension-point.md), [training architecture](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets) and [model return](https://yoao-labs.github.io/YOAO-Docs/user-guide/online-learning/models) for current contracts. Enabled plugin capabilities and compatible serving runtimes determine what a deployment can run.
+- The [single-GPU qualification](../evidence/1795600466_trainer-pluginization/t4-gpu-qualification-run-ledger.md) exercised YOLO11n detection and segmentation and LibreYOLO9t, including recovery and model return. It did not cover every scale, initialization and evaluation path, the full browser matrix, production capacity or two-host failover. Those claims require evidence from the intended deployment.

@@ -1,4 +1,4 @@
-# ADR-0207: Short-lived read grants for verified immutable 3D scene originals
+# 0212 — Short-lived read grants for verified immutable 3D scene originals
 
 - **Status:** Accepted
 - **Date:** 2026-12-09

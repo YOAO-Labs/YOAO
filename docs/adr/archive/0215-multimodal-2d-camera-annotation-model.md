@@ -1,4 +1,4 @@
-# 0210 多模态工作台 2D 相机标注数据模型与边界
+# 0215 — 多模态工作台 2D 相机标注数据模型与边界
 
 - **Status:** Accepted
 - **Date:** 2026-12-13
@@ -80,4 +80,4 @@ Alembic 迁移 `bo0550`（`apps/api/alembic/versions/0550_multimodal_camera_2d_a
 - ORM 模型与核心只读契约：`apps/api/app/db/models/annotation.py`、`apps/api/app/db/models/scene_track.py`、`apps/api/app/modules/labeling/core_read_contract.py`
 - 质检防呆：`apps/api/app/services/point_cloud_quality/execution.py`
 - 验证测试：`apps/api/tests/test_multimodal_camera_schema_migration.py`
-- 关联文档：[ADR-0071](archive/0071-persistent-multicamera-annotation-members.md)
+- 关联文档：[ADR-0071](0071-persistent-multicamera-annotation-members.md)

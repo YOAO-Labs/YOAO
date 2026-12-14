@@ -1,6 +1,6 @@
-# 跨模态统一 WebGPU 媒体计算与渲染引擎资格实测（`ADR-0209`）
+# 跨模态统一 WebGPU 媒体计算与渲染引擎资格实测（`ADR-0214`）
 
-> 完成日期：2026-12-11 · 隶属计划：[1796958412_experimental-unified-webgpu-engine.md](../plans/archive/1796958412_experimental-unified-webgpu-engine.md) · 架构决策：[ADR-0209](../adr/0209-experimental-unified-webgpu-engine.md)
+> 完成日期：2026-12-11 · 隶属计划：[1796958412_experimental-unified-webgpu-engine.md](../plans/archive/1796958412_experimental-unified-webgpu-engine.md) · 架构决策：[ADR-0214](../adr/archive/0214-experimental-unified-webgpu-engine.md)
 > 分支：`render-typygpu`（基线 `dev` `6e1ce043d`）
 > 可重跑资格入口：`pnpm --dir apps/web gpu:unified-bench`（`apps/web/scripts/benchmark-unified-webgpu.mjs`）
 >
@@ -52,7 +52,7 @@
   - CPU `fitSizeAndBottom` 顺序扫描：中位 p95 `39.5–52.9 ms`（受限于单线程 500 万点旋转矩阵内积与分支遍历）。
   - `GpuCuboidFitCompute`（每块 `2,048` 点 AABB 粗剔除 + 单次提交四阶段原子归约）：GPU 硬件 `timestamp-query` 核耗时中位 p95 `0.059–0.060 ms`（纯计算提速 `664×–896×`）；主线程提交 p50 `0.10 ms`；含 Chromium Dawn Mojo `GPUBuffer.mapAsync(READ)` 跨进程 IPC 往返的总墙钟中位 p95 `2.8–2.9 ms`（门禁 `≤ 3.0 ms`，端到端提速 `14.1×–18.2×`）。主导限制器为 Chromium 渲染进程与 GPU 进程间的 `mapAsync` Mojo IPC 唤醒延迟（约 `2.7 ms`），且在 GPU 处于 `P8` `405 MHz` 空闲态首次唤醒时核耗时约为 `0.6–1.3 ms`。
   - 数值等价：与 CPU 参考实现最大绝对偏差 `2e-7 m`（远小于 `1e-4 m` 门禁）。
-- **2,000 万点 `aap-pointcloud-lod/v1`（`ADR-0208`）流式八叉树**：
+- **2,000 万点 `aap-pointcloud-lod/v1`（`ADR-0213`）流式八叉树**：
   - 本地 HTTP `206 Range` 拉取并解包 `120,000` 个根预览点耗时 `110.4–114.6 ms`。基准以 `octree20mRootDataReadyMs` 报告这段耗时，门禁仍为 `≤ 500 ms`。
   - `octree20mFirstRenderSubmitMs` 从开始加载清单计到主视口首次提交含点云的渲染。它独立报告，不计 GPU 完成或屏幕呈现时间，也不影响数据就绪门禁。历史结果未记录这项指标。
   - 视锥 + SSE + 三视图选中框叶节点精化后渲染 `620,000–680,000` 点（严格受控于 `720,000` 点预算上限，`unpackBackend === "webgpu"`，视锥外节点剔除跳过），OPFS `pcd-decoded-v1` 热重载新增网络 Range 请求数为 `0`。
@@ -73,5 +73,5 @@
 - `PR-6` 默认升级与历史双轨退役验证：将 `experiment.unifiedWebGpuEngine` 默认值翻转为 `true`、收拢移除独立 `experiment.pointCloudWebGpuRenderer`，并删除 3D 旧 `THREE.WebGLRenderer` / `PointsMaterial`（`legacy-webgl2`）分支以及 2D/3D 相机投影中的 `enhanceCanvas2dInPlace` / `attachIsolatedKonvaLayerEnhancer` 同步全画布 `ctx.getImageData` 回读。全新空 `localStorage` 配置下，`pnpm --dir apps/web gpu:unified-bench --expect-default-enabled` `9 / 9` 门禁全通（`defaultFlagOnFreshProfile === true`）；在禁用 `navigator.gpu` 的 SwiftShader CPU 浏览器环境下，图片/视频底图自动运行于 `webgl2-media-fallback`、已提交矢量回退至 `react-konva`、3D 点云运行于同一套 `three/webgpu` 实例化节点管线的 `webgl2-fallback` 后端，全图层 `ctx.getImageData` 调用次数为 `0`。
 - **已知边界**：
   1. 本次硬件实测基于 Linux Chromium `147.0.7727.15` + NVIDIA Ampere Vulkan；macOS Apple Metal 与 Safari WebKit 长序列 `importExternalTexture` 稳定性仍按浏览器能力自适应，若触发异常由 `WorkbenchGpuRuntime` 30 秒冷却熔断器无损退回 `webgl2-media-fallback` 与 `three/webgpu` `webgl2-fallback`。
-  2. 客户端 `ADR-0208` 流式八叉树消费与 GPU 计算解包已就绪；`apps/media` 服务端异步八叉树打包器仍按 `ADR-0208` 独立排期，未生成清单的任务继续走零预处理单文件 PCD 快路径。
+  2. 客户端 `ADR-0213` 流式八叉树消费与 GPU 计算解包已就绪；`apps/media` 服务端异步八叉树打包器仍按 `ADR-0213` 独立排期，未生成清单的任务继续走零预处理单文件 PCD 快路径。
   3. 活动单对象的手柄、顶点吸附与多边形切割继续由顶层薄 `react-konva` 图层承载；是否以 `<svg> + rbush` 完全替代 `konva` 留待后续独立手感 A/B 实验评估。

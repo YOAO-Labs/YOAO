@@ -173,8 +173,7 @@ production 环境始终拒绝运行。
 
 ## audit_project_roles（项目级员工角色 · 增量 A 准备，只读）
 
-项目级员工角色改造的准备工具（计划见
-`docs/plans/1789807315_project-scoped-employee-roles.md`）。它只读数据库：CLI 开启
+[项目级员工角色改造](../../../docs/plans/archive/1789807315_project-scoped-employee-roles.md#outcome)的准备工具。它只读数据库：CLI 开启
 `REPEATABLE READ, READ ONLY` 事务（由 PostgreSQL 强制），绝不写入角色、成员或分派；
 用于员工身份转换前的差异盘点与对账，不改变任何现有行为。
 

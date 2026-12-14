@@ -1,11 +1,11 @@
 # Unified Scene Track Model, ToolDock Scope, and Non-Blocking Track Workbench
 
-> Status: completed
+> Status: archived. All implementation slices are complete. See [Outcome](#outcome) for the accepted scope and the subsequent camera extension.
 > Release milestone: Not yet determined
 
 ## Goal
 
-Bring **Video**, **3D Scene**, and **Image Scene** workbenches to full functional and ergonomic parity for temporal tracks — closing both the backend 2D Image Scene `SceneTrack` gap and the frontend interaction inconsistencies left after [1796949339_scene-workbench-video-ui-alignment.md](archive/1796949339_scene-workbench-video-ui-alignment.md):
+Bring **Video**, **3D Scene**, and **Image Scene** workbenches to full functional and ergonomic parity for temporal tracks — closing both the backend 2D Image Scene `SceneTrack` gap and the frontend interaction inconsistencies left after [1796949339_scene-workbench-video-ui-alignment.md](1796949339_scene-workbench-video-ui-alignment.md):
 
 1. **Consistent `#N` track numbering everywhere**: Video timeline lanes, Video `TrackContextBar`, 3D/Image Scene timelines, Inspectors, and `TrackOperationsPanel` all display stable `#N` track numbers ordered by first frame.
 2. **First-class 2D Image Scene `SceneTrack` & `temporal_scope`**: Extend `SceneTrack` identity, presence intervals, reversible lifecycle commands (`split`, `merge`, `mark_absent`, `resume`, `terminate`, `revert`), diagnostics, batch propagation, 2D keyframe interpolation, and async cross-frame jobs to 2D Image Scenes, and introduce explicit `temporal_scope` (`"frame" | "track"`) on annotation creation so single-frame and track-scoped authoring are honest across both 3D Scene and Image Scene.
@@ -43,7 +43,9 @@ Bring **Video**, **3D Scene**, and **Image Scene** workbenches to full functiona
 
 ## Outcome
 
-All slices (Pre-slice and Slices 1–4) are complete and verified:
+`48af0edc7` delivered the pre-slice and slices 1–4. The verification below applies to that implementation. [Camera annotation](1797143024_multimodal-2d-camera-annotation.md#outcome) later added independent camera-owned tracks alongside 3D-linked members. The original camera restriction below describes the pre-extension model.
+
+Current references: [scene authoring](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/pointcloud-crossframe), [video tracks](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/video-track), [track lifecycle](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/scene-track-lifecycle), [annotations API](https://yoao-labs.github.io/YOAO-Docs/api/guides/tasks-and-annotations) and [CHANGELOG](../../../CHANGELOG.md).
 
 - **Pre-slice (`#N` track numbers)**: Unified stable `#N` track numbering across Video timeline lanes, Video `TrackContextBar`, 3D/Image Scene timelines, `SceneTracksSection`, `TrackOperationsPanel`, and `VideoTrackCardContent`.
 - **Slice 1 (2D `SceneTrack` & `temporal_scope`)**: Landed Alembic `bo0549` (updated 10 SQL routines, `fixture_worker_job_datasets_kind_check`, 3 `async_jobs` triggers, and idempotent 2D `SceneTrack` backfill), `temporal_scope` (`frame` / `track`) + sticky `track_id` creation & `409` duplicate-frame guard, and full 2D `track_operations` (`split`, `merge`, `mark_absent`, `resume`, `terminate`, `revert`, `detail`, `diagnostics`, `candidates`) while keeping `sensor_role IS NOT NULL` camera projections attached to 3D tracks.

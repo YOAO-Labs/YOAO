@@ -1,6 +1,6 @@
 # Plan Draft · AI 能力深化后的文档分层与治理
 
-> Status: draft · 2026-07-11
+> 状态：已归档。首轮分层已落地，站点维护已迁至 [YOAO-Docs](1795511333_docs-site-separate-repo-migration.md#outcome)。原方案与现行检查的区别见 [Outcome](#outcome)。
 
 ## 背景
 
@@ -280,8 +280,8 @@ landing page 只承担路线选择，不再写一套缩略版手册。建议包�
 - 正式文档不出现用户可见的版本流水；历史决策留在 ADR / Plan / Changelog。
 - Plan 完成时增加 `Outcome`，列出迁移页面、脚本、CI gate 和未尽事项。
 
-## 待决策
+## Outcome
 
-- docs impact 从提示升级为阻断的最小可靠规则。
-- capability vocab 参考页由 OpenAPI、TypeScript 生成物还是独立 schema 生成。
-- 是否把“当前题 AI”和“二次推理”继续合并为一个用户任务页；当二者的权限或数据写入语义分叉时再拆分。
+- `5b5504172` 落地首轮分层。[AI 辅助标注](https://yoao-labs.github.io/YOAO-Docs/user-guide/ai/)按任务导航；[候选审阅](https://yoao-labs.github.io/YOAO-Docs/user-guide/ai/candidate-review)单独说明采纳与拒绝，[当前题 AI 与二次推理](https://yoao-labs.github.io/YOAO-Docs/user-guide/ai/current-task-inference)仍在同页，区分候选与直接写入。
+- [视频追踪原理](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/video-ai-tracking)、[任务 API](https://yoao-labs.github.io/YOAO-Docs/api/guides/video-tracker-jobs)和[运维手册](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/video-frame-service)分别维护对应事实。站点仓库负责导航、链接、图片、元数据和生成内容检查。主仓库保留 [PR 清单](../../../.github/PULL_REQUEST_TEMPLATE.md)与[文档影响映射](../../../.github/docs-impact-map.json)。
+- 文档影响仍是提示，未升级为阻断门禁。独立能力词表生成器、正文去重检查与季度人工抽查未作为本轮交付，不据此声称所有角色和硬件组合都已走查。

@@ -1,8 +1,8 @@
 # EPIC-10：数据集版本、血缘与训练消费
 
-> 状态：E10-A、E10-B1、E10-B2-A/B/C 已完成；B2-D 已完成当前工作树 Executor 烘焙镜像部署与四条真实训练成员回执验收，主工作区／生产未升级；E10-C 节点缓存仍按实测瓶颈条件独立保留，整项不归档，不分配发布版本。
+> 状态：已归档。冻结、来源血缘和训练成员对账已交付。E10-C 缓存试点未触发，未实现。见 [Outcome](#outcome)。
 > 转入日期：2026-10-22；本地核验基线：`e169d9ef53a9eda60abd4e67bf553ab4e6ab618e`。
-> 实施前须通过 [backlog promotion gate](backlog/README.md#promotion-gate)。[草案总览](backlog/1792661016_dataset-storage-roadmap.md)、[架构契约](backlog/1792661016_dataset-storage-architecture.md)和[交付验收](backlog/1792661016_dataset-storage-delivery-acceptance.md)共同约束本系列。
+> 实施前须通过 [backlog promotion gate](../backlog/README.md#promotion-gate)。[草案总览](../backlog/1792661016_dataset-storage-roadmap.md)、[架构契约](../backlog/1792661016_dataset-storage-architecture.md)和[交付验收](../backlog/1792661016_dataset-storage-delivery-acceptance.md)共同约束本系列。
 
 | 项目          | 内容                                                                                |
 | ------------- | ----------------------------------------------------------------------------------- |
@@ -133,18 +133,18 @@ Worker 当前节点/权限 -> E05 严格读取 -> training 持久媒体 -> 现�
 
 | 当前 owner / 代码锚点                                                           | 已有能力、缺口与复用约束                                                                                          |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [training_dataset.py](../../apps/api/app/db/models/training_dataset.py)         | TrainingDatasetVersion 已有 parent/snapshot/manifest/attempt/包摘要和状态，不新增同义 DatasetVersion。            |
-| [project_task_dataset.py](../../apps/api/app/db/models/project_task_dataset.py) | 项目规范任务流及序号已存在；来源血缘不改 membership/ordinal 或历史 request/snapshot/manifest/package digest。     |
-| [training_datasets.py](../../apps/api/app/services/training_datasets.py)        | 已有单条 PG 语句固定类别/任务/活跃标注；扩展 source_bucket/source_key 假设和来源修订证据，保留原快照边界。        |
-| [training_dataset.py](../../apps/api/app/workers/training_dataset.py)           | materialize_image 已有 IfMatch/VersionId、SHA-256、完整解码、持久冻结及重试复用；接 resolver 而非重建冻结状态机。 |
+| [training_dataset.py](../../../apps/api/app/db/models/training_dataset.py)         | TrainingDatasetVersion 已有 parent/snapshot/manifest/attempt/包摘要和状态，不新增同义 DatasetVersion。            |
+| [project_task_dataset.py](../../../apps/api/app/db/models/project_task_dataset.py) | 项目规范任务流及序号已存在；来源血缘不改 membership/ordinal 或历史 request/snapshot/manifest/package digest。     |
+| [training_datasets.py](../../../apps/api/app/services/training_datasets.py)        | 已有单条 PG 语句固定类别/任务/活跃标注；扩展 source_bucket/source_key 假设和来源修订证据，保留原快照边界。        |
+| [training_dataset.py](../../../apps/api/app/workers/training_dataset.py)           | materialize_image 已有 IfMatch/VersionId、SHA-256、完整解码、持久冻结及重试复用；接 resolver 而非重建冻结状态机。 |
 
-候选修改入口：[training_datasets.py](../../apps/api/app/services/training_datasets.py)、[training_dataset.py](../../apps/api/app/workers/training_dataset.py)、[training_dataset_bridge.py](../../apps/api/app/services/training_dataset_bridge.py)、[training_dataset_analysis.py](../../apps/api/app/services/training_dataset_analysis.py)、[project_task_dataset.py](../../apps/api/app/services/project_task_dataset.py)、[ProjectLearningPage.tsx](../../apps/web/src/pages/Projects/ProjectLearningPage.tsx)。新增表、适配器、迁移、测试和准确文件范围在晋升时固定，不直接由逻辑实体生成数据库。
+候选修改入口：[training_datasets.py](../../../apps/api/app/services/training_datasets.py)、[training_dataset.py](../../../apps/api/app/workers/training_dataset.py)、[training_dataset_bridge.py](../../../apps/api/app/services/training_dataset_bridge.py)、[training_dataset_analysis.py](../../../apps/api/app/services/training_dataset_analysis.py)、[project_task_dataset.py](../../../apps/api/app/services/project_task_dataset.py)、[ProjectLearningPage.tsx](../../../apps/web/src/pages/Projects/ProjectLearningPage.tsx)。新增表、适配器、迁移、测试和准确文件范围在晋升时固定，不直接由逻辑实体生成数据库。
 
 ## 1. 问题与现有能力
 
 用户希望已有目录可以直接成为数据集，但外部目录持续变化。某天训练时读取的内容，必须能够与当时标注、标签定义和数据划分对应，不能只记录一个会被覆盖的路径。
 
-项目已经有 TrainingDatasetVersion、父版本、快照、manifest、打包摘要和冻结原图。已有训练桥接逻辑按 SHA-256 与 Scene 分组，保护切分一致性并识别重复图像的标注冲突；已有训练分析与版本比较。本 Epic 扩展多来源读取、来源血缘和消费方式，保留这些能力。[代码依据：训练版本模型](../../apps/api/app/db/models/training_dataset.py)、[训练桥接](../../apps/api/app/services/training_dataset_bridge.py)、[训练分析](../../apps/api/app/services/training_dataset_analysis.py)
+项目已经有 TrainingDatasetVersion、父版本、快照、manifest、打包摘要和冻结原图。已有训练桥接逻辑按 SHA-256 与 Scene 分组，保护切分一致性并识别重复图像的标注冲突；已有训练分析与版本比较。本 Epic 扩展多来源读取、来源血缘和消费方式，保留这些能力。[代码依据：训练版本模型](../../../apps/api/app/db/models/training_dataset.py)、[训练桥接](../../../apps/api/app/services/training_dataset_bridge.py)、[训练分析](../../../apps/api/app/services/training_dataset_analysis.py)
 
 ## 2. 目标与边界
 
@@ -294,7 +294,7 @@ M1 必须让一个已关联项目的原地图片目录，通过统一 resolver �
 - [x] 明确固定标注快照与标签映射的事务边界。
 - [x] 扩展 manifest schema 与来源血缘，不破坏旧消费者。
 - [x] 复用已有分析/diff，展示位置迁移与内容变化区别。
-- [ ] 实现训练节点 manifest/缓存试点并校验实际输入清单。
+- [x] 由原生加载器上报实际训练成员，与冻结清单对账。跨运行节点缓存另按 E10-C 的触发条件评估。
 - [x] 通过源目录变更后旧训练仍可复现的演练。
 
 完成定义：已有图片目录能进入现有训练闭环；活跃来源继续变化时，已发布版本的原图、标注和切分仍保持确定且可读取。
@@ -305,9 +305,9 @@ M1 必须让一个已关联项目的原地图片目录，通过统一 resolver �
 
 S06／AC08的实际输入成员对账已由B2-B实现并完成分层与原生loader验证，B2-D进一步完成当前工作树烘焙镜像部署及真实API领取／原生训练／发布对账；主工作区旧执行器和生产不在本次部署范围。S05及工程第7项中的跨运行节点内容缓存尚未实现：当前Executor每次下载并解包ZIP，尝试发布确认后删除目录；实际输入对账已完成，不等于缓存命中。
 
-AC09的保留证据包括`test_training_dataset_references.py`中删除活跃Dataset后冻结对象／逐图SHA保持，版本删除接口阻止Run、父子版本和Preview引用，Run删除阻止模型引用；不需另造保留工作流。工程第1–6及第8项据此勾选，第7项保留未完成，完整E10仍不归档。
+AC09的保留证据包括`test_training_dataset_references.py`中删除活跃Dataset后冻结对象／逐图SHA保持，版本删除接口阻止Run、父子版本和Preview引用，Run删除阻止模型引用；不需另造保留工作流。原工程第 7 项包含两件事：成员对账已验收，跨运行缓存未实施。
 
-[训练准备辅助记录](../../docs-site/dev/reference/dataset-training-benchmark.md)已保留千样本实际结果；万档按用户对本轮范围的纠偏主动停止，不要求补齐，也不作为存储功能合入前置。已有小包重复读取尚不能证明缓存收益，E10-C仍仅在重复传输成为实测瓶颈且有明确目标时推进；本轮回到冻结内容、位置与迁移后保持，不自动展开性能、GPU、模型、Tracker、会话或审核专项。
+[训练准备辅助记录](https://yoao-labs.github.io/YOAO-Docs/dev/reference/dataset-training-benchmark)已保留千样本实际结果；万档按用户对本轮范围的纠偏主动停止，不要求补齐，也不作为存储功能合入前置。已有小包重复读取尚不能证明缓存收益，E10-C仍仅在重复传输成为实测瓶颈且有明确目标时推进；本轮回到冻结内容、位置与迁移后保持，不自动展开性能、GPU、模型、Tracker、会话或审核专项。
 
 ## 本项目推进切片与晋升条件
 
@@ -321,11 +321,11 @@ AC09的保留证据包括`test_training_dataset_references.py`中删除活跃Dat
 
 前置合同不等于等待前置 Epic 全量完成。每个切片合并后系统仍须可用；含新来源的回退保留兼容读取和授权，不能把其相对路径交给旧 S3 拼接逻辑。预计多数切片涉及超过 8 个文件，实施时明确大范围边界与准确清单。
 
-已有回归入口：[test_training_datasets.py](../../apps/api/tests/test_training_datasets.py)、[test_training_dataset_bridge.py](../../apps/api/tests/test_training_dataset_bridge.py)、[test_project_task_datasets.py](../../apps/api/tests/test_project_task_datasets.py)、[test_training_dataset_analysis.py](../../apps/api/tests/test_training_dataset_analysis.py)、[test_training_storage_deletion.py](../../apps/api/tests/test_training_storage_deletion.py)。这些仅为旧行为回归起点，新合同/状态/故障场景须补有意义的用例；不能以旧测试通过替代本 Epic 验收。分层命令、真实浏览器矩阵和产物清理见[交付验收](backlog/1792661016_dataset-storage-delivery-acceptance.md#本项目验证与文档交付)。
+已有回归入口：[test_training_datasets.py](../../../apps/api/tests/test_training_datasets.py)、[test_training_dataset_bridge.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_training_dataset_bridge.py)、[test_project_task_datasets.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_project_task_datasets.py)、[test_training_dataset_analysis.py](../../../apps/api/tests/test_training_dataset_analysis.py)、[test_training_storage_deletion.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_training_storage_deletion.py)。这些仅为旧行为回归起点，新合同/状态/故障场景须补有意义的用例；不能以旧测试通过替代本 Epic 验收。分层命令、真实浏览器矩阵和产物清理见[交付验收](../backlog/1792661016_dataset-storage-delivery-acceptance.md#本项目验证与文档交付)。
 
-实现时同步：[training-datasets.md](../../docs-site/dev/concepts/training-datasets.md)、[training-datasets.md](../../docs-site/api/guides/training-datasets.md)、[data-versions.md](../../docs-site/user-guide/online-learning/data-versions.md)，以及适用 API 指南/快照/前端类型、`CHANGELOG.md` Unreleased。新增配置同步 `.env.example`、`pnpm docs:gen-env-vars`、`DEV.md`；涉及 SDK 合同按对应 skill 核验。正式 ADR 在实施时分配可用编号。
+实现时同步：[training-datasets.md](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets)、[training-datasets.md](https://yoao-labs.github.io/YOAO-Docs/api/guides/training-datasets)、[data-versions.md](https://yoao-labs.github.io/YOAO-Docs/user-guide/online-learning/data-versions)，以及适用 API 指南/快照/前端类型、`CHANGELOG.md` Unreleased。新增配置同步 `.env.example`、`pnpm docs:gen-env-vars`、`DEV.md`；涉及 SDK 合同按对应 skill 核验。正式 ADR 在实施时分配可用编号。
 
-完成实施后按[计划规范](README.md#required-completion-steps)追加 `## Outcome`，列实际提交、正式文档、验证证据、清理与剩余限制；草案清单不等于已实现。
+完成实施后按[计划规范](../README.md#required-completion-steps)追加 `## Outcome`，列实际提交、正式文档、验证证据、清理与剩余限制；草案清单不等于已实现。
 
 ## Outcome
 
@@ -336,7 +336,7 @@ AC09的保留证据包括`test_training_dataset_references.py`中删除活跃Dat
   - 开发与架构：`docs-site/dev/concepts/training-datasets.md`、`docs-site/dev/concepts/dataset-sources-and-sync.md`、`docs-site/dev/concepts/original-access-and-retention.md`、`docs-site/dev/reference/dataset-training-benchmark.md`
   - 运维与 API：`docs-site/ops/deploy/docker-compose.md`、`docs-site/api/guides/training-datasets.md`、`README.md`、`DEV.md`、`CHANGELOG.md`
 - **人工环境与清理**：人工环境与专用演示数据继续保留，说明及固定摘要在忽略的 `.worktree/manual/README.md` / `training-fixture.json`。测试资源、报告、截图、专属浏览器会话按验证流程清理；不推送、不分配发布版本。
-- **剩余条件性范围（`E10-C`）**：跨运行节点有界内容缓存（`E10-C`）仅在训练包重复传输成为实测瓶颈且有明确目标时触发试点；当前未触发、尚未实现，主工作区旧执行器镜像与生产环境未借本轮自动升级，因此本计划保留在 `docs/plans/` 根目录。用户指定的关联页面整合与工作台/控制台能力已分别在 [E08 Outcome](archive/1792661016_dataset-workbench-quality.md#outcome--完整-e08-验收与归档) 和 [E09 Outcome](archive/1792661016_dataset-storage-console-boundaries.md#outcome--完整-e09-验收与归档) 归档。
+- **剩余条件性范围（`E10-C`）**：跨运行节点有界内容缓存（`E10-C`）仅在训练包重复传输成为实测瓶颈且有明确目标时触发试点；当前未触发、尚未实现，主工作区旧执行器镜像与生产环境未借本轮自动升级。用户指定的关联页面整合与工作台/控制台能力已分别在 [E08 Outcome](1792661016_dataset-workbench-quality.md#outcome--完整-e08-验收与归档) 和 [E09 Outcome](1792661016_dataset-storage-console-boundaries.md#outcome--完整-e09-验收与归档) 归档。
 
 ### E10-B1 / E08-B5：从筛选视图固定训练成员
 
@@ -411,4 +411,4 @@ API和Beat沿既有用户服务加载工作树私有配置，两个Worker随原�
 
 两轮临时API／Worker和Executor已退出，所属test数据库、Redis和九桶已销毁并独立核对缺失；长期工作树Executor及其状态保留。有界、无凭据结果归入 `.worktree/manual/training/acceptance.json` 与 `verification.json`，临时脚本、凭据和原始日志按任务归属清理。正式运维、用户实验指南、README／DEV及CHANGELOG同步部署验收与边界。
 
-**剩余范围。** 本工作树的执行器部署缺口已解除；主工作区旧镜像及生产没有借本片自动升级，旧Run的镜像／资源／配置合同不改，也未添加未经核验的兼容映射。E10-C仍仅在重复传输成为实测瓶颈且目标明确时推进，当前未触发、未实现；完整E10保持活动，累计归档仍10／12。不重开已完成的消费者、训练规模或其他业务专项。
+**归档边界。** `6be3a3cba` 记录了当时工作树执行器的四条 GPU 路径，不代表主工作区或生产部署。现行执行方式见[训练器插件化](1795600466_trainer-pluginization.md)与[训练架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/training-datasets)。实际成员一致不证明缓存命中。只有重复传输成为实测瓶颈且有明确收益目标时，才重新评估 E10-C。

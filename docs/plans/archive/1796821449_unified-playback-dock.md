@@ -1,6 +1,6 @@
 # Unified Playback Dock for Scene and Video Workbenches
 
-> Status: in progress
+> Status: archived. Phases 0–3 shipped with the changes and verification limits in [Outcome](#outcome).
 > Release milestone: Not yet determined
 
 ## Goal
@@ -273,7 +273,7 @@ Shift+←/→ and Alt+←/→ keep their per-medium meanings (nudge, propagate, 
 
 - The shell enables scene playback for image stages: `sceneWriteBlocked`, the forced stop for non-3D stages and the blocked reasons in `useWorkbenchShellModel.tsx:1086-1095` cover `stageKind === "image"` in scene mode.
 - During playback the image stage renders a display task, as `ThreeDWorkbench` does with `effectiveTaskId` (`ThreeDWorkbench.tsx:281`). Media and annotation queries follow the display task; the shell task, URL and side panels change only in Committing.
-- The image `SceneMediaAdapter` prefetches the display-level image of each frame in the buffer window and never aborts a request that is still inside it, mirroring the buffer window contract in [Buffered 3D Scene Playback](archive/1796800264_scene-buffered-playback.md).
+- The image `SceneMediaAdapter` prefetches the display-level image of each frame in the buffer window and never aborts a request that is still inside it, mirroring the buffer window contract in [Buffered 3D Scene Playback](1796800264_scene-buffered-playback.md).
 - A new migration redefines `timeline_annotation_summaries` to count the annotation types of the task's medium. The cell label "个 3D 标注" becomes "个标注".
 
 ## Phases
@@ -311,7 +311,7 @@ Each phase ships on its own and ends with its checks green.
 ### Phase 3: object rows
 
 - Video: one row per visible track from annotations already on the client, with a Visible/All filter and vertical virtualization.
-- Scenes: a new endpoint returns track intervals and keyframes for a frame window. This changes the API, the OpenAPI snapshot and SDK contracts and goes through the [SDK contracts skill](../../.agents/skills/yoao-sdk-contracts/SKILL.md).
+- Scenes: a new endpoint returns track intervals and keyframes for a frame window. This changes the API, the OpenAPI snapshot and SDK contracts and goes through the [SDK contracts skill](../../../.agents/skills/yoao-sdk-contracts/SKILL.md).
 - Acceptance: selecting a row selects the object on the stage, keyboard users reach every row, and playing a 200-track video produces no main-thread task over 50 ms, the same bar the buffered playback baseline uses.
 
 ## Decisions
@@ -322,13 +322,10 @@ Each phase ships on its own and ends with its checks green.
 - **Instant expand and resize.** These are frequent actions; the current View Transition is removed.
 - **ADR.** Phase 1 changes the video playback ownership recorded in `docs/adr/archive/0181-workbench-interaction-and-rendering-contracts.md`, so Phase 1 adds an ADR for the dock contract.
 
-## Open items
+## Outcome
 
-- Rendered inspection of the current timelines was not possible: no authorized login or seeded scene and video was available on 2026-12-09. Phase 0 starts with that inspection on an isolated environment.
-- Scenes longer than a few thousand frames: summaries come in windows of at most 200 frames (`apps/api/app/api/v1/tasks/scene_timeline.py:26`). Phase 0 caps the zoomed-out scene window at four windows. A coarse whole-scene summary endpoint is needed only if real scenes exceed that.
-- Whether the scene rate should persist as a setting, like `video.defaultPlaybackRate`.
-- The image display level used for playback prefetch: the pyramid level that fits the stage, or the original.
-
-## Current status
-
-Phases 0, 1, 2, and 3 are implemented across frontend, backend, database migrations (`bo0543`, `bo0544`), OpenAPI snapshot, and Python SDK contracts. Remaining: applying migrations and running live Playwright E2E and playback benchmarks against a seeded environment.
+- `bd2b8ea8b` introduced the in-flow `PlaybackDock` for video, image scenes and point-cloud scenes. The media adapters keep their clocks. The dock shares transport, seeking, resizing and virtualized object rows. Scene tracks extend `scene-timeline?include_tracks=true` rather than a separate endpoint. The filter uses all tracks or the current window.
+- Scene speed stays local to the session. Image prefetch uses the media adapter’s TIFF, pyramid overview or original path. Scene summaries stay windowed. No coarse whole-scene endpoint or separate dock ADR was delivered.
+- The [workbench alignment record](1796949339_scene-workbench-video-ui-alignment.md#outcome) and [track workbench](1797097174_unified-scene-track-and-workbench.md#outcome) document later rendered checks and development migrations beyond `bo0543` and `bo0544`. Those records do not establish migration status on other deployments.
+- The original full browser matrix, image-scene replay timing, video performance comparison, keyboard access across virtualized rows and 200-track long-task budget lack complete acceptance evidence. The [buffered playback baseline](1796800264_scene-buffered-playback.md) predates this dock.
+- Current guides: [playback and frame navigation](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/video-playback), [scene tracks](https://yoao-labs.github.io/YOAO-Docs/user-guide/workbench/pointcloud-crossframe), [workbench architecture](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/workbench-shell) and [CHANGELOG](../../../CHANGELOG.md).

@@ -1,7 +1,7 @@
 """Read-only project-role discrepancy / reconciliation audit.
 
 Increment A preparation for the project-scoped employee roles plan
-(``docs/plans/1789807315_project-scoped-employee-roles.md``).  The CLI opens a
+(``docs/plans/archive/1789807315_project-scoped-employee-roles.md``).  The CLI opens a
 ``REPEATABLE READ, READ ONLY`` transaction enforced by PostgreSQL and never
 writes roles, memberships or assignments.
 
@@ -93,7 +93,7 @@ _LEGACY_EMPLOYEE_SQL = "('annotator','reviewer')"
 _PROJECT_ROLES_SQL = "('annotator','reviewer','viewer')"
 _ADMIN_PLATFORM_ROLES_SQL = "('super_admin','project_admin')"
 
-PLAN_DOCUMENT = "docs/plans/1789807315_project-scoped-employee-roles.md"
+PLAN_DOCUMENT = "docs/plans/archive/1789807315_project-scoped-employee-roles.md"
 
 PREPARATION_COLUMNS: dict[str, tuple[str, ...]] = {
     "project_members": ("version", "updated_at"),

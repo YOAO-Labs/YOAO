@@ -1,6 +1,6 @@
 # CI 分层改造（L0 至 L5）与后端测试分片优化计划
 
-> 状态：进行中（PR-1 至 PR-4 已在分支 `ci/pr-scope-and-verified-runtime` / PR #195 落地并完成本机验证，待远端 CI 实测后推进 PR-5 至 PR-9）。本计划基于 [1795575143_ten-minute-pr-ci.md](./1795575143_ten-minute-pr-ci.md)（PR #195 已落地的 3 文件试点与 `CI verdict` 聚合框架），将范围扩展为完整的 L0 至 L5 分层门禁，并同步治理当前导致后端分片运行 60 至 128 分钟的根因。
+> 状态：部分交付后归档。[十分钟 PR 试点](1795575143_ten-minute-pr-ci.md#outcome)与本计划的合并队列方案已被[后续决策](1796131126_pr-tier-ci-and-short-check-names.md#outcome)取代。分片优化、基线修复和发布验证的实际范围见 [Outcome](#outcome)。
 
 ## 变更总览
 
@@ -48,8 +48,8 @@
 
 除 `managed_database` 外，日志还暴露四类高影响瓶颈：
 
-1. **Shard 0 隐藏串行堆叠**：[backend-test.yml](../../.github/workflows/backend-test.yml) 把 `validate_migrations.py`、`export_openapi.py --check`、`prepare-module-data-tests`、`verify_module_data_boundary.py --reclamation-only`（1 次 `collect_only` 加 7 个串行 profile 共 8 遍全容器+589 迁移+80 份 grant+12 项 Node 检查）、3 个 M2b 验收文件（第 9 遍全引导）以及 56 个 `scripts/test_*.py`（733 定义）全部挂在 Shard 0。在 `45660914610` 中因 pytest 提前失败未进入后续步骤；参照同次运行单次 `verify_module_data_boundary.py` 耗时 151s 至 217s 推算，Shard 0 转绿后会额外增加 20 至 30 分钟串行时间。
-2. **分片计划漏覆盖 58 个重文件**：[ci-shard-plan.json](../../apps/api/tests/ci-shard-plan.json) 仅重排前 15 个慢模块，导致 `45660914610` 中 Shard 2 落入 609 个 `managed_database` 用例（82.0m），Shard 1 为 376 例（76.7m），Shard 3 为 406 例（74.9m），Shard 0 为 474 例（56.0m）。
+1. **Shard 0 隐藏串行堆叠**：[backend-test.yml](https://github.com/YOAO-Labs/YOAO/blob/a30dfb2f5c9c77e8d53d832a1186f32d19bec964/.github/workflows/backend-test.yml) 把 `validate_migrations.py`、`export_openapi.py --check`、`prepare-module-data-tests`、`verify_module_data_boundary.py --reclamation-only`（1 次 `collect_only` 加 7 个串行 profile 共 8 遍全容器+589 迁移+80 份 grant+12 项 Node 检查）、3 个 M2b 验收文件（第 9 遍全引导）以及 56 个 `scripts/test_*.py`（733 定义）全部挂在 Shard 0。在 `45660914610` 中因 pytest 提前失败未进入后续步骤；参照同次运行单次 `verify_module_data_boundary.py` 耗时 151s 至 217s 推算，Shard 0 转绿后会额外增加 20 至 30 分钟串行时间。
+2. **分片计划漏覆盖 58 个重文件**：[ci-shard-plan.json](../../../apps/api/tests/ci-shard-plan.json) 仅重排前 15 个慢模块，导致 `45660914610` 中 Shard 2 落入 609 个 `managed_database` 用例（82.0m），Shard 1 为 376 例（76.7m），Shard 3 为 406 例（74.9m），Shard 0 为 474 例（56.0m）。
 3. **少量非 `managed_database` 慢测试**：
    - `tests/test_export_reference_media.py::test_large_frozen_selection_uses_bounded_sql_parameters` 单用例耗时 **235.0s**（`45604682774` 为 261.1s），原因是循环构造 33,000 条 `DatasetItem` 与 33,000 条 `Task` 的 Python dict 做 ORM 批量插入。
    - `tests/test_managed_original_reclamation.py` 耗时 **266.3s**（44 例，单次 `planner.preview()` 在空表上耗时约 5 秒）。
@@ -99,98 +99,98 @@
 
 ---
 
-## 分 PR 详细执行清单
+## 原分 PR 方案与验收条件
 
 ### PR-1：L0 本地提交减负（5 至 30 秒，已落地本机 `547c8852c`）
 
-- [x] **依赖**：无，从当前最新基线直接切分支。
-- [x] **改动文件**：`.pre-commit-config.yaml`、`scripts/install-git-hooks.sh`。
-- [x] **构建的单一变更**：
+- **依赖**：无，从当前最新基线直接切分支。
+- **改动文件**：`.pre-commit-config.yaml`、`scripts/install-git-hooks.sh`。
+- **构建的单一变更**：
   - 将 `.pre-commit-config.yaml` 中的 `eslint` 改为只对暂存的 `apps/web` JS/TS 文件执行（通过 `pnpm --filter web exec eslint -- "${files[@]}"` 去掉全仓扫描）。
   - 将 `tsc-web`、`regen-openapi-snapshot`（改为 `--check`）与 `regen-capability-registry-snapshot`（改为 `--check`）从 `stages: [pre-commit]` 移至 `stages: [pre-push]`，避免每次本地 commit 触发全项目 `tsc` 或 15 秒 `app.main` 导入，同时保持 CI `--hook-stage manual` 不受影响；`scripts/install-git-hooks.sh` 同步安装 `pre-commit` 与 `pre-push` 两种钩子并适配 worktree 的 `git rev-parse --git-path hooks`。
   - 保留 `trailing-whitespace`、`end-of-file-fixer`、`check-yaml`、`check-added-large-files`、`check-merge-conflict`、`ruff`、`prettier`、注释棘轮、命名检查与工作流命名检查在 `pre-commit` 阶段。
-- [x] **可见结果**：开发者本地修改前端或后端文件后执行 `git commit`，不再触发全项目 `tsc` 或 15 秒 `app.main` 导入；`git push` 前仍校验类型与契约快照。
-- [ ] **验收检查**：
-  - [x] 单元检查：`.pre-commit-config.yaml` YAML 解析与 Prettier 格式通过；`bash -n scripts/install-git-hooks.sh` 通过；单文件 `apps/web/src/main.tsx` 执行新 eslint 入口命令退出码 0；`node scripts/check-workflow-names.mjs --strict` 通过。
-  - [ ] 实景验证：在开发者环境执行 `pre-commit run` 连续 5 次采样（待日常开发或独立 worktree 补采中位数/最大值）。
+- **可见结果**：开发者本地修改前端或后端文件后执行 `git commit`，不再触发全项目 `tsc` 或 15 秒 `app.main` 导入；`git push` 前仍校验类型与契约快照。
+- **验收检查**：
+  - 单元检查：`.pre-commit-config.yaml` YAML 解析与 Prettier 格式通过；`bash -n scripts/install-git-hooks.sh` 通过；单文件 `apps/web/src/main.tsx` 执行新 eslint 入口命令退出码 0；`node scripts/check-workflow-names.mjs --strict` 通过。
+  - 实景验证：在开发者环境执行 `pre-commit run` 连续 5 次采样（待日常开发或独立 worktree 补采中位数/最大值）。
 
 ### PR-2：后端 CI 止血（拆 Shard 0 附加项、收集前分片、缓存与重均衡，已落地本机 `42f0ec40a`）
 
-- [x] **依赖**：无，从当前最新基线直接切分支。
-- [x] **改动文件**：`.github/workflows/backend-test.yml`、`.github/workflows/ci-full.yml`、`.github/actions/setup-backend-test-python/action.yml`、`apps/api/tests/pytest_sharding.py`、`apps/api/tests/conftest.py`、`apps/api/tests/ci-shard-plan.json`、`apps/api/tests/test_pytest_sharding.py`、`scripts/test-suites.json`。
-- [x] **构建的单一变更**：
+- **依赖**：无，从当前最新基线直接切分支。
+- **改动文件**：`.github/workflows/backend-test.yml`、`.github/workflows/ci-full.yml`、`.github/actions/setup-backend-test-python/action.yml`、`apps/api/tests/pytest_sharding.py`、`apps/api/tests/conftest.py`、`apps/api/tests/ci-shard-plan.json`、`apps/api/tests/test_pytest_sharding.py`、`scripts/test-suites.json`。
+- **构建的单一变更**：
   - 在 `backend-test.yml` 与 `ci-full.yml` 中，把原本串行挂在 Shard 0 的 5 项非 pytest 工作与 GPU 成员校验拆为与 4 个分片并行的独立 Job：`Backend migration and schema checks`、`Backend repository script tests`、`Backend module data reclamation acceptance`、`Backend module data ordinary login acceptance`、`Backend GPU membership activation`，并全部接入 `Backend tests` 汇总门禁。
   - 在 `setup-backend-test-python/action.yml` 补齐 `~/.cache/uv` 的 `actions/cache@v4`，并将 `backend-test.yml` 的两次 `apt-get update`（`ffmpeg` 与 `postgresql-client-16`）合并为一次。
   - 在 `apps/api/tests/pytest_sharding.py` 与 `apps/api/tests/conftest.py` 增加 `pytest_ignore_collect` 收集前分片并缓存分片计划，保留 `pytest_collection_modifyitems` 作兜底校验。
   - 基于 `45660914610` 完整 JUnit 耗时以 `longest=80` 重新生成 `apps/api/tests/ci-shard-plan.json`（预计 4 分片 JUnit 秒数 `[4342, 4343, 4343, 4343]`，偏斜比 `1.000`）。
-- [x] **可见结果**：4 个后端分片只运行 API pytest；Shard 0 不再出现额外 20 至 30 分钟长尾；4 分片收集阶段显著缩短且重文件均衡。
-- [ ] **验收检查**：
-  - [x] 单元检查：`apps/api/tests/test_pytest_sharding.py` 29/29 通过（含新增真实子进程验证跳过非本片模块导入）；`node scripts/check-workflow-names.mjs --strict` 全部合规；全部 112 项仓库 Node 脚本测试通过。
-  - [ ] 实景验证：推送 PR #195 后在 GitHub Actions 核对 4 分片墙钟、非用例收集开销、偏斜度及 5 个拆出并行 Job 回执。
+- **可见结果**：4 个后端分片只运行 API pytest；Shard 0 不再出现额外 20 至 30 分钟长尾；4 分片收集阶段显著缩短且重文件均衡。
+- **验收检查**：
+  - 单元检查：`apps/api/tests/test_pytest_sharding.py` 29/29 通过（含新增真实子进程验证跳过非本片模块导入）；`node scripts/check-workflow-names.mjs --strict` 全部合规；全部 112 项仓库 Node 脚本测试通过。
+  - 实景验证：推送 PR #195 后在 GitHub Actions 核对 4 分片墙钟、非用例收集开销、偏斜度及 5 个拆出并行 Job 回执。
 
 ### PR-3：`managed_database` 改用 `head` 封存模板与 8 表刷新（最大提速项，已落地本机 `22f17923d`）
 
-- [x] **依赖**：PR-2。
-- [x] **改动文件**：`apps/api/tests/managed_image_inference_fixtures.py`、新增 `apps/api/tests/test_managed_database_template_equivalence.py`。
-- [x] **构建的单一变更**：
+- **依赖**：PR-2。
+- **改动文件**：`apps/api/tests/managed_image_inference_fixtures.py`、新增 `apps/api/tests/test_managed_database_template_equivalence.py`。
+- **构建的单一变更**：
   - 全量审计全新 `template0` 迁移至 `head (bo0511)` 数据库全部 421 张表，证实非空表仅 11 张（3 张静态表 + 8 张数据库绑定密钥/权限单例表），并确认 `0487_insights_storage_owner.sql` 为唯一 `ON DATABASE` 授权迁移。
   - 将 `managed_schema_prefix` 的目标修订从 `0267` 升级为 `head`，每个 pytest 会话只在模板库执行一次全迁移并封存（`ALLOW_CONNECTIONS false`）。
   - 将 `migrated_case_database()` 改为 `CREATE DATABASE ... TEMPLATE <head_template>` 后在单次 asyncpg 事务内执行 `_rebind_case_database()`：轮换全部 8 张单例表的 32 字节密钥、重绑 `yoao_inference_routing_v1.authority_secret` 与 `yoao_jobs_v1.video_execution_authority` 的 `oid`/`datname`/`cluster_identifier`，并重放 `0487` 的 `GRANT TEMPORARY ON DATABASE`；彻底移除每用例的 Python 子进程与 322 步迁移。
   - 新增 `test_managed_database_template_equivalence.py` 两条强守卫测试：一条在真实 PostgreSQL 比对全目录（schema/表/视图/列/函数体/触发器/`datacl`/非空静态行）与原生 `_routing_secret()` / `_video_execution_secret()` 校验；一条静态扫描全仓 SQL 与 Python 迁移，防止新增未登记的数据库绑定种子表或库级授权。
   - 经核查 `storage_migration_isolation.py` 的 `migration_engine` 被 `test_storage_migration_copy_worker.py` 等直接提交用例使用，且单用例 `CREATE DATABASE TEMPLATE` 已降至 `0.97s`，保留每用例独立数据库隔离以杜绝跨用例污染。
-- [x] **可见结果**：71 个 `managed_database` 测试文件保持完整独立数据库隔离与每库独立密钥，单用例建库 `setup` 从本机基线 `19.75s` 降至 `0.97s`（提速 **20.3×**）。
-- [ ] **验收检查**：
-  - [x] 单元与实景验证：在一次性 worktree 测试库（`yoao_wt_3ba060959d790989_test`）通过 `test_managed_database_template_equivalence.py`（2/2）；6 用例对比基线从 `158.52s` 降至 `60.26s`（含 45.49s 一次性模板构建）；7 个 `managed_database` 文件合集（215 例，CI 原耗时 `58.5m`）本机实测 205 通过、10 项与基线 `45604682774`/`45660914610` 报错逐字一致的预存失败，残留 `aap_managed_*` 数据库为 `[]`。
-  - [ ] 性能验证（远端 CI）：推送 PR #195 后核对 CI 4 分片 `managed_database` 总耗时下降 ≥70% 且最长单分片 ≤25 分钟。
-  - [ ] 审批门禁：本切片变更数据库测试隔离基础，合入前需维护者审阅 8 表刷新 SQL 与等价守卫证据。
+- **可见结果**：71 个 `managed_database` 测试文件保持完整独立数据库隔离与每库独立密钥，单用例建库 `setup` 从本机基线 `19.75s` 降至 `0.97s`（提速 **20.3×**）。
+- **验收检查**：
+  - 单元与实景验证：在一次性 worktree 测试库（`yoao_wt_3ba060959d790989_test`）通过 `test_managed_database_template_equivalence.py`（2/2）；6 用例对比基线从 `158.52s` 降至 `60.26s`（含 45.49s 一次性模板构建）；7 个 `managed_database` 文件合集（215 例，CI 原耗时 `58.5m`）本机实测 205 通过、10 项与基线 `45604682774`/`45660914610` 报错逐字一致的预存失败，残留 `aap_managed_*` 数据库为 `[]`。
+  - 性能验证（远端 CI）：推送 PR #195 后核对 CI 4 分片 `managed_database` 总耗时下降 ≥70% 且最长单分片 ≤25 分钟。
+  - 审批门禁：本切片变更数据库测试隔离基础，合入前需维护者审阅 8 表刷新 SQL 与等价守卫证据。
 
 ### PR-4：`verify_module_data_boundary` 去重与非 MD 慢用例治理（已落地本机 `046abc15e`）
 
-- [x] **依赖**：PR-2。
-- [x] **改动文件**：`scripts/verify_module_data_boundary.py`、`scripts/test_module_data_selection.py`、`apps/api/app/services/labeling_scene.py`、`apps/api/app/services/assets_spatial.py`、`apps/api/tests/test_assets_spatial_gateway.py`、`apps/api/tests/test_export_reference_media.py`、`apps/api/tests/test_compat_facades.py`。
-- [x] **构建的单一变更**：
+- **依赖**：PR-2。
+- **改动文件**：`scripts/verify_module_data_boundary.py`、`scripts/test_module_data_selection.py`、`apps/api/app/services/labeling_scene.py`、`apps/api/app/services/assets_spatial.py`、`apps/api/tests/test_assets_spatial_gateway.py`、`apps/api/tests/test_export_reference_media.py`、`apps/api/tests/test_compat_facades.py`。
+- **构建的单一变更**：
   - 在 `scripts/verify_module_data_boundary.py` 为 `collect_only=True` 新增 `_run_collect_only()` 快路径，跳过 Docker Postgres、589 迁移与 12 项 Node 检查直接收集 pytest node ID，并在 `scripts/test_module_data_selection.py` 补齐回归单测（消除默认与 `--reclamation-only` 运行中冗余的第 1 遍完整引导）。
   - 根因修复 `test_export_reference_media.py::test_large_frozen_selection_uses_bounded_sql_parameters`：通过实时 `pg_stat_activity` 查明生产代码 `labeling_scene.read_spatial_item_facts` 以 5,000 条分片请求默认 `page_size=200` 的 `read_spatial_items`，触发 PostgreSQL 每片 25 次重算整片 5,000 条快照与 SHA-256（约 24.2× 放大），且 `assets_spatial.py` 每页重复构建集合；改为按单页上限 `500`（`page_size=500`）分片、复用 `seen_ids` 集合、补齐 `test_read_spatial_item_facts_chunks_at_single_page_limit` 单测，同时将该用例 33,000 条造数改为 SQL `generate_series(1, 33000)` CTE。
   - `apps/api/tests/test_compat_facades.py`：用模块级 `ThreadPoolExecutor` 并发执行选中的 `test_removed_module_cold_import_fails` 独立冷启动子进程，保留每项 nodeid 与进程隔离。
   - 经核查未改动的规划项与原因：`test_domain_package_architecture.py` 已在基线 `82bf5c13e` 优化；`test_dataset_import_delivery_native.py` 默认已通过 `RUN_NATIVE_IMPORT_DELIVERY_LEASE_TEST` 跳过；`test_managed_original_reclamation.py` 耗时主要来自已冻结迁移函数 `yoao_assets_v1.observe_original_reclamation`（单次 9s 至 27s，不动冻结迁移）；`conftest.py` 的 `test_engine` 依赖 `pytest-asyncio` 函数级事件循环，贸然升为 session-scoped 会破坏跨循环连接安全，暂保持函数级。
-- [x] **可见结果**：`test_compat_facades.py` 本机从 `148.98s` 降至约 `44s`（3.4×）；`test_large_frozen_selection_uses_bounded_sql_parameters` 从超 `303s`（未完）降至 `154.52s` 并同步修复生产大批量空间元数据读取 25× 放大；`verify_module_data_boundary.py` 收集阶段免去 1 遍 150s 至 200s 容器引导。
-- [ ] **验收检查**：
-  - [x] 单元与本机验证：`test_assets_spatial_gateway.py` 9/9 通过；`test_assets_spatial_runtime.py` 全绿；`test_export_reference_media.py::test_large_frozen_selection_uses_bounded_sql_parameters` 通过（`154.52s`，剩余耗时来自冻结迁移逐行 `SECURITY DEFINER` 函数 `_spatial_item_json`）；`test_module_data_selection.py` + `test_verify_module_data_boundary.py` 23/23（499 子测试）通过；`test_compat_facades.py` 保持完全一致的通过/预存失败集合。
-  - [ ] 性能验证（远端 CI）：推送 PR #195 后核对 4 分片最长单分片与 `Backend module data reclamation acceptance` 实际耗时。
+- **可见结果**：`test_compat_facades.py` 本机从 `148.98s` 降至约 `44s`（3.4×）；`test_large_frozen_selection_uses_bounded_sql_parameters` 从超 `303s`（未完）降至 `154.52s` 并同步修复生产大批量空间元数据读取 25× 放大；`verify_module_data_boundary.py` 收集阶段免去 1 遍 150s 至 200s 容器引导。
+- **验收检查**：
+  - 单元与本机验证：`test_assets_spatial_gateway.py` 9/9 通过；`test_assets_spatial_runtime.py` 全绿；`test_export_reference_media.py::test_large_frozen_selection_uses_bounded_sql_parameters` 通过（`154.52s`，剩余耗时来自冻结迁移逐行 `SECURITY DEFINER` 函数 `_spatial_item_json`）；`test_module_data_selection.py` + `test_verify_module_data_boundary.py` 23/23（499 子测试）通过；`test_compat_facades.py` 保持完全一致的通过/预存失败集合。
+  - 性能验证（远端 CI）：推送 PR #195 后核对 4 分片最长单分片与 `Backend module data reclamation acceptance` 实际耗时。
 
 ### PR-5：清理全量基线红灯，恢复可信全绿 `dev`
 
-- [ ] **依赖**：PR-2（缩短单次全量反馈周期，方便批量收敛失败项）。
-- [ ] **改动文件**：按 `45660914610` 与 `45596505866` / `45739704475` 实际失败分诊清单确定，不扩大到无关重构。
-- [ ] **构建的单一变更**：
+- **依赖**：PR-2（缩短单次全量反馈周期，方便批量收敛失败项）。
+- **改动文件**：按 `45660914610` 与 `45596505866` / `45739704475` 实际失败分诊清单确定，不扩大到无关重构。
+- **构建的单一变更**：
   - 优先处理 `45660914610` 中 208 项「非 verifier 运行时缺少 `AAP_MODULE_DATA_PG_CONTAINER_ID` / fixture URL」的门控错误，以及 `lidar_preflight`、`SimpleNamespace`、`content_authority_revoked` 等真实回归，补齐 `dev` 上 `Worktree`、`Frontend verification`、`Python SDK`、`smoke`、`mask-ai-native`、`video-pipeline-3` 的失败修复。
   - 所有失败项必须按真实根因修复，严禁通过删除断言或静默 skip 换绿灯。
-- [ ] **可见结果**：`ci-full.yml` 与 `e2e-extended.yml` 在 `dev` 上稳定全绿。
-- [ ] **验收检查**：
-  - [ ] 单元检查：涉及修复的对应后端与前端单测全绿。
-  - [ ] 实景验证：在 `dev`（或合并前候选分支）上完整运行一次 `ci-full.yml` 和一次 `e2e-extended.yml`（`scope=full`），要求 **0 failures / 0 errors** 且 `CI verdict` 通过。
-  - [ ] 性能验证：记录全绿状态下的 4 分片、Vitest、worktree、owner-contract、32 套 E2E 的完整耗时快照，作为后续 Phase 的正式基线（取代历史红灯运行）。
+- **可见结果**：`ci-full.yml` 与 `e2e-extended.yml` 在 `dev` 上稳定全绿。
+- **验收检查**：
+  - 单元检查：涉及修复的对应后端与前端单测全绿。
+  - 实景验证：在 `dev`（或合并前候选分支）上完整运行一次 `ci-full.yml` 和一次 `e2e-extended.yml`（`scope=full`），要求 **0 failures / 0 errors** 且 `CI verdict` 通过。
+  - 性能验证：记录全绿状态下的 4 分片、Vitest、worktree、owner-contract、32 套 E2E 的完整耗时快照，作为后续 Phase 的正式基线（取代历史红灯运行）。
 
 ### PR-6：建立 L4 夜间全量回归与受保护的 `dev` 合并队列
 
-- [ ] **依赖**：PR-3、PR-4、PR-5（必须有全绿且耗时可控的基线）。
-- [ ] **改动文件**：`.github/workflows/e2e-extended.yml`（或新增 `.github/workflows/ci-nightly.yml`）、`.github/workflows/ci.yml`、`.github/workflows/ci-full.yml`、仓库 `dev` 分支 Ruleset。
-- [ ] **构建的单一变更**：
+- **依赖**：PR-3、PR-4、PR-5（必须有全绿且耗时可控的基线）。
+- **改动文件**：`.github/workflows/e2e-extended.yml`（或新增 `.github/workflows/ci-nightly.yml`）、`.github/workflows/ci.yml`、`.github/workflows/ci-full.yml`、仓库 `dev` 分支 Ruleset。
+- **构建的单一变更**：
   - 建立统一 **L4 夜间回归**（每日定时跑 `dev`）：复用 `ci-full.yml` 覆盖全量后端分片、迁移校验、模块边界验收、21 个 owner 契约、SDK、training-executor、storage-agent、完整 32 套浏览器矩阵（含 `layout-stress`、长视频与恢复场景），并在汇总中输出首个变红修订 SHA 与归属模块，为发布阻断提供依据。
   - 若 `video-pipeline-3`（基线 21.1m）或 `default-*` 排队使 L4 超出 60 分钟，将最慢视频套件从 4 片扩至 6 片或调整 `e2e-run.yml` 的 `max-parallel`。
   - 在 `dev` 分支启用 GitHub Ruleset：开启 Merge Queue、必选检查 `CI verdict`（GitHub Actions `integration_id: 15368`）、禁止直推和绕过、对 `.github/workflows/**` 与 `scripts/plan-*.mjs` 要求独立评审。此时 `merge_group` 保持全量运行，不裁剪。
-- [ ] **可见结果**：每晚自动产出 `dev` 全量健康账本；所有合入 `dev` 的改动必须经由合并队列与 `CI verdict`。
-- [ ] **验收检查**：
-  - [ ] 单元检查：`node scripts/check-workflow-names.mjs --strict` 与 `node --test scripts/plan-e2e-suites.test.mjs` 通过。
-  - [ ] 实景验证：在受保护演练分支验证两项强制契约：（1）PR 绿但合并队列人为注入失败时，队列拒绝合入；（2）正常队列候选在 `CI verdict` 绿灯后成功合入。`gh api repos/YOAO-Labs/YOAO/rules/branches/dev` 确认 `merge_queue` 与 `CI verdict` 均已生效。
-  - [ ] 性能验证：L4 夜间全量连续 3 晚端到端耗时位于 **30 至 60 分钟** 目标内（单晚 >60m 记录最长阻塞 Job 并作为调优输入）。
-  - [ ] 审批门禁：修改 `dev` 分支保护和合并队列配置前需维护者显式批准。
+- **可见结果**：每晚自动产出 `dev` 全量健康账本；所有合入 `dev` 的改动必须经由合并队列与 `CI verdict`。
+- **验收检查**：
+  - 单元检查：`node scripts/check-workflow-names.mjs --strict` 与 `node --test scripts/plan-e2e-suites.test.mjs` 通过。
+  - 实景验证：在受保护演练分支验证两项强制契约：（1）PR 绿但合并队列人为注入失败时，队列拒绝合入；（2）正常队列候选在 `CI verdict` 绿灯后成功合入。`gh api repos/YOAO-Labs/YOAO/rules/branches/dev` 确认 `merge_queue` 与 `CI verdict` 均已生效。
+  - 性能验证：L4 夜间全量连续 3 晚端到端耗时位于 **30 至 60 分钟** 目标内（单晚 >60m 记录最长阻塞 Job 并作为调优输入）。
+  - 审批门禁：修改 `dev` 分支保护和合并队列配置前需维护者显式批准。
 
 ### PR-7：统一域级路由清单并上线 L1 + L2 并行按需 PR 门禁
 
-- [ ] **依赖**：PR-6（合并队列与 L4 夜间兜底已生效）。
-- [ ] **改动文件**：`scripts/test-suites.json`、`scripts/plan-affected-pr.mjs`、`scripts/plan-affected-pr.test.mjs`、`scripts/plan-e2e-suites.mjs`、`scripts/plan-e2e-suites.test.mjs`、`scripts/affected_test_receipts.py`、`scripts/test_affected_test_receipts.py`、`.github/workflows/ci.yml`、`.github/actions/run-affected/action.yml`。
-- [ ] **构建的单一变更**：
+- **依赖**：PR-6（合并队列与 L4 夜间兜底已生效）。
+- **改动文件**：`scripts/test-suites.json`、`scripts/plan-affected-pr.mjs`、`scripts/plan-affected-pr.test.mjs`、`scripts/plan-e2e-suites.mjs`、`scripts/plan-e2e-suites.test.mjs`、`scripts/affected_test_receipts.py`、`scripts/test_affected_test_receipts.py`、`.github/workflows/ci.yml`、`.github/actions/run-affected/action.yml`。
+- **构建的单一变更**：
   - 收敛单一路由真值：将分散在 `plan-affected-pr.mjs` 和 `plan-e2e-suites.mjs` 的触发规则统一注册到 `scripts/test-suites.json`，把 `affected_pr` 从 3 文件 AST 锁升级为**已审阅的域级 owner 路由表**（按前端页面/模块目录、API 路由/服务/Worker 域、21 个 `owner_contracts` 子包与定向 Playwright 套件映射）。
   - 解除 `plan-e2e-suites.mjs` 将整个 `apps/api/app/api/` 与 `apps/api/app/services/` 全部归入 `sharedPaths` 的粗粒度回退，保留精确高风险一票升级清单：认证与权限（`identity`、`core/security`、`deps.py`）、数据库迁移（`alembic/`）、共享协议与契约（`apps/_shared/`、OpenAPI 与 capability snapshot、`packages/python-sdk/`）、锁文件与 Compose/运行配置、共享测试夹具（`conftest.py`、`factory.py`、`e2e/fixtures/`）、CI 工作流与规划器自身、跨多域或未映射路径、以及重命名双向路径。
   - 在 `ci.yml` 中把 `affected` 拆分为 **L1 与 L2 并行 Job**：
@@ -199,48 +199,48 @@
     - `l2-contracts`（与 L1 并行，按需启动）：仅在改动接口/协议/SDK 契约时跑 `export_openapi.py --check` 与受影响消费方测试。
     - `l2-e2e`（与 L1 并行，按需启动，目标 T+6m）：仅在改动触及画布、遮罩、视频恢复、点云、工作台布局或 URL 状态等必须浏览器验证的交互时，复用 `e2e-run.yml` 仅跑对应 `targetedFunctional` 或对应恢复 spec（如改动视频恢复则直接拉起视频恢复 spec，不等 L4）；未触及不构建前端 E2E 产物。
   - `CI verdict` 严格核验同一 `SHA/run_id/attempt` 下 L1 与所有被选中的 L2 非空回执；高风险 PR 在推送阶段提前执行高风险检查或提示，不等入队才反馈。
-- [ ] **可见结果**：普通 PR 推送后按改动范围并行跑 L1 与必要的 L2，5 至 6 分钟内得到可入队结论。
-- [ ] **验收检查**：
-  - [ ] 单元检查：`node --test scripts/plan-affected-pr.test.mjs scripts/plan-e2e-suites.test.mjs` 与 `pytest scripts/test_affected_test_receipts.py` 全绿；覆盖纯文档、单页 UI、纯逻辑后端、写库后端、视频恢复、权限改动、迁移改动、未知文件、空 diff、规划器自改、重命名移出共享路径。
-  - [ ] 实景验证：故意注入 1 个真实 UI 回归与 1 个真实后端持久化回归，确认在对应 L1/L2 失败；先在影子模式（PR 仍同时跑全量）回放并连续观察 **30 次普通 PR 首推**，确认对比全量结果 **0 假绿** 后再申请开启 `vars.CI_AFFECTED_ONLY=true`。
-  - [ ] 性能验证：以 GitHub 服务端 `pull_request` 事件创建时间为 T+0，统计连续 30 次普通 PR 首推的 p50/p95/max；失败阈值：纯文档与 L1 单测 PR 超过 **5 分钟**，或含 L2 按需集成 PR 超过 **6 分钟**即判不通过并排查具体步骤。
-  - [ ] 审批门禁：打开 `vars.CI_AFFECTED_ONLY=true` 前需维护者审阅 30 次影子对账报告。
+- **可见结果**：普通 PR 推送后按改动范围并行跑 L1 与必要的 L2，5 至 6 分钟内得到可入队结论。
+- **验收检查**：
+  - 单元检查：`node --test scripts/plan-affected-pr.test.mjs scripts/plan-e2e-suites.test.mjs` 与 `pytest scripts/test_affected_test_receipts.py` 全绿；覆盖纯文档、单页 UI、纯逻辑后端、写库后端、视频恢复、权限改动、迁移改动、未知文件、空 diff、规划器自改、重命名移出共享路径。
+  - 实景验证：故意注入 1 个真实 UI 回归与 1 个真实后端持久化回归，确认在对应 L1/L2 失败；先在影子模式（PR 仍同时跑全量）回放并连续观察 **30 次普通 PR 首推**，确认对比全量结果 **0 假绿** 后再申请开启 `vars.CI_AFFECTED_ONLY=true`。
+  - 性能验证：以 GitHub 服务端 `pull_request` 事件创建时间为 T+0，统计连续 30 次普通 PR 首推的 p50/p95/max；失败阈值：纯文档与 L1 单测 PR 超过 **5 分钟**，或含 L2 按需集成 PR 超过 **6 分钟**即判不通过并排查具体步骤。
+  - 审批门禁：打开 `vars.CI_AFFECTED_ONLY=true` 前需维护者审阅 30 次影子对账报告。
 
 ### PR-8：切流 L3 普通合并候选至合成 diff 选测（T+10 分钟内）
 
-- [ ] **依赖**：PR-7（域级路由经过 30 次无假绿验收）且 PR-6 的 L4 夜间全量稳定运行。
-- [ ] **改动文件**：`.github/workflows/ci.yml`、`scripts/plan-affected-pr.mjs`、`scripts/plan-affected-pr.test.mjs`。
-- [ ] **构建的单一变更**：
+- **依赖**：PR-7（域级路由经过 30 次无假绿验收）且 PR-6 的 L4 夜间全量稳定运行。
+- **改动文件**：`.github/workflows/ci.yml`、`scripts/plan-affected-pr.mjs`、`scripts/plan-affected-pr.test.mjs`。
+- **构建的单一变更**：
   - 在 `ci.yml` 的 `merge_group` 路径中，取 `github.event.merge_group.base_sha` 上的受信任规划器，对 `base_sha..head_sha`（覆盖本批次所有 PR 与最新 `dev` 的完整合成改动）做分级判定。
   - **L3 普通合并候选**：合成改动全部落入可划界域且无高风险命中时，在最终候选 SHA 上并行执行本批次并集后的 L1 + L2（以及当涉及 Web/API 交互时的有界 `smoke`），不再默认启动 4 个全量后端分片和 32 套全量浏览器矩阵。
   - **L3 高风险合并候选**：合成改动任意一处命中高风险规则或无法可靠划界时，按边界扩大到相关子系统全量或执行完整的 `ci-full.yml`，单独计时不承诺 10 分钟。
   - 增加独立开关 `vars.CI_L3_AFFECTED_ONLY`（默认 `false`），支持一键回退到 L3 全量，不影响 L1/L2。
-- [ ] **可见结果**：普通 PR 进入合并队列后，在 T+10 分钟前拿到最终 `CI verdict` 并合入 `dev`，合并队列不再被 60 至 85 分钟的全量任务阻塞。
-- [ ] **验收检查**：
-  - [ ] 单元检查：`plan-affected-pr.test.mjs` 新增多 PR 合成 diff 用例（例如「前端 UI PR + 后端纯逻辑 PR」合并为并集选测；「普通 PR + 含迁移 PR」自动升级为 L3 高风险）。
-  - [ ] 实景验证：先在 `CI_L3_AFFECTED_ONLY=false` 下记录两周影子比对（`merge_group` 实跑全量，同时产出 L3 规划选集报告对比是否漏检），零漏检后开启 `CI_L3_AFFECTED_ONLY=true`；验证一次普通双 PR 批次在队列中走选测成功合入，验证一次高风险批次自动扩大到全量。
-  - [ ] 性能验证：统计切流后连续 20 次普通 `merge_group` 候选从入队到最终 `CI verdict` 的 p50/p95/max，同时单独跟踪队列等待耗时与 L4 夜间逃逸次数；失败阈值：普通合并候选 p95 超过 **10 分钟**，或 L4 夜间出现任意 1 例因 L3 路由遗漏导致的回归（触发立即回滚开关并补齐规则）。
-  - [ ] 审批门禁：开启 `vars.CI_L3_AFFECTED_ONLY=true` 前需维护者审阅两周影子比对报告与 L4 稳定性数据。
+- **可见结果**：普通 PR 进入合并队列后，在 T+10 分钟前拿到最终 `CI verdict` 并合入 `dev`，合并队列不再被 60 至 85 分钟的全量任务阻塞。
+- **验收检查**：
+  - 单元检查：`plan-affected-pr.test.mjs` 新增多 PR 合成 diff 用例（例如「前端 UI PR + 后端纯逻辑 PR」合并为并集选测；「普通 PR + 含迁移 PR」自动升级为 L3 高风险）。
+  - 实景验证：先在 `CI_L3_AFFECTED_ONLY=false` 下记录两周影子比对（`merge_group` 实跑全量，同时产出 L3 规划选集报告对比是否漏检），零漏检后开启 `CI_L3_AFFECTED_ONLY=true`；验证一次普通双 PR 批次在队列中走选测成功合入，验证一次高风险批次自动扩大到全量。
+  - 性能验证：统计切流后连续 20 次普通 `merge_group` 候选从入队到最终 `CI verdict` 的 p50/p95/max，同时单独跟踪队列等待耗时与 L4 夜间逃逸次数；失败阈值：普通合并候选 p95 超过 **10 分钟**，或 L4 夜间出现任意 1 例因 L3 路由遗漏导致的回归（触发立即回滚开关并补齐规则）。
+  - 审批门禁：开启 `vars.CI_L3_AFFECTED_ONLY=true` 前需维护者审阅两周影子比对报告与 L4 稳定性数据。
 
 ### PR-9：补齐 L5 发布候选制品验证工作流
 
-- [ ] **依赖**：PR-6（复用全绿的迁移验证、边界检查和 L4 回归状态定义），可与 PR-7/PR-8 并行。
-- [ ] **改动文件**：新增 `.github/workflows/release-verify.yml`，更新发布运维文档与检查清单链接。
-- [ ] **构建的单一变更**：
+- **依赖**：PR-6（复用全绿的迁移验证、边界检查和 L4 回归状态定义），可与 PR-7/PR-8 并行。
+- **改动文件**：新增 `.github/workflows/release-verify.yml`，更新发布运维文档与检查清单链接。
+- **构建的单一变更**：
   - 新增 `release-verify.yml`（触发条件：RC tag 或 `workflow_dispatch` 指定制品版本/镜像摘要）。
   - 针对实际产出的发布候选制品（构建后的 Compose 镜像、前端产物、Python SDK sdist/wheel）执行：全新环境安装、`validate_migrations.py` 升级迁移校验、隔离权限/恢复抽检、关键业务冒烟（`smoke`）以及核对最新 L4 夜间状态是否存在未解决阻断回归。
   - 仅阻塞发布批准与对外推送，完全不阻塞日常 PR 合入 `dev`。
-- [ ] **可见结果**：发版前有自动化的真实制品验收凭证，不再依赖人工逐项本地拼装。
-- [ ] **验收检查**：
-  - [ ] 单元检查：`node scripts/check-workflow-names.mjs --strict` 通过。
-  - [ ] 实景验证：通过 `workflow_dispatch` 对一个候选版本制品完成端到端演练，确认安装、迁移和 `smoke` 全部基于实际构建产物执行并归档回执；模拟存在未解决 L4 回归时确认发布门禁判红。
-  - [ ] 性能验证：记录各制品验证子步骤耗时并写入运行账本，保证发版窗口可控且不挤占日常 PR runner 并发配额。
+- **可见结果**：发版前有自动化的真实制品验收凭证，不再依赖人工逐项本地拼装。
+- **验收检查**：
+  - 单元检查：`node scripts/check-workflow-names.mjs --strict` 通过。
+  - 实景验证：通过 `workflow_dispatch` 对一个候选版本制品完成端到端演练，确认安装、迁移和 `smoke` 全部基于实际构建产物执行并归档回执；模拟存在未解决 L4 回归时确认发布门禁判红。
+  - 性能验证：记录各制品验证子步骤耗时并写入运行账本，保证发版窗口可控且不挤占日常 PR runner 并发配额。
 
 ---
 
-## 当前状态与未证实项
+## PR #195 实施记录与当时未证实项
 
-- **当前状态**：分支 `ci/pr-scope-and-verified-runtime`（PR #195）已完成 PR-1 至 PR-4、三轮 `origin/dev` 合并以及 PR-5 第一批至第八批基线清红与 E2E 修复。远端 CI Run `45958956933`（第七批提交 `7b6e35649`）验证全部非分片检查、迁移校验、模块边界与普通登录／回收／GPU 激活验收、全部 16/16 `default` E2E 分片及 `video-pipeline-1..4`、`mask-readonly` 全绿，后端 4 分片失败由 `431`（193 套件）降至 **`224`（`222F + 2E`，覆盖 140 套件）**。本轮第八批新增前向迁移 `bo0519`（收口 7 项冻结 SQL 缺陷并同步边界校验与模块授权）、修复 11 处真实生产／模块运行时缺陷、隔离 5 处跨测试库／槽位污染源，并在 `validate_migrations.py` 全链通过后退役 4 个纯历史降级文件及 7 个文件中的历史回滚片段，覆盖远端 140 个失败套件中的 **139 个范围内套件**（仅保留 `test_domain_package_architecture.py` 9 项既有范围外架构债务未放宽）。
+- **第八批进度**：分支 `ci/pr-scope-and-verified-runtime`（PR #195）已完成 PR-1 至 PR-4、三轮 `origin/dev` 合并以及 PR-5 第一批至第八批基线清红与 E2E 修复。远端 CI Run `45958956933`（第七批提交 `7b6e35649`）验证全部非分片检查、迁移校验、模块边界与普通登录／回收／GPU 激活验收、全部 16/16 `default` E2E 分片及 `video-pipeline-1..4`、`mask-readonly` 全绿，后端 4 分片失败由 `431`（193 套件）降至 **`224`（`222F + 2E`，覆盖 140 套件）**。本轮第八批新增前向迁移 `bo0519`（收口 7 项冻结 SQL 缺陷并同步边界校验与模块授权）、修复 11 处真实生产／模块运行时缺陷、隔离 5 处跨测试库／槽位污染源，并在 `validate_migrations.py` 全链通过后退役 4 个纯历史降级文件及 7 个文件中的历史回滚片段，覆盖远端 140 个失败套件中的 **139 个范围内套件**（仅保留 `test_domain_package_architecture.py` 9 项既有范围外架构债务未放宽）。
 - **已验证账本（2026-11-26）**：
   - **远端 CI 实测（Run `45769478317`，`ca5db0424`）**：
     - 后端 4 分片端到端总耗时降至 **Shard 0 `20m05s`**、**Shard 1 `33m53s`**、**Shard 2 `29m36s`**、**Shard 3 `23m12s`**；最慢分片关键路径从基线 `88m42s`（`45660914610`）/ `61m36s`（`45743400427`）降至 **`33m53s`**（加速 1.8× 至 2.6×，Shard 0 加速 3.1× 至 4.4×）。
@@ -253,7 +253,7 @@
     - 后端 4 分片（总用例 `21,806`）：失败与错误由 `1,631` 降至 **`1,380`（`-251`，`1,188F + 192E`，覆盖 325 个文件）**；单分片 JUnit 耗时比 `45793135791` 再缩短 8 至 10 分钟：Shard 0 `1,061.7s`（`-492s`，`380F + 66E`）、Shard 1 `1,414.4s`（`-517s`，`293F + 4E`）、Shard 2 `1,122.0s`（`-586s`，`225F + 37E`）、Shard 3 `1,221.2s`（`-585s`，`290F + 85E`）。
     - 2 套失败 E2E 诊断：`video-pipeline-1`（17/18 通过，`e2e/tests/video-issue-frame.spec.ts:573` 在 `SeedAPI.cleanupOwned` 触发 `Fixture operation failed: RuntimeError`，重试返回 `409 fixture_scope_busy`）；`default-05`（`e2e/tests/lidar-export-trusted.spec.ts:6` 触发浏览器 500 响应错误）。
   - **环境变量命名核查（`AAP_MODULE_DATA_*` vs `YOAO_*`）**：
-    - 核查 `origin/dev` 与归档计划 [1793263851_yoao-product-language-and-naming.md](./archive/1793263851_yoao-product-language-and-naming.md) 确认：产品语言治理（N1–N7）已清除用户可见、CLI/SDK、worktree 与插件运行时 `AAP_*` 前缀，但有意保留内部边界验收环境变量 `AAP_MODULE_DATA_*`（`AAP_MODULE_DATA_ROLE_ACCEPTANCE`、`AAP_MODULE_DATA_PG_CONTAINER_ID`、`AAP_MODULE_DATA_*_URL` 等），当前 `origin/dev` 与本分支均仍有 943 个后端测试文件引用（其中 858 个按 `AAP_MODULE_DATA_ROLE_ACCEPTANCE != "1"` 门控），仓库内不存在 `YOAO_MODULE_DATA_*`。
+    - 核查 `origin/dev` 与归档计划 [1793263851_yoao-product-language-and-naming.md](1793263851_yoao-product-language-and-naming.md) 确认：产品语言治理（N1–N7）已清除用户可见、CLI/SDK、worktree 与插件运行时 `AAP_*` 前缀，但有意保留内部边界验收环境变量 `AAP_MODULE_DATA_*`（`AAP_MODULE_DATA_ROLE_ACCEPTANCE`、`AAP_MODULE_DATA_PG_CONTAINER_ID`、`AAP_MODULE_DATA_*_URL` 等），当前 `origin/dev` 与本分支均仍有 943 个后端测试文件引用（其中 858 个按 `AAP_MODULE_DATA_ROLE_ACCEPTANCE != "1"` 门控），仓库内不存在 `YOAO_MODULE_DATA_*`。
     - 正常后端分片中约 128 项 `AAP_MODULE_DATA_PG_CONTAINER_ID` 报错并非命名残留，而是 `identity_e2e_support.py` 与 `labeling_class_query_helpers.py` 在普通分片无条件调用 `_verify_postgres()`；另有 101 项 GPU 权威测试依赖 `AAP_MODULE_DATA_INFERENCE_GPU_URL`。
   - **本机实测（PR-1 至 PR-4）**：
     - `pytest_ignore_collect` 预收集分片：Shard 0 冷收集从 `98.43s` 降至 `29.42s`（3.3×），`test_pytest_sharding.py` 29/29 通过。
@@ -351,8 +351,15 @@
       - 整文件退役 4 个在 `head` 库重放三百余版本前冻结迁移 `downgrade()` 的不可行测试（先将共用 `_replay` 迁至 `tests/migration_helpers.py` 并复验 `test_migration_0161_annotation_slices.py` 与 `test_migration_0162_mask_slices.py` 全绿）：`apps/api/tests/test_migration_0163_user_lifecycle.py`、`apps/api/tests/test_migration_0171_task_assignment_overrides.py`、`apps/api/tests/test_migration_0173_project_role_preparation.py`、`apps/api/tests/test_migration_0210_storage_connection_revision.py` —— 替代验证：`scripts/validate_migrations.py`（`fresh:base->bo0519` 与 `forward:base->0173->0174->bo0519`）。
       - 保留全部现行守卫与 `head` 模式断言，仅退役 7 个文件中的历史回滚片段（修改后全部本机实测全绿）：`test_migration_0196_dataset_scan_ledger.py`（保留数据保留拒绝守卫）、`test_migration_0206_dataset_saved_views.py`（保留唯一键与级联外键断言）、`test_migration_0213_original_cache.py`（保留策略与缓存占用拒绝守卫，移除 `test_unused_schema_roundtrip`）、`test_migration_0214_dataset_lifecycle.py`（保留历史拒绝守卫与默认／外键／索引断言）、`test_migration_0243_avatar_location_bindings.py`（保留新事实拒绝守卫，移除空回滚）、`test_migration_0245_bug_attachment_location_bindings.py`（保留新事实拒绝守卫，移除空回滚）、`test_export_artifact_formats.py`（保留多目标拒绝降级守卫，移除回滚 `varchar(20)` 片段）—— 替代验证：`scripts/validate_migrations.py` 全链通过 + 9 套迁移测试 18/18 全绿。
       - 移除 `test_project_performance_http.py::test_members_http_volume_uses_bounded_grouped_queries` 中脆弱的绝对墙钟阈值断言 `elapsed < 5.0`（完整保留确定性 SQL 次数与水合断言，本机全绿）。
-- **未证实项（需在远端 CI 或后续批次闭环）**：
+- **第八批结束时未证实的事项**：
   1. 本轮第八批推送后的远端 CI 需复验 `bo0519` 普通运行登录验收、后端 4 分片收敛结果以及全量 E2E 稳定性。
   2. 范围外既有架构债：`apps/api/tests/test_domain_package_architecture.py` 保留 9 项真实跨模块耦合违规（210 模块 `api` 环、`exporting` 局部导入与 4 模块 lidar SCC、`dataset`/`async_job_terminal` 分层违规），需另立架构治理专项处理，未放宽规则。
   3. `test_managed_original_reclamation.py` 与 `test_large_frozen_selection_uses_bounded_sql_parameters` 剩余耗时位于已冻结迁移 SQL 函数（`observe_original_reclamation` 与 `_spatial_item_json`），若全绿后单分片仍偏长，需立项新增迁移优化。
   4. PR-7 切流后，托管 GitHub Runner 在多 PR 并发推送时的实际排队等待时间（90 秒预算是否足够）需在 30 次影子验收中实测确认。
+
+## Outcome
+
+- PR-1 至 PR-4 随 [#195](https://github.com/YOAO-Labs/YOAO/pull/195) 合入。保留本地提交减负、收集前分片、按 JUnit 调整分配、迁移模板复用和慢用例治理成果。历史 `backend-test.yml` 已并入 [CI](../../../.github/workflows/ci.yml)，`verify_module_data_boundary` 后续退役。历史分片耗时不能证明现在达到原预算。
+- PR-5 已完成多批修复，但记录不足以证明原定的连续全绿基线或夜间稳定性。各批次失败是当时的观测，不再逐项列作当前故障。
+- PR-6 的定时全量已落地。合并队列、PR-7 影子切流与 PR-8 合并候选选测由[后续方案](1796131126_pr-tier-ci-and-short-check-names.md#outcome)取代，并非验收通过。现行规则见 [DEV.md](../../../DEV.md#pr-检查)和[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
+- PR-9 未被替代。没有找到计划中的 `release-verify.yml` 或针对实际候选制品的安装、升级与冒烟验收记录。此项未交付，不能用普通 CI 代替。

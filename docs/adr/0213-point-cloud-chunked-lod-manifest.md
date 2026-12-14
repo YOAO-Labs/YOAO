@@ -1,4 +1,4 @@
-# 0208 — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
+# 0213 — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
 
 - **Status:** Proposed
 - **Date:** 2026-12-10
@@ -72,7 +72,7 @@
 正向：
 
 - 超大单帧点云首帧仅需拉取根节点（约 1–2 MiB），首屏渲染时间从数十秒降至亚秒级。
-- 复用已有 `apps/media` 派生生命周期、短时授权读取（ADR-0207）、`workbenchMediaBudget` VRAM 记账与 OPFS `pcd-decoded-v1` 本地缓存。
+- 复用已有 `apps/media` 派生生命周期、短时授权读取（ADR-0212）、`workbenchMediaBudget` VRAM 记账与 OPFS `pcd-decoded-v1` 本地缓存。
 - `AutoPointBudgetController` 可直接驱动节点级细节切换，避免交互期卡顿。
 
 负向：

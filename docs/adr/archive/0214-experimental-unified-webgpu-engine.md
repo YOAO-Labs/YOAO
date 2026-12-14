@@ -1,4 +1,4 @@
-# 0209 — 跨模态统一 WebGPU 媒体计算与稳健双层渲染引擎
+# 0214 — 跨模态统一 WebGPU 媒体计算与稳健双层渲染引擎
 
 - **Status:** Accepted
 - **Date:** 2026-12-11
@@ -12,7 +12,7 @@
 1. **主线程像素回读阻塞**：图片、视频与 3D 相机投影面板的局部对比度增强（CLAHE）依赖 Canvas2D `ctx.getImageData` / `putImageData` 逐像素循环，4K 单帧耗时约 `538 ms`，导致平移缩放与精准步进掉帧。
 2. **视频帧多次拷贝**：Worker WebCodecs 解码输出 `ImageBitmap` 后仍需经 Canvas2D 上传并叠加主线程增强，无法直接消费零拷贝 `VideoFrame` 硬件纹理句柄。
 3. **2D 密集对象遍历退化**：当单图或单帧已提交多边形与掩码超过 `10,000` 个（`25,000` 对象约 `125,000` 个 Konva 节点）时，Canvas2D 场景树重绘单帧超过 `4.4 s`，交互拾取与悬停高亮退化为线性扫描。
-4. **3D 双渲染分支与 CPU 几何扫描**：3D 工作台同时维护旧版 `THREE.WebGLRenderer`（`PointsMaterial`）与 `three/webgpu`（TSL `PointsNodeMaterial`）两套材质和裁剪实现；同时 500 万点级 3D 框自动贴合（`fitCuboidLimits`）在主线程顺序扫描耗时约 `39 ms`，且缺少消费 `ADR-0208`（`aap-pointcloud-lod/v1`）量化八叉树分块的 GPU 计算解包通路。
+4. **3D 双渲染分支与 CPU 几何扫描**：3D 工作台同时维护旧版 `THREE.WebGLRenderer`（`PointsMaterial`）与 `three/webgpu`（TSL `PointsNodeMaterial`）两套材质和裁剪实现；同时 500 万点级 3D 框自动贴合（`fitCuboidLimits`）在主线程顺序扫描耗时约 `39 ms`，且缺少消费 `ADR-0213`（`aap-pointcloud-lod/v1`）量化八叉树分块的 GPU 计算解包通路。
 
 | 选项                                                                             | 主要卖点                                                                                                                   | 主要劣势                                                                                     |
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -45,7 +45,7 @@
 ### 4. 统一 `three/webgpu` 3D 管线、八叉树流式解包与几何计算核
 
 - **单一 `three/webgpu` 渲染器所有权**：3D 主视口、正交三视图（`PointCloudTriViewPass`）、`OrbitControls` 与 `TransformControls` 统一收敛至 `three/webgpu`（`WebGPURenderer` + TSL `PointsNodeMaterial`，在无 WebGPU 主机上由同一渲染器自动落入 `webgl2-fallback` 后端），不再维护重复的 `THREE.WebGLRenderer` + `PointsMaterial` 旧分支。
-- **量化八叉树 GPU 计算剔除与解包（`octreeCullCompute.ts`）**：实现 `ADR-0208` `aap-pointcloud-lod/v1` 客户端流式消费（HTTP `206 Range` + OPFS `pcd-decoded-v1` 分区缓存），在 WGSL 计算着色器内按视锥、屏幕空间投影间距（SSE）与三视图选中框优先级，将 `aap-pcnode-packed-v1` `uint16[3]` 量化坐标直接解包进 `AutoPointBudgetController` 控制的绘制缓冲。
+- **量化八叉树 GPU 计算剔除与解包（`octreeCullCompute.ts`）**：实现 `ADR-0213` `aap-pointcloud-lod/v1` 客户端流式消费（HTTP `206 Range` + OPFS `pcd-decoded-v1` 分区缓存），在 WGSL 计算着色器内按视锥、屏幕空间投影间距（SSE）与三视图选中框优先级，将 `aap-pcnode-packed-v1` `uint16[3]` 量化坐标直接解包进 `AutoPointBudgetController` 控制的绘制缓冲。
 - **百万点级并行归约计算（`cuboidFitCompute.ts`）**：使用每块 `2,048` 点 AABB 粗剔除加单次提交四阶段原子归约（IEEE-754 有符号浮点可排序 `u32` 双射），在 GPU 上完成旋转包围盒内点紧致贴合（`fitCuboidLimits`）与深度门控 3D 屏幕圆盘笔刷选点。
 
 ### 5. 按需加载叶级二进制编解码器
@@ -78,4 +78,4 @@
 - 核心实现：`apps/web/src/pages/Workbench/engine-gpu/`（`runtime.ts`、`schemas.ts`、`clahePipeline.ts`、`webgl2ClaheFallback.ts`、`videoExternalPipeline.ts`、`vectorPacker.ts`、`maskBitTileShader.ts`、`VectorMaskGpuPass.ts`、`gpuPicker.ts`、`octreeCullCompute.ts`、`cuboidFitCompute.ts`）
 - 叶级编解码器：`apps/web/src/pages/Workbench/stage/tiffLeafCodecs.ts`、`apps/web/src/pages/Workbench/stage/clientTileFallback.worker.ts`、`apps/web/src/pages/Workbench/stages/three-d/geometry/pcdParser.ts`
 - 可重跑跨模态资格基准：`apps/web/scripts/benchmark-unified-webgpu.mjs`（`pnpm --dir apps/web gpu:unified-bench`）
-- 关联文档：[ADR-0208](0208-point-cloud-chunked-lod-manifest.md)、[docs/research/53-unified-webgpu-engine-qualification.md](../research/53-unified-webgpu-engine-qualification.md)
+- 关联文档：[ADR-0213](../0213-point-cloud-chunked-lod-manifest.md)、[docs/research/53-unified-webgpu-engine-qualification.md](../../research/53-unified-webgpu-engine-qualification.md)

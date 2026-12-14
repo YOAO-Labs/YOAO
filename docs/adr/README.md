@@ -23,7 +23,10 @@
 
 如果决策被推翻，新建一份 ADR，把旧的状态改为 `Superseded by ADR-XXXX`，但**保留旧文档**。
 
-历史引用中的 `0088` 至 `0107` 曾用于两组决策。模块与服务决策保留原号。2026-10-20 至 2026-10-24 的模型、数据集、受控来源和原生视频暂存决策使用旧编号加 99，对应 `0187` 至 `0206`。查旧引用时，按文件名和标题核对[更名前的 ADR 目录](https://github.com/YOAO-Labs/YOAO/tree/581993e5a4b7c5352cf29952dfedaa5a15535ab8/docs/adr)。
+分配新编号时，取本目录和 `archive/` 的最大编号加一，合入前运行 `node scripts/check-adr.mjs`。查阅[旧版目录](https://github.com/YOAO-Labs/YOAO/tree/581993e5a4b7c5352cf29952dfedaa5a15535ab8/docs/adr)时，按决策主题区分曾经重用的编号。
+
+- `0088` 至 `0107` 保留给模块与服务决策。原 `0088` 至 `0091` 的模型与数据集决策现为 `0207` 至 `0210`，原 `0092` 至 `0107` 的存储、受控来源与视频决策现为 `0191` 至 `0206`。
+- `0187` 至 `0190` 对应通知渠道、格式适配器、训练器和推理插件。曾与 `0207` 至 `0210` 重号的播放授权、点云 LOD、统一 WebGPU 和相机标注决策依次改为 `0212` 至 `0215`。
 
 ## 模板
 
@@ -42,6 +45,7 @@
 
 ### 待决（Proposed / Draft）
 
+- [0213](0213-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
 - [0180](0180-installable-inference-plugins.md) — 可安装推理插件与组合式检测开发包（实施与 GPU 验收中）
 - [0166](0166-workspace-locked-authority-snapshots.md) — Workspace 锁定权限读取与会话快照（限定本地定向验收通过）
 - [0167](0167-workspace-unlocked-authority-snapshots.md) — Workspace 无锁权限读取与调用方快照（限定本地定向验收通过）
@@ -66,7 +70,7 @@
 - [0009](0009-task-events-table-and-partition.md) — task_events 表与按月分区方案
 - [0025](0025-webhook-event-envelope-versioning.md) — Webhook 事件信封与版本化（草案，未实现）
 - [0034](0034-lidar-axis-convention.md) — 点云数据集 lidar 坐标系约定：dataset 级声明 + 加载侧归一化
-- [0075](0075-platform-identity-vs-project-authority.md) — 平台身份与项目职责分离：员工按项目成员角色授权（本地实现中，未部署）
+- [0075](0075-platform-identity-vs-project-authority.md) — 平台身份与项目职责分离：员工按项目成员角色授权（实现已合入，部署验收另计）
 - [0131](0131-identity-transactional-account-locks.md) — Identity 同事务账号锁与只读事实（本地实现中，资格验证待完成）
 - [0132](0132-identity-operational-provisioning-and-authority-reads.md) — Identity 运维账号 provisioning 与 authority facts 复用（已通过限定本地资格）
 - [0133](0133-workspace-membership-lifecycle-owner.md) — Workspace 项目成员生命周期命令 owner（成员命令本地限定验收通过）
@@ -83,7 +87,14 @@
 
 > 注：面向普通业务域全量解耦与 `yoao_*_v1` 跨语言协议的决策已由 [ADR-0211](archive/0211-core-cross-language-modules-and-monolith-simplification.md) 取代；历史 ADR 文件按规则保留编号与正文，不再作为新开发的架构目标。
 
+- [0215](archive/0215-multimodal-2d-camera-annotation-model.md) — 多模态工作台 2D 相机标注数据模型与边界
+- [0214](archive/0214-experimental-unified-webgpu-engine.md) — 跨模态统一 WebGPU 媒体计算与稳健双层渲染引擎
+- [0212](archive/0212-verified-immutable-playback-read-grants.md) — 3D 场景已核验不可变原件的短时播放读取授权
 - [0211](archive/0211-core-cross-language-modules-and-monolith-simplification.md) — 保留核心跨语言潜力模块与单体协议简化
+- [0210](archive/0210-dataset-content-and-location-identity.md) — 数据集内容身份与托管位置兼容分离
+- [0209](archive/0209-versioned-yolo-identities-and-content-assets.md) — YOLO 家族按冻结运行时核验，权重按内容寻址并独立准备节点
+- [0208](archive/0208-task-scoped-native-instance-learning.md) — 实例分割采用原生掩码训练与按任务隔离的在线学习
+- [0207](archive/0207-model-catalog-and-frozen-pipelines.md) — 模型目录独立投影，管线按阶段冻结并完整重试
 - [0190](archive/0190-inference-plugin-generalization-and-direct-tier.md) — 推理插件机制升级：统一清单、非容器直连档与框架去硬编码
 - [0189](archive/0189-trainer-extension-point.md) — 训练器扩展点与隔离作业协议
 - [0188](archive/0188-format-adapter-extension-point.md) — 格式适配器扩展点与纯值对象契约
@@ -242,14 +253,6 @@
 - [0158 — 视频窗口账本与会话重放](0158-video-window-journals-and-replay.md)
 - [0159 — Labeling 视频 worker 最终写入 owner](0159-independent-labeling-video-writer.md)
 
-- [0187](archive/0207-model-catalog-and-frozen-pipelines.md) — 模型目录独立投影，管线按阶段冻结并完整重试
-
-- [0188](archive/0208-task-scoped-native-instance-learning.md) — 实例分割采用原生掩码训练与按任务隔离的在线学习
-
-- [0189](archive/0209-versioned-yolo-identities-and-content-assets.md) — YOLO 家族按冻结运行时核验，权重按内容寻址并独立准备节点
-
-- [0190](archive/0210-dataset-content-and-location-identity.md) — 数据集内容身份与固定托管位置分离，旧键兼容回填不改业务快照
-
 - [0191](archive/0191-controlled-storage-registry.md) — 存储位置在受控部署根内动态注册并按节点验证
 
 - [0192](archive/0192-resumable-directory-inventory.md) — 目录观测按完整目录提交并以执行代次恢复
@@ -271,6 +274,3 @@
 
 - [0205](0205-reviewed-source-selection-changes.md) — 扫描选择规则通过影响预览变更，保留旧业务读取
 - [0206](0206-scoped-native-video-stages.md) — 原生视频通过路径 Cookie 读取有界完整核验暂存
-- [0207](0207-verified-immutable-playback-read-grants.md) — 3D 场景已核验不可变原件的短时播放读取授权
-- [0208](0208-point-cloud-chunked-lod-manifest.md) — 3D 点云分块八叉树 LOD 清单协议（`aap-pointcloud-lod/v1`）
-- [0209](0209-experimental-unified-webgpu-engine.md) — 跨模态统一 WebGPU 媒体计算与稳健双层渲染引擎

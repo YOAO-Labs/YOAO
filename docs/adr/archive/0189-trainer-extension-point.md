@@ -3,11 +3,11 @@
 - **Status:** Accepted
 - **Date:** 2026-11-26
 - **Deciders:** 维护者已确认架构方向并完成 T0–T4 全量实施与真实单卡 RTX 3090 GPU 10 场景端到端及双推理插件模型回流验收；已按已采纳的 [ADR-0190](0190-inference-plugin-generalization-and-direct-tier.md) 对齐双轨运行模式（`local_process` / `container`）与共享 `ContainerRuntimePort`
-- **Supersedes:** —（沿用 [ADR-0186](0186-modular-monolith-and-on-demand-extraction.md) 单一写入 owner 原则、[ADR-0187](0187-notification-channel-extension-point.md) `yoao-extension-manifest/v1` 通用清单与安全边界、[ADR-0190](0190-inference-plugin-generalization-and-direct-tier.md) 双轨运行器与只读插件投影口径，以及 [ADR-0090](0090-versioned-yolo-identities-and-content-assets.md) 发现不等于资格原则）
+- **Supersedes:** —（沿用 [ADR-0186](0186-modular-monolith-and-on-demand-extraction.md) 单一写入 owner 原则、[ADR-0187](0187-notification-channel-extension-point.md) `yoao-extension-manifest/v1` 通用清单与安全边界、[ADR-0190](0190-inference-plugin-generalization-and-direct-tier.md) 双轨运行器与只读插件投影口径，以及 [ADR-0209](0209-versioned-yolo-identities-and-content-assets.md) 发现不等于资格原则）
 
 ## Context
 
-在线学习与原生训练子系统已经建立了完整的冻结数据集快照、单调序号流、GPU 资源互斥租约、单调时钟预算、脱敏观测、全量对象回读校验与受控模型回流门禁（[ADR-0076](0076-controlled-trained-model-identity.md) 至 [ADR-0084](0084-qualified-libreyolo-model-return.md)、[ADR-0085](../0085-qualified-polygon-instance-training.md)、[ADR-0090](0090-versioned-yolo-identities-and-content-assets.md)）。但当前实现在四个层级硬编码了 `ultralytics` 与 `libreyolo`，阻碍新训练框架接入，也迫使平台核心镜像承载重量级 ML 与 CUDA 依赖：
+在线学习与原生训练子系统已经建立了完整的冻结数据集快照、单调序号流、GPU 资源互斥租约、单调时钟预算、脱敏观测、全量对象回读校验与受控模型回流门禁（[ADR-0076](0076-controlled-trained-model-identity.md) 至 [ADR-0084](0084-qualified-libreyolo-model-return.md)、[ADR-0085](../0085-qualified-polygon-instance-training.md)、[ADR-0209](0209-versioned-yolo-identities-and-content-assets.md)）。但当前实现在四个层级硬编码了 `ultralytics` 与 `libreyolo`，阻碍新训练框架接入，也迫使平台核心镜像承载重量级 ML 与 CUDA 依赖：
 
 1. **共享契约层**：`packages/python-sdk/src/training_contract/{catalog,models,validation,dataset,native_architecture,model_return,inference_runtime,initialization,preview}.py` 内置具体框架参数字典、模型规格、源码哈希与预览策略。
 2. **执行器层**：`apps/training-executor/Dockerfile` 与 `apps/training-executor/training_executor/{worker,adapters,train,ultralytics_adapter,libreyolo_adapter,instance_rle,evaluation,preview}.py` 在单一镜像内同时烘焙 `torch`、`ultralytics`、`libreyolo`，并通过静态 `if/elif` 分派与 `import torch` GPU 探测强绑定框架。
@@ -33,7 +33,7 @@
    - `container` 档必须提供 `entrypoint`（禁止 shell 解释器与 `python -c`）与 `resource.memory_mb`（16 至 65536），镜像内置清单禁止预填 `artifact`，必须由平台在安装时绑定不可变 OCI 摘要 `@sha256:...`；`local_process` 档由宿主机管理员在 `training-supervisor` 白名单注册可执行入口向量（同样禁止 shell 解释器与 `python -c`，`artifact` 为 `null`），无需强制容器化。
    - `extension` 禁止自报 `source_tier`；平台只读投影统一输出与 ADR-0190 同构的展示与治理字段（`plugin_id`、`version`、`extension_point`、`display_name`、`description`、`homepage`、`source_tier`、`execution_mode`、`status`），供后续统一插件市场（M5）直接聚合。
 2. **领域 Owner 表归属**：Learning 域是训练器插件注册与资格状态的唯一写入 owner，在 `yoao_learning_v1` schema 下维护私有表 `yoao_learning_v1.trainer_plugins`（撤销 `PUBLIC` 权限，运行账号仅通过固定 `SECURITY DEFINER` 函数访问），记录平台权威 `source_tier`（`official` | `third_party`）、`execution_mode`（`container` | `local_process`）、展示元数据、不可变 `artifact`（`local_process` 为 `null`）、`capabilities_snapshot`、`qualification_report_sha256` 与状态机（`registered` -> `qualified` -> `enabled` <-> `disabled` -> `retired`）。
-3. **发现不等于资格（[ADR-0090](0090-versioned-yolo-identities-and-content-assets.md)）**：注册插件并执行 `describe` 仅产出能力发现快照；只有在平台核验镜像摘要（或 `local_process` 可执行入口摘要）、离线基座资产 SHA-256、能力收据与真实隔离冒烟报告摘要后，管理员才可批准该训练器进入 `qualified` / `enabled`。
+3. **发现不等于资格（[ADR-0209](0209-versioned-yolo-identities-and-content-assets.md)）**：注册插件并执行 `describe` 仅产出能力发现快照；只有在平台核验镜像摘要（或 `local_process` 可执行入口摘要）、离线基座资产 SHA-256、能力收据与真实隔离冒烟报告摘要后，管理员才可批准该训练器进入 `qualified` / `enabled`。
 
 ### 2. 一次性隔离作业协议（`yoao-trainer/v1`）
 

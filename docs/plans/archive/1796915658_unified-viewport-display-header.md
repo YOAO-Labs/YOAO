@@ -26,7 +26,7 @@ Out of scope:
 
 - Adding new modalities (`audio`, `dicom`, `meshes`, multi-view video) — the slot/registry contract is designed to accommodate them cleanly without implementing them here.
 - Implementing the underlying GPU image-enhancement shader (CLAHE / 16-bit windowing / isolated brightness-contrast) or PCD multi-channel parsing — those engine capabilities live in [1796915659_cross-modal-media-engine-upgrade.md](1796915659_cross-modal-media-engine-upgrade.md) and [1796914552_point-cloud-workbench-optimization.md](1796914552_point-cloud-workbench-optimization.md); this plan wires the UI controls and binds existing preferences first, then enables new slots as their engine capabilities land.
-- Replacing the bottom `PlaybackDock` — playback remains owned by [1796821449_unified-playback-dock.md](../1796821449_unified-playback-dock.md).
+- Replacing the bottom `PlaybackDock` — playback is documented in [1796821449_unified-playback-dock.md](1796821449_unified-playback-dock.md).
 
 ## Reference evidence
 

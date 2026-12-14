@@ -1,6 +1,6 @@
 # 0075 — 平台身份与项目职责分离：员工按项目成员角色授权
 
-- **Status:** Proposed（本地分阶段实现中，见 `docs/plans/1789807315_project-scoped-employee-roles.md`；尚未部署）
+- **Status:** Proposed（实现已随 PR #129 合入；各部署目标的切换验收单独记录）
 - **Date:** 2026-09-19
 - **Deciders:** core team
 - **Supersedes:** —（修订 [ADR-0005](archive/0005-task-lock-and-review-matrix.md) 的角色矩阵口径，不推翻其锁与流转语义）
@@ -121,6 +121,6 @@
 - 契约：`apps/api/app/api/v1/projects.py`（access / preview / change role）、`apps/api/app/schemas/project.py`、`apps/api/app/schemas/invitation.py`。
 - 任务与审阅证据：`apps/api/app/api/v1/tasks/_shared.py`；`db/models/task.py`。
 - 迁移：`apps/api/alembic/versions/0173_project_role_preparation.py`、`0174_project_role_conversion.py`。
-- 前端（同功能增量，另行落地）：`apps/web/src/hooks/useProjectAccess.ts` 等；Python SDK：`packages/python-sdk/src/ai_annotation/models.py`、`client.py`、`cli/members.py`。
-- 相关文档：[可见性与权限](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/visibility-and-permissions)、[迁移与回滚 runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/project-role-migration)、[ADR-0005 任务锁与审核矩阵](archive/0005-task-lock-and-review-matrix.md)。完整计划位于仓库 `docs/plans/1789807315_project-scoped-employee-roles.md`，不属于文档站页面。
+- 前端与 Python SDK 的交付范围见[项目角色实施与验收记录](../plans/archive/1789807315_project-scoped-employee-roles.md#outcome)。
+- 相关文档：[可见性与权限](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/visibility-and-permissions)、[迁移与回滚 runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/project-role-migration)、[ADR-0005 任务锁与审核矩阵](archive/0005-task-lock-and-review-matrix.md)。
 - 已知边界 / 后续：撤销后已签发 URL 的立即失效、兼容性清理阶段的最终 CHECK 约束、遗留审阅证据的单独批准修复方式（无自动回填工具）。

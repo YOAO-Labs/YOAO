@@ -100,7 +100,7 @@
 
 ### 2.6 平台原生 task JSON 格式（"AAP JSON"） ✅ 已完成 v0.10.15
 
-> AAP JSON v1.0 已作导出格式与 COCO/YOLO/VOC 并列、并作 Predictions Import 推荐格式落地（与 §1.5 同窗口）。关键决策（schema_version 必备、annotations/predictions 双数组分开、导出写满 null/导入 lenient、内部 geometry 格式、task_match display_id 优先）均按本节原设计实现。SoT：[ADR-0024](../docs/adr/archive/0024-aap-json-format.md)、[原 AAP JSON v1.0 schema](https://github.com/YOAO-Labs/ai-annotation-platform/blob/d248dff9388b805f38a02c46b3e93c107b47c0d9/apps/api/app/schemas/aap_json.py#L116)、CHANGELOG v0.10.15。后续延伸（manifest 打包 / 多 shape / video_track 导入 / annotations import / export_meta.filter）见 [ROADMAP §A AI/模型](../ROADMAP.md#ai--模型)「Predictions Import / AAP JSON 后续延伸」。
+> AAP JSON v1.0 已作导出格式与 COCO/YOLO/VOC 并列、并作 Predictions Import 推荐格式落地（与 §1.5 同窗口）。关键决策（schema_version 必备、annotations/predictions 双数组分开、导出写满 null/导入 lenient、内部 geometry 格式、task_match display_id 优先）均按本节原设计实现。SoT：[ADR-0024](../docs/adr/archive/0024-aap-json-format.md)、[原 AAP JSON v1.0 schema](https://github.com/YOAO-Labs/ai-annotation-platform/blob/d248dff9388b805f38a02c46b3e93c107b47c0d9/apps/api/app/schemas/aap_json.py#L116)、CHANGELOG v0.10.15。预测导入的跨实例匹配与审计需求见[路线图中的 AI 与模型平台](../ROADMAP.md#ai-与模型平台)。
 
 ---
 

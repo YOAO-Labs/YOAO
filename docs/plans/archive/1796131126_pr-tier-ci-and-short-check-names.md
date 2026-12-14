@@ -1,6 +1,6 @@
 # PR 分层快检、定时全量与检查名称精简
 
-> 状态：维护者已于 2026-12-01 确认取舍（全量只在定时运行、接受回归最晚次日暴露、取代下述旧计划的对应部分）和“当前状态”中的三个默认值。切片 1 正在实施。落地后取代 [1795575143_ten-minute-pr-ci.md](./1795575143_ten-minute-pr-ci.md) 中"每个合并候选都跑全量"的门禁要求，以及 [1795664736_ci-tiering-and-backend-test-optimization.md](./1795664736_ci-tiering-and-backend-test-optimization.md) 的 PR-6 至 PR-8（合并队列、L1/L2 影子切流、L3 选测）。后者 PR-1 至 PR-5 的后端提速与基线清红成果继续沿用，PR-9（发布制品验证）不受影响。
+> 状态：部分交付后归档。切片 1 的短名称和定时全量已合入。切片 2 的 PR 选测、切片 3 的告警和延迟观测未交付。以下方案不是当前运行策略，现状见 [Outcome](#outcome)。
 
 ## 目标
 
@@ -268,17 +268,12 @@ PR 层中的三个子集：
 - `DEV.md` 的"PR 检查"（切片 1 改定时说明，切片 2 重写层级说明）；`apps/web/e2e/README.md` 的定时与手动入口（切片 1）。
 - YOAO-Docs `dev/testing.md` 中的 CI 层级与名称（切片 2）。
 - ADR：全量门禁改为夜间兜底（切片 2）。
-- 两份旧计划：切片 2 合入后，把状态改写为"部分被本计划取代"并加链接；全部完成后按 [计划约定](./README.md) 归档。
+- 两份旧计划：切片 2 合入后，把状态改写为"部分被本计划取代"并加链接；全部完成后按 [计划约定](../README.md) 归档。
 - `CHANGELOG.md`：无用户可见变化，不加条目。
 
-## 当前状态
+## Outcome
 
-切片 1 进行中。验收以真实 PR 的检查清单和合入后在 `dev` 手动执行的全量为准。见[CI 验收记录](./evidence/1796131126_pr-tier-ci-and-short-check-names/ci-latency-run-ledger.md)。
-
-维护者于 2026-12-01 确认以下默认值：
-
-1. 后端 PR 子集预算：3 片，测试时间合计 ≤ 21 分钟。
-2. 路径直接命中的视频、点云和 Mask 原生专项保留在 PR 层。
-3. `push: dev` 合入后跑一次 PR 层。
-
-切片 2 的 PR 选测与切片 3 的夜间告警、两周观测待执行。
+- 维护者于 2026-12-01 放弃[逐合并候选全量与十分钟硬门槛](1795575143_ten-minute-pr-ci.md#outcome)，取代[分层计划](1795664736_ci-tiering-and-backend-test-optimization.md#outcome)的 PR-6 至 PR-8 队列与切流设计。保留原先的分片优化，发布制品验证仍是独立目标。
+- 切片 1 随 [PR #235](https://github.com/YOAO-Labs/YOAO/pull/235)（`adee4f315`）合入。工作流使用两级检查名、`CI / Verdict` 和每日 UTC 20:17 全量。旧三文件试点已移除。[验收记录](../evidence/1796131126_pr-tier-ci-and-short-check-names/ci-latency-run-ledger.md)包含失败与 #239 的定向修复，没有给出合入后 `dev` 手动全量通过的回执。
+- [当前工作流](../../../.github/workflows/ci.yml)对目标为 `dev` 或 `ci/**` 的 PR、`dev` 推送、定时任务和手动 `pr`、`full` 都跑全量，包括纯文档 PR。没有启用合并队列，也没有切成“仅夜间和手动跑全量”。见 [PR 检查](../../../DEV.md#pr-检查)与[测试指南](https://yoao-labs.github.io/YOAO-Docs/dev/testing)。
+- 切片 2 的三片后端预算、按路径保留专项和 `dev` 推送选测仍是设计。切片 3 的夜间告警、两周观测和故障注入验收缺少交付记录。非文档 PR 的 12/20 分钟及纯文档 PR 的 4 分钟均是目标，不能用估算表当实测。

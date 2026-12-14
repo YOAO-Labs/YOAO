@@ -10,7 +10,7 @@
 >
 > Superseded scope: 相机 bbox 成员、sensor context、标定 revision、投影残差与 KITTI lineage
 > 已由 [多相机持久成员计划](../archive/2026-08-26-v0.24.15-persistent-multicamera-members.md) 实施。
-> 本草案只保留相机 polygon / mask 等尚未排期的后续研究边界。
+> [多模态 2D 相机标注](../archive/1797143024_multimodal-2d-camera-annotation.md#outcome)已覆盖六类矢量几何、独立相机轨迹及其与 3D 的关联。本草案仅保留相机 `raster_mask` 研究，不授权实施。
 
 ## 1. 推荐结论
 
@@ -20,9 +20,7 @@
 
 ## 2. 历史基线与当前差异
 
-以下条目记录草案形成时的历史基线，不能再作为当前实现说明。当前系统已经持久化相机 bbox
-成员，并以 SceneTrack、sensor context、标定 revision 和投影残差维护 2D / 3D 真值关系；
-后续转定稿只允许评估 polygon / mask 等未覆盖几何，不得重复建设 bbox 合同。
+以下基线与切片是原始设想。现行相机成员、独立轨迹和标定语义见 [ADR-0215](../../adr/archive/0215-multimodal-2d-camera-annotation-model.md)。后续只需评估栅格掩码的相机归属、尺寸、编辑和导出，不再评审已交付的矢量几何。
 
 - ADR-0033 明确当前相机 overlay 是由 `box_3d` 实时投影的只读可视化，不持久化 2D 结果。
 - 相机图种 3D 框当前只保存 `box_3d`，拖出的 2D 矩形是一次性提示。
@@ -57,7 +55,7 @@ sensor context 推荐使用受约束的关系记录，而不是把 `camera_role`
 ## 5. 范围
 
 - 多模态对象 ADR：身份作用域、member 真值、sensor context、revision、冲突和删除语义。
-- 相机 bbox 作为第一种持久 2D member；mask / polygon 在合同稳定后分切片加入。
+- 复用相机矢量成员的传感器上下文，评估 `raster_mask` 的独立存储与编辑约束。
 - 3D 工作台对象定义 / 成员列表、显隐、选择、来源和残差提示。
 - 创建、编辑、删除、标定更新和导出的 lineage / audit。
 - 质量流程中的投影残差规则，以及 COCO / KITTI / 原生格式对成员与派生结果的明确选择。
@@ -70,12 +68,12 @@ sensor context 推荐使用受约束的关系记录，而不是把 `camera_role`
 - 不在第一版持久化任意 camera polygon、brush、关键点和 3D mesh 的笛卡尔积。
 - 不把多模态对象扩展成通用 ontology / entity graph 或具身 episode 模型。
 
-## 7. 推荐实现切片（转定稿后执行）
+## 7. 原始实现切片（已由相机矢量标注计划替代）
 
 1. **ADR 与只读聚合**：以 SceneTrack 为对象身份，冻结 member / sensor context，先把现有 3D member 和派生投影聚合成对象视图，不新增 2D 写入。
 2. **单相机 bbox member**：显式保留、独立编辑、revision / audit、与 3D 残差，不做反向自动求解。
 3. **多相机与标定更新**：成员可见性、occlusion、relationship stale 和批量复核。
-4. **跨帧与导出**：明确 scope，补原生 / COCO / KITTI lineage；通过后再评估 mask / polygon。
+4. **跨帧与导出**：明确 scope，补原生 / COCO / KITTI lineage。
 
 ## 8. 验收方向
 

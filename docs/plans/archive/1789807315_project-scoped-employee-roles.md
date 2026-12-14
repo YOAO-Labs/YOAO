@@ -1,10 +1,10 @@
 # Project-scoped employee roles
 
-> Status: Increment A and B1–B6 locally implemented and accepted, including the exact snapshot restore rehearsal. The approved isolated new-version relabel environment is ready with two replacement tasks. Shared-dev/production cutover R and compatibility cleanup C remain separately gated.
+> Status: archived. [PR #129](https://github.com/YOAO-Labs/YOAO/pull/129) shipped project-scoped roles. The [Outcome](#outcome) separates the local restore rehearsal from deployment and compatibility cleanup.
 > Reviewed: 2026-09-19. Repository baseline: `0529967217464bec8ae8fb6531ec732a777adffd`, branch `feat/platform_opt260919`.
 > Source: supplied `project-scoped-employee-roles-plan.md`, dated 2026-09-17, based on `53c19bb0fa6ae133b6b2948b9e36af801866f791`.
 > Original planning review: source, callers, contracts, tests and documentation only; no runtime changes at that planning checkpoint. Later implementation and verification evidence is recorded below.
-> Release milestone: not assigned. This document does not authorize deployment or data repair.
+> Release record: [CHANGELOG, 2026-09-21](../../../CHANGELOG.md#0260---2026-09-21). This record does not authorize deployment or data repair.
 
 ## 1. Recommendation and scope
 
@@ -350,13 +350,13 @@ Implementation updates belong in the same change as the behavior:
 - Developer contracts: `docs-site/dev/concepts/visibility-and-permissions.md`, task/batch/scheduler concepts, `docs-site/api/guides/projects.md`, `docs-site/api/index.md`, SDK README and `README.md` where API usage changes.
 - Operations: add a role-migration runbook under `docs-site/ops/`, document rollback and issued-URL limits, and update the relevant security guidance.
 - Architecture: create a new ADR for platform identity versus project authority, linking the existing task-lock/review ADR and recording the stricter self-review and export decisions. Select its number at implementation time.
-- Add user-impact entries to `CHANGELOG.md` Unreleased. Update a specific media asset only when requested and the UI is ready, using the [on-demand workflow](../../docs-site/dev/how-to/update-screenshots.md).
+- Add user-impact entries to `CHANGELOG.md` Unreleased. Update a specific media asset only when requested and the UI is ready, using the [on-demand workflow](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/update-screenshots).
 
-Do not present this pending design as current behavior in official documentation, update versions, or add a completed `Outcome` now. After implementation and verification, append `## Outcome` with landed commits, official documentation, checks actually run and remaining limitations; archive only when completed or superseded according to [plan conventions](README.md).
+The [plan conventions](../README.md) distinguish implementation records from operational instructions. Use the [migration runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/project-role-migration) for an approved cutover.
 
 ## 13. Review evidence and limits
 
-The review used the current source paths listed above, [visibility and permissions](../../docs-site/dev/concepts/visibility-and-permissions.md), [task lock and review ADR](../adr/archive/0005-task-lock-and-review-matrix.md), [plan conventions](README.md), [development commands](../../DEV.md), current package scripts and test fixtures. Historical ADR details were checked against current code where they differ.
+The review used the current source paths listed above, [visibility and permissions](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/visibility-and-permissions), [task lock and review ADR](../../adr/archive/0005-task-lock-and-review-matrix.md), [plan conventions](../README.md), [development commands](../../../DEV.md), current package scripts and test fixtures. Historical ADR details were checked against current code where they differ.
 
 This plan intentionally reuses the current membership model, task assignment helpers, lifecycle conflict handling, dashboard APIs and authentication cache binding. It removes the source draft's redundant candidate/dashboard APIs, member-role alias migration and repository-wide session-key rewrite. It adds explicit coverage for public registration, lifecycle mixed roles, durable contribution tracking, existing export behavior and coordinated merge/deployment boundaries.
 
@@ -433,9 +433,11 @@ Production role mismatches, migration duration, irrecoverable legacy review evid
 
 ## Outcome
 
+Merge `9cec9751a` delivered the employee identity, project membership checks, role handoff and contributor safeguards. See [ADR-0075](../../adr/0075-platform-identity-vs-project-authority.md) for the design and the [permission model](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/visibility-and-permissions) for current behavior.
+
 ### Accepted local implementation
 
-The tested implementation is integrated on `feat/platform_opt260919` through `2159ac7007f90e394733428d255a12bebc770857`, relative to review baseline `0529967217464bec8ae8fb6531ec732a777adffd`. This is a local implementation result, not a deployment or release approval.
+The following evidence covers A and B1–B6 through `2159ac7007f90e394733428d255a12bebc770857` on `feat/platform_opt260919`. It is not a cutover receipt for any shared environment.
 
 | Package                  | Outcome and evidence                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -460,11 +462,11 @@ The tested implementation is integrated on `feat/platform_opt260919` through `21
 | Documentation/artifacts     | Final OpenAPI freshness and Python lint passed. Implementation-checkpoint documentation build passed in 17.11 seconds; the snapshot-rehearsal runbook update passed a fresh build in 12.63 seconds. Web lint/format checks passed with the recorded non-blocking warnings. No dependency or release-version bump.                                          |
 | Git/runtime hygiene         | Final diff check passed. The pre-existing untracked `.orca-dag.config.json` was preserved. All implementation workers settled and were released; their clean integrated child worktrees were removed via Orca with branches/commits retained. Owned test/E2E API, Web, workers and Redis were stopped; databases and object data remain recoverable.       |
 
-Official behavior is documented in [the permission model](../../docs-site/dev/concepts/visibility-and-permissions.md), [getting started](../../docs-site/user-guide/getting-started.md), [user management](../../docs-site/user-guide/superadmin/user-management.md), [the API guide](../../docs-site/api/guides/projects.md), [SDK documentation](../../packages/python-sdk/README.md), [ADR-0075](../adr/0075-platform-identity-vs-project-authority.md) and [the migration runbook](../../docs-site/ops/runbooks/project-role-migration.md). User-facing changes are in `CHANGELOG.md` Unreleased.
+Official behavior is documented in [the permission model](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/visibility-and-permissions), [getting started](https://yoao-labs.github.io/YOAO-Docs/user-guide/getting-started), [user management](https://yoao-labs.github.io/YOAO-Docs/user-guide/superadmin/user-management), [the API guide](https://yoao-labs.github.io/YOAO-Docs/api/guides/projects), [SDK documentation](../../../packages/python-sdk/README.md), [ADR-0075](../../adr/0075-platform-identity-vs-project-authority.md) and [the migration runbook](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/project-role-migration). User-facing changes are in `CHANGELOG.md` Unreleased.
 
 ### Remaining gates and limits
 
-- B6 (`task_897788effb5d`) is **complete**: the authorized dev-snapshot rehearsal closes its last local acceptance requirement. The plan stays active because R/C still constrain future work.
+- B6 (`task_897788effb5d`) completed the authorized snapshot restore rehearsal. R and C require decisions for a specific deployment, outside this archived implementation plan.
 - R/C gate records contain approval-option selections, but those selections supply neither a named deployment target/window nor the required data-disposition and post-cutover evidence. R remains blocked until these prerequisites are provided; C additionally requires an actual accepted cutover and observation. No automatic deployment/cleanup, push, main-branch merge, release, remote CI result or production-data reconciliation is claimed. A real cutover still needs a fresh backup of its actual target; the dev rehearsal is not that backup.
 - Local disposition of the three legacy cases is complete in the isolated new-version environment (`task_86967180ef18`): T-114/T-115 await human relabeling, while all old evidence remains truthfully unknown. This is not a backfill, completed annotation, shared-dev migration or production cutover. A later cutover must apply the chosen disposition to its actual approved dataset and retain its history; do not assume the separate new-task IDs already exist in shared dev. The former manager-membership item is fixed as an audit false positive and needs no membership insertion.
 - The B3 worker's earlier raw pytest use of shared `annotation_test` is an execution incident, not an accepted test result. Its pre-run schema is unknown; no rollback or cleanup of that shared database was attempted. Further recovery requires a separately approved scope.

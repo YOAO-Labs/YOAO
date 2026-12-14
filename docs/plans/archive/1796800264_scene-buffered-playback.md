@@ -157,7 +157,7 @@ Implemented through Phase 3 on 2026-12-09. Phase 4 is not needed because manifes
 - **Phase 0 (harness):** Added `scene-playback` scenario in `apps/web/scripts/benchmark-pointcloud-renderer.mjs` (`apps/web/scripts/benchmark-scene-playback.mjs`) and `pointcloud:frame-displayed` telemetry in `pointCloudTiming.ts`. Reproduced baseline (`collapsed` warm replay 302.1 ms median, cold 595.9 ms; `six-cameras` warm replay 36/36 aborted camera originals).
 - **Phase 1 (clock, buffer window, camera follow, query isolation):** Warm replay at 4 fps achieved 250.7 ms median / 257.5 ms p95 (`collapsed`) and 253.1 ms median / 264.1 ms p95 (`six-cameras`), 0 frames camera lag, 2.3 ms post-stop alignment, 0 aborted originals, and 0 network requests per frame. Extended `apps/web/e2e/tests/workbench-pointcloud-playback.spec.ts`.
 - **Phase 2 (viewer-owned playback, 8/10 fps, timeline buffered ranges):** Warm replay at 10 fps achieved 100.0–104.4 ms median and 115.7–116.4 ms p95 (`collapsed` and `six-cameras`) with 0 history entries during playback and 1 Committing navigation at stop; all 4 fps checks remain green.
-- **Phase 3 (original read throughput, ADR-0207):** Server-Timing profiling showed ~125–155 ms of per-request PostgreSQL round trips across 3 auth/recheck transactions and 2 permit commits. Implemented short-lived manifest-issued read grants (30 s TTL, live storage gate check on every request) plus in-memory `BytesIO` staging/caching for verified immutable originals ≤ 4 MiB. Localhost direct API reached 8–22.6 ms camera TTFB (≤ 50 ms target) and 28.5 orig/s cold / 166.7 orig/s warm sustained throughput (≥ 28 orig/s target). Cold 4 fps playback with 6 cameras achieved 252.4 ms median / 268.5 ms p95, 0 stalls, 0 aborted originals, and 0–1 frame camera lag at p95.
+- **Phase 3 (original read throughput, ADR-0212):** Server-Timing profiling showed ~125–155 ms of per-request PostgreSQL round trips across 3 auth/recheck transactions and 2 permit commits. Implemented short-lived manifest-issued read grants (30 s TTL, live storage gate check on every request) plus in-memory `BytesIO` staging/caching for verified immutable originals ≤ 4 MiB. Localhost direct API reached 8–22.6 ms camera TTFB (≤ 50 ms target) and 28.5 orig/s cold / 166.7 orig/s warm sustained throughput (≥ 28 orig/s target). Cold 4 fps playback with 6 cameras achieved 252.4 ms median / 268.5 ms p95, 0 stalls, 0 aborted originals, and 0–1 frame camera lag at p95.
 
 ## Outcome
 
@@ -165,6 +165,6 @@ Implemented through Phase 3 on 2026-12-09. Phase 4 is not needed because manifes
 - Release milestone: Not yet determined
 - User documentation: `YOAO-Labs/YOAO-Docs:user-guide/workbench/pointcloud-view.md`
 - Developer documentation: `YOAO-Labs/YOAO-Docs:dev/concepts/workbench-shell.md`
-- ADR: `docs/adr/0207-verified-immutable-playback-read-grants.md`
+- ADR: `docs/adr/archive/0212-verified-immutable-playback-read-grants.md`
 - CHANGELOG: Unreleased `Changed` entry added
 - Remaining work: None.

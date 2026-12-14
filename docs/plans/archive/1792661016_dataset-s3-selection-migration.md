@@ -1,7 +1,7 @@
 # EPIC-07：对象存储选型与 MinIO 退役迁移
 
-> 状态：源端清单、已保存定位目录及初次复制分项已验证；B3已补齐当前九用途的27类定位目录。E09-B17已接通配置源清单后台任务，E07-B4／E09-B18已交付应用初次复制、持久检查点、续跑及选择重试。E07-B5已交付后续清单增量批次、准确版本映射复用及跨批次证据保留；B6已交付耐久迁移窗口、登记访问排空及绑定任务的受控源只读。B7-A已交付受控本机MinIO原生写入封闭，105项不同检查及非空真实源演练通过；B7-B已完成窗口绑定与最终清单／增量封存，234项不同检查和真实HTTP／独立Worker／非空源链路通过。B7-C已完成已封存映射发布与托管原件实际读取，A离线及B同键新版本／删除标记下的HTTP／Worker／浏览器验证通过，撤回等待真实GET收尾。B7-D已接通训练保留产物纯读取与导出ZIP；B7-E已接通头像、附件、审计、RLE及独立导出媒体，准确版本离线读取及真实撤回排空通过。B7-F已接通媒体缓存准确副本、同源HEAD／Range及旧直接签名，原图缓存保持C授权并以跨位置owner责任保护，真实A离线及Range撤回排空通过。B7-G已完成暂存读取与混合写边界，B7-H已完成九用途同事务切换及带真实B新对象的受控恢复演练；B8已补齐正常正向观察、九用途保留记录和退役手册，实际停止旧测试A后的读取／未来B分配通过。锁定双候选本地比较已完成并保留一项实际差异；完整选型、生产迁移、观察与退役仍待各自条件，完整E07活动，不分配发布版本。
-> 正式文档入口：用户指南见[对象存储迁移准备](../../docs-site/user-guide/datasets/storage-migration.md)、[存储位置与连接器](../../docs-site/user-guide/datasets/storage-connections.md)与[九用途映射与受控切换](../../docs-site/user-guide/datasets/purpose-bindings.md)；架构概念见[存储位置、连接器与用途绑定](../../docs-site/dev/concepts/storage-connections.md)与[对象存储迁移、站点 Agent 与容量观测](../../docs-site/dev/concepts/storage-migration-and-ops.md)；运维手册见[对象存储迁移清单与切换运维](../../docs-site/ops/deploy/storage-migration-inventory.md)与[候选存储本地验证](../../docs-site/ops/deploy/storage-candidate-poc.md)。
+> 状态：已归档。完成双候选本地比较和九用途迁移演练，未选定生产供应商，未迁移或退役生产实例。验收边界见 [Outcome](#outcome)。下文各批次的状态均为当时记录。
+> 正式文档入口：用户指南见[对象存储迁移准备](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration)、[存储位置与连接器](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-connections)与[九用途映射与受控切换](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/purpose-bindings)；架构概念见[存储位置、连接器与用途绑定](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections)与[对象存储迁移、站点 Agent 与容量观测](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-migration-and-ops)；运维手册见[对象存储迁移清单与切换运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory)与[候选存储本地验证](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-candidate-poc)。
 
 ## E07-B8 Outcome：正向观察与旧实例保留
 
@@ -13,7 +13,7 @@
 
 8项新增及12项既有夹具直接检查通过，4份Python AST、固定Ruff／格式、正常hooks及diff检查通过；文档207页frontmatter、208页严格可读性、209页导航及40.32秒完整构建通过。人工0264／3100／8100、原两Worker及Beat前后健康，三个受监督进程的PID及启动身份相同，无需刷新。实际11项Docker资源、2进程组及owner私有目录已独立确认不存在；所属test数据库、Redis及九桶销毁后再次确认缺失。所属构建、检查及私有中间材料清理，仅保留有界0600观察摘要。
 
-正式知识见[观察与旧实例退役](../../docs-site/ops/deploy/storage-migration-inventory.md#正常切换后的观察与旧实例退役)、README和DEV。完整选型与实际部署的观察／保留／退役按原要求保留，不新增数据库工作流或生产源自动删除。剩余矩阵另发现E06-AC01原文要求隔离测试拓扑，并不要求生产站点先存在；下一阶段按原稿推进本地隔离Agent工程，不再将未指定真实站点当作工程前置。E10现用Executor的旧镜像与缺失成员能力已只读核实，服务归属主工作区，本轮未修改它；条件性缓存继续按原范围，不增加训练规模或其他业务专项。
+正式知识见[观察与旧实例退役](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#正常切换后的观察与旧实例退役)、README和DEV。完整选型与实际部署的观察／保留／退役按原要求保留，不新增数据库工作流或生产源自动删除。剩余矩阵另发现E06-AC01原文要求隔离测试拓扑，并不要求生产站点先存在；下一阶段按原稿推进本地隔离Agent工程，不再将未指定真实站点当作工程前置。E10现用Executor的旧镜像与缺失成员能力已只读核实，服务归属主工作区，本轮未修改它；条件性缓存继续按原范围，不增加训练规模或其他业务专项。
 
 ## E07-B8 定稿：正常切换后的观察与保留记录
 
@@ -37,7 +37,7 @@
 
 人工环境通过原启动脚本刷新至0264，原3100／8100、两Worker各78任务及原队列、绑定Beat均健康。新增切换表为空，185张原业务表逐表行数及完整摘要一致；总表数186到187，总行数仍9,237，只有alembic版本行按预期变化。没有对人工数据执行切换或回滚。六轮演练及两个隔离导入诊断的64项Docker资源、8个进程组已独立确认不存在；所属test数据库、Redis及九桶销毁后再次确认缺失。三个修改树已按干净与提交等价证据清理，自有中间材料清理，仅保留有界脱敏摘要。
 
-正式知识已写入README、DEV、CHANGELOG Unreleased、[用户说明](../../docs-site/user-guide/datasets/storage-connections.md)、[架构](../../docs-site/dev/concepts/storage-connections.md)及[迁移运维](../../docs-site/ops/deploy/storage-migration-inventory.md#九用途原子切换与新写入回滚)。用户指出汇报过度围绕回滚，已在运维说明明确其仅为切换故障恢复：正常成功后进入观察和退役，不反复回退。本次原始AC08演练已收口，不再追加回滚专项。下一步仅按原始S06／AC09核对观察、保留与退役；真实目标选型、生产条件和E06／E10独立保留，不增加Tracker、模型、训练规模或全历史归零前置。
+正式知识已写入README、DEV、CHANGELOG Unreleased、[用户说明](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-connections)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections)及[迁移运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#九用途原子切换与新写入回滚)。用户指出汇报过度围绕回滚，已在运维说明明确其仅为切换故障恢复：正常成功后进入观察和退役，不反复回退。本次原始AC08演练已收口，不再追加回滚专项。下一步仅按原始S06／AC09核对观察、保留与退役；真实目标选型、生产条件和E06／E10独立保留，不增加Tracker、模型、训练规模或全历史归零前置。
 
 ## E07-B7-H 定稿：九用途原子切换与新写入后回滚
 
@@ -67,7 +67,7 @@ Mask以保存地址和预期SHA读取准确B版本，schema1映射不访问全�
 
 人工环境按原unit刷新，两Worker各78任务及原队列、Beat保持；首次doctor只观察启动中，沿同一进程等待后healthy，没有重复重启。原3100／8100均200，186表9,237行的完整摘要前后相同，活动Job／StorageOperation及Worker active／reserved均零，不重建后端镜像。7项Docker资源、3进程组已独立确认消失，浏览器已关闭；所属test数据库／Redis／九桶均销毁并逐项确认不存在。三个干净、等价整合的修改树及所属生成物已清理，仅保留脱敏有界摘要。
 
-正式知识同步README、DEV、CHANGELOG Unreleased、[存储用户说明](../../docs-site/user-guide/datasets/storage-connections.md#导入暂存日志与在途写入)、[训练日志说明](../../docs-site/user-guide/online-learning/experiments.md#产物位置与历史实验)、[API合同](../../docs-site/api/guides/training-datasets.md#实验产物归属与历史核验)、[架构](../../docs-site/dev/concepts/storage-connections.md#已封存的原件读取映射)及[运维](../../docs-site/ops/deploy/storage-migration-inventory.md#发布托管原件读取映射)。下一片回到原始§7.7／S04及AC08的九用途原子切换和新写入后受控回滚；供应商条件、观察退役及E06／E10继续保留，不追加训练规模、Tracker或其他业务专项。
+正式知识同步README、DEV、CHANGELOG Unreleased、[存储用户说明](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration#导入暂存日志与在途写入)、[训练日志说明](https://yoao-labs.github.io/YOAO-Docs/user-guide/online-learning/experiments#产物位置与历史实验)、[API合同](https://yoao-labs.github.io/YOAO-Docs/api/guides/training-datasets#实验产物归属与历史核验)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections#已封存的原件读取映射)及[运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#发布托管原件读取映射)。下一片回到原始§7.7／S04及AC08的九用途原子切换和新写入后受控回滚；供应商条件、观察退役及E06／E10继续保留，不追加训练规模、Tracker或其他业务专项。
 
 ## E07-B7-G 定稿：暂存读取与混合写处置
 
@@ -117,7 +117,7 @@ Ruff固定版本、格式、OpenAPI无漂移、正常提交钩子及差异检查
 
 人工环境刷新前DB无活动Job／Operation，两Worker active／reserved均空。原所属服务刷新后3100／8100健康，两Worker各78项注册及原队列保持，Beat按原BindsTo重新启动；首次doctor仅观察到启动中，沿同一进程等待后健康，没有因短暂未就绪重新启动。原186表9,235行（含alembic版本表）完整摘要前后相同。原数据与schema0263保持，不重建镜像、不推送或发布。本片没有产品界面修改，没有追加浏览器布局或模型训练验收。
 
-正式知识已同步README、DEV、CHANGELOG Unreleased、[用户说明](../../docs-site/user-guide/datasets/storage-connections.md#其他保留文件的迁移读取)、[架构](../../docs-site/dev/concepts/storage-connections.md#已封存的原件读取映射)及[迁移运维](../../docs-site/ops/deploy/storage-migration-inventory.md#发布托管原件读取映射)。下一片继续媒体缓存Range；暂存／混合写处置、九用途原子切换、切换后新写入回滚、观察／退役及选型条件继续按原稿保留，不扩展Tracker、审核、模型或训练规模。
+正式知识已同步README、DEV、CHANGELOG Unreleased、[用户说明](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration#其他保留文件的迁移读取)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections#已封存的原件读取映射)及[迁移运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#发布托管原件读取映射)。下一片继续媒体缓存Range；暂存／混合写处置、九用途原子切换、切换后新写入回滚、观察／退役及选型条件继续按原稿保留，不扩展Tracker、审核、模型或训练规模。
 
 ## E07-B7-E 定稿：其余保留文件与独立导出媒体读取
 
@@ -143,7 +143,7 @@ RLE按stored SHA／大小匹配，解压canonical身份继续原核验；持久G
 
 人工环境在确认DB无活动Job／Operation、两Worker active／reserved均空后刷新原所属服务；3100／8100及两Worker健康、原队列和78项注册保持，Beat按原BindsTo重新启动。全部186张表／9,235行（含迁移版本表）摘要刷新前后相同。首次真实脚本因私有文件排他创建的夹具错误停止，修正后在新一次性环境完整通过；两次所属14项Docker资源及2个进程组独立确认不存在，test数据库／Redis／九桶均销毁。三棵修改树已按四份来源提交等价整合后清理；私密日志、XML、凭据及构建缓存清理，仅留有界脱敏摘要。
 
-正式知识同步README、DEV、CHANGELOG Unreleased、[用户说明](../../docs-site/user-guide/datasets/storage-connections.md#训练产物和导出-zip-的迁移读取)、[架构](../../docs-site/dev/concepts/storage-connections.md#已封存的原件读取映射)与[迁移运维](../../docs-site/ops/deploy/storage-migration-inventory.md#发布托管原件读取映射)。旧A签名及冻结ZIP嵌入URL仍须原入口只读直至自然失效。独立导出媒体、其他用途产物、混合写流程、原子用途切换、新写入回滚及退役继续按原稿核对；不把训练规模、模型算法或全消费者业务资格加作前置。
+正式知识同步README、DEV、CHANGELOG Unreleased、[用户说明](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration#训练产物和导出-zip-的迁移读取)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections#已封存的原件读取映射)与[迁移运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#发布托管原件读取映射)。旧A签名及冻结ZIP嵌入URL仍须原入口只读直至自然失效。独立导出媒体、其他用途产物、混合写流程、原子用途切换、新写入回滚及退役继续按原稿核对；不把训练规模、模型算法或全消费者业务资格加作前置。
 
 ## E07-B7-D 定稿：训练保留产物与导出 ZIP 的迁移读取
 
@@ -224,7 +224,7 @@ catalog历史未知／未展开、mutable null、旧history事实及previous-onl
 - 最终234项不同检查通过：耐久／纯证据及CLI共80、同一次PostgreSQL集成88、当前Web66；重复轮次不累加。测试夹具新责任改为rollback，原窗口／迁移及Worker清理用例同次组合通过。Ruff、格式、OpenAPI、生成类型、Web lint／CSS和类型检查通过；文档207页frontmatter、208页可读性、209页导航及最终39.46秒完整构建通过。
 - 独立真实API／Celery／受控MinIO／入口完成九用途、12对象版本及1删除标记；新清单沿窗口修订建立最终后继，复用11份原目标准确回执，12版本共98bytes完整SHA读回。提交sealing后硬退出73，再沿原UUID续做到sealed；冻结批次拒绝新尝试，窗口关闭及原生解封拒绝绕过。实际暂停所属Worker并入队旧任务后，解除先提交invalidating、拒绝新读取并等待旧任务真实终结，最后才提交invalidated及清claim；随后独立release和关窗成功。152次受检HTTP请求与源事实保持通过，`migration_ready=false`。
 - 控制台真实检查明暗、1440×1000和390×844下的窗口及最终批次共8张截图。计数、观测时间、居中滚动、关闭禁用及外部灰色提示、准确批次跳转、Escape和返回焦点均通过，无页面或弹窗横向溢出。封存批次明确说明最终核验冻结，不虚构后继，所有修改控件隐藏；无页面／控制台错误，615条已观察请求无HTTP错误，9条未捕获状态不计为成功。
-- 正式知识写入[用户指南](../../docs-site/user-guide/datasets/storage-connections.md#最终核验记录)、[API](../../docs-site/api/guides/storage-locations.md#迁移维护窗口)、[架构](../../docs-site/dev/concepts/storage-connections.md#最终清单与复制封存)、[运维手册](../../docs-site/ops/deploy/storage-migration-inventory.md#绑定窗口并封存最终增量)、README、DEV和CHANGELOG Unreleased。历史未知／未展开及21条本次history事实继续分列，不追加全历史清零、训练规模或其他消费者资格。
+- 正式知识写入[用户指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration#最终核验记录)、[API](https://yoao-labs.github.io/YOAO-Docs/api/guides/storage-locations#迁移维护窗口)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections#最终清单与复制封存)、[运维手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#绑定窗口并封存最终增量)、README、DEV和CHANGELOG Unreleased。历史未知／未展开及21条本次history事实继续分列，不追加全历史清零、训练规模或其他消费者资格。
 
 人工环境应用0262，原3100／8100、两个Worker及原Beat保留；所属监督服务已刷新Worker，182张原业务表的9,234行完整指纹保持，新最终核验表仍为空，未在人工环境实际绑定或切换业务。没有重建后端镜像、改共享配置或依赖。
 
@@ -262,7 +262,7 @@ catalog历史未知／未展开、mutable null、旧history事实及previous-onl
 - 真实演练暴露固定MinIO的全桶multipart列表重启后缓存归零，而上传仍在磁盘。已改为保存准确上传ID、ListParts／Abort／NoSuchUpload逐个核对，再有界检查当前原生元数据；停止前晚到且未映射的上传拒绝封存，显式核实处置后才能续跑。实际缓存3→0与迟到上传仍可ListParts同时观测，不能以空列表冒充排空。拒写后同一SDK连接后续读取400也已独立复现；关闭入口keepalive后，同一客户端读取200，完整链路验证通过。
 - 最终105个不同用例全部通过：耐久核心36、Docker适配57、CLI12，不把subtest和重复轮次累加。覆盖私有描述／日志、跨进程互斥、实际资格和身份漂移、应答未知、停止边界恢复、规则及上传责任与安全错误输出。Ruff／格式、正常提交钩子及diff检查通过；正式文档frontmatter／可读性／导航和完整构建通过。
 - 专属真实MinIO／Nginx非空源完成9用途、11对象版本及1删除标记的封闭与完整SHA保持；源已实际接受慢PUT，旧签名PUT／Complete、root、普通及匿名共5条写路径均405。硬退出同UUID续跑、源停止边界恢复、2个准确上传终止、未知残留拒绝与处置、实际源代次匹配通过。持续封闭期间完整清单与11个目标准确版本复制读回通过，规则及原签名写入显式恢复、漂移及错CAS拒绝通过；`migration_ready=false`保持。
-- 正式知识写入[运维手册](../../docs-site/ops/deploy/storage-migration-inventory.md#minio-原生源端封闭)、[架构](../../docs-site/dev/concepts/storage-connections.md#原生源端写入封闭)、DEV、README、CLI专用环境变量示例／派生参考及CHANGELOG Unreleased。原始凭据、报告、日志、构建与测试缓存清理，仅保留有界0600汇总。13份owner对应74项容器／网络／卷按精确ID及39次owner标签查询独立确认不存在；三棵隔离代码树已按提交等价整合后清理。
+- 正式知识写入[运维手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#minio-原生源端封闭)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections#原生源端写入封闭)、DEV、README、CLI专用环境变量示例／派生参考及CHANGELOG Unreleased。原始凭据、报告、日志、构建与测试缓存清理，仅保留有界0600汇总。13份owner对应74项容器／网络／卷按精确ID及39次owner标签查询独立确认不存在；三棵隔离代码树已按提交等价整合后清理。
 
 人工3100／8100仍200，原Worker和Beat均active；本片不连接业务数据库测试模式，不操作原对象与文件，也不需要刷新应用。下一步是将当前原生能力绑定到B6窗口和最终B5清单／增量，再按原始要求推进历史准确版本路由、原子切换和带新写入回滚。本片只完成受控本机拓扑的原生停止能力，不冒称完整E07、TLS／多节点部署、生产切换或物理退役通过；不追加其他消费者或训练规模前置。
 
@@ -275,7 +275,7 @@ catalog历史未知／未展开、mutable null、旧history事实及previous-onl
 - 207个当前不同后端用例、106个不同Web用例（26新增）和四项SDK合同通过。覆盖迁移约束、权限／CAS／并发、真实操作排空、跨任务／修订拒绝、独立Session下HTTP持久提交及受控409。真实链路发现开启201后下个请求404，已给两类修改路由显式提交并补独立请求回归；普通清单及停止目标原500已窄修为既有维护错误409。没有改动全局Permit或业务消费者。
 - 所属真实HTTP→独立Worker→MinIO在停止来源下完成九桶清单、B5后继准备及24字节对象的准确版本复制。普通源读写准入及真实导入预签名被拒绝，停止目标时复制409；来源对象／版本和父证据保持，注册操作归零。真实浏览器另外开启并停止新窗口、生成新窗口清单、准备／运行第三批并显式关窗，结果一项核验、零失败，关闭后普通登记访问恢复；后继沿旧准确版本复用。
 - 概览、开启、详情分别在明暗、1440×1000与390×844截图检查；标签和灰色提示在控件外，原生空选项无说明文字，居中详情可滚动，Escape与返回焦点、无横向溢出通过。实际窗口／清单／复制跳转与继承提示通过；浏览器无页面、控制台及已观察HTTP错误。所属流程63条、人工页面7条未捕获状态请求不计为成功，人工心跳单独本地模拟以保持业务指纹。
-- 正式说明已写入[用户指南](../../docs-site/user-guide/datasets/storage-connections.md#迁移维护窗口)、[API](../../docs-site/api/guides/storage-locations.md#迁移维护窗口)、[架构](../../docs-site/dev/concepts/storage-connections.md)、[运维](../../docs-site/ops/deploy/storage-migration-inventory.md#迁移维护窗口中的只读准备)、README及CHANGELOG；OpenAPI、路由索引和SDK控制面分类同步。正常代码／类型／CSS检查、207页frontmatter、208页可读性及完整文档构建通过，最终构建39.36秒。
+- 正式说明已写入[用户指南](https://yoao-labs.github.io/YOAO-Docs/user-guide/datasets/storage-migration#迁移维护窗口)、[API](https://yoao-labs.github.io/YOAO-Docs/api/guides/storage-locations#迁移维护窗口)、[架构](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/storage-connections)、[运维](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#迁移维护窗口与受控来源只读)、README及CHANGELOG；OpenAPI、路由索引和SDK控制面分类同步。正常代码／类型／CSS检查、207页frontmatter、208页可读性及完整文档构建通过，最终构建39.36秒。
 
 人工环境仅应用0258并刷新原两个Worker与绑定Beat，仍为3100／8100、每Worker75个任务；doctor健康，真实新窗口历史GET返回空。177张原业务表旧列的9,234行、24个对象版本／删除标记和16份源文件完整指纹保持，未在人工环境实际开启窗口，不重建镜像或修改共享配置／依赖。
 
@@ -345,7 +345,7 @@ API隔离树dev／test／e2e的数据库、Redis及27桶均已销毁并独立确
 
 ## E07-B4 Outcome：应用初次复制与续跑
 
-2026-10-25与E09-B18同次交付，从封存源清单生成配对目录和耐久计划，明确审阅后执行初次复制；重投／取消、原计划续跑、单项失败重试、准确版本核验及同主机进程结束证明后的恢复均已接通。123项后端、113项CLI、189项Web与四项SDK合同及真实PG／MinIO／Worker、完整UI链路通过；预算停止和未知覆盖保持准确表达。人工0256、原业务／对象／文件保持及资源清理详见[E09-B18 Outcome](archive/1792661016_dataset-storage-console-boundaries.md#e09-b18-outcome应用初次复制与续跑)。本片完成原始S03／AC03的应用接线；完整选型、增量追平／最终停写、切换／回滚与物理退役仍按原始故事推进，不宣称生产迁移已完成。
+2026-10-25与E09-B18同次交付，从封存源清单生成配对目录和耐久计划，明确审阅后执行初次复制；重投／取消、原计划续跑、单项失败重试、准确版本核验及同主机进程结束证明后的恢复均已接通。123项后端、113项CLI、189项Web与四项SDK合同及真实PG／MinIO／Worker、完整UI链路通过；预算停止和未知覆盖保持准确表达。人工0256、原业务／对象／文件保持及资源清理详见[E09-B18 Outcome](1792661016_dataset-storage-console-boundaries.md#e09-b18-outcome应用初次复制与续跑)。本片完成原始S03／AC03的应用接线；完整选型、增量追平／最终停写、切换／回滚与物理退役仍按原始故事推进，不宣称生产迁移已完成。
 
 ## 本轮定稿：E07-B3 当前九用途保存定位目录
 
@@ -362,7 +362,7 @@ SQL仍只读、可分页且不读密钥／完整业务文档。新增表按实�
 回退仅停用本片CLI及清理所属私有输出，没有业务或对象位置要撤销。E02停用影响尚未覆盖新保存target的独立缺口继续按其原始S05／AC08推进，不扩展Tracker、会话、审核、模型或规模测量；本片不代表历史搬迁、生产切换／回滚、供应商选择或整项E07完成。
 
 > 转入日期：2026-10-22；本地核验基线：`e169d9ef53a9eda60abd4e67bf553ab4e6ab618e`。
-> 已按 [backlog promotion gate](backlog/README.md#promotion-gate) 复核当前实现与源端分项；整套实施授权沿用当前目标。[草案总览](backlog/1792661016_dataset-storage-roadmap.md)、[架构契约](backlog/1792661016_dataset-storage-architecture.md)和[交付验收](backlog/1792661016_dataset-storage-delivery-acceptance.md)共同约束本系列。
+> 已按 [backlog promotion gate](../backlog/README.md#promotion-gate) 复核当前实现与源端分项；整套实施授权沿用当前目标。[草案总览](../backlog/1792661016_dataset-storage-roadmap.md)、[架构契约](../backlog/1792661016_dataset-storage-architecture.md)和[交付验收](../backlog/1792661016_dataset-storage-delivery-acceptance.md)共同约束本系列。
 
 > 优先级：P1；M0 开展选型与兼容试验，M2 完成生产迁移。
 > 负责人角色：后端、运维、测试；产品负责人确认维护窗口与迁移范围。
@@ -527,7 +527,7 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 ## 1. 为什么做
 
-本项目拟评估现有对象存储的替代方案；社区维护状态作为运维评估输入，在晋升时重新核查。当前平台在配置、部署和 UI 中直接使用 MinIO 命名；但后端使用 boto3，对 S3 兼容能力做契约验证后可以逐步解除供应商绑定。[MinIO 官方仓库](https://github.com/minio/minio)、[当前存储服务](../../apps/api/app/services/storage.py)、[部署配置](../../docker-compose.yml)
+本项目拟评估现有对象存储的替代方案；社区维护状态作为运维评估输入，在晋升时重新核查。当前平台在配置、部署和 UI 中直接使用 MinIO 命名；但后端使用 boto3，对 S3 兼容能力做契约验证后可以逐步解除供应商绑定。[MinIO 官方仓库](https://github.com/minio/minio)、[当前存储服务](../../../apps/api/app/services/storage.py)、[部署配置](../../../docker-compose.yml)
 
 原地目录数据集与更换对象存储是两条可独立推进的工作。即使原图全部保留外部目录，平台仍需要存放头像、标注附件、预览、导入导出产物和冻结训练内容；因此不宜把退役 MinIO 简化为删除一个容器。
 
@@ -585,7 +585,7 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 ## 6. 迁移范围与数据清单
 
-迁移按 `StorageBinding` 用途逐项核对：`annotations`、`datasets`、`bug-reports`、`media-cache`、`audit-archive`、`import`、`export`、`avatars`、`training`。当前存储 API 展示的桶范围不能当成完整迁移范围。[当前存储 API](../../apps/api/app/api/v1/storage.py)
+迁移按 `StorageBinding` 用途逐项核对：`annotations`、`datasets`、`bug-reports`、`media-cache`、`audit-archive`、`import`、`export`、`avatars`、`training`。当前存储 API 展示的桶范围不能当成完整迁移范围。[当前存储 API](../../../apps/api/app/api/v1/storage.py)
 
 每条清单至少记录来源位置、桶/键、对象版本（如有）、大小、内容类型、业务引用、独立校验值、目标位置、复制状态和验证时间。ETag 作为源端元信息单独保存。对没有可靠校验和的旧对象，读取并计算独立 digest；任何抽样验证必须明确未覆盖范围，不能标记全量内容已核验。
 
@@ -635,12 +635,14 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 ## 11. 工程任务与完成定义
 
-- [ ] 盘点存储调用与九类用途，修复 ETag/digest 混用并建立兼容契约。
-- [ ] 搭建候选 PoC，固定镜像摘要，产出数据正确性、性能和运维成本报告。
-- [ ] 完成供应商选择 ADR，记录未采用候选原因和后续退出路径。
-- [ ] 实现迁移清单、断点、核验和绑定切换；制定完整写入方停止策略。
-- [ ] 演练切换前失败与切换后新写入回滚，确认数据和数据库引用一致。
-- [ ] 更新部署示例、环境变量兼容说明、存储 UI 文案和退役手册。
+| 原工程任务 | 归档结论 |
+| --- | --- |
+| 九用途盘点、内容校验 | 已登记 27 类定位，按对象版本、大小与 SHA-256 核验，不用 ETag 代替内容摘要。 |
+| 候选 PoC 与成本 | P1 已锁定两个候选并在同一环境比较；短时样本不代表生产成本。 |
+| 供应商决策 | 未选定。没有生产选型 ADR，不能据此替换默认存储。 |
+| 可恢复复制、停写与切换 | 已完成初次和增量复制、检查点、重试、维护窗口与原子切换。原生停写证明限于受控本机 MinIO 拓扑。 |
+| 故障与回滚 | 已演练中断恢复和切换后保留新写入的回滚，见 B7-H。 |
+| 运维与退役 | 控制台、配置说明、观察与退役手册已交付。生产操作须另行批准。 |
 
 完成定义：新对象存储承接平台托管用途，应用通过供应商中立契约工作；旧 MinIO 可按明确保留策略退役，已有目录数据集独立于此迁移继续运行。
 
@@ -657,11 +659,11 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 前置合同不等于等待前置 Epic 全量完成。每个切片合并后系统仍须可用；含新来源的回退保留兼容读取和授权，不能把其相对路径交给旧 S3 拼接逻辑。预计多数切片涉及超过 8 个文件，实施时明确大范围边界与准确清单。
 
-已有回归入口：[test_storage_public_url.py](../../apps/api/tests/test_storage_public_url.py)、[test_datasets_upload_zip.py](../../apps/api/tests/test_datasets_upload_zip.py)、[test_training_datasets.py](../../apps/api/tests/test_training_datasets.py)、[test_training_storage_deletion.py](../../apps/api/tests/test_training_storage_deletion.py)。这些仅为旧行为回归起点，新合同/状态/故障场景须补有意义的用例；不能以旧测试通过替代本 Epic 验收。分层命令、真实浏览器矩阵和产物清理见[交付验收](backlog/1792661016_dataset-storage-delivery-acceptance.md#本项目验证与文档交付)。
+已有回归入口：[test_storage_public_url.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_storage_public_url.py)、[test_datasets_upload_zip.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_datasets_upload_zip.py)、[test_training_datasets.py](../../../apps/api/tests/test_training_datasets.py)、[test_training_storage_deletion.py](https://github.com/YOAO-Labs/YOAO/blob/e169d9ef53a9eda60abd4e67bf553ab4e6ab618e/apps/api/tests/test_training_storage_deletion.py)。这些仅为旧行为回归起点，新合同/状态/故障场景须补有意义的用例；不能以旧测试通过替代本 Epic 验收。分层命令、真实浏览器矩阵和产物清理见[交付验收](../backlog/1792661016_dataset-storage-delivery-acceptance.md#本项目验证与文档交付)。
 
-实现时同步：[docker-compose.md](../../docs-site/ops/deploy/docker-compose.md)、[storage-buckets.md](../../docs-site/dev/reference/storage-buckets.md)、[env-vars.md](../../docs-site/dev/reference/env-vars.md)、[DEV.md](../../DEV.md)、[README.md](../../README.md)、[.env.example](../../.env.example)，以及适用 API 指南/快照/前端类型、`CHANGELOG.md` Unreleased。新增配置同步 `.env.example`、`pnpm docs:gen-env-vars`、`DEV.md`；涉及 SDK 合同按对应 skill 核验。正式 ADR 在实施时分配可用编号。
+实现时同步：[docker-compose.md](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/docker-compose)、[storage-buckets.md](https://yoao-labs.github.io/YOAO-Docs/dev/reference/storage-buckets)、[env-vars.md](https://yoao-labs.github.io/YOAO-Docs/dev/reference/env-vars)、[DEV.md](../../../DEV.md)、[README.md](../../../README.md)、[.env.example](../../../.env.example)，以及适用 API 指南/快照/前端类型、`CHANGELOG.md` Unreleased。新增配置同步 `.env.example`、`pnpm docs:gen-env-vars`、`DEV.md`；涉及 SDK 合同按对应 skill 核验。正式 ADR 在实施时分配可用编号。
 
-完成实施后按[计划规范](README.md#required-completion-steps)追加 `## Outcome`，列实际提交、正式文档、验证证据、清理与剩余限制；草案清单不等于已实现。
+完成实施后按[计划规范](../README.md#required-completion-steps)追加 `## Outcome`，列实际提交、正式文档、验证证据、清理与剩余限制；草案清单不等于已实现。
 
 ## Outcome — E07-A 源端只读迁移清单
 
@@ -673,7 +675,7 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 首轮实际适配暴露EOF后设置socket超时和null版本响应头省略，修正并补回归；后续两轮演练夹具分别错误比较verified_at、从可省略的PUT响应头推断null槽位，均修正后最终通过。没有把失败计为成功，没有放开写权限、关闭条件读取或把null槽位称为不可变版本。每轮自有test资源均清理，实际创建的临时账号独立确认撤销。
 
-正式知识见[运维手册](../../docs-site/ops/deploy/storage-migration-inventory.md)、DEV、README及CHANGELOG Unreleased。Ruff／格式、文档frontmatter／可读性、完整文档构建及只读复核通过；最终资源独立清理、提交钩子与diff结果随本次交付记录。人工环境及C5原进程保持，未改变应用／Worker或六份冻结工具，没有重建镜像。
+正式知识见[运维手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory)、DEV、README及CHANGELOG Unreleased。Ruff／格式、文档frontmatter／可读性、完整文档构建及只读复核通过；最终资源独立清理、提交钩子与diff结果随本次交付记录。人工环境及C5原进程保持，未改变应用／Worker或六份冻结工具，没有重建镜像。
 
 剩余仍按原始E07：完整业务引用、历史位置和全写入方覆盖，九用途最终处理评审，候选锁定／对照PoC、实际复制与续跑、停写最终核验、切换后新写入回滚、旧冻结版本及退役资格。本片仅完成选定配置源的观测，不勾完完整S02、AC02或工程迁移项，也不新增Tracker、会话或审核前置。
 
@@ -681,7 +683,7 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 ## Outcome — E07-B 已保存业务定位目录
 
-2026-10-25，本片在隔离树实现，交付提交见本Outcome所在提交；只增加五个工具／检查脚本并同步六份现有文档，不改应用、SDK、迁移或原三个源对象清单脚本。正式知识见[运维手册](../../docs-site/ops/deploy/storage-migration-inventory.md#已保存业务定位目录)、DEV、README和CHANGELOG Unreleased。不分配发布版本，B8仅为测试依赖祖先，父树应用仍按C6冻结约束独立集成。
+2026-10-25，本片在隔离树实现，交付提交见本Outcome所在提交；只增加五个工具／检查脚本并同步六份现有文档，不改应用、SDK、迁移或原三个源对象清单脚本。正式知识见[运维手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#独立-cli-工具参考-清单-定位目录-初次复制)、DEV、README和CHANGELOG Unreleased。不分配发布版本，B8仅为测试依赖祖先，父树应用仍按C6冻结约束独立集成。
 
 24类保存归属使用全状态静态投影与稳定键分页；JSON对象回执有界展开，私有冻结业务文档保留未展开原因。旧表可见列探测兼容0244／0245，单个只读重复读快照在源报告处理前退出。独立JSONL以0600独占创建并封闭摘要，源报告只打开一个描述符进行校验、索引和完整文件摘要，私有SQLite索引随临时目录清理。原始S3键不解码／规范化，保存声明、当前登记身份、准确版本／可变null槽／未固定键／前缀及未知结果分列。
 
@@ -707,7 +709,7 @@ selected source JSONL ------------------> digest + streaming join -> scoped matc
 
 ## Outcome — E07-P1 双候选本地 S3 契约与运行基线
 
-2026-10-25，在基于 `8df3de5c4` 的隔离树交付，提交见本 Outcome 所在提交；只改合同指定的 12 份 authored 文件，另三份固定输入沿用 `39f12a889`，未改应用、Compose、后端镜像或冻结八工具。正式命令、完整案例表、预算与清理入口见[候选本地验证](../../docs-site/ops/deploy/storage-candidate-poc.md)，同步 DEV、README、侧栏、运维首页及 CHANGELOG Unreleased；不分配发布版本。
+2026-10-25，在基于 `8df3de5c4` 的隔离树交付，提交见本 Outcome 所在提交；只改合同指定的 12 份 authored 文件，另三份固定输入沿用 `39f12a889`，未改应用、Compose、后端镜像或冻结八工具。正式命令、完整案例表、预算与清理入口见[候选本地验证](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-candidate-poc)，同步 DEV、README、侧栏、运维首页及 CHANGELOG Unreleased；不分配发布版本。
 
 最终同一测试器修订于 UTC 04:05:25–04:06:58 顺序运行：SeaweedFS 19 passed、0 failed、6 not_run，本地基线通过；RustFS 18 passed、1 failed、6 not_run，唯一失败为显式 SSE-S3 AES256 PUT 返回 `InvalidRequest`，本地基线未通过。当前平台没有请求 SSE，此失败仅表达本次无外部 KMS 的实际探测，未修改候选代码、删除案例或把失败改为通过。50 条记录的执行完成与本地基线分开，`selection_ready=false`、`production_ready=false`。
 
@@ -723,7 +725,7 @@ Ruff／格式、正式文档 frontmatter／可读性／导航、完整标准文�
 
 ## Outcome — E07-B3 当前九用途保存定位目录
 
-2026-10-25，基于`0832098bb`补齐原始E07-S02／AC02、AC05及§6的当前保存定位目录。实现来源`875e55a54`、`fcbf75283`，最终集成与当前真实库验证脚本随本Outcome提交。正式命令和边界同步[迁移清单手册](../../docs-site/ops/deploy/storage-migration-inventory.md#已保存业务定位目录)、README、DEV及CHANGELOG Unreleased；不改应用、API、schema、依赖或部署配置，不分配版本。
+2026-10-25，基于`0832098bb`补齐原始E07-S02／AC02、AC05及§6的当前保存定位目录。实现来源`875e55a54`、`fcbf75283`，最终集成与当前真实库验证脚本随本Outcome提交。正式命令和边界同步[迁移清单手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory#独立-cli-工具参考-清单-定位目录-初次复制)、README、DEV及CHANGELOG Unreleased；不改应用、API、schema、依赖或部署配置，不分配版本。
 
 目录由24类扩至27类，新增Mask上传、Mask导入批次与Thumbnail责任，逐家族识别九用途实际保存结构。Dataset／Auxiliary的schema1、其他当前schema2、旧NULL及未知结构分开；Creation跨端点暂存沿独立staging_ref，不沿最终原件端点。原图缓存的payload、完整物理inventory键、预测相对键、保存版本及key_prefix受控根均按实际合同解释；非所属前缀内的inventory对象保持未知，现有copy plan不得将其升级为准确业务引用。报告格式及预复制checkpoint合同不变，migration_ready始终false。
 
@@ -732,3 +734,9 @@ Ruff／格式、正式文档 frontmatter／可读性／导航、完整标准文�
 当前0254实际验收仅使用主树所属空test：SQL枚举全部27家族，其中15家族有合成记录，检查17条预期定位，生成22条引用（准确版本10、未固定键6、前缀3、源外1、未定位2）。当前登记端点不同且位置停用时仍使用保存地址；跨端点暂存、未知历史及越界inventory保留各自事实。现有copy plan接受8条准确关联，越界项不成为准确声明。CLI前后172张表、15个源对象版本完整指纹和输入清单SHA保持；写入与秘密列读取分别实际拒绝，0600输出及私有spill清理通过，确切临时角色已撤销。该夹具只验证目录，不代表全部业务工作流或迁移切换。
 
 已按`1822b025369a33f4:test`销毁所属测试数据库、Redis和九桶，独立后端检查确认全部不存在，资源manifest及运行会话均移除；临时目录、源报告和复制计划由上下文清理，仅保留有界核验摘要。人工3100／8100与两个Worker／Beat保持原运行环境，无本片应用刷新或镜像重建。E02剩余的S05／AC08保存target维护影响独立推进；E07完整选型、实际迁移、停写／增量、业务切换、新写入回滚和退役仍未完成，不新增训练测量、Tracker或全库历史接管前置。
+
+## Outcome
+
+- E07-A 至 B8 已完成本地工程范围。B7-H（`1bb666b77`）验证九用途切换后回滚仍能读到新对象，B8（`58a42431c`）验证停旧测试实例后的读取和新分配。命令与保留条件见[迁移与退役手册](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-migration-inventory)。
+- [双候选比较](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/storage-candidate-poc)中，SeaweedFS 通过本地基线，RustFS 的显式 SSE-S3 写入返回 `InvalidRequest`。两者都没有完成全部生产条件验证，不能据此选定供应商。
+- 生产迁移需按目标拓扑补齐兼容性与成本评估、选型决策、恢复点和全部写入方停写证明。完成实际切换、观察、旧签名过期与保留核对后，才能单独决定退役。测试资源清理不代表已删除生产数据。
