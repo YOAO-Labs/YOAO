@@ -1,14 +1,6 @@
 import { memo, useCallback, useMemo } from "react";
 import type { CSSProperties } from "react";
-import {
-  ChevronDown,
-  Columns2,
-  Compass,
-  Contrast,
-  Maximize2,
-  RotateCcw,
-  Sparkles,
-} from "lucide-react";
+import { Compass, Contrast, Maximize2, RotateCcw, Sparkles, X } from "lucide-react";
 
 import type { AnnotationResponse, SensorCalibration } from "@/types";
 
@@ -35,6 +27,21 @@ const FLOAT_TOGGLE_BTN =
 const CAM_PANEL_TAB =
   "inline-flex h-(--sc-ctrl-h-sm) appearance-none items-center rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) py-0 text-secondary-foreground shadow-sm cursor-pointer text-sm leading-none whitespace-nowrap hover:bg-accent hover:text-foreground";
 
+function retainCameraSlot(slot: HTMLDivElement | null) {
+  if (!slot) return;
+  const observer = new ResizeObserver(([entry]) => {
+    const { inlineSize, blockSize } = entry.borderBoxSize[0];
+    slot.style.width = `${inlineSize}px`;
+    slot.style.height = `${blockSize}px`;
+  });
+  observer.observe(slot.firstElementChild!, { box: "border-box" });
+  return () => {
+    observer.disconnect();
+    slot.style.removeProperty("width");
+    slot.style.removeProperty("height");
+  };
+}
+
 interface FloatingCameraPanelProps {
   role: string;
   name: string;
@@ -60,9 +67,6 @@ interface FloatingCameraPanelProps {
   enhanceContrast?: boolean;
   onToggleEnhanceContrast?: () => void;
   onMoveToCameraPose?: () => void;
-  onSplit?: () => void;
-  canSplit?: boolean;
-  splitDisabledReason?: string | null;
   onEnlarge?: () => void;
   panelWidth?: number;
   autoCollapsed?: boolean;
@@ -83,9 +87,6 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
   enhanceContrast = false,
   onToggleEnhanceContrast,
   onMoveToCameraPose,
-  onSplit,
-  canSplit = true,
-  splitDisabledReason = null,
   onEnlarge,
   panelWidth = DEFAULT_CAM_PANEL_WIDTH,
   autoCollapsed = false,
@@ -163,26 +164,22 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
       : undefined,
   );
 
-  if (collapsed) {
-    return (
-      <div
-        ref={tabRef}
-        data-floating-camera-panel={role}
-        className={`flex w-fit ${floatingPoint ? CAM_PANEL_FLOATING : ""}`}
+  const panel = collapsed ? (
+    <div
+      ref={tabRef}
+      data-floating-camera-panel={role}
+      className={`flex w-fit ${floatingPoint ? CAM_PANEL_FLOATING : ""}`}
+    >
+      <button
+        type="button"
+        className={CAM_PANEL_TAB}
+        onClick={() => setCollapsed(false)}
+        title="展开相机"
       >
-        <button
-          type="button"
-          className={CAM_PANEL_TAB}
-          onClick={() => setCollapsed(false)}
-          title="展开相机"
-        >
-          {name} ▸
-        </button>
-      </div>
-    );
-  }
-
-  return (
+        {name} ▸
+      </button>
+    </div>
+  ) : (
     <div
       ref={panelRef}
       data-floating-camera-panel={role}
@@ -252,27 +249,6 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          {onSplit && (
-            <button
-              type="button"
-              disabled={!canSplit}
-              data-testid={`camera-split-btn-${role}`}
-              className={`${FLOAT_TOGGLE_BTN} disabled:cursor-not-allowed disabled:opacity-45`}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                onSplit();
-              }}
-              title={
-                canSplit
-                  ? `与 3D 并排查看 ${name}`
-                  : (splitDisabledReason ?? "需要视口宽度 ≥ 1280px 以启用并排分屏")
-              }
-              aria-label={`并排查看 ${name}`}
-            >
-              <Columns2 className="size-3" />
-            </button>
-          )}
           {onEnlarge && (
             <button
               type="button"
@@ -314,7 +290,7 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
             title="收起相机"
             aria-label={`收起${name}`}
           >
-            <ChevronDown className="size-3" />
+            <X className="size-3" aria-hidden />
           </button>
         </div>
       </div>
@@ -325,6 +301,15 @@ export const FloatingCameraPanel = memo(function FloatingCameraPanel({
         enhanceContrast={enhanceContrast}
         {...camProps}
       />
+    </div>
+  );
+
+  return (
+    <div
+      ref={floatingPoint ? retainCameraSlot : undefined}
+      className="shrink-0 [&>*]:pointer-events-auto"
+    >
+      {panel}
     </div>
   );
 });

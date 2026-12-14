@@ -205,7 +205,7 @@ describe("MultimodalCanvasDockview", () => {
     fireEvent.click(screen.getByTestId("multimodal-split-toggle"));
     expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(3);
 
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "合并为单窗格" }));
     expect(document.querySelectorAll("[data-workbench-gpu-group]")).toHaveLength(1);
   });
@@ -239,7 +239,7 @@ describe("MultimodalCanvasDockview", () => {
 
     const [firstRole, secondRole] = orderCamerasByOrientation(CAMERAS).map((cam) => cam.role);
 
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "向右拆分" }));
 
     expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
@@ -247,7 +247,7 @@ describe("MultimodalCanvasDockview", () => {
       "split",
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "向下拆分" }));
 
     const firstBody = screen.getByTestId(`camera-body-${firstRole}`);
@@ -280,10 +280,10 @@ describe("MultimodalCanvasDockview", () => {
     }
     expect(new Set(visitedPanes)).toEqual(new Set(["3d", `cam:${firstRole}`, `cam:${secondRole}`]));
 
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "最大化当前窗格" }));
     expect(latestDockState(onDockStateChange)?.canvasView.mode).not.toBe("split");
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "还原窗格" }));
     expect(latestDockState(onDockStateChange)?.canvasView.mode).toBe("split");
 
@@ -298,7 +298,7 @@ describe("MultimodalCanvasDockview", () => {
       "split",
     );
 
-    fireEvent.click(screen.getByTestId("multimodal-group-menu-trigger"));
+    fireEvent.contextMenu(screen.getByTestId("multimodal-split-toggle"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "重置画布布局" }));
     expect(screen.getByTestId("multimodal-canvas-split-container")).toHaveAttribute(
       "data-canvas-mode",

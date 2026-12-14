@@ -22,7 +22,8 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import { Columns2, MoreHorizontal } from "lucide-react";
+import { Columns2 } from "lucide-react";
+import { ContextMenu } from "@/components/ui/ContextMenu";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import { Icon } from "@/components/ui/Icon";
 import { cn } from "@/lib/utils";
@@ -427,6 +428,7 @@ function CanvasPanelTab({ api, containerApi }: IDockviewPanelHeaderProps) {
 
 function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   const ctx = useContext(CanvasDockContext);
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   const [snapshot, setSnapshot] = useState(() => ({
     activePanelId: group.activePanel?.id ?? null,
     panelCount: group.panels.length,
@@ -560,6 +562,12 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
     <div
       className="flex h-(--sc-ctrl-h-sm) items-center gap-0.5 pe-1"
       onPointerDown={(event) => event.stopPropagation()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const trigger = (event.target as Element).closest("button") ?? event.currentTarget;
+        setMenu({ x: event.clientX, y: event.clientY, trigger });
+      }}
     >
       <DropdownMenu
         align="end"
@@ -650,7 +658,7 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
         type="button"
         aria-label={splitTitle}
         disabled={!canSplitGroup}
-        title={splitTitle}
+        title={`${splitTitle}，右键打开窗格操作`}
         data-testid={
           snapshot.isActiveGroup
             ? "multimodal-split-toggle"
@@ -666,27 +674,16 @@ function CanvasGroupHeaderActions({ group, containerApi }: IDockviewHeaderAction
         <Columns2 className="size-3.5 shrink-0" />
       </button>
 
-      <DropdownMenu
-        align="end"
-        items={menuItems}
-        panelAriaLabel="画布窗格操作"
-        trigger={(trigger) => (
-          <button
-            {...trigger}
-            type="button"
-            aria-label="画布窗格操作"
-            title="窗格操作"
-            data-testid={
-              snapshot.isActiveGroup
-                ? "multimodal-group-menu-trigger"
-                : `multimodal-group-menu-trigger-${group.id}`
-            }
-            className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <MoreHorizontal className="size-3.5" />
-          </button>
-        )}
-      />
+      {menu && (
+        <ContextMenu
+          open
+          x={menu.x}
+          y={menu.y}
+          trigger={menu.trigger}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

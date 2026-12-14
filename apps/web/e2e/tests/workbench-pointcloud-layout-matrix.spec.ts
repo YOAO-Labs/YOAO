@@ -120,7 +120,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   const resized = (await renderedGroups(page)).find((group) =>
     group.tabs.includes("camera-view"),
   )!.rect;
-  await page.getByRole("button", { name: "悬浮显示", exact: true }).click();
+  await page.getByRole("button", { name: "悬浮显示相机视图", exact: true }).click();
   await expect(gallery).toHaveAttribute("aria-hidden", "true");
   await expect(floatingCameras).toHaveCount(cameraCount);
   await layoutCommand(page, "全部相机停靠");

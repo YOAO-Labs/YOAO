@@ -14,9 +14,9 @@ import {
 
 const CAMERA_LAYER = "absolute inset-0 z-local-3 pointer-events-none";
 const CAM_GROUP =
-  "absolute flex gap-2.5 max-h-[calc(100%-24px)] overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+  "absolute flex gap-2.5 max-h-[calc(100%-24px)] overflow-visible pointer-events-none";
 const SIDE_RAIL_BASE =
-  "absolute top-[calc(var(--top-toolbar-height)+8px)] bottom-3 flex flex-col justify-center gap-2.5 overflow-visible pointer-events-none [&>*]:pointer-events-auto";
+  "absolute top-[calc(var(--top-toolbar-height)+8px)] bottom-3 flex flex-col justify-center gap-2.5 overflow-visible pointer-events-none";
 const SIDE_RAIL_CLASS = {
   left: `${SIDE_RAIL_BASE} left-3 items-start`,
   right: `${SIDE_RAIL_BASE} right-3 items-end`,
@@ -66,9 +66,6 @@ export interface ThreeDCameraOverlayLayerProps {
   onCameraPanelPosition: (role: string, pos: { x: number; y: number } | null) => void;
   onCameraPanelCollapsed: (role: string, collapsed: boolean) => void;
   onOpenCamera2D: (role: string, annotationId?: string) => void;
-  onSplitCamera?: (role: string) => void;
-  canSplit?: boolean;
-  splitDisabledReason?: string | null;
 }
 
 const EMPTY_CAMERA_ANNOTATIONS: readonly AnnotationResponse[] = [];
@@ -100,9 +97,6 @@ export function ThreeDCameraOverlayLayer({
   onCameraPanelPosition,
   onCameraPanelCollapsed,
   onOpenCamera2D,
-  onSplitCamera,
-  canSplit = true,
-  splitDisabledReason = null,
 }: ThreeDCameraOverlayLayerProps) {
   if (!showFloatingPanels) return null;
 
@@ -142,9 +136,6 @@ export function ThreeDCameraOverlayLayer({
           ? () => onMoveToCameraPose(cam.calibration!)
           : undefined
       }
-      onSplit={onSplitCamera ? () => onSplitCamera(cam.role) : undefined}
-      canSplit={canSplit}
-      splitDisabledReason={splitDisabledReason}
       onEnlarge={() => onOpenCamera2D(cam.role)}
       panelWidth={floatingPanelWidth}
       autoCollapsed={autoCollapseCameras || index >= CAMERA_STACK_VISIBLE}

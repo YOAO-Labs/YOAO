@@ -89,8 +89,9 @@ describe("FloatingCameraPanel", () => {
     expect(computeFloatingCameraPanelWidth(200)).toBe(128);
   });
 
-  it("renders quick split button on FloatingCameraPanel and hides only excludedRole in ThreeDCameraOverlayLayer", () => {
-    const onSplitCamera = vi.fn();
+  it("keeps enlarge and collapse available only for cameras outside the canvas", () => {
+    const onOpenCamera2D = vi.fn();
+    const onCameraPanelCollapsed = vi.fn();
     render(
       <ThreeDCameraOverlayLayer
         showFloatingPanels
@@ -113,20 +114,19 @@ describe("FloatingCameraPanel", () => {
         qualitySafeFloatBounds={{ left: 0, top: 0, right: 1200, bottom: 800, margin: 12 }}
         cameraPanels={{}}
         onCameraPanelPosition={vi.fn()}
-        onCameraPanelCollapsed={vi.fn()}
-        onOpenCamera2D={vi.fn()}
-        onSplitCamera={onSplitCamera}
-        canSplit
+        onCameraPanelCollapsed={onCameraPanelCollapsed}
+        onOpenCamera2D={onOpenCamera2D}
       />,
     );
 
     expect(document.querySelector('[data-floating-camera-panel="cam_front"]')).toBeNull();
     expect(document.querySelector('[data-floating-camera-panel="cam_left"]')).not.toBeNull();
 
-    const splitBtn = screen.getByTestId("camera-split-btn-cam_left");
-    expect(splitBtn).toBeEnabled();
-    fireEvent.click(splitBtn);
-    expect(onSplitCamera).toHaveBeenCalledWith("cam_left");
+    expect(screen.queryByRole("button", { name: /并排查看/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "放大CAM_LEFT" }));
+    expect(onOpenCamera2D).toHaveBeenCalledWith("cam_left");
+    fireEvent.click(screen.getByRole("button", { name: "收起CAM_LEFT" }));
+    expect(onCameraPanelCollapsed).toHaveBeenCalledWith("cam_left", true);
   });
 
   it("hides all cameras present in excludedRoles set", () => {

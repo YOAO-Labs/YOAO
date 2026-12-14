@@ -22,6 +22,7 @@ import {
   type DockviewWillDropEvent,
   type DroptargetOverlayModel,
 } from "dockview-react";
+import { ExternalLink, Minimize2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { DropdownMenu, type DropdownItem } from "@/components/ui/DropdownMenu";
 import { Icon } from "@/components/ui/Icon";
@@ -91,17 +92,17 @@ type Executor = ReturnType<typeof createWorkbenchLayoutExecutor>;
 const SlotsContext = createContext<WorkbenchPanelSlots | null>(null);
 const PanelActionContext = createContext<{
   hide: (id: PanelId) => void;
-  hideOthers: (ids: PanelId[]) => void;
-  dock: (id: PanelId, position: "left" | "right" | "below") => void;
-  float: (id: PanelId) => void;
+  hiddenPanels: readonly PanelId[];
+  addPanel: (id: PanelId, target: PanelId) => void;
+  toggleFloat: (id: PanelId, floating: boolean) => void;
   disabled: boolean;
   compact: boolean;
   context: WorkspaceContext;
 }>({
   hide: () => {},
-  hideOthers: () => {},
-  dock: () => {},
-  float: () => {},
+  hiddenPanels: [],
+  addPanel: () => {},
+  toggleFloat: () => {},
   disabled: true,
   compact: false,
   context: "annotate:image",
@@ -172,140 +173,76 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
   );
 }
 
+const headerButtonClass =
+  "inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground enabled:hover:bg-strong enabled:hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
+
 function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
   const [id, setId] = useState(group.activePanel?.id as PanelId | undefined);
-  const [panelIds, setPanelIds] = useState<PanelId[]>(() =>
-    group.panels.map((panel) => panel.id as PanelId),
-  );
   const [isFloating, setIsFloating] = useState(() => group.api.location.type === "floating");
   useEffect(() => {
     const update = () => {
       setId(group.activePanel?.id as PanelId | undefined);
-      setPanelIds(group.panels.map((panel) => panel.id as PanelId));
       setIsFloating(group.api.location.type === "floating");
     };
     const subscriptions = [
       group.api.onDidActivePanelChange(update),
       group.api.onDidLocationChange(update),
-      group.model.onDidAddPanel(update),
-      group.model.onDidRemovePanel(update),
     ];
     update();
     return () => subscriptions.forEach((subscription) => subscription.dispose());
   }, [group]);
-  const layout = useWorkbench3DLayout();
   const actions = useContext(PanelActionContext);
-  if (!id || id === "canvas") return null;
-  const spec = WORKBENCH_PANEL_REGISTRY[id];
+  if (!id || id === "canvas" || group.id === "parking") return null;
   const title = workbenchPanelTitle(id, actions.context);
-  const otherHideableIds = panelIds.filter(
-    (panelId) => panelId !== id && WORKBENCH_PANEL_REGISTRY[panelId].capabilities.hide,
-  );
-  const canMove = !actions.disabled && !actions.compact;
-  const items: DropdownItem[] = [
-    ...(spec.capabilities.dock
-      ? [
-          {
-            id: "dock-left",
-            label: "停靠到左侧",
-            disabled: !canMove,
-            onSelect: () => actions.dock(id, "left"),
-          },
-          {
-            id: "dock-right",
-            label: "停靠到右侧",
-            disabled: !canMove,
-            onSelect: () => actions.dock(id, "right"),
-          },
-          {
-            id: "dock-below",
-            label: "停靠到底部",
-            disabled: !canMove,
-            onSelect: () => actions.dock(id, "below"),
-          },
-        ]
-      : []),
-    ...(spec.capabilities.float && !isFloating
-      ? [
-          {
-            id: "float",
-            label: "悬浮显示",
-            disabled: !canMove,
-            onSelect: () => actions.float(id),
-          },
-        ]
-      : []),
-    ...(id === "camera-view"
-      ? [
-          {
-            id: "camera-float",
-            label: "悬浮显示",
-            disabled: layout?.disabled,
-            onSelect: () => layout?.commands.setCameraPresentation("floating"),
-          },
-        ]
-      : []),
-    ...(spec.capabilities.hide || otherHideableIds.length > 0
-      ? [{ id: "divider-hide", label: "", divider: true }]
-      : []),
-    ...(spec.capabilities.hide
-      ? [
-          {
-            id: "hide",
-            label: `隐藏${title}`,
-            disabled: actions.disabled,
-            onSelect: () => actions.hide(id),
-          },
-        ]
-      : []),
-    ...(otherHideableIds.length > 0
-      ? [
-          {
-            id: "hide-others",
-            label: "隐藏同组其他面板",
-            disabled: actions.disabled,
-            onSelect: () => actions.hideOthers(otherHideableIds),
-          },
-        ]
-      : []),
-  ];
+  const floatLabel = isFloating ? `重新停靠${title}` : `悬浮显示${title}`;
+  const FloatIcon = isFloating ? Minimize2 : ExternalLink;
+  const items = actions.hiddenPanels
+    .filter((panelId) => !isFloating || panelId !== "camera-view")
+    .map((panelId) => ({
+      id: panelId,
+      label: workbenchPanelTitle(panelId, actions.context),
+      onSelect: () => actions.addPanel(panelId, id),
+    }));
   return (
     <div
       className="flex h-(--sc-ctrl-h-sm) items-center gap-0.5 pe-1"
       data-workbench-layout-control
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {id === "camera-view" && (
-        <button
-          type="button"
-          className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded-sm px-(--sc-ctrl-px-xs) text-xs leading-none text-muted-foreground hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
-          disabled={layout?.disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            layout?.commands.setCameraPresentation("floating");
-          }}
-        >
-          悬浮显示
-        </button>
+      {!actions.compact && (
+        <Tooltip name={floatLabel} side="bottom">
+          <button
+            type="button"
+            aria-label={floatLabel}
+            disabled={actions.disabled}
+            className={headerButtonClass}
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.toggleFloat(id, isFloating);
+            }}
+          >
+            <FloatIcon size={14} aria-hidden />
+          </button>
+        </Tooltip>
       )}
-      {items.length > 0 && (
-        <DropdownMenu
-          align="end"
-          items={items}
-          panelAriaLabel={`${title}面板操作`}
-          trigger={(trigger) => (
+      <DropdownMenu
+        align="end"
+        items={items}
+        panelAriaLabel="添加面板"
+        trigger={(trigger) => (
+          <Tooltip name={items.length ? "添加面板" : "没有可添加的面板"} side="bottom">
             <button
               {...trigger}
               type="button"
-              aria-label={`${title}面板操作`}
-              title="面板操作"
-              className="inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+              aria-label={`添加面板到${title}所在组`}
+              disabled={actions.disabled || !items.length}
+              className={headerButtonClass}
             >
-              <Icon name="more" size={13} />
+              <Plus size={14} aria-hidden />
             </button>
-          )}
-        />
-      )}
+          </Tooltip>
+        )}
+      />
     </div>
   );
 }
@@ -1262,21 +1199,9 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       )}
     />
   );
-  const hideOthers = useCallback(
-    (ids: PanelId[]) =>
-      run((engine) => {
-        for (const panelId of ids) engine.hide(panelId);
-      }, true),
-    [run],
-  );
-  const dockPanel = useCallback(
-    (id: PanelId, position: "left" | "right" | "below") =>
-      run((engine) => engine.dock(id, position)),
-    [run],
-  );
-  const floatPanel = useCallback(
-    (id: PanelId, rect?: WorkspaceRect) => run((engine) => engine.float(id, rect)),
-    [run],
+  const hiddenPanels = useMemo(
+    () => availablePanels.filter((id) => !visiblePanels.includes(id)),
+    [availablePanels, visiblePanels],
   );
   return (
     <Workbench3DLayoutContext.Provider
@@ -1300,9 +1225,15 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         <PanelActionContext.Provider
           value={{
             hide: commands.hide,
-            hideOthers,
-            dock: dockPanel,
-            float: floatPanel,
+            hiddenPanels,
+            addPanel: (id, target) => {
+              if (compact) commands.show(id);
+              else run((engine) => engine.tab(id, target));
+            },
+            toggleFloat: (id, floating) => {
+              if (id === "camera-view") commands.setCameraPresentation("floating");
+              else run((engine) => (floating ? engine.redock(id) : engine.float(id)));
+            },
             disabled: owner.readOnly,
             compact,
             context,

@@ -46,6 +46,12 @@
   --dv-overlay-z-index: 2;
 }
 
+.canvasDock :global(.dv-render-overlay:has([data-canvas-panel="3d"])) {
+  contain: none;
+  transform: none;
+  will-change: auto;
+}
+
 .canvasDock :global(.dv-tabs-and-actions-container) {
   align-items: flex-end;
   background-color: var(--dv-tabs-and-actions-container-background-color);

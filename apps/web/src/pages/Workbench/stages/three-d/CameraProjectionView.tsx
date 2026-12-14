@@ -21,7 +21,7 @@ import type { SceneBox } from "./PointCloudScene";
 
 const CAMERA_ITEM = "m-0 shrink-0";
 const CAMERA_ITEM_EXPANDED = "flex max-h-full w-fit max-w-full flex-col items-center";
-const CAMERA_VIEW = "relative inline-block bg-muted leading-none";
+const CAMERA_VIEW = "relative bg-muted leading-none";
 const CAMERA_VIEW_THUMBNAIL = "w-full";
 const CAMERA_VIEW_EXPANDED = "w-fit max-w-full";
 const CAMERA_CANVAS = "absolute inset-0 cursor-pointer touch-none";
@@ -34,7 +34,7 @@ const CAMERA_IMG_EXPANDED =
 const CAMERA_LOADING =
   "absolute inset-0 flex items-center justify-center text-sm text-muted-foreground";
 const CAMERA_FIGCAPTION =
-  "min-h-(--sc-ctrl-h-sm) content-center text-center text-xs text-muted-foreground";
+  "min-h-5 content-center text-center text-xs break-words text-muted-foreground";
 
 const CAMERA_CLAHE_ENHANCE_PARAMS: MediaEnhanceFullParams = {
   brightness: 1.05,
@@ -1655,8 +1655,8 @@ export const CameraProjectionView = memo(function CameraProjectionView({
           onLostPointerCapture={() => cancelCameraEdit(canvasRef.current)}
         />
       </div>
-      <figcaption className={`${CAMERA_FIGCAPTION} ${fitToPanel ? "break-words" : ""}`}>
-        <span className="text-sm">{name}</span>
+      <figcaption className={CAMERA_FIGCAPTION}>
+        {name}
         {bestForSelected && " · 正对"}
         {calibration ? "" : " · 无标定"}
         {seedMode && calibration && (interactionDisabled ? " · 正在保存" : " · 拖框种 3D 框")}

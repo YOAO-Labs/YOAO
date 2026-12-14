@@ -5267,9 +5267,6 @@ export function ThreeDWorkbench({
           onCameraPanelPosition={handleCameraPanelPosition}
           onCameraPanelCollapsed={handleCameraPanelCollapsed}
           onOpenCamera2D={handleOpenCamera2D}
-          onSplitCamera={handleEnterSplitCamera}
-          canSplit={canSplit}
-          splitDisabledReason={splitDisabledReason}
         />
       </div>
     </>

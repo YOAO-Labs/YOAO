@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { DockviewReact, type DockviewApi, type IDockviewPanelProps } from "dockview-react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createWorkbenchLayoutExecutor } from "./workbenchLayoutExecutor";
 import { createWorkspacePreset } from "./workbenchLayoutPresets";
@@ -45,6 +45,76 @@ function mountExecutor() {
   });
   return { api: resolvedApi, executor, unmount: view.unmount };
 }
+
+describe("floating workbench panels", () => {
+  function measureOverlay() {
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (!this.classList.contains("dv-resize-container")) return measure.call(this);
+      const { left, top, width, height } = this.style;
+      return new DOMRect(parseFloat(left), parseFloat(top), parseFloat(width), parseFloat(height));
+    });
+  }
+
+  it("returns a detached tab to its group and preserves its siblings", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => executor.tab("tri-view", "discussion"));
+      const group = api.getPanel("discussion")!.group;
+      const order = group.panels.map((panel) => panel.id);
+      expect(group.activePanel?.id).toBe("tri-view");
+      act(() => executor.float("tri-view"));
+      expect(api.getPanel("tri-view")!.group.api.location.type).toBe("floating");
+      expect(executor.isVisible("history")).toBe(true);
+      act(() => executor.redock("tri-view"));
+      expect(group.panels.map((panel) => panel.id)).toEqual(order);
+      expect(group.activePanel?.id).toBe("tri-view");
+      expect(executor.capture().layout.floatingGroups).toBeUndefined();
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("restores a standalone dock after saving and reloading a floating layout", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      const original = api.getPanel("task-queue")!.group.id;
+      act(() => executor.float("task-queue"));
+      const snapshot = executor.capture();
+      act(() => executor.restore(snapshot));
+      act(() => executor.redock("task-queue"));
+      expect(api.getPanel("task-queue")!.group.id).toBe(original);
+      expect(api.getPanel("task-queue")!.group.api.location.type).toBe("grid");
+      expect(executor.isVisible("class-palette")).toBe(true);
+      expect(executor.capture().layout.floatingGroups).toBeUndefined();
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("adds hidden cameras to the selected group without creating a separate dock", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      const group = api.getPanel("inspector")!.group;
+      act(() => executor.tab("camera-view", "inspector"));
+      expect(executor.getCameraDisplayState()).toBe("docked");
+      expect(group.activePanel?.id).toBe("camera-view");
+      act(() => executor.setCameraPresentation("floating"));
+      expect(executor.getCameraDisplayState()).toBe("floating");
+      expect(group.activePanel?.id).toBe("inspector");
+      act(() => executor.setCameraPresentation("docked"));
+      expect(group.activePanel?.id).toBe("camera-view");
+    } finally {
+      unmount();
+    }
+  });
+});
 
 describe("workbenchLayoutExecutor camera dock and sidebar alignment", () => {
   it("tracks docked-collapsed state across right sidebar collapse and expand without leaking floating cameras", () => {

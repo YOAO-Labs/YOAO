@@ -1,9 +1,8 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Columns2, Compass, Contrast, Sparkles } from "lucide-react";
+import { Columns2, Compass, Contrast, Maximize2, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import type { AnnotationResponse, SensorCalibration } from "@/types";
 
@@ -229,7 +228,7 @@ export const CameraDockPanel = memo(function CameraDockPanel({
                             onEnlarge(camera.role);
                           }}
                         >
-                          <Icon name="zoomIn" size={12} />
+                          <Maximize2 className="size-3" aria-hidden />
                         </Button>
                       </Tooltip>
                     )}

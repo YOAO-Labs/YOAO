@@ -236,7 +236,7 @@ export interface WorkbenchLayoutExecutor {
   applyThreeDPreset(preset: ThreeDWorkspacePresetId): void;
   show(id: PanelId): void;
   hide(id: PanelId): void;
-  dock(id: PanelId, position: "left" | "right" | "below"): void;
+  redock(id: PanelId): void;
   moveCanvas(position: "left" | "right" | "above" | "below"): void;
   toggleCanvasMaximized(): void;
   isCanvasMaximized(): boolean;
@@ -499,12 +499,12 @@ export function createWorkbenchLayoutExecutor(
       bounds,
     );
   }
-  function remember(id: SidePanelId) {
+  function remember(id: SidePanelId, saveDock = id === "camera-view") {
     const item = panel(id),
       group = item.group;
     if (["parking", "compact-overlay"].includes(group.id)) return;
     const entry: PanelReturn = { group: group.id, index: group.panels.indexOf(item) };
-    if (id === "camera-view" && group.api.location.type === "grid") {
+    if (saveDock && group.api.location.type === "grid") {
       const layout = api.toJSON();
       const locate = (node: WorkspaceNode, axis: Axis): boolean => {
         if (node.type === "leaf") return node.data.id === group.id;
@@ -678,12 +678,12 @@ export function createWorkbenchLayoutExecutor(
       if (
         existing &&
         !["canvas", "parking", "compact-overlay"].includes(existing.id) &&
-        (id !== "camera-view" || existing.api.location.type === "grid")
+        (existing.api.location.type === "grid" || (!saved.dock && id !== "camera-view"))
       ) {
         revealGroup(existing);
         move(id, existing, saved.index);
-      } else if (saved?.dock && id === "camera-view") {
-        restoreCameraDock(saved);
+      } else if (saved?.dock) {
+        restoreDock(id, saved);
       } else if (saved?.position) {
         setFloat(item, clampWorkspaceRect(saved.position, getBounds()));
         const previousGroup = saved.group;
@@ -716,9 +716,10 @@ export function createWorkbenchLayoutExecutor(
     if (changed) group.api.setVisible(true);
   }
   function float(id: PanelId, rect?: WorkspaceRect) {
-    if (desktop || !WORKBENCH_PANEL_REGISTRY[id].capabilities.float) return;
+    if (desktop || id === "canvas" || !WORKBENCH_PANEL_REGISTRY[id].capabilities.float) return;
     exitCanvasMaximized();
     const item = panel(id);
+    if (item.group.api.location.type === "grid") remember(id, true);
     const bounds = getBounds();
     setFloat(
       item.group.api.location.type === "floating" && item.group.panels.length === 1
@@ -729,13 +730,14 @@ export function createWorkbenchLayoutExecutor(
     panel(id).api.setActive();
     ensureParking();
   }
-  function dock(id: PanelId, position: "left" | "right" | "below") {
-    if (desktop || id === "canvas") return;
-    exitCanvasMaximized();
-    if (id === "camera-view") {
-      cameraPresentation = "docked";
-      cameraIntent = "shown";
+  function redock(id: PanelId) {
+    if (desktop || id === "canvas" || panel(id).group.api.location.type !== "floating") return;
+    if (returns[id]?.dock) {
+      move(id, ensureParking());
+      show(id);
+      return;
     }
+    const position = PANEL_DEFAULT_POSITION[id];
     const group = ensureGroup(`dock-${id}`, "canvas", position);
     move(id, group);
     group.api.moveTo({
@@ -754,7 +756,10 @@ export function createWorkbenchLayoutExecutor(
   function tab(id: PanelId, target: PanelId) {
     if (desktop || id === "canvas" || target === "canvas") return;
     if (id === "camera-view" && panel(target).group.api.location.type === "floating") return;
-    if (id === "camera-view" || target === "camera-view") changeCameraPresentation("docked");
+    if (id === "camera-view") {
+      cameraPresentation = "docked";
+      cameraIntent = "shown";
+    }
     show(target);
     const group = panel(target).group;
     move(id, group);
@@ -867,10 +872,10 @@ export function createWorkbenchLayoutExecutor(
     cameraPresentation = snapshot.cameraPresentation;
     cameraIntent = snapshot.visibilityIntent["camera-view"];
   }
-  function restoreCameraDock(saved: PanelReturn) {
+  function restoreDock(panelId: SidePanelId, saved: PanelReturn) {
     const dock = saved.dock!;
     let groupId = saved.group;
-    for (let index = 0; getGroup(groupId); index++) groupId = `camera-return-${index}`;
+    for (let index = 0; getGroup(groupId); index++) groupId = `${panelId}-return-${index}`;
     const snapshot = rawSnapshot();
     const tree = treeFromNode(snapshot.layout.grid.root, snapshot.layout.grid.orientation, true)!;
     const members = (node: Tree): PanelId[] =>
@@ -892,8 +897,8 @@ export function createWorkbenchLayoutExecutor(
       }
       const size = axis === "HORIZONTAL" ? dock.width : dock.height;
       const extent = axis === "HORIZONTAL" ? getBounds().width : getBounds().height;
-      const camera: Tree = {
-        group: { id: groupId, views: ["camera-view"], activeView: "camera-view" },
+      const restored: Tree = {
+        group: { id: groupId, views: [panelId], activeView: panelId },
         size,
       };
       const target = { ...node, size: Math.max(1, extent - size) };
@@ -902,20 +907,19 @@ export function createWorkbenchLayoutExecutor(
         size: node.size,
         children:
           dock.direction === "left" || dock.direction === "above"
-            ? [camera, target]
-            : [target, camera],
+            ? [restored, target]
+            : [target, restored],
       };
     };
     const root = normalizeTree(insert(tree));
     const parking = structuredClone(findNode(snapshot.layout.grid.root, "parking")!);
     if (parking.type === "leaf") {
-      parking.data.views = parking.data.views.filter((id) => id !== "camera-view");
-      if (parking.data.activeView === "camera-view")
-        parking.data.activeView = parking.data.views[0];
+      parking.data.views = parking.data.views.filter((id) => id !== panelId);
+      if (parking.data.activeView === panelId) parking.data.activeView = parking.data.views[0];
     }
     const node = nodeFromTree(root);
     if (node.type !== "branch" || !("axis" in root))
-      throw new Error("Camera dock requires a branch");
+      throw new Error("Panel dock requires a branch");
     node.data.push(parking);
     snapshot.layout.grid.root = node;
     snapshot.layout.grid.orientation =
@@ -1199,7 +1203,7 @@ export function createWorkbenchLayoutExecutor(
     },
     show: (id) => stable(() => show(id)),
     hide: (id) => stable(() => hide(id), undefined, true),
-    dock: (id, position) => stable(() => dock(id, position), id),
+    redock: (id) => stable(() => redock(id), id),
     moveCanvas(position) {
       if (desktop) return;
       const next = placeCanvas(rawSnapshot(), position, getBounds());
