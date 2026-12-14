@@ -7,6 +7,7 @@ name = "yoao-workspace-contract"
 version = "0.1.0"
 description = "Public immutable Workspace read contract and pure project projections"
 requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
 dependencies = ["pydantic>=2.10.0"]
 
 [project.optional-dependencies]
@@ -15,14 +16,10 @@ test = ["pytest>=8.3.0"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-yoao_workspace_contract = ["*.json"]
-
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "src/**/*.py" },
-    { file = "src/**/*.json" },
 ]
 
 [tool.pytest.ini_options]
