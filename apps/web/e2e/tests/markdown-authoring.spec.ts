@@ -188,13 +188,11 @@ test.describe("shared Markdown authoring", () => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const editor = await openGuide(page, fixture.project_id);
-    await expect(editor.getByRole("heading", { name: "标注边界说明" })).toBeVisible();
+    const heading = editor.getByRole("heading", { level: 1, name: "标注边界说明" });
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveCSS("font-size", "14px");
+    await expect(heading).toHaveCSS("font-weight", "600");
     await expect(richText(editor).locator("ol").first()).toHaveCSS("list-style-type", "decimal");
-    expect(
-      await editor
-        .getByRole("heading", { name: "标注边界说明" })
-        .evaluate((heading) => parseFloat(getComputedStyle(heading).fontSize)),
-    ).toBeGreaterThan(16);
     await mode(editor, "源码");
     await expect(editor.locator(".cm-content:visible")).toContainText("# 标注边界说明");
     await mode(editor, "预览");
@@ -203,7 +201,9 @@ test.describe("shared Markdown authoring", () => {
       "text-align",
       "right",
     );
-    await expect(editor.getByRole("heading", { name: "标注边界说明" })).toBeVisible();
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveCSS("font-size", "14px");
+    await expect(heading).toHaveCSS("font-weight", "600");
     await expect(editor.locator("ol:visible")).toHaveCSS("list-style-type", "decimal");
     await expect(editor.locator("ol:visible")).toHaveAttribute("start", "2");
     await expect(editor.locator("ul:visible").filter({ hasText: "外层说明" }).first()).toHaveCSS(

@@ -363,7 +363,14 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   const dialog = page.getByRole("dialog", { name: "高级筛选" });
   const queries: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/v1/projects/query") queries.push(request.url());
+    const url = new URL(request.url());
+    // Resizing remounts the sidebar, which loads recent projects through the same endpoint.
+    if (
+      url.pathname === "/api/v1/projects/query" &&
+      (url.searchParams.get("search") === searchKeys.projects || url.searchParams.has("data_type"))
+    ) {
+      queries.push(request.url());
+    }
   });
   await trigger.click();
   await expect(dialog).toHaveAttribute("data-filter-panel", "popover");
@@ -375,16 +382,20 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   const panel = (await dialog.boundingBox())!;
   expect(Math.abs(panel.x + panel.width - anchor.x - anchor.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(panel.y - anchor.y - anchor.height - 8)).toBeLessThanOrEqual(1);
-  await dialog.getByRole("checkbox", { name: "图片", exact: true }).check();
+  const dataType = dialog.getByRole("combobox", { name: "数据类型", exact: true });
+  const selectedImage = dialog.getByText("图片", { exact: true });
+  await dataType.click();
+  await page.getByRole("option", { name: /^图片/ }).click();
+  await expect(dialog.getByRole("button", { name: "清空数据类型" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog).toHaveAttribute("data-filter-panel", "sheet");
-  await expect(dialog.getByRole("checkbox", { name: "图片", exact: true })).toBeChecked();
+  await expect(selectedImage).toBeVisible();
   await expect.poll(async () => Math.round((await dialog.boundingBox())!.width)).toBe(390);
   await expect(dialog.getByRole("button", { name: "应用", exact: true })).toBeInViewport();
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.setViewportSize({ width: 1280, height: 480 });
   await expect(dialog).toHaveAttribute("data-filter-panel", "popover");
-  await expect(dialog.getByRole("checkbox", { name: "图片", exact: true })).toBeChecked();
+  await expect(selectedImage).toBeVisible();
   await expect
     .poll(async () => {
       const box = (await dialog.boundingBox())!;
@@ -395,10 +406,12 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
   await expect(trigger).toBeFocused();
+  expect(new URL(page.url()).searchParams.get("q")).toBe(searchKeys.projects);
   expect(new URL(page.url()).searchParams.has("data_type")).toBe(false);
   expect(queries).toHaveLength(0);
   await trigger.click();
-  await expect(dialog.getByRole("checkbox", { name: "图片", exact: true })).not.toBeChecked();
+  await expect(dataType).toBeVisible();
+  await expect(selectedImage).toHaveCount(0);
 });
 
 test("member filter summaries remove one condition without clearing search or account scope", async ({
