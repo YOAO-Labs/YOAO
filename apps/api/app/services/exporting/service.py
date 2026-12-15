@@ -18,7 +18,6 @@ import zipfile
 from datetime import datetime
 from types import SimpleNamespace
 from typing import AsyncIterator, cast
-from xml.etree.ElementTree import Element, SubElement, tostring
 
 from sqlalchemy import select
 from app.services.exporting.scope import ids_clause
@@ -1132,47 +1131,36 @@ class ExportService:
         for ann in annotations:
             ann_by_task.setdefault(ann.task_id, []).append(ann)
 
+        from app.services.exporting.export_host import (
+            InMemoryImageExportHost,
+            ZipExportSink,
+        )
+        from app.services.mask_formats.catalog import registry
+        from app.services.mask_formats.contracts import ExportRenderContext
+
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(
-                "data_contract.json",
-                json.dumps(export_contracts(project, ["voc"]), ensure_ascii=False),
+            host = InMemoryImageExportHost(
+                tasks,
+                ann_by_task,
+                width=IMG_W,
+                height=IMG_H,
+                check_cancel=self.check_cancel,
             )
-            for t in tasks:
-                root = Element("annotation")
-                SubElement(root, "filename").text = t.file_name
-                size = SubElement(root, "size")
-                SubElement(size, "width").text = str(IMG_W)
-                SubElement(size, "height").text = str(IMG_H)
-                SubElement(size, "depth").text = "3"
-
-                for ann in ann_by_task.get(t.id, []):
-                    g = _bbox_geometry(ann)
-                    if g is None:
-                        continue
-                    obj = SubElement(root, "object")
-                    SubElement(obj, "name").text = ann.class_name
-                    SubElement(obj, "difficult").text = "0"
-                    bndbox = SubElement(obj, "bndbox")
-                    SubElement(bndbox, "xmin").text = str(round(g["x"] * IMG_W))
-                    SubElement(bndbox, "ymin").text = str(round(g["y"] * IMG_H))
-                    SubElement(bndbox, "xmax").text = str(
-                        round((g["x"] + g["w"]) * IMG_W)
-                    )
-                    SubElement(bndbox, "ymax").text = str(
-                        round((g["y"] + g["h"]) * IMG_H)
-                    )
-                    if include_attributes and ann.attributes:
-                        extra = SubElement(obj, "extra")
-                        for k, v in ann.attributes.items():
-                            SubElement(extra, str(k)).text = (
-                                str(v) if v is not None else ""
-                            )
-
-                xml_name = t.file_name.rsplit(".", 1)[0] + ".xml"
-                zf.writestr(
-                    f"Annotations/{xml_name}", tostring(root, encoding="unicode")
-                )
+            context = ExportRenderContext(
+                project_id=project.id,
+                batch_id=batch_id,
+                media_type="image",
+                classes=tuple(derive_classes_list(project.tool_bindings)),
+                include_attributes=include_attributes,
+                video_frame_mode="keyframes",
+                axis_frame="iso",
+                options={},
+                multi_target=False,
+                contract_metadata=export_contracts(project, ["voc"]),
+            )
+            sink = ZipExportSink(zf, target="voc", multi_target=False)
+            await registry.get("voc").render_export(host, context, sink)
 
         return buf.getvalue()
 

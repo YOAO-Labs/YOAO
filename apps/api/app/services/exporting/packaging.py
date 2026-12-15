@@ -24,7 +24,6 @@ from app.services import export_execution_context, storage_access
 
 import asyncio
 import json
-import math
 import os
 import sys
 import tempfile
@@ -58,10 +57,15 @@ from app.modules.assets_catalog.spatial_contract import (
     normalize_calibration_record,
 )
 from app.modules.labeling.cross_frame_write_policy import CAMERA_2D_GEOMETRY_TYPES
+from app.services.exporting.export_host import (
+    SqlAlchemyExportHost,
+    ZipExportSink,
+    resolve_image_export_adapters,
+    run_export_adapter,
+)
 from app.services.exporting.service import (
     ExportService,
     UnsupportedExportError,
-    _bbox_geometry,
 )
 from app.modules.assets_catalog.axis_convention import R_NORM
 from app.modules.assets_catalog.spatial_values import AxisFrame
@@ -92,7 +96,6 @@ from app.services.exporting.video import (
     build_mot_seqinfo,
     build_yolo_frame_det_labels,
     build_yolo_frame_seg_labels,
-    yolo_seg_line,
 )
 from app.services.exporting.video_scope import VideoExportScope
 from app.services.exporting.davis import (
@@ -112,13 +115,8 @@ from app.services.assets_spatial import AssetsSpatialGateway
 from app.services.labeling_scene import read_spatial_item_facts
 from app.services.storage import require_unowned_legacy_original, storage_service
 from app.services.assets_media import media_gateway
-from app.services.mask_formats.catalog import registry as mask_format_registry
-from app.services.mask_formats.image_export import (
-    write_binary_png_export,
-    write_indexed_png_export,
-    write_label_studio_export,
-    yolo_seg_lines_with_masks,
-)
+from app.services.mask_formats.contracts import ExportRenderContext
+from app.services.mask_formats.image_export import build_data_yaml
 from app.services.raster_mask_storage import load_coco_rle
 from app.services.point_cloud_quality import parse_pcd_positions
 from app.config import settings
@@ -165,42 +163,44 @@ LIDAR_EXPORT_TARGETS = {
     "pointmask",
 }
 
-IMAGE_EXPORT_TARGETS = {
-    "coco",
-    "yolo",
-    "yolo-det",
-    "yolo-obb",
-    "yolo-seg",
-    "native_json",
-    "label-studio-brush",
-    "binary-png",
-    "indexed-png",
-}
-ALL_EXPORT_TARGETS = (
-    IMAGE_EXPORT_TARGETS | VIDEO_EXPORT_FORMATS | LIDAR_EXPORT_TARGETS | {"voc"}
-)
 
-
-def clean_export_targets(targets: list[str], data_type: str | None = None) -> list[str]:
+async def clean_export_targets(
+    db: AsyncSession, targets: list[str], data_type: str | None
+) -> list[str]:
     """去重保序 + 校验目标合法。非法或空抛 ValueError（端点转 400）。
 
-    传入项目 ``data_type`` 时按模态过滤：图像项目只接受图像目标（+ voc），
-    视频项目只接受视频目标。否则一个跨模态目标会通过端点校验、派发 job，随后在
-    ``build_export_zip`` 抛 ``UnsupportedExportError`` 拖垮整批（含合法目标）。
-    ``data_type=None`` 时退回旧行为（接受全集），保持向后兼容。
+    目标来自动态注册表（内置格式 + 活跃的格式适配器插件），按项目 ``data_type``
+    过滤且须声明导出能力。插件目标目前只接受图像项目。
     """
+    from app.modules.labeling.format_adapter_contract import BUILTIN_FORMAT_IDS
+    from app.services.mask_formats.dynamic_registry import (
+        is_active_export_plugin,
+        list_format_descriptors,
+    )
+
     allowed = {
-        adapter.descriptor.format_id
-        for adapter in mask_format_registry.list(
-            media_type=data_type,
-            direction="export",
+        descriptor.format_id
+        for descriptor in await list_format_descriptors(
+            db, media_type=data_type, direction="export"
         )
     }
     seen: list[str] = []
     for t in targets:
         if t not in allowed:
+            if (
+                t not in BUILTIN_FORMAT_IDS
+                and data_type != "image"
+                and await is_active_export_plugin(db, t, media_type=data_type)
+            ):
+                raise ValueError(
+                    f"format adapter plugin export is only supported for image projects: {t}"
+                )
             scope = f" for {data_type} project" if data_type else ""
             raise ValueError(f"unsupported export target{scope}: {t}")
+        if t not in BUILTIN_FORMAT_IDS and data_type != "image":
+            raise ValueError(
+                f"format adapter plugin export is only supported for image projects: {t}"
+            )
         if t not in seen:
             seen.append(t)
     if not seen:
@@ -267,100 +267,6 @@ def _label_rel(task: Task, item: SpatialItem | None) -> str:
     return base
 
 
-def _yolo_lines(
-    anns: list[Annotation],
-    cat_map: dict[str, int],
-    include_attributes: bool,
-) -> tuple[list[str], list[dict]]:
-    lines: list[str] = []
-    attrs_per_line: list[dict] = []
-    for ann in anns:
-        g = _bbox_geometry(ann)
-        if g is None:
-            continue
-        cx = g["x"] + g["w"] / 2
-        cy = g["y"] + g["h"] / 2
-        cid = cat_map.get(ann.class_name, 0)
-        lines.append(f"{cid} {cx:.6f} {cy:.6f} {g['w']:.6f} {g['h']:.6f}")
-        if include_attributes:
-            attrs_per_line.append(ann.attributes or {})
-    return lines, attrs_per_line
-
-
-YOLO_TARGETS = {"yolo", "yolo-det", "yolo-obb", "yolo-seg"}
-
-
-def _rotated_corners_norm(g: dict, w: int, h: int) -> list[float]:
-    """rotated_bbox(cx,cy,w,h,angle°顺时针) → 归一化四角 [x1,y1,...,x4,y4]。
-
-    归一化坐标 x、y 尺度不同（图像非正方形），旋转须在像素空间做再归一化。
-    """
-    cxp, cyp = g["cx"] * w, g["cy"] * h
-    bw, bh = g["w"] * w, g["h"] * h
-    rad = math.radians(g.get("angle", 0) or 0)
-    cos, sin = math.cos(rad), math.sin(rad)
-    out: list[float] = []
-    for dx, dy in (
-        (-bw / 2, -bh / 2),
-        (bw / 2, -bh / 2),
-        (bw / 2, bh / 2),
-        (-bw / 2, bh / 2),
-    ):
-        rx = dx * cos - dy * sin
-        ry = dx * sin + dy * cos
-        out.extend([(cxp + rx) / w, (cyp + ry) / h])
-    return out
-
-
-def _seg_rings_norm(g: dict) -> list[list[list[float]]]:
-    """polygon / multi_polygon → 归一化外环顶点列表（每环 [[x,y],...]）。"""
-    t = g.get("type")
-    if t == "polygon":
-        pts = g.get("points") or []
-        return [pts] if len(pts) >= 3 else []
-    if t == "multi_polygon":
-        rings = []
-        for poly in g.get("polygons") or []:
-            pts = poly.get("points") or []
-            if len(pts) >= 3:
-                rings.append(pts)
-        return rings
-    return []
-
-
-def _yolo_target_lines(
-    target: str,
-    anns: list[Annotation],
-    cat_map: dict[str, int],
-    *,
-    img_w: int,
-    img_h: int,
-    include_attributes: bool,
-) -> tuple[list[str], list[dict]]:
-    """按 YOLO 变体生成 label 行 + 对齐的 attrs（每产出一条目标物 append 一次属性）。"""
-    if target in ("yolo", "yolo-det"):
-        return _yolo_lines(anns, cat_map, include_attributes)
-    lines: list[str] = []
-    attrs: list[dict] = []
-    for ann in anns:
-        cid = cat_map.get(ann.class_name, 0)
-        g = ann.geometry or {}
-        produced = 0
-        if target == "yolo-obb":
-            if g.get("type") != "rotated_bbox":
-                continue
-            corners = _rotated_corners_norm(g, img_w, img_h)
-            lines.append(f"{cid} " + " ".join(f"{c:.6f}" for c in corners))
-            produced = 1
-        elif target == "yolo-seg":
-            rings = _seg_rings_norm(g)
-            lines.extend(yolo_seg_line(cid, ring) for ring in rings)
-            produced = len(rings)
-        if produced and include_attributes:
-            attrs.extend([ann.attributes or {}] * produced)
-    return lines, attrs
-
-
 ExportChunkIter = AsyncIterator[
     tuple[list[Task], dict[uuid.UUID, list[Annotation]], dict[uuid.UUID, SpatialItem]]
 ]
@@ -401,6 +307,13 @@ class ExportQuotaError(ValueError):
 
 
 class _QuotaZipFile(zipfile.ZipFile):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._active_temp_bytes = 0
+
+    def set_active_temp_bytes(self, size_bytes: int) -> None:
+        self._active_temp_bytes = max(0, size_bytes)
+
     def __exit__(self, exc_type, exc, traceback):
         try:
             return super().__exit__(exc_type, exc, traceback)
@@ -431,10 +344,7 @@ class _QuotaZipFile(zipfile.ZipFile):
             raise ExportQuotaError("resource_budget_exceeded:max_entry_bytes")
 
     def _check_archive(self) -> None:
-        if self.fp is not None:
-            self.fp.flush()
-        if os.path.getsize(self.filename) > settings.mask_format_temp_quota_bytes:
-            raise ExportQuotaError("resource_budget_exceeded:temp_quota_bytes")
+        self._check_temporary(0)
 
     def writestr(self, zinfo_or_arcname, data, compress_type=None, compresslevel=None):
         size_bytes = len(data.encode("utf-8") if isinstance(data, str) else data)
@@ -462,13 +372,41 @@ class _QuotaZipFile(zipfile.ZipFile):
                 self._check_temporary(extra_temp_bytes)
         if copied != size_bytes:
             raise ValueError("export_snapshot_size_mismatch")
-        self._check_archive()
+        self._check_temporary(extra_temp_bytes)
 
-    def _check_temporary(self, extra_temp_bytes):
+    def write_framed_stream(
+        self,
+        arcname,
+        prefix_bytes: bytes,
+        source,
+        source_size: int,
+        suffix_bytes: bytes,
+        *,
+        extra_temp_bytes: int = 0,
+    ):
+        total_size = len(prefix_bytes) + source_size + len(suffix_bytes)
+        self._check_entry(total_size)
+        self._check_temporary(extra_temp_bytes)
+        source.seek(0)
+        copied = 0
+        with self.open(arcname, "w", force_zip64=True) as destination:
+            destination.write(prefix_bytes)
+            while chunk := source.read(256 * 1024):
+                copied += len(chunk)
+                if copied > source_size:
+                    raise ExportQuotaError("resource_budget_exceeded:max_entry_bytes")
+                destination.write(chunk)
+                self._check_temporary(extra_temp_bytes)
+            destination.write(suffix_bytes)
+        if copied != source_size:
+            raise ValueError("export_snapshot_size_mismatch")
+        self._check_temporary(extra_temp_bytes)
+
+    def _check_temporary(self, extra_temp_bytes: int = 0):
         if self.fp is not None:
             self.fp.flush()
         if (
-            os.path.getsize(self.filename) + extra_temp_bytes
+            os.path.getsize(self.filename) + self._active_temp_bytes + extra_temp_bytes
             > settings.mask_format_temp_quota_bytes
         ):
             raise ExportQuotaError("resource_budget_exceeded:temp_quota_bytes")
@@ -652,26 +590,32 @@ async def build_export_zip(
 
         classes_list = derive_classes_list(project.tool_bindings)
         attribute_schema = derive_attribute_schema(project.tool_bindings)
-        cat_map = {name: i for i, name in enumerate(classes_list)}
 
         multi = len(targets) > 1
-        yolo_targets = [t for t in targets if t in YOLO_TARGETS]
-        other_targets = [t for t in targets if t not in YOLO_TARGETS]
-        custom_mask_targets = {
-            "label-studio-brush",
-            "binary-png",
-            "indexed-png",
-        }
-        for target in other_targets:
-            if target not in {"coco", "native_json", *custom_mask_targets}:
-                raise UnsupportedExportError(f"unsupported export target: {target}")
-        has_yolo = bool(yolo_targets)
-        dataset_items_all: dict[uuid.UUID, SpatialItem] | None = (
-            {} if "coco" in targets else None
+        resolved_adapters = await resolve_image_export_adapters(
+            db, targets, image_media=image_media
         )
+        builtin_targets = [
+            target
+            for target in targets
+            if resolved_adapters[target].descriptor.runtime != "remote"
+        ]
+        ordered_targets = [
+            *builtin_targets,
+            *(
+                target
+                for target in targets
+                if resolved_adapters[target].descriptor.runtime == "remote"
+            ),
+        ]
+        yolo_media_targets = [
+            target
+            for target in targets
+            if resolved_adapters[target].descriptor.group == "yolo"
+            or resolved_adapters[target].descriptor.format_id == "yolo"
+        ]
 
         file_count = 0
-        total_tasks = 0
         now = datetime.now(timezone.utc)
         expires_iso = (
             image_media.expires_at.isoformat()
@@ -681,13 +625,47 @@ async def build_export_zip(
             ).isoformat()
         )
 
-        metadata = export_contracts(project, targets)
+        export_options = format_options or {}
+        raw_per_target = export_options.get("format_options")
+        per_target = raw_per_target if isinstance(raw_per_target, dict) else {}
+        legacy_top_level = {
+            key: value
+            for key, value in export_options.items()
+            if key != "format_options"
+        }
+
+        metadata = export_contracts(project, builtin_targets)
         if reference_media:
             metadata["reference_media"] = {"revision": 1, "mode": "embedded-sha256"}
+
+        export_host = SqlAlchemyExportHost(
+            svc,
+            project_id=project_id,
+            batch_id=batch_id,
+            include_attributes=include_attributes,
+            video_frame_mode=video_frame_mode,
+            axis_frame=axis_frame,
+            paths=paths,
+            image_media=image_media,
+            reference_media=reference_media,
+            label_rel_fn=_label_rel,
+            check_cancel=check_cancel,
+            cache_dataset_items=any(
+                getattr(adapter, "needs_dataset_items_cache", False)
+                for adapter in resolved_adapters.values()
+            ),
+        )
+        deferred_media_paths = (
+            [
+                path
+                for destinations in image_media.archive_paths.values()
+                for path in destinations
+            ]
+            if image_media is not None
+            else []
+        )
+
         with _open_export_zip(tmp_path) as zf:
-            zf.writestr(
-                "data_contract.json", json.dumps(metadata, ensure_ascii=False, indent=2)
-            )
             zf.writestr("classes.txt", "\n".join(classes_list))
             if include_attributes:
                 zf.writestr(
@@ -695,267 +673,219 @@ async def build_export_zip(
                     json.dumps(attribute_schema, ensure_ascii=False, indent=2),
                 )
 
-            if yolo_targets:
-                async for tasks, ann_by_task, dataset_items in svc.iter_export_chunks(
-                    project_id, batch_id, with_annotations=True
-                ):
-                    for t in tasks:
-                        item = svc.item_for_task(t, dataset_items)
-                        for target in yolo_targets:
-                            prefix = f"{target}/" if multi else ""
-                            if check_cancel:
-                                await check_cancel()
-                            rel = (
-                                splitext(image_media.paths[t.id])[0]
-                                if image_media is not None
-                                else splitext(reference_media.paths[t.id])[0]
-                                if t.id in paths
-                                else _label_rel(t, item)
-                            )
-                            img_w = (
-                                int(item.width) if item and item.width else FALLBACK_W
-                            )
-                            img_h = (
-                                int(item.height) if item and item.height else FALLBACK_H
-                            )
-                            if target == "yolo-seg":
-                                lines, attrs_per_line = await yolo_seg_lines_with_masks(
-                                    ann_by_task.get(t.id, []),
-                                    cat_map,
-                                    include_attributes=include_attributes,
-                                )
-                            else:
-                                lines, attrs_per_line = _yolo_target_lines(
-                                    target,
-                                    ann_by_task.get(t.id, []),
-                                    cat_map,
-                                    img_w=img_w,
-                                    img_h=img_h,
-                                    include_attributes=include_attributes,
-                                )
-                            dataset_id = str(item.dataset_id) if item else "unknown"
-                            base = (
-                                f"{prefix}labels/{rel}"
-                                if t.id in paths
-                                else f"{prefix}{project_id}/{dataset_id}/labels/{rel}"
-                            )
-                            zf.writestr(f"{base}.txt", "\n".join(lines))
-                            file_count += 1
-                            if include_attributes and attrs_per_line:
-                                zf.writestr(
-                                    f"{base}.attrs.json",
-                                    json.dumps(
-                                        {"attributes": attrs_per_line},
-                                        ensure_ascii=False,
-                                    ),
-                                )
-                for target in yolo_targets:
-                    prefix = f"{target}/" if multi else ""
-                    zf.writestr(f"{prefix}data.yaml", _build_data_yaml(classes_list))
-
             try:
                 manifest = tempfile.TemporaryFile(mode="w+b", prefix="export-manifest-")
             except BaseException as exc:
                 raise storage_access.mark_unsettled(exc)
-            with storage_access.closing_registered(manifest) as mf:
-                mf.write(
-                    (
+            try:
+                with storage_access.closing_registered(manifest) as mf:
+                    first = True
+                    async for tasks, _ann, dataset_items in svc.iter_export_chunks(
+                        project_id, batch_id, with_annotations=False
+                    ):
+                        export_host.record_manifest_chunk(len(tasks), dataset_items)
+                        for t in tasks:
+                            if check_cancel:
+                                await check_cancel()
+                            item = svc.item_for_task(t, dataset_items)
+                            entry = {
+                                "task_id": str(t.id),
+                                "dataset_item_id": str(item.id) if item else None,
+                                "content_hash": item.content_hash if item else None,
+                                "dataset_id": str(item.dataset_id) if item else None,
+                            }
+                            from app.services.reference_keys import is_reference
+
+                            if is_reference(t.file_path):
+                                if (
+                                    reference_media is None
+                                    or t.id not in reference_media.paths
+                                ):
+                                    raise ValueError(
+                                        "reference_export_authority_missing"
+                                    )
+                                if (
+                                    image_media is not None
+                                    and image_media.paths[t.id]
+                                    != reference_media.paths[t.id]
+                                ):
+                                    raise ValueError("image_export_inputs_changed")
+                                from app.services.content_snapshot import MAX_BYTES
+
+                                zf._check_entry(
+                                    reference_media.bindings[t.id]["reference"]["size"]
+                                )
+                                zf._check_temporary(MAX_BYTES)
+                                snapshot = await reference_media.snapshot(t)
+                                try:
+                                    rel = reference_media.paths[t.id]
+                                    archive_paths = (
+                                        image_media.archive_paths[t.id]
+                                        if image_media is not None
+                                        else sorted(
+                                            {
+                                                paths[t.id],
+                                                *(
+                                                    f"{target}/images/{rel}"
+                                                    for target in yolo_media_targets
+                                                    if multi
+                                                ),
+                                            }
+                                        )
+                                    )
+                                    for archive_path in archive_paths:
+                                        zf.write_stream(
+                                            archive_path,
+                                            snapshot.file,
+                                            snapshot.size,
+                                            extra_temp_bytes=snapshot.size,
+                                        )
+                                    entry.update(
+                                        storage_mode="embedded",
+                                        rel_path=rel,
+                                        archive_path=paths[t.id],
+                                        archive_paths=archive_paths,
+                                        asset_id=reference_media.bindings[t.id][
+                                            "reference"
+                                        ]["asset_id"],
+                                        sha256=snapshot.sha256,
+                                        size_bytes=snapshot.size,
+                                    )
+                                finally:
+                                    primary = sys.exception()
+                                    try:
+                                        storage_access.close_registered(snapshot)
+                                    except BaseException as closing:
+                                        if primary is None:
+                                            raise
+                                        raise BaseExceptionGroup(
+                                            "Export archive and snapshot close failed",
+                                            [primary, closing],
+                                        ) from None
+                            elif image_media is not None:
+                                entry.update(
+                                    storage_mode="managed",
+                                    rel_path=image_media.paths[t.id],
+                                    archive_path=paths[t.id],
+                                    archive_paths=image_media.archive_paths[t.id],
+                                    **image_media.entry(t.id),
+                                )
+                            else:
+                                await require_unowned_legacy_original(
+                                    db, t.file_path, storage_service.datasets_bucket
+                                )
+                                entry.update(
+                                    rel_path=relative_path_from_file_path(
+                                        t.file_path,
+                                        _dataset_name_for_task(t, item),
+                                        item,
+                                    ),
+                                    presigned_url=storage_service.generate_download_url(
+                                        t.file_path,
+                                        expires_in=PRESIGN_EXPIRES_SECONDS,
+                                        bucket=storage_service.datasets_bucket,
+                                    ),
+                                    expires_at=expires_iso,
+                                )
+                            mf.write(b"" if first else b", ")
+                            mf.write(
+                                json.dumps(entry, ensure_ascii=False).encode("utf-8")
+                            )
+                            first = False
+                            mf_size = mf.tell()
+                            zf.set_active_temp_bytes(mf_size)
+                            zf._check_entry(mf_size)
+                            zf._check_archive()
+
+                    if check_cancel:
+                        await check_cancel()
+
+                    adapter_metadata: dict[str, dict[str, Any]] = {}
+                    for target in ordered_targets:
+                        adapter = resolved_adapters[target]
+                        is_remote = adapter.descriptor.runtime == "remote"
+                        target_options = (
+                            dict(per_target.get(target) or {})
+                            if is_remote
+                            else {
+                                **legacy_top_level,
+                                **dict(per_target.get(target) or {}),
+                            }
+                        )
+                        reserved_zip_members = (
+                            [
+                                "data_contract.json",
+                                "images_manifest.json",
+                                "fetch_images.py",
+                                *(
+                                    ["data.yaml"]
+                                    if not multi and "data.yaml" not in zf.NameToInfo
+                                    else []
+                                ),
+                            ]
+                            if is_remote
+                            else ()
+                        )
+                        sink = ZipExportSink(
+                            zf,
+                            target=target,
+                            multi_target=multi,
+                            strict_collision=is_remote,
+                            reserved_zip_members=reserved_zip_members,
+                            deferred_media_paths=(
+                                deferred_media_paths if is_remote else ()
+                            ),
+                        )
+                        context = ExportRenderContext(
+                            project_id=project_id,
+                            batch_id=batch_id,
+                            media_type="image",
+                            classes=tuple(classes_list),
+                            include_attributes=include_attributes,
+                            video_frame_mode=video_frame_mode,
+                            axis_frame=axis_frame,
+                            options=target_options,
+                            multi_target=multi,
+                        )
+                        await run_export_adapter(adapter, export_host, context, sink)
+                        file_count += sink.file_count
+                        if is_remote:
+                            adapter_metadata[target] = {
+                                **image_media.format_adapters[target],
+                                **sink.format_metadata,
+                            }
+
+                    if adapter_metadata:
+                        metadata["format_adapters"] = {
+                            target: adapter_metadata[target]
+                            for target in targets
+                            if target in adapter_metadata
+                        }
+
+                    zf.writestr(
+                        "data_contract.json",
+                        json.dumps(metadata, ensure_ascii=False, indent=2),
+                    )
+                    prefix_bytes = (
                         json.dumps(metadata, ensure_ascii=False)[:-1] + ', "images": ['
                     ).encode("utf-8")
-                )
-                first = True
-                async for tasks, _ann, dataset_items in svc.iter_export_chunks(
-                    project_id, batch_id, with_annotations=False
-                ):
-                    total_tasks += len(tasks)
-                    if dataset_items_all is not None:
-                        dataset_items_all.update(dataset_items)
-                    for t in tasks:
-                        if check_cancel:
-                            await check_cancel()
-                        item = svc.item_for_task(t, dataset_items)
-                        entry = {
-                            "task_id": str(t.id),
-                            "dataset_item_id": str(item.id) if item else None,
-                            "content_hash": item.content_hash if item else None,
-                            "dataset_id": str(item.dataset_id) if item else None,
-                        }
-                        from app.services.reference_keys import is_reference
-
-                        if is_reference(t.file_path):
-                            if (
-                                reference_media is None
-                                or t.id not in reference_media.paths
-                            ):
-                                raise ValueError("reference_export_authority_missing")
-                            if (
-                                image_media is not None
-                                and image_media.paths[t.id]
-                                != reference_media.paths[t.id]
-                            ):
-                                raise ValueError("image_export_inputs_changed")
-                            from app.services.content_snapshot import MAX_BYTES
-
-                            zf._check_entry(
-                                reference_media.bindings[t.id]["reference"]["size"]
-                            )
-                            zf._check_temporary(mf.tell() + MAX_BYTES)
-                            snapshot = await reference_media.snapshot(t)
-                            try:
-                                rel = reference_media.paths[t.id]
-                                archive_paths = (
-                                    image_media.archive_paths[t.id]
-                                    if image_media is not None
-                                    else sorted(
-                                        {
-                                            paths[t.id],
-                                            *(
-                                                f"{target}/images/{rel}"
-                                                for target in yolo_targets
-                                                if multi
-                                            ),
-                                        }
-                                    )
-                                )
-                                for archive_path in archive_paths:
-                                    zf.write_stream(
-                                        archive_path,
-                                        snapshot.file,
-                                        snapshot.size,
-                                        extra_temp_bytes=snapshot.size + mf.tell(),
-                                    )
-                                entry.update(
-                                    storage_mode="embedded",
-                                    rel_path=rel,
-                                    archive_path=paths[t.id],
-                                    archive_paths=archive_paths,
-                                    asset_id=reference_media.bindings[t.id][
-                                        "reference"
-                                    ]["asset_id"],
-                                    sha256=snapshot.sha256,
-                                    size_bytes=snapshot.size,
-                                )
-                            finally:
-                                primary = sys.exception()
-                                try:
-                                    storage_access.close_registered(snapshot)
-                                except BaseException as closing:
-                                    if primary is None:
-                                        raise
-                                    raise BaseExceptionGroup(
-                                        "Export archive and snapshot close failed",
-                                        [primary, closing],
-                                    ) from None
-                        elif image_media is not None:
-                            entry.update(
-                                storage_mode="managed",
-                                rel_path=image_media.paths[t.id],
-                                archive_path=paths[t.id],
-                                archive_paths=image_media.archive_paths[t.id],
-                                **image_media.entry(t.id),
-                            )
-                        else:
-                            await require_unowned_legacy_original(
-                                db, t.file_path, storage_service.datasets_bucket
-                            )
-                            entry.update(
-                                rel_path=relative_path_from_file_path(
-                                    t.file_path, _dataset_name_for_task(t, item), item
-                                ),
-                                presigned_url=storage_service.generate_download_url(
-                                    t.file_path,
-                                    expires_in=PRESIGN_EXPIRES_SECONDS,
-                                    bucket=storage_service.datasets_bucket,
-                                ),
-                                expires_at=expires_iso,
-                            )
-                        mf.write(b"" if first else b", ")
-                        mf.write(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
-                        first = False
-                        zf._check_entry(mf.tell())
-                        zf._check_temporary(mf.tell())
-                mf.write(
-                    b'], "expires_at": '
-                    + json.dumps(expires_iso).encode("utf-8")
-                    + b"}"
-                )
-                zf.write_stream(
-                    "images_manifest.json", mf, mf.tell(), extra_temp_bytes=mf.tell()
-                )
-
-            if check_cancel:
-                await check_cancel()
-
-            for target in other_targets:
-                if target in custom_mask_targets:
-                    continue
-                prefix = f"{target}/" if multi else ""
-                if target == "coco":
-                    content = await svc.export_coco(
-                        project_id,
-                        batch_id=batch_id,
-                        include_attributes=include_attributes,
-                        video_frame_mode=video_frame_mode,
-                        dataset_items=dataset_items_all or {},
-                        axis_frame=axis_frame,
+                    suffix_bytes = (
+                        b'], "expires_at": '
+                        + json.dumps(expires_iso).encode("utf-8")
+                        + b"}"
                     )
-                else:
-                    content = await svc.export_native_json(
-                        project_id,
-                        batch_id=batch_id,
-                        axis_frame=axis_frame,
+                    zf.write_framed_stream(
+                        "images_manifest.json",
+                        prefix_bytes,
+                        mf,
+                        mf.tell(),
+                        suffix_bytes,
                     )
-                zf.writestr(f"{prefix}annotations.json", content)
-                file_count += total_tasks
-
-            export_options = format_options or {}
-            for target in sorted(custom_mask_targets & set(targets)):
-                prefix = f"{target}/" if multi else ""
-                chunks = svc.iter_export_chunks(
-                    project_id, batch_id, with_annotations=True
-                )
-                if target == "binary-png":
-                    file_count += await write_binary_png_export(
-                        zf,
-                        prefix=prefix,
-                        project=project,
-                        chunks=chunks,
-                        media_paths=paths,
-                        task_items=image_media.items_by_task
-                        if image_media is not None
-                        else None,
-                    )
-                elif target == "indexed-png":
-                    file_count += await write_indexed_png_export(
-                        zf,
-                        prefix=prefix,
-                        project=project,
-                        chunks=chunks,
-                        media_paths=paths,
-                        task_items=image_media.items_by_task
-                        if image_media is not None
-                        else None,
-                        overlap_policy=str(
-                            export_options.get("indexed_overlap_policy") or "error"
-                        ),
-                    )
-                else:
-                    file_count += await write_label_studio_export(
-                        zf,
-                        prefix=prefix,
-                        chunks=chunks,
-                        media_paths=paths,
-                        task_items=image_media.items_by_task
-                        if image_media is not None
-                        else None,
-                        data_key=str(export_options.get("ls_data_key") or "image"),
-                        from_name=str(export_options.get("ls_from_name") or "brush"),
-                        to_name=str(export_options.get("ls_to_name") or "image"),
-                    )
-
+            finally:
+                zf.set_active_temp_bytes(0)
             zf.writestr("fetch_images.py", _FETCH_IMAGES_TEMPLATE)
-            if not multi and not has_yolo:
-                zf.writestr("data.yaml", _build_data_yaml(classes_list))
+            if not multi and "data.yaml" not in zf.NameToInfo:
+                zf.writestr("data.yaml", build_data_yaml(classes_list))
 
         if check_cancel:
             await check_cancel()
@@ -993,21 +923,6 @@ async def build_export_zip(
             raise storage_access.mark_unsettled(
                 storage_access.error("storage_operation_unsettled", 503)
             )
-
-
-def _build_data_yaml(classes_list: list[str]) -> str:
-    """YOLO 训练入口：images/ 与 labels/ 平行（fetch_images.py 把图拉到 images/）。"""
-    names = "\n".join(f"  {i}: {name}" for i, name in enumerate(classes_list))
-    return (
-        "# YOLO 数据集入口（由 YOAO 导出）\n"
-        "# images/ 由 fetch_images.py 按 images_manifest.json 回源；labels/ 已在包内。\n"
-        "path: .\n"
-        "train: images\n"
-        "val: images\n"
-        f"nc: {len(classes_list)}\n"
-        "names:\n"
-        f"{names}\n"
-    )
 
 
 def _build_video_yolo_data_yaml(classes_list: list[str]) -> str:
@@ -2143,10 +2058,45 @@ async def _build_video_export_zip(
     has_davis = "davis" in targets
     has_youtube_vos = "youtube-vos" in targets
     has_mots = "mots" in targets
-    video_overlap_policy = str(format_options.get("video_overlap_policy") or "error")
-    if video_overlap_policy not in {"error", "z_order", "larger_area", "smaller_area"}:
-        raise ValueError("invalid video mask overlap policy")
-    mots_frame_base = int(format_options.get("mots_frame_base", 0))
+    raw_per_target = format_options.get("format_options")
+    per_target = raw_per_target if isinstance(raw_per_target, dict) else {}
+    default_video_overlap_policy = str(
+        format_options.get("video_overlap_policy") or "error"
+    )
+    davis_opts = per_target.get("davis")
+    davis_overlap_policy = str(
+        (
+            davis_opts.get("video_overlap_policy")
+            if isinstance(davis_opts, dict)
+            else None
+        )
+        or default_video_overlap_policy
+    )
+    youtube_opts = per_target.get("youtube-vos")
+    youtube_overlap_policy = str(
+        (
+            youtube_opts.get("video_overlap_policy")
+            if isinstance(youtube_opts, dict)
+            else None
+        )
+        or default_video_overlap_policy
+    )
+    for policy in (
+        default_video_overlap_policy,
+        davis_overlap_policy,
+        youtube_overlap_policy,
+    ):
+        if policy not in {"error", "z_order", "larger_area", "smaller_area"}:
+            raise ValueError("invalid video mask overlap policy")
+    mots_opts = per_target.get("mots")
+    raw_mots_frame_base = (
+        mots_opts["mots_frame_base"]
+        if isinstance(mots_opts, dict)
+        and "mots_frame_base" in mots_opts
+        and mots_opts["mots_frame_base"] is not None
+        else format_options.get("mots_frame_base", 0)
+    )
+    mots_frame_base = int(raw_mots_frame_base)
     if mots_frame_base not in {0, 1}:
         raise ValueError("MOTS frame base must be 0 or 1")
     has_frame_sequences = (
@@ -2499,7 +2449,7 @@ async def _build_video_export_zip(
                                 frame_index=source_frame,
                                 width=img_w,
                                 height=img_h,
-                                overlap_policy=video_overlap_policy,
+                                overlap_policy=davis_overlap_policy,
                             ),
                         )
                         file_count += 1
@@ -2547,7 +2497,7 @@ async def _build_video_export_zip(
                                 frame_index=source_frame,
                                 width=img_w,
                                 height=img_h,
-                                overlap_policy=video_overlap_policy,
+                                overlap_policy=youtube_overlap_policy,
                                 exact_keyframes_only=True,
                             ),
                         )

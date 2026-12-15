@@ -266,6 +266,56 @@ export function installDataManagerApi(options: DataManagerApiOptions = {}): Capt
   server.use(
     http.get("*/api/v1/projects/p1", () => HttpResponse.json(PROJECT)),
     http.get("*/api/v1/projects/p1/access", () => HttpResponse.json(accessResponse(capabilities))),
+    http.get("*/api/v1/projects/p1/formats", () =>
+      HttpResponse.json([
+        {
+          format_id: "coco",
+          label: "COCO",
+          description: "通用检测 / 分割 / 关键点，单 annotations.json。",
+          group: null,
+          group_label: null,
+          group_description: null,
+          source_tier: "builtin",
+          runtime: "in_process",
+          adapter_version: "2.0.0",
+          manifest_version: "1",
+          media_types: ["image"],
+          import_capability: null,
+          export_capability: {
+            options: {},
+            includes_media: false,
+            delivery: "async_zip",
+            host_panels: [],
+            supports_task_selection: true,
+            ui_visible: true,
+          },
+          required_by: [],
+        },
+        {
+          format_id: "native_json",
+          label: "原生 JSON",
+          description: "YOAO 原生交换格式，保留标注形状与项目配置。",
+          group: null,
+          group_label: null,
+          group_description: null,
+          source_tier: "builtin",
+          runtime: "in_process",
+          adapter_version: "1.0.0",
+          manifest_version: "2.0",
+          media_types: ["image", "video", "lidar"],
+          import_capability: null,
+          export_capability: {
+            options: {},
+            includes_media: false,
+            delivery: "async_zip",
+            host_panels: [],
+            supports_task_selection: true,
+            ui_visible: true,
+          },
+          required_by: [],
+        },
+      ]),
+    ),
     http.get("*/api/v1/projects/p1/data-manager/schema", () => {
       captured.schemaRequests += 1;
       if (options.schemaStatus && options.schemaStatus >= 400) {

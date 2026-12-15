@@ -11,7 +11,8 @@ import uuid
 
 from app.services import export_storage
 from app.services.content_snapshot import ContentError
-from app.services.exporting import lidar_inputs, lidar_media_paths, packaging
+from app.services.exporting import lidar_inputs, lidar_media_paths
+from app.services.mask_formats.catalog import registry
 
 _PROOF_FIELDS = {"schema", "bundle_id", "input_digest"}
 _OWNER_FIELDS = {
@@ -67,11 +68,15 @@ def _same_json(left, right):
 def _targets(targets):
     if type(targets) is not list or any(type(target) is not str for target in targets):
         _reject()
-    try:
-        cleaned = packaging.clean_export_targets(targets, "lidar")
-    except ValueError:
-        _reject()
-    if cleaned != targets:
+    allowed = {
+        adapter.descriptor.format_id
+        for adapter in registry.list(media_type="lidar", direction="export")
+    }
+    if (
+        not targets
+        or len(set(targets)) != len(targets)
+        or not allowed.issuperset(targets)
+    ):
         _reject()
     return targets
 

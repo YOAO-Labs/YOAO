@@ -824,7 +824,7 @@ export function GovernanceInstanceDetailModal({
               动态导入导出选项 Schema 预览
             </h3>
             <p className="m-0 text-xs text-muted-foreground">
-              启用后自动注入项目导入向导与导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。
+              启用后自动注入项目导入向导与图片项目导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。
             </p>
             <div className="flex flex-wrap gap-1.5">
               {Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (

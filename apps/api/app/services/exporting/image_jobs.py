@@ -52,7 +52,7 @@ def _message(job, *, project_id, batch_id, targets, opts, task_ids):
         or type(targets) is not list
         or not targets
         or any(
-            type(target) is not str or target not in image_media_paths.TARGETS
+            type(target) is not str or not image_media_paths.is_target(target)
             for target in targets
         )
         or len(targets) != len(set(targets))

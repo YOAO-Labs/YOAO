@@ -2,6 +2,7 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import {
   projectsApi,
@@ -11,13 +12,24 @@ import {
   type VideoExportScope,
   type VideoFrameMode,
 } from "@/api/projects";
-import { maskFormatsApi, type MaskFormatExportPreflight } from "@/api/maskFormats";
+import {
+  maskFormatsApi,
+  type FormatDescriptor,
+  type MaskFormatExportPreflight,
+} from "@/api/maskFormats";
 import { tasksApi } from "@/api/tasks";
 import { videoTrackerApi, type VideoSegment } from "@/api/videoTracker";
 import type { TaskResponse } from "@/types";
 import { Modal } from "@/components/ui/Modal";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
+import {
+  SchemaForm,
+  deriveDefaults,
+  hasSchemaProperties,
+  missingRequiredFields,
+  toJsonSchemaObject,
+} from "@/pages/Workbench/components/SchemaForm";
 
 const OPTION_BUTTON_CLASS =
   "flex min-w-0 appearance-none flex-row items-start gap-2.5 rounded-md border px-3 py-2.5 text-left text-xs font-normal leading-snug text-foreground";
@@ -25,6 +37,8 @@ const OPTION_BUTTON_IDLE_CLASS =
   "cursor-pointer border-border bg-card hover:border-border-strong hover:bg-accent";
 const OPTION_BUTTON_ACTIVE_CLASS = "cursor-pointer border-strong bg-selected font-semibold";
 const OPTION_LABEL_CLASS = "font-semibold text-inherit";
+const SELECT_CONTROL_CLASS =
+  "h-(--sc-ctrl-h-md) rounded-sm border border-border bg-card px-(--sc-ctrl-px-sm) text-xs leading-none text-foreground";
 
 function cn(...xs: Array<string | false | null | undefined>): string {
   return xs.filter(Boolean).join(" ");
@@ -37,125 +51,48 @@ interface TargetOption {
   disabled?: boolean;
 }
 
-type ImageOption =
+type DisplayEntry =
   | ({ kind: "single" } & TargetOption)
-  | { kind: "group"; label: string; description: string; members: TargetOption[] };
+  | {
+      kind: "group";
+      group: string;
+      label: string;
+      description: string;
+      members: TargetOption[];
+    };
 
-const IMAGE_OPTIONS: ImageOption[] = [
-  {
-    kind: "single",
-    value: "coco",
-    label: "COCO",
-    description: "通用检测 / 分割 / 关键点，单 annotations.json。",
-  },
-  {
-    kind: "group",
-    label: "YOLO",
-    description: "按标注几何选变体，可多选。",
-    members: [
-      { value: "yolo-det", label: "检测", description: "导出矩形框，用于 YOLOv8 检测。" },
-      { value: "yolo-obb", label: "旋转框", description: "导出旋转框的四个角点，用于 OBB。" },
-      { value: "yolo-seg", label: "分割", description: "将多边形和 Mask 导出为归一化多边形。" },
-    ],
-  },
-  {
-    kind: "single",
-    value: "native_json",
-    label: "原生 JSON",
-    description: "分别保存预测候选和正式标注，并保留项目配置。",
-  },
-  {
-    kind: "single",
-    value: "label-studio-brush",
-    label: "Label Studio Brush",
-    description: "BrushLabels 官方 RLE，可被 Label Studio 直接消费。",
-  },
-  {
-    kind: "single",
-    value: "binary-png",
-    label: "逐实例 Binary PNG",
-    description: "每个实例独立 0/255 PNG，无损保留重叠。",
-  },
-  {
-    kind: "single",
-    value: "indexed-png",
-    label: "Indexed PNG",
-    description: "每张图用一张索引 PNG 区分实例；重叠时需选择处理方式。",
-  },
-];
-
-const VIDEO_OPTIONS: TargetOption[] = [
-  {
-    value: "video_json",
-    label: "Video JSON",
-    description: "平台视频轨迹 JSON，可选关键帧或展开所有帧。",
-  },
-  {
-    value: "yolo-frames-det",
-    label: "YOLO 逐帧",
-    description: "按采样间隔抽帧，导出检测训练标注。",
-  },
-  {
-    value: "yolo-frames-seg",
-    label: "YOLO 逐帧分割",
-    description: "按采样间隔抽帧，仅支持多边形；其他形状需调整导出格式。",
-  },
-  {
-    value: "coco-frames-seg",
-    label: "COCO 逐帧分割",
-    description: "按采样间隔抽帧，支持多边形和 Mask；其他形状需调整导出格式。",
-  },
-  {
-    value: "davis",
-    label: "DAVIS Mask",
-    description: "按采样间隔导出原尺寸索引 PNG；同一视频内对象编号稳定。",
-  },
-  {
-    value: "youtube-vos",
-    label: "YouTube-VOS",
-    description: "只导出 Mask 关键帧；导入时需选择未标注帧的处理方式。",
-  },
-  {
-    value: "mots",
-    label: "MOTS",
-    description: "逐帧导出分割数据，并记录类别、轨迹与帧号的对应关系。",
-  },
-  {
-    value: "native_json",
-    label: "原生 JSON",
-    description: "保留视频轨迹的受支持标注形状和项目配置。",
-  },
-  { value: "mot", label: "MOT", description: "MOT 16/17/20 跟踪评测格式，按采样网格重排帧号。" },
-  { value: "kitti", label: "KITTI", description: "KITTI Tracking 2D labels，适配 KITTI 工具链。" },
-];
-
-const LIDAR_OPTIONS: TargetOption[] = [
-  {
-    value: "native_json",
-    label: "原生 JSON",
-    description: "YOAO 原生交换格式，保留 3D 几何与项目配置。",
-  },
-  {
-    value: "kitti",
-    label: "KITTI 3D",
-    description: "逐帧 label_2 + calib，输出 KITTI camera 坐标。",
-  },
-  {
-    value: "coco-multicamera",
-    label: "Multi-camera COCO",
-    description: "合并全部相机的持久化人工 2D 框，不使用 3D 投影补齐。",
-  },
-  {
-    value: "nuscenes",
-    label: "nuScenes",
-    description: "官方 13 表 + 原始媒体清单，仅允许完整可信的 nuScenes Scene。",
-  },
-  {
-    value: "pointmask",
-    label: "Point Mask",
-    description: "逐点 uint32 label + 类别映射，适配 3D 分割训练前处理。",
-  },
-];
+function buildDisplayEntries(formats: FormatDescriptor[]): DisplayEntry[] {
+  const entries: DisplayEntry[] = [];
+  const groups = new Map<string, Extract<DisplayEntry, { kind: "group" }>>();
+  for (const format of formats) {
+    const option: TargetOption = {
+      value: format.format_id,
+      label: format.label,
+      description:
+        format.description ??
+        (format.runtime === "remote" ? `格式插件 · ${format.adapter_version}` : ""),
+    };
+    if (format.group) {
+      const existing = groups.get(format.group);
+      if (existing) {
+        existing.members.push(option);
+      } else {
+        const entry: Extract<DisplayEntry, { kind: "group" }> = {
+          kind: "group",
+          group: format.group,
+          label: format.group_label ?? format.group,
+          description: format.group_description ?? "",
+          members: [option],
+        };
+        groups.set(format.group, entry);
+        entries.push(entry);
+      }
+    } else {
+      entries.push({ kind: "single", ...option });
+    }
+  }
+  return entries;
+}
 
 const FRAME_MODES: { value: VideoFrameMode; label: string; description: string }[] = [
   { value: "keyframes", label: "关键帧", description: "只导出人工 / 预测关键帧。" },
@@ -225,7 +162,9 @@ function CheckCard({
       </Checkbox>
       <span className="flex min-w-0 flex-col gap-1">
         <span className={OPTION_LABEL_CLASS}>{option.label}</span>
-        <span className="text-xs font-normal text-muted-foreground">{option.description}</span>
+        {option.description && (
+          <span className="text-xs font-normal text-muted-foreground">{option.description}</span>
+        )}
       </span>
     </label>
   );
@@ -244,19 +183,31 @@ function ExportForm({
 }) {
   const isVideoProject = projectDataType === "video";
   const isLidarProject = projectDataType === "lidar";
-  const [targets, setTargets] = useState<ExportTarget[]>(
-    isVideoProject ? ["video_json"] : isLidarProject ? ["native_json"] : ["coco"],
+  const formatsQuery = useQuery({
+    queryKey: ["projects", projectId, "formats", "export"],
+    queryFn: () => maskFormatsApi.list(projectId, { direction: "export" }),
+  });
+  const visibleFormats = useMemo(
+    () =>
+      (formatsQuery.data ?? []).filter(
+        (format) =>
+          format.export_capability != null && format.export_capability.ui_visible !== false,
+      ),
+    [formatsQuery.data],
   );
-  const [yoloExpanded, setYoloExpanded] = useState(false);
+  const displayEntries = useMemo(() => buildDisplayEntries(visibleFormats), [visibleFormats]);
+  const formatById = useMemo(
+    () => new Map(visibleFormats.map((format) => [format.format_id, format])),
+    [visibleFormats],
+  );
+
+  const [targets, setTargets] = useState<ExportTarget[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [formatOptionsById, setFormatOptionsById] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
   const [includeAttributes, setIncludeAttributes] = useState(true);
   const [videoFrameMode, setVideoFrameMode] = useState<VideoFrameMode>("keyframes");
-  const [indexedOverlapPolicy, setIndexedOverlapPolicy] = useState<
-    "error" | "z_order" | "larger_area" | "smaller_area"
-  >("error");
-  const [videoOverlapPolicy, setVideoOverlapPolicy] = useState<
-    "error" | "z_order" | "larger_area" | "smaller_area"
-  >("error");
-  const [motsFrameBase, setMotsFrameBase] = useState<0 | 1>(0);
   const [scopeMode, setScopeMode] = useState<"project" | "task">("project");
   const [rangeKind, setRangeKind] = useState<"segments" | "frames">("segments");
   const [videoTasks, setVideoTasks] = useState<TaskResponse[]>([]);
@@ -292,14 +243,93 @@ function ExportForm({
   const [kittiCameraRole, setKittiCameraRole] = useState("");
   const [lossyConfirmed, setLossyConfirmed] = useState(false);
   const mountedRef = useRef(true);
+  const userEditedTargetsRef = useRef(false);
   const exportBusyRef = useRef(false);
   const loadMoreBusyRef = useRef(false);
   const taskScopeGenRef = useRef(0);
   const configGenRef = useRef(0);
   const pushToast = useToastStore((s) => s.push);
 
+  useEffect(() => {
+    userEditedTargetsRef.current = false;
+    setTargets([]);
+    setFormatOptionsById({});
+    setExpandedGroups({});
+  }, [projectId]);
+
+  useEffect(() => {
+    if (visibleFormats.length === 0) return;
+    const validIds = new Set(visibleFormats.map((format) => format.format_id));
+    setTargets((prev) => {
+      if (!userEditedTargetsRef.current) {
+        const first = visibleFormats[0].format_id;
+        return prev.length === 1 && prev[0] === first ? prev : [first];
+      }
+      const filtered = prev.filter((id) => validIds.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+    setFormatOptionsById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const format of visibleFormats) {
+        if (!(format.format_id in next)) {
+          next[format.format_id] = deriveDefaults(
+            toJsonSchemaObject(format.export_capability?.options),
+          );
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [visibleFormats]);
+
+  const selectedFormats = useMemo(
+    () =>
+      targets
+        .map((id) => formatById.get(id))
+        .filter((format): format is FormatDescriptor => format !== undefined),
+    [formatById, targets],
+  );
+  const activeHostPanels = useMemo(
+    () => new Set(selectedFormats.flatMap((format) => format.export_capability?.host_panels ?? [])),
+    [selectedFormats],
+  );
+  const showFrameMode = activeHostPanels.has("video_frame_mode");
+  const needsLidarPreflight = activeHostPanels.has("lidar_preflight");
+  const needsLidarCameraRole = activeHostPanels.has("lidar_camera_role");
+
+  const formatsWithOptions = useMemo(
+    () =>
+      selectedFormats
+        .map((format) => ({
+          format,
+          schema: toJsonSchemaObject(format.export_capability?.options),
+        }))
+        .filter((item) => hasSchemaProperties(item.schema)),
+    [selectedFormats],
+  );
+
+  const hasMissingRequiredOptions = useMemo(
+    () =>
+      formatsWithOptions.some(({ format, schema }) => {
+        const values = formatOptionsById[format.format_id] ?? deriveDefaults(schema);
+        return missingRequiredFields(schema, values).length > 0;
+      }),
+    [formatOptionsById, formatsWithOptions],
+  );
+
+  const collectedFormatOptions = useMemo(() => {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const { format, schema } of formatsWithOptions) {
+      const values = formatOptionsById[format.format_id] ?? deriveDefaults(schema);
+      if (Object.keys(values).length > 0) {
+        out[format.format_id] = values;
+      }
+    }
+    return out;
+  }, [formatOptionsById, formatsWithOptions]);
+
   const scopeLoading = tasksLoading || segmentsLoading;
-  const showFrameMode = isVideoProject && targets.includes("video_json");
 
   useEffect(() => {
     mountedRef.current = true;
@@ -373,12 +403,7 @@ function ExportForm({
   }, [scopeMode, selectedTaskId]);
 
   useEffect(() => {
-    if (
-      !isLidarProject ||
-      (!targets.includes("coco-multicamera") &&
-        !targets.includes("kitti") &&
-        !targets.includes("nuscenes"))
-    ) {
+    if (!needsLidarPreflight) {
       setLidarPreflight(null);
       setLidarPreflightLoading(false);
       return;
@@ -417,7 +442,7 @@ function ExportForm({
     return () => {
       cancelled = true;
     };
-  }, [isLidarProject, kittiCameraRole, projectId, targets]);
+  }, [kittiCameraRole, needsLidarPreflight, projectId, targets]);
 
   const startSegment = segments.find((segment) => segment.id === startSegmentId);
   const endSegment = segments.find((segment) => segment.id === endSegmentId);
@@ -464,12 +489,10 @@ function ExportForm({
     setLossyConfirmed(false);
   }, [
     includeAttributes,
-    indexedOverlapPolicy,
+    formatOptionsById,
     kittiCameraRole,
-    motsFrameBase,
     targets,
     videoFrameMode,
-    videoOverlapPolicy,
     scopeMode,
     rangeKind,
     selectedTaskId,
@@ -502,13 +525,16 @@ function ExportForm({
   };
 
   const toggleTarget = (value: ExportTarget) => {
+    userEditedTargetsRef.current = true;
     setTargets((prev) =>
       prev.includes(value) ? prev.filter((t) => t !== value) : [...prev, value],
     );
   };
 
   const handleExport = async () => {
-    if (exportBusyRef.current || targets.length === 0 || !scopeValid) return;
+    if (exportBusyRef.current || targets.length === 0 || !scopeValid || hasMissingRequiredOptions) {
+      return;
+    }
     const configGen = configGenRef.current;
     const isCurrentConfig = () => mountedRef.current && configGenRef.current === configGen;
     exportBusyRef.current = true;
@@ -517,15 +543,13 @@ function ExportForm({
       const options: ExportOptions = {
         includeAttributes,
         ...(showFrameMode ? { videoFrameMode } : {}),
-        ...(targets.includes("indexed-png") ? { indexedOverlapPolicy } : {}),
-        ...(targets.some((target) => target === "davis" || target === "youtube-vos")
-          ? { videoOverlapPolicy }
+        ...(Object.keys(collectedFormatOptions).length > 0
+          ? { formatOptions: collectedFormatOptions }
           : {}),
-        ...(targets.includes("mots") ? { motsFrameBase } : {}),
         ...(videoExportScope ? { scope: videoExportScope } : {}),
-        ...(isLidarProject && targets.includes("kitti") ? { lidar: { kittiCameraRole } } : {}),
+        ...(needsLidarCameraRole && kittiCameraRole ? { lidar: { kittiCameraRole } } : {}),
       };
-      if (isLidarProject) {
+      if (needsLidarPreflight) {
         const checked = await projectsApi.preflightLidarExport(projectId, targets, options.lidar);
         if (!isCurrentConfig()) return;
         setLidarPreflight(checked);
@@ -537,7 +561,7 @@ function ExportForm({
           });
           return;
         }
-      } else {
+      } else if (!isLidarProject) {
         const checked =
           preflight ?? (await maskFormatsApi.preflightExport(projectId, targets, options));
         if (!isCurrentConfig()) return;
@@ -553,9 +577,7 @@ function ExportForm({
         if (checked.loss_class === "lossy" && !lossyConfirmed) return;
       }
       if (!isCurrentConfig()) return;
-      await projectsApi.exportProject(projectId, targets, {
-        ...options,
-      });
+      await projectsApi.exportProject(projectId, targets, options);
       if (!mountedRef.current) return;
       pushToast({
         msg: "导出已入队",
@@ -582,53 +604,60 @@ function ExportForm({
       <div className="flex flex-col gap-2">
         <div className="text-xs font-semibold text-foreground">导出目标（可多选）</div>
         <div className="flex flex-col gap-2">
-          {isVideoProject || isLidarProject
-            ? (isVideoProject ? VIDEO_OPTIONS : LIDAR_OPTIONS).map((o) => (
+          {formatsQuery.isLoading && (
+            <div className="text-xs text-muted-foreground">正在加载导出格式…</div>
+          )}
+          {formatsQuery.isError && (
+            <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
+          )}
+          {!formatsQuery.isLoading &&
+            !formatsQuery.isError &&
+            displayEntries.map((entry) =>
+              entry.kind === "single" ? (
                 <CheckCard
-                  key={o.value}
-                  option={o}
-                  active={targets.includes(o.value)}
-                  onToggle={() => toggleTarget(o.value)}
+                  key={entry.value}
+                  option={entry}
+                  active={targets.includes(entry.value)}
+                  onToggle={() => toggleTarget(entry.value)}
                 />
-              ))
-            : IMAGE_OPTIONS.map((o) =>
-                o.kind === "single" ? (
-                  <CheckCard
-                    key={o.value}
-                    option={o}
-                    active={targets.includes(o.value)}
-                    onToggle={() => toggleTarget(o.value)}
-                  />
-                ) : (
-                  <Collapsible key={o.label} open={yoloExpanded} onOpenChange={setYoloExpanded}>
-                    <CollapsibleTrigger className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted">
-                      <Icon name={yoloExpanded ? "chevDown" : "chevRight"} size={14} />
-                      <span className={OPTION_LABEL_CLASS}>{o.label}</span>
-                      {(() => {
-                        const n = o.members.filter((m) => targets.includes(m.value)).length;
-                        return n > 0 ? (
-                          <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold text-secondary-foreground">
-                            {n}/{o.members.length}
-                          </span>
-                        ) : null;
-                      })()}
+              ) : (
+                <Collapsible
+                  key={entry.group}
+                  open={Boolean(expandedGroups[entry.group])}
+                  onOpenChange={(nextOpen) =>
+                    setExpandedGroups((prev) => ({ ...prev, [entry.group]: nextOpen }))
+                  }
+                >
+                  <CollapsibleTrigger className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted">
+                    <Icon name={expandedGroups[entry.group] ? "chevDown" : "chevRight"} size={14} />
+                    <span className={OPTION_LABEL_CLASS}>{entry.label}</span>
+                    {(() => {
+                      const n = entry.members.filter((m) => targets.includes(m.value)).length;
+                      return n > 0 ? (
+                        <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold leading-none text-secondary-foreground">
+                          {n}/{entry.members.length}
+                        </span>
+                      ) : null;
+                    })()}
+                    {entry.description && (
                       <span className="text-xs font-normal text-muted-foreground">
-                        {o.description}
+                        {entry.description}
                       </span>
-                    </CollapsibleTrigger>
-                    <CollapsiblePanel className="flex flex-col gap-1.5 pl-4">
-                      {o.members.map((m) => (
-                        <CheckCard
-                          key={m.value}
-                          option={m}
-                          active={targets.includes(m.value)}
-                          onToggle={() => toggleTarget(m.value)}
-                        />
-                      ))}
-                    </CollapsiblePanel>
-                  </Collapsible>
-                ),
-              )}
+                    )}
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel className="flex flex-col gap-1.5 pl-4">
+                    {entry.members.map((member) => (
+                      <CheckCard
+                        key={member.value}
+                        option={member}
+                        active={targets.includes(member.value)}
+                        onToggle={() => toggleTarget(member.value)}
+                      />
+                    ))}
+                  </CollapsiblePanel>
+                </Collapsible>
+              ),
+            )}
         </div>
         <div className="text-xs leading-snug text-muted-foreground">
           {targets.length === 0 ? (
@@ -640,90 +669,96 @@ function ExportForm({
           )}
         </div>
       </div>
-      {isLidarProject &&
-        (targets.includes("coco-multicamera") ||
-          targets.includes("kitti") ||
-          targets.includes("nuscenes")) && (
-          <div className="flex flex-col gap-2 pt-3">
-            {targets.includes("kitti") && (
-              <>
-                <label
-                  htmlFor="kitti-camera-role"
-                  className="text-xs font-semibold text-foreground"
-                >
-                  KITTI 投影相机
-                </label>
-                <select
-                  id="kitti-camera-role"
-                  value={kittiCameraRole}
-                  onChange={(event) => setKittiCameraRole(event.target.value)}
-                  className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
-                >
-                  <option value="" disabled hidden>
-                    请选择相机通道
-                  </option>
-                  {kittiCameraRole && !lidarPreflight?.camera_roles.includes(kittiCameraRole) && (
-                    <option value={kittiCameraRole} disabled hidden>
-                      已选相机通道（正在核对可用状态）
-                    </option>
-                  )}
-                  {(lidarPreflight?.camera_roles ?? []).map((role) => (
-                    <option key={role} value={role}>
-                      {role.replace(/^camera_/, "")}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-            {lidarPreflightLoading && (
-              <div className="text-xs text-muted-foreground">正在核对全部点云帧…</div>
-            )}
-            {lidarPreflight && !lidarPreflightLoading && (
-              <div
-                className={cn(
-                  "flex flex-col gap-1.5 rounded-sm border px-2.5 py-2 text-xs",
-                  lidarPreflight.ready
-                    ? "border-status-success/40 bg-status-success/10"
-                    : "border-status-danger/40 bg-status-danger/10",
-                )}
-                data-testid="lidar-export-preflight"
+
+      {(needsLidarPreflight || needsLidarCameraRole) && (
+        <section className="flex flex-col gap-2 border-t border-border pt-3">
+          {needsLidarCameraRole && (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="kitti-camera-role" className="text-xs font-semibold text-foreground">
+                KITTI 投影相机
+              </label>
+              <select
+                id="kitti-camera-role"
+                aria-describedby="kitti-camera-role-hint"
+                value={kittiCameraRole}
+                onChange={(event) => setKittiCameraRole(event.target.value)}
+                className={SELECT_CONTROL_CLASS}
               >
-                <div className="font-semibold text-foreground">
-                  {lidarPreflight.ready
-                    ? `预检通过 · ${lidarPreflight.checked_tasks} 帧`
-                    : `预检阻止 · ${lidarPreflight.issue_count} 个问题`}
-                </div>
-                {lidarPreflight.issues.slice(0, 8).map((issue, index) => (
-                  <div
-                    key={`${issue.code}-${issue.task_id ?? "global"}-${index}`}
-                    className="text-muted-foreground"
-                  >
-                    <code className="text-foreground">{issue.code}</code>
-                    {issue.task_display_id || issue.frame_key
-                      ? ` · ${issue.task_display_id ?? issue.frame_key}`
-                      : ""}
-                    {` · ${issue.message}`}
-                  </div>
-                ))}
-                {(lidarPreflight.issue_count > 8 || lidarPreflight.issues_truncated) && (
-                  <div className="text-muted-foreground">
-                    仅显示前 8 项；预检共发现 {lidarPreflight.issue_count} 项。
-                  </div>
+                <option value="" disabled hidden>
+                  请选择相机通道
+                </option>
+                {kittiCameraRole && !lidarPreflight?.camera_roles.includes(kittiCameraRole) && (
+                  <option value={kittiCameraRole} disabled hidden>
+                    已选相机通道（正在核对可用状态）
+                  </option>
                 )}
+                {(lidarPreflight?.camera_roles ?? []).map((role) => (
+                  <option key={role} value={role}>
+                    {role.replace(/^camera_/, "")}
+                  </option>
+                ))}
+              </select>
+              <p
+                id="kitti-camera-role-hint"
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                选择用于 3D 框投影到图像平面的相机通道。
+              </p>
+            </div>
+          )}
+          {needsLidarPreflight && lidarPreflightLoading && (
+            <div className="text-xs text-muted-foreground">正在核对全部点云帧…</div>
+          )}
+          {needsLidarPreflight && lidarPreflight && !lidarPreflightLoading && (
+            <div
+              className={cn(
+                "flex flex-col gap-1.5 rounded-sm border px-2.5 py-2 text-xs",
+                lidarPreflight.ready
+                  ? "border-status-positive/40 bg-status-positive-soft"
+                  : "border-status-danger/40 bg-status-danger-soft",
+              )}
+              data-testid="lidar-export-preflight"
+            >
+              <div className="font-semibold text-foreground">
+                {lidarPreflight.ready
+                  ? `预检通过 · ${lidarPreflight.checked_tasks} 帧`
+                  : `预检阻止 · ${lidarPreflight.issue_count} 个问题`}
               </div>
-            )}
-          </div>
-        )}
+              {lidarPreflight.issues.slice(0, 8).map((issue, index) => (
+                <div
+                  key={`${issue.code}-${issue.task_id ?? "global"}-${index}`}
+                  className="text-muted-foreground"
+                >
+                  <code className="font-mono text-foreground">{issue.code}</code>
+                  {issue.task_display_id || issue.frame_key
+                    ? ` · ${issue.task_display_id ?? issue.frame_key}`
+                    : ""}
+                  {` · ${issue.message}`}
+                </div>
+              ))}
+              {(lidarPreflight.issue_count > 8 || lidarPreflight.issues_truncated) && (
+                <div className="text-muted-foreground">
+                  仅显示前 8 项；预检共发现 {lidarPreflight.issue_count} 项。
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {isVideoProject && (
-        <div className="flex flex-col gap-2 rounded-md border border-border bg-muted px-3 py-2.5">
+        <section className="flex flex-col gap-2 border-t border-border pt-3">
           <label htmlFor="video-export-scope" className="text-xs font-semibold text-foreground">
             导出范围
           </label>
           <select
             id="video-export-scope"
             value={scopeMode}
-            onChange={(event) => setScopeMode(event.target.value as typeof scopeMode)}
-            className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
+            onChange={(event) => {
+              const next = event.target.value;
+              if (next === "project" || next === "task") setScopeMode(next);
+            }}
+            className={SELECT_CONTROL_CLASS}
           >
             <option value="project">整个项目</option>
             <option value="task">单个视频范围</option>
@@ -761,8 +796,11 @@ function ExportForm({
               <select
                 id="video-export-range-kind"
                 value={rangeKind}
-                onChange={(event) => setRangeKind(event.target.value as typeof rangeKind)}
-                className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next === "segments" || next === "frames") setRangeKind(next);
+                }}
+                className={SELECT_CONTROL_CLASS}
               >
                 <option value="segments">按 Segment</option>
                 <option value="frames">按帧区间</option>
@@ -775,7 +813,7 @@ function ExportForm({
                       aria-label="起始 Segment"
                       value={startSegmentId}
                       onChange={(event) => setStartSegmentId(event.target.value)}
-                      className="rounded-sm border border-border bg-card px-2 py-2 text-foreground"
+                      className={SELECT_CONTROL_CLASS}
                     >
                       {segments.map((segment) => (
                         <option key={segment.id} value={segment.id}>
@@ -790,7 +828,7 @@ function ExportForm({
                       aria-label="结束 Segment"
                       value={endSegmentId}
                       onChange={(event) => setEndSegmentId(event.target.value)}
-                      className="rounded-sm border border-border bg-card px-2 py-2 text-foreground"
+                      className={SELECT_CONTROL_CLASS}
                     >
                       {segments.map((segment) => (
                         <option key={segment.id} value={segment.id}>
@@ -811,7 +849,7 @@ function ExportForm({
                       max={maxFrame >= 0 ? maxFrame : undefined}
                       value={frameFrom}
                       onChange={(event) => setFrameFrom(event.target.value)}
-                      className="rounded-sm border border-border bg-card px-2 py-2 text-foreground"
+                      className={SELECT_CONTROL_CLASS}
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -823,7 +861,7 @@ function ExportForm({
                       max={maxFrame >= 0 ? maxFrame : undefined}
                       value={frameTo}
                       onChange={(event) => setFrameTo(event.target.value)}
-                      className="rounded-sm border border-border bg-card px-2 py-2 text-foreground"
+                      className={SELECT_CONTROL_CLASS}
                     />
                   </label>
                 </div>
@@ -834,10 +872,11 @@ function ExportForm({
               )}
             </div>
           )}
-        </div>
+        </section>
       )}
+
       {showFrameMode && (
-        <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2 border-t border-border pt-3">
           <div id="export-frame-mode-label" className="text-xs font-semibold text-foreground">
             帧模式（单选）
           </div>
@@ -875,65 +914,28 @@ function ExportForm({
               );
             })}
           </RadioGroup>
-        </div>
+        </section>
       )}
-      {targets.includes("indexed-png") && (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="indexed-overlap-policy" className="text-xs font-semibold text-foreground">
-            Indexed PNG 重叠策略
-          </label>
-          <select
-            id="indexed-overlap-policy"
-            value={indexedOverlapPolicy}
-            onChange={(event) =>
-              setIndexedOverlapPolicy(event.target.value as typeof indexedOverlapPolicy)
+
+      {formatsWithOptions.map(({ format, schema }) => (
+        <section
+          key={format.format_id}
+          data-testid={`export-format-options-${format.format_id}`}
+          className="flex flex-col gap-2 border-t border-border pt-3"
+        >
+          <div className="text-xs font-semibold text-foreground">{format.label} 选项</div>
+          <SchemaForm
+            schema={schema}
+            value={formatOptionsById[format.format_id] ?? deriveDefaults(schema)}
+            onChange={(next) =>
+              setFormatOptionsById((prev) => ({ ...prev, [format.format_id]: next }))
             }
-            className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
-          >
-            <option value="error">检测到重叠时阻止（默认）</option>
-            <option value="z_order">z-order 较高者覆盖</option>
-            <option value="larger_area">较大实例覆盖</option>
-            <option value="smaller_area">较小实例覆盖</option>
-          </select>
-        </div>
-      )}
-      {targets.some((target) => target === "davis" || target === "youtube-vos") && (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="video-overlap-policy" className="text-xs font-semibold text-foreground">
-            视频 Mask 重叠策略
-          </label>
-          <select
-            id="video-overlap-policy"
-            value={videoOverlapPolicy}
-            onChange={(event) =>
-              setVideoOverlapPolicy(event.target.value as typeof videoOverlapPolicy)
-            }
-            className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
-          >
-            <option value="error">检测到重叠时阻止（默认）</option>
-            <option value="z_order">z-order 较高者覆盖</option>
-            <option value="larger_area">较大实例覆盖</option>
-            <option value="smaller_area">较小实例覆盖</option>
-          </select>
-        </div>
-      )}
-      {targets.includes("mots") && (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="mots-frame-base" className="text-xs font-semibold text-foreground">
-            MOTS 帧号基准
-          </label>
-          <select
-            id="mots-frame-base"
-            value={motsFrameBase}
-            onChange={(event) => setMotsFrameBase(Number(event.target.value) as 0 | 1)}
-            className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground"
-          >
-            <option value={0}>0-based</option>
-            <option value={1}>1-based</option>
-          </select>
-        </div>
-      )}
-      <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted px-3 py-2.5">
+            disabled={busy}
+          />
+        </section>
+      ))}
+
+      <section className="flex flex-col gap-1.5 border-t border-border pt-3">
         <label className="flex cursor-pointer items-center gap-1.5 text-xs">
           <input
             type="checkbox"
@@ -951,16 +953,17 @@ function ExportForm({
         <div className="text-xs leading-snug text-muted-foreground">
           仅对 COCO / YOLO / Video JSON / LiDAR 标准格式生效；原生 JSON 始终包含，MOT 无此字段。
         </div>
-      </div>
+      </section>
+
       {preflight && (
         <div
           className={cn(
             "flex flex-col gap-2 rounded-md border px-3 py-2.5 text-xs",
             preflight.loss_class === "unsupported"
-              ? "border-status-danger/40 bg-status-danger/10"
+              ? "border-status-danger/40 bg-status-danger-soft"
               : preflight.loss_class === "lossy"
-                ? "border-status-caution/40 bg-status-caution/10"
-                : "border-status-success/40 bg-status-success/10",
+                ? "border-status-caution/40 bg-status-caution-soft"
+                : "border-status-positive/40 bg-status-positive-soft",
           )}
           data-testid="mask-format-preflight"
         >
@@ -972,7 +975,7 @@ function ExportForm({
                   ? "预检通过 · 有损"
                   : "预检阻止 · 不支持"}
             </span>
-            <span className="text-muted-foreground">
+            <span className="tabular-nums text-muted-foreground">
               {preflight.estimated_objects} 对象 · {preflight.estimated_files} 文件
             </span>
           </div>
@@ -983,14 +986,15 @@ function ExportForm({
             <div className="flex flex-col gap-1 text-muted-foreground">
               {preflight.losses.map((loss, index) => (
                 <div key={`${loss.code}-${index}`}>
-                  <code className="text-foreground">{loss.code}</code> · {loss.message}
+                  <code className="font-mono text-foreground">{loss.code}</code> · {loss.message}
                 </div>
               ))}
               {preflight.plans.flatMap((plan) =>
                 plan.items.flatMap((item) =>
                   item.warnings.map((warning, index) => (
                     <div key={`${item.item_id}-${warning.code}-${index}`}>
-                      <code className="text-foreground">{warning.code}</code> · {warning.message}
+                      <code className="font-mono text-foreground">{warning.code}</code> ·{" "}
+                      {warning.message}
                     </div>
                   )),
                 ),
@@ -1009,11 +1013,12 @@ function ExportForm({
           )}
         </div>
       )}
+
       <div className="flex justify-end gap-2 pt-1">
         <button
           type="button"
           onClick={onCancel}
-          className="cursor-pointer appearance-none rounded-sm border border-border bg-card px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="h-(--sc-ctrl-h-md) cursor-pointer appearance-none rounded-sm border border-border bg-card px-(--sc-ctrl-px-md) text-xs font-semibold leading-none text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           取消
         </button>
@@ -1023,17 +1028,13 @@ function ExportForm({
             busy ||
             targets.length === 0 ||
             !scopeValid ||
+            hasMissingRequiredOptions ||
             preflight?.loss_class === "unsupported" ||
-            (isLidarProject &&
-              (targets.includes("coco-multicamera") ||
-                targets.includes("kitti") ||
-                targets.includes("nuscenes")) &&
-              ((targets.includes("kitti") && !kittiCameraRole) ||
-                lidarPreflightLoading ||
-                !lidarPreflight?.ready))
+            (needsLidarCameraRole && !kittiCameraRole) ||
+            (needsLidarPreflight && (lidarPreflightLoading || !lidarPreflight?.ready))
           }
           onClick={handleExport}
-          className="cursor-pointer appearance-none rounded-sm border border-primary bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-wait disabled:opacity-60"
+          className="h-(--sc-ctrl-h-md) cursor-pointer appearance-none rounded-sm border border-primary bg-primary px-(--sc-ctrl-px-md) text-xs font-semibold leading-none text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-wait disabled:opacity-60"
         >
           {busy
             ? "检查中…"

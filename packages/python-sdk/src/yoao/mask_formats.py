@@ -7,10 +7,12 @@ from uuid import UUID
 
 import httpx
 
-from yoao._http import HttpTransport
+from yoao._http import HttpTransport, _drop_none
 from yoao.errors import APIStatusError, SDKError
 from yoao.mask_format_models import (
-    MaskFormatDescriptor,
+    FormatDescriptor,
+    FormatImportTarget,
+    MaskFormatDirection,
     MaskFormatExportPreflightRequest,
     MaskFormatExportPreflightResult,
     MaskFormatImportBatch,
@@ -30,9 +32,18 @@ class MaskFormats:
     def __init__(self, http: HttpTransport):
         self._http = http
 
-    def list(self, project_id: IdLike) -> list[MaskFormatDescriptor]:
-        resp = self._http.request("GET", f"/projects/{project_id}/mask-formats")
-        return [MaskFormatDescriptor.model_validate(item) for item in resp.json()]
+    def list(
+        self,
+        project_id: IdLike,
+        *,
+        direction: MaskFormatDirection | None = None,
+        target: FormatImportTarget | None = None,
+    ) -> list[FormatDescriptor]:
+        params = _drop_none({"direction": direction, "target": target})
+        resp = self._http.request(
+            "GET", f"/projects/{project_id}/formats", params=params or None
+        )
+        return [FormatDescriptor.model_validate(item) for item in resp.json()]
 
     def export_preflight(
         self,

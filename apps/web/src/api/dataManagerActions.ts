@@ -51,6 +51,7 @@ export interface DataManagerTaskExportPayload {
   video_overlap_policy?: "error" | "z_order" | "larger_area" | "smaller_area";
   mots_frame_base?: 0 | 1;
   lidar?: { kitti_camera_role?: string };
+  format_options?: Record<string, Record<string, unknown>>;
 }
 
 export type DataManagerTaskPreannotationPayload = Record<string, unknown> & {

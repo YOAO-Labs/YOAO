@@ -3,26 +3,37 @@ from __future__ import annotations
 import base64
 import json
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from app.modules.labeling.format_adapter_contract import (
     FORMAT_ADAPTER_PROTOCOL,
+    FormatAdapterExportRenderRequest,
     FormatAdapterImportParseRequest,
     FormatAdapterParsedItem,
     MAX_IMPORT_PAYLOAD_BYTES,
 )
 from app.modules.labeling.format_adapter_security import FormatAdapterHttpClient
 
-from app.schemas.mask_format import MaskFormatPlan, MaskFormatPlanItem
+from app.schemas.mask_format import (
+    FormatImportTarget,
+    MaskFormatPlan,
+    MaskFormatPlanItem,
+)
 from app.services.mask_formats.adapters import (
     LegacyPackagingAdapter,
     _native_import_error_code,
 )
 from app.services.mask_formats.contracts import (
+    ExportArchiveSink,
+    ExportFileEntry,
+    ExportRenderContext,
+    FormatDescriptor,
+    FormatExportHost,
     FormatHostPort,
     FormatProjectContext,
-    MaskFormatDescriptor,
+    ParsedImportBatch,
     ResolvedTaskInfo,
     StagedObject,
     canonical_digest,
@@ -76,9 +87,11 @@ def _build_native_payload_bytes(
 
 
 class RemoteFormatAdapter:
+    needs_dataset_items_cache: bool = False
+
     def __init__(
         self,
-        descriptor: MaskFormatDescriptor,
+        descriptor: FormatDescriptor,
         *,
         endpoint_url: str,
         auth_token: str,
@@ -316,6 +329,73 @@ class RemoteFormatAdapter:
             "skipped": 0,
         }
 
+    async def parse_import(
+        self,
+        host: FormatHostPort,
+        *,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        options: Mapping[str, Any],
+        target: FormatImportTarget = "predictions",
+    ) -> ParsedImportBatch:
+        del host, project, staged, options
+        raise ValueError(
+            f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+        )
+
+    async def render_export(
+        self,
+        host: FormatExportHost,
+        context: ExportRenderContext,
+        sink: ExportArchiveSink,
+    ) -> None:
+        tasks: list[dict[str, Any]] = []
+        skipped = 0
+        async for chunk in host.iter_image_tasks():
+            for task in chunk:
+                rows: list[dict[str, Any]] = []
+                for annotation in task.annotations:
+                    geometry = annotation.geometry or {}
+                    if (
+                        geometry.get("type") == "raster_mask"
+                        or annotation.has_mask_reference
+                    ):
+                        skipped += 1
+                        continue
+                    row: dict[str, Any] = {
+                        "class_name": annotation.class_name,
+                        "tool_unit_id": annotation.tool_unit_id or "bbox",
+                        "geometry": dict(geometry),
+                        "source_id": str(annotation.id),
+                    }
+                    if context.include_attributes:
+                        row["attributes"] = dict(annotation.attributes or {})
+                    rows.append(row)
+                tasks.append(
+                    {
+                        "file_path": task.file_path,
+                        "width": task.width,
+                        "height": task.height,
+                        "annotations": rows,
+                    }
+                )
+        await host.check_cancel()
+        request = FormatAdapterExportRenderRequest(
+            protocol_version=FORMAT_ADAPTER_PROTOCOL,
+            format_id=self.descriptor.format_id,
+            media_type=context.media_type,
+            options=dict(context.options),
+            classes=list(context.classes),
+            tasks=tasks,
+        )
+        response = await self._client.render_export(
+            self._endpoint_url, self._auth_token, request
+        )
+        files = [(entry.path, entry.decoded_bytes()) for entry in response.files]
+        sink.record_format_metadata({"skipped_mask_annotations": skipped})
+        for path, data in files:
+            sink.write_file(ExportFileEntry(path=path, content=data, label_count=1))
+
     async def preflight_export(
         self,
         host: FormatHostPort,
@@ -324,7 +404,9 @@ class RemoteFormatAdapter:
         scope: dict[str, Any],
         options: dict[str, Any],
     ) -> MaskFormatPlan:
-        return await LegacyPackagingAdapter(self.descriptor).preflight_export(
+        return await LegacyPackagingAdapter(
+            self.descriptor, unsupported_geometry=frozenset({"raster_mask"})
+        ).preflight_export(
             host,
             project=project,
             scope=scope,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from app.schemas.mask_format import MaskFormatCapability
+from app.schemas.mask_format import FormatImportTarget, MaskFormatDirection
 from app.services.mask_formats.contracts import MaskFormatAdapter
 
 
@@ -26,25 +26,32 @@ class MaskFormatRegistry:
         self,
         *,
         media_type: str | None = None,
-        direction: str | None = None,
+        direction: MaskFormatDirection | None = None,
+        target: FormatImportTarget | None = None,
         ui_only: bool = False,
     ) -> list[MaskFormatAdapter]:
+        if direction == "export" and target is not None:
+            raise ValueError("target filter only applies to import formats")
         rows: Iterable[MaskFormatAdapter] = self._adapters.values()
         if media_type is not None:
             rows = (row for row in rows if media_type in row.descriptor.media_types)
-        if direction is not None:
-            attr = f"{direction}_capability"
-
-            def allowed(row: MaskFormatAdapter) -> bool:
-                capability = getattr(
-                    row.descriptor, attr, MaskFormatCapability(supported=False)
+        if direction == "export":
+            rows = (
+                row
+                for row in rows
+                if row.descriptor.export_capability is not None
+                and (not ui_only or row.descriptor.export_capability.ui_visible)
+            )
+        elif direction == "import" or target is not None:
+            rows = (
+                row
+                for row in rows
+                if row.descriptor.import_capability is not None
+                and (
+                    target is None or target in row.descriptor.import_capability.targets
                 )
-                return bool(
-                    capability.supported and (not ui_only or capability.enabled_for_ui)
-                )
-
-            rows = (row for row in rows if allowed(row))
-        return sorted(rows, key=lambda row: row.descriptor.format_id)
+            )
+        return list(rows)
 
     def versions(self, format_ids: Iterable[str]) -> dict[str, dict[str, str]]:
         return {

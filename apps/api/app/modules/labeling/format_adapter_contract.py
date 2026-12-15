@@ -272,6 +272,8 @@ def validate_option_schema(schema: dict[str, Any]) -> dict[str, Any]:
     for prop_name, prop_spec in properties.items():
         if type(prop_name) is not str or not prop_name or len(prop_name) > 64:
             raise ValueError("option_schema property names must be 1..64 chars")
+        if prop_name == "overwrite":
+            raise ValueError("option_schema property 'overwrite' is reserved")
         if not isinstance(prop_spec, dict):
             raise ValueError(f"option_schema property {prop_name!r} must be an object")
         extra_prop = set(prop_spec) - _ALLOWED_PROP_KEYS
@@ -303,6 +305,70 @@ def validate_option_schema(schema: dict[str, Any]) -> dict[str, Any]:
                 "option_schema.required must reference declared properties"
             )
     return schema
+
+
+def validate_option_values(
+    schema: dict[str, Any], values: dict[str, Any]
+) -> dict[str, Any]:
+    if not isinstance(values, dict):
+        raise ValueError("option values must be an object")
+    if not schema:
+        if values:
+            raise ValueError(f"unknown options: {sorted(values)}")
+        return {}
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError("invalid option schema")
+    unknown = sorted(set(values) - set(properties))
+    if unknown:
+        raise ValueError(f"unknown options: {unknown}")
+    required = set(schema.get("required") or [])
+    cleaned: dict[str, Any] = {}
+    for prop_name, prop_spec in properties.items():
+        if prop_name in values:
+            val = values[prop_name]
+        elif "default" in prop_spec:
+            val = prop_spec["default"]
+        else:
+            if prop_name in required:
+                raise ValueError(f"missing required option: {prop_name}")
+            continue
+        if val is None:
+            if prop_name in required:
+                raise ValueError(f"missing required option: {prop_name}")
+            raise ValueError(f"option {prop_name!r} must not be null")
+        prop_type = prop_spec.get("type")
+        if prop_type == "boolean":
+            if type(val) is not bool:
+                raise ValueError(f"option {prop_name!r} must be a boolean")
+        elif prop_type == "integer":
+            if type(val) is not int:
+                raise ValueError(f"option {prop_name!r} must be an integer")
+            minimum = prop_spec.get("minimum")
+            if minimum is not None and val < minimum:
+                raise ValueError(f"option {prop_name!r} must be >= {minimum}")
+            maximum = prop_spec.get("maximum")
+            if maximum is not None and val > maximum:
+                raise ValueError(f"option {prop_name!r} must be <= {maximum}")
+        elif prop_type == "string":
+            if type(val) is not str:
+                raise ValueError(f"option {prop_name!r} must be a string")
+            min_length = prop_spec.get("minLength")
+            if min_length is not None and len(val) < min_length:
+                raise ValueError(f"option {prop_name!r} length must be >= {min_length}")
+            max_length = prop_spec.get("maxLength")
+            if max_length is not None and len(val) > max_length:
+                raise ValueError(f"option {prop_name!r} length must be <= {max_length}")
+        else:
+            raise ValueError(f"unsupported option type for {prop_name!r}")
+        if "enum" in prop_spec:
+            enum_values = prop_spec["enum"]
+            if not any(
+                type(val) is type(allowed) and val == allowed for allowed in enum_values
+            ):
+                raise ValueError(f"option {prop_name!r} must be one of {enum_values!r}")
+        cleaned[prop_name] = val
+    return cleaned
 
 
 def validate_safe_relative_path(path: str) -> str:

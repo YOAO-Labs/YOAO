@@ -92,6 +92,7 @@
 
 ### Changed
 
+- 统一标注与预测格式描述符并将前端导入导出全面改为描述符驱动：新增 `GET /api/v1/projects/{project_id}/formats`（支持 `direction=import|export` 与 `target=annotations|predictions` 筛选）替代旧 `GET /api/v1/projects/{project_id}/mask-formats`；所有 22 种内置格式与外部格式插件共用 `FormatDescriptor`（分方向 JSON Schema `options`、可接受扩展名 `accept`、分组、宿主面板、选任务导出能力 `supports_task_selection` 与 UI 可见性），`POST /projects/{id}/export`、`POST /batches/{id}/export`、`POST /projects/{id}/data-manager/tasks/export` 与 `exports:preflight` 新增按格式 `format_options` 校验透传并禁止插件选项声明保留字段 `overwrite`；前端项目导出弹窗、数据管理器选任务导出、标注导入向导与预测导入向导全部移除硬编码格式清单与按格式分支，通过 `SchemaForm` 渲染选项（含整数枚举与必填项校验）并按 `host_panels` 挂载宿主面板；后端图像导出与 COCO / YOLO / 原生 JSON 预测导入全部收口至统一格式适配器注册表（YOLO 预测替换改为仅在存在有效预测时清理旧外部预测，且支持同一 OBB 文件混含矩形与非矩形四边），同步更新 OpenAPI 快照与 Python SDK。
 - 插件市场卡片改为图标与名称并排显示，长名称可换行。开关与状态独立成行，底部操作对齐。点击能力数量或通知渠道的托管方式可查看完整能力列表。
 - 将项目「训练与血缘」、全局「设置」、项目「设置」及「Data Manager」二级子视图全面拆分为独立路由页面并移除重复顶部页内分段器（兼容旧 `?tab=` / `?section=` 查询链接自动重定向），并同步升级页面交互与视觉一致性：
   - 项目「训练与血缘」拆分为 `/projects/:id/learning/{experiments,data,models,automation}` 四个独立页面，并按统一设计系统重构训练实验、训练数据、模型与发布、自动训练、模型血缘、样本评测与主动学习等 7 个视图的页头、30px 工具栏、扁平数据表与下拉控件对比度。
@@ -181,6 +182,7 @@
 
 ### Fixed
 
+- 修复格式适配器插件声明了导出能力却无法导出的问题：图像项目的导出弹窗与数据管理器选任务导出均动态列出已启用的格式插件（如 LabelMe JSON）并通过 `SchemaForm` 填写选项（含必填项），导出预检将栅格 Mask 标记为不支持而非无损，导出作业冻结时记录插件版本与 `format_options`，执行时调用插件 `/export/render` 并把返回文件写入导出包；插件在导出期间被停用或升级、凭据或出网校验失败、返回文件与平台文件或延迟下载媒体路径冲突（含大小写折叠冲突）或超出文件数预算时，作业以明确错误码失败。插件导出暂不支持视频与点云项目，暂不携带栅格 Mask 标注（跳过数量记录在 `data_contract.json`）。
 - 修复插件市场同步官方目录后，飞书、钉钉和企业微信的个人群机器人仍显示通用铃铛的问题。它们现在与各自的官方通知插件共用图标。
 - 修复通知渠道投递 Worker（`run_notification_channel_deliveries`）未读取「系统设置 > 插件出网白名单」数据库动态覆写的问题，确保管理员在线放行的主机与明文内网列表实时生效于 Celery 投递链路。
 - 修复「模型市场 > 注册管理 > 服务池」在受管容器插件启用后单实例服务池仍处于 `enabled=false`（`pool_disabled` / 离线阻塞）以及退役或失败尝试残留孤立服务池与成员记录的问题：激活/注册插件自动启用单实例服务池，退役或撤销预留时自动移除成员并删除空池，拓扑、运行态快照、实例列表与模型目录过滤退役插件记录，并附前向迁移 `bo0557` 清理历史遗留数据。

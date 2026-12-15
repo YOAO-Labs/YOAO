@@ -524,12 +524,13 @@ async def preflight_import(
             ) from exc
     capability = adapter.descriptor.import_capability
     if (
-        not capability.supported
+        capability is None
+        or "annotations" not in capability.targets
         or (project.data_type or "image") not in adapter.descriptor.media_types
     ):
         raise MaskFormatError(
             "format_import_unsupported",
-            "format adapter does not support this project media type",
+            "format adapter does not support annotation import for this project media type",
             status_code=422,
         )
     _assert_staged_key(

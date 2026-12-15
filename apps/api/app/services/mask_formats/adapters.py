@@ -2,28 +2,57 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
+from app.modules.labeling.video_export_scope import VideoExportScope
+from app.modules.labeling.video_tracks import (
+    VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES,
+    VIDEO_TRACK_GEOMETRY_TYPES,
+)
+from app.schemas._jsonb_types import Geometry
 from app.schemas.mask_format import (
+    FormatImportTarget,
     MaskFormatCode,
     MaskFormatPlan,
     MaskFormatPlanItem,
 )
-from app.schemas.native_json import NativeJsonEnvelope, decode_native_json
-from app.services.exporting.video import (
-    VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES,
-    VIDEO_TRACK_GEOMETRY_TYPES,
+from app.schemas.native_json import (
+    NativeJsonEnvelope,
+    PredictionEntry,
+    decode_native_json,
+    read_native_json_upload,
 )
-from app.services.exporting.video_scope import VideoExportScope
 from app.services.mask_formats.contracts import (
+    ExportArchiveSink,
+    ExportRenderContext,
+    ExportRenderer,
+    FormatDescriptor,
+    FormatExportHost,
     FormatHostPort,
     FormatProjectContext,
-    MaskFormatDescriptor,
+    ImportParser,
+    ParsedImportBatch,
+    ParsedImportError,
+    ParsedImportRecord,
+    ParsedImportShape,
     StagedObject,
     canonical_digest,
 )
 from app.services.mask_formats.planning import _code, _plan, _worst_loss
+
+_GEOMETRY_ADAPTER = TypeAdapter(Geometry)
+
+VIDEO_PREDICTION_UNITS: dict[str, str] = {
+    "video_bbox": "bbox",
+    "video_track_bbox": "bbox",
+    "video_track_polygon": "region",
+    "video_track_polyline": "polyline",
+    "video_track_mask": "region",
+}
 
 
 _ALLOWED_GEOMETRY: dict[str, frozenset[str] | None] = {
@@ -79,8 +108,22 @@ _TARGET_LOSSES: dict[str, tuple[str, ...]] = {
 
 
 class LegacyPackagingAdapter:
-    def __init__(self, descriptor: MaskFormatDescriptor) -> None:
+    needs_dataset_items_cache: bool = False
+
+    def __init__(
+        self,
+        descriptor: FormatDescriptor,
+        *,
+        unsupported_geometry: frozenset[str] = frozenset(),
+        import_parser: ImportParser | None = None,
+        export_renderer: ExportRenderer | None = None,
+        needs_dataset_items_cache: bool = False,
+    ) -> None:
         self.descriptor = descriptor
+        self._unsupported_geometry = unsupported_geometry
+        self._import_parser = import_parser
+        self._export_renderer = export_renderer
+        self.needs_dataset_items_cache = needs_dataset_items_cache
 
     async def preflight_export(
         self,
@@ -101,7 +144,11 @@ class LegacyPackagingAdapter:
             unsupported = sorted(
                 geometry_type
                 for geometry_type, count in geometry_counts.items()
-                if count and allowed is not None and geometry_type not in allowed
+                if count
+                and (
+                    geometry_type in self._unsupported_geometry
+                    or (allowed is not None and geometry_type not in allowed)
+                )
             )
             losses = [_code(code) for code in target_losses]
             warnings: list[MaskFormatCode] = []
@@ -160,6 +207,39 @@ class LegacyPackagingAdapter:
     async def execute_import_item(self, *_args, **_kwargs) -> dict[str, Any]:
         raise ValueError(f"format_import_unsupported:{self.descriptor.format_id}")
 
+    async def parse_import(
+        self,
+        host: FormatHostPort,
+        *,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        options: Mapping[str, Any],
+        target: FormatImportTarget = "predictions",
+    ) -> ParsedImportBatch:
+        if self._import_parser is None:
+            raise ValueError(
+                f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+            )
+        return await self._import_parser(
+            host,
+            project=project,
+            staged=staged,
+            options=options,
+            target=target,
+        )
+
+    async def render_export(
+        self,
+        host: FormatExportHost,
+        context: ExportRenderContext,
+        sink: ExportArchiveSink,
+    ) -> None:
+        if self._export_renderer is None:
+            raise NotImplementedError(
+                f"format_export_renderer_not_implemented:{self.descriptor.format_id}"
+            )
+        await self._export_renderer(host, context, sink)
+
 
 def _native_import_error_code(reason: str) -> str:
     lowered = reason.lower()
@@ -181,7 +261,251 @@ def _native_task_subset_bytes(envelope: NativeJsonEnvelope, source_index: int) -
     ).encode("utf-8")
 
 
+def _entry_shape_sources(entry: PredictionEntry) -> list[Any]:
+    if entry.shapes is not None:
+        return entry.shapes
+    if isinstance(entry.geometry, dict):
+        return [entry.geometry]
+    return []
+
+
+def _shape_geometry(shape: dict[str, Any]) -> dict[str, Any]:
+    raw_geometry = shape.get("geometry")
+    if isinstance(raw_geometry, dict):
+        return raw_geometry
+    return shape
+
+
+def _shape_class_name(shape: dict[str, Any], entry: PredictionEntry) -> str | None:
+    raw = shape.get("class_name")
+    if isinstance(raw, str) and raw:
+        return raw
+    return entry.class_name
+
+
+def _shape_confidence(shape: dict[str, Any], entry: PredictionEntry) -> float | None:
+    raw = shape.get("confidence")
+    if raw is None:
+        return entry.confidence
+    if isinstance(raw, bool):
+        return entry.confidence
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return entry.confidence
+
+
+def _normalize_video_prediction_geometry(
+    geometry: dict[str, Any], *, frame_count: int
+) -> dict[str, Any]:
+    validated = _GEOMETRY_ADAPTER.validate_python(geometry)
+    normalized = validated.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    kind = normalized.get("type")
+    if kind not in VIDEO_PREDICTION_UNITS:
+        raise ValueError(f"unsupported video geometry kind: {kind!r}")
+
+    if kind == "video_bbox":
+        frames = [int(normalized["frame_index"])]
+    else:
+        keyframes = list(normalized.get("keyframes") or [])
+        frames = [int(keyframe["frame_index"]) for keyframe in keyframes]
+        if frames != sorted(frames) or len(frames) != len(set(frames)):
+            raise ValueError(
+                "video track keyframes must be strictly increasing and unique"
+            )
+        for keyframe in keyframes:
+            keyframe["source"] = "prediction"
+        for outside in normalized.get("outside") or []:
+            start = int(outside["from"])
+            end = int(outside["to"])
+            if start > end:
+                raise ValueError("outside range must satisfy from <= to")
+            if end >= frame_count:
+                raise ValueError(
+                    f"outside range must be within source frame_count {frame_count}"
+                )
+            outside["source"] = "prediction"
+
+    if any(frame >= frame_count for frame in frames):
+        raise ValueError(f"frame_index must be < source frame_count {frame_count}")
+    return normalized
+
+
+def _referenced_mask_digests(geometry: Mapping[str, Any]) -> list[str]:
+    kind = geometry.get("type")
+    if kind == "raster_mask":
+        mask = geometry.get("mask")
+        if isinstance(mask, Mapping):
+            digest = mask.get("sha256")
+            if isinstance(digest, str) and digest:
+                return [digest]
+        return []
+    if kind == "video_track_mask":
+        keyframes = geometry.get("keyframes")
+        if not isinstance(keyframes, list):
+            return []
+        digests: list[str] = []
+        for keyframe in keyframes:
+            if not isinstance(keyframe, Mapping):
+                continue
+            mask = keyframe.get("mask")
+            if isinstance(mask, Mapping):
+                digest = mask.get("sha256")
+                if isinstance(digest, str) and digest:
+                    digests.append(digest)
+        return digests
+    return []
+
+
 class NativeJsonAdapter(LegacyPackagingAdapter):
+    async def parse_import(
+        self,
+        host: FormatHostPort,
+        *,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        options: Mapping[str, Any],
+        target: FormatImportTarget = "predictions",
+    ) -> ParsedImportBatch:
+        del project, options
+        if target != "predictions":
+            raise ValueError(
+                f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+            )
+        if staged.size_bytes > 64 * 1024 * 1024:
+            raise ValueError("resource_budget_exceeded:max_native_json_bytes")
+        envelope = read_native_json_upload(Path(staged.local_path).read_bytes())
+
+        records: list[ParsedImportRecord] = []
+        errors: list[ParsedImportError] = []
+        skipped = 0
+        video_frame_counts: dict[uuid.UUID, int | None] = {}
+
+        for block in envelope.tasks:
+            match_dict = block.task_match.model_dump(exclude_none=True)
+            if "file_path" not in match_dict and block.file_path:
+                match_dict["file_path"] = block.file_path
+
+            if not block.predictions:
+                continue
+
+            task = await host.resolve_task(match_dict)
+            if task is None:
+                for _ in block.predictions:
+                    errors.append(
+                        ParsedImportError(
+                            task_match=match_dict,
+                            reason="task not found in project",
+                        )
+                    )
+                    skipped += 1
+                continue
+
+            for entry in block.predictions:
+                shapes: list[ParsedImportShape] = []
+                entry_had_error = False
+                for raw_shape in _entry_shape_sources(entry):
+                    if not isinstance(raw_shape, dict):
+                        errors.append(
+                            ParsedImportError(
+                                task_match=match_dict,
+                                reason="unsupported geometry kind: None",
+                            )
+                        )
+                        skipped += 1
+                        entry_had_error = True
+                        continue
+
+                    geometry = _shape_geometry(raw_shape)
+                    kind = geometry.get("type")
+                    if kind in VIDEO_PREDICTION_UNITS:
+                        try:
+                            if block.media_type != "video":
+                                raise ValueError(
+                                    "video prediction requires task block media_type=video"
+                                )
+                            if task.file_type != "video":
+                                raise ValueError(
+                                    "video prediction requires a video task and dataset item"
+                                )
+                            if task.task_id not in video_frame_counts:
+                                video_frame_counts[
+                                    task.task_id
+                                ] = await host.resolve_video_frame_count(task.task_id)
+                            frame_count = video_frame_counts[task.task_id]
+                            if frame_count is None or frame_count <= 0:
+                                raise ValueError("source video frame_count is required")
+                            geometry = _normalize_video_prediction_geometry(
+                                geometry, frame_count=frame_count
+                            )
+                        except (ValidationError, ValueError) as exc:
+                            errors.append(
+                                ParsedImportError(
+                                    task_match=match_dict,
+                                    reason=f"invalid geometry: {exc}",
+                                )
+                            )
+                            skipped += 1
+                            entry_had_error = True
+                            continue
+
+                    class_name = _shape_class_name(raw_shape, entry)
+                    if not class_name:
+                        errors.append(
+                            ParsedImportError(
+                                task_match=match_dict,
+                                reason="missing class_name",
+                            )
+                        )
+                        skipped += 1
+                        entry_had_error = True
+                        continue
+
+                    shapes.append(
+                        ParsedImportShape(
+                            class_name=class_name,
+                            geometry=geometry,
+                            confidence=_shape_confidence(raw_shape, entry),
+                            source_id=entry.external_id,
+                        )
+                    )
+
+                if not shapes:
+                    if not entry_had_error:
+                        errors.append(
+                            ParsedImportError(
+                                task_match=match_dict,
+                                reason="prediction entry has no shapes",
+                            )
+                        )
+                        skipped += 1
+                    continue
+
+                record_mask_objects = {
+                    digest: envelope.mask_objects[digest]
+                    for shape in shapes
+                    for digest in _referenced_mask_digests(shape.geometry)
+                    if digest in envelope.mask_objects
+                }
+                records.append(
+                    ParsedImportRecord(
+                        task_id=task.task_id,
+                        task_match=match_dict,
+                        shapes=tuple(shapes),
+                        score=entry.score
+                        if entry.score is not None
+                        else entry.confidence,
+                        model_version=entry.model_version,
+                        mask_objects=record_mask_objects,
+                    )
+                )
+
+        return ParsedImportBatch(
+            records=tuple(records),
+            errors=tuple(errors),
+            skipped=skipped,
+        )
+
     async def _load(self, staged: StagedObject) -> NativeJsonEnvelope:
         if staged.size_bytes > 64 * 1024 * 1024:
             raise ValueError("resource_budget_exceeded:max_native_json_bytes")

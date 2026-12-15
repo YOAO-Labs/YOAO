@@ -43,6 +43,9 @@ from app.services.labeling_annotation_transfer import (
     annotation_transfer_command,
 )
 from app.services.labeling_core_read_relations import get_core_row, task_row
+from app.services.mask_formats.image_parsers import (
+    normalize_file_stem_path as normalize_file_stem_path,
+)
 
 
 async def _transfer(db: AsyncSession, command):
@@ -53,31 +56,6 @@ async def _transfer(db: AsyncSession, command):
         if exc.detail is not None:
             detail["detail"] = exc.detail
         raise HTTPException(status_code=exc.status_code, detail=detail) from exc
-
-
-def normalize_file_stem_path(file_path: str) -> str:
-    """Normalize an external label path into a slash-separated path without ext.
-
-    YOLO labels commonly arrive as either ``labels/foo/bar.txt`` or exported
-    mirror paths like ``<project>/<dataset>/labels/foo/bar.txt``.  Matching uses
-    the original image path stem, so strip everything through the last labels/
-    component before removing the extension.
-    """
-
-    rel = file_path.replace("\\", "/").lstrip("/")
-    parts = [p for p in rel.split("/") if p and p not in (".", "..")]
-    if "labels" in parts:
-        idx = len(parts) - 1 - list(reversed(parts)).index("labels")
-        if idx < len(parts) - 1:
-            parts = parts[idx + 1 :]
-    rel = "/".join(parts)
-    if rel.lower().endswith(".txt"):
-        rel = rel[:-4]
-    elif "." in rel.rsplit("/", 1)[-1]:
-        head, _, leaf = rel.rpartition("/")
-        stem = leaf.rsplit(".", 1)[0]
-        rel = f"{head}/{stem}" if head else stem
-    return rel.strip("/")
 
 
 async def resolve_task_by_file_stem(

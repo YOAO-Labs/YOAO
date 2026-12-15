@@ -474,8 +474,8 @@ watched_tags = ["*"]
 "GET /api/v1/projects/{project_id}/data-manager/objects/{annotation_id}/location" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/data-manager/schema" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/data-manager/tracks/{track_ref}/detail" = { status = "covered" }
+"GET /api/v1/projects/{project_id}/formats" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/guide-assets/sign-url" = { status = "uncovered", reason = "not-implemented" }
-"GET /api/v1/projects/{project_id}/mask-formats" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/mask-formats/imports/{import_id}" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/mask-qc/issues" = { status = "covered" }
 "GET /api/v1/projects/{project_id}/performance/export" = { status = "covered" }
