@@ -6,15 +6,26 @@ on:
   pull_request:
     branches: [dev, "ci/**"]
   schedule:
-    - cron: "17 20 * * *"
+    - cron: "17 20 * * 0"
   workflow_dispatch:
     inputs:
       tier:
-        description: "CI tier (both tiers run the full suite during rollout)"
+        description: "CI tier (pr runs change-based selection; full runs complete suite)"
         required: true
         default: pr
         type: choice
         options: [pr, full]
+      base_ref:
+        description: "Optional base ref or SHA for manual pr-tier diff selection"
+        required: false
+        default: ""
+        type: string
+      simulate_report:
+        description: "Drill weekly failure/recovery issue lifecycle on ci/** branches only"
+        required: false
+        default: none
+        type: choice
+        options: [none, failure, recovery]
 
 permissions:
   contents: read
@@ -29,14 +40,41 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       receipt: ${{ steps.commit.outputs.receipt }}
-      e2e-matrix: ${{ steps.e2e.outputs.matrix }}
-      e2e-required: ${{ steps.e2e.outputs.required }}
-      owner-matrix: ${{ steps.owners.outputs.matrix }}
-      ml-cpu-matrix: ${{ steps.ml-cpu.outputs.matrix }}
+      tier: ${{ steps.ci.outputs.tier }}
+      mode: ${{ steps.ci.outputs.mode }}
+      run-docs: ${{ steps.ci.outputs.run-docs }}
+      run-lint: ${{ steps.ci.outputs.run-lint }}
+      lint-scope: ${{ steps.ci.outputs.lint-scope }}
+      run-web: ${{ steps.ci.outputs.run-web }}
+      run-vitest: ${{ steps.ci.outputs.run-vitest }}
+      run-plugin-sdk: ${{ steps.ci.outputs.run-plugin-sdk }}
+      run-test-minio: ${{ steps.ci.outputs.run-test-minio }}
+      run-pytest: ${{ steps.ci.outputs.run-pytest }}
+      pytest-shard-count: ${{ steps.ci.outputs.pytest-shard-count }}
+      pytest-mode: ${{ steps.ci.outputs.pytest-mode }}
+      pytest-changed-tests: ${{ steps.ci.outputs.pytest-changed-tests }}
+      run-backend-migration-checks: ${{ steps.ci.outputs.run-backend-migration-checks }}
+      run-backend-script-tests: ${{ steps.ci.outputs.run-backend-script-tests }}
+      run-worktree-tests: ${{ steps.ci.outputs.run-worktree-tests }}
+      run-examples-pytest: ${{ steps.ci.outputs.run-examples-pytest }}
+      run-python-sdk-pytest: ${{ steps.ci.outputs.run-python-sdk-pytest }}
+      run-storage-agent-tests: ${{ steps.ci.outputs.run-storage-agent-tests }}
+      run-training-executor-tests: ${{ steps.ci.outputs.run-training-executor-tests }}
+      run-owner-contract-tests: ${{ steps.ci.outputs.run-owner-contract-tests }}
+      run-ml-cpu: ${{ steps.ci.outputs.run-ml-cpu }}
+      run-e2e-build: ${{ steps.ci.outputs.run-e2e-build }}
+      run-e2e-suites: ${{ steps.ci.outputs.run-e2e-suites }}
+      run-timeline-layout: ${{ steps.ci.outputs.run-timeline-layout }}
+      vitest-matrix: ${{ steps.ci.outputs.vitest-matrix }}
+      pytest-matrix: ${{ steps.ci.outputs.pytest-matrix }}
+      owner-matrix: ${{ steps.ci.outputs.owner-matrix }}
+      ml-cpu-matrix: ${{ steps.ci.outputs.ml-cpu-matrix }}
+      e2e-matrix: ${{ steps.ci.outputs.e2e-matrix }}
+      e2e-required: ${{ steps.ci.outputs.e2e-required }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify tested commit
         id: commit
@@ -53,27 +91,48 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Select E2E suites
-        id: e2e
+      - name: Audit independent test roots
+        run: node scripts/ci/test-suite-inventory.mjs >/dev/null
+      - name: Plan CI jobs and shards
+        id: ci
         env:
-          E2E_SHADOW_PATH: ${{ runner.temp }}/e2e-shadow.json
-        run: node scripts/ci/plan-e2e-suites.mjs --full "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
-      - name: Upload complete E2E selection report
+          CI_TIER: ${{ inputs.tier || 'pr' }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          DISPATCH_BASE_REF: ${{ inputs.base_ref }}
+          PLAN_RECEIPT: ${{ steps.commit.outputs.receipt }}
+        run: |
+          diff_base=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            diff_base="$PR_BASE_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            diff_base="$PUSH_BEFORE_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            diff_base="$DISPATCH_BASE_REF"
+          fi
+          args=(
+            --event "$GITHUB_EVENT_NAME"
+            --tier "$CI_TIER"
+            --receipt "$PLAN_RECEIPT"
+            --plan-out "$RUNNER_TEMP/ci-plan.json"
+            --summary "$GITHUB_STEP_SUMMARY"
+          )
+          if [[ -n "$diff_base" ]]; then
+            args+=(--base "$diff_base")
+          fi
+          node scripts/ci/plan-ci.mjs "${args[@]}" >> "$GITHUB_OUTPUT"
+      - name: Upload CI plan artifact
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-selection-report
-          path: ${{ steps.e2e.outputs.shadow_path }}
+          name: ci-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-plan.json
           if-no-files-found: error
-      - name: Audit independent test roots
-        id: owners
-        run: node scripts/ci/test-suite-inventory.mjs --owner-matrix >> "$GITHUB_OUTPUT"
-      - name: Select ML CPU suites
-        id: ml-cpu
-        run: bash scripts/ci/run-ml-cpu-tests.sh plan all >> "$GITHUB_OUTPUT"
+          retention-days: 7
 
   docs:
     name: Docs
     needs: plan
+    if: needs.plan.outputs.run-docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +146,7 @@ jobs:
   lint:
     name: Lint
     needs: plan
+    if: needs.plan.outputs.run-lint == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,23 +165,39 @@ jobs:
       - uses: pnpm/action-setup@v4
       - name: pnpm install
         run: pnpm install --frozen-lockfile
+      - name: Workflow naming check
+        run: node scripts/checks/check-workflow-names.mjs --strict
+      - name: Prettier format check (docs scope)
+        if: needs.plan.outputs.lint-scope == 'docs'
+        run: pnpm format:prettier:check
       - name: Repository format check
+        if: needs.plan.outputs.lint-scope != 'docs'
         run: pnpm format:check
       - name: codegen (read snapshot for typecheck)
+        if: needs.plan.outputs.lint-scope != 'docs'
         working-directory: apps/web
         env:
           OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
         run: pnpm codegen
       - name: tsc --noEmit
+        if: needs.plan.outputs.lint-scope != 'docs'
         working-directory: apps/web
         run: pnpm typecheck
+      - name: Comment ratchet (docs scope)
+        if: needs.plan.outputs.lint-scope == 'docs'
+        env:
+          COMMENT_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: pnpm lint:comments
       - name: Repository lint
+        if: needs.plan.outputs.lint-scope != 'docs'
         env:
           COMMENT_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: pnpm lint
       - name: Comment ratchet regression cases
+        if: needs.plan.outputs.lint-scope != 'docs'
         run: pnpm lint:comments --test
       - name: Pre-commit checks on changed files
+        if: needs.plan.outputs.lint-scope != 'docs'
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -131,6 +207,7 @@ jobs:
           fi
           uv tool run --from pre-commit==4.6.1 pre-commit run "${scope[@]}" --hook-stage manual --show-diff-on-failure
       - name: Repository Node script tests
+        if: needs.plan.outputs.lint-scope != 'docs'
         run: node --test scripts/tests/*.test.mjs scripts/tests/test-codex-session-start.mjs
       - name: New product names
         env:
@@ -144,6 +221,7 @@ jobs:
   web:
     name: Web
     needs: plan
+    if: needs.plan.outputs.run-web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -160,6 +238,7 @@ jobs:
           OPENAPI_URL: ${{ github.workspace }}/apps/api/openapi.snapshot.json
         run: pnpm build
       - name: Test timeline layout in Chromium
+        if: needs.plan.outputs.run-timeline-layout == 'true'
         id: timeline-layout
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/video-timeline-layout.xml
@@ -182,11 +261,11 @@ jobs:
   vitest:
     name: Vitest ${{ matrix.shard }}
     needs: plan
+    if: needs.plan.outputs.run-vitest == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
+      matrix: ${{ fromJSON(needs.plan.outputs.vitest-matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -203,11 +282,22 @@ jobs:
         run: pnpm codegen
       - name: Run Vitest shard
         working-directory: apps/web
-        run: pnpm test --shard=${{ matrix.shard }}/3
+        run: >-
+          pnpm test --shard=${{ matrix.shard }}/3
+          --reporter=default --reporter=json
+          --outputFile=vitest-results-${{ matrix.shard }}.json
+      - name: Upload Vitest shard receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-results-${{ matrix.shard }}
+          path: apps/web/vitest-results-${{ matrix.shard }}.json
+          retention-days: 7
 
   plugin-sdk:
     name: Runtime wheel
     needs: plan
+    if: needs.plan.outputs.run-plugin-sdk == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -224,6 +314,7 @@ jobs:
   test-minio:
     name: MinIO
     needs: plan
+    if: needs.plan.outputs.run-test-minio == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -248,20 +339,12 @@ jobs:
 
   pytest:
     name: Pytest ${{ matrix.shard }}
-    needs: test-minio
+    needs: [plan, test-minio]
+    if: needs.plan.outputs.run-pytest == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            index: 0
-          - shard: 2
-            index: 1
-          - shard: 3
-            index: 2
-          - shard: 4
-            index: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.pytest-matrix) }}
     services:
       postgres:
         image: postgres:16
@@ -296,6 +379,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       MINIO_BUCKET: annotations
       BACKEND_MINIO_PROJECT: backend-minio-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
+      PYTEST_CHANGED_TESTS: ${{ needs.plan.outputs.pytest-changed-tests }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -330,16 +414,23 @@ jobs:
         run: uv run alembic upgrade head
       - name: Run API test shard
         working-directory: apps/api
-        run: >-
-          uv run pytest -q --durations=30 --junitxml=pytest-results.xml
-          --ignore=tests/test_gpu_membership_activation.py
-          --ignore=tests/test_gpu_backend_fence.py
-          --ignore=tests/test_gpu_rollout_control.py
-          --ignore=tests/test_gpu_plugin_admission_native.py
-          --ignore=tests/test_gpu_arbiter_proof_recovery.py
-          --ignore=tests/test_project_role_audit.py
-          --shard-index ${{ matrix.index }} --shard-count 4
-          --shard-plan tests/ci-shard-plan.json
+        run: |
+          extra_args=()
+          if [[ -n "$PYTEST_CHANGED_TESTS" ]]; then
+            extra_args+=(--include-tests "$PYTEST_CHANGED_TESTS")
+          fi
+          uv run pytest -q --durations=30 --junitxml=pytest-results.xml \
+            --ignore=tests/test_gpu_membership_activation.py \
+            --ignore=tests/test_gpu_backend_fence.py \
+            --ignore=tests/test_gpu_rollout_control.py \
+            --ignore=tests/test_gpu_plugin_admission_native.py \
+            --ignore=tests/test_gpu_arbiter_proof_recovery.py \
+            --ignore=tests/test_project_role_audit.py \
+            --shard-index "${{ matrix.index }}" \
+            --shard-count "${{ needs.plan.outputs.pytest-shard-count }}" \
+            --shard-tier "${{ needs.plan.outputs.pytest-mode }}" \
+            --shard-plan tests/ci-shard-plan.json \
+            "${extra_args[@]}"
       - name: Upload backend test results
         uses: actions/upload-artifact@v4
         if: always()
@@ -354,6 +445,7 @@ jobs:
   backend-migration-checks:
     name: API schema
     needs: plan
+    if: needs.plan.outputs.run-backend-migration-checks == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -410,6 +502,7 @@ jobs:
   backend-script-tests:
     name: Scripts
     needs: plan
+    if: needs.plan.outputs.run-backend-script-tests == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -443,7 +536,8 @@ jobs:
 
   worktree-tests:
     name: Worktree
-    needs: test-minio
+    needs: [plan, test-minio]
+    if: needs.plan.outputs.run-worktree-tests == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -565,6 +659,7 @@ jobs:
   examples-pytest:
     name: ML examples
     needs: plan
+    if: needs.plan.outputs.run-examples-pytest == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -598,7 +693,8 @@ jobs:
 
   python-sdk-pytest:
     name: Python SDK
-    needs: plugin-sdk
+    needs: [plan, plugin-sdk]
+    if: needs.plan.outputs.run-python-sdk-pytest == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -625,6 +721,7 @@ jobs:
   storage-agent-tests:
     name: Storage agent
     needs: plan
+    if: needs.plan.outputs.run-storage-agent-tests == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -651,6 +748,7 @@ jobs:
   training-executor-tests:
     name: Training executor
     needs: plan
+    if: needs.plan.outputs.run-training-executor-tests == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -675,6 +773,7 @@ jobs:
   owner-contract-tests:
     name: Owner ${{ matrix.id }}
     needs: plan
+    if: needs.plan.outputs.run-owner-contract-tests == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -707,6 +806,7 @@ jobs:
   ml-cpu:
     name: ML CPU ${{ matrix.suite }}
     needs: plan
+    if: needs.plan.outputs.run-ml-cpu == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -740,6 +840,7 @@ jobs:
   e2e-build:
     name: E2E build
     needs: plan
+    if: needs.plan.outputs.run-e2e-build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -801,6 +902,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     needs: [plan, test-minio, e2e-build]
+    if: needs.plan.outputs.run-e2e-suites == 'true'
     strategy:
       fail-fast: false
       max-parallel: 11
@@ -994,36 +1096,97 @@ jobs:
       - e2e-suites
     runs-on: ubuntu-latest
     steps:
-      - name: Require every planned job
-        env:
-          JOBS: ${{ toJSON(needs) }}
-          PLAN_RECEIPT: ${{ needs.plan.outputs.receipt }}
-        run: |
-          {
-            printf 'Tested `%s` · attempt `%s`\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT"
-            printf '| Job | Result |\n| --- | --- |\n'
-            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$JOBS"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$PLAN_RECEIPT" != "$GITHUB_SHA/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]]; then
-            echo '::error::Plan receipt missing or stale. Rerun all jobs to collect evidence for this attempt.'
-            exit 1
-          fi
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS" >/dev/null
       - uses: actions/checkout@v4
-        if: ${{ !cancelled() && needs.plan.result == 'success' }}
-      - name: Collect per-suite status artifacts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download CI plan artifact
         if: ${{ !cancelled() && needs.plan.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
+          name: ci-plan-${{ github.run_attempt }}
+          path: verdict-artifacts/plan
+      - name: Collect Vitest shard receipts
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run-vitest == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vitest-results-*
+          path: verdict-artifacts/vitest
+      - name: Collect Pytest shard receipts
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run-pytest == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-test-results-*
+          path: verdict-artifacts/pytest
+      - name: Collect per-suite E2E status artifacts
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run-e2e-suites == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
           pattern: playwright-report-*
-          path: suite-status-raw
+          path: verdict-artifacts/e2e
           merge-multiple: true
-      - name: Audit planned suites against actual results
+      - name: Evaluate fail-closed CI verdict
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          PLAN_RECEIPT: ${{ needs.plan.outputs.receipt }}
+          EXPECTED_RECEIPT: ${{ github.sha }}/${{ github.run_id }}/${{ github.run_attempt }}
+        run: |
+          set -o pipefail
+          mkdir -p verdict-artifacts/e2e/suite-status
+          printf '%s' "$JOBS" > verdict-artifacts/jobs.json
+          python3 scripts/ci/verify-ci-verdict.py \
+            --plan verdict-artifacts/plan/ci-plan.json \
+            --jobs verdict-artifacts/jobs.json \
+            --expected-receipt "$EXPECTED_RECEIPT" \
+            --plan-receipt "$PLAN_RECEIPT" \
+            --vitest-dir verdict-artifacts/vitest \
+            --pytest-dir verdict-artifacts/pytest \
+            --e2e-status-dir verdict-artifacts/e2e/suite-status \
+            --json-out verdict-artifacts/verdict.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Audit planned E2E suites against actual results
         if: ${{ !cancelled() && needs.plan.result == 'success' }}
         env:
           E2E_REQUIRED: ${{ needs.plan.outputs.e2e-required }}
         run: |
           set -o pipefail
-          jq -e 'select(.classification == "app-code" and (.suites | length > 0) and all(.suites[]; .planned == true))' \
-            <<< "$E2E_REQUIRED" > required-suites.json
-          node scripts/ci/audit-e2e-requirements.mjs required-suites.json suite-status-raw/suite-status | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p verdict-artifacts/e2e/suite-status
+          printf '%s' "$E2E_REQUIRED" > required-suites.json
+          node scripts/ci/audit-e2e-requirements.mjs required-suites.json verdict-artifacts/e2e/suite-status | tee -a "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
+    needs: [plan, verdict]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Reconcile weekly full regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIMULATE_REPORT: ${{ inputs.simulate_report || 'none' }}
+          VERDICT_RESULT: ${{ needs.verdict.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          args=(
+            --repo "$GITHUB_REPOSITORY"
+            --branch "$GITHUB_REF_NAME"
+            --head-sha "$GITHUB_SHA"
+            --run-id "$GITHUB_RUN_ID"
+            --run-attempt "$GITHUB_RUN_ATTEMPT"
+            --run-url "$RUN_URL"
+            --verdict-result "$VERDICT_RESULT"
+            --json-out "$RUNNER_TEMP/nightly-report-outcome.json"
+          )
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SIMULATE_REPORT" != none ]]; then
+            args+=(--simulate "$SIMULATE_REPORT" --allow-drill)
+          fi
+          python3 scripts/ci/nightly-report.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
