@@ -696,6 +696,7 @@ PluginAllowlistKey = Literal[
     "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",
+    "personal_notification_egress_host_allowlist",
     "plugin_catalog_source_host_allowlist",
 ]
 

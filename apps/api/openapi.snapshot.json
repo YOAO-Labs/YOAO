@@ -18244,6 +18244,103 @@
         "title": "DeployInferenceContainerPayload",
         "type": "object"
       },
+      "DeployNotificationChannelContainerPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_allowlist_host": {
+            "default": true,
+            "title": "Auto Allowlist Host",
+            "type": "boolean"
+          },
+          "catalog_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "channel_id": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Id"
+          },
+          "config_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Config Values",
+            "type": "object"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "host_port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Host Port",
+            "type": "integer"
+          },
+          "image": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image",
+            "type": "string"
+          },
+          "rate_limit_per_minute": {
+            "default": 60,
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Minute",
+            "type": "integer"
+          },
+          "secret_values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Secret Values",
+            "type": "object"
+          },
+          "source_tier": {
+            "default": "official",
+            "enum": [
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "host_port"
+        ],
+        "title": "DeployNotificationChannelContainerPayload",
+        "type": "object"
+      },
       "DetectedPluginFileOut": {
         "properties": {
           "detail": {
@@ -28681,6 +28778,28 @@
         "title": "ManageInferenceContainerPayload",
         "type": "object"
       },
+      "ManageNotificationChannelContainerPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel_id",
+          "expected_revision"
+        ],
+        "title": "ManageNotificationChannelContainerPayload",
+        "type": "object"
+      },
       "ManageablePluginInstanceOut": {
         "description": "Desensitized runtime instance projection for project_admin and super_admin.",
         "properties": {
@@ -36440,6 +36559,17 @@
             "title": "Auth Token Sha256",
             "type": "string"
           },
+          "builtin_driver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Driver"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -36519,7 +36649,8 @@
           "mode": {
             "enum": [
               "direct",
-              "managed"
+              "managed",
+              "builtin_personal"
             ],
             "title": "Mode",
             "type": "string"
@@ -36610,6 +36741,18 @@
           "channel_id": {
             "title": "Channel Id",
             "type": "string"
+          },
+          "config_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Schema"
           }
         },
         "required": [
@@ -39452,6 +39595,7 @@
               "format_adapter_allow_insecure_http_hosts",
               "notification_channel_host_allowlist",
               "notification_channel_allow_insecure_http_hosts",
+              "personal_notification_egress_host_allowlist",
               "plugin_catalog_source_host_allowlist"
             ],
             "title": "Key",
@@ -39525,6 +39669,7 @@
                 "format_adapter_allow_insecure_http_hosts",
                 "notification_channel_host_allowlist",
                 "notification_channel_allow_insecure_http_hosts",
+                "personal_notification_egress_host_allowlist",
                 "plugin_catalog_source_host_allowlist"
               ]
             },
@@ -40072,7 +40217,11 @@
               "stop_inference_container",
               "retire_inference_container",
               "onboard_trainer_container",
-              "build_plugin_image"
+              "build_plugin_image",
+              "deploy_notification_channel_container",
+              "start_notification_channel_container",
+              "stop_notification_channel_container",
+              "retire_notification_channel_container"
             ],
             "title": "Action",
             "type": "string"
@@ -40211,7 +40360,11 @@
               "stop_inference_container",
               "retire_inference_container",
               "onboard_trainer_container",
-              "build_plugin_image"
+              "build_plugin_image",
+              "deploy_notification_channel_container",
+              "start_notification_channel_container",
+              "stop_notification_channel_container",
+              "retire_notification_channel_container"
             ],
             "title": "Action",
             "type": "string"
@@ -40236,6 +40389,16 @@
               }
             ]
           },
+          "deploy_notification_channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployNotificationChannelContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expected_deployment": {
             "maxLength": 128,
             "minLength": 1,
@@ -40252,6 +40415,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ManageInferenceContainerPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manage_notification_channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageNotificationChannelContainerPayload"
               },
               {
                 "type": "null"
@@ -52545,7 +52718,11 @@
               "stop_inference_container",
               "retire_inference_container",
               "onboard_trainer_container",
-              "build_plugin_image"
+              "build_plugin_image",
+              "deploy_notification_channel_container",
+              "start_notification_channel_container",
+              "stop_notification_channel_container",
+              "retire_notification_channel_container"
             ],
             "title": "Action",
             "type": "string"
@@ -72596,11 +72773,22 @@
             "default": "zh-CN",
             "title": "Locale",
             "type": "string"
+          },
+          "secrets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets"
           }
         },
-        "required": [
-          "address"
-        ],
         "title": "UserChannelBindingUpsertIn",
         "type": "object"
       },
@@ -72615,9 +72803,25 @@
             "title": "Channel Id",
             "type": "string"
           },
+          "has_secret": {
+            "default": false,
+            "title": "Has Secret",
+            "type": "boolean"
+          },
           "locale": {
             "title": "Locale",
             "type": "string"
+          },
+          "secret_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Hint"
           },
           "updated_at": {
             "title": "Updated At",
@@ -72683,6 +72887,17 @@
             "title": "Bound",
             "type": "boolean"
           },
+          "builtin_driver": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Driver"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -72709,6 +72924,16 @@
             "title": "Display Name",
             "type": "string"
           },
+          "enabled_event_count": {
+            "default": 0,
+            "title": "Enabled Event Count",
+            "type": "integer"
+          },
+          "has_secret": {
+            "default": false,
+            "title": "Has Secret",
+            "type": "boolean"
+          },
           "homepage": {
             "anyOf": [
               {
@@ -72725,6 +72950,39 @@
             "title": "Locale",
             "type": "string"
           },
+          "mode": {
+            "default": "direct",
+            "enum": [
+              "direct",
+              "managed",
+              "builtin_personal"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "secret_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Hint"
+          },
+          "secret_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Schema"
+          },
           "source_tier": {
             "enum": [
               "official",
@@ -72740,6 +72998,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "total_event_count": {
+            "default": 0,
+            "title": "Total Event Count",
+            "type": "integer"
           },
           "updated_at": {
             "anyOf": [
@@ -117013,6 +117276,7 @@
                 "format_adapter_allow_insecure_http_hosts",
                 "notification_channel_host_allowlist",
                 "notification_channel_allow_insecure_http_hosts",
+                "personal_notification_egress_host_allowlist",
                 "plugin_catalog_source_host_allowlist"
               ],
               "title": "Key",

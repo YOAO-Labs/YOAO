@@ -427,6 +427,12 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         "notification_channel_allow_insecure_http_hosts",
         effect="通知渠道允许明文 HTTP 的私网/容器主机列表；留空强制 HTTPS。",
     ),
+    "personal_notification_egress_host_allowlist": SettingSpec(
+        "personal_notification_egress_host_allowlist",
+        "json",
+        "personal_notification_egress_host_allowlist",
+        effect="个人自定义 HTTPS Webhook / 自建 Bark 允许访问的公网域名白名单；留空拒绝自定义域名。",
+    ),
     "plugin_catalog_source_host_allowlist": SettingSpec(
         "plugin_catalog_source_host_allowlist",
         "json",
@@ -442,6 +448,7 @@ PLUGIN_ALLOWLIST_KEYS: tuple[str, ...] = (
     "format_adapter_allow_insecure_http_hosts",
     "notification_channel_host_allowlist",
     "notification_channel_allow_insecure_http_hosts",
+    "personal_notification_egress_host_allowlist",
     "plugin_catalog_source_host_allowlist",
 )
 _DEDICATED_JSON_KEYS: frozenset[str] = frozenset(

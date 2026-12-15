@@ -9,6 +9,8 @@ import { canonicalJsonSha256 } from "./pluginCanonicalHash";
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
 import { notificationChannelsApi } from "@/api/notificationChannels";
+import { notificationsApi } from "@/api/notifications";
+import { pluginSettingsApi } from "@/api/pluginSettings";
 import { adminInferencePluginsApi } from "@/api/adminInferencePlugins";
 import { adminMlIntegrationsApi } from "@/api/adminMlIntegrations";
 import { adminPluginDeploymentsApi } from "@/api/adminPluginDeployments";
@@ -73,6 +75,44 @@ describe("PluginMarketPage", () => {
       warnings: [],
     });
     vi.spyOn(notificationChannelsApi, "listUserChannels").mockResolvedValue([]);
+    vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
+    vi.spyOn(pluginSettingsApi, "get").mockResolvedValue({
+      version: "v1",
+      allowlists: [
+        {
+          key: "notification_channel_host_allowlist",
+          group: "notification_channel",
+          label: "通知渠道私网主机白名单",
+          env_var: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+          description: "",
+          entries: [],
+          deployment_default: [],
+          source: "deployment",
+          updated_at: null,
+          updated_by: null,
+        },
+        {
+          key: "notification_channel_allow_insecure_http_hosts",
+          group: "notification_channel",
+          label: "通知渠道明文 HTTP 主机",
+          env_var: "NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
+          description: "",
+          entries: [],
+          deployment_default: [],
+          source: "deployment",
+          updated_at: null,
+          updated_by: null,
+        },
+      ],
+      readiness: {
+        format_adapter_encryption_key_configured: true,
+        notification_channel_encryption_key_configured: true,
+        training_enabled: true,
+        training_heartbeat_timeout_seconds: 60,
+        notification_channel_verify_rate_limit_per_minute: 5,
+        notification_channel_sweep_interval_seconds: 10,
+      },
+    });
     vi.spyOn(adminInferencePluginsApi, "list").mockResolvedValue([]);
     vi.spyOn(adminMlIntegrationsApi, "topology").mockResolvedValue({
       pools: [],
@@ -863,7 +903,7 @@ describe("PluginMarketPage", () => {
     unmount();
     renderMarket("/plugins?plugin=yoao-feishu-dm&pTab=setup");
 
-    fireEvent.click(await screen.findByRole("button", { name: /接入通知渠道服务/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /HTTP 直连端点接入/ }));
     expect(await screen.findByLabelText("全局投递限流（次/分钟）")).toBeInTheDocument();
     expect(screen.queryByText("扩展点类型")).not.toBeInTheDocument();
 
@@ -2573,5 +2613,344 @@ describe("PluginMarketPage", () => {
     expect(await screen.findByText("当前版本尚未包含独立的安装文档")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /前往部署与启动/ }));
     expect(await screen.findByText("个人主题开关与 WCAG 2.2 对比度实测")).toBeInTheDocument();
+  });
+
+  it("hides setup tab for non-admin on notification channel and closes single-page bind + recommended events loop", async () => {
+    vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([
+      {
+        extension_point: "notification_channel",
+        plugin_id: "feishu_dm",
+        version: "1.0.0",
+        display_name: "飞书私信",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        status: "active",
+        capabilities: ["deliver", "verify_address"],
+      },
+    ]);
+    vi.spyOn(notificationChannelsApi, "listUserChannels").mockResolvedValue([
+      {
+        channel_id: "feishu_dm",
+        display_name: "飞书私信",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        status: "active",
+        capabilities: ["deliver", "verify_address"],
+        address_schema: {
+          type: "object",
+          properties: {
+            open_id: { type: "string", title: "飞书 Open ID", minLength: 4 },
+          },
+          required: ["open_id"],
+        },
+        bound: false,
+        address: null,
+        locale: "zh-CN",
+        verified_at: null,
+        updated_at: null,
+      },
+    ]);
+    const upsertSpy = vi.spyOn(notificationChannelsApi, "upsertBinding").mockResolvedValue({
+      channel_id: "feishu_dm",
+      address: { open_id: "ou_test_user" },
+      locale: "zh-CN",
+      verified_at: null,
+      updated_at: "2026-12-15T08:00:00Z",
+    });
+    const prefSpy = vi.spyOn(notificationsApi, "updatePreference").mockResolvedValue({ ok: true });
+
+    renderMarket("/plugins?plugin=yoao-feishu-dm");
+
+    expect(await screen.findByText("作用域：组织开通 · 个人自主订阅")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /部署与启动|平台接入与部署/ })).toBeNull();
+    const subscribeTab = screen.getByRole("tab", { name: /我的接收与订阅/ });
+    fireEvent.click(subscribeTab);
+
+    const openIdInput = await screen.findByLabelText(/飞书 Open ID/);
+    fireEvent.change(openIdInput, { target: { value: "ou_test_user" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存个人绑定" }));
+
+    await waitFor(() => {
+      expect(upsertSpy).toHaveBeenCalledWith("feishu_dm", {
+        address: { open_id: "ou_test_user" },
+        locale: "zh-CN",
+      });
+    });
+    await waitFor(() => {
+      expect(prefSpy).toHaveBeenCalledTimes(6);
+    });
+    expect(prefSpy).toHaveBeenCalledWith("task.rejected", {
+      external_channels: { feishu_dm: true },
+    });
+  });
+
+  it("checks encryption key readiness and offers one-click host allowlisting in NotificationChannelConnectModal", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    const updateAllowlistsSpy = vi.spyOn(pluginSettingsApi, "updateAllowlists").mockResolvedValue({
+      version: "v2",
+      allowlists: [
+        {
+          key: "notification_channel_host_allowlist",
+          group: "notification_channel",
+          label: "通知渠道私网主机白名单",
+          env_var: "NOTIFICATION_CHANNEL_HOST_ALLOWLIST",
+          description: "",
+          entries: ["notify-feishu.internal"],
+          deployment_default: [],
+          source: "database",
+          updated_at: "2026-12-15T08:00:00Z",
+          updated_by: "admin",
+        },
+        {
+          key: "notification_channel_allow_insecure_http_hosts",
+          group: "notification_channel",
+          label: "通知渠道明文 HTTP 主机",
+          env_var: "NOTIFICATION_CHANNEL_ALLOW_INSECURE_HTTP_HOSTS",
+          description: "",
+          entries: ["notify-feishu.internal"],
+          deployment_default: [],
+          source: "database",
+          updated_at: "2026-12-15T08:00:00Z",
+          updated_by: "admin",
+        },
+      ],
+      readiness: {
+        format_adapter_encryption_key_configured: true,
+        notification_channel_encryption_key_configured: true,
+        training_enabled: true,
+        training_heartbeat_timeout_seconds: 60,
+        notification_channel_verify_rate_limit_per_minute: 5,
+        notification_channel_sweep_interval_seconds: 10,
+      },
+    });
+
+    renderMarket("/plugins?register=notification_channel");
+
+    const urlInput = await screen.findByLabelText("服务基础地址");
+    fireEvent.change(urlInput, { target: { value: "http://notify-feishu.internal:8090" } });
+
+    const allowBtn = await screen.findByRole("button", { name: /一键放行该主机/ });
+    fireEvent.click(allowBtn);
+
+    await waitFor(() => {
+      expect(updateAllowlistsSpy).toHaveBeenCalledWith({
+        expected_version: "v1",
+        allowlists: {
+          notification_channel_host_allowlist: ["notify-feishu.internal"],
+          notification_channel_allow_insecure_http_hosts: ["notify-feishu.internal"],
+        },
+      });
+    });
+  });
+
+  it("submits deploy_notification_channel_container with config_values and secret_values from super_admin setup tab", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      deployment: "notif-node",
+      runner_id: "runner-notif-1",
+      endpoint_host: "10.10.0.8",
+      allowed_image_hosts: ["ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18120],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "notif-node",
+          runner_id: "runner-notif-1",
+          endpoint_host: "10.10.0.8",
+          hostname: "notif-host",
+          transport: "http",
+          online: true,
+          available: true,
+          allowed_image_hosts: ["ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18120],
+          occupied_ports: [],
+          free_ports: [18120],
+          available_gpus: [],
+          owned_installations: [],
+          requires_inspection: false,
+          last_seen_at: "2026-12-15T08:00:00Z",
+        },
+      ],
+      jobs: [],
+    });
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-notif-deploy-1",
+      action: "deploy_notification_channel_container",
+      status: "queued",
+      phase: "queued",
+      created_at: "2026-12-15T08:00:00Z",
+      updated_at: "2026-12-15T08:00:00Z",
+      deployment: "notif-node",
+      endpoint_host: "10.10.0.8",
+      events: [],
+      requires_inspection: false,
+    });
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
+      id: "job-notif-deploy-1",
+      action: "deploy_notification_channel_container",
+      status: "succeeded",
+      phase: "complete",
+      created_at: "2026-12-15T08:00:00Z",
+      updated_at: "2026-12-15T08:00:05Z",
+      deployment: "notif-node",
+      endpoint_host: "10.10.0.8",
+      events: [{ at: "2026-12-15T08:00:05Z", phase: "complete", message: "完成", kind: "success" }],
+      requires_inspection: false,
+    });
+
+    renderMarket("/plugins?plugin=yoao-feishu-dm&pTab=setup");
+
+    const openBtn = await screen.findByRole("button", { name: /宿主机容器一键部署/ });
+    fireEvent.click(openBtn);
+
+    const imgInput = await screen.findByLabelText(/容器镜像地址/);
+    fireEvent.change(imgInput, {
+      target: {
+        value: `ghcr.io/yoao-labs/yoao-feishu-dm@sha256:${"a".repeat(64)}`,
+      },
+    });
+    fireEvent.change(screen.getByLabelText(/飞书应用 App ID/), {
+      target: { value: "cli_deploy_test" },
+    });
+    fireEvent.change(screen.getByLabelText(/飞书应用 App Secret/), {
+      target: { value: "secret_deploy_test" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "一键拉起并注册渠道" }));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "deploy_notification_channel_container",
+          expected_deployment: "notif-node",
+          expected_runner_id: "runner-notif-1",
+          deploy_notification_channel: expect.objectContaining({
+            channel_id: "feishu_dm",
+            host_port: 18120,
+            auto_allowlist_host: true,
+            config_values: expect.objectContaining({ FEISHU_APP_ID: "cli_deploy_test" }),
+            secret_values: { FEISHU_APP_SECRET: "secret_deploy_test" },
+          }),
+        }),
+      );
+    });
+  });
+
+  it("supports zero-deploy personal channel secret binding and hides container deploy actions", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-anno",
+        username: "anno",
+        display_name: "标注员",
+        email: "anno@example.com",
+        role: "employee",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+    vi.spyOn(pluginsApi, "getCatalogStatus").mockResolvedValue([
+      {
+        extension_point: "notification_channel",
+        plugin_id: "personal_wxpusher",
+        version: "1.0.0",
+        display_name: "微信推送 · WxPusher（个人免部署）",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        status: "active",
+        capabilities: ["deliver", "verify_address"],
+      },
+    ]);
+    vi.spyOn(notificationChannelsApi, "listUserChannels").mockResolvedValue([
+      {
+        channel_id: "personal_wxpusher",
+        display_name: "微信推送 · WxPusher（个人免部署）",
+        description: null,
+        homepage: null,
+        source_tier: "official",
+        mode: "builtin_personal",
+        builtin_driver: "wxpusher",
+        status: "active",
+        capabilities: ["deliver", "verify_address"],
+        address_schema: {
+          type: "object",
+          required: ["uid"],
+          properties: {
+            uid: { type: "string", title: "WxPusher UID", minLength: 4 },
+          },
+        },
+        secret_schema: {
+          type: "object",
+          required: ["app_token"],
+          properties: {
+            app_token: { type: "string", title: "WxPusher AppToken", maxLength: 160 },
+          },
+        },
+        bound: false,
+        address: null,
+        has_secret: false,
+        secret_hint: null,
+        locale: "zh-CN",
+        verified_at: null,
+        updated_at: null,
+        enabled_event_count: 0,
+        total_event_count: 23,
+      },
+    ]);
+    const upsertSpy = vi.spyOn(notificationChannelsApi, "upsertBinding").mockResolvedValue({
+      channel_id: "personal_wxpusher",
+      address: { uid: "UID_anno123" },
+      has_secret: true,
+      secret_hint: "AppToken AT_****8999",
+      locale: "zh-CN",
+      verified_at: null,
+      updated_at: "2026-12-15T08:00:00Z",
+    });
+
+    renderMarket("/plugins?plugin=yoao-personal-wxpusher&pTab=subscribe");
+
+    expect(await screen.findByText("作用域：个人免部署 · 即填即用")).toBeInTheDocument();
+    const uidInput = await screen.findByLabelText(/WxPusher UID/);
+    const tokenInput = await screen.findByLabelText(/WxPusher AppToken/);
+    expect(tokenInput).toHaveAttribute("type", "password");
+
+    fireEvent.change(uidInput, { target: { value: "UID_anno123" } });
+    fireEvent.change(tokenInput, { target: { value: "AT_secretToken8999" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存个人绑定" }));
+
+    await waitFor(() => {
+      expect(upsertSpy).toHaveBeenCalledWith("personal_wxpusher", {
+        address: { uid: "UID_anno123" },
+        locale: "zh-CN",
+        secrets: { app_token: "AT_secretToken8999" },
+      });
+    });
   });
 });

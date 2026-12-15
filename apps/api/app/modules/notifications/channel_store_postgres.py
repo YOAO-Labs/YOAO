@@ -99,6 +99,20 @@ class NotificationChannelStorePostgresData:
         decoded = _decode_json(raw)
         return decoded if isinstance(decoded, dict) else None
 
+    async def open_user_binding_secret(
+        self, user_id: uuid.UUID, channel_id: str
+    ) -> dict[str, Any] | None:
+        raw = await self.session.scalar(
+            text(
+                "SELECT yoao_notifications_v1.open_user_channel_binding_secret("
+                "CAST(:user_id AS pg_catalog.uuid), "
+                "CAST(:channel_id AS pg_catalog.text))"
+            ),
+            {"user_id": str(user_id), "channel_id": channel_id},
+        )
+        decoded = _decode_json(raw)
+        return decoded if isinstance(decoded, dict) else None
+
     async def list_user_bindings(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
         raw = await self.session.scalar(
             text(

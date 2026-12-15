@@ -40,6 +40,11 @@
 
 ### Added
 
+- 优化通知渠道插件安装体验，新增受管容器一键部署、8 种纯个人免部署通知通道以及钉钉/企业微信官方插件：
+  - 插件市场拆分组织运维与个人订阅心智：非超管隐藏通知渠道「部署与启动」标签页并直接进入「我的接收与订阅」，支持单页完成绑定、测试核验与一键开启 6 项常用业务提醒，并在卡片与详情页实时展示已订阅事件数（`enabled_event_count` / `total_event_count`）；超管接入弹窗前置检查 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY` 并支持一键将私网主机加入白名单。
+  - 新增受管通知渠道容器部署动作（`deploy_notification_channel_container`、`start_notification_channel_container`、`stop_notification_channel_container`、`retire_notification_channel_container`）及 `extension.config_schema` 契约；部署队列采用加密暂存并在 Runner 领取后立即擦除明文密钥，宿主机 Runner 以 `0400` 只读密钥文件与加固非特权容器拉起插件并自动完成 `/health` 探测与平台注册。
+  - 前向 Alembic 迁移 `bo0558` 引入 `mode = 'builtin_personal'` 与每用户加密凭据存储及独立限流（`next_dispatch_at`），内置 8 种纯个人零部署公网 HTTPS 通道（飞书机器人 Webhook、钉钉机器人 Webhook、企业微信群机器人、WxPusher、Server酱、Bark iOS、Slack Incoming Webhook、自定义 HTTPS Webhook，默认种子为 `disabled`，由超管一键开启）；新增 `PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST` 仅放行自定义公网 HTTPS 域名，底层强制 IP 绑定并阻断私网、回环、云元数据与重定向。
+  - 新增官方组织级钉钉企业应用通知插件（`yoao-dingtalk-dm`）与企业微信自建应用通知插件（`yoao-wecom-dm`，兼容企业微信「微信插件」合规直达个人微信），并为 `feishu-dm` 补齐 `config_schema`。
 - 支持从官方插件仓库远程同步与更新插件目录信息（`GET /api/v1/plugins/catalog`、`POST /api/v1/plugins/catalog/sync`）：
   - 后端按配置仓库（默认 `YOAO-Labs/YOAO-Plugins`）动态发现五类扩展插件，离线校验清单、`tokens.json` 主题对比度及图标安全边界，锁定精确提交 SHA 与整包 SHA-256 并原子写入本地缓存；同时放行官方主题扩展的 `theme.light` / `theme.dark` / `wcag-aa` 能力标识。
   - 插件市场顶部与插件详情页新增「从仓库更新」/「远程更新信息」操作，支持官方目录一键远程同步与第三方 URL 插件按源地址刷新元数据，同步结果实时覆盖目录、详情页文档与全局主题宿主。
@@ -170,6 +175,7 @@
 
 ### Fixed
 
+- 修复通知渠道投递 Worker（`run_notification_channel_deliveries`）未读取「系统设置 > 插件出网白名单」数据库动态覆写的问题，确保管理员在线放行的主机与明文内网列表实时生效于 Celery 投递链路。
 - 修复「模型市场 > 注册管理 > 服务池」在受管容器插件启用后单实例服务池仍处于 `enabled=false`（`pool_disabled` / 离线阻塞）以及退役或失败尝试残留孤立服务池与成员记录的问题：激活/注册插件自动启用单实例服务池，退役或撤销预留时自动移除成员并删除空池，拓扑、运行态快照、实例列表与模型目录过滤退役插件记录，并附前向迁移 `bo0557` 清理历史遗留数据。
 - 修复「系统健康 > 性能监控」重复纳入已退役/未启用插件实例及远端受管 GPU 节点无法回退到权威宿主机归属（导致「宿主机未确认」与 GPU/容器指标缺失）的问题（附前向迁移 `bo0556`）。
 - 非 Scene 点云项目只创建单帧标注，3D 和相机视图不再显示轨迹切换。Scene 项目可在新建项目或「类别与属性」中为 3D 框和支持轨迹的相机工具分别选择「单帧与轨迹」「仅单帧」或「仅轨迹」。

@@ -1,5 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useId, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -11,13 +10,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/shadcn/ui/alert-dialog";
-import { Input } from "@/components/shadcn/ui/input";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
+import { NotificationChannelSubscriptionPanel } from "./NotificationChannelSubscriptionPanel";
 import type {
   BackendExtensionPoint,
   InstalledPluginEntry,
@@ -26,12 +24,6 @@ import type {
 } from "./pluginMarketTypes";
 
 export { GovernanceInstanceDetailModal } from "./PluginGovernanceDetailModal";
-
-const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-foreground";
-const HINT_CLASS = "mt-1 text-xs text-muted-foreground";
-const FIELD_ERROR_CLASS = "mt-1 text-xs text-status-danger";
-const SELECT_CLASS =
-  "h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground aria-invalid:border-destructive";
 
 export const EXTENSION_POINT_LABELS: Record<BackendExtensionPoint, string> = {
   inference: "推理服务",
@@ -53,59 +45,42 @@ export const STATUS_BADGE_META: Record<
   retired: { label: "已退役", variant: "default", dot: false },
 };
 
-export const RUNTIME_KIND_LABELS: Record<"direct" | "container" | "local_process", string> = {
+export const RUNTIME_KIND_LABELS: Record<
+  "direct" | "container" | "local_process" | "builtin_personal",
+  string
+> = {
   direct: "HTTP 直连",
   container: "受管容器",
   local_process: "本地隔离进程",
+  builtin_personal: "个人免部署",
 };
 
 export function NotificationChannelBindModal({
   channel,
   open,
+  enablingRecommended = false,
   onClose,
   onSaveBinding,
   onVerifyAddress,
   onUnbind,
+  onEnableRecommended,
 }: {
   channel: UserNotificationChannelRecord | null;
   open: boolean;
+  enablingRecommended?: boolean;
   onClose: () => void;
   onSaveBinding: (
     channelId: string,
     address: Record<string, string | number | boolean>,
     locale: string,
+    enableRecommended: boolean,
+    secrets?: Record<string, string>,
   ) => void;
   onVerifyAddress: (channelId: string) => void;
   onUnbind: (channelId: string) => void;
+  onEnableRecommended?: (channelId: string) => void;
 }): ReactNode {
   const formId = useId();
-  const idPrefix = useId();
-  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
-  const [locale, setLocale] = useState("zh-CN");
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [countdown, setCountdown] = useState(0);
-  const inputRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({});
-
-  useEffect(() => {
-    if (!channel || !open) return;
-    const initial: Record<string, string> = {};
-    for (const key of Object.keys(channel.address_schema.properties)) {
-      const existing = channel.address?.[key];
-      initial[key] = existing !== undefined ? String(existing) : "";
-    }
-    setDraftValues(initial);
-    setLocale(channel.locale || "zh-CN");
-    setFieldErrors({});
-    setCountdown(channel.rate_limited_seconds ?? 0);
-  }, [channel, open]);
-
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const timer = window.setInterval(() => {
-      setCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [countdown]);
 
   if (!channel) {
     return (
@@ -115,47 +90,8 @@ export function NotificationChannelBindModal({
     );
   }
 
-  const requiredSet = new Set(channel.address_schema.required ?? []);
-  const propEntries = Object.entries(channel.address_schema.properties);
   const canVerify = channel.capabilities.includes("verify_address");
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const errors: Record<string, string> = {};
-    const parsedAddress: Record<string, string | number | boolean> = {};
-
-    for (const [key, spec] of propEntries) {
-      const raw = (draftValues[key] ?? "").trim();
-      if (requiredSet.has(key) && !raw) {
-        errors[key] = `请填写${spec.title}，以便接收个人通知。`;
-        continue;
-      }
-      if (raw && spec.minLength && raw.length < spec.minLength) {
-        errors[key] = `${spec.title}至少需要 ${spec.minLength} 个字符。`;
-        continue;
-      }
-      if (spec.type === "integer" && raw) {
-        const num = Number.parseInt(raw, 10);
-        if (!Number.isFinite(num)) {
-          errors[key] = `${spec.title}须填写整数。`;
-          continue;
-        }
-        parsedAddress[key] = num;
-      } else if (raw) {
-        parsedAddress[key] = raw;
-      }
-    }
-
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      const firstKey = Object.keys(errors)[0];
-      inputRefs.current[firstKey]?.focus();
-      return;
-    }
-
-    setFieldErrors({});
-    onSaveBinding(channel.channel_id, parsedAddress, locale);
-  };
+  const rateLimited = (channel.rate_limited_seconds ?? 0) > 0;
 
   return (
     <Modal
@@ -180,11 +116,11 @@ export function NotificationChannelBindModal({
               <Button
                 type="button"
                 variant="default"
-                disabled={countdown > 0}
+                disabled={rateLimited}
                 onClick={() => onVerifyAddress(channel.channel_id)}
               >
                 <Icon name="mail" size={12} />
-                {countdown > 0 ? `重新发送验证 (${countdown}s)` : "发送测试验证"}
+                发送测试验证
               </Button>
             )}
             <Button type="submit" form={formId} variant="primary">
@@ -194,121 +130,17 @@ export function NotificationChannelBindModal({
         </div>
       }
     >
-      <form id={formId} noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={channel.bound ? "success" : "outline"} dot={channel.bound}>
-            {channel.bound ? "已绑定到我的账号" : "尚未绑定"}
-          </Badge>
-          {channel.verified_at && (
-            <Badge variant="accent">已核验可达 · {channel.verified_at}</Badge>
-          )}
-          <span className="text-xs text-muted-foreground">仅向您本人推送，不影响团队其他成员</span>
-        </div>
-
-        {countdown > 0 && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution tabular-nums"
-          >
-            <Icon name="alert-triangle" size={14} className="mt-0.5 shrink-0" />
-            <span>
-              测试验证请求触发每分钟速率限制，请在 {countdown}{" "}
-              秒后再点击「发送测试验证」，或先检查接收端消息。
-            </span>
-          </div>
-        )}
-
-        {propEntries.map(([key, spec]) => {
-          const fieldId = `${idPrefix}-${key}`;
-          const hintId = `${idPrefix}-${key}-hint`;
-          const errId = `${idPrefix}-${key}-err`;
-          const err = fieldErrors[key];
-          const describedBy = [spec.description ? hintId : null, err ? errId : null]
-            .filter(Boolean)
-            .join(" ");
-
-          return (
-            <div key={key}>
-              <label htmlFor={fieldId} className={LABEL_CLASS}>
-                {spec.title}
-                {!requiredSet.has(key) && (
-                  <span className="ml-1 font-normal text-muted-foreground">（可选）</span>
-                )}
-              </label>
-              {spec.enum ? (
-                <select
-                  id={fieldId}
-                  ref={(el) => {
-                    inputRefs.current[key] = el;
-                  }}
-                  value={draftValues[key] ?? spec.enum[0] ?? ""}
-                  aria-invalid={Boolean(err)}
-                  aria-describedby={describedBy || undefined}
-                  onChange={(e) => setDraftValues((prev) => ({ ...prev, [key]: e.target.value }))}
-                  className={SELECT_CLASS}
-                >
-                  {spec.enum.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <Input
-                  id={fieldId}
-                  ref={(el) => {
-                    inputRefs.current[key] = el;
-                  }}
-                  value={draftValues[key] ?? ""}
-                  placeholder={spec.placeholder}
-                  maxLength={spec.maxLength}
-                  aria-invalid={Boolean(err)}
-                  aria-describedby={describedBy || undefined}
-                  onChange={(e) => setDraftValues((prev) => ({ ...prev, [key]: e.target.value }))}
-                  className="font-mono"
-                />
-              )}
-              {spec.description && (
-                <p id={hintId} className={HINT_CLASS}>
-                  {spec.description}
-                </p>
-              )}
-              {err && (
-                <p id={errId} className={FIELD_ERROR_CLASS}>
-                  {err}
-                </p>
-              )}
-            </div>
-          );
-        })}
-
-        <div>
-          <label htmlFor={`${idPrefix}-locale`} className={LABEL_CLASS}>
-            消息语言
-          </label>
-          <select
-            id={`${idPrefix}-locale`}
-            value={locale}
-            onChange={(e) => setLocale(e.target.value)}
-            aria-describedby={`${idPrefix}-locale-hint`}
-            className={SELECT_CLASS}
-          >
-            <option value="zh-CN">简体中文 (zh-CN)</option>
-            <option value="en-US">English (en-US)</option>
-          </select>
-          <p id={`${idPrefix}-locale-hint`} className={HINT_CLASS}>
-            绑定完成后，可在{" "}
-            <Link
-              to="/settings?section=notifications"
-              className="text-foreground underline underline-offset-2"
-            >
-              通知偏好设置
-            </Link>{" "}
-            中按事件精细开启或关闭该外部渠道（当前已开启 {channel.enabled_event_count} /{" "}
-            {channel.total_event_count} 类事件）。
-          </p>
-        </div>
-      </form>
+      <NotificationChannelSubscriptionPanel
+        channel={channel}
+        formId={formId}
+        resetTrigger={open}
+        showInlineActions={false}
+        enablingRecommended={enablingRecommended}
+        onSaveBinding={onSaveBinding}
+        onVerifyAddress={onVerifyAddress}
+        onUnbind={onUnbind}
+        onEnableRecommended={onEnableRecommended}
+      />
     </Modal>
   );
 }

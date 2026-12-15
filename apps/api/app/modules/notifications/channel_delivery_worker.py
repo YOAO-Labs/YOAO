@@ -19,8 +19,10 @@ from .channel_crypto import (
     NotificationChannelCryptoError,
     NotificationChannelKeyNotConfigured,
     decrypt_channel_token,
+    decrypt_personal_secrets,
 )
 from .channel_http_client import NotificationChannelHttpClient
+from .personal_drivers import PersonalChannelDispatcher
 from .delivery_read import (
     PRIVATE_MIGRATION_JOB_KINDS,
     NotificationDeliveryReadData,
@@ -85,6 +87,7 @@ class NotificationChannelDeliveryWorker:
         http_client: NotificationChannelHttpClient,
         *,
         encryption_key: str,
+        personal_dispatcher: PersonalChannelDispatcher | None = None,
         worker_id: uuid.UUID | None = None,
         limit: int = 16,
         lease_seconds: int = 60,
@@ -93,6 +96,7 @@ class NotificationChannelDeliveryWorker:
         self.data = data
         self.http_client = http_client
         self.encryption_key = encryption_key
+        self.personal_dispatcher = personal_dispatcher or PersonalChannelDispatcher()
         self.worker_id = worker_id or uuid.uuid4()
         self.limit = limit
         self.lease_seconds = lease_seconds
@@ -192,6 +196,53 @@ class NotificationChannelDeliveryWorker:
         if not visible:
             return await finish("skipped", reason="access_revoked")
 
+        envelope_data = item.get("envelope_data")
+        if not isinstance(envelope_data, dict):
+            return await finish("permanent", reason="invalid_envelope_data")
+
+        try:
+            envelope = NotificationChannelEnvelope(
+                event=str(item["notification_type"]),
+                delivery_id=delivery_id,
+                occurred_at=str(item["occurred_at"]),
+                data=envelope_data,
+            )
+        except (ValidationError, ValueError):
+            return await finish("permanent", reason="invalid_delivery_request")
+
+        locale = str(item.get("locale") or "zh-CN")
+        if item.get("channel_mode") == "builtin_personal":
+            driver_id = str(item.get("builtin_driver") or "")
+            secret_cipher = item.get("binding_secret_ciphertext")
+            if not secret_cipher:
+                return await finish("skipped", reason="binding_secret_missing")
+            try:
+                personal_secrets = decrypt_personal_secrets(
+                    secret_cipher, self.encryption_key
+                )
+            except (
+                NotificationChannelKeyNotConfigured,
+                NotificationChannelCryptoError,
+            ):
+                return await finish(
+                    "retryable",
+                    reason="channel_key_unavailable",
+                    retry_after_seconds=60,
+                )
+            outcome = await self.personal_dispatcher.deliver(
+                driver_id=driver_id,
+                envelope=envelope,
+                address=recipient_address,
+                secrets=personal_secrets,
+                locale=locale,
+            )
+            return await finish(
+                outcome.outcome,
+                reason=outcome.reason,
+                provider_message_id=outcome.provider_message_id,
+                retry_after_seconds=outcome.retry_after_seconds,
+            )
+
         ciphertext = item.get("auth_token_ciphertext")
         try:
             token = decrypt_channel_token(ciphertext, self.encryption_key)
@@ -202,21 +253,12 @@ class NotificationChannelDeliveryWorker:
                 retry_after_seconds=60,
             )
 
-        envelope_data = item.get("envelope_data")
-        if not isinstance(envelope_data, dict):
-            return await finish("permanent", reason="invalid_envelope_data")
-
         try:
             request = ChannelDeliverRequest(
                 channel_id=str(item["channel_id"]),
-                envelope=NotificationChannelEnvelope(
-                    event=str(item["notification_type"]),
-                    delivery_id=delivery_id,
-                    occurred_at=str(item["occurred_at"]),
-                    data=envelope_data,
-                ),
+                envelope=envelope,
                 recipient_address=recipient_address,
-                locale=str(item.get("locale") or "zh-CN"),
+                locale=locale,
             )
         except (ValidationError, ValueError):
             return await finish("permanent", reason="invalid_delivery_request")

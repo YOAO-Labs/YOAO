@@ -46,7 +46,12 @@ export type PluginScopeTier = "personal" | "project" | "platform";
 
 export type PluginSourceTier = "official" | "third_party";
 
-export type PluginRuntimeKind = "frontend" | "direct" | "container" | "local_process";
+export type PluginRuntimeKind =
+  | "frontend"
+  | "direct"
+  | "container"
+  | "local_process"
+  | "builtin_personal";
 
 export type NormalizedLifecycleGroup = "active" | "pending_gate" | "disabled" | "retired";
 
@@ -161,7 +166,8 @@ export interface NotificationChannelAdminRecord {
   description: string | null;
   homepage: string | null;
   source_tier: PluginSourceTier;
-  mode: "direct" | "managed";
+  mode: "direct" | "managed" | "builtin_personal";
+  builtin_driver?: string | null;
   status: "prepared" | "active" | "disabled" | "retired";
   revision: number;
   endpoint_url: string;
@@ -180,11 +186,16 @@ export interface UserNotificationChannelRecord {
   description: string | null;
   homepage: string | null;
   source_tier: PluginSourceTier;
+  mode?: "direct" | "managed" | "builtin_personal";
+  builtin_driver?: string | null;
   status: "active" | "disabled";
   capabilities: readonly string[];
   address_schema: NotificationAddressSchema;
+  secret_schema?: NotificationAddressSchema | null;
   bound: boolean;
   address: Readonly<Record<string, string | number | boolean>> | null;
+  has_secret?: boolean;
+  secret_hint?: string | null;
   locale: string;
   verified_at: string | null;
   updated_at: string | null;
@@ -323,6 +334,7 @@ export type StaticCatalogPluginManifest =
         extensionPoint: BackendExtensionPoint;
         matchPluginIds: readonly string[];
         supportsWebDirectRegistration: boolean;
+        builtinPersonalChannel?: boolean;
         cliInstallCommand?: string;
         allowlistSettingHint?: string;
         projectActionLabel?: string;
@@ -650,6 +662,7 @@ export function normalizeInstalledPlugins(input: {
   }
 
   for (const ch of input.channels) {
+    const isPersonalBuiltin = ch.mode === "builtin_personal";
     entries.push({
       uid: `notification_channel:${ch.channel_id}`,
       extensionPoint: "notification_channel",
@@ -662,16 +675,22 @@ export function normalizeInstalledPlugins(input: {
       publisher: ch.source_tier === "official" ? "YOAO Labs" : "企业自建集成",
       license: "MIT",
       sourceTier: ch.source_tier,
-      runtimeKind: ch.mode === "managed" ? "container" : "direct",
+      runtimeKind: isPersonalBuiltin
+        ? "builtin_personal"
+        : ch.mode === "managed"
+          ? "container"
+          : "direct",
       rawStatus: ch.status,
       lifecycleGroup: toLifecycleGroup(ch.status),
       revision: ch.revision,
       protocolVersion: ch.protocol_version,
       capabilities: ch.capabilities,
       artifact: null,
-      gateSummary: `限流 ${ch.rate_limit_per_minute} 次/分 · ${
-        ch.capabilities.includes("verify_address") ? "支持投递与地址验证" : "仅单向投递"
-      }`,
+      gateSummary: isPersonalBuiltin
+        ? `个人免部署 · 每用户限流 ${Math.min(ch.rate_limit_per_minute, 20)} 次/分 · 仅公网 HTTPS`
+        : `限流 ${ch.rate_limit_per_minute} 次/分 · ${
+            ch.capabilities.includes("verify_address") ? "支持投递与地址验证" : "仅单向投递"
+          }`,
       needsAttention: ch.consecutive_auth_errors > 0 && ch.status !== "retired",
       attentionBadge:
         ch.consecutive_auth_errors > 0 && ch.status !== "retired"
@@ -739,11 +758,16 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginCatalogView = "catalog" | "enabled";
-export type PluginDetailTab = "readme" | "install" | "manifest" | "setup";
+export type PluginDetailTab = "readme" | "install" | "manifest" | "subscribe" | "setup";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
 export type SourceTierFilter = "all" | PluginSourceTier;
-export type RuntimeModeFilter = "all" | "direct" | "container" | "local_process";
+export type RuntimeModeFilter =
+  | "all"
+  | "direct"
+  | "container"
+  | "local_process"
+  | "builtin_personal";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
 
 export interface PluginMarketUrlState {
@@ -784,7 +808,13 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
 
 const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
 const VALID_CATALOG_VIEWS: readonly PluginCatalogView[] = ["catalog", "enabled"];
-const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "install", "manifest", "setup"];
+const VALID_DETAIL_TABS: readonly PluginDetailTab[] = [
+  "readme",
+  "install",
+  "manifest",
+  "subscribe",
+  "setup",
+];
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
   "ui_theme",
@@ -802,7 +832,13 @@ const VALID_EXTS: readonly GovernanceExtensionFilter[] = [
   "notification_channel",
 ];
 const VALID_TIERS: readonly SourceTierFilter[] = ["all", "official", "third_party"];
-const VALID_MODES: readonly RuntimeModeFilter[] = ["all", "direct", "container", "local_process"];
+const VALID_MODES: readonly RuntimeModeFilter[] = [
+  "all",
+  "direct",
+  "container",
+  "local_process",
+  "builtin_personal",
+];
 const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "all",
   "active",
@@ -882,6 +918,18 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     return next;
   },
 };
+
+export const RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS: readonly {
+  type: string;
+  label: string;
+}[] = [
+  { type: "task.rejected", label: "任务被退回" },
+  { type: "batch.rejected", label: "批次被驳回" },
+  { type: "feedback.comment_mentioned", label: "任务留言 @ 提及" },
+  { type: "annotation.comment_mentioned", label: "标注评论 @ 提及" },
+  { type: "export.ready", label: "导出完成" },
+  { type: "export.failed", label: "导出失败" },
+];
 
 export interface PluginMarketActor {
   role: PlatformRole;

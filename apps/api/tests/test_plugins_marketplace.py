@@ -1846,3 +1846,130 @@ def test_custom_theme_plugin_preference_accepts_bilingual_docs_and_legacy_payloa
     oversized = {**_valid_theme_entry(), "install_markdown_en": "x" * 65537}
     with pytest.raises(PreferenceValidationError):
         patch_preferences({}, {"ui": {"custom_url_plugins": [oversized]}})
+
+
+@pytest.mark.asyncio
+async def test_notification_channel_delivery_worker_loads_db_allowlists(monkeypatch):
+    from contextlib import asynccontextmanager
+    from app.services import notification_channel_delivery as delivery_mod
+    from app.services import plugin_egress_settings as egress_mod
+    from app.services.system_settings_service import SystemSettingsService
+
+    captured: dict[str, object] = {}
+
+    @asynccontextmanager
+    async def fake_session_factory():
+        yield object()
+
+    async def fake_get_allowlists(_db):
+        return (["notify-gw.internal"], ["notify-gw.internal"])
+
+    async def fake_get_personal_allowlist(_db):
+        return ["hooks.example.com"]
+
+    async def fake_frontend_base(_db):
+        return "https://yoao.example.com"
+
+    def fake_build_client(*, host_allowlist=None, allow_insecure_http_hosts=None):
+        captured["host_allowlist"] = list(host_allowlist or [])
+        captured["allow_insecure_http_hosts"] = list(allow_insecure_http_hosts or [])
+        return object()
+
+    class FakeWorker:
+        def __init__(
+            self, data, http_client, *, encryption_key, personal_dispatcher=None
+        ):
+            captured["encryption_key"] = encryption_key
+            captured["personal_allowlist"] = (
+                list(personal_dispatcher._custom_egress_allowlist)
+                if personal_dispatcher is not None
+                else []
+            )
+
+        async def run_once(self):
+            return {"claimed": 0, "delivered": 0}
+
+    monkeypatch.setattr(
+        egress_mod, "get_notification_channel_allowlists", fake_get_allowlists
+    )
+    monkeypatch.setattr(
+        egress_mod,
+        "get_personal_notification_egress_allowlist",
+        fake_get_personal_allowlist,
+    )
+    monkeypatch.setattr(SystemSettingsService, "frontend_base_url", fake_frontend_base)
+    monkeypatch.setattr(delivery_mod, "build_channel_http_client", fake_build_client)
+    monkeypatch.setattr(delivery_mod, "NotificationChannelDeliveryWorker", FakeWorker)
+    monkeypatch.setattr(
+        delivery_mod, "optional_notification_secret", lambda *_args: None
+    )
+
+    result = await delivery_mod.run_notification_channel_deliveries(
+        session_factory=fake_session_factory
+    )
+    assert result == {"claimed": 0, "delivered": 0}
+    assert captured["host_allowlist"] == ["notify-gw.internal"]
+    assert captured["allow_insecure_http_hosts"] == ["notify-gw.internal"]
+    assert captured["personal_allowlist"] == ["hooks.example.com"]
+
+
+@pytest.mark.asyncio
+async def test_list_user_notification_channels_includes_enabled_event_counts(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    import uuid
+    from app.api.v1 import notification_channels as nc_api
+
+    class FakeStore:
+        def __init__(self, _db):
+            pass
+
+        async def list_user_bindings(self, _user_id):
+            return [
+                {
+                    "channel_id": "feishu_dm",
+                    "display_name": "飞书私信",
+                    "description": None,
+                    "homepage": None,
+                    "source_tier": "official",
+                    "status": "active",
+                    "capabilities": ["deliver", "verify_address"],
+                    "address_schema": {
+                        "type": "object",
+                        "properties": {
+                            "open_id": {"type": "string", "title": "Open ID"}
+                        },
+                        "required": ["open_id"],
+                        "additionalProperties": False,
+                    },
+                    "bound": True,
+                    "address": {"open_id": "ou_12345"},
+                    "locale": "zh-CN",
+                    "verified_at": None,
+                    "updated_at": None,
+                }
+            ]
+
+    class FakeNotificationService:
+        def __init__(self, _db):
+            pass
+
+        async def get_preferences(self, _user_id):
+            return [
+                {"type": "task.rejected", "external_channels": {"feishu_dm": True}},
+                {"type": "batch.rejected", "external_channels": {"feishu_dm": True}},
+                {"type": "export.ready", "external_channels": {"feishu_dm": False}},
+                {"type": "user.deactivation_requested", "external_channels": {}},
+            ]
+
+    monkeypatch.setattr(nc_api, "NotificationChannelStorePostgresData", FakeStore)
+    monkeypatch.setattr(nc_api, "NotificationService", FakeNotificationService)
+
+    out = await nc_api.list_user_notification_channels(
+        db=object(), user=SimpleNamespace(id=uuid.uuid4())
+    )
+    assert len(out.items) == 1
+    assert out.items[0].channel_id == "feishu_dm"
+    assert out.items[0].enabled_event_count == 2
+    assert out.items[0].total_event_count == 3

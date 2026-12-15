@@ -191,7 +191,11 @@ function AllowlistEditorBlock({
             disabled={pending}
             aria-invalid={Boolean(draftError)}
             placeholder={
-              allowLoopback ? "127.0.0.1 或 localhost" : "10.0.3.0/24 或 plugin.internal.corp"
+              allowLoopback
+                ? "127.0.0.1 或 localhost"
+                : item.key === "personal_notification_egress_host_allowlist"
+                  ? "hooks.example.com 或 bark.example.com"
+                  : "10.0.3.0/24 或 plugin.internal.corp"
             }
             onChange={(e) => {
               setDraft(e.target.value);

@@ -1340,7 +1340,6 @@ async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
     from httpx import ASGITransport, AsyncClient
 
     from app.api.v1 import admin_plugin_deployments as deploy_api
-    from app.db.enums import UserRole
     from app.deps import get_current_user, get_db
     from app.services.identity_contracts import IdentityActorFacts
 
@@ -1423,7 +1422,7 @@ async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
             id=uuid4(),
             name="admin",
             email="admin@example.com",
-            role=UserRole.SUPER_ADMIN.value,
+            role="super_admin",
             is_active=True,
         )
 
@@ -1463,3 +1462,437 @@ async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
 
     remaining_ids = [job["id"] for job in store.jobs()]
     assert remaining_ids == [locked_job["id"]]
+
+
+def test_notification_channel_config_schema_validation():
+    from app.modules.notifications.channel_contract import validate_config_schema
+
+    valid = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["app_id", "app_secret"],
+        "properties": {
+            "app_id": {
+                "type": "string",
+                "title": "App ID",
+                "env": "FEISHU_APP_ID",
+                "minLength": 4,
+            },
+            "app_secret": {
+                "type": "string",
+                "title": "App Secret",
+                "env": "FEISHU_APP_SECRET",
+                "secret": True,
+                "file_env": "FEISHU_APP_SECRET_FILE",
+            },
+            "public_url": {
+                "type": "string",
+                "title": "Public URL",
+                "env": "YOAO_PUBLIC_BASE_URL",
+                "default_from_host": "public_base_url",
+            },
+        },
+    }
+    normalized = validate_config_schema(valid)
+    assert normalized["required"] == ["app_id", "app_secret"]
+    assert (
+        normalized["properties"]["app_secret"]["file_env"] == "FEISHU_APP_SECRET_FILE"
+    )
+
+    for bad_env in [
+        "PATH",
+        "NODE_OPTIONS",
+        "YOAO_CHANNEL_AUTH_TOKEN",
+        "LD_PRELOAD",
+        "HTTPS_PROXY",
+    ]:
+        bad = {
+            "type": "object",
+            "properties": {"x": {"type": "string", "title": "Bad", "env": bad_env}},
+        }
+        with pytest.raises(ValueError):
+            validate_config_schema(bad)
+
+    with pytest.raises(ValueError):
+        validate_config_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "x": {
+                        "type": "string",
+                        "title": "Regex",
+                        "env": "FOO_BAR",
+                        "pattern": "^a+$",
+                    }
+                },
+            }
+        )
+
+    with pytest.raises(ValueError, match="_FILE"):
+        validate_config_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "x": {
+                        "type": "string",
+                        "title": "Secret",
+                        "env": "FOO_SECRET",
+                        "secret": True,
+                        "file_env": "FOO_BAD_NAME",
+                    }
+                },
+            }
+        )
+
+
+def test_notification_channel_deploy_queue_encrypts_and_wipes_secrets(
+    tmp_path, monkeypatch
+):
+    from cryptography.fernet import Fernet
+
+    from app.services import notification_channel_delivery as delivery_mod
+
+    fernet_key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: fernet_key)
+
+    queue_dir = tmp_path / "notif-queue"
+    store = PluginDeployJobStore(queue_dir)
+    _write_heartbeat(
+        store, deployment="node-notif", runner_id="runner-n1", allowed_ports=[18120]
+    )
+
+    valid_img = f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'c' * 64}"
+    secret_plain = "super-sensitive-feishu-app-secret-999"
+
+    job = store.reserve(
+        action="deploy_notification_channel_container",
+        payload={
+            "catalog_id": "yoao-feishu-dm",
+            "channel_id": "feishu_dm",
+            "display_name": "飞书企业自建应用",
+            "image": valid_img,
+            "host_port": 18120,
+            "rate_limit_per_minute": 60,
+            "source_tier": "official",
+            "auto_allowlist_host": True,
+            "config_values": {"FEISHU_APP_ID": "cli_123456"},
+            "secret_values": {"FEISHU_APP_SECRET": secret_plain},
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="node-notif",
+        expected_runner_id="runner-n1",
+    )
+    store.publish(job["id"])
+
+    on_disk = (queue_dir / f"{job['id']}.json").read_text(encoding="utf-8")
+    assert secret_plain not in on_disk
+    assert "encrypted_secrets" in on_disk
+    assert job["request_summary"]["configured_secret_keys"] == ["FEISHU_APP_SECRET"]
+    assert "secret_values" not in job["request_summary"]
+
+    public_status = json.dumps(store.status())
+    assert secret_plain not in public_status
+    assert "encrypted_secrets" not in public_status
+
+    claimed = store.claim_next_job(deployment="node-notif", runner_id="runner-n1")
+    assert claimed is not None
+    assert claimed["payload"]["secret_values"] == {"FEISHU_APP_SECRET": secret_plain}
+    assert "encrypted_secrets" not in claimed["payload"]
+
+    after_claim_disk = (queue_dir / f"{job['id']}.json").read_text(encoding="utf-8")
+    assert secret_plain not in after_claim_disk
+    assert "encrypted_secrets" not in after_claim_disk
+
+
+@pytest.mark.asyncio
+async def test_notification_channel_deploy_api_auto_allowlists_and_enforces_encryption_key(
+    tmp_path, monkeypatch
+):
+    from cryptography.fernet import Fernet
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.deps import get_current_user, get_db
+    from app.services import notification_channel_delivery as delivery_mod
+    from app.services.identity_contracts import IdentityActorFacts
+
+    queue_dir = tmp_path / "notif-api-queue"
+    store = PluginDeployJobStore(queue_dir)
+    store.write(
+        "heartbeat.json",
+        {
+            "timestamp": time.time(),
+            "deployment": "notif-node",
+            "runner_id": "runner-notif",
+            "endpoint_host": "10.20.30.40",
+            "allowed_image_hosts": ["ghcr.io"],
+            "docker_network": "yoao-plugins",
+            "allowed_ports": [18130],
+            "available_gpus": [],
+            "owned_installations": [],
+        },
+    )
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    from app.services import plugin_egress_settings as egress_mod
+    from app.services.system_settings_service import SystemSettingsService
+
+    allowlist_updates: list[dict] = []
+    audit_events: list[dict] = []
+
+    async def fake_audit(*_args, **kwargs):
+        audit_events.append(kwargs)
+
+    monkeypatch.setattr(deploy_api.AuditService, "log", fake_audit)
+
+    async def fake_get_allowlists(_db):
+        return ((), ())
+
+    async def fake_sys_set_many(_db, updates, _actor_id, **_kwargs):
+        allowlist_updates.append(dict(updates))
+        return {}
+
+    monkeypatch.setattr(
+        egress_mod, "get_notification_channel_allowlists", fake_get_allowlists
+    )
+    monkeypatch.setattr(SystemSettingsService, "set_many", fake_sys_set_many)
+
+    class FakeDB:
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    async def fake_db():
+        yield FakeDB()
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=uuid4(),
+            name="admin",
+            email="admin@example.com",
+            role="super_admin",
+            is_active=True,
+        )
+
+    app = FastAPI()
+    app.include_router(deploy_api.router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = fake_user
+
+    valid_img = f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'d' * 64}"
+    body = {
+        "action": "deploy_notification_channel_container",
+        "expected_deployment": "notif-node",
+        "expected_runner_id": "runner-notif",
+        "deploy_notification_channel": {
+            "catalog_id": "yoao-feishu-dm",
+            "channel_id": "feishu_dm",
+            "display_name": "飞书通知",
+            "image": valid_img,
+            "host_port": 18130,
+            "rate_limit_per_minute": 60,
+            "auto_allowlist_host": True,
+            "config_values": {"FEISHU_APP_ID": "cli_abc"},
+            "secret_values": {"FEISHU_APP_SECRET": "top-secret-val"},
+        },
+    }
+
+    monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: "")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp_missing = await client.post(
+            "/api/v1/admin/plugin-deployments/jobs", json=body
+        )
+        assert resp_missing.status_code == 503
+
+        fernet_key = Fernet.generate_key().decode("ascii")
+        monkeypatch.setattr(delivery_mod, "channel_encryption_key", lambda: fernet_key)
+
+        resp_ok = await client.post("/api/v1/admin/plugin-deployments/jobs", json=body)
+        assert resp_ok.status_code == 202
+        out = resp_ok.json()
+        assert out["action"] == "deploy_notification_channel_container"
+        assert "top-secret-val" not in json.dumps(out)
+
+    assert allowlist_updates == [
+        {
+            "notification_channel_host_allowlist": ["10.20.30.40"],
+            "notification_channel_allow_insecure_http_hosts": ["10.20.30.40"],
+        }
+    ]
+    assert "top-secret-val" not in json.dumps(audit_events, default=str)
+
+
+def test_runner_deploy_and_manage_notification_channel_container(tmp_path, monkeypatch):
+    import httpx
+    import subprocess
+
+    runner_mod = _load_runner_module()
+    state_root = tmp_path / "runner-state"
+    queue_dir = tmp_path / "runner-queue"
+    store = PluginDeployJobStore(queue_dir)
+    store.prepare()
+
+    docker_cmds: list[list[str]] = []
+    api_calls: list[tuple[str, dict | None]] = []
+
+    manifest_doc = {
+        "plugin_id": "yoao-feishu-dm",
+        "version": "1.0.0",
+        "extension_point": "notification_channel",
+        "resource": {"memory_mb": 128},
+        "extension": {
+            "channel_id": "feishu_dm",
+            "config_schema": {
+                "type": "object",
+                "properties": {
+                    "app_id": {
+                        "type": "string",
+                        "title": "App ID",
+                        "env": "FEISHU_APP_ID",
+                    },
+                    "app_secret": {
+                        "type": "string",
+                        "title": "App Secret",
+                        "env": "FEISHU_APP_SECRET",
+                        "secret": True,
+                        "file_env": "FEISHU_APP_SECRET_FILE",
+                    },
+                },
+            },
+        },
+    }
+    inspect_output = json.dumps(
+        [{"Config": {"Labels": {"io.yoao.plugin.manifest": json.dumps(manifest_doc)}}}]
+    )
+
+    monkeypatch.setattr(
+        runner_mod,
+        "_stream_command",
+        lambda cmd, **_kwargs: (docker_cmds.append(list(cmd)), "")[1],
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda cmd, **_kwargs: (docker_cmds.append(list(cmd)), inspect_output)[1],
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_kwargs: (
+            docker_cmds.append(list(cmd)),
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+        )[1],
+    )
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda _url, **_kwargs: SimpleNamespace(
+            status_code=200, json=lambda: {"status": "ok"}
+        ),
+    )
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="node-a",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["ghcr.io"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18140],
+        endpoint_host="10.10.10.5",
+        available_gpus=[],
+    )
+
+    def fake_notif_post(path, body=None):
+        api_calls.append((path, body))
+        if path == "/api/v1/admin/notification-channels":
+            return {"channel_id": "feishu_dm", "revision": 1, "status": "active"}
+        if path.endswith("/disable"):
+            return {"channel_id": "feishu_dm", "revision": 2, "status": "disabled"}
+        if path.endswith("/retire"):
+            return {"channel_id": "feishu_dm", "revision": 3, "status": "retired"}
+        return {"channel_id": "feishu_dm", "revision": 2, "status": "active"}
+
+    monkeypatch.setattr(runner, "_notification_channel_api_post", fake_notif_post)
+
+    class _NoopReporter:
+        def event(self, *_args, **_kwargs):
+            return None
+
+        def log(self, *_args, **_kwargs):
+            return None
+
+    reporter = _NoopReporter()
+    job = {
+        "id": str(uuid4()),
+        "action": "deploy_notification_channel_container",
+        "payload": {
+            "channel_id": "feishu_dm",
+            "display_name": "飞书通知",
+            "image": f"ghcr.io/yoao-labs/yoao-feishu-dm@sha256:{'e' * 64}",
+            "host_port": 18140,
+            "rate_limit_per_minute": 60,
+            "source_tier": "official",
+            "config_values": {"FEISHU_APP_ID": "cli_1"},
+            "secret_values": {"FEISHU_APP_SECRET": "very-secret-feishu"},
+        },
+        "events": [],
+    }
+
+    result = runner._deploy_notification_channel_container(job, reporter)
+    assert result["channel_id"] == "feishu_dm"
+    assert result["endpoint_url"] == "http://10.10.10.5:18140"
+
+    secrets_dir = state_root / "notification-channels" / "feishu_dm" / "secrets"
+    secret_file = secrets_dir / "FEISHU_APP_SECRET"
+    assert secret_file.exists()
+    assert stat.S_IMODE(os.lstat(secret_file).st_mode) == 0o400
+    assert secret_file.read_text(encoding="utf-8") == "very-secret-feishu"
+
+    run_cmd = next(cmd for cmd in docker_cmds if "run" in cmd)
+    assert "--read-only" in run_cmd
+    assert "--cap-drop" in run_cmd
+    assert "ALL" in run_cmd
+    assert "FEISHU_APP_SECRET_FILE=/run/secrets/FEISHU_APP_SECRET" in run_cmd
+    assert "very-secret-feishu" not in " ".join(run_cmd)
+
+    receipt_text = (
+        state_root / "notification-channels" / "feishu_dm" / "receipt.json"
+    ).read_text(encoding="utf-8")
+    assert "very-secret-feishu" not in receipt_text
+
+    owned = list(runner.discover_owned_notification_channels().keys())
+    assert owned == ["notification_channel:feishu_dm"]
+
+    stop_res = runner._manage_notification_channel_container(
+        {
+            "id": str(uuid4()),
+            "action": "stop_notification_channel_container",
+            "payload": {"channel_id": "feishu_dm", "expected_revision": 1},
+            "events": [],
+        },
+        reporter,
+        op="stop",
+    )
+    assert stop_res["status"] == "disabled"
+
+    retire_res = runner._manage_notification_channel_container(
+        {
+            "id": str(uuid4()),
+            "action": "retire_notification_channel_container",
+            "payload": {"channel_id": "feishu_dm", "expected_revision": 2},
+            "events": [],
+        },
+        reporter,
+        op="retire",
+    )
+    assert retire_res["status"] == "retired"
+    assert not secrets_dir.exists()
+    assert list(runner.discover_owned_notification_channels().keys()) == []

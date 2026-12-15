@@ -32,7 +32,12 @@ import { useElementStyle } from "@/components/ui/useElementStyle";
 
 import type { Diagnostic, RuntimeTopologyViewModel } from "../ModelMarket/runtimeTopology";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
+import {
+  extractNotificationChannelIdFromManifest,
+  extractNotificationConfigFieldsFromManifest,
+} from "./NotificationChannelDeployModal";
 import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
+import { NotificationChannelSubscriptionPanel } from "./NotificationChannelSubscriptionPanel";
 import {
   EXTENSION_POINT_LABELS,
   RUNTIME_KIND_LABELS,
@@ -397,6 +402,17 @@ export interface PluginDetailViewProps {
   onBack: () => void;
   onTabChange: (tab: PluginDetailTab) => void;
   onOpenBind: (channelId: string) => void;
+  onSaveChannelBinding?: (
+    channelId: string,
+    address: Record<string, string | number | boolean>,
+    locale: string,
+    enableRecommended: boolean,
+    secrets?: Record<string, string>,
+  ) => void;
+  onVerifyChannelAddress?: (channelId: string) => void;
+  onUnbindChannel?: (channelId: string) => void;
+  onEnableRecommendedChannelEvents?: (channelId: string) => void;
+  enablingRecommendedChannel?: boolean;
   onOpenGovernance: (ext: BackendExtensionPoint) => void;
   onOpenEntryDetail?: (entry: InstalledPluginEntry) => void;
   onToggleAdminEntry?: (entry: InstalledPluginEntry, nextChecked: boolean) => void;
@@ -436,6 +452,11 @@ export function PluginDetailView({
   onBack,
   onTabChange,
   onOpenBind,
+  onSaveChannelBinding,
+  onVerifyChannelAddress,
+  onUnbindChannel,
+  onEnableRecommendedChannelEvents,
+  enablingRecommendedChannel = false,
   onOpenGovernance,
   onOpenEntryDetail,
   onToggleAdminEntry,
@@ -475,7 +496,12 @@ export function PluginDetailView({
   );
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
+  const isBuiltinPersonalNotif =
+    item.category === "notification_channel" && Boolean(item.backendBinding.builtinPersonalChannel);
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
+  const showSetupTab = !isNotif || isSuperAdmin;
+  const effectiveActiveTab: PluginDetailTab =
+    isNotif && !isSuperAdmin && activeTab === "setup" ? "subscribe" : activeTab;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -510,35 +536,58 @@ export function PluginDetailView({
     );
   } else if (isNotif && userChannel?.bound) {
     statusBadge = (
-      <Badge variant={userChannel.verified_at ? "success" : "warning"} dot>
-        {userChannel.verified_at ? "我已绑定" : "待核验地址"}
+      <Badge
+        variant={
+          userChannel.verified_at && userChannel.enabled_event_count > 0 ? "success" : "warning"
+        }
+        dot
+      >
+        {!userChannel.verified_at
+          ? "待核验地址"
+          : userChannel.enabled_event_count > 0
+            ? `已订阅 ${userChannel.enabled_event_count} 项`
+            : "已绑定 · 未选事件"}
       </Badge>
     );
   } else if (backendMatch) {
     const meta = STATUS_BADGE_META[backendMatch.status];
     statusBadge = (
       <Badge variant={meta.variant} dot={meta.dot}>
-        平台{meta.label}
+        {isNotif && !isBuiltinPersonalNotif && !isSuperAdmin
+          ? `组织${meta.label}`
+          : `平台${meta.label}`}
       </Badge>
     );
   } else {
-    statusBadge = <Badge variant="default">平台未部署</Badge>;
+    statusBadge = (
+      <Badge variant="default">
+        {isNotif && !isSuperAdmin
+          ? "待管理员开通"
+          : isBuiltinPersonalNotif
+            ? "未开通"
+            : "平台未部署"}
+      </Badge>
+    );
   }
 
   let usageAction: ReactNode = null;
   if (!isPersonalFrontend) {
     if (isNotif && backendActive && backendMatch) {
-      usageAction = (
-        <Button
-          type="button"
-          size="sm"
-          variant={userChannel?.bound ? "default" : "primary"}
-          onClick={() => onOpenBind(backendMatch.plugin_id)}
-        >
-          <Icon name="bell" size={13} />
-          {userChannel?.bound ? "管理个人接收地址" : "绑定我的接收账号"}
-        </Button>
-      );
+      if (effectiveActiveTab !== "subscribe") {
+        usageAction = (
+          <Button
+            type="button"
+            size="sm"
+            variant={userChannel?.bound ? "default" : "primary"}
+            onClick={() =>
+              onSaveChannelBinding ? onTabChange("subscribe") : onOpenBind(backendMatch.plugin_id)
+            }
+          >
+            <Icon name="bell" size={13} />
+            {userChannel?.bound ? "管理个人接收与订阅" : "绑定我的接收账号"}
+          </Button>
+        );
+      }
     } else if (
       isManager &&
       backendActive &&
@@ -554,11 +603,11 @@ export function PluginDetailView({
           <Icon name="arrowRight" size={13} />
         </Link>
       );
-    } else if (isSuperAdmin && activeTab !== "setup") {
+    } else if (isSuperAdmin && effectiveActiveTab !== "setup") {
       usageAction = (
         <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
           <Icon name="slidersHorizontal" size={13} />
-          前往部署与启动
+          {isNotif ? "前往平台接入" : "前往部署与启动"}
         </Button>
       );
     }
@@ -705,17 +754,32 @@ export function PluginDetailView({
           </span>
           <span>
             执行模型：
-            <span className="font-mono text-foreground">{inspection.execution}</span>
-            {inspection.needsApproval ? "（需超管审批指纹）" : "（纯数据零代码 · 免审批）"}
+            <span className="font-mono text-foreground">
+              {isBuiltinPersonalNotif ? "builtin_personal" : inspection.execution}
+            </span>
+            {isBuiltinPersonalNotif
+              ? "（平台内置安全直发 · 零容器部署）"
+              : isNotif && !isSuperAdmin
+                ? "（组织网关后台投递）"
+                : inspection.needsApproval
+                  ? "（需超管审批指纹）"
+                  : "（纯数据零代码 · 免审批）"}
           </span>
           <span>
-            作用域：{isPersonalFrontend || isNotif ? "个人账号隔离生效" : "平台部署 · 项目按需启用"}
+            作用域：
+            {isPersonalFrontend
+              ? "个人账号隔离生效"
+              : isBuiltinPersonalNotif
+                ? "个人免部署 · 即填即用"
+                : isNotif
+                  ? "组织开通 · 个人自主订阅"
+                  : "平台部署 · 项目按需启用"}
           </span>
         </div>
       </section>
 
       <Tabs
-        value={activeTab}
+        value={effectiveActiveTab}
         activation="manual"
         onValueChange={(next) => onTabChange(next as PluginDetailTab)}
       >
@@ -735,10 +799,18 @@ export function PluginDetailView({
               {validFilesCount}/{inspection.files.length}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="setup">
-            <Icon name="slidersHorizontal" size={13} />
-            部署与启动
-          </TabsTrigger>
+          {isNotif && (
+            <TabsTrigger value="subscribe">
+              <Icon name="bell" size={13} />
+              我的接收与订阅
+            </TabsTrigger>
+          )}
+          {showSetupTab && (
+            <TabsTrigger value="setup">
+              <Icon name="slidersHorizontal" size={13} />
+              {isNotif ? "平台接入与部署" : "部署与启动"}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="readme">
@@ -752,7 +824,7 @@ export function PluginDetailView({
             hasRemoteCommit={Boolean(item.remoteCommitSha)}
             resolveHref={resolveDocHref}
             onLinkClick={handleDocLinkClick}
-            onOpenSetup={() => onTabChange("setup")}
+            onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
             onRefreshRemotePlugin={onRefreshRemotePlugin}
             refreshingRemotePlugin={refreshingRemotePlugin}
           />
@@ -769,7 +841,7 @@ export function PluginDetailView({
             hasRemoteCommit={Boolean(item.remoteCommitSha)}
             resolveHref={resolveDocHref}
             onLinkClick={handleDocLinkClick}
-            onOpenSetup={() => onTabChange("setup")}
+            onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
             onRefreshRemotePlugin={onRefreshRemotePlugin}
             refreshingRemotePlugin={refreshingRemotePlugin}
           />
@@ -865,25 +937,134 @@ export function PluginDetailView({
           </div>
         </TabsContent>
 
-        <TabsContent value="setup">
-          {item.category === "ui_theme" ? (
-            contrastReport && (
+        {isNotif && (
+          <TabsContent value="subscribe">
+            <div className="flex flex-col gap-4">
+              {backendActive && userChannel && onSaveChannelBinding ? (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-0.5 border-b border-border pb-3">
+                    <h2 className="m-0 text-sm font-semibold text-foreground">
+                      个人接收地址与事件订阅
+                    </h2>
+                    <p className="m-0 text-xs text-muted-foreground">
+                      绑定您的个人接收地址、发送测试验证消息，并一键开启常用业务提醒。
+                    </p>
+                  </div>
+                  <div className="max-w-2xl">
+                    <NotificationChannelSubscriptionPanel
+                      channel={userChannel}
+                      enablingRecommended={enablingRecommendedChannel}
+                      onSaveBinding={onSaveChannelBinding}
+                      onVerifyAddress={(id) => onVerifyChannelAddress?.(id)}
+                      onUnbind={(id) => onUnbindChannel?.(id)}
+                      onEnableRecommended={onEnableRecommendedChannelEvents}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-start gap-3 border-t border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y)">
+                  <div className="flex flex-col gap-1">
+                    <p className="m-0 text-sm font-medium text-foreground">
+                      {isBuiltinPersonalNotif
+                        ? isSuperAdmin
+                          ? `「${item.displayName}」当前处于关闭状态`
+                          : `「${item.displayName}」尚未由管理员开启`
+                        : isSuperAdmin
+                          ? `尚未开通「${item.displayName}」组织通知网关`
+                          : `「${item.displayName}」尚未由管理员开通`}
+                    </p>
+                    <p className="m-0 text-xs text-muted-foreground">
+                      {isBuiltinPersonalNotif
+                        ? isSuperAdmin
+                          ? "该通道为平台内置个人免部署驱动，无需部署容器。打开右上角或「平台接入与部署」中的平台开关后，全体成员即可直接粘贴个人凭据接收提醒。"
+                          : "该个人免部署通道已内置于平台，仅需超级管理员一键开启开关（无需部署容器）。开启后您可在此直接填写个人 Webhook 或推送凭据。"
+                        : isSuperAdmin
+                          ? "请先在「平台接入与部署」完成企业应用网关接入并启用，之后包括您在内的全体成员均可在此绑定个人接收地址。"
+                          : "该通知渠道需由超级管理员完成一次组织级应用接入。管理员开通后，您无需部署任何服务，直接在此绑定个人账号即可接收提醒。"}
+                    </p>
+                  </div>
+                  {isSuperAdmin && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      onClick={() => onTabChange("setup")}
+                    >
+                      <Icon name="slidersHorizontal" size={13} />
+                      前往平台接入与部署
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </TabsContent>
+        )}
+
+        {showSetupTab && (
+          <TabsContent value="setup">
+            {item.category === "ui_theme" ? (
+              contrastReport && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-sm font-semibold text-foreground">
+                        个人主题开关与 WCAG 2.2 对比度实测
+                      </span>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        正文 {contrastReport.bodyRatio.toFixed(1)}:1 · 辅助字{" "}
+                        {contrastReport.mutedRatio.toFixed(1)}:1 · 输入框边线{" "}
+                        {contrastReport.inputBorderRatio.toFixed(1)}:1
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={contrastReport.valid ? "success" : "danger"} dot>
+                        {contrastReport.valid ? "WCAG AA 全部达标" : "对比度未达标"}
+                      </Badge>
+                      <Switch
+                        size="sm"
+                        checked={powerSwitch.checked}
+                        aria-label={`详情页开关：${item.displayName}`}
+                        onCheckedChange={powerSwitch.onToggle}
+                      />
+                    </div>
+                  </div>
+                  <Table containerClassName={listStyles.surface}>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>受控设计令牌</TableHead>
+                        <TableHead>颜色预览与色值</TableHead>
+                        <TableHead>作用范围</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {Object.entries(item.themePayload.tokens).map(([token, hex]) => (
+                        <TableRow key={token}>
+                          <TableCell>
+                            <span className="font-mono text-xs text-foreground">{token}</span>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <ColorSwatch hex={hex} />
+                              <span className="font-mono text-xs text-foreground">{hex}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            仅覆盖应用外壳与表单面板语义层，不改写标注画布数据色
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )
+            ) : item.category === "workbench_preset" ? (
               <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-semibold text-foreground">
-                      个人主题开关与 WCAG 2.2 对比度实测
-                    </span>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      正文 {contrastReport.bodyRatio.toFixed(1)}:1 · 辅助字{" "}
-                      {contrastReport.mutedRatio.toFixed(1)}:1 · 输入框边线{" "}
-                      {contrastReport.inputBorderRatio.toFixed(1)}:1
-                    </span>
-                  </div>
+                  <span className="text-sm font-semibold text-foreground">
+                    工作台快捷键覆盖明细与开关
+                  </span>
                   <div className="flex items-center gap-2">
-                    <Badge variant={contrastReport.valid ? "success" : "danger"} dot>
-                      {contrastReport.valid ? "WCAG AA 全部达标" : "对比度未达标"}
-                    </Badge>
+                    <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
                     <Switch
                       size="sm"
                       checked={powerSwitch.checked}
@@ -895,613 +1076,227 @@ export function PluginDetailView({
                 <Table containerClassName={listStyles.surface}>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>受控设计令牌</TableHead>
-                      <TableHead>颜色预览与色值</TableHead>
-                      <TableHead>作用范围</TableHead>
+                      <TableHead>动作标识</TableHead>
+                      <TableHead>映射按键</TableHead>
+                      <TableHead>生效范围</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {Object.entries(item.themePayload.tokens).map(([token, hex]) => (
-                      <TableRow key={token}>
-                        <TableCell>
-                          <span className="font-mono text-xs text-foreground">{token}</span>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <ColorSwatch hex={hex} />
-                            <span className="font-mono text-xs text-foreground">{hex}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          仅覆盖应用外壳与表单面板语义层，不改写标注画布数据色
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {Object.entries(item.presetPayload.commonShortcuts).map(
+                      ([action, bindings]) => (
+                        <TableRow key={action}>
+                          <TableCell>
+                            <span className="font-mono text-xs text-foreground">{action}</span>
+                          </TableCell>
+                          <TableCell>
+                            <span className="font-mono text-xs text-foreground">
+                              {(bindings ?? [])
+                                .map((b) => [...b.modifiers, b.key.toUpperCase()].join("+"))
+                                .join(", ")}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            仅写入当前账号个人快捷键偏好，随时可一键关闭恢复默认
+                          </TableCell>
+                        </TableRow>
+                      ),
+                    )}
                   </TableBody>
                 </Table>
               </div>
-            )
-          ) : item.category === "workbench_preset" ? (
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                <span className="text-sm font-semibold text-foreground">
-                  工作台快捷键覆盖明细与开关
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
-                  <Switch
-                    size="sm"
-                    checked={powerSwitch.checked}
-                    aria-label={`详情页开关：${item.displayName}`}
-                    onCheckedChange={powerSwitch.onToggle}
-                  />
-                </div>
-              </div>
-              <Table containerClassName={listStyles.surface}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>动作标识</TableHead>
-                    <TableHead>映射按键</TableHead>
-                    <TableHead>生效范围</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {Object.entries(item.presetPayload.commonShortcuts).map(([action, bindings]) => (
-                    <TableRow key={action}>
-                      <TableCell>
-                        <span className="font-mono text-xs text-foreground">{action}</span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="font-mono text-xs text-foreground">
-                          {(bindings ?? [])
-                            .map((b) => [...b.modifiers, b.key.toUpperCase()].join("+"))
-                            .join(", ")}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        仅写入当前账号个人快捷键偏好，随时可一键关闭恢复默认
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-5">
-              <section className="flex flex-col gap-3 border-b border-border pb-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <h2 className="m-0 text-sm font-semibold text-foreground">
-                      已部署实例与启停控制
-                    </h2>
-                    <InfoHint
-                      kind="help"
-                      label="查看实例启停说明"
-                      content="开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
-                    />
-                  </div>
-                  {isSuperAdmin && matchingAdminEntries.length > 0 && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => onOpenGovernance(item.backendBinding.extensionPoint)}
-                    >
-                      在治理总表查看全部
-                    </Button>
-                  )}
-                </div>
-
-                {isSuperAdmin ? (
-                  matchingAdminEntries.length === 0 ? (
-                    <p className="m-0 text-xs text-muted-foreground">
-                      当前尚未部署「{item.displayName}
-                      」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。
-                    </p>
-                  ) : (
-                    <Table containerClassName={listStyles.surface}>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>实例</TableHead>
-                          <TableHead>运行方式</TableHead>
-                          <TableHead>状态与门禁</TableHead>
-                          <TableHead>开关</TableHead>
-                          <TableHead className="text-right">高级配置</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {matchingAdminEntries.map((entry) => {
-                          const meta = STATUS_BADGE_META[entry.rawStatus];
-                          const isActive =
-                            entry.rawStatus === "active" || entry.rawStatus === "enabled";
-                          const toggleCheck = canToggleAdminEntry(entry);
-                          return (
-                            <TableRow key={entry.uid}>
-                              <TableCell>
-                                <div className="flex flex-col gap-0.5">
-                                  <span className="text-sm font-medium text-foreground">
-                                    {entry.displayName}
-                                  </span>
-                                  <span className="font-mono text-xs text-muted-foreground">
-                                    {entry.pluginId} · v{entry.version} · r{entry.revision}
-                                  </span>
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <Badge variant="default">
-                                  {RUNTIME_KIND_LABELS[entry.runtimeKind]}
-                                </Badge>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <Badge variant={meta.variant} dot={meta.dot}>
-                                    {meta.label}
-                                  </Badge>
-                                  {entry.attentionBadge && (
-                                    <Badge variant={entry.attentionBadge.variant}>
-                                      {entry.attentionBadge.label}
-                                    </Badge>
-                                  )}
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <div className="inline-flex items-center gap-2">
-                                  <Switch
-                                    size="sm"
-                                    checked={isActive}
-                                    disabled={!toggleCheck.allowed}
-                                    aria-label={`实例开关：${entry.displayName}`}
-                                    title={toggleCheck.reason}
-                                    onCheckedChange={(checked) =>
-                                      onToggleAdminEntry?.(entry, checked)
-                                    }
-                                  />
-                                  <span className="text-xs text-muted-foreground">
-                                    {isActive ? "已开启" : "已关闭"}
-                                  </span>
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {onOpenEntryDetail && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="default"
-                                    onClick={() => onOpenEntryDetail(entry)}
-                                  >
-                                    {entry.extensionPoint === "trainer" &&
-                                    entry.rawStatus === "registered"
-                                      ? "提交资格核验"
-                                      : "核验与高级设置"}
-                                  </Button>
-                                )}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  )
-                ) : isManager ? (
-                  matchingManageableInstances.length === 0 ? (
-                    <p className="m-0 text-xs text-muted-foreground">
-                      平台尚未部署该插件实例，请联系超级管理员完成首次部署与安全核验。
-                    </p>
-                  ) : (
-                    <Table containerClassName={listStyles.surface}>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>实例</TableHead>
-                          <TableHead>运行方式</TableHead>
-                          <TableHead>状态与启动条件</TableHead>
-                          <TableHead className="text-right">开启 / 关闭</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {matchingManageableInstances.map((inst) => {
-                          const meta = STATUS_BADGE_META[inst.status];
-                          const isActive = inst.status === "active" || inst.status === "enabled";
-                          const key = `${inst.extension_point}:${inst.instance_id}`;
-                          const isStarting = startingInstanceKey === key;
-                          return (
-                            <TableRow key={key}>
-                              <TableCell>
-                                <div className="flex flex-col gap-0.5">
-                                  <span className="text-sm font-medium text-foreground">
-                                    {inst.display_name}
-                                  </span>
-                                  <span className="font-mono text-xs text-muted-foreground">
-                                    {inst.plugin_id} · v{inst.version} · r{inst.revision}
-                                  </span>
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <Badge variant="default">
-                                  {RUNTIME_KIND_LABELS[inst.execution_mode]}
-                                </Badge>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-col gap-0.5">
-                                  <Badge variant={meta.variant} dot={meta.dot}>
-                                    {meta.label}
-                                  </Badge>
-                                  {inst.start_blocker_reason && (
-                                    <span className="text-xs text-muted-foreground">
-                                      {inst.start_blocker_reason}
-                                    </span>
-                                  )}
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <div className="inline-flex items-center justify-end gap-2">
-                                  <span className="text-xs text-muted-foreground">
-                                    {isStarting ? "启动中" : isActive ? "已开启" : "已关闭"}
-                                  </span>
-                                  <Switch
-                                    size="sm"
-                                    checked={isActive}
-                                    disabled={!inst.can_start || startingInstanceKey !== null}
-                                    aria-label={`实例开关：${inst.display_name}`}
-                                    title={
-                                      isActive
-                                        ? "停用平台插件仅限超级管理员"
-                                        : (inst.start_blocker_reason ??
-                                          `开启：${inst.display_name}`)
-                                    }
-                                    onCheckedChange={(checked) => {
-                                      if (checked && inst.can_start && onStartInstance) {
-                                        onStartInstance(inst);
-                                      }
-                                    }}
-                                  />
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  )
-                ) : (
-                  <p className="m-0 text-xs text-muted-foreground">
-                    {backendActive
-                      ? "该平台插件已开启，可在对应业务页面直接使用。"
-                      : "该平台插件尚未开启，请联系管理员启动后使用。"}
-                  </p>
-                )}
-              </section>
-
-              {item.category === "inference" &&
-                isSuperAdmin &&
-                inferenceRuntimeContext &&
-                matchingAdminEntries.length > 0 && (
-                  <PluginInferenceRuntimeSection
-                    pluginName={item.displayName}
-                    entries={matchingAdminEntries}
-                    backends={inferenceRuntimeContext.backends}
-                    vm={inferenceRuntimeContext.vm}
-                    gpuResources={inferenceRuntimeContext.gpuResources}
-                    overview={inferenceRuntimeContext.overview}
-                    diagnostics={inferenceRuntimeContext.diagnostics}
-                    loading={inferenceRuntimeContext.loading}
-                    onRefresh={inferenceRuntimeContext.onRefresh}
-                  />
-                )}
-
-              {isSuperAdmin && (
+            ) : (
+              <div className="flex flex-col gap-5">
                 <section className="flex flex-col gap-3 border-b border-border pb-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <h2 className="m-0 text-sm font-semibold text-foreground">
-                        部署或接入新实例（
-                        {EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）
+                        {isBuiltinPersonalNotif ? "平台开关控制" : "已部署实例与启停控制"}
                       </h2>
                       <InfoHint
                         kind="help"
-                        label="查看部署与接入说明"
-                        content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                        label="查看实例启停说明"
+                        content={
+                          isBuiltinPersonalNotif
+                            ? "内置个人通道无需容器部署；开启开关后，全体成员即可在「我的接收与订阅」填入个人凭据。"
+                            : "开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
+                        }
                       />
                     </div>
-                    <Link
-                      to="/settings?section=system#plugin-egress-allowlists"
-                      className="text-xs text-foreground underline underline-offset-2"
-                    >
-                      配置系统出网白名单
-                    </Link>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.category === "inference" && (
-                      <>
-                        {onOpenDeploy && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="primary"
-                              onClick={() =>
-                                onOpenDeploy({
-                                  kind: "inference",
-                                  catalogId: item.catalogId,
-                                  name: item.catalogId.replace(/\./g, "-"),
-                                  displayName: item.displayName,
-                                  image: item.defaultArtifact,
-                                  sourceTier: item.sourceTier,
-                                })
-                              }
-                            >
-                              <Icon name="box" size={13} />
-                              宿主机容器部署
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="default"
-                              onClick={() =>
-                                onOpenDeploy({
-                                  kind: "build_image",
-                                  catalogId: item.catalogId,
-                                  displayName: item.displayName,
-                                })
-                              }
-                            >
-                              <Hammer size={13} />
-                              构建容器镜像
-                            </Button>
-                          </>
-                        )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={onOpenDeploy ? "default" : "primary"}
-                          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
-                        >
-                          <Icon name="link" size={13} />
-                          HTTP 直连端点接入
-                        </Button>
-                      </>
-                    )}
-
-                    {item.category === "trainer" && (
-                      <>
-                        {onOpenDeploy && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="primary"
-                              onClick={() =>
-                                onOpenDeploy({
-                                  kind: "trainer",
-                                  catalogId: item.catalogId,
-                                  displayName: item.displayName,
-                                  image: item.defaultArtifact,
-                                  sourceTier: item.sourceTier,
-                                })
-                              }
-                            >
-                              <Icon name="box" size={13} />
-                              容器自动接入（含断网冒烟核验）
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="default"
-                              onClick={() =>
-                                onOpenDeploy({
-                                  kind: "build_image",
-                                  catalogId: item.catalogId,
-                                  displayName: item.displayName,
-                                })
-                              }
-                            >
-                              <Hammer size={13} />
-                              构建容器镜像
-                            </Button>
-                          </>
-                        )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={onOpenDeploy ? "default" : "primary"}
-                          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
-                        >
-                          <Icon name="plus" size={13} />
-                          手动登记训练器清单
-                        </Button>
-                      </>
-                    )}
-
-                    {item.category === "format_adapter" && (
+                    {isSuperAdmin && matchingAdminEntries.length > 0 && (
                       <Button
                         type="button"
-                        size="sm"
-                        variant="primary"
-                        onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => onOpenGovernance(item.backendBinding.extensionPoint)}
                       >
-                        <Icon name="link" size={13} />
-                        接入格式适配器端点
-                      </Button>
-                    )}
-
-                    {item.category === "notification_channel" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
-                      >
-                        <Icon name="link" size={13} />
-                        接入通知渠道服务
+                        在治理总表查看全部
                       </Button>
                     )}
                   </div>
-                </section>
-              )}
 
-              {isSuperAdmin &&
-                (item.category === "inference" || item.category === "trainer") &&
-                recentDeployJobs.length > 0 &&
-                onOpenDeployJob &&
-                (() => {
-                  const deletableJobs = recentDeployJobs.filter(
-                    (job) =>
-                      (job.status === "succeeded" ||
-                        job.status === "failed" ||
-                        job.status === "interrupted") &&
-                      !job.requires_inspection,
-                  );
-                  const failedDeletableJobs = deletableJobs.filter(
-                    (job) => job.status === "failed" || job.status === "interrupted",
-                  );
-                  const jobBusy = deletingDeployJobId !== null || pruningDeployJobs;
-                  return (
-                    <section className="flex flex-col gap-2.5 border-b border-border pb-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <h2 className="m-0 text-sm font-semibold text-foreground">
-                            当前插件的容器部署与构建记录
-                          </h2>
-                          <InfoHint
-                            kind="help"
-                            label="查看部署记录说明"
-                            content={`仅展示 ${item.displayName} 的部署与镜像构建记录，可回看实时日志或清理已结束记录。`}
-                          />
-                        </div>
-                        {onPruneDeployJobs && deletableJobs.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {failedDeletableJobs.length > 0 && (
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="default"
-                                disabled={jobBusy}
-                                onClick={() => onPruneDeployJobs(failedDeletableJobs, "failed")}
-                              >
-                                <Trash2 size={12} />
-                                清理失败记录 ({failedDeletableJobs.length})
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              disabled={jobBusy}
-                              onClick={() => onPruneDeployJobs(deletableJobs, "all")}
-                            >
-                              清空已结束记录
-                            </Button>
-                          </div>
-                        )}
-                      </div>
+                  {isSuperAdmin ? (
+                    matchingAdminEntries.length === 0 ? (
+                      <p className="m-0 text-xs text-muted-foreground">
+                        {isBuiltinPersonalNotif
+                          ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此一键开启，无需部署容器。`
+                          : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
+                      </p>
+                    ) : (
                       <Table containerClassName={listStyles.surface}>
                         <TableHeader>
                           <TableRow>
-                            <TableHead>目标节点</TableHead>
-                            <TableHead>阶段 / 状态</TableHead>
-                            <TableHead>更新时间</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
+                            <TableHead>实例</TableHead>
+                            <TableHead>运行方式</TableHead>
+                            <TableHead>状态与门禁</TableHead>
+                            <TableHead>开关</TableHead>
+                            <TableHead className="text-right">高级配置</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {recentDeployJobs.slice(0, 20).map((job) => {
-                            const canDelete =
-                              (job.status === "succeeded" ||
-                                job.status === "failed" ||
-                                job.status === "interrupted") &&
-                              !job.requires_inspection;
+                          {matchingAdminEntries.map((entry) => {
+                            const meta = STATUS_BADGE_META[entry.rawStatus];
+                            const isActive =
+                              entry.rawStatus === "active" || entry.rawStatus === "enabled";
+                            const toggleCheck = canToggleAdminEntry(entry);
                             return (
-                              <TableRow key={job.id}>
+                              <TableRow key={entry.uid}>
                                 <TableCell>
                                   <div className="flex flex-col gap-0.5">
-                                    <span className="font-mono text-xs font-medium text-foreground">
-                                      {job.deployment}
-                                      {job.endpoint_host ? ` (${job.endpoint_host})` : ""}
+                                    <span className="text-sm font-medium text-foreground">
+                                      {entry.displayName}
                                     </span>
                                     <span className="font-mono text-xs text-muted-foreground">
-                                      {job.id.slice(0, 8)} · {job.action}
+                                      {entry.pluginId} · v{entry.version} · r{entry.revision}
                                     </span>
                                   </div>
                                 </TableCell>
                                 <TableCell>
-                                  <Badge
-                                    variant={
-                                      job.status === "succeeded"
-                                        ? "success"
-                                        : job.status === "failed" || job.status === "interrupted"
-                                          ? "danger"
-                                          : "accent"
-                                    }
-                                    dot
-                                  >
-                                    {job.phase} · {job.status}
+                                  <Badge variant="default">
+                                    {RUNTIME_KIND_LABELS[entry.runtimeKind]}
                                   </Badge>
                                 </TableCell>
-                                <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
-                                  {(() => {
-                                    const ms = Date.parse(job.updated_at);
-                                    if (Number.isNaN(ms))
-                                      return job.updated_at.slice(0, 19).replace("T", " ");
-                                    const d = new Date(ms);
-                                    const pad = (n: number) => String(n).padStart(2, "0");
-                                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-                                  })()}
+                                <TableCell>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge variant={meta.variant} dot={meta.dot}>
+                                      {meta.label}
+                                    </Badge>
+                                    {entry.attentionBadge && (
+                                      <Badge variant={entry.attentionBadge.variant}>
+                                        {entry.attentionBadge.label}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </TableCell>
+                                <TableCell>
+                                  <div className="inline-flex items-center gap-2">
+                                    <Switch
+                                      size="sm"
+                                      checked={isActive}
+                                      disabled={!toggleCheck.allowed}
+                                      aria-label={`实例开关：${entry.displayName}`}
+                                      title={toggleCheck.reason}
+                                      onCheckedChange={(checked) =>
+                                        onToggleAdminEntry?.(entry, checked)
+                                      }
+                                    />
+                                    <span className="text-xs text-muted-foreground">
+                                      {isActive ? "已开启" : "已关闭"}
+                                    </span>
+                                  </div>
                                 </TableCell>
                                 <TableCell className="text-right">
-                                  <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                    {job.action === "build_plugin_image" &&
-                                      job.status === "succeeded" &&
-                                      typeof job.result?.image === "string" &&
-                                      onDeployBuiltImage && (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="primary"
-                                          onClick={() =>
-                                            onDeployBuiltImage(String(job.result!.image), job)
-                                          }
-                                        >
-                                          <Rocket size={12} />
-                                          立即部署
-                                        </Button>
-                                      )}
-                                    {(job.status === "failed" || job.status === "interrupted") &&
-                                      job.request_summary &&
-                                      (job.action === "deploy_inference_container" ||
-                                        job.action === "onboard_trainer_container" ||
-                                        job.action === "build_plugin_image") &&
-                                      onRetryDeployJob && (
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="default"
-                                          onClick={() => onRetryDeployJob(job)}
-                                        >
-                                          <RotateCcw size={12} />
-                                          修改重试
-                                        </Button>
-                                      )}
+                                  {onOpenEntryDetail && (
                                     <Button
                                       type="button"
                                       size="xs"
                                       variant="default"
-                                      onClick={() => onOpenDeployJob(job)}
+                                      onClick={() => onOpenEntryDetail(entry)}
                                     >
-                                      查看进度与日志
+                                      {entry.extensionPoint === "trainer" &&
+                                      entry.rawStatus === "registered"
+                                        ? "提交资格核验"
+                                        : "核验与高级设置"}
                                     </Button>
-                                    {onDeleteDeployJob && canDelete && (
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="ghost"
-                                        disabled={jobBusy}
-                                        aria-label={`删除记录 ${job.id.slice(0, 8)}`}
-                                        onClick={() => onDeleteDeployJob(job)}
-                                      >
-                                        <Trash2 size={12} />
-                                        {deletingDeployJobId === job.id ? "删除中" : "删除"}
-                                      </Button>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    )
+                  ) : isManager ? (
+                    matchingManageableInstances.length === 0 ? (
+                      <p className="m-0 text-xs text-muted-foreground">
+                        平台尚未部署该插件实例，请联系超级管理员完成首次部署与安全核验。
+                      </p>
+                    ) : (
+                      <Table containerClassName={listStyles.surface}>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>实例</TableHead>
+                            <TableHead>运行方式</TableHead>
+                            <TableHead>状态与启动条件</TableHead>
+                            <TableHead className="text-right">开启 / 关闭</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {matchingManageableInstances.map((inst) => {
+                            const meta = STATUS_BADGE_META[inst.status];
+                            const isActive = inst.status === "active" || inst.status === "enabled";
+                            const key = `${inst.extension_point}:${inst.instance_id}`;
+                            const isStarting = startingInstanceKey === key;
+                            return (
+                              <TableRow key={key}>
+                                <TableCell>
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="text-sm font-medium text-foreground">
+                                      {inst.display_name}
+                                    </span>
+                                    <span className="font-mono text-xs text-muted-foreground">
+                                      {inst.plugin_id} · v{inst.version} · r{inst.revision}
+                                    </span>
+                                  </div>
+                                </TableCell>
+                                <TableCell>
+                                  <Badge variant="default">
+                                    {RUNTIME_KIND_LABELS[inst.execution_mode]}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex flex-col gap-0.5">
+                                    <Badge variant={meta.variant} dot={meta.dot}>
+                                      {meta.label}
+                                    </Badge>
+                                    {inst.start_blocker_reason && (
+                                      <span className="text-xs text-muted-foreground">
+                                        {inst.start_blocker_reason}
+                                      </span>
                                     )}
+                                  </div>
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  <div className="inline-flex items-center justify-end gap-2">
+                                    <span className="text-xs text-muted-foreground">
+                                      {isStarting ? "启动中" : isActive ? "已开启" : "已关闭"}
+                                    </span>
+                                    <Switch
+                                      size="sm"
+                                      checked={isActive}
+                                      disabled={!inst.can_start || startingInstanceKey !== null}
+                                      aria-label={`实例开关：${inst.display_name}`}
+                                      title={
+                                        isActive
+                                          ? "停用平台插件仅限超级管理员"
+                                          : (inst.start_blocker_reason ??
+                                            `开启：${inst.display_name}`)
+                                      }
+                                      onCheckedChange={(checked) => {
+                                        if (checked && inst.can_start && onStartInstance) {
+                                          onStartInstance(inst);
+                                        }
+                                      }}
+                                    />
                                   </div>
                                 </TableCell>
                               </TableRow>
@@ -1509,29 +1304,461 @@ export function PluginDetailView({
                           })}
                         </TableBody>
                       </Table>
-                    </section>
-                  );
-                })()}
+                    )
+                  ) : (
+                    <p className="m-0 text-xs text-muted-foreground">
+                      {backendActive
+                        ? "该平台插件已开启，可在对应业务页面直接使用。"
+                        : "该平台插件尚未开启，请联系管理员启动后使用。"}
+                    </p>
+                  )}
+                </section>
 
-              {item.backendBinding.cliInstallCommand && (
-                <div className="overflow-hidden rounded-xl border border-border bg-card">
-                  <div className="flex items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
-                    <span className="text-xs font-medium text-foreground">
-                      宿主机 CLI 部署命令参考
-                    </span>
-                    <CopyValueButton
-                      value={item.backendBinding.cliInstallCommand}
-                      label="CLI 部署命令"
+                {item.category === "inference" &&
+                  isSuperAdmin &&
+                  inferenceRuntimeContext &&
+                  matchingAdminEntries.length > 0 && (
+                    <PluginInferenceRuntimeSection
+                      pluginName={item.displayName}
+                      entries={matchingAdminEntries}
+                      backends={inferenceRuntimeContext.backends}
+                      vm={inferenceRuntimeContext.vm}
+                      gpuResources={inferenceRuntimeContext.gpuResources}
+                      overview={inferenceRuntimeContext.overview}
+                      diagnostics={inferenceRuntimeContext.diagnostics}
+                      loading={inferenceRuntimeContext.loading}
+                      onRefresh={inferenceRuntimeContext.onRefresh}
                     />
+                  )}
+
+                {isSuperAdmin && (
+                  <section className="flex flex-col gap-3 border-b border-border pb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="m-0 text-sm font-semibold text-foreground">
+                          {isBuiltinPersonalNotif
+                            ? "内置免部署通道说明"
+                            : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
+                        </h2>
+                        <InfoHint
+                          kind="help"
+                          label="查看部署与接入说明"
+                          content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                        />
+                      </div>
+                      <Link
+                        to="/settings?section=system#plugin-egress-allowlists"
+                        className="text-xs text-foreground underline underline-offset-2"
+                      >
+                        配置系统出网白名单
+                      </Link>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {item.category === "inference" && (
+                        <>
+                          {onOpenDeploy && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "inference",
+                                    catalogId: item.catalogId,
+                                    name: item.catalogId.replace(/\./g, "-"),
+                                    displayName: item.displayName,
+                                    image: item.defaultArtifact,
+                                    sourceTier: item.sourceTier,
+                                  })
+                                }
+                              >
+                                <Icon name="box" size={13} />
+                                宿主机容器部署
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="default"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "build_image",
+                                    catalogId: item.catalogId,
+                                    displayName: item.displayName,
+                                  })
+                                }
+                              >
+                                <Hammer size={13} />
+                                构建容器镜像
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={onOpenDeploy ? "default" : "primary"}
+                            onClick={() =>
+                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                            }
+                          >
+                            <Icon name="link" size={13} />
+                            HTTP 直连端点接入
+                          </Button>
+                        </>
+                      )}
+
+                      {item.category === "trainer" && (
+                        <>
+                          {onOpenDeploy && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "trainer",
+                                    catalogId: item.catalogId,
+                                    displayName: item.displayName,
+                                    image: item.defaultArtifact,
+                                    sourceTier: item.sourceTier,
+                                  })
+                                }
+                              >
+                                <Icon name="box" size={13} />
+                                容器自动接入（含断网冒烟核验）
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="default"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "build_image",
+                                    catalogId: item.catalogId,
+                                    displayName: item.displayName,
+                                  })
+                                }
+                              >
+                                <Hammer size={13} />
+                                构建容器镜像
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={onOpenDeploy ? "default" : "primary"}
+                            onClick={() =>
+                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                            }
+                          >
+                            <Icon name="plus" size={13} />
+                            手动登记训练器清单
+                          </Button>
+                        </>
+                      )}
+
+                      {item.category === "format_adapter" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          onClick={() => onOpenRegister(buildRegisterPrefillFromCatalogItem(item))}
+                        >
+                          <Icon name="link" size={13} />
+                          接入格式适配器端点
+                        </Button>
+                      )}
+
+                      {item.category === "notification_channel" && isBuiltinPersonalNotif && (
+                        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+                          <p className="m-0">
+                            该通道使用平台内置的公网 HTTPS 安全直发驱动（
+                            <span className="font-mono">builtin_personal</span>），
+                            <strong>无需部署容器或外部服务</strong>
+                            。只需在上方实例列表中一键开启开关，成员即可在「我的接收与订阅」填入个人凭据并使用。
+                          </p>
+                          {item.backendBinding.allowlistSettingHint && (
+                            <p className="m-0">
+                              自建域名或自定义 Webhook 需先在系统出网白名单中放行目标公网域名（
+                              <span className="font-mono">
+                                {item.backendBinding.allowlistSettingHint}
+                              </span>
+                              ）。
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {item.category === "notification_channel" && !isBuiltinPersonalNotif && (
+                        <>
+                          {onOpenDeploy && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "notification_channel",
+                                    catalogId: item.catalogId,
+                                    channelId:
+                                      extractNotificationChannelIdFromManifest(
+                                        inspection.rawManifestJson,
+                                      ) ??
+                                      item.backendBinding.matchPluginIds.find(
+                                        (id) => !id.startsWith("yoao-"),
+                                      ) ??
+                                      item.backendBinding.matchPluginIds[0] ??
+                                      item.catalogId.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase(),
+                                    displayName: item.displayName,
+                                    description: item.summary,
+                                    homepage: item.homepage,
+                                    image: item.defaultArtifact,
+                                    sourceTier: item.sourceTier,
+                                    configFields:
+                                      extractNotificationConfigFieldsFromManifest(
+                                        inspection.rawManifestJson,
+                                      ) ?? undefined,
+                                  })
+                                }
+                              >
+                                <Icon name="box" size={13} />
+                                宿主机容器一键部署
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="default"
+                                onClick={() =>
+                                  onOpenDeploy({
+                                    kind: "build_image",
+                                    catalogId: item.catalogId,
+                                    displayName: item.displayName,
+                                  })
+                                }
+                              >
+                                <Hammer size={13} />
+                                构建容器镜像
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={onOpenDeploy ? "default" : "primary"}
+                            onClick={() =>
+                              onOpenRegister(buildRegisterPrefillFromCatalogItem(item))
+                            }
+                          >
+                            <Icon name="link" size={13} />
+                            HTTP 直连端点接入
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {isSuperAdmin &&
+                  (item.category === "inference" ||
+                    item.category === "trainer" ||
+                    item.category === "notification_channel") &&
+                  recentDeployJobs.length > 0 &&
+                  onOpenDeployJob &&
+                  (() => {
+                    const deletableJobs = recentDeployJobs.filter(
+                      (job) =>
+                        (job.status === "succeeded" ||
+                          job.status === "failed" ||
+                          job.status === "interrupted") &&
+                        !job.requires_inspection,
+                    );
+                    const failedDeletableJobs = deletableJobs.filter(
+                      (job) => job.status === "failed" || job.status === "interrupted",
+                    );
+                    const jobBusy = deletingDeployJobId !== null || pruningDeployJobs;
+                    return (
+                      <section className="flex flex-col gap-2.5 border-b border-border pb-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <h2 className="m-0 text-sm font-semibold text-foreground">
+                              当前插件的容器部署与构建记录
+                            </h2>
+                            <InfoHint
+                              kind="help"
+                              label="查看部署记录说明"
+                              content={`仅展示 ${item.displayName} 的部署与镜像构建记录，可回看实时日志或清理已结束记录。`}
+                            />
+                          </div>
+                          {onPruneDeployJobs && deletableJobs.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {failedDeletableJobs.length > 0 && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="default"
+                                  disabled={jobBusy}
+                                  onClick={() => onPruneDeployJobs(failedDeletableJobs, "failed")}
+                                >
+                                  <Trash2 size={12} />
+                                  清理失败记录 ({failedDeletableJobs.length})
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                disabled={jobBusy}
+                                onClick={() => onPruneDeployJobs(deletableJobs, "all")}
+                              >
+                                清空已结束记录
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        <Table containerClassName={listStyles.surface}>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>目标节点</TableHead>
+                              <TableHead>阶段 / 状态</TableHead>
+                              <TableHead>更新时间</TableHead>
+                              <TableHead className="text-right">操作</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {recentDeployJobs.slice(0, 20).map((job) => {
+                              const canDelete =
+                                (job.status === "succeeded" ||
+                                  job.status === "failed" ||
+                                  job.status === "interrupted") &&
+                                !job.requires_inspection;
+                              return (
+                                <TableRow key={job.id}>
+                                  <TableCell>
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="font-mono text-xs font-medium text-foreground">
+                                        {job.deployment}
+                                        {job.endpoint_host ? ` (${job.endpoint_host})` : ""}
+                                      </span>
+                                      <span className="font-mono text-xs text-muted-foreground">
+                                        {job.id.slice(0, 8)} · {job.action}
+                                      </span>
+                                    </div>
+                                  </TableCell>
+                                  <TableCell>
+                                    <Badge
+                                      variant={
+                                        job.status === "succeeded"
+                                          ? "success"
+                                          : job.status === "failed" || job.status === "interrupted"
+                                            ? "danger"
+                                            : "accent"
+                                      }
+                                      dot
+                                    >
+                                      {job.phase} · {job.status}
+                                    </Badge>
+                                  </TableCell>
+                                  <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
+                                    {(() => {
+                                      const ms = Date.parse(job.updated_at);
+                                      if (Number.isNaN(ms))
+                                        return job.updated_at.slice(0, 19).replace("T", " ");
+                                      const d = new Date(ms);
+                                      const pad = (n: number) => String(n).padStart(2, "0");
+                                      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                                    })()}
+                                  </TableCell>
+                                  <TableCell className="text-right">
+                                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                      {job.action === "build_plugin_image" &&
+                                        job.status === "succeeded" &&
+                                        typeof job.result?.image === "string" &&
+                                        onDeployBuiltImage && (
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="primary"
+                                            onClick={() =>
+                                              onDeployBuiltImage(String(job.result!.image), job)
+                                            }
+                                          >
+                                            <Rocket size={12} />
+                                            立即部署
+                                          </Button>
+                                        )}
+                                      {(job.status === "failed" || job.status === "interrupted") &&
+                                        job.request_summary &&
+                                        (job.action === "deploy_inference_container" ||
+                                          job.action === "onboard_trainer_container" ||
+                                          job.action === "deploy_notification_channel_container" ||
+                                          job.action === "build_plugin_image") &&
+                                        onRetryDeployJob && (
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="default"
+                                            onClick={() => onRetryDeployJob(job)}
+                                          >
+                                            <RotateCcw size={12} />
+                                            修改重试
+                                          </Button>
+                                        )}
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="default"
+                                        onClick={() => onOpenDeployJob(job)}
+                                      >
+                                        查看进度与日志
+                                      </Button>
+                                      {onDeleteDeployJob && canDelete && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="ghost"
+                                          disabled={jobBusy}
+                                          aria-label={`删除记录 ${job.id.slice(0, 8)}`}
+                                          onClick={() => onDeleteDeployJob(job)}
+                                        >
+                                          <Trash2 size={12} />
+                                          {deletingDeployJobId === job.id ? "删除中" : "删除"}
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </section>
+                    );
+                  })()}
+
+                {item.backendBinding.cliInstallCommand && (
+                  <div className="overflow-hidden rounded-xl border border-border bg-card">
+                    <div className="flex items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
+                      <span className="text-xs font-medium text-foreground">
+                        宿主机 CLI 部署命令参考
+                      </span>
+                      <CopyValueButton
+                        value={item.backendBinding.cliInstallCommand}
+                        label="CLI 部署命令"
+                      />
+                    </div>
+                    <pre className="m-0 overflow-x-auto p-(--sc-pad-panel) font-mono text-xs text-foreground">
+                      {item.backendBinding.cliInstallCommand}
+                    </pre>
                   </div>
-                  <pre className="m-0 overflow-x-auto p-(--sc-pad-panel) font-mono text-xs text-foreground">
-                    {item.backendBinding.cliInstallCommand}
-                  </pre>
-                </div>
-              )}
-            </div>
-          )}
-        </TabsContent>
+                )}
+              </div>
+            )}
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

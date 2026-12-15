@@ -75,6 +75,13 @@ PLUGIN_ALLOWLIST_SPECS: tuple[PluginAllowlistMeta, ...] = (
         description="仅对可信内网/容器网主机放行 http://；留空强制 HTTPS。",
     ),
     PluginAllowlistMeta(
+        key="personal_notification_egress_host_allowlist",
+        group="notification_channel",
+        label="个人自定义 Webhook 公网域名白名单",
+        env_var="PERSONAL_NOTIFICATION_EGRESS_HOST_ALLOWLIST",
+        description="放行个人自定义 HTTPS Webhook 与自建 Bark 所指向的公网域名（仅限公网 HTTPS，禁止私网与回环地址）；留空拒绝自定义域名。",
+    ),
+    PluginAllowlistMeta(
         key="plugin_catalog_source_host_allowlist",
         group="catalog",
         label="URL 第三方插件源白名单",
@@ -96,7 +103,9 @@ def _unwrap_ip(
     return address
 
 
-def _normalize_single_entry(entry: str, *, allow_loopback: bool) -> str:
+def _normalize_single_entry(
+    entry: str, *, allow_loopback: bool, public_only: bool = False
+) -> str:
     value = entry.strip()
     if not value:
         return ""
@@ -112,6 +121,8 @@ def _normalize_single_entry(entry: str, *, allow_loopback: bool) -> str:
             if not allow_loopback:
                 raise ValueError("该白名单不允许放行回环地址（127.0.0.1 / ::1）")
             return str(addr)
+        if public_only and (addr.is_private or not addr.is_global):
+            raise ValueError("个人通知公网白名单禁止放行私网或非公网 IP 地址")
         if (
             addr.is_link_local
             or addr.is_multicast
@@ -124,6 +135,10 @@ def _normalize_single_entry(entry: str, *, allow_loopback: bool) -> str:
         if "禁止放行" in str(exc) or "不允许放行" in str(exc):
             raise
     if "/" in value:
+        if public_only:
+            raise ValueError(
+                "个人通知公网白名单仅支持公网域名或单个公网 IP，不支持 CIDR 网段"
+            )
         try:
             net = ipaddress.ip_network(value, strict=False)
         except ValueError as exc:
@@ -158,6 +173,8 @@ def _normalize_single_entry(entry: str, *, allow_loopback: bool) -> str:
         ascii_domain == "localhost" or ascii_domain.endswith(".localhost")
     ) and not allow_loopback:
         raise ValueError("该白名单不允许放行 localhost")
+    if public_only and "." not in ascii_domain:
+        raise ValueError("个人通知公网白名单域名必须包含完整公网后缀")
     return f".{ascii_domain}" if suffix else ascii_domain
 
 
@@ -167,12 +184,15 @@ def normalize_plugin_allowlist(key: str, entries: Sequence[str]) -> list[str]:
     if len(entries) > _MAX_ALLOWLIST_ENTRIES:
         raise ValueError(f"白名单最多允许 {_MAX_ALLOWLIST_ENTRIES} 条")
     allow_loopback = key == "inference_plugin_loopback_host_allowlist"
+    public_only = key == "personal_notification_egress_host_allowlist"
     normalized: list[str] = []
     seen: set[str] = set()
     for raw in entries:
         if not isinstance(raw, str):
             raise ValueError("白名单条目必须为字符串")
-        item = _normalize_single_entry(raw, allow_loopback=allow_loopback)
+        item = _normalize_single_entry(
+            raw, allow_loopback=allow_loopback, public_only=public_only
+        )
         if item and item not in seen:
             seen.add(item)
             normalized.append(item)
@@ -225,6 +245,12 @@ async def get_notification_channel_allowlists(
         db, "notification_channel_allow_insecure_http_hosts"
     )
     return hosts, insecure
+
+
+async def get_personal_notification_egress_allowlist(db: AsyncSession) -> list[str]:
+    return await get_effective_plugin_allowlist(
+        db, "personal_notification_egress_host_allowlist"
+    )
 
 
 def read_plugin_runtime_readiness() -> dict[str, object]:

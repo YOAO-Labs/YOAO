@@ -230,6 +230,28 @@ class BuildPluginImagePayload(BaseModel):
     inject_sdk: StrictBool = True
 
 
+class DeployNotificationChannelContainerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    channel_id: StrictStr | None = Field(default=None, min_length=2, max_length=32)
+    display_name: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    image: StrictStr = Field(min_length=1, max_length=512)
+    host_port: StrictInt = Field(ge=1, le=65535)
+    rate_limit_per_minute: StrictInt = Field(default=60, ge=1, le=600)
+    source_tier: Literal["official", "third_party"] = "official"
+    config_values: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    secret_values: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    auto_allowlist_host: StrictBool = True
+
+
+class ManageNotificationChannelContainerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: StrictStr = Field(min_length=2, max_length=32)
+    expected_revision: StrictInt = Field(ge=1)
+
+
 class PluginDeployJobSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -240,6 +262,8 @@ class PluginDeployJobSubmission(BaseModel):
     manage_inference: ManageInferenceContainerPayload | None = None
     onboard_trainer: OnboardTrainerContainerPayload | None = None
     build_image: BuildPluginImagePayload | None = None
+    deploy_notification_channel: DeployNotificationChannelContainerPayload | None = None
+    manage_notification_channel: ManageNotificationChannelContainerPayload | None = None
 
     @model_validator(mode="after")
     def _validate_payload_match(self) -> PluginDeployJobSubmission:
@@ -248,6 +272,8 @@ class PluginDeployJobSubmission(BaseModel):
             "manage_inference": self.manage_inference is not None,
             "onboard_trainer": self.onboard_trainer is not None,
             "build_image": self.build_image is not None,
+            "deploy_notification_channel": self.deploy_notification_channel is not None,
+            "manage_notification_channel": self.manage_notification_channel is not None,
         }
         expected_field_map = {
             "deploy_inference_container": "deploy_inference",
@@ -256,6 +282,10 @@ class PluginDeployJobSubmission(BaseModel):
             "retire_inference_container": "manage_inference",
             "onboard_trainer_container": "onboard_trainer",
             "build_plugin_image": "build_image",
+            "deploy_notification_channel_container": "deploy_notification_channel",
+            "start_notification_channel_container": "manage_notification_channel",
+            "stop_notification_channel_container": "manage_notification_channel",
+            "retire_notification_channel_container": "manage_notification_channel",
         }
         expected_field = expected_field_map[self.action]
         if not populated[expected_field] or any(
@@ -274,6 +304,16 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "build_plugin_image":
             assert self.build_image is not None
             return self.build_image.model_dump(mode="json")
+        if self.action == "deploy_notification_channel_container":
+            assert self.deploy_notification_channel is not None
+            return self.deploy_notification_channel.model_dump(mode="json")
+        if self.action in {
+            "start_notification_channel_container",
+            "stop_notification_channel_container",
+            "retire_notification_channel_container",
+        }:
+            assert self.manage_notification_channel is not None
+            return self.manage_notification_channel.model_dump(mode="json")
         assert self.manage_inference is not None
         return self.manage_inference.model_dump(mode="json")
 
@@ -723,6 +763,17 @@ async def submit_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     payload = data.extract_payload()
+    if data.action == "deploy_notification_channel_container":
+        from app.services.notification_channel_delivery import channel_encryption_key
+
+        if not channel_encryption_key():
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error_code": "notification_channel_key_not_configured",
+                    "message": "服务端未配置 NOTIFICATION_CHANNEL_ENCRYPTION_KEY，无法加密存管通知渠道访问令牌与托管密钥。",
+                },
+            )
     try:
         job = store.reserve(
             action=data.action,
@@ -767,6 +818,40 @@ async def submit_plugin_deploy_job(
         ) from None
 
     try:
+        if (
+            data.action == "deploy_notification_channel_container"
+            and bool(payload.get("auto_allowlist_host", True))
+            and job.get("endpoint_host")
+        ):
+            from app.services.plugin_egress_settings import (
+                get_notification_channel_allowlists,
+                normalize_plugin_allowlist,
+            )
+            from app.services.system_settings_service import SystemSettingsService
+
+            target_host = str(job["endpoint_host"]).strip()
+            try:
+                normalized_host = normalize_plugin_allowlist(
+                    "notification_channel_host_allowlist", [target_host]
+                )
+            except ValueError:
+                normalized_host = []
+            if normalized_host:
+                host_entry = normalized_host[0]
+                cur_hosts, cur_insecure = await get_notification_channel_allowlists(db)
+                patch_settings: dict[str, Any] = {}
+                if host_entry not in cur_hosts:
+                    patch_settings["notification_channel_host_allowlist"] = [
+                        *cur_hosts,
+                        host_entry,
+                    ]
+                if host_entry not in cur_insecure:
+                    patch_settings["notification_channel_allow_insecure_http_hosts"] = [
+                        *cur_insecure,
+                        host_entry,
+                    ]
+                if patch_settings:
+                    await SystemSettingsService.set_many(db, patch_settings, admin.id)
         await AuditService.log(
             db,
             actor=admin,
@@ -781,6 +866,7 @@ async def submit_plugin_deploy_job(
                 "endpoint_host": job.get("endpoint_host"),
                 "actor_role": admin.role,
                 "target": payload.get("installation_id")
+                or payload.get("channel_id")
                 or payload.get("name")
                 or payload.get("image")
                 or (

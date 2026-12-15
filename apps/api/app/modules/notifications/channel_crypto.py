@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from collections.abc import Mapping
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -70,3 +72,37 @@ def decrypt_channel_token(ciphertext: str, key: str | bytes) -> str:
 def channel_token_sha256(plaintext: str) -> str:
     validated = validate_channel_token_plaintext(plaintext)
     return hashlib.sha256(validated.encode("ascii")).hexdigest()
+
+
+def encrypt_personal_secrets(secrets: Mapping[str, str], key: str | bytes) -> str:
+    payload = json.dumps(
+        {str(k): str(v) for k, v in secrets.items()},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    if len(payload) > 4096:
+        raise ValueError("personal notification secrets exceed size limit")
+    return _fernet(key).encrypt(payload).decode("ascii")
+
+
+def decrypt_personal_secrets(ciphertext: str, key: str | bytes) -> dict[str, str]:
+    if type(ciphertext) is not str or not ciphertext:
+        raise NotificationChannelCryptoError(
+            "personal channel secret ciphertext is empty"
+        )
+    try:
+        raw = _fernet(key).decrypt(ciphertext.encode("ascii"))
+        parsed = json.loads(raw.decode("utf-8"))
+    except NotificationChannelKeyNotConfigured:
+        raise
+    except (InvalidToken, UnicodeError, ValueError) as exc:
+        raise NotificationChannelCryptoError(
+            "personal channel secrets could not be decrypted"
+        ) from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+    ):
+        raise NotificationChannelCryptoError(
+            "decrypted personal channel secrets are malformed"
+        )
+    return parsed

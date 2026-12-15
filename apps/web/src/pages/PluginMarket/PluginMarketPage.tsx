@@ -19,6 +19,12 @@ import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { notificationChannelsApi } from "@/api/notificationChannels";
+import { notificationsApi } from "@/api/notifications";
+import {
+  PLUGIN_SETTINGS_QUERY_KEY,
+  pluginSettingsApi,
+  type PluginAllowlistKey,
+} from "@/api/pluginSettings";
 import {
   pluginsApi,
   type ManageablePluginInstanceOut,
@@ -73,6 +79,7 @@ import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
 import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
 import { NotificationChannelConnectModal } from "./NotificationChannelConnectModal";
+import { NotificationChannelDeployModal } from "./NotificationChannelDeployModal";
 import {
   PluginDeployJobProgressModal,
   type PluginContainerDeployTarget,
@@ -100,6 +107,7 @@ import {
   PLUGIN_CATALOG_STATUS_QUERY_KEY,
   PLUGIN_MARKET_URL_DEFAULTS,
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
+  RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS,
   USER_NOTIFICATION_CHANNELS_QUERY_KEY,
   normalizeInstalledPlugins,
   pluginMarketUrlCodec,
@@ -160,6 +168,7 @@ const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
 
 const MODE_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部运行方式" },
+  { value: "builtin_personal", label: "个人免部署" },
   { value: "direct", label: "HTTP 直连" },
   { value: "container", label: "受管容器" },
   { value: "local_process", label: "本地隔离进程" },
@@ -346,6 +355,7 @@ export function PluginMarketPage({
   const [registerPrefill, setRegisterPrefill] = useState<PlatformRegisterPrefill | null>(null);
   const [syncingRemoteCatalog, setSyncingRemoteCatalog] = useState(false);
   const [refreshingCustomPluginId, setRefreshingCustomPluginId] = useState<string | null>(null);
+  const [enablingRecommendedChannel, setEnablingRecommendedChannel] = useState(false);
 
   const openRegisterModal = (prefill: PlatformRegisterPrefill | BackendExtensionPoint) => {
     if (typeof prefill === "string") {
@@ -442,6 +452,8 @@ export function PluginMarketPage({
         description: item.description ?? null,
         homepage: item.homepage ?? null,
         source_tier: item.source_tier === "official" ? "official" : "third_party",
+        mode: item.mode ?? "direct",
+        builtin_driver: item.builtin_driver ?? null,
         status: item.status === "active" ? "active" : "disabled",
         capabilities: item.capabilities ?? [],
         address_schema:
@@ -450,16 +462,28 @@ export function PluginMarketPage({
             properties: {},
             required: [],
           },
+        secret_schema:
+          (item.secret_schema as unknown as UserNotificationChannelRecord["secret_schema"]) ?? null,
         bound: Boolean(item.bound),
         address: (item.address ?? null) as UserNotificationChannelRecord["address"],
+        has_secret: Boolean(item.has_secret),
+        secret_hint: item.secret_hint ?? null,
         locale: item.locale ?? "zh-CN",
         verified_at: item.verified_at ?? null,
         updated_at: item.updated_at ?? null,
-        enabled_event_count: 0,
-        total_event_count: 0,
+        enabled_event_count: item.enabled_event_count ?? 0,
+        total_event_count: item.total_event_count ?? 0,
       }));
     },
     staleTime: 60_000,
+  });
+
+  const pluginSettingsQ = useQuery({
+    queryKey: PLUGIN_SETTINGS_QUERY_KEY,
+    queryFn: () => pluginSettingsApi.get(),
+    staleTime: 60_000,
+    enabled: isSuperAdmin,
+    retry: false,
   });
 
   const inferenceAdminQ = useQuery({
@@ -1066,13 +1090,68 @@ export function PluginMarketPage({
     }
   };
 
+  const enableRecommendedEventsForChannel = async (channelId: string): Promise<number> => {
+    setEnablingRecommendedChannel(true);
+    try {
+      const results = await Promise.allSettled(
+        RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS.map((item) =>
+          notificationsApi.updatePreference(item.type, {
+            external_channels: { [channelId]: true },
+          }),
+        ),
+      );
+      const okCount = results.filter((res) => res.status === "fulfilled").length;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: userChannelsKey }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", "preferences"] }),
+      ]);
+      return okCount;
+    } finally {
+      setEnablingRecommendedChannel(false);
+    }
+  };
+
+  const handleEnableRecommendedChannelEvents = async (channelId: string) => {
+    try {
+      const okCount = await enableRecommendedEventsForChannel(channelId);
+      const total = RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS.length;
+      if (okCount === total) {
+        const msg = `已为渠道「${channelId}」开启 ${okCount} 项常用提醒`;
+        setPoliteNotice(msg);
+        pushToast({ msg, kind: "success" });
+      } else if (okCount > 0) {
+        pushToast({ msg: `已开启 ${okCount}/${total} 项常用提醒，部分保存失败`, kind: "warning" });
+      } else {
+        pushToast({ msg: "开启常用提醒失败，请稍后重试", kind: "error" });
+      }
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "开启常用提醒失败，请稍后重试",
+        kind: "error",
+      });
+    }
+  };
+
   const handleSaveChannelBinding = async (
     channelId: string,
     address: Record<string, string | number | boolean>,
     locale: string,
+    enableRecommended = false,
+    secrets?: Record<string, string>,
   ) => {
     try {
-      await notificationChannelsApi.upsertBinding(channelId, { address, locale });
+      await notificationChannelsApi.upsertBinding(channelId, {
+        address,
+        locale,
+        ...(secrets && Object.keys(secrets).length > 0 ? { secrets } : {}),
+      });
+      if (enableRecommended) {
+        const okCount = await enableRecommendedEventsForChannel(channelId);
+        const msg = `已保存接收地址并开启 ${okCount} 项常用提醒`;
+        setPoliteNotice(msg);
+        pushToast({ msg, kind: "success" });
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: userChannelsKey });
       const msg = `已保存个人通知渠道「${channelId}」接收地址`;
       setPoliteNotice(msg);
@@ -1083,6 +1162,31 @@ export function PluginMarketPage({
         kind: "error",
       });
     }
+  };
+
+  const handleAllowlistNotificationHost = async (host: string, allowInsecureHttp: boolean) => {
+    const current = pluginSettingsQ.data ?? (await pluginSettingsApi.get());
+    const findEntries = (key: PluginAllowlistKey) =>
+      current.allowlists.find((item) => item.key === key)?.entries ?? [];
+    const nextHosts = Array.from(
+      new Set([...findEntries("notification_channel_host_allowlist"), host]),
+    );
+    const allowlistsPatch: Partial<Record<PluginAllowlistKey, string[]>> = {
+      notification_channel_host_allowlist: nextHosts,
+    };
+    if (allowInsecureHttp) {
+      allowlistsPatch.notification_channel_allow_insecure_http_hosts = Array.from(
+        new Set([...findEntries("notification_channel_allow_insecure_http_hosts"), host]),
+      );
+    }
+    const updated = await pluginSettingsApi.updateAllowlists({
+      expected_version: current.version,
+      allowlists: allowlistsPatch,
+    });
+    queryClient.setQueryData(PLUGIN_SETTINGS_QUERY_KEY, updated);
+    const msg = `已将 ${host} 加入通知渠道出网白名单`;
+    setPoliteNotice(msg);
+    pushToast({ msg, kind: "success" });
   };
 
   const handleVerifyChannelAddress = async (channelId: string) => {
@@ -1582,6 +1686,9 @@ export function PluginMarketPage({
     } else if (target.kind === "trainer") {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "trainer", prefill });
+    } else if (target.kind === "notification_channel") {
+      const { kind: _kind, ...prefill } = target;
+      setDeployModalState({ kind: "notification_channel", prefill });
     } else {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "build_image", prefill });
@@ -1685,6 +1792,35 @@ export function PluginMarketPage({
       });
       return;
     }
+    if (job.action === "deploy_notification_channel_container") {
+      setDeployModalState({
+        kind: "notification_channel",
+        prefill: {
+          catalogId:
+            typeof summary.catalog_id === "string"
+              ? summary.catalog_id
+              : selectedPluginItem?.catalogId,
+          channelId: typeof summary.channel_id === "string" ? summary.channel_id : undefined,
+          displayName:
+            typeof summary.display_name === "string"
+              ? summary.display_name
+              : selectedPluginItem?.displayName,
+          image: typeof summary.image === "string" ? summary.image : undefined,
+          deployment: job.deployment,
+          hostPort: typeof summary.host_port === "number" ? summary.host_port : undefined,
+          rateLimitPerMinute:
+            typeof summary.rate_limit_per_minute === "number"
+              ? summary.rate_limit_per_minute
+              : undefined,
+          sourceTier:
+            summary.source_tier === "official" || summary.source_tier === "third_party"
+              ? summary.source_tier
+              : undefined,
+          isRetry: true,
+        },
+      });
+      return;
+    }
     if (job.action === "build_plugin_image") {
       setDeployModalState({
         kind: "build_image",
@@ -1741,6 +1877,32 @@ export function PluginMarketPage({
       });
       return;
     }
+    const isNotif =
+      selectedPluginItem?.category === "notification_channel" ||
+      resultPluginId.includes("dm") ||
+      resultRepo.includes("notification") ||
+      resultRepo.includes("feishu") ||
+      resultRepo.includes("dingtalk") ||
+      resultRepo.includes("wecom");
+    if (isNotif && !isTrainer) {
+      const matchedChannelId =
+        selectedPluginItem?.category === "notification_channel"
+          ? selectedPluginItem.backendBinding.matchPluginIds[0]
+          : undefined;
+      setDeployModalState({
+        kind: "notification_channel",
+        prefill: {
+          catalogId: selectedPluginItem?.catalogId,
+          channelId: matchedChannelId,
+          displayName: selectedPluginItem?.displayName,
+          description: selectedPluginItem?.summary,
+          homepage: selectedPluginItem?.homepage,
+          image: imageRef,
+          sourceTier: selectedPluginItem?.sourceTier ?? "official",
+        },
+      });
+      return;
+    }
     const baseName = (
       (job.request_summary && typeof job.request_summary.catalog_id === "string"
         ? job.request_summary.catalog_id
@@ -1763,10 +1925,17 @@ export function PluginMarketPage({
 
   const handleManagedContainerAction = async (
     entry: InstalledPluginEntry,
-    action: "start_inference_container" | "stop_inference_container" | "retire_inference_container",
+    action:
+      | "start_inference_container"
+      | "stop_inference_container"
+      | "retire_inference_container"
+      | "start_notification_channel_container"
+      | "stop_notification_channel_container"
+      | "retire_notification_channel_container",
   ) => {
+    const isNotifAction = action.endsWith("_notification_channel_container");
     const status = deployerStatusQ.data;
-    const ownerNode = ownedContainerNodeMap.get(entry.primaryId);
+    const ownerNode = ownedContainerNodeMap.get(isNotifAction ? entry.uid : entry.primaryId);
     if (!ownerNode || !ownerNode.available) {
       pushToast({
         msg:
@@ -1782,16 +1951,31 @@ export function PluginMarketPage({
         ? "启动推理容器"
         : action === "stop_inference_container"
           ? "停止推理容器"
-          : "退役推理容器";
+          : action === "retire_inference_container"
+            ? "退役推理容器"
+            : action === "start_notification_channel_container"
+              ? "启动通知渠道容器"
+              : action === "stop_notification_channel_container"
+                ? "停止通知渠道容器"
+                : "退役通知渠道容器";
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action,
         expected_deployment: ownerNode.deployment,
         expected_runner_id: ownerNode.runner_id,
-        manage_inference: {
-          installation_id: entry.primaryId,
-          expected_revision: entry.revision,
-        },
+        ...(isNotifAction
+          ? {
+              manage_notification_channel: {
+                channel_id: entry.primaryId,
+                expected_revision: entry.revision,
+              },
+            }
+          : {
+              manage_inference: {
+                installation_id: entry.primaryId,
+                expected_revision: entry.revision,
+              },
+            }),
       });
       setDeployModalState({
         kind: "job",
@@ -1824,20 +2008,32 @@ export function PluginMarketPage({
   const handleToggleAdminEntry = (entry: InstalledPluginEntry, nextChecked: boolean) => {
     const isInfContainer =
       entry.extensionPoint === "inference" && entry.runtimeKind === "container";
-    const runnerOwns =
+    const isNotifContainer =
+      entry.extensionPoint === "notification_channel" && entry.runtimeKind === "container";
+    const runnerOwnsInf =
       isInfContainer &&
       Boolean(deployerStatusQ.data?.available) &&
       ownedContainerIds.has(entry.primaryId);
+    const runnerOwnsNotif =
+      isNotifContainer &&
+      Boolean(deployerStatusQ.data?.available) &&
+      ownedContainerIds.has(entry.uid);
     if (nextChecked) {
-      if (isInfContainer && runnerOwns) {
+      if (isInfContainer && runnerOwnsInf) {
         void handleManagedContainerAction(entry, "start_inference_container");
+      } else if (isNotifContainer && runnerOwnsNotif) {
+        void handleManagedContainerAction(entry, "start_notification_channel_container");
       } else {
         void mutateEntryStatus(entry, "enable");
       }
       return;
     }
-    if (isInfContainer && runnerOwns) {
+    if (isInfContainer && runnerOwnsInf) {
       void handleManagedContainerAction(entry, "stop_inference_container");
+      return;
+    }
+    if (isNotifContainer && runnerOwnsNotif) {
+      void handleManagedContainerAction(entry, "stop_notification_channel_container");
       return;
     }
     setConfirmState({ entry, kind: "disable" });
@@ -1847,7 +2043,13 @@ export function PluginMarketPage({
     item: StaticCatalogPluginManifest,
     jobs: readonly PluginDeployJobOut[],
   ): PluginDeployJobOut[] => {
-    if (item.category !== "inference" && item.category !== "trainer") return [];
+    if (
+      item.category !== "inference" &&
+      item.category !== "trainer" &&
+      item.category !== "notification_channel"
+    ) {
+      return [];
+    }
     const tokens = new Set<string>(
       [item.catalogId, item.catalogId.replace(/\./g, "-"), ...item.backendBinding.matchPluginIds]
         .map((v) => v.trim().toLowerCase())
@@ -1882,13 +2084,40 @@ export function PluginMarketPage({
       action === "start_inference_container" ||
       action === "stop_inference_container" ||
       action === "retire_inference_container";
+    const isNotifAction = (action: PluginDeployJobOut["action"]) =>
+      action === "deploy_notification_channel_container" ||
+      action === "start_notification_channel_container" ||
+      action === "stop_notification_channel_container" ||
+      action === "retire_notification_channel_container";
 
     return jobs.filter((job) => {
-      if (item.category === "inference" && isTrainerAction(job.action)) return false;
-      if (item.category === "trainer" && isInferenceAction(job.action)) return false;
+      if (
+        item.category === "inference" &&
+        (isTrainerAction(job.action) || isNotifAction(job.action))
+      )
+        return false;
+      if (
+        item.category === "trainer" &&
+        (isInferenceAction(job.action) || isNotifAction(job.action))
+      )
+        return false;
+      if (
+        item.category === "notification_channel" &&
+        (isInferenceAction(job.action) || isTrainerAction(job.action))
+      )
+        return false;
 
       const summary = job.request_summary ?? {};
       const result = job.result ?? {};
+      const channelId =
+        typeof summary.channel_id === "string"
+          ? summary.channel_id.trim().toLowerCase()
+          : typeof result.channel_id === "string"
+            ? result.channel_id.trim().toLowerCase()
+            : null;
+      if (channelId && item.category === "notification_channel") {
+        if (tokens.has(channelId)) return true;
+      }
       const installId =
         typeof summary.installation_id === "string"
           ? summary.installation_id
@@ -1986,8 +2215,10 @@ export function PluginMarketPage({
         return {
           checked: false,
           disabled: true,
-          label: "未部署",
-          title: "尚未部署实例，请进入插件详情「部署与启动」完成部署",
+          label: item.backendBinding.builtinPersonalChannel ? "未开通" : "未部署",
+          title: item.backendBinding.builtinPersonalChannel
+            ? "尚未在当前数据库预置该内置通道，完成最新数据库迁移后即可一键开启"
+            : "尚未部署实例，请进入插件详情「部署与启动」完成部署",
           onToggle: () => {},
         };
       }
@@ -2078,7 +2309,11 @@ export function PluginMarketPage({
       return {
         checked: false,
         disabled: true,
-        label: match ? "不可开启" : "未部署",
+        label: match
+          ? "不可开启"
+          : item.backendBinding.builtinPersonalChannel
+            ? "未开通"
+            : "未部署",
         title: match?.start_blocker_reason ?? "等待超级管理员部署与安全核验",
         onToggle: () => {},
       };
@@ -2087,7 +2322,13 @@ export function PluginMarketPage({
     return {
       checked: backendActive,
       disabled: true,
-      label: backendActive ? "已开启" : backendMatch ? "已关闭" : "未部署",
+      label: backendActive
+        ? "已开启"
+        : backendMatch
+          ? "已关闭"
+          : item.backendBinding.builtinPersonalChannel
+            ? "未开通"
+            : "未部署",
       title: "平台级插件开关由管理员控制",
       onToggle: () => {},
     };
@@ -2520,6 +2761,13 @@ export function PluginMarketPage({
           onBack={() => patchUrl({ plugin: "", pTab: "readme" })}
           onTabChange={(nextTab) => patchUrl({ pTab: nextTab })}
           onOpenBind={(channelId) => patchUrl({ bind: channelId })}
+          onSaveChannelBinding={(id, addr, loc, enableRec, secs) =>
+            void handleSaveChannelBinding(id, addr, loc, enableRec, secs)
+          }
+          onVerifyChannelAddress={(id) => void handleVerifyChannelAddress(id)}
+          onUnbindChannel={(id) => void handleUnbindChannel(id)}
+          onEnableRecommendedChannelEvents={(id) => void handleEnableRecommendedChannelEvents(id)}
+          enablingRecommendedChannel={enablingRecommendedChannel}
           onOpenGovernance={(ext) => patchUrl({ plugin: "", tab: "governance", ext, q: "" })}
           onOpenEntryDetail={(entry) => patchUrl({ detail: entry.uid })}
           onToggleAdminEntry={handleToggleAdminEntry}
@@ -2892,10 +3140,12 @@ export function PluginMarketPage({
                           key={entry.uid}
                           entry={entry}
                           runnerOwnsContainer={
-                            entry.extensionPoint === "inference" &&
-                            entry.runtimeKind === "container" &&
                             Boolean(deployerStatusQ.data?.available) &&
-                            ownedContainerIds.has(entry.primaryId)
+                            entry.runtimeKind === "container" &&
+                            ((entry.extensionPoint === "inference" &&
+                              ownedContainerIds.has(entry.primaryId)) ||
+                              (entry.extensionPoint === "notification_channel" &&
+                                ownedContainerIds.has(entry.uid)))
                           }
                           onOpenDetail={() => patchUrl({ detail: entry.uid })}
                           onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
@@ -2951,10 +3201,14 @@ export function PluginMarketPage({
       <NotificationChannelBindModal
         channel={bindChannelItem}
         open={bindChannelItem !== null}
+        enablingRecommended={enablingRecommendedChannel}
         onClose={() => patchUrl({ bind: "" })}
-        onSaveBinding={(id, addr, loc) => void handleSaveChannelBinding(id, addr, loc)}
+        onSaveBinding={(id, addr, loc, enableRec, secs) =>
+          void handleSaveChannelBinding(id, addr, loc, enableRec, secs)
+        }
         onVerifyAddress={(id) => void handleVerifyChannelAddress(id)}
         onUnbind={(id) => void handleUnbindChannel(id)}
+        onEnableRecommended={(id) => void handleEnableRecommendedChannelEvents(id)}
       />
 
       <DirectInferenceConnectModal
@@ -3046,6 +3300,8 @@ export function PluginMarketPage({
         prefill={
           registerPrefill?.extensionPoint === "notification_channel" ? registerPrefill : null
         }
+        pluginSettings={pluginSettingsQ.data ?? null}
+        onAllowlistHost={handleAllowlistNotificationHost}
         onClose={() => {
           setRegisterPrefill(null);
           patchUrl({ register: "" });
@@ -3300,6 +3556,31 @@ export function PluginMarketPage({
             }}
           />
 
+          <NotificationChannelDeployModal
+            open={deployModalState.kind === "notification_channel"}
+            prefill={
+              deployModalState.kind === "notification_channel" ? deployModalState.prefill : null
+            }
+            deployerStatus={deployerStatusQ.data ?? null}
+            statusLoading={deployerStatusQ.isPending}
+            encryptionKeyConfigured={
+              pluginSettingsQ.data?.readiness.notification_channel_encryption_key_configured ?? true
+            }
+            onRefreshStatus={() => void deployerStatusQ.refetch()}
+            onClose={() => setDeployModalState({ kind: "closed" })}
+            onJobCompleted={() => {
+              refreshGovernance();
+              void userChannelsQ.refetch();
+              setPoliteNotice("通知渠道容器部署与注册已完成，全体成员现在可绑定个人接收地址");
+            }}
+            onOpenBuildImage={(catalogId, displayName) =>
+              setDeployModalState({
+                kind: "build_image",
+                prefill: { catalogId, displayName },
+              })
+            }
+          />
+
           <PluginDeployJobProgressModal
             open={deployModalState.kind === "job"}
             jobId={deployModalState.kind === "job" ? deployModalState.jobId : null}
@@ -3350,6 +3631,8 @@ function CatalogPluginCard({
 }): ReactNode {
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
+  const isBuiltinPersonalNotif =
+    item.category === "notification_channel" && Boolean(item.backendBinding.builtinPersonalChannel);
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
 
   let statusBadge: ReactNode;
@@ -3371,19 +3654,38 @@ function CatalogPluginCard({
     );
   } else if (isNotif && userChannel?.bound) {
     statusBadge = (
-      <Badge variant={userChannel.verified_at ? "success" : "warning"} dot>
-        {userChannel.verified_at ? "我已绑定" : "待核验地址"}
+      <Badge
+        variant={
+          userChannel.verified_at && userChannel.enabled_event_count > 0 ? "success" : "warning"
+        }
+        dot
+      >
+        {!userChannel.verified_at
+          ? "待核验地址"
+          : userChannel.enabled_event_count > 0
+            ? `已订阅 ${userChannel.enabled_event_count} 项`
+            : "已绑定 · 未选事件"}
       </Badge>
     );
   } else if (backendMatch) {
     const meta = STATUS_BADGE_META[backendMatch.status];
     statusBadge = (
       <Badge variant={meta.variant} dot={meta.dot}>
-        平台{meta.label}
+        {isNotif && !item.backendBinding.builtinPersonalChannel && !isSuperAdmin
+          ? `组织${meta.label}`
+          : `平台${meta.label}`}
       </Badge>
     );
   } else {
-    statusBadge = <Badge variant="default">平台未部署</Badge>;
+    statusBadge = (
+      <Badge variant="default">
+        {isNotif && !isSuperAdmin
+          ? "待管理员开通"
+          : item.backendBinding.builtinPersonalChannel
+            ? "未开通"
+            : "平台未部署"}
+      </Badge>
+    );
   }
 
   let usageAction: ReactNode = null;
@@ -3438,7 +3740,16 @@ function CatalogPluginCard({
     >
       <PluginCardCover
         item={item}
-        topLeft={<Badge variant="default">{CATEGORY_LABELS[item.category]}</Badge>}
+        topLeft={
+          <div className="flex flex-wrap items-center gap-1">
+            <Badge variant="default">{CATEGORY_LABELS[item.category]}</Badge>
+            {isNotif && (
+              <Badge variant={isBuiltinPersonalNotif ? "accent" : "outline"}>
+                {isBuiltinPersonalNotif ? "个人免部署" : "组织托管"}
+              </Badge>
+            )}
+          </div>
+        }
         topRight={statusBadge}
       />
 
@@ -3525,7 +3836,13 @@ function GovernanceTableRow({
   onOpenDetail: () => void;
   onToggle: (checked: boolean) => void;
   onContainerAction: (
-    action: "start_inference_container" | "stop_inference_container" | "retire_inference_container",
+    action:
+      | "start_inference_container"
+      | "stop_inference_container"
+      | "retire_inference_container"
+      | "start_notification_channel_container"
+      | "stop_notification_channel_container"
+      | "retire_notification_channel_container",
   ) => void;
   onRequestConfirm: (kind: GovernanceConfirmKind) => void;
   onQuiesce: () => void;
@@ -3710,7 +4027,19 @@ function GovernanceTableRow({
                   >
                     退役并清理容器
                   </DropdownMenuItem>
-                ) : !isActive && !isInferenceContainer ? (
+                ) : !isActive &&
+                  entry.extensionPoint === "notification_channel" &&
+                  entry.runtimeKind === "container" &&
+                  runnerOwnsContainer ? (
+                  <DropdownMenuItem
+                    className="text-status-danger"
+                    onClick={() => onContainerAction("retire_notification_channel_container")}
+                  >
+                    退役并清理容器与密钥
+                  </DropdownMenuItem>
+                ) : !isActive &&
+                  !isInferenceContainer &&
+                  entry.runtimeKind !== "builtin_personal" ? (
                   <DropdownMenuItem
                     className="text-status-danger"
                     onClick={() => onRequestConfirm("retire")}

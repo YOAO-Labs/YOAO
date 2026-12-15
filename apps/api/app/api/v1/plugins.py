@@ -573,7 +573,7 @@ async def list_manageable_plugin_instances(
         for ch in channels:
             ch_id = str(ch.get("channel_id") or "")
             status = ch.get("status") or "disabled"
-            if not ch_id or status == "retired":
+            if not ch_id or status == "retired" or ch.get("mode") == "builtin_personal":
                 continue
             can_start = status in ("prepared", "disabled")
             items.append(
@@ -868,6 +868,14 @@ async def start_manageable_plugin_instance(
             detail={
                 "error_code": "plugin_instance_retired",
                 "message": "已退役的通知渠道不可启动。",
+            },
+        )
+    if existing_ch.get("mode") == "builtin_personal":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "builtin_personal_channel_super_admin_only",
+                "message": "内置个人免部署通知渠道仅限超级管理员在插件市场开启或停用。",
             },
         )
     if from_status == "active":

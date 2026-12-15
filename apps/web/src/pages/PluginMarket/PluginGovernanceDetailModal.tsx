@@ -64,10 +64,14 @@ const STATUS_BADGE_META: Record<
   retired: { label: "已退役", variant: "default", dot: false },
 };
 
-const RUNTIME_KIND_LABELS: Record<"direct" | "container" | "local_process", string> = {
+const RUNTIME_KIND_LABELS: Record<
+  "direct" | "container" | "local_process" | "builtin_personal",
+  string
+> = {
   direct: "HTTP 直连",
   container: "受管容器",
   local_process: "本地隔离进程",
+  builtin_personal: "个人免部署",
 };
 
 function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {

@@ -1779,6 +1779,7 @@ GRANT EXECUTE ON FUNCTION
     yoao_notifications_v1.register_notification_channel(jsonb),
     yoao_notifications_v1.transition_notification_channel(jsonb),
     yoao_notifications_v1.open_notification_channel_secret(text),
+    yoao_notifications_v1.open_user_channel_binding_secret(uuid,text),
     yoao_notifications_v1.list_user_channel_bindings(uuid),
     yoao_notifications_v1.upsert_user_channel_binding(jsonb),
     yoao_notifications_v1.mark_user_channel_binding_verified(uuid,text,timestamptz),

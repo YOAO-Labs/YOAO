@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import type { PluginSettingsResponse } from "@/api/pluginSettings";
 import { Input } from "@/components/shadcn/ui/input";
 import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Switch } from "@/components/shadcn/ui/switch";
@@ -29,13 +30,45 @@ import {
 export interface NotificationChannelConnectModalProps {
   open: boolean;
   prefill?: PlatformRegisterPrefill | null;
+  pluginSettings?: PluginSettingsResponse | null;
+  onAllowlistHost?: (host: string, allowInsecureHttp: boolean) => Promise<void>;
   onClose: () => void;
   onSubmit: (payload: NotificationChannelRegistrationPayload) => Promise<void> | void;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower === "127.0.0.1" ||
+    lower === "::1"
+  );
+}
+
+function isPrivateIpv4OrInternalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (/^10\.\d+\.\d+\.\d+$/.test(lower)) return true;
+  if (/^192\.168\.\d+\.\d+$/.test(lower)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(lower)) return true;
+  return !lower.includes(".") || lower.endsWith(".internal") || lower.endsWith(".local");
+}
+
+function hostMatchesAllowlist(hostname: string, entries: readonly string[]): boolean {
+  const target = hostname.toLowerCase().replace(/\.$/, "");
+  return entries.some((entry) => {
+    const clean = entry.trim().toLowerCase();
+    if (!clean) return false;
+    if (clean.startsWith(".")) return target === clean.slice(1) || target.endsWith(clean);
+    return target === clean;
+  });
 }
 
 export function NotificationChannelConnectModal({
   open,
   prefill = null,
+  pluginSettings = null,
+  onAllowlistHost,
   onClose,
   onSubmit,
 }: NotificationChannelConnectModalProps): ReactNode {
@@ -53,8 +86,47 @@ export function NotificationChannelConnectModal({
   const [homepage, setHomepage] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
+  const [allowlistingHost, setAllowlistingHost] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const encryptionKeyMissing =
+    pluginSettings !== null &&
+    !pluginSettings.readiness.notification_channel_encryption_key_configured;
+
+  const endpointHostGuardHint = useMemo(() => {
+    const raw = endpointUrl.trim();
+    if (!raw || !pluginSettings) return null;
+    try {
+      const parsed = new URL(raw);
+      const hostname = parsed.hostname;
+      if (!hostname) return null;
+      if (isLoopbackHost(hostname)) {
+        return { kind: "loopback_blocked" as const, hostname, isHttp: parsed.protocol === "http:" };
+      }
+      const hostEntries =
+        pluginSettings.allowlists.find((item) => item.key === "notification_channel_host_allowlist")
+          ?.entries ?? [];
+      const insecureEntries =
+        pluginSettings.allowlists.find(
+          (item) => item.key === "notification_channel_allow_insecure_http_hosts",
+        )?.entries ?? [];
+      const isHttp = parsed.protocol === "http:";
+      const needsHostAllowlist =
+        isPrivateIpv4OrInternalHost(hostname) && !hostMatchesAllowlist(hostname, hostEntries);
+      const needsInsecureAllowlist = isHttp && !hostMatchesAllowlist(hostname, insecureEntries);
+      if (!needsHostAllowlist && !needsInsecureAllowlist) return null;
+      return {
+        kind: "needs_allowlist" as const,
+        hostname,
+        isHttp,
+        needsHostAllowlist,
+        needsInsecureAllowlist,
+      };
+    } catch {
+      return null;
+    }
+  }, [endpointUrl, pluginSettings]);
 
   const nameRef = useRef<HTMLInputElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
@@ -163,7 +235,12 @@ export function NotificationChannelConnectModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>
             取消
           </Button>
-          <Button type="submit" form={formId} variant="primary" disabled={submitting}>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            disabled={submitting || encryptionKeyMissing}
+          >
             {submitting ? (
               <>
                 <Spinner className="size-3.5" />
@@ -178,6 +255,19 @@ export function NotificationChannelConnectModal({
     >
       <form id={formId} noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
         <RegisterPrefillSourceBanner sourceUrl={prefill?.sourceUrl} />
+        {encryptionKeyMissing && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-status-danger bg-status-danger-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-danger"
+          >
+            <Icon name="alert-triangle" size={14} className="mt-0.5 shrink-0" />
+            <span>
+              服务端尚未配置 <span className="font-mono">NOTIFICATION_CHANNEL_ENCRYPTION_KEY</span>
+              ，无法加密存管通知渠道访问令牌。请在后端环境变量中配置独立 Fernet 密钥并重启 API
+              后再接入。
+            </span>
+          </div>
+        )}
         <RegisterSubmitErrorAlert message={submitError} />
 
         <div>
@@ -227,6 +317,39 @@ export function NotificationChannelConnectModal({
             </Link>{" "}
             中显式放行。
           </p>
+          {endpointHostGuardHint?.kind === "loopback_blocked" && (
+            <p className={REGISTER_FIELD_ERROR_CLASS}>
+              通知渠道出网守卫禁止访问本机回环地址（
+              <span className="font-mono">{endpointHostGuardHint.hostname}</span>
+              ），请改用容器网络服务名或宿主机非回环内网 IP。
+            </p>
+          )}
+          {endpointHostGuardHint?.kind === "needs_allowlist" && onAllowlistHost && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-caution bg-status-caution-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs text-status-caution">
+              <span>
+                主机 <span className="font-mono">{endpointHostGuardHint.hostname}</span>{" "}
+                尚未加入通知渠道出网白名单
+                {endpointHostGuardHint.needsInsecureAllowlist ? "（含明文 HTTP 放行）" : ""}。
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                disabled={allowlistingHost}
+                onClick={() => {
+                  setAllowlistingHost(true);
+                  void onAllowlistHost(endpointHostGuardHint.hostname, endpointHostGuardHint.isHttp)
+                    .catch((err) => {
+                      setSubmitError(err instanceof Error ? err.message : "白名单更新失败");
+                    })
+                    .finally(() => setAllowlistingHost(false));
+                }}
+              >
+                {allowlistingHost ? <Spinner className="size-3" /> : <Icon name="plus" size={12} />}
+                一键放行该主机
+              </Button>
+            </div>
+          )}
           {errors.endpointUrl && (
             <p id={`${urlId}-err`} className={REGISTER_FIELD_ERROR_CLASS}>
               {errors.endpointUrl}

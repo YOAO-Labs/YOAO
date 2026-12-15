@@ -41,6 +41,9 @@ _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish
 MAX_ADDRESS_SCHEMA_BYTES = 8192
 MAX_ADDRESS_SCHEMA_PROPERTIES = 8
 MAX_ADDRESS_SCHEMA_ENUM = 32
+MAX_CONFIG_SCHEMA_BYTES = 8192
+MAX_CONFIG_SCHEMA_PROPERTIES = 16
+MAX_CONFIG_VALUE_LENGTH = 2048
 MAX_RECIPIENT_ADDRESS_BYTES = 2048
 MAX_DELIVER_REQUEST_BYTES = 32768
 MAX_HEALTH_RESPONSE_BYTES = 4096
@@ -58,6 +61,7 @@ _ALLOWED_PROP_KEYS = frozenset(
         "type",
         "title",
         "description",
+        "placeholder",
         "minLength",
         "maxLength",
         "minimum",
@@ -66,6 +70,41 @@ _ALLOWED_PROP_KEYS = frozenset(
     }
 )
 _ALLOWED_SCALAR_TYPES = frozenset({"string", "integer", "boolean"})
+_CONFIG_ENV_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_ALLOWED_CONFIG_PROP_KEYS = frozenset(
+    {
+        "type",
+        "title",
+        "description",
+        "placeholder",
+        "env",
+        "file_env",
+        "secret",
+        "default",
+        "default_from_host",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "enum",
+    }
+)
+_FORBIDDEN_CONFIG_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "SHELL",
+        "USER",
+        "NODE_OPTIONS",
+        "PYTHONPATH",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+    }
+)
+_FORBIDDEN_CONFIG_ENV_PREFIXES = ("YOAO_CHANNEL_", "LD_")
+_ALLOWED_HOST_DEFAULTS = frozenset({"public_base_url"})
 
 
 def _has_control_chars(value: str) -> bool:
@@ -290,7 +329,7 @@ def validate_address_schema(schema: Any) -> dict[str, Any]:
             raise ValueError(
                 f"address_schema property {prop_name!r} type must be string, integer, or boolean"
             )
-        for meta_key in ("title", "description"):
+        for meta_key in ("title", "description", "placeholder"):
             if meta_key in prop_def:
                 val = prop_def[meta_key]
                 if type(val) is not str or len(val) > 280 or _has_control_chars(val):
@@ -412,10 +451,191 @@ class ExtensionResourceV1(_ClosedModel):
     memory_mb: StrictInt = Field(gt=0)
 
 
+def validate_config_env_name(env: Any, *, require_file_suffix: bool = False) -> str:
+    if type(env) is not str or not _CONFIG_ENV_PATTERN.fullmatch(env):
+        raise ValueError("config env name must match ^[A-Z][A-Z0-9_]{1,63}$")
+    if env in _FORBIDDEN_CONFIG_ENV_NAMES or any(
+        env.startswith(prefix) for prefix in _FORBIDDEN_CONFIG_ENV_PREFIXES
+    ):
+        raise ValueError(f"config env name {env!r} is reserved or forbidden")
+    if require_file_suffix and not env.endswith("_FILE"):
+        raise ValueError("file_env must end with _FILE")
+    return env
+
+
+def validate_config_schema(schema: Any) -> dict[str, Any]:
+    if not isinstance(schema, dict):
+        raise ValueError("config_schema must be a JSON object")
+    try:
+        encoded = _canonical_json_bytes(schema)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("config_schema must be strict finite JSON") from exc
+    if len(encoded) > MAX_CONFIG_SCHEMA_BYTES:
+        raise ValueError("config_schema exceeds 8192 bytes")
+
+    extra_top = set(schema) - _ALLOWED_SCHEMA_TOP_KEYS
+    if extra_top:
+        raise ValueError(
+            f"config_schema contains forbidden keywords: {sorted(extra_top)}"
+        )
+    if schema.get("type") != "object":
+        raise ValueError("config_schema.type must be 'object'")
+    if schema.get("additionalProperties") is not False:
+        raise ValueError("config_schema.additionalProperties must be false")
+
+    for meta_key in ("title", "description"):
+        if meta_key in schema:
+            val = schema[meta_key]
+            if type(val) is not str or len(val) > 280 or _has_control_chars(val):
+                raise ValueError(f"config_schema.{meta_key} must be printable text")
+
+    properties = schema.get("properties")
+    if not isinstance(properties, dict) or not (
+        1 <= len(properties) <= MAX_CONFIG_SCHEMA_PROPERTIES
+    ):
+        raise ValueError(
+            f"config_schema.properties must define 1..{MAX_CONFIG_SCHEMA_PROPERTIES} properties"
+        )
+
+    seen_envs: set[str] = set()
+    for prop_name, prop_def in properties.items():
+        if (
+            type(prop_name) is not str
+            or not prop_name
+            or len(prop_name) > 64
+            or _has_control_chars(prop_name)
+        ):
+            raise ValueError("config_schema property name is invalid")
+        if not isinstance(prop_def, dict):
+            raise ValueError(f"config_schema.properties.{prop_name} must be an object")
+        extra_prop = set(prop_def) - _ALLOWED_CONFIG_PROP_KEYS
+        if extra_prop:
+            raise ValueError(
+                f"config_schema property {prop_name!r} has forbidden keywords: {sorted(extra_prop)}"
+            )
+        prop_type = prop_def.get("type")
+        if prop_type not in _ALLOWED_SCALAR_TYPES:
+            raise ValueError(
+                f"config_schema property {prop_name!r} type must be string, integer, or boolean"
+            )
+        env_name = validate_config_env_name(prop_def.get("env"))
+        if env_name in seen_envs:
+            raise ValueError(f"duplicate config_schema env name: {env_name}")
+        seen_envs.add(env_name)
+
+        if "file_env" in prop_def:
+            file_env = validate_config_env_name(
+                prop_def["file_env"], require_file_suffix=True
+            )
+            if file_env in seen_envs:
+                raise ValueError(f"duplicate config_schema env name: {file_env}")
+            seen_envs.add(file_env)
+
+        if "secret" in prop_def and type(prop_def["secret"]) is not bool:
+            raise ValueError(f"config_schema.{prop_name}.secret must be boolean")
+        if "default_from_host" in prop_def:
+            host_ref = prop_def["default_from_host"]
+            if type(host_ref) is not str or host_ref not in _ALLOWED_HOST_DEFAULTS:
+                raise ValueError(
+                    f"config_schema.{prop_name}.default_from_host is unsupported"
+                )
+        if "default" in prop_def and not _strict_scalar_matches(
+            prop_def["default"], prop_type
+        ):
+            raise ValueError(
+                f"config_schema.{prop_name}.default must match type {prop_type}"
+            )
+        for meta_key in ("title", "description", "placeholder"):
+            if meta_key in prop_def:
+                val = prop_def[meta_key]
+                if type(val) is not str or len(val) > 280 or _has_control_chars(val):
+                    raise ValueError(
+                        f"config_schema.{prop_name}.{meta_key} must be printable text"
+                    )
+        if prop_type == "string":
+            if "minimum" in prop_def or "maximum" in prop_def:
+                raise ValueError(
+                    "string config property must not declare minimum/maximum"
+                )
+            min_len = prop_def.get("minLength")
+            max_len = prop_def.get("maxLength")
+            if min_len is not None and (type(min_len) is not int or min_len < 0):
+                raise ValueError("minLength must be a non-negative integer")
+            if max_len is not None and (type(max_len) is not int or max_len < 0):
+                raise ValueError("maxLength must be a non-negative integer")
+            if min_len is not None and max_len is not None and min_len > max_len:
+                raise ValueError("minLength must not exceed maxLength")
+        elif prop_type == "integer":
+            if "minLength" in prop_def or "maxLength" in prop_def:
+                raise ValueError(
+                    "integer config property must not declare minLength/maxLength"
+                )
+            minimum = prop_def.get("minimum")
+            maximum = prop_def.get("maximum")
+            if minimum is not None and type(minimum) is not int:
+                raise ValueError("minimum must be an integer")
+            if maximum is not None and type(maximum) is not int:
+                raise ValueError("maximum must be an integer")
+            if minimum is not None and maximum is not None and minimum > maximum:
+                raise ValueError("minimum must not exceed maximum")
+        else:
+            for numeric_key in ("minLength", "maxLength", "minimum", "maximum"):
+                if numeric_key in prop_def:
+                    raise ValueError(
+                        f"boolean config property must not declare {numeric_key}"
+                    )
+        if "enum" in prop_def:
+            enum_values = prop_def["enum"]
+            if (
+                not isinstance(enum_values, list)
+                or not (1 <= len(enum_values) <= MAX_ADDRESS_SCHEMA_ENUM)
+                or any(
+                    not _strict_scalar_matches(item, prop_type) for item in enum_values
+                )
+            ):
+                raise ValueError(
+                    f"config_schema.{prop_name}.enum must hold valid {prop_type} values"
+                )
+
+    if "required" in schema:
+        required = schema["required"]
+        if (
+            not isinstance(required, list)
+            or any(type(name) is not str for name in required)
+            or len(required) != len(set(required))
+            or not set(required).issubset(properties)
+        ):
+            raise ValueError(
+                "config_schema.required must list unique defined property names"
+            )
+    return schema
+
+
+def validate_config_env_map(values: Mapping[str, Any], *, label: str) -> dict[str, str]:
+    if not isinstance(values, Mapping):
+        raise ValueError(f"{label} must be an object")
+    if len(values) > MAX_CONFIG_SCHEMA_PROPERTIES:
+        raise ValueError(f"{label} exceeds {MAX_CONFIG_SCHEMA_PROPERTIES} entries")
+    cleaned: dict[str, str] = {}
+    for key, val in values.items():
+        env_name = validate_config_env_name(key)
+        if (
+            type(val) is not str
+            or len(val) > MAX_CONFIG_VALUE_LENGTH
+            or _has_control_chars(val)
+        ):
+            raise ValueError(
+                f"{label}.{env_name} must be printable text <= {MAX_CONFIG_VALUE_LENGTH} chars"
+            )
+        cleaned[env_name] = val
+    return cleaned
+
+
 class NotificationChannelExtensionBlock(_ClosedModel):
     channel_id: StrictStr
     address_schema: dict[str, Any]
     allowed_egress_hosts: tuple[StrictStr, ...] = ()
+    config_schema: dict[str, Any] | None = None
 
     @field_validator("channel_id")
     @classmethod
@@ -426,6 +646,13 @@ class NotificationChannelExtensionBlock(_ClosedModel):
     @classmethod
     def _valid_address_schema(cls, value: dict[str, Any]) -> dict[str, Any]:
         return validate_address_schema(value)
+
+    @field_validator("config_schema")
+    @classmethod
+    def _valid_config_schema(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        return None if value is None else validate_config_schema(value)
 
     @field_validator("allowed_egress_hosts", mode="before")
     @classmethod

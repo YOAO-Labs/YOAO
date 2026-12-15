@@ -6,7 +6,11 @@ export type PluginDeployAction =
   | "stop_inference_container"
   | "retire_inference_container"
   | "onboard_trainer_container"
-  | "build_plugin_image";
+  | "build_plugin_image"
+  | "deploy_notification_channel_container"
+  | "start_notification_channel_container"
+  | "stop_notification_channel_container"
+  | "retire_notification_channel_container";
 
 export type PluginDeployPhase =
   | "queued"
@@ -167,6 +171,26 @@ export interface BuildPluginImagePayload {
   inject_sdk?: boolean;
 }
 
+export interface DeployNotificationChannelContainerPayload {
+  catalog_id?: string | null;
+  channel_id: string;
+  display_name?: string | null;
+  image: string;
+  host_port: number;
+  rate_limit_per_minute?: number;
+  source_tier?: "official" | "third_party";
+  description?: string | null;
+  homepage?: string | null;
+  auto_allowlist_host?: boolean;
+  config_values?: Record<string, string>;
+  secret_values?: Record<string, string>;
+}
+
+export interface ManageNotificationChannelContainerPayload {
+  channel_id: string;
+  expected_revision: number;
+}
+
 export interface PluginDeployJobSubmission {
   action: PluginDeployAction;
   expected_deployment: string;
@@ -175,6 +199,8 @@ export interface PluginDeployJobSubmission {
   manage_inference?: ManageInferenceContainerPayload;
   onboard_trainer?: OnboardTrainerContainerPayload;
   build_image?: BuildPluginImagePayload;
+  deploy_notification_channel?: DeployNotificationChannelContainerPayload;
+  manage_notification_channel?: ManageNotificationChannelContainerPayload;
 }
 
 export interface ResolvePluginImageIn {
