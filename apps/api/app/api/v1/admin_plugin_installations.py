@@ -182,6 +182,49 @@ async def _reconcile_routing(registry_id: UUID, routing_id: UUID) -> RoutingEpoc
     return routing
 
 
+async def _enable_singleton_pool_for_active_plugin(
+    db: AsyncSession,
+    topology: InferenceTopologyData,
+    registry_id: UUID,
+) -> None:
+    pool = await topology.pool_for_registry(registry_id)
+    if pool is None:
+        return
+    members = await topology.pool_members(pool.id)
+    member = next((m for m in members if m.registry_id == registry_id), None)
+    if member is not None and member.traffic_state != "active":
+        await topology.resume_member(pool.id, registry_id)
+    if pool.legacy_instance_id != registry_id or pool.enabled:
+        return
+    if pool.capability_fingerprint is None:
+        try:
+            await backend_control_service(db).check_health(registry_id)
+        except Exception:
+            return
+        pool = await topology.pool_for_registry(registry_id)
+    if (
+        pool is not None
+        and pool.legacy_instance_id == registry_id
+        and pool.capability_fingerprint is not None
+        and not pool.enabled
+    ):
+        await topology.patch_pool(pool.id, {"enabled": True})
+
+
+async def _cleanup_singleton_pool_for_retired_plugin(
+    topology: InferenceTopologyData,
+    registry_id: UUID,
+) -> None:
+    pool = await topology.pool_for_registry(registry_id)
+    if pool is None:
+        return
+    members = await topology.pool_members(pool.id)
+    is_singleton = pool.legacy_instance_id == registry_id and len(members) <= 1
+    await topology.remove_member(pool.id, registry_id, None)
+    if is_singleton:
+        await topology.delete_empty_pool(pool.id)
+
+
 async def _cleanup_committed_direct_prepared(
     db: AsyncSession,
     topology: InferenceTopologyData,
@@ -194,6 +237,9 @@ async def _cleanup_committed_direct_prepared(
     try:
         cancelled = await topology.command_plugin_installation(
             installation_id, expected_revision, "cancel_prepared"
+        )
+        await _cleanup_singleton_pool_for_retired_plugin(
+            topology, cancelled.registry_id
         )
         await _audit(db, admin, request, "cancelled_prepared", cancelled)
         await db.commit()
@@ -311,6 +357,7 @@ async def register_direct(
             reserved.installation.revision,
         )
         raise _conflict() from None
+    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
     await _audit(db, admin, request, "direct_registered", result)
     await db.commit()
     return result
@@ -541,6 +588,7 @@ async def activate_direct_inference_installation(
         )
     except ValueError:
         raise _conflict() from None
+    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
     await _audit(
         db,
         actor,
@@ -778,6 +826,7 @@ async def activate(
         )
     except ValueError:
         raise _conflict() from None
+    await _enable_singleton_pool_for_active_plugin(db, topology, result.registry_id)
     await _audit(db, admin, request, "activated", result)
     await db.commit()
     return result
@@ -1187,6 +1236,7 @@ async def retire(
         )
     except ValueError:
         raise _conflict() from None
+    await _cleanup_singleton_pool_for_retired_plugin(topology, result.registry_id)
     await _audit(db, admin, request, "retired", result)
     await db.commit()
     return result
@@ -1227,6 +1277,7 @@ async def cancel_prepared(
         )
     except ValueError:
         raise _conflict() from None
+    await _cleanup_singleton_pool_for_retired_plugin(topology, result.registry_id)
     await _audit(db, admin, request, "cancelled_prepared", result)
     await db.commit()
     return result

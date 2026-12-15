@@ -12,6 +12,7 @@ import {
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
   resolveDeployerNodes,
   type PluginDeployerNodeOut,
+  type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
 import { authApi, type CustomThemePluginPreference } from "@/api/auth";
@@ -66,6 +67,7 @@ import {
   type PluginContainerDeployTarget,
   type PluginDeployModalState,
 } from "./PluginDeployJobViews";
+import { PluginImageBuildModal } from "./PluginImageBuildModal";
 import {
   EXTENSION_POINT_LABELS,
   GovernanceConfirmDialog,
@@ -950,10 +952,186 @@ export function PluginMarketPage({
     if (target.kind === "inference") {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "inference", prefill });
-    } else {
+    } else if (target.kind === "trainer") {
       const { kind: _kind, ...prefill } = target;
       setDeployModalState({ kind: "trainer", prefill });
+    } else {
+      const { kind: _kind, ...prefill } = target;
+      setDeployModalState({ kind: "build_image", prefill });
     }
+  };
+
+  const [deletingDeployJobId, setDeletingDeployJobId] = useState<string | null>(null);
+  const [pruningDeployJobs, setPruningDeployJobs] = useState(false);
+
+  const handleDeleteDeployJob = async (job: PluginDeployJobOut) => {
+    setDeletingDeployJobId(job.id);
+    try {
+      await adminPluginDeploymentsApi.deleteJob(job.id);
+      pushToast({ msg: `已删除任务记录 ${job.id.slice(0, 8)}`, kind: "success" });
+      void deployerStatusQ.refetch();
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "删除任务记录失败",
+        kind: "error",
+      });
+    } finally {
+      setDeletingDeployJobId(null);
+    }
+  };
+
+  const handlePruneDeployJobs = async (
+    jobs: readonly PluginDeployJobOut[],
+    scope: "failed" | "all",
+  ) => {
+    if (jobs.length === 0) return;
+    setPruningDeployJobs(true);
+    try {
+      const res = await adminPluginDeploymentsApi.pruneJobs({
+        statuses:
+          scope === "failed" ? ["failed", "interrupted"] : ["succeeded", "failed", "interrupted"],
+        job_ids: jobs.map((j) => j.id),
+      });
+      pushToast({
+        msg:
+          res.deleted_count > 0
+            ? `已清理 ${res.deleted_count} 条历史任务记录`
+            : "没有可清理的已结束任务记录",
+        kind: "success",
+      });
+      void deployerStatusQ.refetch();
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "批量清理任务记录失败",
+        kind: "error",
+      });
+    } finally {
+      setPruningDeployJobs(false);
+    }
+  };
+
+  const handleRetryDeployJob = (job: PluginDeployJobOut) => {
+    const summary = job.request_summary ?? {};
+    if (job.action === "deploy_inference_container") {
+      setDeployModalState({
+        kind: "inference",
+        prefill: {
+          catalogId:
+            typeof summary.catalog_id === "string"
+              ? summary.catalog_id
+              : selectedPluginItem?.catalogId,
+          displayName: selectedPluginItem?.displayName,
+          name: typeof summary.name === "string" ? summary.name : undefined,
+          image: typeof summary.image === "string" ? summary.image : undefined,
+          deployment: job.deployment,
+          hostPort: typeof summary.host_port === "number" ? summary.host_port : undefined,
+          cpus: typeof summary.cpus === "number" ? summary.cpus : undefined,
+          gpuResourceId:
+            typeof summary.gpu_resource_id === "string" ? summary.gpu_resource_id : null,
+          prepareAssets:
+            typeof summary.prepare_assets === "boolean" ? summary.prepare_assets : undefined,
+          runQualify: typeof summary.run_qualify === "boolean" ? summary.run_qualify : undefined,
+          sourceTier:
+            summary.source_tier === "official" || summary.source_tier === "third_party"
+              ? summary.source_tier
+              : undefined,
+          isRetry: true,
+        },
+      });
+      return;
+    }
+    if (job.action === "onboard_trainer_container") {
+      setDeployModalState({
+        kind: "trainer",
+        prefill: {
+          catalogId: selectedPluginItem?.catalogId,
+          displayName: selectedPluginItem?.displayName,
+          image: typeof summary.image === "string" ? summary.image : undefined,
+          deployment: job.deployment,
+          sourceTier:
+            summary.source_tier === "official" || summary.source_tier === "third_party"
+              ? summary.source_tier
+              : undefined,
+          autoEnable: typeof summary.auto_enable === "boolean" ? summary.auto_enable : undefined,
+          isRetry: true,
+        },
+      });
+      return;
+    }
+    if (job.action === "build_plugin_image") {
+      setDeployModalState({
+        kind: "build_image",
+        prefill: {
+          catalogId:
+            typeof summary.catalog_id === "string"
+              ? summary.catalog_id
+              : selectedPluginItem?.catalogId,
+          displayName: selectedPluginItem?.displayName,
+          deployment: job.deployment,
+          sourceMode:
+            summary.source_mode === "official_catalog" ||
+            summary.source_mode === "local_source" ||
+            summary.source_mode === "git_url"
+              ? summary.source_mode
+              : undefined,
+          sourcePath: typeof summary.source_path === "string" ? summary.source_path : undefined,
+          gitUrl: typeof summary.git_url === "string" ? summary.git_url : undefined,
+          gitRef: typeof summary.git_ref === "string" ? summary.git_ref : undefined,
+          subdir: typeof summary.subdir === "string" ? summary.subdir : undefined,
+          dockerfile: typeof summary.dockerfile === "string" ? summary.dockerfile : undefined,
+          targetRegistry:
+            typeof summary.target_registry === "string" ? summary.target_registry : undefined,
+          imageRepo: typeof summary.image_repo === "string" ? summary.image_repo : undefined,
+          imageTag: typeof summary.image_tag === "string" ? summary.image_tag : undefined,
+          device:
+            summary.device === "cuda" || summary.device === "cpu" ? summary.device : undefined,
+          baseImage: typeof summary.base_image === "string" ? summary.base_image : undefined,
+          push: typeof summary.push === "boolean" ? summary.push : undefined,
+          injectSdk: typeof summary.inject_sdk === "boolean" ? summary.inject_sdk : undefined,
+        },
+      });
+    }
+  };
+
+  const handleDeployBuiltImage = (imageRef: string, job: PluginDeployJobOut) => {
+    const resultPluginId =
+      job.result && typeof job.result.plugin_id === "string" ? job.result.plugin_id : "";
+    const resultRepo =
+      job.result && typeof job.result.repository === "string" ? job.result.repository : "";
+    const isTrainer =
+      selectedPluginItem?.category === "trainer" ||
+      resultPluginId.includes("trainer") ||
+      resultRepo.includes("trainer");
+    if (isTrainer) {
+      setDeployModalState({
+        kind: "trainer",
+        prefill: {
+          catalogId: selectedPluginItem?.catalogId,
+          displayName: selectedPluginItem?.displayName,
+          image: imageRef,
+          sourceTier: selectedPluginItem?.sourceTier ?? "official",
+        },
+      });
+      return;
+    }
+    const baseName = (
+      (job.request_summary && typeof job.request_summary.catalog_id === "string"
+        ? job.request_summary.catalog_id
+        : null) ??
+      selectedPluginItem?.catalogId ??
+      resultPluginId ??
+      "plugin"
+    ).replace(/\./g, "-");
+    setDeployModalState({
+      kind: "inference",
+      prefill: {
+        catalogId: selectedPluginItem?.catalogId ?? (resultPluginId || undefined),
+        displayName: selectedPluginItem?.displayName,
+        name: baseName,
+        image: imageRef,
+        sourceTier: selectedPluginItem?.sourceTier ?? "official",
+      },
+    });
   };
 
   const handleManagedContainerAction = async (
@@ -1036,6 +1214,89 @@ export function PluginMarketPage({
       return;
     }
     setConfirmState({ entry, kind: "disable" });
+  };
+
+  const filterDeployJobsForItem = (
+    item: StaticCatalogPluginManifest,
+    jobs: readonly PluginDeployJobOut[],
+  ): PluginDeployJobOut[] => {
+    if (item.category !== "inference" && item.category !== "trainer") return [];
+    const tokens = new Set<string>(
+      [item.catalogId, item.catalogId.replace(/\./g, "-"), ...item.backendBinding.matchPluginIds]
+        .map((v) => v.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const matchingInstallIds = new Set<string>();
+    const otherInstallIds = new Set<string>();
+    for (const entry of installedEntries) {
+      if (
+        entry.extensionPoint === item.backendBinding.extensionPoint &&
+        item.backendBinding.matchPluginIds.includes(entry.pluginId)
+      ) {
+        matchingInstallIds.add(entry.primaryId);
+      } else {
+        otherInstallIds.add(entry.primaryId);
+      }
+    }
+    const matchesTokenText = (raw: unknown): boolean => {
+      if (typeof raw !== "string" || !raw.trim()) return false;
+      const lower = raw.trim().toLowerCase();
+      for (const token of tokens) {
+        if (lower === token) return true;
+        const segments = lower.split(/[/@:._-]+/).filter(Boolean);
+        if (segments.includes(token)) return true;
+      }
+      return false;
+    };
+    const isTrainerAction = (action: PluginDeployJobOut["action"]) =>
+      action === "onboard_trainer_container";
+    const isInferenceAction = (action: PluginDeployJobOut["action"]) =>
+      action === "deploy_inference_container" ||
+      action === "start_inference_container" ||
+      action === "stop_inference_container" ||
+      action === "retire_inference_container";
+
+    return jobs.filter((job) => {
+      if (item.category === "inference" && isTrainerAction(job.action)) return false;
+      if (item.category === "trainer" && isInferenceAction(job.action)) return false;
+
+      const summary = job.request_summary ?? {};
+      const result = job.result ?? {};
+      const installId =
+        typeof summary.installation_id === "string"
+          ? summary.installation_id
+          : typeof result.installation_id === "string"
+            ? result.installation_id
+            : null;
+      if (installId) {
+        if (matchingInstallIds.has(installId)) return true;
+        if (otherInstallIds.has(installId)) return false;
+      }
+
+      const explicitCatalog =
+        typeof summary.catalog_id === "string" && summary.catalog_id.trim()
+          ? summary.catalog_id.trim().toLowerCase()
+          : null;
+      if (explicitCatalog) {
+        return tokens.has(explicitCatalog);
+      }
+
+      const resultPlugin =
+        typeof result.plugin_id === "string" && result.plugin_id.trim()
+          ? result.plugin_id.trim().toLowerCase()
+          : null;
+      if (resultPlugin) {
+        return tokens.has(resultPlugin);
+      }
+
+      return (
+        matchesTokenText(summary.name) ||
+        matchesTokenText(summary.image_repo) ||
+        matchesTokenText(summary.image) ||
+        matchesTokenText(summary.source_path) ||
+        matchesTokenText(result.image)
+      );
+    });
   };
 
   const resolveMatchingAdminEntries = (
@@ -1250,7 +1511,12 @@ export function PluginMarketPage({
           startingInstanceKey={startingInstanceKey}
           deployerAvailable={Boolean(deployerStatusQ.data?.available)}
           ownedContainerIds={ownedContainerIds}
-          recentDeployJobs={deployerStatusQ.data?.jobs ?? []}
+          recentDeployJobs={filterDeployJobsForItem(
+            selectedPluginItem,
+            deployerStatusQ.data?.jobs ?? [],
+          )}
+          deletingDeployJobId={deletingDeployJobId}
+          pruningDeployJobs={pruningDeployJobs}
           onOpenDeployJob={
             isSuperAdmin
               ? (job) =>
@@ -1260,6 +1526,12 @@ export function PluginMarketPage({
                     title: `容器任务进度与日志 · ${job.deployment}`,
                   })
               : undefined
+          }
+          onRetryDeployJob={isSuperAdmin ? handleRetryDeployJob : undefined}
+          onDeployBuiltImage={isSuperAdmin ? handleDeployBuiltImage : undefined}
+          onDeleteDeployJob={isSuperAdmin ? (job) => void handleDeleteDeployJob(job) : undefined}
+          onPruneDeployJobs={
+            isSuperAdmin ? (jobs, scope) => void handlePruneDeployJobs(jobs, scope) : undefined
           }
           isThemeActive={
             selectedPluginItem.category === "ui_theme" &&
@@ -2348,6 +2620,26 @@ export function PluginMarketPage({
             onOpenInstallationDetail={(installationId) =>
               patchUrl({ tab: "governance", detail: `inference:${installationId}` })
             }
+            onOpenBuildImage={(catalogId, displayName) =>
+              setDeployModalState({
+                kind: "build_image",
+                prefill: { catalogId, displayName },
+              })
+            }
+          />
+
+          <PluginImageBuildModal
+            open={deployModalState.kind === "build_image"}
+            prefill={deployModalState.kind === "build_image" ? deployModalState.prefill : null}
+            deployerStatus={deployerStatusQ.data ?? null}
+            statusLoading={deployerStatusQ.isPending}
+            onRefreshStatus={() => void deployerStatusQ.refetch()}
+            onClose={() => setDeployModalState({ kind: "closed" })}
+            onJobCompleted={() => {
+              void deployerStatusQ.refetch();
+              setPoliteNotice("插件容器镜像已构建并推送，可直接用于跨节点部署");
+            }}
+            onDeployBuiltImage={handleDeployBuiltImage}
           />
 
           <TrainerContainerOnboardModal
@@ -2378,6 +2670,9 @@ export function PluginMarketPage({
             onOpenInstallationDetail={(installationId) =>
               patchUrl({ tab: "governance", detail: `inference:${installationId}` })
             }
+            onRetryJob={handleRetryDeployJob}
+            onDeployBuiltImage={handleDeployBuiltImage}
+            onDeleteJob={(job) => void handleDeleteDeployJob(job)}
           />
         </>
       )}

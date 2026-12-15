@@ -2,11 +2,13 @@ import {
   Cpu,
   Download,
   FileSearch,
+  Hammer,
   Package,
   Rocket,
   ShieldCheck,
   Square,
   Trash2,
+  UploadCloud,
   X,
   Zap,
   type LucideIcon,
@@ -185,6 +187,37 @@ export function buildStagesForDeployJob(job: PluginDeployJobOut | null): {
         estimateMs: 4000,
         accent: STAGE_ACCENTS.emerald,
         icon: Rocket,
+      },
+    ];
+  } else if (action === "build_plugin_image") {
+    stages = [
+      {
+        id: "validating",
+        label: "节点领取与校验",
+        estimateMs: 2500,
+        accent: STAGE_ACCENTS.sky,
+        icon: ShieldCheck,
+      },
+      {
+        id: "preparing",
+        label: "准备构建上下文",
+        estimateMs: 8000,
+        accent: STAGE_ACCENTS.amber,
+        icon: Package,
+      },
+      {
+        id: "building",
+        label: "构建容器镜像",
+        estimateMs: 45000,
+        accent: STAGE_ACCENTS.violet,
+        icon: Hammer,
+      },
+      {
+        id: "pushing",
+        label: "推送并锁定摘要",
+        estimateMs: 12000,
+        accent: STAGE_ACCENTS.emerald,
+        icon: UploadCloud,
       },
     ];
   } else if (action === "stop_inference_container") {

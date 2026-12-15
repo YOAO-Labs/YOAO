@@ -6,10 +6,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -61,13 +63,21 @@ class MLBackendRegistry(Base):
             "'routing_authorized', 'routing_reconciled', 'gpu_activated', 'active')",
             name="ck_ml_backend_registry_plugin_activation_phase",
         ),
+        Index(
+            "uq_ml_backend_registry_url",
+            "url",
+            unique=True,
+            postgresql_where=text(
+                "COALESCE(extra_params -> 'plugin' ->> 'status', '') <> 'retired'"
+            ),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    url: Mapped[str] = mapped_column(String(1000), nullable=False, unique=True)
+    url: Mapped[str] = mapped_column(String(1000), nullable=False)
     state: Mapped[str] = mapped_column(String(30), default="disconnected")
     is_interactive: Mapped[bool] = mapped_column(Boolean, default=False)
     auth_method: Mapped[str] = mapped_column(String(20), default="none")

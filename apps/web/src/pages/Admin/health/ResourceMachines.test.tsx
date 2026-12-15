@@ -93,4 +93,53 @@ describe("推理资源表", () => {
     expect(screen.getByText(/设备身份待核对/)).toBeInTheDocument();
     expect(screen.getByText("12,288 MiB / 24,576 MiB")).toBeInTheDocument();
   });
+  it("无 MIG 分区且仅上报显存容量时显示非分区提示与显存容量，并区分运行中未上报容器指标与离线连接提示", () => {
+    const rapidocr: Report = {
+      backend_id: "reg-ocr",
+      backend_name: "rapidocr",
+      url_host: "172.26.1.17:18105",
+      node_id: "gpu-node-17",
+      state: "ok",
+      gpu_info: {
+        device_uuid: "GPU-4060",
+        total_memory_mb: 8188,
+        uuid_source: "observed",
+      },
+      host: null,
+    };
+    const offline: Report = {
+      backend_id: "reg-offline",
+      backend_name: "offline-svc",
+      node_id: "gpu-node-17",
+      state: "error",
+      gpu_info: null,
+      host: null,
+    };
+    render(<ResourceMachines frames={frame(rapidocr, offline)} />);
+    expect(screen.getByText("显存容量 8 GiB")).toBeInTheDocument();
+    expect(
+      screen.getByText("该服务未上报实时 GPU 利用率、显存、温度或功耗读数。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/不合计分区/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "rapidocr" }));
+    expect(screen.getByText("服务运行中，但未上报容器 CPU 或内存读数。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "offline-svc" }));
+    expect(screen.getByText("未收到容器样本。检查此服务的连接后再查看趋势。")).toBeInTheDocument();
+  });
+  it("存在 MIG 分区且无整卡读数时保留不合计分区提示", () => {
+    const migSlice: Report = {
+      ...source,
+      backend_id: "reg-mig",
+      backend_name: "mig-svc",
+      gpu_info: {
+        ...source.gpu_info,
+        device_uuid: "GPU-a10",
+        mig_uuid: "MIG-1",
+      },
+    };
+    render(<ResourceMachines frames={frame(migSlice)} />);
+    expect(screen.getByText("未收到整卡读数，不合计分区的显存、温度或功耗。")).toBeInTheDocument();
+  });
 });

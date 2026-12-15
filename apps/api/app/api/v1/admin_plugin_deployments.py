@@ -31,8 +31,17 @@ from app.services.plugin_deploy_operations import (
     DeployerValidationError,
     LogStream,
     PluginDeployJobStore,
+    build_request_summary,
     plugin_deploy_operations_directory,
     sanitize_job_for_project_admin,
+)
+from app.services.plugin_image_resolver import (
+    ImageResolveError,
+    collect_active_registry_ports_by_host,
+    enrich_deployer_status_with_db_ports,
+    inspect_node_readiness,
+    onboard_deployer_node,
+    resolve_oci_image_reference,
 )
 
 router = APIRouter(
@@ -63,6 +72,26 @@ class PluginDeployGpuSlotOut(BaseModel):
     memory_mb: int | None = None
 
 
+class PluginCatalogImageOut(BaseModel):
+    image: str
+    repo_tag: str | None = None
+    registry_host: str
+    repository: str
+    tag: str | None = None
+    digest: str
+    plugin_id: str | None = None
+    version: str | None = None
+    display_name: str | None = None
+    device: str | None = None
+    memory_mb: int | None = None
+    gpu_memory_mb: int | None = None
+    models: list[str] = Field(default_factory=list)
+    has_prepare_assets: bool = False
+    has_qualification: bool = False
+    asset_manifest_sha256: str | None = None
+    source: Literal["local", "registry"] = "registry"
+
+
 class PluginDeployJobOut(BaseModel):
     id: str
     action: DeployAction
@@ -72,11 +101,35 @@ class PluginDeployJobOut(BaseModel):
     updated_at: str
     deployment: str
     endpoint_host: str | None = None
+    request_summary: dict[str, Any] | None = None
     events: list[PluginDeployEventOut]
     logs: list[PluginDeployLogLineOut] = Field(default_factory=list)
     error: str | None = None
     result: dict[str, Any] | None = None
     requires_inspection: bool = False
+
+
+class PluginDeployJobDeleteOut(BaseModel):
+    deleted: bool = True
+    job_id: str
+
+
+class PluginDeployJobsPruneIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    statuses: list[Literal["succeeded", "failed", "interrupted"]] = Field(
+        default_factory=lambda: ["failed", "interrupted"],
+        min_length=1,
+        max_length=3,
+    )
+    deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    job_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
+
+
+class PluginDeployJobsPruneOut(BaseModel):
+    deleted_count: int
+    deleted_ids: list[str]
+    skipped_count: int = 0
 
 
 class PluginDeployerNodeOut(BaseModel):
@@ -91,8 +144,16 @@ class PluginDeployerNodeOut(BaseModel):
     allowed_image_hosts: list[str] = Field(default_factory=list)
     docker_network: str
     allowed_ports: list[int] = Field(default_factory=list)
+    occupied_ports: list[int] = Field(default_factory=list)
+    free_ports: list[int] = Field(default_factory=list)
     available_gpus: list[PluginDeployGpuSlotOut] = Field(default_factory=list)
     owned_installations: list[str] = Field(default_factory=list)
+    docker_insecure_registries: list[str] = Field(default_factory=list)
+    build_enabled: bool = False
+    allowed_build_roots: list[str] = Field(default_factory=list)
+    allowed_git_hosts: list[str] = Field(default_factory=list)
+    build_push_registries: list[str] = Field(default_factory=list)
+    catalog_images: list[PluginCatalogImageOut] = Field(default_factory=list)
     requires_inspection: bool = False
     active_job_id: str | None = None
     last_seen_at: str
@@ -148,6 +209,27 @@ class OnboardTrainerContainerPayload(BaseModel):
     auto_enable: StrictBool = False
 
 
+class BuildPluginImagePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    catalog_id: StrictStr | None = Field(default=None, max_length=64)
+    source_mode: Literal["official_catalog", "local_source", "git_url"] = (
+        "official_catalog"
+    )
+    source_path: StrictStr | None = Field(default=None, max_length=512)
+    git_url: StrictStr | None = Field(default=None, max_length=512)
+    git_ref: StrictStr | None = Field(default=None, max_length=128)
+    subdir: StrictStr | None = Field(default=None, max_length=255)
+    dockerfile: StrictStr | None = Field(default=None, max_length=255)
+    target_registry: StrictStr = Field(min_length=1, max_length=255)
+    image_repo: StrictStr = Field(min_length=1, max_length=128)
+    image_tag: StrictStr = Field(min_length=1, max_length=128)
+    device: Literal["cuda", "cpu"] = "cuda"
+    base_image: StrictStr | None = Field(default=None, max_length=255)
+    push: StrictBool = True
+    inject_sdk: StrictBool = True
+
+
 class PluginDeployJobSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -157,40 +239,29 @@ class PluginDeployJobSubmission(BaseModel):
     deploy_inference: DeployInferenceContainerPayload | None = None
     manage_inference: ManageInferenceContainerPayload | None = None
     onboard_trainer: OnboardTrainerContainerPayload | None = None
+    build_image: BuildPluginImagePayload | None = None
 
     @model_validator(mode="after")
     def _validate_payload_match(self) -> PluginDeployJobSubmission:
-        if self.action == "deploy_inference_container":
-            if (
-                self.deploy_inference is None
-                or self.manage_inference is not None
-                or self.onboard_trainer is not None
-            ):
-                raise ValueError(
-                    "deploy_inference_container requires deploy_inference payload only"
-                )
-        elif self.action in {
-            "start_inference_container",
-            "stop_inference_container",
-            "retire_inference_container",
-        }:
-            if (
-                self.manage_inference is None
-                or self.deploy_inference is not None
-                or self.onboard_trainer is not None
-            ):
-                raise ValueError(
-                    f"{self.action} requires manage_inference payload only"
-                )
-        elif self.action == "onboard_trainer_container":
-            if (
-                self.onboard_trainer is None
-                or self.deploy_inference is not None
-                or self.manage_inference is not None
-            ):
-                raise ValueError(
-                    "onboard_trainer_container requires onboard_trainer payload only"
-                )
+        populated = {
+            "deploy_inference": self.deploy_inference is not None,
+            "manage_inference": self.manage_inference is not None,
+            "onboard_trainer": self.onboard_trainer is not None,
+            "build_image": self.build_image is not None,
+        }
+        expected_field_map = {
+            "deploy_inference_container": "deploy_inference",
+            "start_inference_container": "manage_inference",
+            "stop_inference_container": "manage_inference",
+            "retire_inference_container": "manage_inference",
+            "onboard_trainer_container": "onboard_trainer",
+            "build_plugin_image": "build_image",
+        }
+        expected_field = expected_field_map[self.action]
+        if not populated[expected_field] or any(
+            is_set for key, is_set in populated.items() if key != expected_field
+        ):
+            raise ValueError(f"{self.action} requires {expected_field} payload only")
         return self
 
     def extract_payload(self) -> dict[str, Any]:
@@ -200,8 +271,65 @@ class PluginDeployJobSubmission(BaseModel):
         if self.action == "onboard_trainer_container":
             assert self.onboard_trainer is not None
             return self.onboard_trainer.model_dump(mode="json")
+        if self.action == "build_plugin_image":
+            assert self.build_image is not None
+            return self.build_image.model_dump(mode="json")
         assert self.manage_inference is not None
         return self.manage_inference.model_dump(mode="json")
+
+
+class ResolvePluginImageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image_ref: StrictStr = Field(min_length=1, max_length=512)
+    deployment: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+
+
+class ResolvePluginImageOut(BaseModel):
+    resolved_image: str
+    digest: str
+    registry_host: str
+    repository: str
+    tag: str | None = None
+    source: Literal["registry", "runner_cache"] = "registry"
+    plugin_id: str | None = None
+    version: str | None = None
+    display_name: str | None = None
+    device: str | None = None
+    memory_mb: int | None = None
+    gpu_memory_mb: int | None = None
+    models: list[str] = Field(default_factory=list)
+    has_prepare_assets: bool = False
+    has_qualification: bool = False
+    asset_manifest_sha256: str | None = None
+
+
+class NodeReadinessCheckItemOut(BaseModel):
+    key: str
+    label: str
+    status: Literal["ok", "warn", "action_required"]
+    message: str
+    remediation: str | None = None
+
+
+class NodeReadinessCheckOut(BaseModel):
+    deployment: str
+    online: bool
+    overall_status: Literal["ready", "warning", "action_required"]
+    can_auto_onboard: bool = False
+    endpoint_host: str | None = None
+    checks: list[NodeReadinessCheckItemOut] = Field(default_factory=list)
+    suggested_gpu_arbiter_resources_json: str | None = None
+    active_db_ports: list[int] = Field(default_factory=list)
+    occupied_ports: list[int] = Field(default_factory=list)
+    free_ports: list[int] = Field(default_factory=list)
+    loopback_allowlist_configured: bool = False
+
+
+class NodeOnboardOut(BaseModel):
+    deployment: str
+    actions_taken: list[str] = Field(default_factory=list)
+    readiness: NodeReadinessCheckOut
 
 
 class RunnerGpuSlotIn(BaseModel):
@@ -211,6 +339,28 @@ class RunnerGpuSlotIn(BaseModel):
     physical_gpu_uuid: StrictStr = Field(min_length=1, max_length=128)
     name: StrictStr | None = Field(default=None, max_length=255)
     memory_mb: StrictInt | None = Field(default=None, ge=0, le=1048576)
+
+
+class RunnerCatalogImageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image: StrictStr = Field(min_length=1, max_length=512)
+    repo_tag: StrictStr | None = Field(default=None, max_length=512)
+    registry_host: StrictStr = Field(min_length=1, max_length=255)
+    repository: StrictStr = Field(min_length=1, max_length=255)
+    tag: StrictStr | None = Field(default=None, max_length=128)
+    digest: StrictStr = Field(min_length=71, max_length=71)
+    plugin_id: StrictStr | None = Field(default=None, max_length=128)
+    version: StrictStr | None = Field(default=None, max_length=64)
+    display_name: StrictStr | None = Field(default=None, max_length=255)
+    device: StrictStr | None = Field(default=None, max_length=32)
+    memory_mb: StrictInt | None = Field(default=None, ge=0, le=1048576)
+    gpu_memory_mb: StrictInt | None = Field(default=None, ge=0, le=1048576)
+    models: list[StrictStr] = Field(default_factory=list, max_length=32)
+    has_prepare_assets: StrictBool = False
+    has_qualification: StrictBool = False
+    asset_manifest_sha256: StrictStr | None = Field(default=None, max_length=128)
+    source: Literal["local", "registry"] = "registry"
 
 
 class RunnerHeartbeatIn(BaseModel):
@@ -223,8 +373,19 @@ class RunnerHeartbeatIn(BaseModel):
     allowed_image_hosts: list[StrictStr] = Field(min_length=1, max_length=64)
     docker_network: StrictStr = Field(min_length=1, max_length=128)
     allowed_ports: list[StrictInt] = Field(min_length=1, max_length=512)
+    occupied_ports: list[StrictInt] = Field(default_factory=list, max_length=512)
     available_gpus: list[RunnerGpuSlotIn] = Field(default_factory=list, max_length=64)
     owned_installations: list[StrictStr] = Field(default_factory=list, max_length=512)
+    docker_insecure_registries: list[StrictStr] = Field(
+        default_factory=list, max_length=64
+    )
+    build_enabled: StrictBool = False
+    allowed_build_roots: list[StrictStr] = Field(default_factory=list, max_length=32)
+    allowed_git_hosts: list[StrictStr] = Field(default_factory=list, max_length=32)
+    build_push_registries: list[StrictStr] = Field(default_factory=list, max_length=32)
+    catalog_images: list[RunnerCatalogImageIn] = Field(
+        default_factory=list, max_length=100
+    )
     recover: StrictBool = False
     acknowledge_jobs: list[uuid.UUID] = Field(default_factory=list, max_length=64)
 
@@ -284,9 +445,147 @@ def get_plugin_deploy_store() -> PluginDeployJobStore:
 
 @router.get("/status", response_model=PluginDeployerStatusOut)
 async def get_plugin_deployer_status(
+    db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> PluginDeployerStatusOut:
-    return PluginDeployerStatusOut.model_validate(get_plugin_deploy_store().status())
+    raw_status = get_plugin_deploy_store().status()
+    active_ports = await collect_active_registry_ports_by_host(db)
+    enriched = enrich_deployer_status_with_db_ports(raw_status, active_ports)
+    return PluginDeployerStatusOut.model_validate(enriched)
+
+
+@router.post("/resolve-image", response_model=ResolvePluginImageOut)
+async def resolve_plugin_image(
+    data: ResolvePluginImageIn,
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> ResolvePluginImageOut:
+    store = get_plugin_deploy_store()
+    online_nodes = store.online_nodes()
+    if not online_nodes:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "plugin_deployer_unavailable",
+                "message": "当前没有在线部署节点，无法核验镜像源白名单与解析镜像摘要。",
+            },
+        )
+    if data.deployment:
+        target = next(
+            (n for n in online_nodes if n["deployment"] == data.deployment), None
+        )
+        if target is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error_code": "plugin_deployer_node_not_found",
+                    "message": f"目标部署节点 {data.deployment} 未在线或不存在。",
+                },
+            )
+        allowed_hosts = list(target["allowed_image_hosts"])
+        cached_images = list(target.get("catalog_images") or [])
+    else:
+        allowed_hosts = sorted(
+            {h for n in online_nodes for h in n.get("allowed_image_hosts") or []}
+        )
+        cached_images = [
+            item for n in online_nodes for item in (n.get("catalog_images") or [])
+        ]
+
+    try:
+        resolved = await resolve_oci_image_reference(
+            data.image_ref,
+            allowed_image_hosts=allowed_hosts,
+            cached_images=cached_images,
+        )
+    except ImageResolveError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_image_resolve_failed",
+                "message": str(exc),
+            },
+        ) from None
+    return ResolvePluginImageOut.model_validate(resolved)
+
+
+@router.post("/nodes/{deployment}/check", response_model=NodeReadinessCheckOut)
+async def check_plugin_deployer_node(
+    deployment: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> NodeReadinessCheckOut:
+    status_data = get_plugin_deploy_store().status()
+    node = next(
+        (n for n in status_data.get("nodes") or [] if n["deployment"] == deployment),
+        None,
+    )
+    if node is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error_code": "plugin_deployer_node_not_found",
+                "message": f"未找到部署节点 {deployment} 的心跳记录。",
+            },
+        )
+    readiness = await inspect_node_readiness(db, node)
+    return NodeReadinessCheckOut.model_validate(readiness)
+
+
+@router.post("/nodes/{deployment}/onboard", response_model=NodeOnboardOut)
+async def onboard_plugin_deployer_node(
+    deployment: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> NodeOnboardOut:
+    status_data = get_plugin_deploy_store().status()
+    node = next(
+        (n for n in status_data.get("nodes") or [] if n["deployment"] == deployment),
+        None,
+    )
+    if node is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error_code": "plugin_deployer_node_not_found",
+                "message": f"未找到部署节点 {deployment} 的心跳记录。",
+            },
+        )
+    try:
+        actions_taken, readiness = await onboard_deployer_node(
+            db, actor_id=admin.id, node=node
+        )
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "plugin_deployer_onboard_failed",
+                "message": str(exc),
+            },
+        ) from None
+
+    if actions_taken:
+        await AuditService.log(
+            db,
+            actor=admin,
+            action=AuditAction.PLUGIN_ALLOWLIST_UPDATE,
+            target_type="plugin_deploy_node",
+            target_id=deployment,
+            request=request,
+            status_code=200,
+            detail={
+                "deployment": deployment,
+                "endpoint_host": node.get("endpoint_host"),
+                "actions_taken": actions_taken,
+            },
+        )
+    await db.commit()
+    return NodeOnboardOut(
+        deployment=deployment,
+        actions_taken=actions_taken,
+        readiness=NodeReadinessCheckOut.model_validate(readiness),
+    )
 
 
 @router.post("/runners/heartbeat", response_model=RunnerHeartbeatOut)
@@ -306,10 +605,19 @@ async def report_plugin_deployer_heartbeat(
                 "allowed_image_hosts": list(data.allowed_image_hosts),
                 "docker_network": data.docker_network,
                 "allowed_ports": list(data.allowed_ports),
+                "occupied_ports": list(data.occupied_ports),
                 "available_gpus": [
                     slot.model_dump(mode="json") for slot in data.available_gpus
                 ],
                 "owned_installations": list(data.owned_installations),
+                "docker_insecure_registries": list(data.docker_insecure_registries),
+                "build_enabled": data.build_enabled,
+                "allowed_build_roots": list(data.allowed_build_roots),
+                "allowed_git_hosts": list(data.allowed_git_hosts),
+                "build_push_registries": list(data.build_push_registries),
+                "catalog_images": [
+                    item.model_dump(mode="json") for item in data.catalog_images
+                ],
             },
             recover=data.recover,
             acknowledge_jobs=[str(item) for item in data.acknowledge_jobs],
@@ -474,7 +782,12 @@ async def submit_plugin_deploy_job(
                 "actor_role": admin.role,
                 "target": payload.get("installation_id")
                 or payload.get("name")
-                or payload.get("image"),
+                or payload.get("image")
+                or (
+                    f"{payload.get('target_registry')}/{payload.get('image_repo')}:{payload.get('image_tag')}"
+                    if payload.get("image_repo")
+                    else None
+                ),
             },
         )
         await db.commit()
@@ -495,10 +808,15 @@ async def read_plugin_deploy_job(
 ) -> PluginDeployJobOut:
     store = get_plugin_deploy_store()
     try:
-        job = store.read(f"{job_id}.json")
+        with store.lock():
+            job = store.read(f"{job_id}.json")
         PluginDeployJobStore.validate_job(job, str(job_id))
         job.setdefault("logs", [])
         job.setdefault("endpoint_host", None)
+        if job.get("request_summary") is None and isinstance(job.get("payload"), dict):
+            job["request_summary"] = build_request_summary(
+                job["action"], job["payload"]
+            )
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
     except (OSError, ValueError, KeyError, TypeError):
@@ -548,3 +866,93 @@ async def acknowledge_interrupted_plugin_deploy_job(
     )
     await db.commit()
     return PluginDeployJobOut.model_validate(updated)
+
+
+@router.delete("/jobs/{job_id}", response_model=PluginDeployJobDeleteOut)
+async def delete_plugin_deploy_job(
+    job_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployJobDeleteOut:
+    store = get_plugin_deploy_store()
+    try:
+        removed = store.delete_job(str(job_id))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="插件部署任务不存在") from None
+    except DeployerConflict:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "plugin_deploy_job_active_or_locked",
+                "message": "进行中的任务或待核查的中断任务不可删除，请先等待完成或完成核查解锁。",
+            },
+        ) from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=503, detail="插件部署队列异常，无法删除任务记录。"
+        ) from None
+
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="plugin_deploy.job_deleted",
+        target_type="plugin_deploy_job",
+        target_id=str(job_id),
+        request=request,
+        status_code=200,
+        detail={
+            "action": removed.get("action"),
+            "status": removed.get("status"),
+            "deployment": removed.get("deployment"),
+            "actor_role": admin.role,
+        },
+    )
+    await db.commit()
+    return PluginDeployJobDeleteOut(deleted=True, job_id=str(job_id))
+
+
+@router.post("/jobs/prune", response_model=PluginDeployJobsPruneOut)
+async def prune_plugin_deploy_jobs(
+    data: PluginDeployJobsPruneIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
+) -> PluginDeployJobsPruneOut:
+    store = get_plugin_deploy_store()
+    try:
+        deleted_ids, skipped_count = store.prune_jobs(
+            statuses=data.statuses,
+            deployment=data.deployment,
+            job_ids=[str(jid) for jid in data.job_ids]
+            if data.job_ids is not None
+            else None,
+        )
+    except DeployerValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=503, detail="插件部署队列异常，无法批量清理任务记录。"
+        ) from None
+
+    await AuditService.log(
+        db,
+        actor=admin,
+        action="plugin_deploy.jobs_pruned",
+        target_type="plugin_deploy_job",
+        target_id=data.deployment or "all",
+        request=request,
+        status_code=200,
+        detail={
+            "statuses": list(data.statuses),
+            "deleted_count": len(deleted_ids),
+            "skipped_count": skipped_count,
+            "actor_role": admin.role,
+        },
+    )
+    await db.commit()
+    return PluginDeployJobsPruneOut(
+        deleted_count=len(deleted_ids),
+        deleted_ids=deleted_ids,
+        skipped_count=skipped_count,
+    )

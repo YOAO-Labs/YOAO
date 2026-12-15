@@ -1,3 +1,4 @@
+import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -97,7 +98,13 @@ export interface PluginDetailViewProps {
   deployerAvailable?: boolean;
   ownedContainerIds?: ReadonlySet<string>;
   recentDeployJobs?: readonly PluginDeployJobOut[];
+  deletingDeployJobId?: string | null;
+  pruningDeployJobs?: boolean;
   onOpenDeployJob?: (job: PluginDeployJobOut) => void;
+  onRetryDeployJob?: (job: PluginDeployJobOut) => void;
+  onDeployBuiltImage?: (imageRef: string, job: PluginDeployJobOut) => void;
+  onDeleteDeployJob?: (job: PluginDeployJobOut) => void;
+  onPruneDeployJobs?: (jobs: readonly PluginDeployJobOut[], scope: "failed" | "all") => void;
   isThemeActive: boolean;
   isPresetInstalled: boolean;
   userChannel: UserNotificationChannelRecord | null;
@@ -127,7 +134,13 @@ export function PluginDetailView({
   deployerAvailable = false,
   ownedContainerIds,
   recentDeployJobs = [],
+  deletingDeployJobId = null,
+  pruningDeployJobs = false,
   onOpenDeployJob,
+  onRetryDeployJob,
+  onDeployBuiltImage,
+  onDeleteDeployJob,
+  onPruneDeployJobs,
   isThemeActive,
   isPresetInstalled,
   userChannel,
@@ -827,24 +840,41 @@ export function PluginDetailView({
                     {item.category === "inference" && (
                       <>
                         {onOpenDeploy && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              onOpenDeploy({
-                                kind: "inference",
-                                catalogId: item.catalogId,
-                                name: item.catalogId.replace(/\./g, "-"),
-                                displayName: item.displayName,
-                                image: item.defaultArtifact,
-                                sourceTier: item.sourceTier,
-                              })
-                            }
-                          >
-                            <Icon name="box" size={13} />
-                            宿主机容器部署
-                          </Button>
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              onClick={() =>
+                                onOpenDeploy({
+                                  kind: "inference",
+                                  catalogId: item.catalogId,
+                                  name: item.catalogId.replace(/\./g, "-"),
+                                  displayName: item.displayName,
+                                  image: item.defaultArtifact,
+                                  sourceTier: item.sourceTier,
+                                })
+                              }
+                            >
+                              <Icon name="box" size={13} />
+                              宿主机容器部署
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="default"
+                              onClick={() =>
+                                onOpenDeploy({
+                                  kind: "build_image",
+                                  catalogId: item.catalogId,
+                                  displayName: item.displayName,
+                                })
+                              }
+                            >
+                              <Hammer size={13} />
+                              构建容器镜像
+                            </Button>
+                          </>
                         )}
                         <Button
                           type="button"
@@ -861,23 +891,40 @@ export function PluginDetailView({
                     {item.category === "trainer" && (
                       <>
                         {onOpenDeploy && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              onOpenDeploy({
-                                kind: "trainer",
-                                catalogId: item.catalogId,
-                                displayName: item.displayName,
-                                image: item.defaultArtifact,
-                                sourceTier: item.sourceTier,
-                              })
-                            }
-                          >
-                            <Icon name="box" size={13} />
-                            容器自动接入（含断网冒烟核验）
-                          </Button>
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              onClick={() =>
+                                onOpenDeploy({
+                                  kind: "trainer",
+                                  catalogId: item.catalogId,
+                                  displayName: item.displayName,
+                                  image: item.defaultArtifact,
+                                  sourceTier: item.sourceTier,
+                                })
+                              }
+                            >
+                              <Icon name="box" size={13} />
+                              容器自动接入（含断网冒烟核验）
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="default"
+                              onClick={() =>
+                                onOpenDeploy({
+                                  kind: "build_image",
+                                  catalogId: item.catalogId,
+                                  displayName: item.displayName,
+                                })
+                              }
+                            >
+                              <Hammer size={13} />
+                              构建容器镜像
+                            </Button>
+                          </>
                         )}
                         <Button
                           type="button"
@@ -921,81 +968,175 @@ export function PluginDetailView({
               {isSuperAdmin &&
                 (item.category === "inference" || item.category === "trainer") &&
                 recentDeployJobs.length > 0 &&
-                onOpenDeployJob && (
-                  <section className="flex flex-col gap-2.5 border-b border-border pb-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2 className="m-0 text-sm font-semibold text-foreground">
-                          最近容器部署任务与日志
-                        </h2>
-                        <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                          可随时回看各部署节点的阶段进度动画与完整实时日志。
-                        </p>
-                      </div>
-                    </div>
-                    <Table containerClassName={listStyles.surface}>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>目标节点</TableHead>
-                          <TableHead>阶段 / 状态</TableHead>
-                          <TableHead>更新时间</TableHead>
-                          <TableHead className="text-right">操作</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {recentDeployJobs.slice(0, 5).map((job) => (
-                          <TableRow key={job.id}>
-                            <TableCell>
-                              <div className="flex flex-col gap-0.5">
-                                <span className="font-mono text-xs font-medium text-foreground">
-                                  {job.deployment}
-                                  {job.endpoint_host ? ` (${job.endpoint_host})` : ""}
-                                </span>
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {job.id.slice(0, 8)} · {job.action}
-                                </span>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={
-                                  job.status === "succeeded"
-                                    ? "success"
-                                    : job.status === "failed" || job.status === "interrupted"
-                                      ? "danger"
-                                      : "accent"
-                                }
-                                dot
-                              >
-                                {job.phase} · {job.status}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
-                              {(() => {
-                                const ms = Date.parse(job.updated_at);
-                                if (Number.isNaN(ms))
-                                  return job.updated_at.slice(0, 19).replace("T", " ");
-                                const d = new Date(ms);
-                                const pad = (n: number) => String(n).padStart(2, "0");
-                                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-                              })()}
-                            </TableCell>
-                            <TableCell className="text-right">
+                onOpenDeployJob &&
+                (() => {
+                  const deletableJobs = recentDeployJobs.filter(
+                    (job) =>
+                      (job.status === "succeeded" ||
+                        job.status === "failed" ||
+                        job.status === "interrupted") &&
+                      !job.requires_inspection,
+                  );
+                  const failedDeletableJobs = deletableJobs.filter(
+                    (job) => job.status === "failed" || job.status === "interrupted",
+                  );
+                  const jobBusy = deletingDeployJobId !== null || pruningDeployJobs;
+                  return (
+                    <section className="flex flex-col gap-2.5 border-b border-border pb-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="m-0 text-sm font-semibold text-foreground">
+                            当前插件的容器部署与构建记录
+                          </h2>
+                          <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                            仅展示 {item.displayName}{" "}
+                            的部署与镜像构建记录，可随时回看实时日志或清理已结束记录。
+                          </p>
+                        </div>
+                        {onPruneDeployJobs && deletableJobs.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {failedDeletableJobs.length > 0 && (
                               <Button
                                 type="button"
                                 size="xs"
                                 variant="default"
-                                onClick={() => onOpenDeployJob(job)}
+                                disabled={jobBusy}
+                                onClick={() => onPruneDeployJobs(failedDeletableJobs, "failed")}
                               >
-                                查看进度与日志
+                                <Trash2 size={12} />
+                                清理失败记录 ({failedDeletableJobs.length})
                               </Button>
-                            </TableCell>
+                            )}
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={jobBusy}
+                              onClick={() => onPruneDeployJobs(deletableJobs, "all")}
+                            >
+                              清空已结束记录
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                      <Table containerClassName={listStyles.surface}>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>目标节点</TableHead>
+                            <TableHead>阶段 / 状态</TableHead>
+                            <TableHead>更新时间</TableHead>
+                            <TableHead className="text-right">操作</TableHead>
                           </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </section>
-                )}
+                        </TableHeader>
+                        <TableBody>
+                          {recentDeployJobs.slice(0, 20).map((job) => {
+                            const canDelete =
+                              (job.status === "succeeded" ||
+                                job.status === "failed" ||
+                                job.status === "interrupted") &&
+                              !job.requires_inspection;
+                            return (
+                              <TableRow key={job.id}>
+                                <TableCell>
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="font-mono text-xs font-medium text-foreground">
+                                      {job.deployment}
+                                      {job.endpoint_host ? ` (${job.endpoint_host})` : ""}
+                                    </span>
+                                    <span className="font-mono text-xs text-muted-foreground">
+                                      {job.id.slice(0, 8)} · {job.action}
+                                    </span>
+                                  </div>
+                                </TableCell>
+                                <TableCell>
+                                  <Badge
+                                    variant={
+                                      job.status === "succeeded"
+                                        ? "success"
+                                        : job.status === "failed" || job.status === "interrupted"
+                                          ? "danger"
+                                          : "accent"
+                                    }
+                                    dot
+                                  >
+                                    {job.phase} · {job.status}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
+                                  {(() => {
+                                    const ms = Date.parse(job.updated_at);
+                                    if (Number.isNaN(ms))
+                                      return job.updated_at.slice(0, 19).replace("T", " ");
+                                    const d = new Date(ms);
+                                    const pad = (n: number) => String(n).padStart(2, "0");
+                                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                                  })()}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                    {job.action === "build_plugin_image" &&
+                                      job.status === "succeeded" &&
+                                      typeof job.result?.image === "string" &&
+                                      onDeployBuiltImage && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="primary"
+                                          onClick={() =>
+                                            onDeployBuiltImage(String(job.result!.image), job)
+                                          }
+                                        >
+                                          <Rocket size={12} />
+                                          立即部署
+                                        </Button>
+                                      )}
+                                    {(job.status === "failed" || job.status === "interrupted") &&
+                                      job.request_summary &&
+                                      (job.action === "deploy_inference_container" ||
+                                        job.action === "onboard_trainer_container" ||
+                                        job.action === "build_plugin_image") &&
+                                      onRetryDeployJob && (
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          variant="default"
+                                          onClick={() => onRetryDeployJob(job)}
+                                        >
+                                          <RotateCcw size={12} />
+                                          修改重试
+                                        </Button>
+                                      )}
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="default"
+                                      onClick={() => onOpenDeployJob(job)}
+                                    >
+                                      查看进度与日志
+                                    </Button>
+                                    {onDeleteDeployJob && canDelete && (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="ghost"
+                                        disabled={jobBusy}
+                                        aria-label={`删除记录 ${job.id.slice(0, 8)}`}
+                                        onClick={() => onDeleteDeployJob(job)}
+                                      >
+                                        <Trash2 size={12} />
+                                        {deletingDeployJobId === job.id ? "删除中" : "删除"}
+                                      </Button>
+                                    )}
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </section>
+                  );
+                })()}
 
               {item.backendBinding.cliInstallCommand && (
                 <div className="overflow-hidden rounded-xl border border-border bg-card">

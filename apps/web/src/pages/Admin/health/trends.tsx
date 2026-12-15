@@ -46,7 +46,9 @@ export function Trend<T>({
         <span className="block text-xs text-muted-foreground">{label}</span>
         <span className="mt-1 block text-sm font-semibold tabular-nums">
           {latest == null
-            ? "未上报"
+            ? capacity && ceiling != null
+              ? `— / ${unit(ceiling, suffix)}`
+              : "未上报"
             : capacity && ceiling != null
               ? `${decimal.format(latest)} / ${unit(ceiling, suffix)}`
               : unit(latest, suffix)}
@@ -103,8 +105,16 @@ export function Trend<T>({
   );
 }
 
-export function DeviceTrends({ track, slice = false }: { track: Reading; slice?: boolean }) {
-  const capacity = track.latest?.memory_total_mb;
+export function DeviceTrends({
+  track,
+  slice = false,
+  capacityMb = null,
+}: {
+  track: Reading;
+  slice?: boolean;
+  capacityMb?: number | null;
+}) {
+  const capacity = track.latest?.memory_total_mb ?? track.latest?.total_memory_mb ?? capacityMb;
   return (
     <>
       {track.source && (

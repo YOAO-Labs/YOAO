@@ -8,12 +8,13 @@ from datetime import UTC, datetime
 import fcntl
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import tempfile
 import time
 from typing import Any, Literal
+from urllib.parse import urlparse
 import uuid
 
 DeployAction = Literal[
@@ -22,6 +23,7 @@ DeployAction = Literal[
     "stop_inference_container",
     "retire_inference_container",
     "onboard_trainer_container",
+    "build_plugin_image",
 ]
 
 DeployPhase = Literal[
@@ -29,6 +31,8 @@ DeployPhase = Literal[
     "validating",
     "pulling",
     "preparing",
+    "building",
+    "pushing",
     "describing",
     "qualifying",
     "activating",
@@ -46,6 +50,7 @@ DEPLOY_ACTIONS: frozenset[str] = frozenset(
         "stop_inference_container",
         "retire_inference_container",
         "onboard_trainer_container",
+        "build_plugin_image",
     }
 )
 
@@ -55,6 +60,8 @@ DEPLOY_PHASES: frozenset[str] = frozenset(
         "validating",
         "pulling",
         "preparing",
+        "building",
+        "pushing",
         "describing",
         "qualifying",
         "activating",
@@ -74,6 +81,13 @@ _ENDPOINT_HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,254}$")
 _GPU_UUID_RE = re.compile(
     r"^GPU-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
 )
+_CATALOG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_IMAGE_REPO_RE = re.compile(
+    r"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$"
+)
+_IMAGE_TAG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$")
+_GIT_REF_RE = re.compile(r"^[a-zA-Z0-9._/@-]{1,128}$")
+_DIGEST_ONLY_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 HEARTBEAT_TTL_SECONDS = 30.0
 MAX_JOB_EVENTS = 60
 MAX_JOB_LOG_LINES = 400
@@ -127,6 +141,167 @@ def validate_digest_pinned_image(
     if not normalized_allowed or host not in normalized_allowed:
         raise ValueError(f"镜像仓库主机 {host!r} 不在部署节点允许的镜像源白名单中")
     return cleaned
+
+
+def _validate_safe_relative_path(raw: str, label: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned or "\x00" in cleaned or "\\" in cleaned:
+        raise DeployerValidationError(f"无效的 {label}")
+    posix = PurePosixPath(cleaned)
+    if posix.is_absolute() or any(part in {"..", ""} for part in posix.parts):
+        raise DeployerValidationError(f"{label} 必须为不包含 .. 的安全相对路径")
+    return posix.as_posix()
+
+
+def _normalize_absolute_posix(raw: str) -> PurePosixPath | None:
+    cleaned = raw.strip()
+    if (
+        not cleaned
+        or "\x00" in cleaned
+        or "\\" in cleaned
+        or not cleaned.startswith("/")
+    ):
+        return None
+    posix = PurePosixPath(cleaned)
+    if any(part == ".." for part in posix.parts):
+        return None
+    return posix
+
+
+def _validate_build_source_path(raw_path: str, allowed_roots: Sequence[str]) -> str:
+    target = _normalize_absolute_posix(raw_path)
+    if target is None:
+        raise DeployerValidationError("源码目录必须为合法绝对路径且不能包含 ..")
+    for root in allowed_roots:
+        root_path = _normalize_absolute_posix(root)
+        if root_path is None:
+            continue
+        if target == root_path or root_path in target.parents:
+            return target.as_posix()
+    raise DeployerValidationError(
+        "源码目录不在目标构建节点允许的 --allowed-build-roots 白名单范围内"
+    )
+
+
+def _validate_catalog_images(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for item in raw_items[:100]:
+        if not isinstance(item, Mapping):
+            continue
+        image = item.get("image")
+        digest = item.get("digest")
+        registry_host = item.get("registry_host")
+        repository = item.get("repository")
+        if (
+            not isinstance(image, str)
+            or not _OCI_DIGEST_RE.fullmatch(image.strip())
+            or not isinstance(digest, str)
+            or not _DIGEST_ONLY_RE.fullmatch(digest.strip())
+            or not isinstance(registry_host, str)
+            or not registry_host.strip()
+            or not isinstance(repository, str)
+            or not repository.strip()
+        ):
+            continue
+        raw_models = item.get("models")
+        models = (
+            [
+                str(m).strip()
+                for m in raw_models[:32]
+                if isinstance(m, str) and m.strip()
+            ]
+            if isinstance(raw_models, list)
+            else []
+        )
+        source = item.get("source")
+        normalized_source = source if source in {"local", "registry"} else "registry"
+        result.append(
+            {
+                "image": image.strip(),
+                "repo_tag": str(item["repo_tag"]).strip()
+                if isinstance(item.get("repo_tag"), str) and item["repo_tag"].strip()
+                else None,
+                "registry_host": registry_host.strip().lower(),
+                "repository": repository.strip(),
+                "tag": str(item["tag"]).strip()
+                if isinstance(item.get("tag"), str) and item["tag"].strip()
+                else None,
+                "digest": digest.strip(),
+                "plugin_id": str(item["plugin_id"]).strip()
+                if isinstance(item.get("plugin_id"), str) and item["plugin_id"].strip()
+                else None,
+                "version": str(item["version"]).strip()
+                if isinstance(item.get("version"), str) and item["version"].strip()
+                else None,
+                "display_name": str(item["display_name"]).strip()
+                if isinstance(item.get("display_name"), str)
+                and item["display_name"].strip()
+                else None,
+                "device": str(item["device"]).strip().lower()
+                if isinstance(item.get("device"), str) and item["device"].strip()
+                else None,
+                "memory_mb": int(item["memory_mb"])
+                if isinstance(item.get("memory_mb"), int)
+                and not isinstance(item.get("memory_mb"), bool)
+                else None,
+                "gpu_memory_mb": int(item["gpu_memory_mb"])
+                if isinstance(item.get("gpu_memory_mb"), int)
+                and not isinstance(item.get("gpu_memory_mb"), bool)
+                else None,
+                "models": models,
+                "has_prepare_assets": bool(item.get("has_prepare_assets", False)),
+                "has_qualification": bool(item.get("has_qualification", False)),
+                "asset_manifest_sha256": str(item["asset_manifest_sha256"]).strip()
+                if isinstance(item.get("asset_manifest_sha256"), str)
+                and item["asset_manifest_sha256"].strip()
+                else None,
+                "source": normalized_source,
+            }
+        )
+    return result
+
+
+def build_request_summary(
+    action: DeployAction, payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Build sanitized non-secret input summary stored on a job for UI retry prefill."""
+    if action == "deploy_inference_container":
+        keys = (
+            "catalog_id",
+            "name",
+            "image",
+            "host_port",
+            "cpus",
+            "gpu_resource_id",
+            "physical_gpu_uuid",
+            "prepare_assets",
+            "run_qualify",
+            "source_tier",
+        )
+    elif action == "onboard_trainer_container":
+        keys = ("image", "source_tier", "auto_enable")
+    elif action == "build_plugin_image":
+        keys = (
+            "catalog_id",
+            "source_mode",
+            "source_path",
+            "git_url",
+            "git_ref",
+            "subdir",
+            "dockerfile",
+            "target_registry",
+            "image_repo",
+            "image_tag",
+            "device",
+            "base_image",
+            "push",
+            "inject_sdk",
+        )
+    else:
+        keys = ("installation_id", "expected_revision")
+    return {k: payload[k] for k in keys if k in payload}
 
 
 def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -218,6 +393,68 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
             }
         )
 
+    occupied_ports_raw = hb.get("occupied_ports")
+    occupied_ports: list[int] = []
+    if isinstance(occupied_ports_raw, list):
+        for raw_port in occupied_ports_raw:
+            if (
+                isinstance(raw_port, int)
+                and not isinstance(raw_port, bool)
+                and 1 <= raw_port <= 65535
+            ):
+                occupied_ports.append(raw_port)
+
+    insecure_raw = hb.get("docker_insecure_registries")
+    insecure_registries = (
+        sorted(
+            {
+                str(x).strip().lower()
+                for x in insecure_raw[:64]
+                if isinstance(x, str) and x.strip()
+            }
+        )
+        if isinstance(insecure_raw, list)
+        else []
+    )
+
+    build_enabled = bool(hb.get("build_enabled", False))
+    build_roots_raw = hb.get("allowed_build_roots")
+    allowed_build_roots: list[str] = []
+    if isinstance(build_roots_raw, list):
+        for item in build_roots_raw[:32]:
+            if isinstance(item, str):
+                normalized = _normalize_absolute_posix(item)
+                if normalized is not None:
+                    allowed_build_roots.append(normalized.as_posix())
+
+    git_hosts_raw = hb.get("allowed_git_hosts")
+    allowed_git_hosts = (
+        sorted(
+            {
+                str(x).strip().lower()
+                for x in git_hosts_raw[:32]
+                if isinstance(x, str) and x.strip()
+            }
+        )
+        if isinstance(git_hosts_raw, list)
+        else []
+    )
+
+    push_regs_raw = hb.get("build_push_registries")
+    build_push_registries = (
+        sorted(
+            {
+                str(x).strip().lower()
+                for x in push_regs_raw[:32]
+                if isinstance(x, str) and x.strip()
+            }
+        )
+        if isinstance(push_regs_raw, list)
+        else []
+    )
+
+    catalog_images = _validate_catalog_images(hb.get("catalog_images"))
+
     return {
         "timestamp": float(timestamp),
         "deployment": deployment,
@@ -228,8 +465,15 @@ def _validate_heartbeat_payload(hb: Mapping[str, Any]) -> dict[str, Any] | None:
         "allowed_image_hosts": hosts,
         "docker_network": net,
         "allowed_ports": sorted(set(ports)),
+        "occupied_ports": sorted(set(occupied_ports)),
         "available_gpus": gpus,
         "owned_installations": sorted(set(owned)),
+        "docker_insecure_registries": insecure_registries,
+        "build_enabled": build_enabled,
+        "allowed_build_roots": sorted(set(allowed_build_roots)),
+        "allowed_git_hosts": allowed_git_hosts,
+        "build_push_registries": build_push_registries,
+        "catalog_images": catalog_images,
     }
 
 
@@ -380,6 +624,10 @@ class PluginDeployJobStore:
                 job.get("endpoint_host") is not None
                 and not isinstance(job["endpoint_host"], str)
             )
+            or (
+                job.get("request_summary") is not None
+                and not isinstance(job["request_summary"], dict)
+            )
         ):
             raise ValueError("Invalid plugin deploy job metadata")
         for event in job["events"]:
@@ -422,6 +670,12 @@ class PluginDeployJobStore:
                 self.validate_job(job, job_id)
                 job.setdefault("logs", [])
                 job.setdefault("endpoint_host", None)
+                if job.get("request_summary") is None and isinstance(
+                    job.get("payload"), Mapping
+                ):
+                    job["request_summary"] = build_request_summary(
+                        job["action"], job["payload"]
+                    )
                 jobs.append(job)
             except (KeyError, TypeError) as exc:
                 raise ValueError("Invalid plugin deploy queue document") from exc
@@ -729,6 +983,12 @@ class PluginDeployJobStore:
             elif active is not None:
                 node_reason = "该节点已有插件部署或启停任务正在执行。"
 
+            allowed_ports = [int(p) for p in hb["allowed_ports"]]
+            occupied_ports = sorted(
+                {int(p) for p in hb.get("occupied_ports") or []} & set(allowed_ports)
+            )
+            free_ports = [p for p in allowed_ports if p not in set(occupied_ports)]
+
             node_views.append(
                 {
                     "deployment": hb["deployment"],
@@ -741,9 +1001,21 @@ class PluginDeployJobStore:
                     "reason": node_reason,
                     "allowed_image_hosts": list(hb["allowed_image_hosts"]),
                     "docker_network": hb["docker_network"],
-                    "allowed_ports": [int(p) for p in hb["allowed_ports"]],
+                    "allowed_ports": allowed_ports,
+                    "occupied_ports": occupied_ports,
+                    "free_ports": free_ports,
                     "available_gpus": list(hb["available_gpus"]),
                     "owned_installations": list(hb["owned_installations"]),
+                    "docker_insecure_registries": list(
+                        hb.get("docker_insecure_registries") or []
+                    ),
+                    "build_enabled": bool(hb.get("build_enabled", False)),
+                    "allowed_build_roots": list(hb.get("allowed_build_roots") or []),
+                    "allowed_git_hosts": list(hb.get("allowed_git_hosts") or []),
+                    "build_push_registries": list(
+                        hb.get("build_push_registries") or []
+                    ),
+                    "catalog_images": list(hb.get("catalog_images") or []),
                     "requires_inspection": uncertain is not None,
                     "active_job_id": active["id"] if active else None,
                     "last_seen_at": datetime.fromtimestamp(
@@ -847,6 +1119,86 @@ class PluginDeployJobStore:
                 validate_digest_pinned_image(image, hb["allowed_image_hosts"])
             except ValueError as exc:
                 raise DeployerValidationError(str(exc)) from None
+        elif action == "build_plugin_image":
+            if not bool(hb.get("build_enabled", False)):
+                raise DeployerValidationError(
+                    f"部署节点 {hb['deployment']} 未启用前端镜像构建能力，请选择已启用构建的节点或配置 --allowed-build-roots"
+                )
+            source_mode = str(payload.get("source_mode") or "")
+            if source_mode not in {"official_catalog", "local_source", "git_url"}:
+                raise DeployerValidationError("不支持的构建源码模式")
+            allowed_roots = list(hb.get("allowed_build_roots") or [])
+            allowed_git_hosts = {
+                str(h).strip().lower() for h in (hb.get("allowed_git_hosts") or [])
+            }
+            if source_mode == "local_source":
+                raw_source = str(payload.get("source_path") or "")
+                _validate_build_source_path(raw_source, allowed_roots)
+            elif source_mode == "official_catalog":
+                catalog_id = str(payload.get("catalog_id") or "").strip().lower()
+                if not _CATALOG_ID_RE.fullmatch(catalog_id):
+                    raise DeployerValidationError("官方插件目录 ID 格式无效")
+                if not allowed_roots and not allowed_git_hosts:
+                    raise DeployerValidationError(
+                        f"节点 {hb['deployment']} 未配置本地源码根目录或 Git 白名单，无法拉取官方插件源码"
+                    )
+            else:
+                raw_git_url = str(payload.get("git_url") or "").strip()
+                parsed_git = urlparse(raw_git_url)
+                git_host = (parsed_git.hostname or "").strip().lower()
+                if parsed_git.scheme not in {"https", "http"} or not git_host:
+                    raise DeployerValidationError(
+                        "Git 仓库地址必须为合法的 https:// 或 http:// URL"
+                    )
+                if git_host not in allowed_git_hosts:
+                    raise DeployerValidationError(
+                        f"Git 主机 {git_host!r} 不在节点 {hb['deployment']} 允许的 --allowed-git-hosts 白名单内"
+                    )
+                git_ref = payload.get("git_ref")
+                if git_ref is not None and str(git_ref).strip():
+                    cleaned_ref = str(git_ref).strip()
+                    if (
+                        not _GIT_REF_RE.fullmatch(cleaned_ref)
+                        or cleaned_ref.startswith("-")
+                        or ".." in cleaned_ref
+                    ):
+                        raise DeployerValidationError("无效的 Git 分支/标签/提交引用")
+            if payload.get("subdir"):
+                _validate_safe_relative_path(str(payload["subdir"]), "子目录")
+            if payload.get("dockerfile"):
+                _validate_safe_relative_path(
+                    str(payload["dockerfile"]), "Dockerfile 路径"
+                )
+            image_repo = str(payload.get("image_repo") or "").strip()
+            image_tag = str(payload.get("image_tag") or "").strip()
+            if not _IMAGE_REPO_RE.fullmatch(image_repo):
+                raise DeployerValidationError(
+                    "目标镜像仓库路径格式无效（仅支持小写字母、数字、/、._-）"
+                )
+            if not _IMAGE_TAG_RE.fullmatch(image_tag):
+                raise DeployerValidationError("目标镜像标签格式无效")
+            device = str(payload.get("device") or "cuda").strip().lower()
+            if device not in {"cuda", "cpu"}:
+                raise DeployerValidationError("目标构建设备仅支持 cuda 或 cpu")
+            push = bool(payload.get("push", True))
+            target_registry = str(payload.get("target_registry") or "").strip().lower()
+            push_registries = {
+                str(r).strip().lower() for r in (hb.get("build_push_registries") or [])
+            }
+            image_hosts = {
+                str(h).strip().lower() for h in (hb.get("allowed_image_hosts") or [])
+            }
+            if push:
+                if not target_registry or target_registry not in push_registries:
+                    raise DeployerValidationError(
+                        f"目标推送仓库 {target_registry!r} 不在节点 {hb['deployment']} 允许的 --build-push-registries 白名单内"
+                    )
+            elif target_registry and target_registry not in (
+                push_registries | image_hosts
+            ):
+                raise DeployerValidationError(
+                    f"目标镜像仓库 {target_registry!r} 不在节点允许的仓库白名单内"
+                )
         else:
             raise DeployerValidationError(f"不支持的部署动作: {action}")
 
@@ -894,6 +1246,7 @@ class PluginDeployJobStore:
                 "requested_by_id": requested_by_id,
                 "requested_by_role": requested_by_role,
                 "payload": dict(payload),
+                "request_summary": build_request_summary(action, payload),
                 "events": [],
                 "logs": [],
                 "error": None,
@@ -952,6 +1305,53 @@ class PluginDeployJobStore:
             self.write(f"{normalized}.json", job)
             return job
 
+    def delete_job(self, job_id: str) -> dict[str, Any]:
+        with self.lock():
+            normalized = str(uuid.UUID(job_id))
+            job = self.read(f"{normalized}.json")
+            self.validate_job(job, normalized)
+            if job["status"] not in TERMINAL_STATUSES or job.get("requires_inspection"):
+                raise DeployerConflict(normalized)
+            (self.directory / f"{normalized}.json").unlink(missing_ok=True)
+            return job
+
+    def prune_jobs(
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        deployment: str | None = None,
+        job_ids: Sequence[str] | None = None,
+    ) -> tuple[list[str], int]:
+        allowed_statuses = (
+            set(statuses) if statuses is not None else {"failed", "interrupted"}
+        )
+        if not allowed_statuses or not allowed_statuses.issubset(TERMINAL_STATUSES):
+            raise DeployerValidationError(
+                "仅允许清理已结束状态的部署/构建记录（succeeded、failed、interrupted）"
+            )
+        target_ids: set[str] | None = None
+        if job_ids is not None:
+            target_ids = {str(uuid.UUID(str(item))) for item in job_ids}
+        deleted_ids: list[str] = []
+        skipped_count = 0
+        with self.lock():
+            for job in self.jobs():
+                jid = job["id"]
+                if target_ids is not None and jid not in target_ids:
+                    continue
+                if deployment is not None and job.get("deployment") != deployment:
+                    continue
+                if job["status"] not in allowed_statuses:
+                    if target_ids is not None:
+                        skipped_count += 1
+                    continue
+                if job.get("requires_inspection"):
+                    skipped_count += 1
+                    continue
+                (self.directory / f"{jid}.json").unlink(missing_ok=True)
+                deleted_ids.append(jid)
+        return deleted_ids, skipped_count
+
     def event(
         self,
         job: dict[str, Any],
@@ -1009,6 +1409,7 @@ def sanitize_job_for_project_admin(job: Mapping[str, Any]) -> dict[str, Any]:
         "updated_at": job["updated_at"],
         "deployment": "managed-host",
         "endpoint_host": None,
+        "request_summary": None,
         "events": list(job.get("events") or []),
         "logs": [],
         "error": job.get("error"),

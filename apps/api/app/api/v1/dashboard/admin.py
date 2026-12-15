@@ -104,7 +104,17 @@ async def admin_dashboard(
     try:
         from app.services.inference_topology_data import InferenceTopologyData
 
-        ml_backends = await InferenceTopologyData(db).registry_catalog()
+        from collections.abc import Mapping
+
+        ml_backends = [
+            backend
+            for backend in await InferenceTopologyData(db).registry_catalog()
+            if not (
+                isinstance(backend.extra_params, Mapping)
+                and isinstance(backend.extra_params.get("plugin"), Mapping)
+                and backend.extra_params["plugin"].get("status") == "retired"
+            )
+        ]
         ml_total = len(ml_backends)
         ml_connected = sum(1 for backend in ml_backends if backend.state == "connected")
     except Exception:

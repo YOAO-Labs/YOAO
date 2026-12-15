@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
@@ -5,10 +6,13 @@ import {
   resolveDeployerNodes,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
+  type ResolvePluginImageOut,
 } from "@/api/adminPluginDeployments";
 import { Checkbox } from "@/components/shadcn/ui/checkbox";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
+import { Spinner } from "@/components/shadcn/ui/spinner";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 
@@ -45,6 +49,8 @@ export function TrainerContainerOnboardModal({
   const [image, setImage] = useState("");
   const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
   const [autoEnable, setAutoEnable] = useState(false);
+  const [resolvingImage, setResolvingImage] = useState(false);
+  const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -56,26 +62,57 @@ export function TrainerContainerOnboardModal({
     setErrorMsg(null);
     setSubmitting(false);
     setActiveJobId(null);
+    setResolvedMeta(null);
     setImage(prefill?.image ?? "");
     setSourceTier(prefill?.sourceTier ?? "third_party");
-    setAutoEnable(false);
+    setAutoEnable(prefill?.autoEnable ?? false);
+    setSelectedDeployment(prefill?.deployment ?? "");
   }, [open, prefill]);
-
-  useEffect(() => {
-    if (!open || nodes.length === 0) return;
-    if (!selectedDeployment || !nodes.some((n) => n.deployment === selectedDeployment)) {
-      const preferred = nodes.find((n) => n.available) ?? nodes[0];
-      setSelectedDeployment(preferred.deployment);
-    }
-  }, [open, nodes, selectedDeployment]);
 
   const selectedNode = useMemo(() => {
     if (selectedDeployment) {
       const match = nodes.find((n) => n.deployment === selectedDeployment);
       if (match) return match;
     }
+    if (prefill?.deployment) {
+      const prefillMatch = nodes.find((n) => n.deployment === prefill.deployment);
+      if (prefillMatch) return prefillMatch;
+    }
     return nodes.find((n) => n.available) ?? nodes[0] ?? null;
-  }, [nodes, selectedDeployment]);
+  }, [nodes, selectedDeployment, prefill?.deployment]);
+
+  const trainerCatalogImages = useMemo(() => {
+    const raw = selectedNode?.catalog_images ?? [];
+    return raw.filter(
+      (item) => (item.plugin_id ?? "").includes("trainer") || item.repository.includes("trainer"),
+    );
+  }, [selectedNode]);
+
+  const handleResolveImage = async (): Promise<string | null> => {
+    const raw = image.trim();
+    if (!raw) {
+      setErrorMsg("请先输入训练器镜像地址（支持 repo:tag 或 repo@sha256:...）。");
+      return null;
+    }
+    setErrorMsg(null);
+    setResolvingImage(true);
+    try {
+      const resolved = await adminPluginDeploymentsApi.resolveImage({
+        image_ref: raw,
+        deployment: selectedNode?.deployment ?? null,
+      });
+      setImage(resolved.resolved_image);
+      setResolvedMeta(resolved);
+      return resolved.resolved_image;
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "解析训练器镜像摘要失败，请检查仓库与标签。",
+      );
+      return null;
+    } finally {
+      setResolvingImage(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -86,10 +123,15 @@ export function TrainerContainerOnboardModal({
       );
       return;
     }
-    const trimmedImage = image.trim();
-    if (!OCI_DIGEST_RE.test(trimmedImage)) {
-      setErrorMsg("镜像引用必须固定为 @sha256:<64位十六进制摘要> 格式，不接受可变 tag。");
+    let finalImage = image.trim();
+    if (!finalImage) {
+      setErrorMsg("请填写或选择训练器容器镜像。");
       return;
+    }
+    if (!OCI_DIGEST_RE.test(finalImage)) {
+      const resolved = await handleResolveImage();
+      if (!resolved) return;
+      finalImage = resolved;
     }
 
     setSubmitting(true);
@@ -99,7 +141,7 @@ export function TrainerContainerOnboardModal({
         expected_deployment: selectedNode.deployment,
         expected_runner_id: selectedNode.runner_id,
         onboard_trainer: {
-          image: trimmedImage,
+          image: finalImage,
           source_tier: sourceTier,
           auto_enable: autoEnable,
         },
@@ -115,6 +157,20 @@ export function TrainerContainerOnboardModal({
     }
   };
 
+  const handleRetryFailedJob = (job: PluginDeployJobOut) => {
+    const summary = job.request_summary;
+    if (summary) {
+      if (typeof summary.image === "string") setImage(summary.image);
+      if (summary.source_tier === "official" || summary.source_tier === "third_party") {
+        setSourceTier(summary.source_tier);
+      }
+      if (typeof summary.auto_enable === "boolean") setAutoEnable(summary.auto_enable);
+    }
+    setSelectedDeployment(job.deployment);
+    setActiveJobId(null);
+    setErrorMsg(null);
+  };
+
   const imageId = `${idPrefix}-image`;
   const imageHintId = `${idPrefix}-image-hint`;
 
@@ -125,7 +181,7 @@ export function TrainerContainerOnboardModal({
       : "训练器容器自动接入";
 
   return (
-    <Modal open={open} onClose={onClose} title={modalTitle} width={740}>
+    <Modal open={open} onClose={onClose} title={modalTitle} width={760}>
       <div className="flex flex-col gap-4">
         <DeployerStatusBanner
           deployerStatus={deployerStatus}
@@ -143,24 +199,63 @@ export function TrainerContainerOnboardModal({
             jobId={activeJobId}
             onClose={onClose}
             onJobCompleted={onJobCompleted}
+            onRetryJob={handleRetryFailedJob}
           />
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            {trainerCatalogImages.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">
+                  快速选择节点已有训练器镜像
+                </span>
+                <Select
+                  label="快速选择节点已有训练器镜像"
+                  className="w-full"
+                  placeholder="从私有仓库或本地缓存选择训练器镜像…"
+                  value={trainerCatalogImages.some((o) => o.image === image) ? image : null}
+                  onValueChange={(next) => {
+                    setImage(next);
+                    setErrorMsg(null);
+                  }}
+                  items={trainerCatalogImages.map((item) => ({
+                    value: item.image,
+                    label: `${item.repo_tag ?? item.repository} · ${item.digest.slice(0, 14)}`,
+                  }))}
+                />
+              </div>
+            )}
+
             <div className="flex flex-col gap-1">
               <label htmlFor={imageId} className="text-xs font-medium text-foreground">
-                不可变 OCI 镜像摘要（@sha256）
+                训练器镜像（支持 <span className="font-mono">repo:tag</span> 自动解析为{" "}
+                <span className="font-mono">@sha256</span>）
               </label>
-              <Input
-                id={imageId}
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
-                placeholder="ghcr.io/yoao-labs/trainer-libreyolo@sha256:..."
-                aria-describedby={imageHintId}
-                className="font-mono"
-                required
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  id={imageId}
+                  value={image}
+                  onChange={(e) => {
+                    setImage(e.target.value);
+                    setResolvedMeta(null);
+                  }}
+                  placeholder="ghcr.io/yoao-labs/trainer-libreyolo:latest 或 @sha256:..."
+                  aria-describedby={imageHintId}
+                  className="min-w-0 flex-1 font-mono"
+                  required
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  disabled={resolvingImage || !image.trim()}
+                  onClick={() => void handleResolveImage()}
+                >
+                  {resolvingImage ? <Spinner className="size-3.5" /> : <Search size={13} />}
+                  {resolvingImage ? "解析中…" : "解析 @sha256"}
+                </Button>
+              </div>
               <span id={imageHintId} className="text-xs text-muted-foreground">
-                仅接受带 64 位 sha256 摘要的镜像。当前节点允许仓库：
+                输入标签后点击「解析 @sha256」或直接提交将自动锁定不可变摘要。当前节点允许仓库：
                 {selectedNode?.allowed_image_hosts.length ? (
                   <span className="font-mono">{selectedNode.allowed_image_hosts.join(", ")}</span>
                 ) : (
@@ -168,6 +263,23 @@ export function TrainerContainerOnboardModal({
                 )}
               </span>
             </div>
+
+            {resolvedMeta && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+                <Badge variant="success" dot>
+                  摘要已锁定
+                </Badge>
+                {resolvedMeta.plugin_id && (
+                  <span className="font-mono font-medium text-foreground">
+                    {resolvedMeta.plugin_id}
+                    {resolvedMeta.version ? ` v${resolvedMeta.version}` : ""}
+                  </span>
+                )}
+                <span className="font-mono text-muted-foreground">
+                  {resolvedMeta.digest.slice(0, 20)}…
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-col gap-2">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
@@ -212,7 +324,7 @@ export function TrainerContainerOnboardModal({
                 type="submit"
                 size="sm"
                 variant="primary"
-                disabled={submitting || !selectedNode?.available}
+                disabled={submitting || resolvingImage || !selectedNode?.available}
               >
                 {submitting ? "提交中…" : "提交训练器自动接入"}
               </Button>

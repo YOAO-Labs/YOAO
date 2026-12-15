@@ -12,17 +12,22 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
+import hashlib
+import ipaddress
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import shutil
 import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Protocol
+from urllib.parse import urlparse
 import uuid
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -98,6 +103,429 @@ def _strip_port_from_hosts(hosts: Sequence[str]) -> list[str]:
 
 class DeployerRunnerError(RuntimeError):
     """Expected operational or validation failure recorded cleanly on the job."""
+
+    def __init__(self, message: str, *, rolled_back: bool = False) -> None:
+        super().__init__(message)
+        self.rolled_back = rolled_back
+
+
+_DIGEST_ONLY_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_CATALOG_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_IMAGE_REPO_RE = re.compile(
+    r"^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$"
+)
+_IMAGE_TAG_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$")
+_GIT_REF_RE = re.compile(r"^[a-zA-Z0-9._/@-]{1,128}$")
+_OCI_MANIFEST_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+
+
+def _host_without_port(host_port: str) -> str:
+    cleaned = host_port.strip().lower()
+    if cleaned.startswith("["):
+        end = cleaned.find("]")
+        return cleaned[1:end] if end != -1 else cleaned
+    if cleaned.count(":") == 1:
+        return cleaned.split(":", 1)[0]
+    return cleaned
+
+
+def _is_private_or_loopback_host(host_port: str) -> bool:
+    host = _host_without_port(host_port)
+    if host in {"127.0.0.1", "localhost", "::1"} or host.endswith(".local"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback
+
+
+def _extract_plugin_labels(labels: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(labels, Mapping):
+        return {
+            "plugin_id": None,
+            "version": None,
+            "display_name": None,
+            "device": None,
+            "memory_mb": None,
+            "gpu_memory_mb": None,
+            "models": [],
+            "has_prepare_assets": False,
+            "has_qualification": False,
+            "asset_manifest_sha256": None,
+        }
+    manifest: Mapping[str, Any] = {}
+    for key in TRAINER_MANIFEST_LABELS:
+        raw = labels.get(key)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, Mapping):
+                    manifest = parsed
+                    break
+            except ValueError:
+                pass
+    resource = (
+        manifest.get("resource")
+        if isinstance(manifest.get("resource"), Mapping)
+        else {}
+    )
+    extension = (
+        manifest.get("extension")
+        if isinstance(manifest.get("extension"), Mapping)
+        else {}
+    )
+    compute = (
+        extension.get("compute")
+        if isinstance(extension.get("compute"), Mapping)
+        else {}
+    )
+    runtime = (
+        manifest.get("runtime") if isinstance(manifest.get("runtime"), Mapping) else {}
+    )
+
+    def _int_or_none(val: Any) -> int | None:
+        if isinstance(val, bool):
+            return None
+        if isinstance(val, (int, float)):
+            return int(val)
+        return None
+
+    raw_models = extension.get("models") or manifest.get("models") or []
+    models: list[str] = []
+    if isinstance(raw_models, list):
+        for item in raw_models[:32]:
+            if isinstance(item, str) and item.strip():
+                models.append(item.strip())
+            elif isinstance(item, Mapping):
+                mid = item.get("id") or item.get("name") or item.get("model_id")
+                if isinstance(mid, str) and mid.strip():
+                    models.append(mid.strip())
+
+    plugin_id = manifest.get("plugin_id") or manifest.get("id")
+    version = manifest.get("version")
+    display_name = manifest.get("display_name") or manifest.get("name")
+    device = (
+        compute.get("device")
+        or resource.get("device")
+        or runtime.get("device")
+        or manifest.get("device")
+    )
+    asset_sha = extension.get("asset_manifest_sha256") or labels.get(
+        "io.yoao.plugin.asset-manifest-sha256"
+    )
+    return {
+        "plugin_id": str(plugin_id).strip()
+        if isinstance(plugin_id, str) and plugin_id.strip()
+        else None,
+        "version": str(version).strip()
+        if isinstance(version, str) and version.strip()
+        else None,
+        "display_name": str(display_name).strip()
+        if isinstance(display_name, str) and display_name.strip()
+        else None,
+        "device": str(device).strip().lower()
+        if isinstance(device, str) and device.strip()
+        else None,
+        "memory_mb": _int_or_none(
+            resource.get("memory_mb") or runtime.get("memory_mb")
+        ),
+        "gpu_memory_mb": _int_or_none(
+            compute.get("gpu_memory_mb")
+            or compute.get("vram_mb")
+            or resource.get("gpu_memory_mb")
+            or runtime.get("gpu_memory_mb")
+        ),
+        "models": models,
+        "has_prepare_assets": bool(labels.get("io.yoao.plugin.prepare-assets-command")),
+        "has_qualification": bool(labels.get("io.yoao.plugin.qualification-command")),
+        "asset_manifest_sha256": str(asset_sha).strip()
+        if isinstance(asset_sha, str) and asset_sha.strip()
+        else None,
+    }
+
+
+def probe_occupied_ports(allowed_ports: Sequence[int]) -> list[int]:
+    """Probe which allowlisted host TCP ports are currently bound by any local process."""
+    occupied: list[int] = []
+    for port in sorted({int(p) for p in allowed_ports if 1 <= int(p) <= 65535}):
+        busy = False
+        sock4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock4.bind(("0.0.0.0", port))
+        except OSError:
+            busy = True
+        finally:
+            sock4.close()
+        if not busy and socket.has_ipv6:
+            sock6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            try:
+                sock6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                sock6.bind(("::", port))
+            except OSError as exc:
+                if getattr(exc, "errno", None) == 98:
+                    busy = True
+            finally:
+                sock6.close()
+        if busy:
+            occupied.append(port)
+    return occupied
+
+
+def probe_docker_insecure_registries() -> list[str]:
+    """Read Docker daemon RegistryConfig to report insecure registries and CIDRs."""
+    try:
+        proc = subprocess.run(
+            [
+                "docker",
+                "--context",
+                "default",
+                "info",
+                "--format",
+                "{{json .RegistryConfig}}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except OSError:
+        return []
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+    try:
+        cfg = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    if not isinstance(cfg, Mapping):
+        return []
+    entries: set[str] = set()
+    for cidr in cfg.get("InsecureRegistryCIDRs") or []:
+        if isinstance(cidr, str) and cidr.strip():
+            entries.add(cidr.strip().lower())
+    index_configs = cfg.get("IndexConfigs")
+    if isinstance(index_configs, Mapping):
+        for host, info in index_configs.items():
+            if (
+                isinstance(host, str)
+                and host.strip()
+                and isinstance(info, Mapping)
+                and info.get("Secure") is False
+            ):
+                entries.add(host.strip().lower())
+    return sorted(entries)
+
+
+def discover_catalog_images(allowed_image_hosts: Sequence[str]) -> list[dict[str, Any]]:
+    """Discover digest-pinned YOAO plugin images from private registries and local Docker."""
+    allowed_set = {h.strip().lower() for h in allowed_image_hosts if h and h.strip()}
+    by_image: dict[str, dict[str, Any]] = {}
+
+    private_hosts = [h for h in sorted(allowed_set) if _is_private_or_loopback_host(h)]
+    if private_hosts:
+        try:
+            import httpx
+
+            with httpx.Client(timeout=4.0, trust_env=False) as client:
+                for host in private_hosts:
+                    try:
+                        cat_resp = client.get(f"http://{host}/v2/_catalog?n=64")
+                    except Exception:
+                        continue
+                    if cat_resp.status_code != 200:
+                        continue
+                    repos = (cat_resp.json() or {}).get("repositories") or []
+                    for repo in repos[:40]:
+                        if not isinstance(repo, str) or not repo.strip():
+                            continue
+                        try:
+                            tags_resp = client.get(f"http://{host}/v2/{repo}/tags/list")
+                        except Exception:
+                            continue
+                        if tags_resp.status_code != 200:
+                            continue
+                        tags = (tags_resp.json() or {}).get("tags") or []
+                        if not isinstance(tags, list):
+                            continue
+                        preferred = sorted(
+                            (str(t) for t in tags if isinstance(t, str) and t.strip()),
+                            key=lambda t: (
+                                0
+                                if any(
+                                    k in t.lower()
+                                    for k in ("plugin", "cuda", "gpu", "cpu", "latest")
+                                )
+                                else 1,
+                                t,
+                            ),
+                        )[:8]
+                        for tag in preferred:
+                            try:
+                                m_resp = client.get(
+                                    f"http://{host}/v2/{repo}/manifests/{tag}",
+                                    headers={"Accept": _OCI_MANIFEST_ACCEPT},
+                                )
+                            except Exception:
+                                continue
+                            if m_resp.status_code != 200:
+                                continue
+                            digest = (
+                                m_resp.headers.get("docker-content-digest") or ""
+                            ).strip()
+                            if not _DIGEST_ONLY_RE.fullmatch(digest):
+                                digest = f"sha256:{hashlib.sha256(m_resp.content).hexdigest()}"
+                            try:
+                                m_doc = m_resp.json()
+                            except ValueError:
+                                continue
+                            cfg_obj = m_doc.get("config")
+                            cfg_digest = (
+                                cfg_obj.get("digest")
+                                if isinstance(cfg_obj, Mapping)
+                                else None
+                            )
+                            labels: Mapping[str, Any] = {}
+                            if isinstance(
+                                cfg_digest, str
+                            ) and _DIGEST_ONLY_RE.fullmatch(cfg_digest):
+                                try:
+                                    b_resp = client.get(
+                                        f"http://{host}/v2/{repo}/blobs/{cfg_digest}"
+                                    )
+                                    if b_resp.status_code == 200:
+                                        cfg_doc = b_resp.json()
+                                        inner = cfg_doc.get("config")
+                                        if isinstance(inner, Mapping) and isinstance(
+                                            inner.get("Labels"), Mapping
+                                        ):
+                                            labels = inner["Labels"]
+                                except Exception:
+                                    labels = {}
+                            if not any(labels.get(k) for k in TRAINER_MANIFEST_LABELS):
+                                continue
+                            meta = _extract_plugin_labels(labels)
+                            image_ref = f"{host}/{repo}@{digest}"
+                            by_image[image_ref] = {
+                                "image": image_ref,
+                                "repo_tag": f"{host}/{repo}:{tag}",
+                                "registry_host": host,
+                                "repository": repo,
+                                "tag": tag,
+                                "digest": digest,
+                                "source": "registry",
+                                **meta,
+                            }
+        except Exception:
+            pass
+
+    try:
+        proc = subprocess.run(
+            [
+                "docker",
+                "--context",
+                "default",
+                "images",
+                "--filter",
+                "label=io.yoao.plugin.manifest",
+                "--format",
+                "{{.ID}}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        if proc.returncode == 0:
+            image_ids = sorted(
+                {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+            )[:40]
+            if image_ids:
+                insp = subprocess.run(
+                    ["docker", "--context", "default", "image", "inspect", *image_ids],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if insp.returncode == 0:
+                    docs = json.loads(insp.stdout)
+                    for doc in docs if isinstance(docs, list) else []:
+                        cfg = doc.get("Config") if isinstance(doc, Mapping) else {}
+                        labels = cfg.get("Labels") if isinstance(cfg, Mapping) else {}
+                        if not isinstance(labels, Mapping) or not any(
+                            labels.get(k) for k in TRAINER_MANIFEST_LABELS
+                        ):
+                            continue
+                        meta = _extract_plugin_labels(labels)
+                        repo_tags = [
+                            str(t)
+                            for t in (doc.get("RepoTags") or [])
+                            if isinstance(t, str) and "<none>" not in t
+                        ]
+                        for repo_digest in doc.get("RepoDigests") or []:
+                            if (
+                                not isinstance(repo_digest, str)
+                                or "@" not in repo_digest
+                            ):
+                                continue
+                            try:
+                                host = extract_oci_registry_host(repo_digest)
+                            except ValueError:
+                                continue
+                            if host not in allowed_set:
+                                continue
+                            name_part, digest = repo_digest.split("@", 1)
+                            if not _DIGEST_ONLY_RE.fullmatch(digest):
+                                continue
+                            prefix = f"{host}/"
+                            repository = (
+                                name_part[len(prefix) :]
+                                if name_part.lower().startswith(prefix)
+                                else name_part
+                            )
+                            matched_tag = next(
+                                (
+                                    rt
+                                    for rt in repo_tags
+                                    if rt.lower().startswith(f"{name_part.lower()}:")
+                                ),
+                                None,
+                            )
+                            tag = (
+                                matched_tag.rsplit(":", 1)[1]
+                                if matched_tag and ":" in matched_tag
+                                else None
+                            )
+                            by_image.setdefault(
+                                repo_digest,
+                                {
+                                    "image": repo_digest,
+                                    "repo_tag": matched_tag,
+                                    "registry_host": host,
+                                    "repository": repository,
+                                    "tag": tag,
+                                    "digest": digest,
+                                    "source": "local",
+                                    **meta,
+                                },
+                            )
+    except Exception:
+        pass
+
+    return sorted(
+        by_image.values(),
+        key=lambda item: (
+            item.get("plugin_id") or item["repository"],
+            item.get("repo_tag") or item["image"],
+        ),
+    )[:100]
 
 
 LogCallback = Callable[[str, str], None]
@@ -250,8 +678,17 @@ class HttpApiJobTransport:
             "allowed_image_hosts": list(payload["allowed_image_hosts"]),
             "docker_network": payload["docker_network"],
             "allowed_ports": list(payload["allowed_ports"]),
+            "occupied_ports": list(payload.get("occupied_ports") or []),
             "available_gpus": list(payload["available_gpus"]),
             "owned_installations": list(payload["owned_installations"]),
+            "docker_insecure_registries": list(
+                payload.get("docker_insecure_registries") or []
+            ),
+            "build_enabled": bool(payload.get("build_enabled", False)),
+            "allowed_build_roots": list(payload.get("allowed_build_roots") or []),
+            "allowed_git_hosts": list(payload.get("allowed_git_hosts") or []),
+            "build_push_registries": list(payload.get("build_push_registries") or []),
+            "catalog_images": list(payload.get("catalog_images") or []),
             "recover": bool(recover),
             "acknowledge_jobs": [str(x) for x in acknowledge_jobs],
         }
@@ -468,9 +905,19 @@ def detect_nvidia_gpus(node_name: str) -> list[dict[str, Any]]:
     return slots
 
 
-def _default_image_puller(image: str, on_log: LogCallback | None = None) -> None:
+def _stream_command(
+    cmd: Sequence[str],
+    *,
+    on_log: LogCallback | None = None,
+    timeout: int = 900,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    failure_prefix: str = "命令执行失败",
+) -> list[str]:
     proc = subprocess.Popen(
-        ["docker", "--context", "default", "pull", image],
+        list(cmd),
+        cwd=str(cwd) if cwd is not None else None,
+        env=dict(env) if env is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -488,21 +935,33 @@ def _default_image_puller(image: str, on_log: LogCallback | None = None) -> None
             ]
             for seg in parts:
                 tail_lines.append(seg)
-                if len(tail_lines) > 40:
+                if len(tail_lines) > 60:
                     tail_lines.pop(0)
                 if seg != last_emitted and on_log is not None:
                     on_log("stdout", seg)
                     last_emitted = seg
-        returncode = proc.wait(timeout=900)
+        returncode = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-        raise DeployerRunnerError("拉取镜像超时（超过 900 秒）") from None
-    if returncode != 0:
-        stderr = " | ".join(tail_lines[-5:]).strip()
         raise DeployerRunnerError(
-            f"拉取镜像失败：{stderr[-300:] or 'docker pull error'}"
+            f"{failure_prefix}：执行超时（超过 {timeout} 秒）"
+        ) from None
+    if returncode != 0:
+        stderr = " | ".join(tail_lines[-6:]).strip()
+        raise DeployerRunnerError(
+            f"{failure_prefix}：{stderr[-400:] or f'exit {returncode}'}"
         )
+    return tail_lines
+
+
+def _default_image_puller(image: str, on_log: LogCallback | None = None) -> None:
+    _stream_command(
+        ["docker", "--context", "default", "pull", image],
+        on_log=on_log,
+        timeout=900,
+        failure_prefix="拉取镜像失败",
+    )
 
 
 def _safe_private_dir(path: Path) -> Path:
@@ -545,6 +1004,17 @@ class PluginDeployerRunner:
         deployment_factory: Callable[[Path], Any] | None = None,
         image_puller: Callable[..., None] | None = None,
         runner_id: str | None = None,
+        allowed_build_roots: Sequence[str] = (),
+        allowed_git_hosts: Sequence[str] = (),
+        build_push_registries: Sequence[str] = (),
+        sdk_source_dir: Path | None = None,
+        plugin_sdk_source_dir: Path | None = None,
+        sdk_wheels_dir: Path | None = None,
+        port_prober: Callable[[Sequence[int]], list[int]] | None = None,
+        registry_info_prober: Callable[[], list[str]] | None = None,
+        catalog_prober: Callable[[Sequence[str]], list[dict[str, Any]]] | None = None,
+        image_builder: Callable[[dict[str, Any], _JobProgressReporter], dict[str, Any]]
+        | None = None,
     ) -> None:
         if not _DEPLOYMENT_RE.fullmatch(deployment):
             raise ValueError("Invalid deployment identifier")
@@ -579,6 +1049,48 @@ class PluginDeployerRunner:
         self._deployment_factory = deployment_factory
         self._image_puller = image_puller or _default_image_puller
         self.runner_id = runner_id or str(uuid.uuid4())
+
+        self.allowed_build_roots = tuple(
+            sorted(
+                {
+                    str(Path(r).expanduser().resolve())
+                    for r in allowed_build_roots
+                    if isinstance(r, str) and r.strip()
+                }
+            )
+        )
+        self.allowed_git_hosts = tuple(
+            sorted(
+                {
+                    h.strip().lower()
+                    for h in allowed_git_hosts
+                    if isinstance(h, str) and h.strip()
+                }
+            )
+        )
+        self.build_push_registries = tuple(
+            sorted(
+                {
+                    r.strip().lower()
+                    for r in build_push_registries
+                    if isinstance(r, str) and r.strip()
+                }
+            )
+        )
+        self.sdk_source_dir = Path(sdk_source_dir).resolve() if sdk_source_dir else None
+        self.plugin_sdk_source_dir = (
+            Path(plugin_sdk_source_dir).resolve() if plugin_sdk_source_dir else None
+        )
+        self.sdk_wheels_dir = Path(sdk_wheels_dir).resolve() if sdk_wheels_dir else None
+        self._use_real_host_probes = runtime is None
+        self._port_prober = port_prober
+        self._registry_info_prober = registry_info_prober
+        self._catalog_prober = catalog_prober
+        self._image_builder = image_builder
+        self._cached_insecure_registries: list[str] = []
+        self._insecure_cache_at = 0.0
+        self._cached_catalog_images: list[dict[str, Any]] = []
+        self._catalog_cache_at = 0.0
 
     def _runtime(self) -> Any:
         if self.runtime is None:
@@ -653,6 +1165,49 @@ class PluginDeployerRunner:
                 continue
         return owned
 
+    def _current_occupied_ports(self) -> list[int]:
+        if self._port_prober is not None:
+            return sorted(set(self._port_prober(self.allowed_ports)))
+        if not self._use_real_host_probes:
+            return []
+        return probe_occupied_ports(self.allowed_ports)
+
+    def _current_insecure_registries(self) -> list[str]:
+        now = time.monotonic()
+        if now - self._insecure_cache_at < 60.0 and self._insecure_cache_at > 0:
+            return list(self._cached_insecure_registries)
+        if self._registry_info_prober is not None:
+            self._cached_insecure_registries = list(self._registry_info_prober())
+        elif self._use_real_host_probes:
+            self._cached_insecure_registries = probe_docker_insecure_registries()
+        else:
+            self._cached_insecure_registries = []
+        self._insecure_cache_at = now
+        return list(self._cached_insecure_registries)
+
+    def _current_catalog_images(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if now - self._catalog_cache_at < 30.0 and self._catalog_cache_at > 0:
+            return list(self._cached_catalog_images)
+        if self._catalog_prober is not None:
+            self._cached_catalog_images = list(
+                self._catalog_prober(self.allowed_image_hosts)
+            )
+        elif self._use_real_host_probes:
+            self._cached_catalog_images = discover_catalog_images(
+                self.allowed_image_hosts
+            )
+        else:
+            self._cached_catalog_images = []
+        self._catalog_cache_at = now
+        return list(self._cached_catalog_images)
+
+    @property
+    def build_enabled(self) -> bool:
+        return bool(self.allowed_build_roots or self.allowed_git_hosts) and bool(
+            self.build_push_registries or self.allowed_image_hosts
+        )
+
     def _heartbeat_payload(self) -> dict[str, Any]:
         owned = sorted(self.discover_owned_installations().keys())
         return {
@@ -665,8 +1220,15 @@ class PluginDeployerRunner:
             "allowed_image_hosts": list(self.allowed_image_hosts),
             "docker_network": self.docker_network,
             "allowed_ports": list(self.allowed_ports),
+            "occupied_ports": self._current_occupied_ports(),
             "available_gpus": list(self.available_gpus),
             "owned_installations": owned,
+            "docker_insecure_registries": self._current_insecure_registries(),
+            "build_enabled": self.build_enabled,
+            "allowed_build_roots": list(self.allowed_build_roots),
+            "allowed_git_hosts": list(self.allowed_git_hosts),
+            "build_push_registries": list(self.build_push_registries),
+            "catalog_images": self._current_catalog_images(),
         }
 
     def write_heartbeat(
@@ -680,6 +1242,153 @@ class PluginDeployerRunner:
     def recover(self, acknowledged: Sequence[str] = ()) -> None:
         self.write_heartbeat(recover=True, acknowledge_jobs=acknowledged)
 
+    def _capture_container_diagnostics(
+        self, container_name: str, reporter: _JobProgressReporter
+    ) -> str | None:
+        if not self._use_real_host_probes:
+            return None
+        headline: str | None = None
+        try:
+            insp = subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "inspect",
+                    "--format",
+                    "{{.State.Status}}|{{.State.ExitCode}}|{{.State.Error}}",
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+            if insp.returncode == 0 and insp.stdout.strip():
+                parts = insp.stdout.strip().split("|", 2)
+                state_status = parts[0] if len(parts) > 0 else ""
+                exit_code = parts[1] if len(parts) > 1 else ""
+                state_err = parts[2].strip() if len(parts) > 2 else ""
+                reporter.log(
+                    f"[container inspect] {container_name} status={state_status} exit={exit_code} error={state_err or '-'}",
+                    stream="stderr",
+                )
+                if state_err:
+                    headline = state_err
+        except OSError:
+            pass
+        try:
+            logs = subprocess.run(
+                [
+                    "docker",
+                    "--context",
+                    "default",
+                    "logs",
+                    "--tail",
+                    "40",
+                    container_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+            combined = [
+                line.strip()
+                for line in (logs.stdout + "\n" + logs.stderr).splitlines()
+                if line.strip()
+            ]
+            for line in combined[-30:]:
+                reporter.log(f"[container] {line}", stream="stderr")
+            if not headline and combined:
+                headline = combined[-1]
+        except OSError:
+            pass
+        return headline
+
+    def _cancel_prepared_installation(
+        self, installation_id: str, reporter: _JobProgressReporter
+    ) -> bool:
+        try:
+            if self.api_client is not None and hasattr(self.api_client, "plugins"):
+                current = self.api_client.plugins.get(installation_id)
+                inst = getattr(current, "installation", None)
+                status = getattr(inst, "status", None)
+                revision = getattr(inst, "revision", None)
+                if status == "retired":
+                    return True
+                if status == "prepared" and isinstance(revision, int):
+                    self.api_client.plugins.cancel_prepared(installation_id, revision)
+                    reporter.log(
+                        f"已向平台撤销未激活预留 installation_id={installation_id}（端口已立即释放）。",
+                        stream="system",
+                    )
+                    return True
+                return False
+            if self.api_token:
+                import httpx
+
+                with httpx.Client(
+                    base_url=self.api_url,
+                    headers={"Authorization": f"Bearer {self.api_token}"},
+                    timeout=15.0,
+                ) as client:
+                    info_resp = client.get(
+                        f"/api/v1/admin/ml-integrations/plugins/installations/{installation_id}"
+                    )
+                    if info_resp.status_code != 200:
+                        return False
+                    inst = (info_resp.json() or {}).get("installation") or {}
+                    status = inst.get("status")
+                    revision = inst.get("revision")
+                    if status == "retired":
+                        return True
+                    if status == "prepared" and isinstance(revision, int):
+                        cancel_resp = client.post(
+                            f"/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/cancel-prepared",
+                            json={"expected_revision": revision},
+                        )
+                        if cancel_resp.status_code < 400:
+                            reporter.log(
+                                f"已向平台撤销未激活预留 installation_id={installation_id}（端口已立即释放）。",
+                                stream="system",
+                            )
+                            return True
+        except Exception as cancel_exc:
+            reporter.log(
+                f"自动撤销预留记录失败：{cancel_exc}",
+                stream="stderr",
+            )
+        return False
+
+    def _rollback_failed_deploy(
+        self,
+        prepared_id: str,
+        state_dir: Path,
+        reporter: _JobProgressReporter,
+    ) -> bool:
+        container_name = f"yoao-plugin-{prepared_id}"
+        if self._use_real_host_probes:
+            try:
+                subprocess.run(
+                    ["docker", "--context", "default", "rm", "-f", container_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+            except OSError:
+                pass
+        cancelled = self._cancel_prepared_installation(prepared_id, reporter)
+        if cancelled:
+            shutil.rmtree(state_dir, ignore_errors=True)
+            reporter.log(
+                "已自动清理失败容器与收据目录并释放目标端口，可直接点击「修改参数并重试」。",
+                stream="system",
+            )
+            return True
+        return False
+
     def _deploy_inference_container(
         self, job: dict[str, Any], reporter: _JobProgressReporter
     ) -> dict[str, Any]:
@@ -690,6 +1399,11 @@ class PluginDeployerRunner:
         host_port = int(payload["host_port"])
         if host_port not in self.allowed_ports:
             raise DeployerRunnerError(f"宿主端口 {host_port} 未在部署器白名单内")
+        if host_port in self._current_occupied_ports():
+            raise DeployerRunnerError(
+                f"目标宿主端口 {host_port} 已被节点 {self.deployment} 上的其他进程或容器占用，请换用其他空闲端口",
+                rolled_back=True,
+            )
         cpus = float(payload["cpus"])
         name = str(payload["name"]).strip()
         gpu_resource_id = payload.get("gpu_resource_id")
@@ -760,58 +1474,96 @@ class PluginDeployerRunner:
             phase="preparing",
         )
 
-        if payload.get("prepare_assets") and inspected_meta.get(
-            "prepare_assets_command"
-        ):
-            reporter.event("preparing", "正在执行插件镜像声明的受控模型资产准备步骤")
-            deployment.prepare_assets()
-            reporter.log(
-                "模型资产准备命令执行完成。", stream="stdout", phase="preparing"
-            )
+        try:
+            if payload.get("prepare_assets") and inspected_meta.get(
+                "prepare_assets_command"
+            ):
+                reporter.event(
+                    "preparing", "正在执行插件镜像声明的受控模型资产准备步骤"
+                )
+                deployment.prepare_assets()
+                reporter.log(
+                    "模型资产准备命令执行完成。", stream="stdout", phase="preparing"
+                )
 
-        run_qualify = bool(
-            payload.get("run_qualify")
-            and resolved.config.manifest.resource.device == "cuda"
-        )
-        if run_qualify:
-            reporter.event(
-                "qualifying", "正在断网隔离容器中运行受控 GPU 生命周期资格测试"
+            run_qualify = bool(
+                payload.get("run_qualify")
+                and resolved.config.manifest.resource.device == "cuda"
             )
-            reporter.log(
-                f"启动 CUDA 资格校验容器（GPU={physical_gpu_uuid}，--network=none）...",
-                stream="system",
-                phase="qualifying",
-            )
-            try:
-                activated = deployment.install(qualify=True)
-            except Exception as exc:
-                if "gpu_arbiter_not_ready" in str(exc):
+            if run_qualify:
+                reporter.event(
+                    "qualifying", "正在断网隔离容器中运行受控 GPU 生命周期资格测试"
+                )
+                reporter.log(
+                    f"启动 CUDA 资格校验容器（GPU={physical_gpu_uuid}，--network=none）...",
+                    stream="system",
+                    phase="qualifying",
+                )
+                if callable(getattr(deployment, "qualify", None)):
+                    qual = deployment.qualify()
+                    qual_sha = getattr(qual, "sha256", "")
+                    reporter.log(
+                        f"GPU 生命周期资格核验通过（report sha256={str(qual_sha)[:16]}...）。",
+                        stream="stdout",
+                        phase="qualifying",
+                    )
                     reporter.event(
                         "activating",
-                        "容器已启动，正在触发首次健康快照并重试 GPU 签名激活",
+                        "资格核验已通过，正在启动推理容器并等待平台健康检查激活",
                     )
-                    self._probe_registry_health_once(prepared_id)
-                    activated = deployment.install(qualify=False)
+                    try:
+                        activated = deployment.install(qualify=False)
+                    except Exception as exc:
+                        if "gpu_arbiter_not_ready" in str(exc):
+                            reporter.event(
+                                "activating",
+                                "容器已启动，正在触发首次健康快照并重试 GPU 签名激活",
+                            )
+                            self._probe_registry_health_once(prepared_id)
+                            activated = deployment.install(qualify=False)
+                        else:
+                            raise
                 else:
-                    raise
-        else:
-            reporter.event("activating", "正在启动推理容器并等待平台健康检查激活")
-            try:
-                activated = deployment.install(qualify=False)
-            except Exception as exc:
-                if (
-                    resolved.config.manifest.resource.device == "cuda"
-                    and "gpu_arbiter_not_ready" in str(exc)
-                ):
-                    reporter.log(
-                        "首次激活等待健康快照，正在探活并重试签名激活...",
-                        stream="system",
-                        phase="activating",
-                    )
-                    self._probe_registry_health_once(prepared_id)
+                    try:
+                        activated = deployment.install(qualify=True)
+                    except Exception as exc:
+                        if "gpu_arbiter_not_ready" in str(exc):
+                            reporter.event(
+                                "activating",
+                                "容器已启动，正在触发首次健康快照并重试 GPU 签名激活",
+                            )
+                            self._probe_registry_health_once(prepared_id)
+                            activated = deployment.install(qualify=False)
+                        else:
+                            raise
+            else:
+                reporter.event("activating", "正在启动推理容器并等待平台健康检查激活")
+                try:
                     activated = deployment.install(qualify=False)
-                else:
-                    raise
+                except Exception as exc:
+                    if (
+                        resolved.config.manifest.resource.device == "cuda"
+                        and "gpu_arbiter_not_ready" in str(exc)
+                    ):
+                        reporter.log(
+                            "首次激活等待健康快照，正在探活并重试签名激活...",
+                            stream="system",
+                            phase="activating",
+                        )
+                        self._probe_registry_health_once(prepared_id)
+                        activated = deployment.install(qualify=False)
+                    else:
+                        raise
+        except Exception as exc:
+            diag_line = self._capture_container_diagnostics(
+                f"yoao-plugin-{prepared_id}", reporter
+            )
+            rolled_back = self._rollback_failed_deploy(prepared_id, state_dir, reporter)
+            reporter.flush()
+            detail = f"{exc}"
+            if diag_line and diag_line not in detail:
+                detail = f"{detail}（容器诊断：{diag_line[:240]}）"
+            raise DeployerRunnerError(detail, rolled_back=rolled_back) from None
 
         inst = activated.installation
         reporter.log(
@@ -1063,6 +1815,327 @@ class PluginDeployerRunner:
             "deployment": self.deployment,
         }
 
+    def _resolve_build_source_dir(
+        self,
+        payload: Mapping[str, Any],
+        work_root: Path,
+        reporter: _JobProgressReporter,
+    ) -> Path:
+        source_mode = str(payload.get("source_mode") or "official_catalog")
+        if source_mode == "local_source":
+            raw = str(payload.get("source_path") or "").strip()
+            candidate = Path(raw).resolve()
+            if not any(
+                candidate == Path(root) or Path(root) in candidate.parents
+                for root in self.allowed_build_roots
+            ):
+                raise DeployerRunnerError(
+                    "目标源码目录不在部署节点 --allowed-build-roots 白名单范围内",
+                    rolled_back=True,
+                )
+            if not candidate.is_dir():
+                raise DeployerRunnerError(
+                    f"目标源码目录不存在：{candidate}", rolled_back=True
+                )
+            return candidate
+
+        if source_mode == "official_catalog":
+            catalog_id = str(payload.get("catalog_id") or "").strip().lower()
+            if not _CATALOG_ID_RE.fullmatch(catalog_id):
+                raise DeployerRunnerError("官方插件目录 ID 无效", rolled_back=True)
+            for root in self.allowed_build_roots:
+                root_path = Path(root)
+                for candidate in (
+                    root_path / catalog_id,
+                    root_path / "plugins/inference" / catalog_id,
+                    root_path / "plugins/trainers" / catalog_id,
+                ):
+                    if candidate.is_dir():
+                        return candidate.resolve()
+            if "github.com" in self.allowed_git_hosts:
+                clone_dir = work_root / "official-repo"
+                reporter.log(
+                    "正在从官方仓库浅克隆 YOAO-Plugins 源码...",
+                    stream="system",
+                    phase="preparing",
+                )
+                _stream_command(
+                    [
+                        "git",
+                        "clone",
+                        "--depth",
+                        "1",
+                        "https://github.com/YOAO-Labs/YOAO-Plugins.git",
+                        str(clone_dir),
+                    ],
+                    on_log=lambda s, line: reporter.log(
+                        line, stream=s, phase="preparing"
+                    ),
+                    timeout=300,
+                    failure_prefix="拉取官方插件源码失败",
+                )
+                for sub in (
+                    clone_dir / "plugins/inference" / catalog_id,
+                    clone_dir / "plugins/trainers" / catalog_id,
+                ):
+                    if sub.is_dir():
+                        return sub.resolve()
+            raise DeployerRunnerError(
+                f"在构建节点的白名单目录中未找到官方插件 {catalog_id} 源码",
+                rolled_back=True,
+            )
+
+        raw_git_url = str(payload.get("git_url") or "").strip()
+        parsed_git = urlparse(raw_git_url)
+        git_host = (parsed_git.hostname or "").strip().lower()
+        if (
+            parsed_git.scheme not in {"https", "http"}
+            or git_host not in self.allowed_git_hosts
+        ):
+            raise DeployerRunnerError(
+                f"Git 仓库主机 {git_host!r} 不在构建节点允许白名单中",
+                rolled_back=True,
+            )
+        git_ref = str(payload.get("git_ref") or "").strip()
+        if git_ref and (
+            not _GIT_REF_RE.fullmatch(git_ref)
+            or git_ref.startswith("-")
+            or ".." in git_ref
+        ):
+            raise DeployerRunnerError("无效的 Git 分支/标签引用", rolled_back=True)
+        clone_dir = work_root / "git-source"
+        cmd = ["git", "clone", "--depth", "1"]
+        if git_ref:
+            cmd.extend(["--branch", git_ref])
+        cmd.extend([raw_git_url, str(clone_dir)])
+        reporter.log(f"$ {' '.join(cmd)}", stream="system", phase="preparing")
+        _stream_command(
+            cmd,
+            on_log=lambda s, line: reporter.log(line, stream=s, phase="preparing"),
+            timeout=300,
+            failure_prefix="克隆 Git 仓库失败",
+        )
+        return clone_dir.resolve()
+
+    def _build_plugin_image(
+        self, job: dict[str, Any], reporter: _JobProgressReporter
+    ) -> dict[str, Any]:
+        if self._image_builder is not None:
+            result = self._image_builder(job, reporter)
+            self._catalog_cache_at = 0.0
+            return result
+        if not self.build_enabled:
+            raise DeployerRunnerError(
+                f"部署节点 {self.deployment} 未启用容器镜像构建能力", rolled_back=True
+            )
+
+        payload = job["payload"]
+        image_repo = str(payload.get("image_repo") or "").strip()
+        image_tag = str(payload.get("image_tag") or "").strip()
+        target_registry = str(payload.get("target_registry") or "").strip().lower()
+        device = str(payload.get("device") or "cuda").strip().lower()
+        push = bool(payload.get("push", True))
+        inject_sdk = bool(payload.get("inject_sdk", True))
+        base_image = (
+            str(payload["base_image"]).strip()
+            if isinstance(payload.get("base_image"), str)
+            and payload["base_image"].strip()
+            else None
+        )
+        if not _IMAGE_REPO_RE.fullmatch(image_repo) or not _IMAGE_TAG_RE.fullmatch(
+            image_tag
+        ):
+            raise DeployerRunnerError("无效的目标镜像仓库路径或标签", rolled_back=True)
+        if push and target_registry not in self.build_push_registries:
+            raise DeployerRunnerError(
+                f"目标推送仓库 {target_registry!r} 不在节点允许的推送白名单中",
+                rolled_back=True,
+            )
+
+        full_repo_tag = f"{target_registry}/{image_repo}:{image_tag}"
+        reporter.event(
+            "preparing", f"正在准备受控构建上下文并检查源码：{full_repo_tag}"
+        )
+
+        work_root = Path(tempfile.mkdtemp(prefix="yoao-img-build-"))
+        try:
+            source_dir = self._resolve_build_source_dir(payload, work_root, reporter)
+            subdir = str(payload.get("subdir") or "").strip()
+            if subdir:
+                rel = PurePosixPath(subdir)
+                if rel.is_absolute() or any(part == ".." for part in rel.parts):
+                    raise DeployerRunnerError("无效的子目录路径", rolled_back=True)
+                source_dir = (source_dir / rel).resolve()
+            if not source_dir.is_dir():
+                raise DeployerRunnerError(
+                    f"构建子目录不存在：{source_dir}", rolled_back=True
+                )
+
+            dockerfile_rel = str(payload.get("dockerfile") or "Dockerfile").strip()
+            dockerfile_posix = PurePosixPath(dockerfile_rel)
+            if dockerfile_posix.is_absolute() or any(
+                part == ".." for part in dockerfile_posix.parts
+            ):
+                raise DeployerRunnerError(
+                    "无效的 Dockerfile 相对路径", rolled_back=True
+                )
+
+            build_context = source_dir
+            dockerfile_path = source_dir / dockerfile_posix
+            build_args: dict[str, str] = {}
+
+            scripts_ops_dir = Path(__file__).resolve().parent
+            if str(scripts_ops_dir) not in sys.path:
+                sys.path.insert(0, str(scripts_ops_dir))
+            recipes_mod = None
+            try:
+                import plugin_image_recipes as recipes_mod
+            except ImportError:
+                recipes_mod = None
+
+            dockerfile_has_manifest = (
+                dockerfile_path.is_file()
+                and "io.yoao.plugin.manifest"
+                in dockerfile_path.read_text(encoding="utf-8", errors="ignore")
+            )
+            if (
+                inject_sdk
+                and recipes_mod is not None
+                and recipes_mod.is_rapidocr_plugin_source(source_dir)
+                and not dockerfile_has_manifest
+            ):
+                staging_dir = work_root / "staging"
+                staging_dir.mkdir(parents=True, exist_ok=True)
+                (
+                    build_context,
+                    dockerfile_path,
+                    build_args,
+                    _staged_manifest,
+                ) = recipes_mod.stage_rapidocr_managed_context(
+                    source_dir,
+                    staging_dir,
+                    device=device,
+                    base_image=base_image,
+                    sdk_source_dir=self.sdk_source_dir,
+                    plugin_sdk_source_dir=self.plugin_sdk_source_dir,
+                    sdk_wheels_dir=self.sdk_wheels_dir,
+                    on_log=lambda s, line: reporter.log(
+                        line, stream=s, phase="preparing"
+                    ),
+                )
+            elif not dockerfile_path.is_file():
+                raise DeployerRunnerError(
+                    f"源码目录中未找到 {dockerfile_rel}", rolled_back=True
+                )
+
+            reporter.event(
+                "building", f"正在构建插件 OCI 镜像：{full_repo_tag}（device={device}）"
+            )
+            build_cmd = [
+                "docker",
+                "--context",
+                "default",
+                "build",
+                "--progress=plain",
+                "-f",
+                str(dockerfile_path),
+                "-t",
+                full_repo_tag,
+            ]
+            for key, val in build_args.items():
+                build_cmd.extend(["--build-arg", f"{key}={val}"])
+            build_cmd.append(str(build_context))
+            reporter.log(
+                f"$ docker build -f {dockerfile_path.name} -t {full_repo_tag} ...",
+                stream="system",
+                phase="building",
+            )
+            _stream_command(
+                build_cmd,
+                on_log=lambda s, line: reporter.log(line, stream=s, phase="building"),
+                timeout=1800,
+                failure_prefix="容器镜像构建失败",
+            )
+            reporter.flush()
+
+            if push:
+                reporter.event(
+                    "pushing",
+                    f"正在推送镜像至受控仓库并锁定不可变摘要：{full_repo_tag}",
+                )
+                reporter.log(
+                    f"$ docker push {full_repo_tag}", stream="system", phase="pushing"
+                )
+                _stream_command(
+                    ["docker", "--context", "default", "push", full_repo_tag],
+                    on_log=lambda s, line: reporter.log(
+                        line, stream=s, phase="pushing"
+                    ),
+                    timeout=900,
+                    failure_prefix="推送镜像至仓库失败",
+                )
+                reporter.flush()
+
+            insp = subprocess.run(
+                ["docker", "--context", "default", "image", "inspect", full_repo_tag],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if insp.returncode != 0:
+                raise DeployerRunnerError(
+                    f"无法读取已构建镜像元数据：{insp.stderr[-300:]}", rolled_back=True
+                )
+            docs = json.loads(insp.stdout)
+            doc = docs[0] if isinstance(docs, list) and docs else {}
+            repo_digests = [
+                str(item)
+                for item in (doc.get("RepoDigests") or [])
+                if isinstance(item, str)
+            ]
+            expected_prefix = f"{target_registry}/{image_repo}@sha256:"
+            pinned_image = next(
+                (
+                    item
+                    for item in repo_digests
+                    if item.lower().startswith(expected_prefix.lower())
+                ),
+                None,
+            )
+            if pinned_image is None and repo_digests:
+                pinned_image = repo_digests[0]
+            if pinned_image is None:
+                raise DeployerRunnerError(
+                    "镜像已构建但未生成仓库摘要（请启用推送至仓库以生成不可变 @sha256 摘要）",
+                    rolled_back=True,
+                )
+            digest = pinned_image.split("@", 1)[1]
+            labels = (
+                (doc.get("Config") or {}).get("Labels")
+                if isinstance(doc.get("Config"), Mapping)
+                else {}
+            )
+            meta = _extract_plugin_labels(labels)
+            reporter.log(
+                f"镜像构建与推送完成：{pinned_image}",
+                stream="stdout",
+                phase="pushing" if push else "building",
+            )
+            self._catalog_cache_at = 0.0
+            return {
+                "image": pinned_image,
+                "repo_tag": full_repo_tag,
+                "digest": digest,
+                "registry_host": target_registry,
+                "repository": image_repo,
+                "tag": image_tag,
+                "deployment": self.deployment,
+                **meta,
+            }
+        finally:
+            shutil.rmtree(work_root, ignore_errors=True)
+
     def run_job(self, job: dict[str, Any]) -> dict[str, Any]:
         reporter = _JobProgressReporter(
             self.transport,
@@ -1082,11 +2155,15 @@ class PluginDeployerRunner:
                 result = self._retire_inference_container(job, reporter)
             elif action == "onboard_trainer_container":
                 result = self._onboard_trainer_container(job, reporter)
+            elif action == "build_plugin_image":
+                result = self._build_plugin_image(job, reporter)
             else:
                 raise DeployerRunnerError(f"不支持的部署动作：{action}")
             reporter.event(
                 "complete",
-                "部署任务执行完成。",
+                "镜像构建并推送完成。"
+                if action == "build_plugin_image"
+                else "部署任务执行完成。",
                 status="succeeded",
                 kind="success",
                 result=result,
@@ -1094,12 +2171,18 @@ class PluginDeployerRunner:
             self.write_heartbeat()
             return job
         except Exception as exc:
-            uncertain = job["phase"] in {
-                "preparing",
-                "activating",
-                "stopping",
-                "retiring",
-            }
+            rolled_back = isinstance(exc, DeployerRunnerError) and exc.rolled_back
+            if action == "build_plugin_image":
+                uncertain = False
+            elif rolled_back:
+                uncertain = False
+            else:
+                uncertain = job["phase"] in {
+                    "preparing",
+                    "activating",
+                    "stopping",
+                    "retiring",
+                }
             reporter.event(
                 job["phase"],
                 f"执行失败：{exc}",
@@ -1232,6 +2315,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Optional JSON file mapping kid -> Ed25519 public key for CUDA inference plugins",
     )
     parser.add_argument(
+        "--allowed-build-roots",
+        default="",
+        help="Comma-separated allowlisted local source root directories for frontend image builds",
+    )
+    parser.add_argument(
+        "--allowed-git-hosts",
+        default="",
+        help="Comma-separated allowlisted Git hostnames for frontend image builds (e.g. github.com)",
+    )
+    parser.add_argument(
+        "--build-push-registries",
+        default="",
+        help="Comma-separated OCI registries this node may push newly built plugin images to",
+    )
+    parser.add_argument(
+        "--sdk-source-dir",
+        default=None,
+        help="Optional path to platform packages/python-sdk for fresh yoao_sdk wheel injection",
+    )
+    parser.add_argument(
+        "--plugin-sdk-source-dir",
+        default=None,
+        help="Optional path to Plugin-SDK packages/python for fresh yoao_plugin_sdk wheel injection",
+    )
+    parser.add_argument(
+        "--sdk-wheels-dir",
+        default=None,
+        help="Optional directory containing pre-built first-party wheels for image builds",
+    )
+    parser.add_argument(
         "--acknowledge-job",
         action="append",
         default=[],
@@ -1273,6 +2386,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         store = PluginDeployJobStore(ops_dir)
         transport = LocalFileJobTransport(store)
 
+    allowed_build_roots = [
+        p.strip() for p in args.allowed_build_roots.split(",") if p.strip()
+    ]
+    allowed_git_hosts = [
+        h.strip() for h in args.allowed_git_hosts.split(",") if h.strip()
+    ]
+    build_push_registries = [
+        r.strip() for r in args.build_push_registries.split(",") if r.strip()
+    ]
+
     runner = PluginDeployerRunner(
         deployment=args.deployment_name,
         api_url=args.api_url,
@@ -1287,6 +2410,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         endpoint_host=args.endpoint_host,
         api_client=client,
         api_token=token,
+        allowed_build_roots=allowed_build_roots,
+        allowed_git_hosts=allowed_git_hosts,
+        build_push_registries=build_push_registries,
+        sdk_source_dir=Path(args.sdk_source_dir) if args.sdk_source_dir else None,
+        plugin_sdk_source_dir=Path(args.plugin_sdk_source_dir)
+        if args.plugin_sdk_source_dir
+        else None,
+        sdk_wheels_dir=Path(args.sdk_wheels_dir) if args.sdk_wheels_dir else None,
     )
     runner.recover(acknowledged=args.acknowledge_job)
     if args.once:

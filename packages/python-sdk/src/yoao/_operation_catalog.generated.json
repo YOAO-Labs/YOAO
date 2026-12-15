@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 818,
+  "operation_count": 823,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -1210,6 +1210,55 @@
           }
         }
       }
+    },
+    {
+      "name": "DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}",
+      "method": "DELETE",
+      "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}",
+      "operation_id": "delete_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__delete",
+      "summary": "Delete Plugin Deploy Job",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Job Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobDeleteOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "DELETE /api/v1/auth/me/avatar",
@@ -35591,6 +35640,54 @@
       }
     },
     {
+      "name": "POST /api/v1/admin/plugin-deployments/jobs/prune",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/jobs/prune",
+      "operation_id": "prune_plugin_deploy_jobs_api_v1_admin_plugin_deployments_jobs_prune_post",
+      "summary": "Prune Plugin Deploy Jobs",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobsPruneOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginDeployJobsPruneIn"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge",
       "method": "POST",
       "path": "/api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge",
@@ -35638,6 +35735,150 @@
         }
       },
       "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/nodes/{deployment}/check",
+      "operation_id": "check_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__check_post",
+      "summary": "Check Plugin Deployer Node",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "deployment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Deployment",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeReadinessCheckOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/nodes/{deployment}/onboard",
+      "operation_id": "onboard_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__onboard_post",
+      "summary": "Onboard Plugin Deployer Node",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "deployment",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Deployment",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeOnboardOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/resolve-image",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/resolve-image",
+      "operation_id": "resolve_plugin_image_api_v1_admin_plugin_deployments_resolve_image_post",
+      "summary": "Resolve Plugin Image",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePluginImageOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ResolvePluginImageIn"
+            }
+          }
+        }
+      }
     },
     {
       "name": "POST /api/v1/admin/plugin-deployments/runners/claim",

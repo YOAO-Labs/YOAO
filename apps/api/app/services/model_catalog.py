@@ -294,7 +294,15 @@ async def list_catalog(
         project_query = project_query.where(project_relation.c.owner_id == user.id)
     projects = {row.id: row for row in (await db.execute(project_query)).all()}
     topology = InferenceTopologyData(db)
-    registries = {row.id: row for row in await topology.registry_catalog()}
+    registries = {
+        row.id: row
+        for row in await topology.registry_catalog()
+        if not (
+            isinstance(row.extra_params, Mapping)
+            and isinstance(row.extra_params.get("plugin"), Mapping)
+            and row.extra_params["plugin"].get("status") == "retired"
+        )
+    }
     pools = {row.id: row for row in await topology.pool_catalog()}
     members = {}
     for pool_id in pools:

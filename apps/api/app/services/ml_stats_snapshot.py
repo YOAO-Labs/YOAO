@@ -74,6 +74,13 @@ def _observed_uuid(value: object, selector: str | None) -> str | None:
 
 def _project_gpu(gpu: dict[str, Any]) -> bool:
     """Keep measured UUIDs; board temperature and power are not slice metrics."""
+    raw_total = gpu.get("total_memory_mb")
+    if (
+        gpu.get("memory_total_mb") is None
+        and isinstance(raw_total, (int, float))
+        and not isinstance(raw_total, bool)
+    ):
+        gpu["memory_total_mb"] = raw_total
     raw_device = gpu.pop("device_uuid", None)
     raw_mig = gpu.pop("mig_uuid", None)
     selector = gpu.get("physical_device_token")

@@ -827,7 +827,12 @@ watched_tags = ["*"]
 "GET /api/v1/admin/plugin-deployments/status" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/jobs" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/admin/plugin-deployments/jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
+"DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/jobs/prune" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/heartbeat" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/claim" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/admin/plugin-deployments/runners/jobs/{job_id}/progress" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/resolve-image" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard" = { status = "uncovered", reason = "not-implemented" }

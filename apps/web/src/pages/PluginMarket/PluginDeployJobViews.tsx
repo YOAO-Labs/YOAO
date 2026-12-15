@@ -1,4 +1,16 @@
-import { ChevronDown, ChevronRight, Server, Terminal } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  Rocket,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -6,6 +18,7 @@ import {
   adminPluginDeploymentsApi,
   PLUGIN_DEPLOYER_STATUS_QUERY_KEY,
   resolveDeployerNodes,
+  type NodeReadinessCheckOut,
   type PluginDeployerNodeOut,
   type PluginDeployerStatusOut,
   type PluginDeployJobOut,
@@ -30,6 +43,13 @@ export interface InferenceContainerDeployPrefill {
   displayName?: string;
   image?: string;
   sourceTier?: PluginSourceTier;
+  deployment?: string;
+  hostPort?: number;
+  cpus?: number;
+  gpuResourceId?: string | null;
+  prepareAssets?: boolean;
+  runQualify?: boolean;
+  isRetry?: boolean;
 }
 
 export interface TrainerContainerOnboardPrefill {
@@ -37,16 +57,40 @@ export interface TrainerContainerOnboardPrefill {
   displayName?: string;
   image?: string;
   sourceTier?: PluginSourceTier;
+  deployment?: string;
+  autoEnable?: boolean;
+  isRetry?: boolean;
+}
+
+export interface PluginImageBuildPrefill {
+  catalogId?: string;
+  displayName?: string;
+  deployment?: string;
+  sourceMode?: "official_catalog" | "local_source" | "git_url";
+  sourcePath?: string;
+  gitUrl?: string;
+  gitRef?: string;
+  subdir?: string;
+  dockerfile?: string;
+  targetRegistry?: string;
+  imageRepo?: string;
+  imageTag?: string;
+  device?: "cuda" | "cpu";
+  baseImage?: string;
+  push?: boolean;
+  injectSdk?: boolean;
 }
 
 export type PluginContainerDeployTarget =
   | ({ kind: "inference" } & InferenceContainerDeployPrefill)
-  | ({ kind: "trainer" } & TrainerContainerOnboardPrefill);
+  | ({ kind: "trainer" } & TrainerContainerOnboardPrefill)
+  | ({ kind: "build_image" } & PluginImageBuildPrefill);
 
 export type PluginDeployModalState =
   | { kind: "closed" }
   | { kind: "inference"; prefill: InferenceContainerDeployPrefill }
   | { kind: "trainer"; prefill: TrainerContainerOnboardPrefill }
+  | { kind: "build_image"; prefill: PluginImageBuildPrefill }
   | { kind: "job"; jobId: string; title?: string };
 
 const PHASE_LABELS: Record<string, string> = {
@@ -54,6 +98,8 @@ const PHASE_LABELS: Record<string, string> = {
   validating: "参数校验",
   pulling: "拉取镜像",
   preparing: "准备与登记",
+  building: "构建容器镜像",
+  pushing: "推送镜像并锁定摘要",
   describing: "断网提取能力",
   qualifying: "隔离冒烟核验",
   activating: "启动与健康检查",
@@ -88,14 +134,25 @@ function buildRemoteBootstrapCommand(params: {
   apiUrl: string;
   ports: string;
   imageHosts: string;
-  withGpu: boolean;
+  mode: "script" | "runner";
 }): string {
   const safeName = params.deploymentName.trim() || "gpu-node-17";
   const safeHost = params.endpointHost.trim() || "172.26.1.17";
   const safeApi = params.apiUrl.trim() || defaultApiOriginHint();
   const safePorts = params.ports.trim() || "8005,18100-18120";
-  const safeHosts = params.imageHosts.trim() || "ghcr.io";
-  const gpuFlag = params.withGpu ? ` --gpu-node-name ${safeName}` : "";
+  const safeHosts = params.imageHosts.trim() || "ghcr.io,172.26.1.23:5050";
+  if (params.mode === "script") {
+    return (
+      `bash scripts/ops/bootstrap-remote-deployer.sh` +
+      ` --deployment-name ${safeName}` +
+      ` --api-url ${safeApi}` +
+      ` --endpoint-host ${safeHost}` +
+      ` --token-file ~/.yoao/deployer.token` +
+      ` --docker-network yoao-plugins` +
+      ` --allowed-image-hosts ${safeHosts}` +
+      ` --allowed-ports ${safePorts}`
+    );
+  }
   return (
     `python3 scripts/ops/plugin-deployer-runner.py --transport http` +
     ` --deployment-name ${safeName}` +
@@ -105,17 +162,18 @@ function buildRemoteBootstrapCommand(params: {
     ` --docker-network yoao-plugins` +
     ` --allowed-image-hosts ${safeHosts}` +
     ` --allowed-ports ${safePorts}` +
-    gpuFlag
+    ` --gpu-node-name ${safeName}`
   );
 }
 
 function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boolean }): ReactNode {
   const idPrefix = useId();
   const [expanded, setExpanded] = useState(defaultOpen);
+  const [cmdMode, setCmdMode] = useState<"script" | "runner">("script");
   const [nodeName, setNodeName] = useState("gpu-node-17");
   const [endpointHost, setEndpointHost] = useState("172.26.1.17");
   const [portsSpec, setPortsSpec] = useState("8005,18100-18120");
-  const [imageHosts, setImageHosts] = useState("ghcr.io");
+  const [imageHosts, setImageHosts] = useState("ghcr.io,172.26.1.23:5050");
   const [apiUrl, setApiUrl] = useState(() => defaultApiOriginHint());
 
   const bootstrapCmd = useMemo(
@@ -126,9 +184,9 @@ function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boole
         apiUrl,
         ports: portsSpec,
         imageHosts,
-        withGpu: false,
+        mode: cmdMode,
       }),
-    [nodeName, endpointHost, apiUrl, portsSpec, imageHosts],
+    [nodeName, endpointHost, apiUrl, portsSpec, imageHosts, cmdMode],
   );
 
   const nameId = `${idPrefix}-node-name`;
@@ -225,6 +283,30 @@ function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boole
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="m-0 text-xs text-muted-foreground">
+              推荐在目标机执行一键引导脚本（自动安装 uv/venv、探测 GPU、建网并托管 systemd）。
+            </p>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant={cmdMode === "script" ? "default" : "ghost"}
+                onClick={() => setCmdMode("script")}
+              >
+                一键引导脚本
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={cmdMode === "runner" ? "default" : "ghost"}
+                onClick={() => setCmdMode("runner")}
+              >
+                手动 Runner 命令
+              </Button>
+            </div>
+          </div>
+
           <div className="flex items-start justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2">
             <code className="min-w-0 flex-1 break-words font-mono text-xs text-foreground">
               {bootstrapCmd}
@@ -233,11 +315,8 @@ function RemoteNodeBootstrapPanel({ defaultOpen = false }: { defaultOpen?: boole
           </div>
 
           <p className="m-0 text-xs text-muted-foreground">
-            跨主机推理时，请同时确认平台 <span className="font-mono">ML_BACKEND_STORAGE_HOST</span>{" "}
-            配置为远程机可达的 MinIO 局域网地址（而非 <span className="font-mono">172.17.0.1</span>
-            ）。如需在该远程机启用 GPU，可追加 <span className="font-mono">
-              --gpu-node-name
-            </span> 与 <span className="font-mono">--gpu-verify-keyring-file</span>。
+            节点上报心跳后，点击上方「节点自检」可自动核验私网白名单、GPU Arbiter 显存账本与 Docker
+            仓库信任，并支持一键放行私网白名单。
           </p>
         </div>
       )}
@@ -255,7 +334,9 @@ export function formatDeployerNodeOptionLabel(node: PluginDeployerNodeOut): stri
         ? "执行中"
         : "在线";
   const modeLabel = node.transport === "http" ? "远程" : "本机";
-  return `${node.deployment}${hostSuffix} · ${modeLabel} · ${stateLabel} · GPU ${node.available_gpus.length}`;
+  const freeCount = node.free_ports?.length ?? node.allowed_ports.length;
+  const buildSuffix = node.build_enabled ? " · 支持构建" : "";
+  return `${node.deployment}${hostSuffix} · ${modeLabel} · ${stateLabel} · GPU ${node.available_gpus.length} · 空闲端口 ${freeCount}${buildSuffix}`;
 }
 
 export function DeployerStatusBanner({
@@ -277,6 +358,9 @@ export function DeployerStatusBanner({
 }): ReactNode {
   const pushToast = useToastStore((s) => s.push);
   const [acknowledging, setAcknowledging] = useState(false);
+  const [checkingNode, setCheckingNode] = useState(false);
+  const [onboardingNode, setOnboardingNode] = useState(false);
+  const [readinessReport, setReadinessReport] = useState<NodeReadinessCheckOut | null>(null);
 
   const nodes = useMemo(() => resolveDeployerNodes(deployerStatus), [deployerStatus]);
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online), [nodes]);
@@ -287,6 +371,12 @@ export function DeployerStatusBanner({
     }
     return nodes.find((n) => n.available) ?? nodes[0] ?? null;
   }, [nodes, selectedDeployment]);
+
+  useEffect(() => {
+    if (readinessReport && activeNode && readinessReport.deployment !== activeNode.deployment) {
+      setReadinessReport(null);
+    }
+  }, [activeNode, readinessReport]);
 
   const interruptedJob = useMemo(() => {
     const jobs = deployerStatus?.jobs ?? [];
@@ -312,6 +402,46 @@ export function DeployerStatusBanner({
       });
     } finally {
       setAcknowledging(false);
+    }
+  };
+
+  const handleCheckNode = async () => {
+    if (!activeNode) return;
+    setCheckingNode(true);
+    try {
+      const report = await adminPluginDeploymentsApi.checkNode(activeNode.deployment);
+      setReadinessReport(report);
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "节点连通性自检失败",
+        kind: "error",
+      });
+    } finally {
+      setCheckingNode(false);
+    }
+  };
+
+  const handleOnboardNode = async () => {
+    if (!activeNode) return;
+    setOnboardingNode(true);
+    try {
+      const res = await adminPluginDeploymentsApi.onboardNode(activeNode.deployment);
+      setReadinessReport(res.readiness);
+      pushToast({
+        msg:
+          res.actions_taken.length > 0
+            ? res.actions_taken.join("；")
+            : `节点 ${activeNode.deployment} 平台白名单已就绪`,
+        kind: "success",
+      });
+      onRefreshStatus();
+    } catch (err) {
+      pushToast({
+        msg: err instanceof Error ? err.message : "一键放行接入失败",
+        kind: "error",
+      });
+    } finally {
+      setOnboardingNode(false);
     }
   };
 
@@ -348,9 +478,10 @@ export function DeployerStatusBanner({
                   <span className="text-muted-foreground">
                     网络：<span className="font-mono">{activeNode.docker_network}</span>
                   </span>
-                  <span className="tabular-nums text-muted-foreground">
-                    GPU {activeNode.available_gpus.length} 张 · 端口池{" "}
-                    {activeNode.allowed_ports.length} 个
+                  <span className="font-sans tabular-nums text-muted-foreground">
+                    GPU {activeNode.available_gpus.length} 张 · 空闲端口{" "}
+                    {activeNode.free_ports?.length ?? activeNode.allowed_ports.length}/
+                    {activeNode.allowed_ports.length}
                   </span>
                 </>
               )}
@@ -366,11 +497,113 @@ export function DeployerStatusBanner({
             </>
           )}
         </div>
-        <Button type="button" size="xs" variant="ghost" onClick={onRefreshStatus}>
-          <Icon name="refresh" size={12} />
-          刷新状态
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {activeNode && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={checkingNode}
+              onClick={() => void handleCheckNode()}
+            >
+              <ShieldCheck size={12} />
+              {checkingNode ? "自检中…" : "节点自检"}
+            </Button>
+          )}
+          <Button type="button" size="xs" variant="ghost" onClick={onRefreshStatus}>
+            <Icon name="refresh" size={12} />
+            刷新状态
+          </Button>
+        </div>
       </div>
+
+      {readinessReport && (
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-secondary px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-foreground">
+                节点连通与就绪自检 · <span className="font-mono">{readinessReport.deployment}</span>
+              </span>
+              <Badge
+                variant={
+                  readinessReport.overall_status === "ready"
+                    ? "success"
+                    : readinessReport.overall_status === "warning"
+                      ? "warning"
+                      : "danger"
+                }
+                dot
+              >
+                {readinessReport.overall_status === "ready"
+                  ? "全部就绪"
+                  : readinessReport.overall_status === "warning"
+                    ? "存在建议项"
+                    : "需先修复"}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {readinessReport.can_auto_onboard && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="primary"
+                  disabled={onboardingNode}
+                  onClick={() => void handleOnboardNode()}
+                >
+                  <Wrench size={12} />
+                  {onboardingNode ? "放行中…" : "一键放行并接入"}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setReadinessReport(null)}
+              >
+                收起
+              </Button>
+            </div>
+          </div>
+
+          <ul className="m-0 flex list-none flex-col gap-1.5 border-t border-border pt-2 p-0">
+            {readinessReport.checks.map((item) => (
+              <li key={item.key} className="flex items-start gap-2">
+                {item.status === "ok" ? (
+                  <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-status-positive" />
+                ) : item.status === "warn" ? (
+                  <ShieldAlert size={14} className="mt-0.5 shrink-0 text-status-caution" />
+                ) : (
+                  <ShieldAlert size={14} className="mt-0.5 shrink-0 text-status-danger" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium text-foreground">{item.label}：</span>
+                  <span className="text-muted-foreground">{item.message}</span>
+                  {item.remediation && (
+                    <p className="m-0 mt-0.5 text-muted-foreground">{item.remediation}</p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {readinessReport.suggested_gpu_arbiter_resources_json && (
+            <div className="flex flex-col gap-1 border-t border-border pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                  建议合并写入 <span className="font-mono">GPU_ARBITER_RESOURCES_JSON</span>
+                </span>
+                <CopyValueButton
+                  value={readinessReport.suggested_gpu_arbiter_resources_json}
+                  label="复制 GPU Arbiter 配置 JSON"
+                />
+              </div>
+              <code className="block max-h-24 overflow-y-auto rounded bg-background px-2 py-1.5 font-mono text-xs break-all text-foreground">
+                {readinessReport.suggested_gpu_arbiter_resources_json}
+              </code>
+            </div>
+          )}
+        </div>
+      )}
 
       {onSelectDeployment && nodes.length > 0 && (
         <div className="flex flex-col gap-1">
@@ -421,12 +654,18 @@ export function DeployJobProgressPanel({
   onClose,
   onJobCompleted,
   onOpenInstallationDetail,
+  onRetryJob,
+  onDeployBuiltImage,
+  onDeleteJob,
 }: {
   open: boolean;
   jobId: string;
   onClose: () => void;
   onJobCompleted: (job: PluginDeployJobOut) => void;
   onOpenInstallationDetail?: (installationId: string) => void;
+  onRetryJob?: (job: PluginDeployJobOut) => void;
+  onDeployBuiltImage?: (imageRef: string, job: PluginDeployJobOut) => void;
+  onDeleteJob?: (job: PluginDeployJobOut) => void;
 }): ReactNode {
   const queryClient = useQueryClient();
   const [completedNotifiedId, setCompletedNotifiedId] = useState<string | null>(null);
@@ -513,7 +752,23 @@ export function DeployJobProgressPanel({
     activeJob?.result && typeof activeJob.result.installation_id === "string"
       ? activeJob.result.installation_id
       : null;
+  const resultBuiltImage =
+    activeJob?.action === "build_plugin_image" &&
+    activeJob?.status === "succeeded" &&
+    activeJob.result &&
+    typeof activeJob.result.image === "string"
+      ? activeJob.result.image
+      : null;
   const resultNeedsAssets = Boolean(activeJob?.result?.needs_asset_approval);
+  const canRetryJob = Boolean(
+    activeJob &&
+    (activeJob.status === "failed" || activeJob.status === "interrupted") &&
+    activeJob.request_summary &&
+    (activeJob.action === "deploy_inference_container" ||
+      activeJob.action === "onboard_trainer_container" ||
+      activeJob.action === "build_plugin_image") &&
+    onRetryJob,
+  );
   const isRunning = !activeJob || activeJob.status === "queued" || activeJob.status === "running";
 
   return (
@@ -638,7 +893,56 @@ export function DeployJobProgressPanel({
         </div>
       </div>
 
+      {resultBuiltImage && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-status-positive-soft px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-xs">
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-status-positive">
+              镜像已构建并锁定不可变摘要，可直接部署至任意在线节点
+            </div>
+            <div className="mt-0.5 truncate font-mono text-foreground">{resultBuiltImage}</div>
+          </div>
+          <CopyValueButton value={resultBuiltImage} label="复制已构建镜像摘要" />
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+        {activeJob &&
+          (activeJob.status === "succeeded" ||
+            activeJob.status === "failed" ||
+            activeJob.status === "interrupted") &&
+          !activeJob.requires_inspection &&
+          onDeleteJob && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="mr-auto"
+              onClick={() => {
+                onDeleteJob(activeJob);
+                onClose();
+              }}
+            >
+              <Trash2 size={13} />
+              删除此记录
+            </Button>
+          )}
+        {canRetryJob && activeJob && onRetryJob && (
+          <Button type="button" size="sm" variant="primary" onClick={() => onRetryJob(activeJob)}>
+            <RotateCcw size={13} />
+            修改参数并重试
+          </Button>
+        )}
+        {resultBuiltImage && activeJob && onDeployBuiltImage && (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            onClick={() => onDeployBuiltImage(resultBuiltImage, activeJob)}
+          >
+            <Rocket size={13} />
+            立即使用此镜像部署
+          </Button>
+        )}
         {activeJob?.status === "succeeded" &&
           resultInstallationId &&
           resultNeedsAssets &&
@@ -673,6 +977,9 @@ export interface PluginDeployJobProgressModalProps {
   onClose: () => void;
   onJobCompleted: (job: PluginDeployJobOut) => void;
   onOpenInstallationDetail?: (installationId: string) => void;
+  onRetryJob?: (job: PluginDeployJobOut) => void;
+  onDeployBuiltImage?: (imageRef: string, job: PluginDeployJobOut) => void;
+  onDeleteJob?: (job: PluginDeployJobOut) => void;
 }
 
 export function PluginDeployJobProgressModal({
@@ -685,6 +992,9 @@ export function PluginDeployJobProgressModal({
   onClose,
   onJobCompleted,
   onOpenInstallationDetail,
+  onRetryJob,
+  onDeployBuiltImage,
+  onDeleteJob,
 }: PluginDeployJobProgressModalProps): ReactNode {
   return (
     <Modal open={open} onClose={onClose} title={title ?? "容器部署任务进度与日志"} width={740}>
@@ -702,6 +1012,9 @@ export function PluginDeployJobProgressModal({
             onClose={onClose}
             onJobCompleted={onJobCompleted}
             onOpenInstallationDetail={onOpenInstallationDetail}
+            onRetryJob={onRetryJob}
+            onDeployBuiltImage={onDeployBuiltImage}
+            onDeleteJob={onDeleteJob}
           />
         )}
       </div>

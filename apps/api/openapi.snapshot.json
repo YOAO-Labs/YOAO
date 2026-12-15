@@ -498,6 +498,146 @@
         ]
       }
     },
+    "/api/v1/admin/plugin-deployments/resolve-image": {
+      "post": {
+        "tags": [
+          "admin-plugin-deployments"
+        ],
+        "summary": "Resolve Plugin Image",
+        "operationId": "resolve_plugin_image_api_v1_admin_plugin_deployments_resolve_image_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePluginImageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvePluginImageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/nodes/{deployment}/check": {
+      "post": {
+        "tags": [
+          "admin-plugin-deployments"
+        ],
+        "summary": "Check Plugin Deployer Node",
+        "operationId": "check_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__check_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deployment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeReadinessCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/plugin-deployments/nodes/{deployment}/onboard": {
+      "post": {
+        "tags": [
+          "admin-plugin-deployments"
+        ],
+        "summary": "Onboard Plugin Deployer Node",
+        "operationId": "onboard_plugin_deployer_node_api_v1_admin_plugin_deployments_nodes__deployment__onboard_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deployment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOnboardOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/plugin-deployments/runners/heartbeat": {
       "post": {
         "tags": [
@@ -740,6 +880,52 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "admin-plugin-deployments"
+        ],
+        "summary": "Delete Plugin Deploy Job",
+        "operationId": "delete_plugin_deploy_job_api_v1_admin_plugin_deployments_jobs__job_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/plugin-deployments/jobs/{job_id}/acknowledge": {
@@ -788,6 +974,52 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/admin/plugin-deployments/jobs/prune": {
+      "post": {
+        "tags": [
+          "admin-plugin-deployments"
+        ],
+        "summary": "Prune Plugin Deploy Jobs",
+        "operationId": "prune_plugin_deploy_jobs_api_v1_admin_plugin_deployments_jobs_prune_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginDeployJobsPruneIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDeployJobsPruneOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/auth/login": {
@@ -62807,6 +63039,149 @@
         "type": "object",
         "title": "BugReportUpdate"
       },
+      "BuildPluginImagePayload": {
+        "properties": {
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
+          "source_mode": {
+            "type": "string",
+            "enum": [
+              "official_catalog",
+              "local_source",
+              "git_url"
+            ],
+            "title": "Source Mode",
+            "default": "official_catalog"
+          },
+          "source_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          },
+          "git_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Url"
+          },
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Ref"
+          },
+          "subdir": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdir"
+          },
+          "dockerfile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dockerfile"
+          },
+          "target_registry": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Target Registry"
+          },
+          "image_repo": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Image Repo"
+          },
+          "image_tag": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Image Tag"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "cuda",
+              "cpu"
+            ],
+            "title": "Device",
+            "default": "cuda"
+          },
+          "base_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Image"
+          },
+          "push": {
+            "type": "boolean",
+            "title": "Push",
+            "default": true
+          },
+          "inject_sdk": {
+            "type": "boolean",
+            "title": "Inject Sdk",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_registry",
+          "image_repo",
+          "image_tag"
+        ],
+        "title": "BuildPluginImagePayload"
+      },
       "BulkBatchActionItem": {
         "properties": {
           "batch_id": {
@@ -89455,6 +89830,162 @@
         ],
         "title": "Node"
       },
+      "NodeOnboardOut": {
+        "properties": {
+          "deployment": {
+            "type": "string",
+            "title": "Deployment"
+          },
+          "actions_taken": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actions Taken"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/NodeReadinessCheckOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deployment",
+          "readiness"
+        ],
+        "title": "NodeOnboardOut"
+      },
+      "NodeReadinessCheckItemOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "action_required"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "status",
+          "message"
+        ],
+        "title": "NodeReadinessCheckItemOut"
+      },
+      "NodeReadinessCheckOut": {
+        "properties": {
+          "deployment": {
+            "type": "string",
+            "title": "Deployment"
+          },
+          "online": {
+            "type": "boolean",
+            "title": "Online"
+          },
+          "overall_status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "warning",
+              "action_required"
+            ],
+            "title": "Overall Status"
+          },
+          "can_auto_onboard": {
+            "type": "boolean",
+            "title": "Can Auto Onboard",
+            "default": false
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/NodeReadinessCheckItemOut"
+            },
+            "type": "array",
+            "title": "Checks"
+          },
+          "suggested_gpu_arbiter_resources_json": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Gpu Arbiter Resources Json"
+          },
+          "active_db_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Active Db Ports"
+          },
+          "occupied_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Occupied Ports"
+          },
+          "free_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Free Ports"
+          },
+          "loopback_allowlist_configured": {
+            "type": "boolean",
+            "title": "Loopback Allowlist Configured",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "deployment",
+          "online",
+          "overall_status"
+        ],
+        "title": "NodeReadinessCheckOut"
+      },
       "NormalizedCameraBbox": {
         "properties": {
           "x": {
@@ -92857,6 +93388,159 @@
         ],
         "title": "PluginAssetSelection"
       },
+      "PluginCatalogImageOut": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "repo_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Tag"
+          },
+          "registry_host": {
+            "type": "string",
+            "title": "Registry Host"
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "gpu_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Memory Mb"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "has_prepare_assets": {
+            "type": "boolean",
+            "title": "Has Prepare Assets",
+            "default": false
+          },
+          "has_qualification": {
+            "type": "boolean",
+            "title": "Has Qualification",
+            "default": false
+          },
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "local",
+              "registry"
+            ],
+            "title": "Source",
+            "default": "registry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image",
+          "registry_host",
+          "repository",
+          "digest"
+        ],
+        "title": "PluginCatalogImageOut"
+      },
       "PluginDeployEventOut": {
         "properties": {
           "at": {
@@ -92872,6 +93556,8 @@
                   "validating",
                   "pulling",
                   "preparing",
+                  "building",
+                  "pushing",
                   "describing",
                   "qualifying",
                   "activating",
@@ -92948,6 +93634,24 @@
         ],
         "title": "PluginDeployGpuSlotOut"
       },
+      "PluginDeployJobDeleteOut": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": true
+          },
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "PluginDeployJobDeleteOut"
+      },
       "PluginDeployJobOut": {
         "properties": {
           "id": {
@@ -92961,7 +93665,8 @@
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
-              "onboard_trainer_container"
+              "onboard_trainer_container",
+              "build_plugin_image"
             ],
             "title": "Action"
           },
@@ -92983,6 +93688,8 @@
               "validating",
               "pulling",
               "preparing",
+              "building",
+              "pushing",
               "describing",
               "qualifying",
               "activating",
@@ -93014,6 +93721,18 @@
               }
             ],
             "title": "Endpoint Host"
+          },
+          "request_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Summary"
           },
           "events": {
             "items": {
@@ -93080,7 +93799,8 @@
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
-              "onboard_trainer_container"
+              "onboard_trainer_container",
+              "build_plugin_image"
             ],
             "title": "Action"
           },
@@ -93125,6 +93845,16 @@
                 "type": "null"
               }
             ]
+          },
+          "build_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildPluginImagePayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -93135,6 +93865,82 @@
           "expected_runner_id"
         ],
         "title": "PluginDeployJobSubmission"
+      },
+      "PluginDeployJobsPruneIn": {
+        "properties": {
+          "statuses": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "succeeded",
+                "failed",
+                "interrupted"
+              ]
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Statuses"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          },
+          "job_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PluginDeployJobsPruneIn"
+      },
+      "PluginDeployJobsPruneOut": {
+        "properties": {
+          "deleted_count": {
+            "type": "integer",
+            "title": "Deleted Count"
+          },
+          "deleted_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleted Ids"
+          },
+          "skipped_count": {
+            "type": "integer",
+            "title": "Skipped Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_count",
+          "deleted_ids"
+        ],
+        "title": "PluginDeployJobsPruneOut"
       },
       "PluginDeployLogLineOut": {
         "properties": {
@@ -93153,6 +93959,8 @@
               "validating",
               "pulling",
               "preparing",
+              "building",
+              "pushing",
               "describing",
               "qualifying",
               "activating",
@@ -93264,6 +94072,20 @@
             "type": "array",
             "title": "Allowed Ports"
           },
+          "occupied_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Occupied Ports"
+          },
+          "free_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Free Ports"
+          },
           "available_gpus": {
             "items": {
               "$ref": "#/components/schemas/PluginDeployGpuSlotOut"
@@ -93277,6 +94099,46 @@
             },
             "type": "array",
             "title": "Owned Installations"
+          },
+          "docker_insecure_registries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Docker Insecure Registries"
+          },
+          "build_enabled": {
+            "type": "boolean",
+            "title": "Build Enabled",
+            "default": false
+          },
+          "allowed_build_roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Build Roots"
+          },
+          "allowed_git_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Git Hosts"
+          },
+          "build_push_registries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Build Push Registries"
+          },
+          "catalog_images": {
+            "items": {
+              "$ref": "#/components/schemas/PluginCatalogImageOut"
+            },
+            "type": "array",
+            "title": "Catalog Images"
           },
           "requires_inspection": {
             "type": "boolean",
@@ -103535,6 +104397,177 @@
         "title": "ResidencyInfo",
         "description": "Backend-reported physical GPU residency; independent from compute intent."
       },
+      "ResolvePluginImageIn": {
+        "properties": {
+          "image_ref": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image Ref"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image_ref"
+        ],
+        "title": "ResolvePluginImageIn"
+      },
+      "ResolvePluginImageOut": {
+        "properties": {
+          "resolved_image": {
+            "type": "string",
+            "title": "Resolved Image"
+          },
+          "digest": {
+            "type": "string",
+            "title": "Digest"
+          },
+          "registry_host": {
+            "type": "string",
+            "title": "Registry Host"
+          },
+          "repository": {
+            "type": "string",
+            "title": "Repository"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "registry",
+              "runner_cache"
+            ],
+            "title": "Source",
+            "default": "registry"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "gpu_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Memory Mb"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "has_prepare_assets": {
+            "type": "boolean",
+            "title": "Has Prepare Assets",
+            "default": false
+          },
+          "has_qualification": {
+            "type": "boolean",
+            "title": "Has Qualification",
+            "default": false
+          },
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resolved_image",
+          "digest",
+          "registry_host",
+          "repository"
+        ],
+        "title": "ResolvePluginImageOut"
+      },
       "RetryResponse": {
         "properties": {
           "status": {
@@ -104451,6 +105484,180 @@
         ],
         "title": "RoundOut"
       },
+      "RunnerCatalogImageIn": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Image"
+          },
+          "repo_tag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Tag"
+          },
+          "registry_host": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Registry Host"
+          },
+          "repository": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Repository"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "digest": {
+            "type": "string",
+            "maxLength": 71,
+            "minLength": 71,
+            "title": "Digest"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1048576.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "gpu_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1048576.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Memory Mb"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Models"
+          },
+          "has_prepare_assets": {
+            "type": "boolean",
+            "title": "Has Prepare Assets",
+            "default": false
+          },
+          "has_qualification": {
+            "type": "boolean",
+            "title": "Has Qualification",
+            "default": false
+          },
+          "asset_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Manifest Sha256"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "local",
+              "registry"
+            ],
+            "title": "Source",
+            "default": "registry"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image",
+          "registry_host",
+          "repository",
+          "digest"
+        ],
+        "title": "RunnerCatalogImageIn"
+      },
       "RunnerClaimIn": {
         "properties": {
           "deployment": {
@@ -104503,7 +105710,8 @@
               "start_inference_container",
               "stop_inference_container",
               "retire_inference_container",
-              "onboard_trainer_container"
+              "onboard_trainer_container",
+              "build_plugin_image"
             ],
             "title": "Action"
           },
@@ -104525,6 +105733,8 @@
               "validating",
               "pulling",
               "preparing",
+              "building",
+              "pushing",
               "describing",
               "qualifying",
               "activating",
@@ -104556,6 +105766,18 @@
               }
             ],
             "title": "Endpoint Host"
+          },
+          "request_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Summary"
           },
           "events": {
             "items": {
@@ -104734,6 +105956,14 @@
             "minItems": 1,
             "title": "Allowed Ports"
           },
+          "occupied_ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 512,
+            "title": "Occupied Ports"
+          },
           "available_gpus": {
             "items": {
               "$ref": "#/components/schemas/RunnerGpuSlotIn"
@@ -104749,6 +105979,51 @@
             "type": "array",
             "maxItems": 512,
             "title": "Owned Installations"
+          },
+          "docker_insecure_registries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Docker Insecure Registries"
+          },
+          "build_enabled": {
+            "type": "boolean",
+            "title": "Build Enabled",
+            "default": false
+          },
+          "allowed_build_roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Allowed Build Roots"
+          },
+          "allowed_git_hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Allowed Git Hosts"
+          },
+          "build_push_registries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Build Push Registries"
+          },
+          "catalog_images": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerCatalogImageIn"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Catalog Images"
           },
           "recover": {
             "type": "boolean",
@@ -104827,6 +106102,8 @@
                   "validating",
                   "pulling",
                   "preparing",
+                  "building",
+                  "pushing",
                   "describing",
                   "qualifying",
                   "activating",
@@ -104888,6 +106165,8 @@
                   "validating",
                   "pulling",
                   "preparing",
+                  "building",
+                  "pushing",
                   "describing",
                   "qualifying",
                   "activating",

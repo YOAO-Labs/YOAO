@@ -38,6 +38,7 @@ describe("PluginMarketPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
+    window.sessionStorage.clear();
     document.getElementById("yoao-active-theme-plugin")?.remove();
     useAuthStore.setState({
       user: {
@@ -661,7 +662,7 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "libreyolo-cpu" } });
-    fireEvent.change(screen.getByLabelText(/不可变 OCI 镜像摘要/), {
+    fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: digestImage },
     });
     fireEvent.click(screen.getByRole("button", { name: "提交推理容器部署" }));
@@ -782,7 +783,7 @@ describe("PluginMarketPage", () => {
     expect(screen.queryByLabelText("选择要部署的容器插件类型")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("实例名称")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/不可变 OCI 镜像摘要/), {
+    fireEvent.change(screen.getByLabelText(/训练器镜像/), {
       target: { value: trainerDigest },
     });
     fireEvent.click(screen.getByRole("button", { name: "提交训练器自动接入" }));
@@ -977,6 +978,10 @@ describe("PluginMarketPage", () => {
       target: { value: "172.26.1.99" },
     });
     expect(
+      screen.getByText(/bootstrap-remote-deployer\.sh .*--endpoint-host 172\.26\.1\.99/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "手动 Runner 命令" }));
+    expect(
       screen.getByText(/--transport http .*--endpoint-host 172\.26\.1\.99/),
     ).toBeInTheDocument();
 
@@ -986,7 +991,7 @@ describe("PluginMarketPage", () => {
     await user.click(await screen.findByRole("option", { name: /gpu-node-17 \(172\.26\.1\.17\)/ }));
 
     fireEvent.change(screen.getByLabelText("实例名称"), { target: { value: "rapidocr-17" } });
-    fireEvent.change(screen.getByLabelText(/不可变 OCI 镜像摘要/), {
+    fireEvent.change(screen.getByLabelText(/容器镜像/), {
       target: { value: remoteDigest },
     });
     fireEvent.click(screen.getByRole("button", { name: "提交推理容器部署" }));
@@ -1017,5 +1022,436 @@ describe("PluginMarketPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "全部输出" }));
     expect(within(logList).getByText(/Digest: sha256:cccc/)).toBeInTheDocument();
+  });
+
+  it("supports tag-to-sha256 resolution, occupied port avoidance, GPU auto-qualify, node check/onboard, retry prefill, and frontend image build handoff", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-super-p012",
+        username: "admin",
+        display_name: "超管",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const resolvedDigest = `172.26.1.23:5050/aap/rapidocr@sha256:${"d".repeat(64)}`;
+    const builtDigest = `127.0.0.1:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
+    const failedJobId = "job-failed-retry-1";
+
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      reason: null,
+      deployment: "local-host",
+      runner_id: "runner-local",
+      endpoint_host: "172.17.0.1",
+      allowed_image_hosts: ["127.0.0.1:5050", "ghcr.io"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18100, 18101, 18102],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [
+        {
+          deployment: "local-host",
+          runner_id: "runner-local",
+          endpoint_host: "172.17.0.1",
+          hostname: "master-23",
+          transport: "local",
+          online: true,
+          available: true,
+          reason: null,
+          allowed_image_hosts: ["127.0.0.1:5050", "ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100, 18101, 18102],
+          occupied_ports: [18100, 18101],
+          free_ports: [18102],
+          available_gpus: [],
+          owned_installations: [],
+          build_enabled: true,
+          allowed_build_roots: ["/opt/yoao-plugins"],
+          allowed_git_hosts: ["github.com"],
+          build_push_registries: ["127.0.0.1:5050"],
+          catalog_images: [],
+          requires_inspection: false,
+          active_job_id: null,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+        {
+          deployment: "gpu-node-17",
+          runner_id: "runner-17",
+          endpoint_host: "172.26.1.17",
+          hostname: "gpu-17",
+          transport: "http",
+          online: true,
+          available: true,
+          reason: null,
+          allowed_image_hosts: ["172.26.1.23:5050", "ghcr.io"],
+          docker_network: "yoao-plugins",
+          allowed_ports: [18100, 18105, 18106],
+          occupied_ports: [18100, 18105],
+          free_ports: [18106],
+          available_gpus: [
+            {
+              gpu_resource_id: "gpu-node-17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
+              physical_gpu_uuid: "GPU-58863733-f399-e302-3980-de3a0ead6df1",
+              name: "RTX 4060",
+              memory_mb: 8188,
+            },
+          ],
+          owned_installations: [],
+          build_enabled: false,
+          catalog_images: [
+            {
+              image: resolvedDigest,
+              repo_tag: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
+              registry_host: "172.26.1.23:5050",
+              repository: "aap/rapidocr",
+              tag: "plugin-cuda-v1",
+              digest: `sha256:${"d".repeat(64)}`,
+              plugin_id: "rapidocr",
+              version: "0.1.0",
+              device: "cuda",
+              gpu_memory_mb: 3072,
+              models: ["ocr-det"],
+              has_prepare_assets: true,
+              has_qualification: true,
+              source: "registry",
+            },
+          ],
+          requires_inspection: false,
+          active_job_id: null,
+          last_seen_at: "2026-12-14T10:00:00Z",
+        },
+      ],
+      jobs: [
+        {
+          id: failedJobId,
+          action: "deploy_inference_container",
+          status: "failed",
+          phase: "activating",
+          created_at: "2026-12-14T09:50:00Z",
+          updated_at: "2026-12-14T09:51:00Z",
+          deployment: "gpu-node-17",
+          endpoint_host: "172.26.1.17",
+          request_summary: {
+            catalog_id: "rapidocr",
+            name: "rapidocr-prev",
+            image: resolvedDigest,
+            host_port: 18106,
+            cpus: 4,
+            gpu_resource_id: "gpu-node-17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
+            prepare_assets: true,
+            run_qualify: true,
+            source_tier: "official",
+          },
+          events: [
+            {
+              at: "2026-12-14T09:51:00Z",
+              phase: "activating",
+              message: "执行失败：端口冲突",
+              kind: "error",
+            },
+          ],
+          logs: [],
+          error: "执行失败：端口冲突",
+          result: null,
+          requires_inspection: false,
+        },
+      ],
+    });
+
+    const resolveSpy = vi.spyOn(adminPluginDeploymentsApi, "resolveImage").mockResolvedValue({
+      resolved_image: resolvedDigest,
+      digest: `sha256:${"d".repeat(64)}`,
+      registry_host: "172.26.1.23:5050",
+      repository: "aap/rapidocr",
+      tag: "plugin-cuda-v1",
+      source: "registry",
+      plugin_id: "rapidocr",
+      version: "0.1.0",
+      display_name: "RapidOCR",
+      device: "cuda",
+      memory_mb: 4096,
+      gpu_memory_mb: 3072,
+      models: ["ocr-det", "ocr-rec"],
+      has_prepare_assets: true,
+      has_qualification: true,
+      asset_manifest_sha256: "a".repeat(64),
+    });
+
+    const checkSpy = vi.spyOn(adminPluginDeploymentsApi, "checkNode").mockResolvedValue({
+      deployment: "gpu-node-17",
+      online: true,
+      overall_status: "action_required",
+      can_auto_onboard: true,
+      endpoint_host: "172.26.1.17",
+      checks: [
+        {
+          key: "endpoint_allowlist",
+          label: "平台私网出站白名单",
+          status: "action_required",
+          message: "172.26.1.17 尚未加入白名单",
+          remediation: "点击一键放行",
+        },
+      ],
+      suggested_gpu_arbiter_resources_json: null,
+      active_db_ports: [18105],
+      occupied_ports: [18100, 18105],
+      free_ports: [18106],
+      loopback_allowlist_configured: true,
+    });
+
+    const onboardSpy = vi.spyOn(adminPluginDeploymentsApi, "onboardNode").mockResolvedValue({
+      deployment: "gpu-node-17",
+      actions_taken: ["已将 172.26.1.17 加入平台白名单"],
+      readiness: {
+        deployment: "gpu-node-17",
+        online: true,
+        overall_status: "ready",
+        can_auto_onboard: false,
+        endpoint_host: "172.26.1.17",
+        checks: [
+          {
+            key: "endpoint_allowlist",
+            label: "平台私网出站白名单",
+            status: "ok",
+            message: "172.26.1.17 已就绪",
+            remediation: null,
+          },
+        ],
+        suggested_gpu_arbiter_resources_json: null,
+        active_db_ports: [18105],
+        occupied_ports: [18100, 18105],
+        free_ports: [18106],
+        loopback_allowlist_configured: true,
+      },
+    });
+
+    const submitSpy = vi.spyOn(adminPluginDeploymentsApi, "submitJob").mockResolvedValue({
+      id: "job-build-1",
+      action: "build_plugin_image",
+      status: "succeeded",
+      phase: "complete",
+      created_at: "2026-12-14T10:05:00Z",
+      updated_at: "2026-12-14T10:06:00Z",
+      deployment: "local-host",
+      endpoint_host: "172.17.0.1",
+      request_summary: {
+        catalog_id: "rapidocr",
+        source_mode: "official_catalog",
+        target_registry: "127.0.0.1:5050",
+        image_repo: "aap/rapidocr",
+        image_tag: "plugin-cuda-v1",
+        device: "cuda",
+      },
+      events: [],
+      logs: [],
+      error: null,
+      result: {
+        image: builtDigest,
+        plugin_id: "rapidocr",
+        repository: "aap/rapidocr",
+      },
+      requires_inspection: false,
+    });
+
+    vi.spyOn(adminPluginDeploymentsApi, "readJob").mockResolvedValue({
+      id: "job-build-1",
+      action: "build_plugin_image",
+      status: "succeeded",
+      phase: "complete",
+      created_at: "2026-12-14T10:05:00Z",
+      updated_at: "2026-12-14T10:06:00Z",
+      deployment: "local-host",
+      endpoint_host: "172.17.0.1",
+      request_summary: { catalog_id: "rapidocr" },
+      events: [
+        {
+          at: "2026-12-14T10:06:00Z",
+          phase: "complete",
+          message: "镜像构建并推送完成。",
+          kind: "success",
+        },
+      ],
+      logs: [
+        {
+          seq: 1,
+          at: "2026-12-14T10:05:30Z",
+          phase: "building",
+          stream: "stdout",
+          line: "#5 DONE 1.2s",
+        },
+      ],
+      error: null,
+      result: {
+        image: builtDigest,
+        plugin_id: "rapidocr",
+        repository: "aap/rapidocr",
+      },
+      requires_inspection: false,
+    });
+
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+
+    fireEvent.click(await screen.findByRole("button", { name: /修改重试/ }));
+    expect(await screen.findByDisplayValue("rapidocr-prev")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("4")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /节点自检/ }));
+    await waitFor(() => expect(checkSpy).toHaveBeenCalledWith("gpu-node-17"));
+    expect(await screen.findByText(/172\.26\.1\.17 尚未加入白名单/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /一键放行并接入/ }));
+    await waitFor(() => expect(onboardSpy).toHaveBeenCalledWith("gpu-node-17"));
+    expect(await screen.findByText("全部就绪")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/容器镜像/), {
+      target: { value: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /解析 @sha256/ }));
+    await waitFor(() =>
+      expect(resolveSpy).toHaveBeenCalledWith({
+        image_ref: "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
+        deployment: "gpu-node-17",
+      }),
+    );
+    expect(await screen.findByText("摘要已锁定")).toBeInTheDocument();
+    expect(screen.getByText(/显存预算 3072 MB/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /现场构建新镜像/ }));
+    expect(await screen.findByText(/构建受管插件镜像/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /开始构建并推送镜像/ }));
+    await waitFor(() =>
+      expect(submitSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "build_plugin_image",
+          expected_deployment: "local-host",
+          build_image: expect.objectContaining({
+            catalog_id: "rapidocr",
+            source_mode: "official_catalog",
+            target_registry: "127.0.0.1:5050",
+            image_repo: "aap/rapidocr",
+            device: "cuda",
+          }),
+        }),
+      ),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /立即使用此镜像部署/ }));
+    const rewrittenForRemote = `172.26.1.23:5050/aap/rapidocr@sha256:${"e".repeat(64)}`;
+    expect(await screen.findByDisplayValue(rewrittenForRemote)).toBeInTheDocument();
+    expect(
+      screen.getByText(/已自动将本机镜像地址切换为当前节点可达的私有仓库地址/),
+    ).toBeInTheDocument();
+  });
+
+  it("scopes container deployment/build records per plugin and supports deleting and pruning terminal records", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-super-scope",
+        username: "admin",
+        display_name: "超管",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    const rapidFailId = "11111111-1111-1111-1111-111111111111";
+    const rapidOkId = "22222222-2222-2222-2222-222222222222";
+    const yoloFailId = "33333333-3333-3333-3333-333333333333";
+
+    vi.spyOn(adminPluginDeploymentsApi, "getStatus").mockResolvedValue({
+      available: true,
+      reason: null,
+      deployment: "gpu-node-17",
+      runner_id: "runner-17",
+      endpoint_host: "172.26.1.17",
+      allowed_image_hosts: ["172.26.1.23:5050"],
+      docker_network: "yoao-plugins",
+      allowed_ports: [18105],
+      available_gpus: [],
+      owned_installations: [],
+      requires_inspection: false,
+      nodes: [],
+      jobs: [
+        {
+          id: rapidFailId,
+          action: "deploy_inference_container",
+          status: "failed",
+          phase: "qualifying",
+          created_at: "2026-12-15T00:05:00Z",
+          updated_at: "2026-12-15T00:06:00Z",
+          deployment: "gpu-node-17",
+          endpoint_host: "172.26.1.17",
+          request_summary: { catalog_id: "rapidocr", name: "rapidocr" },
+          events: [],
+          logs: [],
+          error: "qualify failed",
+          result: null,
+          requires_inspection: false,
+        },
+        {
+          id: rapidOkId,
+          action: "build_plugin_image",
+          status: "succeeded",
+          phase: "complete",
+          created_at: "2026-12-15T00:08:00Z",
+          updated_at: "2026-12-15T00:09:00Z",
+          deployment: "local-host",
+          endpoint_host: "172.17.0.1",
+          request_summary: { catalog_id: "rapidocr", image_repo: "aap/rapidocr" },
+          events: [],
+          logs: [],
+          error: null,
+          result: { plugin_id: "rapidocr" },
+          requires_inspection: false,
+        },
+        {
+          id: yoloFailId,
+          action: "deploy_inference_container",
+          status: "failed",
+          phase: "preparing",
+          created_at: "2026-12-15T00:10:00Z",
+          updated_at: "2026-12-15T00:11:00Z",
+          deployment: "local-host",
+          endpoint_host: "172.17.0.1",
+          request_summary: { catalog_id: "yolo", name: "yolo" },
+          events: [],
+          logs: [],
+          error: "yolo failed",
+          result: null,
+          requires_inspection: false,
+        },
+      ],
+    });
+
+    const deleteSpy = vi
+      .spyOn(adminPluginDeploymentsApi, "deleteJob")
+      .mockResolvedValue({ deleted: true, job_id: rapidOkId });
+    const pruneSpy = vi
+      .spyOn(adminPluginDeploymentsApi, "pruneJobs")
+      .mockResolvedValue({ deleted_count: 1, deleted_ids: [rapidFailId], skipped_count: 0 });
+
+    renderMarket("/plugins?plugin=rapidocr&pTab=setup");
+
+    expect(await screen.findByText(/11111111 · deploy_inference_container/)).toBeInTheDocument();
+    expect(screen.getByText(/22222222 · build_plugin_image/)).toBeInTheDocument();
+    expect(screen.queryByText(/33333333 · deploy_inference_container/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /清理失败记录 \(1\)/ }));
+    await waitFor(() =>
+      expect(pruneSpy).toHaveBeenCalledWith({
+        statuses: ["failed", "interrupted"],
+        job_ids: [rapidFailId],
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "删除记录 22222222" }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(rapidOkId));
   });
 });

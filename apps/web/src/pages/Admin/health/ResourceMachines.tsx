@@ -4,7 +4,7 @@ import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/
 import { summarize } from "./topology";
 import type { Frame } from "./statsFrame";
 import { ServiceTable } from "./service-table";
-import { DeviceTrends } from "./trends";
+import { DeviceTrends, gib } from "./trends";
 import "./performance.css";
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -73,12 +73,19 @@ export function ResourceMachines({ frames }: { frames: readonly Frame[] }) {
                     <span className="break-all font-mono text-xs font-normal text-muted-foreground">
                       {board.uuid}
                     </span>
+                    {!board.whole.samples.some(Boolean) && board.capacityMb != null && (
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                        显存容量 {gib(board.capacityMb)} GiB
+                      </span>
+                    )}
                   </h4>
                   {board.whole.samples.some(Boolean) ? (
-                    <DeviceTrends track={board.whole} />
+                    <DeviceTrends track={board.whole} capacityMb={board.capacityMb} />
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      未收到整卡读数，不合计分区的显存、温度或功耗。
+                      {board.slices.size > 0
+                        ? "未收到整卡读数，不合计分区的显存、温度或功耗。"
+                        : "该服务未上报实时 GPU 利用率、显存、温度或功耗读数。"}
                     </p>
                   )}
                   {[...board.slices].map(([uuid, track]) => (

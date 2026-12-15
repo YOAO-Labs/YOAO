@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage:
+  bootstrap-remote-deployer.sh \
+    --deployment-name <node-id> \
+    --api-url <http://controller-ip:8000> \
+    --endpoint-host <this-node-ip> \
+    --token-file <path-to-0600-api-key> \
+    --allowed-image-hosts <host1,host2> \
+    [--allowed-ports <18100-18120>] \
+    [--docker-network <yoao-plugins>] \
+    [--gpu-verify-keyring-file <path-to-keyring.json>] \
+    [--runner-script <path-to-plugin-deployer-runner.py>] \
+    [--sdk-wheel-or-dir <path-or-package>] \
+    [--install-dir <~/.local/share/yoao-deployer>]
+EOF
+}
+
+DEPLOYMENT_NAME=""
+API_URL=""
+ENDPOINT_HOST=""
+TOKEN_FILE=""
+ALLOWED_IMAGE_HOSTS=""
+ALLOWED_PORTS="18100-18120"
+DOCKER_NETWORK="yoao-plugins"
+GPU_KEYRING_FILE=""
+RUNNER_SCRIPT=""
+SDK_SPEC=""
+INSTALL_DIR="${HOME}/.local/share/yoao-deployer"
+STATE_ROOT="${HOME}/.local/state/yoao-plugin-deployer/state"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --deployment-name) DEPLOYMENT_NAME="$2"; shift 2 ;;
+    --api-url) API_URL="$2"; shift 2 ;;
+    --endpoint-host) ENDPOINT_HOST="$2"; shift 2 ;;
+    --token-file) TOKEN_FILE="$2"; shift 2 ;;
+    --allowed-image-hosts) ALLOWED_IMAGE_HOSTS="$2"; shift 2 ;;
+    --allowed-ports) ALLOWED_PORTS="$2"; shift 2 ;;
+    --docker-network) DOCKER_NETWORK="$2"; shift 2 ;;
+    --gpu-verify-keyring-file) GPU_KEYRING_FILE="$2"; shift 2 ;;
+    --runner-script) RUNNER_SCRIPT="$2"; shift 2 ;;
+    --sdk-wheel-or-dir) SDK_SPEC="$2"; shift 2 ;;
+    --install-dir) INSTALL_DIR="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [[ -z "${DEPLOYMENT_NAME}" || -z "${API_URL}" || -z "${ENDPOINT_HOST}" || -z "${TOKEN_FILE}" || -z "${ALLOWED_IMAGE_HOSTS}" ]]; then
+  echo "Missing required arguments." >&2
+  usage
+  exit 2
+fi
+
+if [[ ! -f "${TOKEN_FILE}" ]]; then
+  echo "Token file not found: ${TOKEN_FILE}" >&2
+  exit 1
+fi
+chmod 0600 "${TOKEN_FILE}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${RUNNER_SCRIPT}" ]]; then
+  if [[ -f "${SCRIPT_DIR}/plugin-deployer-runner.py" ]]; then
+    RUNNER_SCRIPT="${SCRIPT_DIR}/plugin-deployer-runner.py"
+  elif [[ -f "${INSTALL_DIR}/plugin-deployer-runner.py" ]]; then
+    RUNNER_SCRIPT="${INSTALL_DIR}/plugin-deployer-runner.py"
+  else
+    echo "Cannot locate plugin-deployer-runner.py; pass --runner-script <path>" >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "${INSTALL_DIR}" "${STATE_ROOT}" "${HOME}/.config/systemd/user"
+chmod 0700 "${STATE_ROOT}"
+if [[ "$(realpath "${RUNNER_SCRIPT}")" != "$(realpath "${INSTALL_DIR}/plugin-deployer-runner.py" 2>/dev/null || true)" ]]; then
+  cp "${RUNNER_SCRIPT}" "${INSTALL_DIR}/plugin-deployer-runner.py"
+fi
+chmod 0755 "${INSTALL_DIR}/plugin-deployer-runner.py"
+
+UV_BIN="$(command -v uv || true)"
+if [[ -z "${UV_BIN}" && -x "${HOME}/.local/bin/uv" ]]; then
+  UV_BIN="${HOME}/.local/bin/uv"
+fi
+if [[ -z "${UV_BIN}" ]]; then
+  echo "[bootstrap] Installing standalone uv to ${HOME}/.local/bin..."
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  UV_BIN="${HOME}/.local/bin/uv"
+fi
+
+VENV_DIR="${INSTALL_DIR}/venv"
+if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+  PY_BIN="$(command -v python3.12 || command -v python3.11 || true)"
+  if [[ -n "${PY_BIN}" ]]; then
+    "${UV_BIN}" venv --python "${PY_BIN}" "${VENV_DIR}"
+  else
+    "${UV_BIN}" venv --python 3.11 "${VENV_DIR}"
+  fi
+fi
+
+if [[ -n "${SDK_SPEC}" ]]; then
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SDK_SPEC}"
+elif [[ -d "${SCRIPT_DIR}/../../packages/python-sdk" ]]; then
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade "${SCRIPT_DIR}/../../packages/python-sdk"
+else
+  "${UV_BIN}" pip install --python "${VENV_DIR}/bin/python" --upgrade httpx pydantic
+fi
+
+if ! docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
+  echo "[bootstrap] Creating Docker network ${DOCKER_NETWORK}..."
+  docker network create "${DOCKER_NETWORK}" >/dev/null
+fi
+
+GPU_SLOTS_FILE="${INSTALL_DIR}/gpu-slots.json"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  "${VENV_DIR}/bin/python" - "${DEPLOYMENT_NAME}" "${GPU_SLOTS_FILE}" <<'PYEOF'
+import json, subprocess, sys
+node, out_path = sys.argv[1], sys.argv[2]
+proc = subprocess.run(
+    ["nvidia-smi", "--query-gpu=uuid,name,memory.total", "--format=csv,noheader,nounits"],
+    capture_output=True, text=True, check=False, timeout=10,
+)
+slots = []
+if proc.returncode == 0:
+    for idx, line in enumerate(proc.stdout.splitlines()):
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 3 and parts[0].startswith("GPU-"):
+            slots.append({
+                "gpu_resource_id": f"{node}/{parts[0]}",
+                "physical_gpu_uuid": parts[0],
+                "name": parts[1],
+                "memory_mb": int(float(parts[2])),
+            })
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump(slots, fh, indent=2, ensure_ascii=False)
+print(f"[bootstrap] Discovered {len(slots)} NVIDIA GPU slot(s) -> {out_path}")
+PYEOF
+else
+  echo "[]" > "${GPU_SLOTS_FILE}"
+fi
+
+"${VENV_DIR}/bin/python" - "${ALLOWED_IMAGE_HOSTS}" <<'PYEOF'
+import ipaddress, json, subprocess, sys
+hosts = [h.strip().lower() for h in sys.argv[1].split(",") if h.strip()]
+private_hosts = []
+for h in hosts:
+    bare = h.split(":", 1)[0] if h.count(":") == 1 else h
+    try:
+        ip = ipaddress.ip_address(bare)
+        if ip.is_private or ip.is_loopback:
+            private_hosts.append(h)
+    except ValueError:
+        if bare in {"localhost"} or bare.endswith(".local"):
+            private_hosts.append(h)
+if private_hosts:
+    proc = subprocess.run(
+        ["docker", "info", "--format", "{{json .RegistryConfig}}"],
+        capture_output=True, text=True, check=False, timeout=8,
+    )
+    cfg = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else {}
+    configured = set(str(x).lower() for x in (cfg.get("InsecureRegistryCIDRs") or []))
+    for k, v in (cfg.get("IndexConfigs") or {}).items():
+        if isinstance(v, dict) and v.get("Secure") is False:
+            configured.add(str(k).lower())
+    missing = [h for h in private_hosts if h not in configured]
+    if missing:
+        print(
+            f"[bootstrap][WARN] Docker insecure-registries does not include {missing}. "
+            f"Add them to /etc/docker/daemon.json and run: sudo systemctl restart docker"
+        )
+PYEOF
+
+EXTRA_ARGS=""
+if [[ -n "${GPU_KEYRING_FILE}" && -f "${GPU_KEYRING_FILE}" ]]; then
+  EXTRA_ARGS="  --gpu-verify-keyring-file ${GPU_KEYRING_FILE} \\"
+fi
+
+SERVICE_FILE="${HOME}/.config/systemd/user/yoao-plugin-deployer.service"
+cat > "${SERVICE_FILE}" <<EOF
+[Unit]
+Description=YOAO Remote Plugin Container Deployer (${DEPLOYMENT_NAME})
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+Environment=NO_PROXY=127.0.0.1,localhost,${ENDPOINT_HOST}
+ExecStart=${VENV_DIR}/bin/python ${INSTALL_DIR}/plugin-deployer-runner.py \\
+  --transport http \\
+  --deployment-name ${DEPLOYMENT_NAME} \\
+  --api-url ${API_URL} \\
+  --token-file ${TOKEN_FILE} \\
+  --endpoint-host ${ENDPOINT_HOST} \\
+  --allowed-image-hosts ${ALLOWED_IMAGE_HOSTS} \\
+  --docker-network ${DOCKER_NETWORK} \\
+  --allowed-ports ${ALLOWED_PORTS} \\
+  --gpu-slots-file ${GPU_SLOTS_FILE} \\
+${EXTRA_ARGS}
+  --state-root ${STATE_ROOT}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now yoao-plugin-deployer.service
+loginctl enable-linger "${USER}" >/dev/null 2>&1 || true
+systemctl --user --no-pager status yoao-plugin-deployer.service | head -n 20
+echo "[bootstrap] Done! Open YOAO Plugin Market and click '节点自检 / 一键放行并接入' for ${DEPLOYMENT_NAME}."

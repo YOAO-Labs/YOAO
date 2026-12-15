@@ -113,4 +113,37 @@ describe("按主机、物理 GPU 和服务区分采样", () => {
       ]);
     },
   );
+  it("仅上报显存容量时不伪造动态样本，并从同卡其他服务补全设备型号", () => {
+    const capacityOnly: Report = {
+      backend_id: "ocr",
+      backend_name: "rapidocr",
+      node_id: "gpu-node-17",
+      state: "ok",
+      gpu_info: {
+        device_uuid: "GPU-4060",
+        total_memory_mb: 8188,
+        uuid_source: "observed",
+      },
+    };
+    const namedOnSameCard: Report = {
+      backend_id: "det",
+      backend_name: "yolo",
+      node_id: "gpu-node-17",
+      state: "ok",
+      gpu_info: {
+        device_uuid: "GPU-4060",
+        device_name: "RTX 4060",
+        memory_total_mb: 8188,
+        uuid_source: "observed",
+      },
+    };
+    const single = summarize([frame(capacityOnly)]);
+    const singleBoard = single.boards.get("GPU-4060")!;
+    expect(singleBoard.name).toBe("GPU");
+    expect(singleBoard.capacityMb).toBe(8188);
+    expect(singleBoard.whole.samples).toEqual([null]);
+
+    const combined = summarize([frame(capacityOnly, namedOnSameCard)]);
+    expect(combined.boards.get("GPU-4060")!.name).toBe("RTX 4060");
+  });
 });

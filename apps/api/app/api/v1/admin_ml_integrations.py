@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import uuid
@@ -88,6 +89,15 @@ from app.services.ml_backend import (
 )
 from app.services.project_aggregates import count_visible_projects_by_primary_pool
 from app.services.workspace_read_relations import project_rows
+
+
+def _is_retired_plugin_registry(backend: Any) -> bool:
+    extra = getattr(backend, "extra_params", None)
+    if not isinstance(extra, Mapping):
+        return False
+    plugin = extra.get("plugin")
+    return isinstance(plugin, Mapping) and plugin.get("status") == "retired"
+
 
 router = APIRouter()
 
@@ -194,7 +204,11 @@ async def get_overview(
             )
         )
 
-    registry_facts = await topology.registry_catalog()
+    registry_facts = [
+        backend
+        for backend in await topology.registry_catalog()
+        if not _is_retired_plugin_registry(backend)
+    ]
     return MLIntegrationsOverview(
         storage=storage_overview,
         projects=grouped,
@@ -576,7 +590,11 @@ async def list_all_backends(
     source_project_* 字段保留兼容: 现以 source ('manual'/'env') 作来源标签。
     """
     topology = InferenceTopologyData(db)
-    backends = await topology.registry_catalog()
+    backends = [
+        backend
+        for backend in await topology.registry_catalog()
+        if not _is_retired_plugin_registry(backend)
+    ]
     backends.sort(
         key=lambda backend: (
             backend.last_checked_at is not None,
@@ -1811,8 +1829,17 @@ async def list_service_pools(
     db: AsyncSession = Depends(get_db),
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
 ) -> list[ServicePoolAdminItem]:
+    topology = InferenceTopologyData(db)
     pools = await MLBackendService(db).list_pools()
-    return [await _pool_to_admin_item(db, p) for p in pools]
+    items: list[ServicePoolAdminItem] = []
+    for pool in pools:
+        members = await topology.pool_members(pool.id)
+        if members and all(
+            _is_retired_plugin_registry(member.registry) for member in members
+        ):
+            continue
+        items.append(await _pool_to_admin_item(db, pool))
+    return items
 
 
 @router.post("/service-pools", response_model=ServicePoolAdminItem, status_code=201)

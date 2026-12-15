@@ -28,6 +28,13 @@ from app.services.ml_routing.ledger import RoutingLedger
 from yoao_inference.pool_capability import capability_fingerprint
 
 
+def _is_retired_plugin(extra_params: object) -> bool:
+    if not isinstance(extra_params, Mapping):
+        return False
+    plugin = extra_params.get("plugin")
+    return isinstance(plugin, Mapping) and plugin.get("status") == "retired"
+
+
 def _derive_pool_status(
     member_states: list[tuple[str, bool, bool, bool]],
     *,
@@ -112,10 +119,17 @@ async def build_topology(db: AsyncSession, *, super_admin: bool) -> TopologyResp
     max_age = timedelta(seconds=settings.ml_backend_router_health_max_age_seconds)
     pool_entries: list[TopologyPoolEntry] = []
     for pool in pools:
-        member_rows = sorted(
+        raw_member_rows = sorted(
             await topology.pool_members(pool.id),
             key=lambda member: member.registry.name,
         )
+        member_rows = [
+            member
+            for member in raw_member_rows
+            if not _is_retired_plugin(member.registry.extra_params)
+        ]
+        if raw_member_rows and not member_rows:
+            continue
         member_models: list[TopologyMemberInstance] = []
         member_states: list[tuple[str, bool, bool, bool]] = []
         singleton_without_fingerprint = (
@@ -194,8 +208,19 @@ async def build_runtime_snapshot(
     from .authority import RoutingAuthority
 
     member_groups = {}
+    visible_pools = []
     for pool in pools:
-        member_groups[pool.id] = await topology.pool_members(pool.id)
+        raw_members = await topology.pool_members(pool.id)
+        active_members = [
+            member
+            for member in raw_members
+            if not _is_retired_plugin(member.registry.extra_params)
+        ]
+        if raw_members and not active_members:
+            continue
+        visible_pools.append(pool)
+        member_groups[pool.id] = active_members
+    pools = visible_pools
     registry_ids = sorted(
         {member.registry.id for members in member_groups.values() for member in members}
     )

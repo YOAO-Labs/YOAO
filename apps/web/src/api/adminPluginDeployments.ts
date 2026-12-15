@@ -5,13 +5,16 @@ export type PluginDeployAction =
   | "start_inference_container"
   | "stop_inference_container"
   | "retire_inference_container"
-  | "onboard_trainer_container";
+  | "onboard_trainer_container"
+  | "build_plugin_image";
 
 export type PluginDeployPhase =
   | "queued"
   | "validating"
   | "pulling"
   | "preparing"
+  | "building"
+  | "pushing"
   | "describing"
   | "qualifying"
   | "activating"
@@ -43,6 +46,26 @@ export interface PluginDeployGpuSlotOut {
   memory_mb?: number | null;
 }
 
+export interface PluginCatalogImageOut {
+  image: string;
+  repo_tag?: string | null;
+  registry_host: string;
+  repository: string;
+  tag?: string | null;
+  digest: string;
+  plugin_id?: string | null;
+  version?: string | null;
+  display_name?: string | null;
+  device?: string | null;
+  memory_mb?: number | null;
+  gpu_memory_mb?: number | null;
+  models: string[];
+  has_prepare_assets: boolean;
+  has_qualification: boolean;
+  asset_manifest_sha256?: string | null;
+  source: "local" | "registry";
+}
+
 export interface PluginDeployJobOut {
   id: string;
   action: PluginDeployAction;
@@ -52,6 +75,7 @@ export interface PluginDeployJobOut {
   updated_at: string;
   deployment: string;
   endpoint_host?: string | null;
+  request_summary?: Record<string, unknown> | null;
   events: PluginDeployEventOut[];
   logs?: PluginDeployLogLineOut[];
   error?: string | null;
@@ -71,8 +95,16 @@ export interface PluginDeployerNodeOut {
   allowed_image_hosts: string[];
   docker_network: string;
   allowed_ports: number[];
+  occupied_ports?: number[];
+  free_ports?: number[];
   available_gpus: PluginDeployGpuSlotOut[];
   owned_installations: string[];
+  docker_insecure_registries?: string[];
+  build_enabled?: boolean;
+  allowed_build_roots?: string[];
+  allowed_git_hosts?: string[];
+  build_push_registries?: string[];
+  catalog_images?: PluginCatalogImageOut[];
   requires_inspection: boolean;
   active_job_id?: string | null;
   last_seen_at: string;
@@ -118,6 +150,23 @@ export interface OnboardTrainerContainerPayload {
   auto_enable?: boolean;
 }
 
+export interface BuildPluginImagePayload {
+  catalog_id?: string | null;
+  source_mode: "official_catalog" | "local_source" | "git_url";
+  source_path?: string | null;
+  git_url?: string | null;
+  git_ref?: string | null;
+  subdir?: string | null;
+  dockerfile?: string | null;
+  target_registry: string;
+  image_repo: string;
+  image_tag: string;
+  device: "cuda" | "cpu";
+  base_image?: string | null;
+  push?: boolean;
+  inject_sdk?: boolean;
+}
+
 export interface PluginDeployJobSubmission {
   action: PluginDeployAction;
   expected_deployment: string;
@@ -125,6 +174,76 @@ export interface PluginDeployJobSubmission {
   deploy_inference?: DeployInferenceContainerPayload;
   manage_inference?: ManageInferenceContainerPayload;
   onboard_trainer?: OnboardTrainerContainerPayload;
+  build_image?: BuildPluginImagePayload;
+}
+
+export interface ResolvePluginImageIn {
+  image_ref: string;
+  deployment?: string | null;
+}
+
+export interface ResolvePluginImageOut {
+  resolved_image: string;
+  digest: string;
+  registry_host: string;
+  repository: string;
+  tag?: string | null;
+  source: "registry" | "runner_cache";
+  plugin_id?: string | null;
+  version?: string | null;
+  display_name?: string | null;
+  device?: string | null;
+  memory_mb?: number | null;
+  gpu_memory_mb?: number | null;
+  models: string[];
+  has_prepare_assets: boolean;
+  has_qualification: boolean;
+  asset_manifest_sha256?: string | null;
+}
+
+export interface NodeReadinessCheckItemOut {
+  key: string;
+  label: string;
+  status: "ok" | "warn" | "action_required";
+  message: string;
+  remediation?: string | null;
+}
+
+export interface NodeReadinessCheckOut {
+  deployment: string;
+  online: boolean;
+  overall_status: "ready" | "warning" | "action_required";
+  can_auto_onboard: boolean;
+  endpoint_host?: string | null;
+  checks: NodeReadinessCheckItemOut[];
+  suggested_gpu_arbiter_resources_json?: string | null;
+  active_db_ports: number[];
+  occupied_ports: number[];
+  free_ports: number[];
+  loopback_allowlist_configured: boolean;
+}
+
+export interface PluginDeployJobDeleteOut {
+  deleted: boolean;
+  job_id: string;
+}
+
+export interface PluginDeployJobsPruneIn {
+  statuses?: Array<"succeeded" | "failed" | "interrupted">;
+  deployment?: string | null;
+  job_ids?: string[] | null;
+}
+
+export interface PluginDeployJobsPruneOut {
+  deleted_count: number;
+  deleted_ids: string[];
+  skipped_count: number;
+}
+
+export interface NodeOnboardOut {
+  deployment: string;
+  actions_taken: string[];
+  readiness: NodeReadinessCheckOut;
 }
 
 export function resolveDeployerNodes(
@@ -148,8 +267,16 @@ export function resolveDeployerNodes(
         allowed_image_hosts: status.allowed_image_hosts,
         docker_network: status.docker_network,
         allowed_ports: status.allowed_ports,
+        occupied_ports: [],
+        free_ports: status.allowed_ports,
         available_gpus: status.available_gpus,
         owned_installations: status.owned_installations,
+        docker_insecure_registries: [],
+        build_enabled: false,
+        allowed_build_roots: [],
+        allowed_git_hosts: [],
+        build_push_registries: [],
+        catalog_images: [],
         requires_inspection: status.requires_inspection,
         active_job_id: null,
         last_seen_at: new Date().toISOString(),
@@ -172,6 +299,24 @@ export const adminPluginDeploymentsApi = {
   acknowledgeJob: (jobId: string) =>
     apiClient.silentPost<PluginDeployJobOut>(
       `/admin/plugin-deployments/jobs/${encodeURIComponent(jobId)}/acknowledge`,
+      {},
+    ),
+  deleteJob: (jobId: string) =>
+    apiClient.silentDelete<PluginDeployJobDeleteOut>(
+      `/admin/plugin-deployments/jobs/${encodeURIComponent(jobId)}`,
+    ),
+  pruneJobs: (body: PluginDeployJobsPruneIn) =>
+    apiClient.silentPost<PluginDeployJobsPruneOut>("/admin/plugin-deployments/jobs/prune", body),
+  resolveImage: (body: ResolvePluginImageIn) =>
+    apiClient.silentPost<ResolvePluginImageOut>("/admin/plugin-deployments/resolve-image", body),
+  checkNode: (deployment: string) =>
+    apiClient.silentPost<NodeReadinessCheckOut>(
+      `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/check`,
+      {},
+    ),
+  onboardNode: (deployment: string) =>
+    apiClient.silentPost<NodeOnboardOut>(
+      `/admin/plugin-deployments/nodes/${encodeURIComponent(deployment)}/onboard`,
       {},
     ),
 };

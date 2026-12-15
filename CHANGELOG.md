@@ -40,6 +40,12 @@
 
 ### Added
 
+- 全面优化多节点插件容器部署闭环（端口自动回收与占用探测、标签一键解析不可变摘要、前端可控镜像构建、表单记忆重试与远端节点自检接入）：
+  - 前向 Alembic 迁移 `bo0555` 将 `public.ml_backend_registry (url)` 唯一约束升级为排除 `retired` 插件状态的部分唯一索引；`scripts/ops/plugin-deployer-runner.py` 在部署失败时实时捕获容器错误与尾部日志、自动清理未激活容器并撤销平台预留释放端口（不再死锁节点队列），同时将 `qualifying`（GPU 资格校验）与 `activating`（容器激活）拆分为独立阶段，并在心跳中上报本机实际占用端口、Docker 私有仓库信任列表及已缓存/私仓插件镜像清单。
+  - 新增 `POST /api/v1/admin/plugin-deployments/resolve-image`、`POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check` 与 `POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard`（仅限超管），支持输入 `repo:tag` 一键查询 OCI Registry V2 锁定不可变 `@sha256` 摘要并解析 `io.yoao.plugin.manifest` 元数据、实时自检节点私网白名单/GPU Arbiter/跨主机媒体存储/Docker 私有仓库配置并一键放行私网白名单。
+  - 新增 `build_plugin_image` 受控镜像构建任务（`scripts/ops/plugin_image_recipes.py`、白名单源码根目录 `--allowed-build-roots` / Git 主机 `--allowed-git-hosts` / 推送仓库 `--build-push-registries`）与前端 `PluginImageBuildModal` 弹窗（支持官方插件目录、白名单本地源码与 Git 仓库，自动注入平台匹配 SDK 与标准受管清单，实时流式展示构建与推送日志并在完成后一键跳转部署）。
+  - 推理/训练器部署弹窗新增节点已有镜像快捷选择、自动避开已占用端口、选择 GPU 自动勾选资格校验、按插件记住表单草稿与失败任务「修改参数并重试」，并新增远端 GPU 节点一键引导脚本 `scripts/ops/bootstrap-remote-deployer.sh`。
+  - 新增 `DELETE /api/v1/admin/plugin-deployments/jobs/{job_id}` 与 `POST /api/v1/admin/plugin-deployments/jobs/prune`（仅限超管，禁止删除运行中及 `requires_inspection` 任务），插件详情页「当前插件的容器部署与构建记录」按插件隔离展示并支持单条删除、批量清理失败记录与清空已结束记录。
 - 升级宿主机插件部署器支持多节点远程部署、实时流式日志与阶段进度动画：
   - 后端队列（`apps/api/app/services/plugin_deploy_operations.py`）与 API（`GET /api/v1/admin/plugin-deployments/status` 及新增仅限超管的 `POST /api/v1/admin/plugin-deployments/runners/{heartbeat,claim,jobs/{job_id}/progress}`）支持多台在线宿主机节点按节点隔离注册、并发领取与待核查锁定，并记录带 `seq / phase / stream / line` 的实时流式部署日志（对非超管保持脱敏隔离）；受管容器启停自动路由到目标所属节点。
   - `scripts/ops/plugin-deployer-runner.py` 新增 `--transport http` 独立远程模式（无需共享目录、无需 `apps/api`，仅依赖 `yoao` SDK 与 Docker 即可在远程宿主机运行）与 `docker pull` 逐行流式日志上报，并修复带端口镜像仓库主机白名单校验与 CUDA 激活 503 单次探活重试。
@@ -151,6 +157,8 @@
 
 ### Fixed
 
+- 修复「模型市场 > 注册管理 > 服务池」在受管容器插件启用后单实例服务池仍处于 `enabled=false`（`pool_disabled` / 离线阻塞）以及退役或失败尝试残留孤立服务池与成员记录的问题：激活/注册插件自动启用单实例服务池，退役或撤销预留时自动移除成员并删除空池，拓扑、运行态快照、实例列表与模型目录过滤退役插件记录，并附前向迁移 `bo0557` 清理历史遗留数据。
+- 修复「系统健康 > 性能监控」重复纳入已退役/未启用插件实例及远端受管 GPU 节点无法回退到权威宿主机归属（导致「宿主机未确认」与 GPU/容器指标缺失）的问题（附前向迁移 `bo0556`）。
 - 非 Scene 点云项目只创建单帧标注，3D 和相机视图不再显示轨迹切换。Scene 项目可在新建项目或「类别与属性」中为 3D 框和支持轨迹的相机工具分别选择「单帧与轨迹」「仅单帧」或「仅轨迹」。
 - 修复 3D 工作台悬浮相机拖动范围与画布错位的问题。拖动一个相机时，同侧的其他相机不再自动移到中间。
 - 3D 场景中，轨迹框只显示在「轨迹」列表，已固化的相机框显示在「人工」列表并标记为「3D 联动」。启用 2D 矩形框工具后才能采用投影。使用选择工具点击相机画面中的投影可选中对应的 3D 框。

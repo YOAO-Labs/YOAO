@@ -33,7 +33,7 @@ export interface Report {
   pool?: Pool | null;
   video_pool?: Pool | null;
 }
-export type Gpu = GpuInfo;
+export type Gpu = GpuInfo & { total_memory_mb?: number | null };
 export interface Frame {
   timestamp: string;
   backends: readonly Report[];
@@ -84,6 +84,7 @@ function report(v: unknown): v is Report {
             "gpu_utilization_percent",
             "memory_used_mb",
             "memory_total_mb",
+            "total_memory_mb",
             "process_memory_mb",
             "gpu_temperature_celsius",
             "gpu_power_watts",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import json
 import logging
 import random
@@ -838,12 +839,28 @@ async def _publish_stats_async() -> dict:
     return {"published": len(payload_snapshots), "subscribers": subscribers}
 
 
+_INACTIVE_PLUGIN_STATUSES = frozenset({"retired", "prepared", "disabled"})
+
+
+def _is_inactive_plugin_installation(extra_params: object) -> bool:
+    if not isinstance(extra_params, Mapping):
+        return False
+    plugin = extra_params.get("plugin")
+    if not isinstance(plugin, Mapping):
+        return False
+    return plugin.get("status") in _INACTIVE_PLUGIN_STATUSES
+
+
 async def check_all_backends(jitter_max_seconds: float = 3.0) -> dict:
-    """Check all public registry IDs and isolate failures to each backend."""
+    """Check all active public registry IDs and isolate failures to each backend."""
 
     async with task_session() as db:
         backend_facts = await InferenceTopologyData(db).registry_catalog()
-        backend_ids = [fact.id for fact in backend_facts]
+        backend_ids = [
+            fact.id
+            for fact in backend_facts
+            if not _is_inactive_plugin_installation(fact.extra_params)
+        ]
 
     results: list[dict] = []
     for backend_id in backend_ids:

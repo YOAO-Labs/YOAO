@@ -255,6 +255,11 @@ async def test_plugin_deployments_api_rbac_and_project_admin_container_start(
     monkeypatch.setattr(plugins_api, "InferenceTopologyData", FakeTopology)
 
     class FakeDB:
+        autoflush = False
+
+        async def scalar(self, *_args, **_kwargs):
+            return []
+
         async def commit(self):
             return None
 
@@ -703,6 +708,11 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
     monkeypatch.setattr(AuditService, "log", fake_audit_log)
 
     class FakeDB:
+        autoflush = False
+
+        async def scalar(self, *_args, **_kwargs):
+            return []
+
         async def commit(self):
             return None
 
@@ -906,3 +916,550 @@ async def test_multi_node_http_runner_heartbeat_claim_progress_and_isolation(
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_image_resolve_build_job_node_check_onboard_and_occupied_ports(
+    tmp_path, monkeypatch
+):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.deps import get_current_user, get_db
+    from app.main import app
+    from app.services import plugin_deploy_operations as ops_mod
+    from app.services import plugin_image_resolver as resolver_mod
+    from app.services.audit import AuditService
+    from app.services.identity_contracts import IdentityActorFacts
+
+    queue_dir = tmp_path / "p012-queue"
+    store = PluginDeployJobStore(queue_dir)
+    monkeypatch.setattr(
+        ops_mod, "plugin_deploy_operations_directory", lambda: queue_dir
+    )
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    async def fake_audit_log(_db, **_kwargs):
+        return None
+
+    monkeypatch.setattr(AuditService, "log", fake_audit_log)
+
+    active_rows = [
+        SimpleNamespace(
+            url="http://172.26.1.17:18105",
+            extra_params={"plugin": {"status": "active"}},
+        ),
+        SimpleNamespace(
+            url="http://172.26.1.17:8005",
+            extra_params={"plugin": {"status": "retired"}},
+        ),
+    ]
+
+    class FakeTopology:
+        def __init__(self, _db):
+            pass
+
+        async def registry_catalog(self):
+            return active_rows
+
+    monkeypatch.setattr(resolver_mod, "InferenceTopologyData", FakeTopology)
+
+    allowlist_state: dict[str, list[str]] = {
+        "inference_plugin_private_host_allowlist": [],
+        "inference_plugin_loopback_host_allowlist": ["127.0.0.1"],
+    }
+
+    async def fake_get_allowlist(_db, key: str):
+        return list(allowlist_state.get(key, []))
+
+    async def fake_set_many(_db, updates, _actor_id, **_kwargs):
+        for k, v in updates.items():
+            allowlist_state[k] = list(v)
+        return {}
+
+    monkeypatch.setattr(
+        resolver_mod, "get_effective_plugin_allowlist", fake_get_allowlist
+    )
+    monkeypatch.setattr(resolver_mod.SystemSettingsService, "set_many", fake_set_many)
+
+    async def fake_resolve(image_ref, *, allowed_image_hosts, cached_images=()):
+        parsed = resolver_mod.parse_oci_image_reference(
+            image_ref, allowed_image_hosts=allowed_image_hosts
+        )
+        digest = parsed.digest or f"sha256:{'e' * 64}"
+        return {
+            "resolved_image": f"{parsed.registry_host}/{parsed.repository}@{digest}",
+            "digest": digest,
+            "registry_host": parsed.registry_host,
+            "repository": parsed.repository,
+            "tag": parsed.tag,
+            "source": "registry",
+            "plugin_id": "rapidocr",
+            "version": "0.1.0",
+            "display_name": "RapidOCR",
+            "device": "cuda",
+            "memory_mb": 4096,
+            "gpu_memory_mb": 3072,
+            "models": ["ocr-det", "ocr-rec"],
+            "has_prepare_assets": True,
+            "has_qualification": True,
+            "asset_manifest_sha256": "d" * 64,
+        }
+
+    monkeypatch.setattr(deploy_api, "resolve_oci_image_reference", fake_resolve)
+
+    class FakeDB:
+        autoflush = False
+
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    admin_id = uuid4()
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=admin_id,
+            name="super",
+            email="super@example.com",
+            role="super_admin",
+            is_active=True,
+        )
+
+    async def fake_db():
+        yield FakeDB()
+
+    app.dependency_overrides[get_current_user] = fake_user
+    app.dependency_overrides[get_db] = fake_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            r_hb = await client.post(
+                "/api/v1/admin/plugin-deployments/runners/heartbeat",
+                json={
+                    "deployment": "gpu-node-17",
+                    "runner_id": "runner-17",
+                    "endpoint_host": "172.26.1.17",
+                    "hostname": "gpu-17",
+                    "allowed_image_hosts": ["ghcr.io", "172.26.1.23:5050"],
+                    "docker_network": "yoao-plugins",
+                    "allowed_ports": [8005, 18100, 18101, 18105],
+                    "occupied_ports": [18100],
+                    "available_gpus": [
+                        {
+                            "gpu_resource_id": "gpu-node-17/GPU-58863733-f399-e302-3980-de3a0ead6df1",
+                            "physical_gpu_uuid": "GPU-58863733-f399-e302-3980-de3a0ead6df1",
+                            "name": "RTX 4060",
+                            "memory_mb": 8188,
+                        }
+                    ],
+                    "owned_installations": [],
+                    "docker_insecure_registries": ["172.26.1.23:5050"],
+                    "build_enabled": True,
+                    "allowed_build_roots": ["/opt/yoao-plugins"],
+                    "allowed_git_hosts": ["github.com"],
+                    "build_push_registries": ["172.26.1.23:5050"],
+                    "catalog_images": [
+                        {
+                            "image": f"172.26.1.23:5050/aap/rapidocr@sha256:{'e' * 64}",
+                            "repo_tag": "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
+                            "registry_host": "172.26.1.23:5050",
+                            "repository": "aap/rapidocr",
+                            "tag": "plugin-cuda-v1",
+                            "digest": f"sha256:{'e' * 64}",
+                            "plugin_id": "rapidocr",
+                            "version": "0.1.0",
+                            "device": "cuda",
+                            "gpu_memory_mb": 3072,
+                            "models": ["ocr-det"],
+                            "has_prepare_assets": True,
+                            "has_qualification": True,
+                            "source": "registry",
+                        }
+                    ],
+                    "recover": True,
+                },
+            )
+            assert r_hb.status_code == 200
+
+            r_status = await client.get("/api/v1/admin/plugin-deployments/status")
+            assert r_status.status_code == 200
+            node17 = r_status.json()["nodes"][0]
+            assert node17["occupied_ports"] == [18100, 18105]
+            assert node17["free_ports"] == [8005, 18101]
+            assert node17["build_enabled"] is True
+            assert len(node17["catalog_images"]) == 1
+
+            r_res = await client.post(
+                "/api/v1/admin/plugin-deployments/resolve-image",
+                json={
+                    "image_ref": "172.26.1.23:5050/aap/rapidocr:plugin-cuda-v1",
+                    "deployment": "gpu-node-17",
+                },
+            )
+            assert r_res.status_code == 200
+            assert r_res.json()["resolved_image"].endswith(f"@sha256:{'e' * 64}")
+            assert r_res.json()["plugin_id"] == "rapidocr"
+
+            r_res_bad = await client.post(
+                "/api/v1/admin/plugin-deployments/resolve-image",
+                json={
+                    "image_ref": "evil.example.com/aap/rapidocr:latest",
+                    "deployment": "gpu-node-17",
+                },
+            )
+            assert r_res_bad.status_code == 422
+
+            r_check1 = await client.post(
+                "/api/v1/admin/plugin-deployments/nodes/gpu-node-17/check"
+            )
+            assert r_check1.status_code == 200
+            check1 = r_check1.json()
+            assert check1["can_auto_onboard"] is True
+            assert check1["occupied_ports"] == [18100, 18105]
+            assert check1["free_ports"] == [8005, 18101]
+
+            r_onboard = await client.post(
+                "/api/v1/admin/plugin-deployments/nodes/gpu-node-17/onboard"
+            )
+            assert r_onboard.status_code == 200
+            assert (
+                "172.26.1.17"
+                in allowlist_state["inference_plugin_private_host_allowlist"]
+            )
+            assert r_onboard.json()["readiness"]["can_auto_onboard"] is False
+
+            r_bad_build = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "build_plugin_image",
+                    "expected_deployment": "gpu-node-17",
+                    "expected_runner_id": "runner-17",
+                    "build_image": {
+                        "source_mode": "local_source",
+                        "source_path": "/etc/passwd",
+                        "target_registry": "172.26.1.23:5050",
+                        "image_repo": "aap/rapidocr",
+                        "image_tag": "v1",
+                        "device": "cuda",
+                    },
+                },
+            )
+            assert r_bad_build.status_code == 422
+
+            r_build = await client.post(
+                "/api/v1/admin/plugin-deployments/jobs",
+                json={
+                    "action": "build_plugin_image",
+                    "expected_deployment": "gpu-node-17",
+                    "expected_runner_id": "runner-17",
+                    "build_image": {
+                        "catalog_id": "rapidocr",
+                        "source_mode": "official_catalog",
+                        "target_registry": "172.26.1.23:5050",
+                        "image_repo": "aap/rapidocr",
+                        "image_tag": "plugin-cuda-v2",
+                        "device": "cuda",
+                        "push": True,
+                        "inject_sdk": True,
+                    },
+                },
+            )
+            assert r_build.status_code == 202
+            build_job = r_build.json()
+            assert build_job["request_summary"]["image_tag"] == "plugin-cuda-v2"
+            assert build_job["request_summary"]["catalog_id"] == "rapidocr"
+            sanitized = ops_mod.sanitize_job_for_project_admin(build_job)
+            assert sanitized["request_summary"] is None
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_runner_auto_rollback_and_build_plugin_image_action(tmp_path, monkeypatch):
+    runner_mod = _load_runner_module()
+    queue_dir = tmp_path / "rb-queue"
+    state_root = tmp_path / "rb-state"
+    store = PluginDeployJobStore(queue_dir)
+
+    prepared_id = str(uuid4())
+    cancelled_calls: list[tuple[str, int]] = []
+    qualify_called: list[bool] = []
+
+    class FakePluginsApi:
+        def get(self, inst_id: str):
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=inst_id, status="prepared", revision=1
+                )
+            )
+
+        def cancel_prepared(self, inst_id: str, expected_revision: int):
+            cancelled_calls.append((inst_id, expected_revision))
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=inst_id, status="retired", revision=2
+                )
+            )
+
+    class FakeFailingDeployment:
+        def __init__(self, state_dir: Path) -> None:
+            self.state_dir = state_dir
+
+        def prepare(self, _cfg):
+            return SimpleNamespace(
+                installation=SimpleNamespace(
+                    installation_id=prepared_id, status="prepared", revision=1
+                )
+            )
+
+        def qualify(self):
+            qualify_called.append(True)
+            return SimpleNamespace(sha256="a" * 64)
+
+        def install(self, *, qualify: bool = False):
+            raise RuntimeError("port bind failed: address already in use")
+
+    class FakeRuntime:
+        def inspect_image(self, _image: str):
+            return SimpleNamespace(image_id="sha256:" + "1" * 64, labels={})
+
+    import yoao.plugin_deployment as pd_mod
+
+    monkeypatch.setattr(
+        pd_mod,
+        "resolve_local_plugin_config",
+        lambda _spec, runtime=None: SimpleNamespace(
+            config=SimpleNamespace(
+                manifest=SimpleNamespace(
+                    plugin_id="rapidocr",
+                    version="0.1.0",
+                    resource=SimpleNamespace(device="cuda"),
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(pd_mod, "inspect_image", lambda _img, runtime=None: {})
+
+    built_ref = f"127.0.0.1:5050/aap/rapidocr@sha256:{'9' * 64}"
+
+    def fake_builder(job, reporter):
+        reporter.event("building", "正在构建 RapidOCR 测试镜像")
+        reporter.event("pushing", "正在推送至受控仓库")
+        return {
+            "image": built_ref,
+            "repo_tag": "127.0.0.1:5050/aap/rapidocr:plugin-cuda-v2",
+            "digest": f"sha256:{'9' * 64}",
+            "plugin_id": "rapidocr",
+            "device": "cuda",
+        }
+
+    runner = runner_mod.PluginDeployerRunner(
+        deployment="gpu-17",
+        api_url="http://127.0.0.1:8000",
+        store=store,
+        state_root=state_root,
+        allowed_image_hosts=["127.0.0.1:5050"],
+        docker_network="yoao-plugins",
+        allowed_ports=[18105, 18106],
+        available_gpus=[
+            {
+                "gpu_resource_id": "gpu-17/gpu-0",
+                "physical_gpu_uuid": "GPU-11111111-2222-3333-4444-555555555555",
+                "name": "RTX 4060",
+                "memory_mb": 8188,
+            }
+        ],
+        api_client=SimpleNamespace(plugins=FakePluginsApi()),
+        runtime=FakeRuntime(),
+        deployment_factory=lambda sd: FakeFailingDeployment(sd),
+        allowed_build_roots=[str(tmp_path)],
+        build_push_registries=["127.0.0.1:5050"],
+        image_builder=fake_builder,
+    )
+    runner.write_heartbeat()
+
+    fail_job = store.reserve(
+        action="deploy_inference_container",
+        payload={
+            "catalog_id": "rapidocr",
+            "name": "rapidocr-fail",
+            "image": f"127.0.0.1:5050/aap/rapidocr@sha256:{'a' * 64}",
+            "host_port": 18105,
+            "cpus": 2,
+            "gpu_resource_id": "gpu-17/gpu-0",
+            "physical_gpu_uuid": "GPU-11111111-2222-3333-4444-555555555555",
+            "prepare_assets": False,
+            "run_qualify": True,
+            "source_tier": "official",
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="gpu-17",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(fail_job["id"])
+    ran_fail = runner.poll_once()
+    assert ran_fail is not None
+    assert ran_fail["status"] == "failed"
+    assert ran_fail["requires_inspection"] is False
+    assert qualify_called == [True]
+    assert cancelled_calls == [(prepared_id, 1)]
+    assert list(state_root.iterdir()) == []
+
+    build_job = store.reserve(
+        action="build_plugin_image",
+        payload={
+            "catalog_id": "rapidocr",
+            "source_mode": "official_catalog",
+            "target_registry": "127.0.0.1:5050",
+            "image_repo": "aap/rapidocr",
+            "image_tag": "plugin-cuda-v2",
+            "device": "cuda",
+            "push": True,
+            "inject_sdk": True,
+        },
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="gpu-17",
+        expected_runner_id=runner.runner_id,
+    )
+    store.publish(build_job["id"])
+    ran_build = runner.poll_once()
+    assert ran_build is not None
+    assert ran_build["status"] == "succeeded"
+    assert ran_build["result"]["image"] == built_ref
+
+
+@pytest.mark.asyncio
+async def test_delete_and_prune_plugin_deploy_jobs(tmp_path: Path, monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.v1 import admin_plugin_deployments as deploy_api
+    from app.db.enums import UserRole
+    from app.deps import get_current_user, get_db
+    from app.services.identity_contracts import IdentityActorFacts
+
+    store = PluginDeployJobStore(tmp_path / "ops")
+    store.prepare()
+    _write_heartbeat(store, deployment="local-host", runner_id="runner-1")
+    monkeypatch.setattr(deploy_api, "get_plugin_deploy_store", lambda: store)
+
+    payload = {
+        "name": "rapidocr",
+        "image": f"ghcr.io/yoao/rapidocr@sha256:{'a' * 64}",
+        "host_port": 18100,
+        "cpus": 2,
+        "gpu_resource_id": "node0/gpu-0",
+        "physical_gpu_uuid": "GPU-11111111-2222-3333-4444-555555555555",
+        "prepare_assets": False,
+        "run_qualify": True,
+        "source_tier": "official",
+    }
+
+    failed_job = store.reserve(
+        action="deploy_inference_container",
+        payload=payload,
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-host",
+        expected_runner_id="runner-1",
+    )
+    store.publish(failed_job["id"])
+    store.event(failed_job, "qualifying", "failed", status="failed", kind="error")
+
+    succeeded_job = store.reserve(
+        action="deploy_inference_container",
+        payload=payload,
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-host",
+        expected_runner_id="runner-1",
+    )
+    store.publish(succeeded_job["id"])
+    store.event(succeeded_job, "complete", "done", status="succeeded", kind="success")
+
+    locked_job = store.reserve(
+        action="deploy_inference_container",
+        payload=payload,
+        requested_by_id=str(uuid4()),
+        requested_by_role="super_admin",
+        expected_deployment="local-host",
+        expected_runner_id="runner-1",
+    )
+    store.publish(locked_job["id"])
+    store.event(
+        locked_job,
+        "activating",
+        "interrupted",
+        status="interrupted",
+        kind="error",
+        uncertain=True,
+    )
+
+    logged: list[dict] = []
+
+    async def fake_audit(*_args, **kwargs):
+        logged.append(kwargs)
+
+    monkeypatch.setattr(deploy_api.AuditService, "log", fake_audit)
+
+    class FakeDB:
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    async def fake_db():
+        yield FakeDB()
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=uuid4(),
+            name="admin",
+            email="admin@example.com",
+            role=UserRole.SUPER_ADMIN.value,
+            is_active=True,
+        )
+
+    app = FastAPI()
+    app.include_router(deploy_api.router, prefix="/api/v1")
+    app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = fake_user
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        locked_resp = await client.delete(
+            f"/api/v1/admin/plugin-deployments/jobs/{locked_job['id']}"
+        )
+        assert locked_resp.status_code == 409
+
+        prune_resp = await client.post(
+            "/api/v1/admin/plugin-deployments/jobs/prune",
+            json={"statuses": ["failed", "interrupted"]},
+        )
+        assert prune_resp.status_code == 200
+        prune_body = prune_resp.json()
+        assert prune_body["deleted_ids"] == [failed_job["id"]]
+        assert prune_body["deleted_count"] == 1
+        assert prune_body["skipped_count"] == 1
+
+        del_ok = await client.delete(
+            f"/api/v1/admin/plugin-deployments/jobs/{succeeded_job['id']}"
+        )
+        assert del_ok.status_code == 200
+        assert del_ok.json() == {"deleted": True, "job_id": succeeded_job["id"]}
+
+        missing = await client.delete(
+            f"/api/v1/admin/plugin-deployments/jobs/{succeeded_job['id']}"
+        )
+        assert missing.status_code == 404
+
+    remaining_ids = [job["id"] for job in store.jobs()]
+    assert remaining_ids == [locked_job["id"]]

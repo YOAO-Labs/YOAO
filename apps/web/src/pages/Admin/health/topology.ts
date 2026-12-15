@@ -16,6 +16,7 @@ export interface Reading {
 interface Board {
   uuid: string;
   name: string;
+  capacityMb: number | null;
   whole: Reading;
   slices: Map<string, Reading>;
 }
@@ -25,6 +26,10 @@ export interface Machine {
   unparentedSlices: Map<string, Reading>;
   conflict: boolean;
   services: Service[];
+}
+
+function gpuCapacityMb(gpu?: Gpu | null) {
+  return gpu?.memory_total_mb ?? gpu?.total_memory_mb ?? null;
 }
 
 function hardwareId(value?: string | null) {
@@ -117,15 +122,21 @@ export function summarize(frames: readonly Frame[]) {
     if (conflict) continue;
     if (board) {
       let b = boards.get(board);
+      const boardName = r.gpu_info?.device_name || null;
+      const capacityMb = gpuCapacityMb(r.gpu_info);
       if (!b) {
         b = {
           uuid: board,
-          name: r.gpu_info?.device_name ?? "GPU",
+          name: boardName ?? "GPU",
+          capacityMb,
           whole: track(board),
           slices: new Map(),
         };
         boards.set(board, b);
         machine(latest.nodes.get(board) ?? m.id).boards.push(b);
+      } else {
+        if (b.name === "GPU" && boardName) b.name = boardName;
+        if (b.capacityMb == null && capacityMb != null) b.capacityMb = capacityMb;
       }
       if (slice) b.slices.set(slice, track(slice));
     } else if (slice) {
@@ -157,7 +168,6 @@ export function summarize(frames: readonly Frame[]) {
       if (
         gpu.gpu_utilization_percent == null &&
         gpu.memory_used_mb == null &&
-        gpu.memory_total_mb == null &&
         (slice || (gpu.gpu_temperature_celsius == null && gpu.gpu_power_watts == null))
       )
         continue;

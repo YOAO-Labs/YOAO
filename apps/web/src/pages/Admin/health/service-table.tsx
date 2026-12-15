@@ -20,9 +20,15 @@ function ServiceDetails({ service, uncertain }: { service: Service; uncertain: b
     (images ?? 0) > 0 || (videos ?? 0) > 0
       ? true
       : (r.loaded ?? (images === 0 || videos === 0 ? false : null));
+  const hasHostSamples =
+    r.host?.container_cpu_percent != null ||
+    r.host?.container_memory_percent != null ||
+    samples.some(
+      (sample) => sample?.container_cpu_percent != null || sample?.container_memory_percent != null,
+    );
   return (
     <div className="health-detail-body">
-      {r.state === "ok" && r.host ? (
+      {r.state === "ok" && hasHostSamples ? (
         <div className="health-trends">
           <Trend
             label="容器 CPU"
@@ -43,7 +49,9 @@ function ServiceDetails({ service, uncertain }: { service: Service; uncertain: b
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          未收到容器样本。检查此服务的连接后再查看趋势。
+          {r.state === "ok"
+            ? "服务运行中，但未上报容器 CPU 或内存读数。"
+            : "未收到容器样本。检查此服务的连接后再查看趋势。"}
         </p>
       )}
       <dl className="health-facts text-sm">
@@ -138,7 +146,8 @@ function ServiceDetails({ service, uncertain }: { service: Service; uncertain: b
             <div>
               <dt>显存占用 / 容量</dt>
               <dd>
-                {unit(gpu.memory_used_mb, " MiB")} / {unit(gpu.memory_total_mb, " MiB")}
+                {unit(gpu.memory_used_mb, " MiB")} /{" "}
+                {unit(gpu.memory_total_mb ?? gpu.total_memory_mb, " MiB")}
               </dd>
             </div>
             <div>
