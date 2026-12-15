@@ -1,0 +1,103 @@
+.page[data-theme="dark"] {
+  --sc-background: #000;
+  --sc-foreground: #fafafa;
+  --sc-body: #d0d0d0;
+  --sc-card: #0c0c0c;
+  --sc-border: #252525;
+  --sc-input: #323232;
+  --sc-muted-foreground: #a1a1a1;
+  --sc-primary: #fff;
+  --sc-primary-foreground: #000;
+  --sc-secondary: #191919;
+  --sc-primary-hover: #e7e7e7;
+  --sc-ring: var(--sc-primary);
+}
+
+.page {
+  display: grid;
+  grid-template-columns: 56% minmax(0, 1fr);
+  min-height: max(100dvh, 32vw);
+  padding: var(--sc-pad-panel);
+  background: var(--sc-background);
+  color: var(--sc-foreground);
+}
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  min-height: 424px;
+  margin-block: calc(-1 * var(--sc-pad-panel));
+  margin-inline-start: calc(-1 * var(--sc-pad-panel));
+  cursor: crosshair;
+  outline-offset: -3px;
+}
+
+.stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.panel {
+  display: grid;
+  place-items: center;
+  padding: clamp(var(--sc-pad-page-x), 4vw, 48px);
+}
+
+.field,
+.submit {
+  height: calc(var(--sc-ctrl-h-lg) + var(--sc-pad-box-y));
+  border-radius: calc(var(--sc-radius) + 2px);
+}
+
+.field {
+  padding-inline-start: 42px;
+  transition: border-color var(--sc-duration-color);
+}
+
+.field:hover {
+  border-color: var(--sc-muted-foreground);
+}
+
+.field:focus {
+  outline: none;
+  border-color: var(--sc-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sc-ring) 12%, transparent);
+}
+
+.fieldIcon {
+  position: absolute;
+  pointer-events: none;
+  inset-inline-start: var(--sc-ctrl-px-lg);
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--sc-muted-foreground);
+}
+
+.link {
+  color: var(--sc-primary);
+}
+
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (max-width: 779px), (max-aspect-ratio: 11/10) {
+  .page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    padding: var(--sc-pad-box-x);
+  }
+
+  .stage {
+    margin: calc(-1 * var(--sc-pad-box-x));
+    min-height: 328px;
+    height: clamp(328px, 42dvh, 500px);
+  }
+
+  .panel {
+    padding: var(--sc-pad-empty-y) var(--sc-pad-panel);
+  }
+}

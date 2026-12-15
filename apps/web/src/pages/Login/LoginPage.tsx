@@ -10,6 +10,8 @@ import { Captcha } from "@/components/Captcha";
 import { ApiError } from "@/api/client";
 import { NAV } from "@/components/shell/navigation";
 import { sanitizeLoginRedirect } from "@/utils/authRedirect";
+import { ParticleStage } from "./ParticleStage";
+import styles from "./LoginPage.module.css";
 
 export function LoginPage() {
   const token = useAuthStore((s) => s.token);
@@ -88,24 +90,15 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-[min(380px,100%)]">
-        <div className="mb-8 flex items-center justify-center gap-2.5">
-          <img
-            src="/ai-annotation-platform-icon.svg"
-            alt=""
-            aria-hidden="true"
-            className="size-8 shrink-0 rounded-md"
-          />
-          <div>
-            <div className="text-sm font-semibold">YOAO</div>
-            <div className="text-xs text-muted-foreground">You Only Annotate Once</div>
-          </div>
-        </div>
+    <main className={styles.page} data-theme="dark">
+      <ParticleStage />
 
-        <div className="px-8 pb-8 pt-7">
-          <h1 className="mb-1 text-center text-heading font-semibold">登录</h1>
-          <p className="mb-6 text-center text-sm text-body">使用工作账号登录标注平台</p>
+      <section className={styles.panel} aria-labelledby="login-title">
+        <div className="w-full min-w-0 max-w-[380px]">
+          <h1 id="login-title" className="text-heading font-semibold">
+            欢迎回来
+          </h1>
+          <p className="mb-6 mt-2 text-sm text-muted-foreground sm:mb-8">使用工作账号登录 YOAO</p>
 
           {login.isError && !(unverified && resendDone) && (
             <div
@@ -135,33 +128,37 @@ export function LoginPage() {
               </button>
             ))}
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-4 sm:gap-5">
             <div>
-              <label
-                htmlFor="login-account"
-                className="mb-1.5 block text-sm font-medium text-muted-foreground"
-              >
+              <label htmlFor="login-account" className="mb-2 block text-sm font-medium">
                 账号
               </label>
-              <Input
-                id="login-account"
-                type="text"
-                autoComplete="username"
-                placeholder="输入账号或邮箱"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
+              <div className="relative">
+                <Icon name="user" size={17} className={styles.fieldIcon} />
+                <Input
+                  id="login-account"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="输入账号或邮箱"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  className={styles.field}
+                />
+              </div>
             </div>
 
             <div>
-              <label
-                htmlFor="login-password"
-                className="mb-1.5 block text-sm font-medium text-muted-foreground"
-              >
-                密码
-              </label>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <label htmlFor="login-password" className="text-sm font-medium">
+                  密码
+                </label>
+                <Link to="/forgot-password" className={`${styles.link} text-xs`}>
+                  忘记密码？
+                </Link>
+              </div>
               <div className="relative">
+                <Icon name="lock" size={17} className={styles.fieldIcon} />
                 <Input
                   id="login-password"
                   type={showPwd ? "text" : "password"}
@@ -170,15 +167,15 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="pr-9"
+                  className={`${styles.field} pe-11`}
                 />
                 <button
                   type="button"
                   aria-label={showPwd ? "隐藏密码" : "显示密码"}
                   onClick={() => setShowPwd((v) => !v)}
-                  className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="absolute inset-y-0 end-0 flex w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
                 >
-                  <Icon name={showPwd ? "eyeOff" : "eye"} size={14} />
+                  <Icon name={showPwd ? "eyeOff" : "eye"} size={17} />
                 </button>
               </div>
             </div>
@@ -196,55 +193,58 @@ export function LoginPage() {
               type="submit"
               variant="primary"
               disabled={login.isPending || (captchaRequired && !captchaToken)}
-              className="mt-1.5 w-full"
+              className={`${styles.submit} mt-2 w-full gap-2 font-semibold`}
             >
-              {login.isPending ? "登录中..." : "登录"}
-            </Button>
-
-            <div className="mt-2.5 flex items-center justify-between">
-              {regStatus.data?.open_registration_enabled ? (
-                <Link
-                  to="/register"
-                  className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                >
-                  没有账号？立即注册
-                </Link>
+              {login.isPending ? (
+                <>
+                  登录中…
+                  <Icon name="loader2" className="motion-safe:animate-spin" />
+                </>
               ) : (
-                <span />
+                <>
+                  登录
+                  <Icon name="arrowRight" />
+                </>
               )}
-              <Link
-                to="/forgot-password"
-                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              >
-                忘记密码？
-              </Link>
-            </div>
+            </Button>
           </form>
 
-          {import.meta.env.MODE !== "production" && (
-            <div className="mt-5 text-xs text-muted-foreground">
-              <div className="mb-1.5 font-medium text-muted-foreground">
-                测试账号 (密码统一: 123456)
-              </div>
-              <div>
-                超级管理员：<span className="font-mono">admin</span>
-              </div>
-              <div className="mt-0.5">
-                项目管理员：<span className="font-mono">pm</span>
-              </div>
-              <div className="mt-0.5">
-                质检员：<span className="font-mono">qa</span>
-              </div>
-              <div className="mt-0.5">
-                标注员：<span className="font-mono">anno</span>
-              </div>
-              <div className="mt-0.5">
-                观察者：<span className="font-mono">viewer</span>
-              </div>
+          {regStatus.data?.open_registration_enabled && (
+            <div className="mt-5 text-center text-sm text-muted-foreground">
+              没有账号？
+              <Link to="/register" className={styles.link}>
+                立即注册
+              </Link>
             </div>
           )}
+
+          {import.meta.env.MODE !== "production" && (
+            <details className="group mt-6 text-xs text-muted-foreground">
+              <summary className="flex h-(--sc-ctrl-h-md) cursor-pointer list-none items-center gap-3 rounded-sm hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <span aria-hidden="true" className="h-px flex-1 bg-border" />
+                测试账号
+                <Icon name="chevDown" size={14} className="-ms-2 group-open:rotate-180" />
+                <span aria-hidden="true" className="h-px flex-1 bg-border" />
+              </summary>
+              <p className="mt-2 text-center">
+                统一密码 <span className="font-mono">123456</span>
+              </p>
+              <dl className="mx-auto mt-2 grid w-fit grid-cols-2 gap-x-4 gap-y-1">
+                <dt>超级管理员</dt>
+                <dd className="font-mono">admin</dd>
+                <dt>项目管理员</dt>
+                <dd className="font-mono">pm</dd>
+                <dt>质检员</dt>
+                <dd className="font-mono">qa</dd>
+                <dt>标注员</dt>
+                <dd className="font-mono">anno</dd>
+                <dt>观察者</dt>
+                <dd className="font-mono">viewer</dd>
+              </dl>
+            </details>
+          )}
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
