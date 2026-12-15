@@ -30,14 +30,16 @@ test("project members include the owner and zero-activity members, with scoped C
   expect(result.items.map((item: { user_id: string }) => item.user_id)).toEqual(
     expect.arrayContaining([filtering.users.admin, filtering.users.anno, filtering.users.rev]),
   );
+  const table = page.getByRole("table", { name: "项目成员绩效表" });
   for (const item of result.items) {
-    await expect(page.getByText(item.name, { exact: true }).first()).toBeVisible();
+    const member = table.getByRole("button", { name: item.name });
+    await expect(member).toBeVisible();
+    if (item.is_owner) await expect(member.getByText("负责人", { exact: true })).toBeVisible();
   }
   expect(
     result.items.find((item: { user_id: string }) => item.user_id === filtering.users.admin)
       .is_owner,
   ).toBe(true);
-  await expect(page.getByRole("table")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("keep")).toBe("management-test");
 
   const downloaded = page.waitForEvent("download");
@@ -83,20 +85,19 @@ test("Data filters stay separate from member analytics through section navigatio
     (response) =>
       new URL(response.url()).pathname === `/api/v1/projects/${projectId}/performance/members`,
   );
-  await page
-    .getByRole("navigation", { name: "Data Manager 项目区域" })
-    .getByRole("button", { name: /成员绩效/ })
-    .click();
+  const navigation = page.getByRole("navigation", { name: "项目导航" });
+  await navigation.getByRole("link", { name: "成员绩效" }).click();
   const response = await membersResponse;
   expect(response.ok(), await response.text()).toBe(true);
   const query = new URL(response.url()).searchParams;
   expect(query.has("filter")).toBe(false);
   expect(query.has("filter_json")).toBe(false);
   expect(query.get("q")).toBeNull();
-  await page
-    .getByRole("navigation", { name: "Data Manager 项目区域" })
-    .getByRole("button", { name: /数据浏览/ })
-    .click();
+  await expect(navigation.getByRole("link", { name: "数据浏览" })).toHaveAttribute(
+    "href",
+    `/projects/${projectId}/data-manager/data`,
+  );
+  await page.goBack();
   await expect(page.getByRole("table")).toBeVisible();
   expect(JSON.parse(new URL(page.url()).searchParams.get("filter")!).value).toEqual(expression);
 });
@@ -274,9 +275,7 @@ test("ordinary members cannot read team analytics or team CSV", async ({
   await seed.injectToken(page, filtering.user_emails.anno);
   await page.goto(`/projects/${projectId}/data-manager`);
   await expect(page.getByRole("table")).toBeVisible();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Data Manager 项目区域" })
-      .getByRole("button", { name: /成员绩效/ }),
-  ).toHaveCount(0);
+  const navigation = page.getByRole("navigation", { name: "项目导航" });
+  await expect(navigation.getByRole("link", { name: "数据浏览" })).toBeVisible();
+  await expect(navigation.getByRole("link", { name: "成员绩效" })).toHaveCount(0);
 });

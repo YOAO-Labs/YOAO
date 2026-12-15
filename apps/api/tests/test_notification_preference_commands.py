@@ -24,6 +24,7 @@ from app.db.models.notification import Notification
 from app.db.models.notification_preference import NotificationPreference
 from app.db.models.user import User
 from app.deps import get_db
+from app.modules.notifications.personal_drivers import PERSONAL_DRIVER_SPECS
 from app.services.notification import channel_for
 from tests.factory import make_user_dict
 
@@ -178,8 +179,11 @@ async def test_asgi_preference_commit_is_visible_before_real_redis_sync(
             "in_app": False,
             "email": False,
             "toast": True,
-            "external_channels": {},
+            "external_channels": {
+                spec.channel_id: False for spec in PERSONAL_DRIVER_SPECS
+            },
         }
+        assert by_type["user.deactivation_requested"]["external_channels"] == {}
         assert by_type["task.approved"]["toast"] is False
 
         async with session_factory() as session:
