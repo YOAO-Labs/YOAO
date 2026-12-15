@@ -103,7 +103,7 @@ test("members restore filters, clear selection on filter changes, and isolate in
   );
   await page.getByRole("checkbox", { name: `选择 ${names.active}`, exact: true }).check();
   const inactive = getResponse(page, "/users/query", { status: "inactive", search: keys.users });
-  await page.getByRole("combobox", { name: "账号状态", exact: true }).selectOption("inactive");
+  await page.getByRole("radio", { name: "已停用", exact: true }).click();
   const result = await checked(await inactive);
   expect(result.items.map((user: { id: string }) => user.id)).toEqual([
     filtering.operations.user_ids[1],
@@ -177,22 +177,31 @@ test("dataset filters preserve deep-link state and browser history", async ({
   const imageRow = page.getByRole("link", { name: imageName, exact: true });
   await expect(imageRow).toBeVisible();
   await expect(imageRow).toHaveAttribute("href", new RegExp(`^/datasets/${imageId}\\?`));
-  await expect(page.getByRole("combobox", { name: "数据类型" })).toHaveValue("image");
+  const filters = page.getByRole("button", { name: "筛选", exact: true });
+  const type = page
+    .getByRole("dialog", { name: "筛选数据集" })
+    .getByRole("combobox", { name: "数据类型" });
+  await filters.click();
+  await expect(type).toHaveValue("图像");
+  await page.keyboard.press("Escape");
   expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-test");
   await imageRow.click();
   await expect(page.getByRole("heading", { level: 1, name: imageName })).toBeVisible();
   const topBar = page.getByRole("banner");
   await topBar.getByRole("button", { name: "后退", exact: true }).click();
   await expect(imageRow).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "数据类型" })).toHaveValue("image");
+  await filters.click();
+  await expect(type).toHaveValue("图像");
   expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-test");
 
   const next = getResponse(page, "/datasets", {
     search: projects,
     data_type: "video",
   });
-  await page.getByRole("combobox", { name: "数据类型" }).selectOption("video");
+  await type.click();
+  await page.getByRole("option", { name: "视频", exact: true }).click();
   const videos = await checked(await next);
+  await page.keyboard.press("Escape");
   expect(videos.items.map((item: { id: string }) => item.id)).toEqual([videoId]);
   const videoRow = page.getByRole("link", { name: videoName, exact: true });
   await expect(videoRow).toBeVisible();
@@ -292,26 +301,26 @@ test("video job filters survive refresh and keep the image status namespace", as
   expect(result.items.every((job: { status: string }) => job.status === "pending_review")).toBe(
     true,
   );
-  await expect(page.getByRole("combobox", { name: "筛选视频任务状态" })).toHaveValue(
-    "pending_review",
-  );
+  const appliedStatus = page.getByRole("button", { name: "状态：待审阅", exact: true });
+  await expect(appliedStatus).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "筛选视频任务状态" })).toHaveValue(
-    "pending_review",
-  );
+  await expect(appliedStatus).toBeVisible();
   expect(new URL(page.url()).searchParams.get("status")).toBe("failed");
   expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-test");
 });
 
-test("image job search keeps spaces and applies its page reset with the debounced query", async ({
+test("image job search keeps spaces and debounces the first cursor page", async ({
   page,
   filtering,
 }) => {
   const query = keysOf(filtering).keys.jobs;
-  const initial = getResponse(page, "/async-jobs", { offset: "20" });
+  const initial = getResponse(page, "/async-jobs", { kind: "batch_predict" });
   await page.goto("/ai-pre/jobs?page=2&keep=filter-test");
-  await checked(await initial);
-  const applied = getResponse(page, "/async-jobs", { search: query, offset: "0" });
+  const initialResponse = await initial;
+  await checked(initialResponse);
+  expect(new URL(initialResponse.url()).searchParams.has("cursor")).toBe(false);
+  await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
+  const applied = getResponse(page, "/async-jobs", { kind: "batch_predict", search: query });
   const seen: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -322,7 +331,9 @@ test("image job search keeps spaces and applies its page reset with the debounce
   await search.press(query[0]);
   const typedAt = seen.length;
   await search.pressSequentially(query.slice(1), { delay: 15 });
-  const jobs = await checked(await applied);
+  const filtered = await applied;
+  expect(new URL(filtered.url()).searchParams.has("cursor")).toBe(false);
+  const jobs = await checked(filtered);
   expect(jobs.items.map((job: { id: string }) => job.id)).toEqual([
     filtering.operations.job_ids[0],
   ]);
@@ -331,7 +342,7 @@ test("image job search keeps spaces and applies its page reset with the debounce
   expect(new URL(page.url()).searchParams.has("page")).toBe(false);
   const unfilteredWhileTyping = seen.slice(typedAt).filter((request) => {
     const params = new URLSearchParams(request);
-    return params.get("offset") === "0" && !(params.get("search") ?? "").trim();
+    return !params.has("cursor") && !(params.get("search") ?? "").trim();
   });
   expect(unfilteredWhileTyping).toEqual([]);
   await page.reload();
@@ -405,7 +416,8 @@ test("member filter summaries remove one condition without clearing search or ac
     status: "active",
     role: "employee",
   });
-  await dialog.getByRole("combobox", { name: "角色筛选" }).selectOption("employee");
+  await dialog.getByRole("combobox", { name: "角色筛选" }).click();
+  await page.getByRole("option", { name: "员工", exact: true }).click();
   await checked(await filtered);
   await dialog.getByRole("button", { name: "完成", exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -419,5 +431,5 @@ test("member filter summaries remove one condition without clearing search or ac
   await checked(response);
   expect(new URL(page.url()).searchParams.get("q")).toBe(searchKeys.users);
   expect(new URL(page.url()).searchParams.get("keep")).toBe("filter-summary");
-  await expect(page.getByRole("combobox", { name: "账号状态" })).toHaveValue("active");
+  await expect(page.getByRole("radio", { name: "启用账号", exact: true })).toBeChecked();
 });

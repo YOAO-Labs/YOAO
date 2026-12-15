@@ -216,7 +216,7 @@ test.describe("shared Markdown authoring", () => {
     await richText(editor).press("End");
     await richText(editor).press("a");
     await richText(editor).press("Control+z");
-    await page.getByRole("heading", { level: 3, name: "标注指引", exact: true }).click();
+    await page.getByRole("heading", { level: 2, name: "指引正文", exact: true }).click();
     expect((await fixture.read()).annotation_guide).toBe(originalGuide);
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
@@ -599,7 +599,7 @@ test.describe("shared Markdown authoring", () => {
       expect((await fixture.read()).annotation_guide).toContain("编辑中的规则 B");
       await richText(editor).fill("初始规则 A");
       await expect.poll(hasUnsavedWarning).toBe(true);
-      await page.getByRole("heading", { level: 3, name: "标注指引", exact: true }).click();
+      await page.getByRole("heading", { level: 2, name: "指引正文", exact: true }).click();
       releaseResponse();
       await expect.poll(async () => (await fixture.read()).annotation_guide).toBe("初始规则 A");
       await expect(richText(editor)).toHaveText("初始规则 A");
@@ -1099,10 +1099,12 @@ test.describe("shared Markdown authoring", () => {
     const headers = { Authorization: `Bearer ${await seed.accessToken(data.admin_email)}` };
     await seed.injectToken(page, data.admin_email);
     await page.goto("/bugs");
-    await page.getByTitle("报告 Bug / 提交反馈").click();
+    const feedback = page.getByRole("button", { name: "问题反馈", exact: true });
+    await feedback.click();
     await page.getByRole("button", { name: "提交新反馈" }).click();
-    await page.getByPlaceholder("发生了什么问题？").fill("Markdown 验收反馈");
-    let editor = page.getByTestId("markdown-editor");
+    const createDialog = page.getByRole("dialog", { name: "提交反馈", exact: true });
+    await createDialog.getByLabel("标题 *", { exact: true }).fill("Markdown 验收反馈");
+    let editor = createDialog.getByTestId("markdown-editor");
     await expect(richText(editor)).toBeVisible({ timeout: 30_000 });
     await richText(editor).fill("复现步骤：打开标注指引，检查图片与表格。");
     await pasteImage(richText(editor), "反馈截图.png");
@@ -1119,7 +1121,12 @@ test.describe("shared Markdown authoring", () => {
       expect(created.description).toContain("复现步骤");
       expect(created.description).not.toMatch(/blob:|data:image|guide-asset:/);
       expect(created.attachments).toHaveLength(1);
-      await page.getByText(`${created.display_id}: Markdown 验收反馈`, { exact: true }).click();
+      const report = page
+        .getByRole("dialog", { name: "我的反馈", exact: true })
+        .getByRole("button")
+        .filter({ has: page.getByText(created.display_id, { exact: true }) })
+        .filter({ hasText: "Markdown 验收反馈" });
+      await report.click();
       await page.getByRole("button", { name: "编辑", exact: true }).click();
       editor = page.getByTestId("markdown-editor");
       await expect(richText(editor)).toBeVisible();
@@ -1131,7 +1138,7 @@ test.describe("shared Markdown authoring", () => {
       );
       await page.getByRole("button", { name: "保存修改", exact: true }).click();
       expect((await updatedResponse).ok()).toBe(true);
-      await page.getByText(`${created.display_id}: Markdown 验收反馈`, { exact: true }).click();
+      await report.click();
       editor = page.getByTestId("markdown-editor");
       await expect(richText(editor)).toBeVisible();
       const firstComment = page.waitForResponse(
@@ -1166,9 +1173,10 @@ test.describe("shared Markdown authoring", () => {
       expect(commentBodies).not.toContain("抽屉旧值");
       expect(commentBodies).not.toContain("管理旧值");
       await page.setViewportSize({ width: 375, height: 812 });
-      await page.getByTitle("报告 Bug / 提交反馈").click();
+      await page.getByRole("button", { name: "打开导航菜单" }).click();
+      await feedback.click();
       await page.getByRole("button", { name: "提交新反馈" }).click();
-      editor = page.locator("[data-bug-drawer]").getByTestId("markdown-editor");
+      editor = createDialog.getByTestId("markdown-editor");
       await expect(richText(editor)).toBeVisible();
       const box = await editor.boundingBox();
       expect(box).not.toBeNull();
