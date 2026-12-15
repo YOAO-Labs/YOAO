@@ -68,13 +68,13 @@ import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 
 import { collectDiagnostics, mergeTopologyAndSnapshot } from "../ModelMarket/runtimeTopology";
 import { applyDeclarativeThemeStyle, customPrefToCatalogItem } from "./ActiveThemePluginHost";
+import { CatalogPluginCard } from "./CatalogPluginCard";
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import {
   PluginDetailView,
   type PluginInferenceRuntimeContext,
   type PluginPowerSwitchState,
 } from "./PluginDetailView";
-import { PluginCardCover } from "./PluginCardCover";
 import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
 import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
@@ -139,6 +139,9 @@ import {
   toCatalogManifestFromUrl,
   toCustomThemePreference,
 } from "./UrlPluginInstallModal";
+
+const CATALOG_GRID_CLASS =
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,172px),1fr))] gap-3 @6xl:grid-cols-6 [&>article]:row-span-6";
 
 const CATEGORY_LABELS: Record<CatalogCategoryFilter, string> = {
   all: "全部类型",
@@ -2370,6 +2373,7 @@ export function PluginMarketPage({
       <CatalogPluginCard
         key={item.catalogId}
         item={item}
+        categoryLabel={CATEGORY_LABELS[item.category]}
         isManager={isManager}
         isSuperAdmin={isSuperAdmin}
         backendMatch={backendMatch}
@@ -2611,7 +2615,7 @@ export function PluginMarketPage({
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="@container flex flex-col gap-6">
           {showOfficialSection && (
             <section aria-labelledby="plugins-section-official" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2634,7 +2638,7 @@ export function PluginMarketPage({
                 <p className="m-0 text-xs text-muted-foreground">来自 YOAO 官方仓库与内置扩展</p>
               </div>
               {officialTotalInView > 0 ? (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className={CATALOG_GRID_CLASS}>
                   {officialCatalog.map(renderCatalogCard)}
                   {officialOrphanChannels.map(renderOrphanChannelCard)}
                 </div>
@@ -2672,7 +2676,7 @@ export function PluginMarketPage({
                 </p>
               </div>
               {thirdPartyTotalInView > 0 ? (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className={CATALOG_GRID_CLASS}>
                   {thirdPartyCatalog.map(renderCatalogCard)}
                   {thirdPartyOrphanChannels.map(renderOrphanChannelCard)}
                 </div>
@@ -3603,222 +3607,6 @@ export function PluginMarketPage({
         </>
       )}
     </Page>
-  );
-}
-
-function CatalogPluginCard({
-  item,
-  isManager,
-  isSuperAdmin,
-  backendMatch,
-  powerSwitch,
-  isThemeActive,
-  isPresetInstalled,
-  userChannel,
-  onOpenDetail,
-  onOpenBind,
-}: {
-  item: StaticCatalogPluginManifest;
-  isManager: boolean;
-  isSuperAdmin: boolean;
-  backendMatch: PublicBackendPluginStatusItem | null;
-  powerSwitch: PluginPowerSwitchState;
-  isThemeActive: boolean;
-  isPresetInstalled: boolean;
-  userChannel: UserNotificationChannelRecord | null;
-  onOpenDetail: (tab?: PluginDetailTab) => void;
-  onOpenBind: (channelId: string) => void;
-}): ReactNode {
-  const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
-  const isNotif = item.category === "notification_channel";
-  const isBuiltinPersonalNotif =
-    item.category === "notification_channel" && Boolean(item.backendBinding.builtinPersonalChannel);
-  const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
-
-  let statusBadge: ReactNode;
-  if (item.category === "ui_theme") {
-    statusBadge = isThemeActive ? (
-      <Badge variant="success" dot>
-        个人已开启
-      </Badge>
-    ) : (
-      <Badge variant="outline">个人免审批</Badge>
-    );
-  } else if (item.category === "workbench_preset") {
-    statusBadge = isPresetInstalled ? (
-      <Badge variant="success" dot>
-        已应用到工作台
-      </Badge>
-    ) : (
-      <Badge variant="outline">个人免审批</Badge>
-    );
-  } else if (isNotif && userChannel?.bound) {
-    statusBadge = (
-      <Badge
-        variant={
-          userChannel.verified_at && userChannel.enabled_event_count > 0 ? "success" : "warning"
-        }
-        dot
-      >
-        {!userChannel.verified_at
-          ? "待核验地址"
-          : userChannel.enabled_event_count > 0
-            ? `已订阅 ${userChannel.enabled_event_count} 项`
-            : "已绑定 · 未选事件"}
-      </Badge>
-    );
-  } else if (backendMatch) {
-    const meta = STATUS_BADGE_META[backendMatch.status];
-    statusBadge = (
-      <Badge variant={meta.variant} dot={meta.dot}>
-        {isNotif && !item.backendBinding.builtinPersonalChannel && !isSuperAdmin
-          ? `组织${meta.label}`
-          : `平台${meta.label}`}
-      </Badge>
-    );
-  } else {
-    statusBadge = (
-      <Badge variant="default">
-        {isNotif && !isSuperAdmin
-          ? "待管理员开通"
-          : item.backendBinding.builtinPersonalChannel
-            ? "未开通"
-            : "平台未部署"}
-      </Badge>
-    );
-  }
-
-  let usageAction: ReactNode = null;
-  if (isNotif && backendActive && backendMatch) {
-    usageAction = (
-      <Button
-        type="button"
-        size="xs"
-        variant={userChannel?.bound ? "default" : "primary"}
-        aria-label={`${userChannel?.bound ? "管理个人绑定" : "绑定我的账号"}：${item.displayName}`}
-        onClick={() => onOpenBind(backendMatch.plugin_id)}
-      >
-        {userChannel?.bound ? "管理绑定" : "绑定账号"}
-      </Button>
-    );
-  } else if (
-    !isPersonalFrontend &&
-    isManager &&
-    backendActive &&
-    item.backendBinding.projectActionHref &&
-    item.backendBinding.projectActionLabel
-  ) {
-    usageAction = (
-      <Link
-        to={item.backendBinding.projectActionHref}
-        className="inline-flex h-(--sc-ctrl-h-xs) items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none font-medium text-foreground no-underline hover:bg-accent"
-      >
-        {item.backendBinding.projectActionLabel}
-      </Link>
-    );
-  } else if (!isPersonalFrontend && isSuperAdmin) {
-    usageAction = (
-      <Button
-        type="button"
-        size="xs"
-        variant="default"
-        aria-label={`部署与启动：${item.displayName}`}
-        onClick={() => onOpenDetail("setup")}
-      >
-        部署与启动
-      </Button>
-    );
-  }
-
-  return (
-    <article
-      onClick={(event) => {
-        if ((event.target as HTMLElement).closest('button, a, [role="switch"]')) return;
-        onOpenDetail("readme");
-      }}
-      className="group flex min-h-96 cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-strong"
-    >
-      <PluginCardCover
-        item={item}
-        topLeft={
-          <div className="flex flex-wrap items-center gap-1">
-            <Badge variant="default">{CATEGORY_LABELS[item.category]}</Badge>
-            {isNotif && (
-              <Badge variant={isBuiltinPersonalNotif ? "accent" : "outline"}>
-                {isBuiltinPersonalNotif ? "个人免部署" : "组织托管"}
-              </Badge>
-            )}
-          </div>
-        }
-        topRight={statusBadge}
-      />
-
-      <div className="flex flex-1 flex-col justify-between gap-3 p-(--sc-pad-panel)">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <button
-                type="button"
-                onClick={() => onOpenDetail("readme")}
-                className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:underline"
-              >
-                {item.displayName}
-              </button>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <span>{item.publisher}</span>
-                <span>·</span>
-                <span>
-                  {item.installedFromUrl
-                    ? "自定义目录"
-                    : item.sourceTier === "official"
-                      ? "官方"
-                      : "第三方"}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-              <span className="text-xs text-muted-foreground">{powerSwitch.label}</span>
-              <Switch
-                size="sm"
-                checked={powerSwitch.checked}
-                disabled={powerSwitch.disabled}
-                aria-label={`开关：${item.displayName}`}
-                title={powerSwitch.title}
-                onCheckedChange={powerSwitch.onToggle}
-              />
-            </div>
-          </div>
-
-          <p className="m-0 line-clamp-3 text-xs text-muted-foreground">{item.summary}</p>
-
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {item.capabilities.slice(0, 3).map((cap) => (
-              <Badge key={cap} variant="default">
-                {cap}
-              </Badge>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <span className="font-mono text-xs text-muted-foreground">v{item.version}</span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              aria-label={`README：${item.displayName}`}
-              onClick={() => onOpenDetail("readme")}
-            >
-              <Icon name="book" size={12} />
-              详情
-            </Button>
-            {usageAction}
-          </div>
-        </div>
-      </div>
-    </article>
   );
 }
 

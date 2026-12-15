@@ -25,7 +25,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/t
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Icon, type IconName } from "@/components/ui/Icon";
+import { Icon } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
@@ -66,15 +66,6 @@ const CATEGORY_LABELS: Record<PluginCategory, string> = {
   inference: "推理模型",
   trainer: "训练框架",
   format_adapter: "数据格式",
-};
-
-const CATEGORY_ICONS: Record<PluginCategory, IconName> = {
-  ui_theme: "brush",
-  workbench_preset: "slidersHorizontal",
-  notification_channel: "bell",
-  inference: "bot",
-  trainer: "listStart",
-  format_adapter: "layers",
 };
 
 function ColorSwatch({ hex }: { hex: string }) {
@@ -706,11 +697,6 @@ export function PluginDetailView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Icon
-                name={CATEGORY_ICONS[item.category]}
-                size={20}
-                className="shrink-0 text-foreground"
-              />
               <h1 className="m-0 text-heading font-semibold text-foreground">{item.displayName}</h1>
               <span className="font-mono text-xs text-muted-foreground">v{item.version}</span>
               {statusBadge}
