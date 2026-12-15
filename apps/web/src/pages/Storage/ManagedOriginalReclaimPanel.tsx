@@ -578,7 +578,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
                       </p>
                     )}
                     {item.delete_started && !item.absence_proven && (
-                      <p className="text-xs leading-relaxed text-status-warning">
+                      <p className="text-xs leading-relaxed text-status-caution">
                         可能已经发出 DELETE，尚未证明准确版本缺失；迟到应答和物理责任需继续保留。
                       </p>
                     )}
@@ -713,7 +713,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
               预演于 {date(review.receipt.measured_at)} · 有效至 {date(review.receipt.expires_at)}
             </p>
             {!review.receipt.eligible && (
-              <p className="text-xs leading-relaxed text-status-warning">
+              <p className="text-xs leading-relaxed text-status-caution">
                 当前准确版本不满足回收条件，未创建任务或发出删除。
               </p>
             )}
@@ -745,7 +745,7 @@ function ReclaimOwner({ retirementId, onDenied }: Props) {
               </>
             )}
             {expired && (
-              <p role="alert" className="text-xs text-status-warning">
+              <p role="alert" className="text-xs text-status-caution">
                 预演已过期，请返回重新预览。
               </p>
             )}

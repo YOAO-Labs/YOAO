@@ -31,6 +31,7 @@ export function Page({ layout = "flow", width = "standard", className, ...rest }
 
 export interface PageHeaderProps {
   title: string;
+  headingId?: string;
   description?: ReactNode;
   hints?: readonly InfoHintItem[];
   meta?: ReactNode;
@@ -41,6 +42,7 @@ export interface PageHeaderProps {
 
 export function PageHeader({
   title,
+  headingId,
   description,
   hints,
   meta,
@@ -56,6 +58,7 @@ export function PageHeader({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h1
+            id={headingId}
             ref={headingRef}
             tabIndex={headingRef ? -1 : undefined}
             className="text-heading font-semibold"

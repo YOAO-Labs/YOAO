@@ -22,7 +22,8 @@ describe("dataset filter training handoff", () => {
       filter: filters,
       error: "",
     });
-    expect([...url.searchParams.keys()].sort()).toEqual(["dataset_filter", "dataset_id", "tab"]);
+    expect(url.pathname).toBe("/projects/project/learning/data");
+    expect([...url.searchParams.keys()].sort()).toEqual(["dataset_filter", "dataset_id"]);
     expect(
       new URL(datasetTrainingPath("project", id), "http://localhost").searchParams.has(
         "dataset_filter",

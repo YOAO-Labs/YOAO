@@ -572,7 +572,7 @@ export function PluginInferenceRuntimeSection({
                     boundProjects.map((project) => (
                       <Link
                         key={project.project_id}
-                        to={`/projects/${encodeURIComponent(project.project_id)}/settings?section=ml-backends`}
+                        to={`/projects/${encodeURIComponent(project.project_id)}/settings/ml-backends`}
                         className="inline-flex items-center gap-1 text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       >
                         <Icon name="folder" size={12} className="text-muted-foreground" />

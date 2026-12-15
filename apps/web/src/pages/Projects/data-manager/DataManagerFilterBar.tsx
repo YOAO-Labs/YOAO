@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { DataManagerFilterField } from "@/api/taskViews";
-import { FilterBar } from "@/components/filters/FilterBar";
+import { FilterBar, FilterFieldPicker } from "@/components/filters/FilterBar";
 import type { FilterChip, QuickFilter } from "@/lib/filters/types";
 
 export interface DataManagerFilterChip {
@@ -15,6 +15,24 @@ export interface DataManagerFilterChip {
 
 export type DataManagerQuickFilter = QuickFilter;
 
+export function DataManagerFilterTrigger({
+  fields,
+  count,
+  onAdd,
+}: {
+  fields: DataManagerFilterField[];
+  count?: number;
+  onAdd: (field: DataManagerFilterField) => void;
+}) {
+  return (
+    <FilterFieldPicker
+      fields={fields}
+      count={count}
+      onAdd={(field) => onAdd(field as DataManagerFilterField)}
+    />
+  );
+}
+
 export function DataManagerFilterBar({
   fields,
   chips,
@@ -22,6 +40,7 @@ export function DataManagerFilterBar({
   onAdd,
   onClear,
   hasConditions,
+  showAddTrigger = true,
 }: {
   fields: DataManagerFilterField[];
   chips: DataManagerFilterChip[];
@@ -29,6 +48,7 @@ export function DataManagerFilterBar({
   onAdd: (field: DataManagerFilterField) => void;
   onClear: () => void;
   hasConditions?: boolean;
+  showAddTrigger?: boolean;
 }) {
   return (
     <FilterBar
@@ -39,6 +59,7 @@ export function DataManagerFilterBar({
       onClear={onClear}
       clearLabel="清除条件"
       hasConditions={hasConditions}
+      showAddTrigger={showAddTrigger}
     />
   );
 }

@@ -68,8 +68,33 @@ const StoragePage = lazy(() =>
 const ProjectSettingsPage = lazy(() =>
   import("@/pages/Projects/ProjectSettingsPage").then((m) => ({ default: m.ProjectSettingsPage })),
 );
+const ProjectSettingsRoute = lazy(() =>
+  import("@/pages/Projects/ProjectSettingsRoute").then((m) => ({
+    default: m.ProjectSettingsRoute,
+  })),
+);
 const ProjectLearningPage = lazy(() =>
-  import("@/pages/Projects/ProjectLearningPage").then((m) => ({ default: m.ProjectLearningPage })),
+  import("@/pages/Projects/ProjectLearningRoute").then((m) => ({ default: m.ProjectLearningPage })),
+);
+const ProjectLearningExperimentsPage = lazy(() =>
+  import("@/pages/Projects/ProjectLearningExperimentsPage").then((m) => ({
+    default: m.ProjectLearningExperimentsPage,
+  })),
+);
+const ProjectLearningDataPage = lazy(() =>
+  import("@/pages/Projects/ProjectLearningDataPage").then((m) => ({
+    default: m.ProjectLearningDataPage,
+  })),
+);
+const ProjectLearningModelsPage = lazy(() =>
+  import("@/pages/Projects/ProjectLearningModelsPage").then((m) => ({
+    default: m.ProjectLearningModelsPage,
+  })),
+);
+const ProjectLearningAutomationPage = lazy(() =>
+  import("@/pages/Projects/ProjectLearningAutomationPage").then((m) => ({
+    default: m.ProjectLearningAutomationPage,
+  })),
 );
 const TrainingCreatePage = lazy(() =>
   import("@/pages/Training/TrainingCreatePage").then((m) => ({ default: m.TrainingCreatePage })),
@@ -124,6 +149,21 @@ const ProjectDataManagerPage = lazy(() =>
     default: m.ProjectDataManagerPage,
   })),
 );
+const ProjectDataManagerRoute = lazy(() =>
+  import("@/pages/Projects/ProjectDataManagerRoute").then((m) => ({
+    default: m.ProjectDataManagerRoute,
+  })),
+);
+const ProjectDataManagerOverviewPage = lazy(() =>
+  import("@/pages/Projects/ProjectDataManagerOverviewPage").then((m) => ({
+    default: m.ProjectDataManagerOverviewPage,
+  })),
+);
+const ProjectDataManagerMembersPage = lazy(() =>
+  import("@/pages/Projects/ProjectDataManagerMembersPage").then((m) => ({
+    default: m.ProjectDataManagerMembersPage,
+  })),
+);
 const ProjectTemplatesPage = lazy(() =>
   import("@/pages/ProjectTemplates/ProjectTemplatesPage").then((m) => ({
     default: m.ProjectTemplatesPage,
@@ -136,8 +176,28 @@ const BugsPage = lazy(() => import("@/pages/Bugs/BugsPage").then((m) => ({ defau
 const BugReportDrawer = lazy(() =>
   import("@/components/bugreport/BugReportDrawer").then((m) => ({ default: m.BugReportDrawer })),
 );
-const SettingsPage = lazy(() =>
-  import("@/pages/Settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+const SettingsRoute = lazy(() =>
+  import("@/pages/Settings/SettingsRoute").then((m) => ({ default: m.SettingsRoute })),
+);
+const SettingsProfilePage = lazy(() =>
+  import("@/pages/Settings/SettingsProfilePage").then((m) => ({
+    default: m.SettingsProfilePage,
+  })),
+);
+const SettingsApiKeysPage = lazy(() =>
+  import("@/pages/Settings/SettingsApiKeysPage").then((m) => ({
+    default: m.SettingsApiKeysPage,
+  })),
+);
+const SettingsNotificationsPage = lazy(() =>
+  import("@/pages/Settings/SettingsNotificationsPage").then((m) => ({
+    default: m.SettingsNotificationsPage,
+  })),
+);
+const SettingsSystemPage = lazy(() =>
+  import("@/pages/Settings/SettingsSystemPage").then((m) => ({
+    default: m.SettingsSystemPage,
+  })),
 );
 const PluginMarketPage = lazy(() =>
   import("@/pages/PluginMarket/PluginMarketPage").then((m) => ({ default: m.PluginMarketPage })),
@@ -409,7 +469,11 @@ export function App() {
             </RequireAuth>
           }
         >
-          <Route index element={<ProjectDataManagerPage />} />
+          <Route index element={<ProjectDataManagerRoute />} />
+          <Route path="overview" element={<ProjectDataManagerOverviewPage />} />
+          <Route path="data" element={<ProjectDataManagerPage />} />
+          <Route path="members" element={<ProjectDataManagerMembersPage />} />
+          <Route path="*" element={<Navigate replace to="data" />} />
         </Route>
 
         <Route
@@ -556,12 +620,52 @@ export function App() {
             path="/settings"
             element={
               <RequirePagePermission pageKey="settings">
-                <SettingsPage />
+                <SettingsRoute />
+              </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/settings/profile"
+            element={
+              <RequirePagePermission pageKey="settings">
+                <SettingsProfilePage />
+              </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/settings/apikeys"
+            element={
+              <RequirePagePermission pageKey="settings">
+                <SettingsApiKeysPage />
+              </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/settings/notifications"
+            element={
+              <RequirePagePermission pageKey="settings">
+                <SettingsNotificationsPage />
+              </RequirePagePermission>
+            }
+          />
+          <Route
+            path="/settings/system"
+            element={
+              <RequirePagePermission pageKey="settings">
+                <SettingsSystemPage />
               </RequirePagePermission>
             }
           />
           <Route
             path="/projects/:id/settings"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectSettingsRoute />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/settings/:section"
             element={
               <RequireProjectAccess capability="project.manage">
                 <ProjectSettingsPage />
@@ -641,6 +745,14 @@ export function App() {
             }
           />
           <Route
+            path="/projects/:id/learning/experiments"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectLearningExperimentsPage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
             path="/projects/:id/learning/data/:datasetId"
             element={
               <RequireProjectAccess capability="project.manage">
@@ -649,10 +761,34 @@ export function App() {
             }
           />
           <Route
+            path="/projects/:id/learning/data"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectLearningDataPage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
             path="/projects/:id/learning/models/:modelId"
             element={
               <RequireProjectAccess capability="project.manage">
                 <TrainingModelPage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/learning/models"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectLearningModelsPage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/learning/automation"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectLearningAutomationPage />
               </RequireProjectAccess>
             }
           />

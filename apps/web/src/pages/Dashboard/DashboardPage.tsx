@@ -100,7 +100,7 @@ export function DashboardPage() {
     return currentUser.role === "project_admin" && p.owner_id === currentUser.id;
   };
 
-  const onSettings = (p: ProjectResponse) => navigate(`/projects/${p.id}/settings`);
+  const onSettings = (p: ProjectResponse) => navigate(`/projects/${p.id}/settings/general`);
 
   const openWizard = () => {
     const next = new URLSearchParams(searchParams);

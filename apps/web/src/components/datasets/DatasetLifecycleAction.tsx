@@ -237,7 +237,7 @@ function LifecycleOwner({ dataset, onApplied }: Props) {
               。确认时重新检查权限、状态与关系。
             </p>
             {(expired || stale) && (
-              <p role="status" className="text-xs text-status-warning">
+              <p role="status" className="text-xs text-status-caution">
                 {expired ? "预览已过期，请重新预览。" : "确认已失效，请重新预览后再提交。"}
               </p>
             )}

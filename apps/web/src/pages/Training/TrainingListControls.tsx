@@ -77,9 +77,9 @@ export function trainingListPath(
     "data_page",
     "data_baseline",
     "data_change",
+    "tab",
   ].forEach((key) => next.delete(key));
-  next.set("tab", kind === "experiments" ? "training" : kind);
-  return `/projects/${projectId}/learning?${next}`;
+  return `/projects/${projectId}/learning/${kind}${next.size ? `?${next}` : ""}`;
 }
 
 export function trainingRecordPath(
@@ -121,8 +121,8 @@ export function TrainingListControls({
   const searchLabel = kind === "实验" ? "搜索实验名称或基础权重" : `搜索${kind}名称`;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {kind === "实验" && (
           <SegmentedControl
             aria-label="实验任务筛选"
@@ -136,13 +136,14 @@ export function TrainingListControls({
         )}
         {children}
       </div>
-      <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
         <SearchInput
           ariaLabel={searchLabel}
           placeholder={searchLabel}
           value={filters.q}
           onChange={(value) => onChange({ q: value })}
-          width={240}
+          width=""
+          className="min-w-0 flex-1 sm:w-60 sm:flex-none"
         />
         <FilterPanel
           open={filterOpen}

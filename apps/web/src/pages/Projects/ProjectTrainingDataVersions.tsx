@@ -90,6 +90,8 @@ export function ProjectTrainingDataVersions({
   taskFilter,
   hasExtraFilters = false,
   showTask = false,
+  onPrepare,
+  prepareDisabled = false,
 }: {
   items: TrainingDatasetSummary[];
   total?: number | null;
@@ -111,6 +113,8 @@ export function ProjectTrainingDataVersions({
   taskFilter?: ReactNode;
   hasExtraFilters?: boolean;
   showTask?: boolean;
+  onPrepare?: () => void;
+  prepareDisabled?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const infinite = useVirtualInfiniteList({
@@ -136,11 +140,10 @@ export function ProjectTrainingDataVersions({
     "操作",
   ];
 
+  const hasFilter = hasExtraFilters || Object.values(filters).some(Boolean);
+
   return (
-    <section
-      aria-label="数据版本"
-      className="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
-    >
+    <section aria-label="数据版本" className="min-w-0">
       <TrainingListControls
         kind="数据版本"
         filters={filters}
@@ -151,149 +154,158 @@ export function ProjectTrainingDataVersions({
       >
         {taskFilter}
       </TrainingListControls>
-      {loading && <TrainingLoading label="正在加载数据版本…" />}
-      {error && items.length === 0 && (
-        <div className="p-3">
-          <TrainingError message={error} onRetry={onRetry} />
-        </div>
-      )}
-      {!loading && (items.length > 0 || !error) && (
-        <VirtualTableViewport
-          items={items}
-          getItemKey={getItemKey}
-          columnCount={columnLabels.length}
-          estimateSize={56}
-          pinnedKey={selectedId}
-          tableAriaLabel="训练数据版本列表"
-          tableAriaBusy={loading || isFetchingNextPage}
-          className="max-h-[65vh] border-t border-border"
-          tableClassName={listStyles.table}
-          scrollElementRef={scrollRef}
-          sentinelRef={infinite.sentinelRef}
-          onVisibleRangeChange={infinite.handleVisibleRange}
-          header={
-            <tr className="bg-muted/40 text-xs text-muted-foreground">
-              {columnLabels.map((label) => (
-                <th key={label} scope="col" className="px-4 py-3 font-medium">
-                  {label}
-                </th>
-              ))}
-            </tr>
-          }
-          renderRow={(version) => {
-            const building = ["pending", "running"].includes(version.status);
-            const samples = version.summary?.samples ?? version.summary?.eligible;
-            return (
-              <tr
-                key={version.id}
-                aria-selected={selectedId === version.id}
-                className="hover:bg-muted/30 aria-selected:bg-selected"
-              >
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    {version.version_ordinal != null && (
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        V{version.version_ordinal}
-                      </span>
-                    )}
-                    <Link
-                      aria-label={`查看详情：${version.name}`}
-                      title={version.name}
-                      className="max-w-64 truncate rounded-sm text-left font-medium text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground"
-                      to={href(version.id)}
-                    >
-                      {version.name}
-                    </Link>
-                  </div>
-                  {version.error_message && (
-                    <p className="mt-1 max-w-64 text-xs text-status-danger">
-                      <CopyableError message={version.error_message} truncate />
-                    </p>
-                  )}
-                </td>
-                {showTask && (
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {version.task ? (TASKS[version.task]?.label ?? version.task) : "未识别"}
-                  </td>
-                )}
-                <td className="px-4 py-3">
-                  <Badge
-                    dot
-                    variant={
-                      version.status === "ready"
-                        ? "success"
-                        : version.status === "failed"
-                          ? "danger"
-                          : building
-                            ? "warning"
-                            : "default"
-                    }
-                  >
-                    {statuses[version.status] ?? version.status}
-                  </Badge>
-                  {building && <ProgressBar value={version.progress_pct} />}
-                </td>
-                <td className="px-4 py-3 tabular-nums">
-                  {typeof samples === "number" ? samples : "—"}
-                </td>
-                <td className="px-4 py-3 tabular-nums">{version.class_count ?? "—"}</td>
-                <td className="px-4 py-3 tabular-nums text-muted-foreground">
-                  {version.size_bytes == null
-                    ? "—"
-                    : `${(version.size_bytes / 1024 / 1024).toFixed(1)} MB`}
-                </td>
-                <td className="px-4 py-3 tabular-nums text-muted-foreground">
-                  <time dateTime={version.created_at}>
-                    {new Date(version.created_at).toLocaleString("zh-CN")}
-                  </time>
-                </td>
-                <td className="px-4 py-3">
-                  <ProjectTrainingDataActions
-                    version={version}
-                    pending={pending}
-                    onAction={onAction}
-                  />
-                </td>
-              </tr>
-            );
-          }}
-          empty={
-            !error ? (
+      <div className={listStyles.surface}>
+        {loading && <TrainingLoading label="正在加载数据版本…" />}
+        {error && items.length === 0 && (
+          <div className="p-3">
+            <TrainingError message={error} onRetry={onRetry} />
+          </div>
+        )}
+        {!loading && (items.length > 0 || !error) && (
+          <VirtualTableViewport
+            items={items}
+            getItemKey={getItemKey}
+            columnCount={columnLabels.length}
+            estimateSize={56}
+            pinnedKey={selectedId}
+            tableAriaLabel="训练数据版本列表"
+            tableAriaBusy={loading || isFetchingNextPage}
+            className="max-h-[65vh]"
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={infinite.sentinelRef}
+            onVisibleRangeChange={infinite.handleVisibleRange}
+            header={
               <tr>
-                <td colSpan={columnLabels.length}>
-                  <div className="flex items-center gap-3 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-xs">
-                    <Database
-                      aria-hidden="true"
-                      className="size-5 shrink-0 text-muted-foreground"
-                    />
-                    <div>
-                      <h3 className="font-medium">
-                        {Object.values(filters).some(Boolean)
-                          ? "没有符合条件的数据版本"
-                          : "尚无训练数据版本"}
-                      </h3>
-                      <p className="mt-1 text-muted-foreground">
-                        调整筛选，或准备新版本以冻结当前项目的训练与验证数据。
-                      </p>
-                    </div>
-                  </div>
-                </td>
+                {columnLabels.map((label) => (
+                  <th key={label} scope="col">
+                    {label}
+                  </th>
+                ))}
               </tr>
-            ) : undefined
-          }
-          footer={
-            <VirtualListFooter
-              loadedCount={items.length}
-              total={total}
-              hasNextPage={hasNextPage}
-              isFetchingNextPage={isFetchingNextPage}
-              isFetchNextPageError={isFetchNextPageError}
-              onRetryNextPage={onFetchNextPage}
-              onLoadMore={onFetchNextPage}
-            />
-          }
-        />
-      )}
+            }
+            renderRow={(version) => {
+              const building = ["pending", "running"].includes(version.status);
+              const samples = version.summary?.samples ?? version.summary?.eligible;
+              return (
+                <tr key={version.id} aria-selected={selectedId === version.id}>
+                  <td>
+                    <div className="flex items-center gap-2">
+                      {version.version_ordinal != null && (
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          V{version.version_ordinal}
+                        </span>
+                      )}
+                      <Link
+                        title={version.name}
+                        className="max-w-64 truncate rounded-sm text-left font-medium text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground"
+                        to={href(version.id)}
+                      >
+                        {version.name}
+                      </Link>
+                    </div>
+                    {version.error_message && (
+                      <p className="mt-1 max-w-64 text-xs text-status-danger">
+                        <CopyableError message={version.error_message} truncate />
+                      </p>
+                    )}
+                  </td>
+                  {showTask && (
+                    <td className="whitespace-nowrap text-muted-foreground">
+                      {version.task ? (TASKS[version.task]?.label ?? version.task) : "未识别"}
+                    </td>
+                  )}
+                  <td className="whitespace-nowrap">
+                    <Badge
+                      dot
+                      variant={
+                        version.status === "ready"
+                          ? "success"
+                          : version.status === "failed"
+                            ? "danger"
+                            : building
+                              ? "warning"
+                              : "default"
+                      }
+                    >
+                      {statuses[version.status] ?? version.status}
+                    </Badge>
+                    {building && <ProgressBar value={version.progress_pct} />}
+                  </td>
+                  <td className="whitespace-nowrap tabular-nums">
+                    {typeof samples === "number" ? samples : "—"}
+                  </td>
+                  <td className="whitespace-nowrap tabular-nums">{version.class_count ?? "—"}</td>
+                  <td className="whitespace-nowrap tabular-nums text-muted-foreground">
+                    {version.size_bytes == null
+                      ? "—"
+                      : `${(version.size_bytes / 1024 / 1024).toFixed(1)} MB`}
+                  </td>
+                  <td className="whitespace-nowrap tabular-nums text-muted-foreground">
+                    <time dateTime={version.created_at}>
+                      {new Date(version.created_at).toLocaleString("zh-CN", { hour12: false })}
+                    </time>
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <ProjectTrainingDataActions
+                      version={version}
+                      pending={pending}
+                      onAction={onAction}
+                    />
+                  </td>
+                </tr>
+              );
+            }}
+            empty={
+              !error ? (
+                <tr>
+                  <td colSpan={columnLabels.length}>
+                    <div className="flex flex-col items-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+                      <Database aria-hidden="true" className="mb-3 size-6 text-muted-foreground" />
+                      <h3 className="text-sm font-medium">
+                        {hasFilter ? "没有符合条件的数据版本" : "尚无训练数据版本"}
+                      </h3>
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        {hasFilter
+                          ? "调整筛选条件，或重置后查看全部数据版本。"
+                          : "冻结当前项目的训练与验证数据后，即可用于创建训练实验。"}
+                      </p>
+                      {hasFilter ? (
+                        <Button size="sm" variant="ghost" className="mt-3" onClick={onReset}>
+                          重置筛选
+                        </Button>
+                      ) : (
+                        onPrepare && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="mt-3"
+                            disabled={prepareDisabled}
+                            onClick={onPrepare}
+                          >
+                            准备新版本
+                          </Button>
+                        )
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ) : undefined
+            }
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total}
+                hasNextPage={hasNextPage}
+                isFetchingNextPage={isFetchingNextPage}
+                isFetchNextPageError={isFetchNextPageError}
+                onRetryNextPage={onFetchNextPage}
+                onLoadMore={onFetchNextPage}
+              />
+            }
+          />
+        )}
+      </div>
     </section>
   );
 }

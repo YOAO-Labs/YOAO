@@ -212,7 +212,7 @@ function ReclamationOwner() {
             </p>
             {(data.counts.unknown_training_versions > 0 ||
               data.counts.unknown_active_learning_rounds > 0) && (
-              <p className="text-xs leading-relaxed text-status-warning">
+              <p className="text-xs leading-relaxed text-status-caution">
                 无法完整解析的训练快照 {data.counts.unknown_training_versions} 份、主动学习历史{" "}
                 {data.counts.unknown_active_learning_rounds} 份，相关保留证据不能视为零。
               </p>

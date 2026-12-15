@@ -1983,10 +1983,7 @@ describe("PluginMarketPage", () => {
     expect(screen.getByText("observe")).toBeInTheDocument();
 
     const projectLink = screen.getByRole("link", { name: /城市道路质检/ });
-    expect(projectLink).toHaveAttribute(
-      "href",
-      "/projects/proj-road-1/settings?section=ml-backends",
-    );
+    expect(projectLink).toHaveAttribute("href", "/projects/proj-road-1/settings/ml-backends");
 
     expect(screen.getByText(/GPU 资源「gpu-node-a」存在告警/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /卸载模型/ })).toBeDisabled();

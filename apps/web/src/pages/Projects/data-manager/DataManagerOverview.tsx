@@ -317,20 +317,7 @@ export function DataManagerProjectOverview({
 
   return (
     <ScrollArea className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto pb-4">
-      <section aria-labelledby="data-manager-overview-title">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
-            <h2 id="data-manager-overview-title" className="text-sm font-semibold">
-              项目概览
-            </h2>
-            <InfoHint
-              kind="help"
-              label="查看项目概览说明"
-              content="当前项目可见任务快照；点击指标卡片可直接进入对应数据集合。"
-            />
-          </div>
-          <Badge variant="outline">当前快照</Badge>
-        </div>
+      <section aria-label="项目概览指标">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {summaryQ.isLoading ? (
             Array.from({ length: 4 }, (_, index) => (

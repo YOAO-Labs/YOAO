@@ -16,24 +16,39 @@ const SETTINGS_SECTIONS = [
 ] as const;
 
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export type ProjectSettingsSectionKey = SettingsSection["key"];
+
+const VALID_SECTION_KEYS = new Set<string>(SETTINGS_SECTIONS.map((section) => section.key));
+
+export function normalizeProjectSettingsSection(
+  raw: string | null | undefined,
+): ProjectSettingsSectionKey | undefined {
+  if (!raw) return undefined;
+  const mapped =
+    raw === "attributes" ? "classes" : raw === "owner" || raw === "danger" ? "general" : raw;
+  return VALID_SECTION_KEYS.has(mapped) ? (mapped as ProjectSettingsSectionKey) : undefined;
+}
+
+export function extractProjectSettingsSectionFromPathname(pathname: string): string | undefined {
+  const match = pathname.match(/^\/projects\/[^/]+\/settings\/([^/]+)\/?$/);
+  return match?.[1];
+}
 
 export function getProjectSettingsNavigation(
   project: ProjectResponse,
   _canChangeOwner: boolean,
   search: string,
+  pathname = "",
 ) {
   const sections = SETTINGS_SECTIONS.filter(({ key }) => {
     if (key === "video-sampling") return project.data_type === "video";
     if (key === "annotation-guide") return ANNOTATION_GUIDE_UI_ENABLED;
     return true;
   });
-  const requested = new URLSearchParams(search).get("section");
-  const key =
-    requested === "attributes"
-      ? "classes"
-      : requested === "owner" || requested === "danger"
-        ? "general"
-        : requested;
+  const requested =
+    extractProjectSettingsSectionFromPathname(pathname) ??
+    new URLSearchParams(search).get("section");
+  const key = normalizeProjectSettingsSection(requested);
   return {
     sections,
     selected: sections.find((section) => section.key === key) ?? SETTINGS_SECTIONS[0],
@@ -42,12 +57,13 @@ export function getProjectSettingsNavigation(
 
 export function projectSettingsSectionUrl(
   projectId: string,
-  key: SettingsSection["key"],
+  key: ProjectSettingsSectionKey,
   current?: { search: string; hash: string },
 ) {
   const params = new URLSearchParams(current?.search);
-  params.set("section", key);
-  return `/projects/${projectId}/settings?${params}${current?.hash ?? ""}`;
+  params.delete("section");
+  const query = params.toString();
+  return `/projects/${projectId}/settings/${key}${query ? `?${query}` : ""}${current?.hash ?? ""}`;
 }
 
 const WORKBENCH_ENTRIES = [

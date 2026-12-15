@@ -62,5 +62,5 @@ export function validatedLineageOrigin(projectId: string, value: string | null) 
 }
 
 export function lineageReturn(projectId: string, value: string | null) {
-  return validatedLineageOrigin(projectId, value) ?? `/projects/${projectId}/learning?tab=models`;
+  return validatedLineageOrigin(projectId, value) ?? `/projects/${projectId}/learning/models`;
 }

@@ -227,7 +227,7 @@ export function AdminPeoplePage() {
         actions={
           <>
             {project && (
-              <Button onClick={() => navigate(`/projects/${project}/data-manager?section=members`)}>
+              <Button onClick={() => navigate(`/projects/${project}/data-manager/members`)}>
                 项目成员看板
               </Button>
             )}

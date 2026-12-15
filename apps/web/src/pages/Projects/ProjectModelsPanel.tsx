@@ -29,12 +29,14 @@ import {
   type TrainedModelOut,
 } from "@/api/trainedModels";
 import { Plus } from "lucide-react";
+import { PageHeader } from "@/components/layout/Page";
+import { Input } from "@/components/shadcn/ui/input";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { TrainingError, TrainingLoading } from "../Training/TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { buttonVariants } from "@/components/shadcn/ui/button";
 import { NativeSelect } from "@/components/ui/NativeSelect";
-import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
+import { LineageOriginLink } from "../Training/LineageOriginLink";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "../Training/trainingViewOwner";
@@ -51,7 +53,7 @@ import { trainingRecordPath, useTrainingListFilters } from "../Training/Training
 import { metricLabel, trainingTaskLabel, trainingTaskOf } from "../Training/trainingPresentation";
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
+  "h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
 const states: Record<string, string> = {
   checking: "检查中",
   ready: "加载与试用通过",
@@ -344,7 +346,7 @@ function ModelsContent({
   const updateModelParams = (values: Record<string, string | undefined>) =>
     setParams((previous) => {
       const next = new URLSearchParams(previous);
-      next.set("tab", "models");
+      next.delete("tab");
       Object.entries(values).forEach(([key, value]) =>
         value === undefined ? next.delete(key) : next.set(key, value),
       );
@@ -796,8 +798,8 @@ function ModelsContent({
   return (
     <section aria-labelledby={modelsTitleId}>
       {mode === "list" && (
-        <ProjectLearningSectionHeader
-          id={modelsTitleId}
+        <PageHeader
+          headingId={modelsTitleId}
           title="模型与发布"
           description="管理项目候选模型与默认预标选择。"
           hints={[
@@ -810,27 +812,16 @@ function ModelsContent({
           ]}
           actions={
             <>
+              <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
               <Button
                 ref={registrationButton}
                 variant="primary"
                 size="sm"
                 onClick={() => setRegistrationOpen(true)}
               >
-                <Plus aria-hidden="true" />
+                <Plus aria-hidden="true" className="size-3.5" />
                 从训练结果添加模型
               </Button>
-              <Link
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-                to={`/projects/${projectId}/learning/active-learning`}
-              >
-                主动学习人工选样
-              </Link>
-              <Link
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-                to={`/projects/${projectId}/learning/evaluations`}
-              >
-                逐样本评估与误差复查
-              </Link>
             </>
           }
         />
@@ -856,83 +847,93 @@ function ModelsContent({
         </p>
       )}
       {mode === "list" && (
-        <ProjectModelList
-          projectId={projectId}
-          filters={filters}
-          onChange={update}
-          onReset={() => {
-            updateModelParams({
-              archive: undefined,
-              model_page: undefined,
-              ...Object.fromEntries(Object.keys(filters).map((key) => [`model_${key}`, undefined])),
-              model_task: "all",
-            });
-          }}
-          archive={archive}
-          onArchive={(value) => updateModelParams({ archive: value, model_page: undefined })}
-          items={modelItems}
-          total={modelTotal}
-          loading={models.isLoading}
-          error={models.error?.message}
-          onRetry={() => void models.refetch()}
-          hasNextPage={Boolean(models.hasNextPage)}
-          isFetchingNextPage={models.isFetchingNextPage}
-          isFetchNextPageError={models.isFetchNextPageError}
-          onFetchNextPage={() => void models.fetchNextPage()}
-          resetKey={modelResetKey}
-          params={params}
-          task={selectedTask}
-          taskFilter={
-            <NativeSelect
-              aria-label="模型与发布任务"
-              value={selectedTask}
-              onChange={(event) =>
-                updateModelParams({
-                  model_task: event.target.value,
-                  model_page: undefined,
-                  register_run: undefined,
-                  register_attempt: undefined,
-                })
-              }
-            >
-              <option value="all">全部类型</option>
-              <option value="detect" disabled={!!taskClasses && !taskClasses.detect}>
-                目标检测
-              </option>
-              <option value="segment" disabled={!!taskClasses && !taskClasses.segment}>
-                实例分割
-              </option>
-            </NativeSelect>
-          }
-          defaultPreannotation={
-            selectedTask === "all"
-              ? undefined
-              : {
-                  modelId: current?.model_version_id,
-                  loading: releases.isLoading,
-                  pending: publish.isPending || !releases.data || !!releases.error,
-                  onDisable: (modelId) => {
-                    if (current?.model_version_id === modelId)
-                      publish.mutate({ view: captureView(), modelId: null, deploymentId: null });
-                  },
-                }
-          }
-          onRegister={() => setRegistrationOpen(true)}
-          onSetDefault={(modelId, trigger) => {
-            publicationTrigger.current = trigger;
-            setPublicationModelId(modelId);
-          }}
-        >
+        <>
+          <ProjectModelList
+            projectId={projectId}
+            filters={filters}
+            onChange={update}
+            onReset={() => {
+              updateModelParams({
+                archive: undefined,
+                model_page: undefined,
+                ...Object.fromEntries(
+                  Object.keys(filters).map((key) => [`model_${key}`, undefined]),
+                ),
+                model_task: "all",
+              });
+            }}
+            archive={archive}
+            onArchive={(value) => updateModelParams({ archive: value, model_page: undefined })}
+            items={modelItems}
+            total={modelTotal}
+            loading={models.isLoading}
+            error={models.error?.message}
+            onRetry={() => void models.refetch()}
+            hasNextPage={Boolean(models.hasNextPage)}
+            isFetchingNextPage={models.isFetchingNextPage}
+            isFetchNextPageError={models.isFetchNextPageError}
+            onFetchNextPage={() => void models.fetchNextPage()}
+            resetKey={modelResetKey}
+            params={params}
+            task={selectedTask}
+            taskFilter={
+              <SegmentedControl
+                aria-label="模型任务筛选"
+                value={selectedTask}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  updateModelParams({
+                    model_task: value,
+                    model_page: undefined,
+                    register_run: undefined,
+                    register_attempt: undefined,
+                  });
+                }}
+              >
+                <SegmentedControlItem value="all">全部任务</SegmentedControlItem>
+                <SegmentedControlItem
+                  value="detect"
+                  disabled={!!taskClasses && !taskClasses.detect}
+                >
+                  目标检测
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  value="segment"
+                  disabled={!!taskClasses && !taskClasses.segment}
+                >
+                  实例分割
+                </SegmentedControlItem>
+              </SegmentedControl>
+            }
+            defaultPreannotation={
+              selectedTask === "all"
+                ? undefined
+                : {
+                    modelId: current?.model_version_id,
+                    loading: releases.isLoading,
+                    pending: publish.isPending || !releases.data || !!releases.error,
+                    onDisable: (modelId) => {
+                      if (current?.model_version_id === modelId)
+                        publish.mutate({ view: captureView(), modelId: null, deploymentId: null });
+                    },
+                  }
+            }
+            onRegister={() => setRegistrationOpen(true)}
+            onSetDefault={(modelId, trigger) => {
+              publicationTrigger.current = trigger;
+              setPublicationModelId(modelId);
+            }}
+          />
           {selectedTask === "all" && (
-            <p className="p-4 text-xs text-muted-foreground">
+            <p className="mt-4 text-xs text-muted-foreground">
               选择目标检测或实例分割，可使用对应默认模型预标注并查看切换记录。
             </p>
           )}
-          {mode === "list" && (current?.model_version_id || jobId) && (
-            <section aria-label="使用默认预标模型" className="p-4">
-              <h3 className="text-sm font-semibold">使用默认预标模型</h3>
+          {(current?.model_version_id || jobId) && (
+            <section aria-label="使用默认预标模型" className="mt-6 border-t border-border pt-5">
+              <h2 className="text-sm font-semibold">使用默认预标模型</h2>
               {current && (
-                <p className="mt-2 break-all text-xs text-muted-foreground">
+                <p className="mt-1.5 break-all text-xs text-muted-foreground">
                   {trainingTaskLabel(modelTask)} · {modelName(current)}
                 </p>
               )}
@@ -1003,15 +1004,15 @@ function ModelsContent({
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       已选 {selectedTasks.length} / 200
                     </span>
                   </div>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <label className="space-y-1 text-xs">
-                      已有预测
-                      <select
-                        className={inputClass}
+                  <div className="mt-3 grid max-w-xl gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-xs">
+                      <span className="font-medium text-foreground">已有预测</span>
+                      <NativeSelect
+                        wrapperClassName="w-full"
                         value={predictMode}
                         disabled={predictionRunning}
                         onChange={(event) => {
@@ -1021,12 +1022,11 @@ function ModelsContent({
                       >
                         <option value="skip_predicted">跳过已有预测</option>
                         <option value="overwrite">覆盖旧预测，保留人工标注</option>
-                      </select>
+                      </NativeSelect>
                     </label>
-                    <label className="space-y-1 text-xs">
-                      置信度阈值
-                      <input
-                        className={inputClass}
+                    <label className="flex flex-col gap-1.5 text-xs">
+                      <span className="font-medium text-foreground">置信度阈值</span>
+                      <Input
                         type="number"
                         min="0"
                         max="1"
@@ -1059,7 +1059,7 @@ function ModelsContent({
               )}
               {job.data && (
                 <div className="mt-3 text-xs" role="status">
-                  <p>
+                  <p className="tabular-nums">
                     {states[job.data.status] ?? job.data.status} · {job.data.progress_pct}%
                   </p>
                   <div className="mt-2">
@@ -1085,9 +1085,11 @@ function ModelsContent({
               )}
             </section>
           )}
-          {mode === "list" && modelTask && (
-            <details className="p-4 text-xs">
-              <summary className="cursor-pointer rounded-sm">默认预标切换记录</summary>
+          {modelTask && (
+            <details className="mt-6 border-t border-border pt-4 text-xs">
+              <summary className="cursor-pointer rounded-sm text-sm font-medium text-foreground">
+                默认预标切换记录
+              </summary>
               <VirtualListViewport
                 items={releaseItems}
                 getItemKey={(release) => release.id}
@@ -1153,7 +1155,7 @@ function ModelsContent({
               </VirtualListViewport>
             </details>
           )}
-        </ProjectModelList>
+        </>
       )}
       {mode === "list" && publicationModelId && (
         <Modal
@@ -1348,7 +1350,7 @@ function ModelsContent({
                 role="status"
                 className={cn(
                   "mt-2 text-xs leading-relaxed",
-                  canDeploy || backends.isPending ? "text-muted-foreground" : "text-status-warning",
+                  canDeploy || backends.isPending ? "text-muted-foreground" : "text-status-caution",
                 )}
               >
                 {inferenceStatus}
@@ -1421,7 +1423,7 @@ function ModelsContent({
                   )}
                   <Link
                     className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                    to={`/projects/${projectId}/settings?section=ml-backends`}
+                    to={`/projects/${projectId}/settings/ml-backends`}
                   >
                     去项目设置启用
                   </Link>
@@ -1683,7 +1685,7 @@ function ModelsContent({
               !source.data.attempts.some(
                 (attempt) => attempt.id === attemptId && attempt.status === "succeeded",
               ) && (
-                <p role="alert" className="text-xs text-status-warning">
+                <p role="alert" className="text-xs text-status-caution">
                   指定的执行记录不可用于回流，请选择成功的执行记录。
                 </p>
               )}
@@ -1694,7 +1696,7 @@ function ModelsContent({
               </p>
             )}
             {source.data && !registrationMatchesTask && (
-              <p role="alert" className="text-xs text-status-warning">
+              <p role="alert" className="text-xs text-status-caution">
                 来源实验任务与当前模型任务不同，请切换任务后重新选择。
               </p>
             )}

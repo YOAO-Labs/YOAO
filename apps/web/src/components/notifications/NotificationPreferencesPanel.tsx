@@ -343,7 +343,7 @@ export function NotificationPreferencesPanel({ filterQuery }: { filterQuery?: st
                 <span
                   className={
                     ch.status !== "active"
-                      ? "text-status-warning"
+                      ? "text-status-caution"
                       : ch.verified_at
                         ? "text-status-positive"
                         : "text-muted-foreground"

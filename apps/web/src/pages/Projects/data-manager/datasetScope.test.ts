@@ -33,7 +33,7 @@ describe("dataset Data Manager links", () => {
 
   it("opens the task data section with only an explicit dataset filter", () => {
     const { url, state, issues } = parsePath(datasetDataManagerPath("project-1", datasetId));
-    expect(url.pathname).toBe("/projects/project-1/data-manager");
+    expect(url.pathname).toBe("/projects/project-1/data-manager/data");
     expect([...url.searchParams.keys()].sort()).toEqual(["filter", "lens", "view"]);
     expect(state).toMatchObject({
       lens: "tasks",

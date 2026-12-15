@@ -461,7 +461,7 @@ function InviteAcceptedPanel({ acceptance }: { acceptance?: InvitationAcceptance
       ? `/projects/${projectId}/review`
       : memberRole === "annotator"
         ? `/projects/${projectId}/annotate`
-        : `/projects/${projectId}/data-manager`
+        : `/projects/${projectId}/data-manager/data`
     : "/dashboard";
   const hasWork = acceptance?.next_action === "start_work";
 

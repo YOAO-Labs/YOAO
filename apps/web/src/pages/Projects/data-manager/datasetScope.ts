@@ -25,5 +25,5 @@ export function datasetDataManagerPath(
     selectedTasks: null,
     layout: "list",
   });
-  return `/projects/${encodeURIComponent(projectId)}/data-manager?${params.toString()}`;
+  return `/projects/${encodeURIComponent(projectId)}/data-manager/data?${params.toString()}`;
 }

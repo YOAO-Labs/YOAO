@@ -15,8 +15,10 @@ import {
   trainingStatusLabels as labels,
 } from "../Training/trainingPresentation";
 import { TrainingLoading, TrainingError } from "../Training/TrainingFeedback";
+import { PageHeader } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { listStyles } from "@/components/ui/listStyles";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
@@ -26,7 +28,6 @@ import {
   trainingRecordPath,
 } from "../Training/TrainingListControls";
 import { TrainingRunTable } from "./TrainingRunTable";
-import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
 
 export function ProjectTrainingPanel({
   projectId,
@@ -239,9 +240,10 @@ export function ProjectTrainingPanel({
   });
   return (
     <section aria-labelledby="training-title">
-      <ProjectLearningSectionHeader
-        id="training-title"
+      <PageHeader
+        headingId="training-title"
         title="训练实验"
+        description="管理项目训练实验，查看实时进度、指标曲线与训练产物。"
         hints={[
           {
             kind: "help",
@@ -249,11 +251,38 @@ export function ProjectTrainingPanel({
             content: "选择实验查看实时进度、指标曲线与产物；每次执行和续训独立记录。",
           },
         ]}
+        meta={
+          <>
+            <Badge
+              dot
+              variant={
+                catalog.isError
+                  ? "danger"
+                  : catalog.data?.online
+                    ? catalog.data.busy
+                      ? "warning"
+                      : "success"
+                    : "default"
+              }
+            >
+              {catalog.isLoading
+                ? "正在连接执行器…"
+                : catalog.isError
+                  ? "执行器状态读取失败"
+                  : catalog.data?.enabled
+                    ? catalog.data.online
+                      ? catalog.data.busy
+                        ? "GPU 正忙 · 新实验将排队"
+                        : "执行器在线 · 可开始训练"
+                      : "执行器离线 · 实验可排队"
+                    : "训练执行器尚未启用"}
+            </Badge>
+            <span className="text-xs text-muted-foreground">每 3 秒更新</span>
+          </>
+        }
         actions={
           <>
-            {mode === "detail" && (
-              <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
-            )}
+            <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
             <Button
               size="sm"
               onClick={() =>
@@ -262,8 +291,8 @@ export function ProjectTrainingPanel({
                 )
               }
             >
-              <GitCompareArrows className="size-3.5" />
-              比较实验
+              <GitCompareArrows aria-hidden="true" className="size-3.5" />
+              实验对比
             </Button>
             {mode === "list" ? (
               <Button
@@ -273,7 +302,7 @@ export function ProjectTrainingPanel({
                 disabled={!catalog.data?.enabled}
                 onClick={() => navigate(`/projects/${projectId}/learning/new`)}
               >
-                <Plus className="size-3.5" />
+                <Plus aria-hidden="true" className="size-3.5" />
                 新建实验
               </Button>
             ) : (
@@ -294,7 +323,7 @@ export function ProjectTrainingPanel({
                   });
                 }}
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 aria-hidden="true" className="size-3.5" />
                 删除实验
               </Button>
             )}
@@ -305,41 +334,6 @@ export function ProjectTrainingPanel({
         <p id="training-deletion-blocked" className="mb-3 text-xs text-muted-foreground">
           {deletionBlocked}
         </p>
-      )}
-      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <Badge
-          dot
-          variant={
-            catalog.isError
-              ? "danger"
-              : catalog.data?.online
-                ? catalog.data.busy
-                  ? "warning"
-                  : "success"
-                : "default"
-          }
-        >
-          {catalog.isLoading
-            ? "正在连接执行器…"
-            : catalog.isError
-              ? "执行器状态读取失败"
-              : catalog.data?.enabled
-                ? catalog.data.online
-                  ? catalog.data.busy
-                    ? "GPU 正忙 · 新实验将排队"
-                    : "执行器在线 · 可开始训练"
-                  : "执行器离线 · 实验可排队"
-                : "训练执行器尚未启用"}
-        </Badge>
-        <span>每 3 秒更新实验状态</span>
-      </div>
-      {mode === "list" && (
-        <TrainingStudyPanel
-          key={`${projectId}:${scope}:${session.owner.revision}`}
-          projectId={projectId}
-          scope={scope}
-          visible={visible}
-        />
       )}
       {error && (
         <p
@@ -362,7 +356,7 @@ export function ProjectTrainingPanel({
         </div>
       )}
       {mode === "list" ? (
-        <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+        <>
           <TrainingListControls
             kind="实验"
             filters={list.filters}
@@ -370,26 +364,34 @@ export function ProjectTrainingPanel({
             onReset={list.reset}
             statuses={labels}
           />
-          <TrainingRunTable
-            items={runItems}
-            total={runTotal}
-            loading={runs.isLoading}
-            failed={runs.isError && runItems.length === 0}
-            hasNextPage={Boolean(runs.hasNextPage)}
-            isFetchingNextPage={runs.isFetchingNextPage}
-            isFetchNextPageError={runs.isFetchNextPageError}
-            onFetchNextPage={() => void runs.fetchNextPage()}
-            resetKey={runResetKey}
-            selectedId={detailId}
-            href={(id) => trainingRecordPath(projectId, "experiments", id, params)}
+          <div className={listStyles.surface}>
+            <TrainingRunTable
+              items={runItems}
+              total={runTotal}
+              loading={runs.isLoading}
+              failed={runs.isError && runItems.length === 0}
+              hasNextPage={Boolean(runs.hasNextPage)}
+              isFetchingNextPage={runs.isFetchingNextPage}
+              isFetchNextPageError={runs.isFetchNextPageError}
+              onFetchNextPage={() => void runs.fetchNextPage()}
+              resetKey={runResetKey}
+              selectedId={detailId}
+              href={(id) => trainingRecordPath(projectId, "experiments", id, params)}
+            />
+          </div>
+          <TrainingStudyPanel
+            key={`${projectId}:${scope}:${session.owner.revision}`}
+            projectId={projectId}
+            scope={scope}
+            visible={visible}
           />
-        </div>
+        </>
       ) : (
         <div>
           {current &&
           (initialAttemptId || attemptId) &&
           !detail.data?.attempts.some((item) => item.id === selectedAttemptId) ? (
-            <p role="alert" className="p-4 text-sm text-status-warning">
+            <p role="alert" className="p-4 text-sm text-status-caution">
               指定的执行尝试不存在或不属于此实验，请明确选择其他尝试。
             </p>
           ) : current ? (
@@ -455,7 +457,7 @@ export function ProjectTrainingPanel({
                 <Button
                   size="sm"
                   className="mt-5"
-                  onClick={() => navigate(`/projects/${projectId}/learning?tab=data`)}
+                  onClick={() => navigate(`/projects/${projectId}/learning/data`)}
                 >
                   准备训练数据
                 </Button>

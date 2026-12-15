@@ -188,7 +188,7 @@ export function VideoTrackerReviewBar({
             {scopeSummary}
           </span>
           {manualCount > 0 && (
-            <span className="text-sm text-status-warning">
+            <span className="text-sm text-status-caution">
               选区含 {manualCount} 个人工关键帧，接受需确认覆盖
             </span>
           )}

@@ -774,7 +774,7 @@ function ChangeOwner({
                     。绑定或目标配置变化后需重新预览。
                   </p>
                   {(expired || stale) && (
-                    <p role="status" className="text-xs leading-relaxed text-status-warning">
+                    <p role="status" className="text-xs leading-relaxed text-status-caution">
                       {expired ? "预览已过期，请重新预览。" : "确认已失效，请重新预览后再切换。"}
                     </p>
                   )}

@@ -163,7 +163,7 @@ function MaintenanceOwner({ location }: { location: StorageLocationOut }) {
               )}
               {data.open_operations > 0 && (
                 <div className="space-y-2 text-xs leading-relaxed">
-                  <p className="text-status-warning">
+                  <p className="text-status-caution">
                     未收尾记录可能仍在执行或状态未确认。超时、作业终态和心跳失联都不能证明线程已结束。
                   </p>
                   <ul className="divide-y divide-border">
@@ -418,7 +418,7 @@ function MaintenanceActions({
               </p>
             )}
             {(expired || stale) && (
-              <p role="status" className="text-xs text-status-warning">
+              <p role="status" className="text-xs text-status-caution">
                 {expired
                   ? "预览已过期，请重新预览。"
                   : "请核对变化并重新预览，旧凭证不能继续提交。"}

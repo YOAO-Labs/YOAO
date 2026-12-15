@@ -213,7 +213,7 @@ export function TrainingPage() {
                           </div>
                           <div className="min-w-0">
                             <Link
-                              to={`/projects/${project.id}/learning?tab=training`}
+                              to={`/projects/${project.id}/learning/experiments`}
                               className="rounded-sm break-words text-sm font-semibold transition-colors hover:text-primary"
                             >
                               {project.name}
@@ -252,7 +252,7 @@ export function TrainingPage() {
                             (project.can_prepare_dataset ? (
                               <Link
                                 className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium transition-colors hover:bg-muted"
-                                to={`/projects/${project.id}/learning?tab=data`}
+                                to={`/projects/${project.id}/learning/data`}
                               >
                                 <Database className="size-3.5" />
                                 准备数据
@@ -260,14 +260,14 @@ export function TrainingPage() {
                             ) : (
                               <Link
                                 className="rounded-sm text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                                to={`/projects/${project.id}/settings`}
+                                to={`/projects/${project.id}/settings/general`}
                               >
                                 完善项目配置
                               </Link>
                             ))}
                           <Link
                             className="inline-flex items-center gap-1 rounded-md bg-muted px-3 py-2 text-xs font-medium transition-colors hover:bg-accent"
-                            to={`/projects/${project.id}/learning?tab=training`}
+                            to={`/projects/${project.id}/learning/experiments`}
                           >
                             进入项目
                             <ArrowRight className="size-3.5" />

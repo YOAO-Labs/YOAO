@@ -2407,7 +2407,7 @@ export function PluginMarketPage({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <Link
-          to="/settings?section=notifications"
+          to="/settings/notifications"
           className="text-xs text-foreground underline underline-offset-2"
         >
           按事件配置开关

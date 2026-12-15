@@ -9,10 +9,10 @@ import { useInfiniteQuery, useQueries, useQueryClient, type Query } from "@tanst
 import { Plus, X } from "lucide-react";
 import { trainingRunsApi } from "@/api/trainingRuns";
 import { useAuthStore } from "@/stores/authStore";
-import { Page } from "@/components/layout/Page";
+import { Page, PageHeader } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { trainingInputClass } from "./TrainingParameterField";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { trainingEventsOptions } from "./useTrainingEvents";
 import { activeTrainingStates, trainingStatusLabels } from "./trainingPresentation";
 import { TrainingComparisonResults } from "./TrainingComparisonResults";
@@ -215,15 +215,11 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
     });
   return (
     <Page>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-heading font-semibold">实验比较</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            选择 2–4 个实验，核对变化的输入与同一口径下的表现。
-          </p>
-        </div>
-        <Badge>{state.selections.length} / 4 已选</Badge>
-      </div>
+      <PageHeader
+        title="实验对比"
+        description="选择 2–4 个实验，核对变化的输入与同一口径下的表现。"
+        meta={<Badge className="tabular-nums">{state.selections.length} / 4 已选</Badge>}
+      />
       {state.error && (
         <div
           role="alert"
@@ -305,9 +301,9 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
                           { runId: run.id, attemptId: run.current_attempt_id! },
                         ])
                       }
-                      aria-label={`加入比较：${run.name}`}
+                      aria-label={chosen ? `已加入：${run.name}` : `加入比较：${run.name}`}
                     >
-                      <Plus className="size-3.5" />
+                      <Plus aria-hidden="true" className="size-3.5" />
                       {chosen ? "已加入" : "加入比较"}
                     </Button>
                   </div>
@@ -317,79 +313,81 @@ function TrainingComparisonContent({ projectId, scope }: { projectId: string; sc
           )}
         </div>
       </details>
-      <div
-        className={`mb-5 grid items-start gap-3 ${experiments.length === 2 ? "md:grid-cols-2" : experiments.length === 3 ? "md:grid-cols-2 xl:grid-cols-3" : "md:grid-cols-2 xl:grid-cols-4"}`}
-      >
-        {experiments.map((e, index) => (
-          <fieldset
-            key={e.selection.runId}
-            className="min-w-0 rounded-xl border border-border bg-card p-4"
-          >
-            <legend className="px-1 text-xs text-muted-foreground">实验 {index + 1}</legend>
-            <div className="flex items-start justify-between gap-2">
-              <h2 className="min-w-0 break-words text-sm font-semibold">
-                {e.run?.name ?? e.selection.runId}
-              </h2>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={`移除：${e.run?.name ?? e.selection.runId}`}
-                onClick={() =>
-                  choose(state.selections.filter((s) => s.runId !== e.selection.runId))
-                }
-              >
-                <X className="size-3.5" />
-              </Button>
-            </div>
-            {e.error && (
-              <p role="alert" className="mt-3 text-xs text-status-danger">
-                <CopyableError message={e.error} />
-              </p>
-            )}
-            {!e.run && !e.error ? (
-              <p role="status" className="text-xs text-muted-foreground">
-                正在加载所选实验…
-              </p>
-            ) : e.run ? (
-              <>
-                <Badge className="mt-2" variant="outline">
-                  {trainingStatusLabels[e.attempt?.status ?? e.run.status]}
-                </Badge>
-                <label className="mt-3 block text-xs text-muted-foreground">
-                  {e.run.name}的执行
-                  <select
-                    className={`${trainingInputClass} mt-1`}
-                    value={e.selection.attemptId}
-                    onChange={(event) =>
-                      choose(
-                        state.selections.map((s) =>
-                          s.runId === e.selection.runId
-                            ? { ...s, attemptId: event.target.value }
-                            : s,
-                        ),
-                      )
-                    }
-                  >
-                    {!e.attempt && <option value={e.selection.attemptId}>所选执行不可用</option>}
-                    {e.attempts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        执行 #{a.ordinal} · {trainingStatusLabels[a.status] ?? a.status}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {e.run.current_attempt_id !== e.selection.attemptId && (
-                  <p className="mt-2 text-xs text-status-info">
-                    当前比较固定在此执行；可在上方选择其他执行。
-                  </p>
-                )}
-              </>
-            ) : null}
-          </fieldset>
-        ))}
-      </div>
+      {experiments.length > 0 && (
+        <div
+          className={`mb-5 grid items-start gap-3 ${experiments.length === 2 ? "md:grid-cols-2" : experiments.length === 3 ? "md:grid-cols-2 xl:grid-cols-3" : "md:grid-cols-2 xl:grid-cols-4"}`}
+        >
+          {experiments.map((e, index) => (
+            <fieldset
+              key={e.selection.runId}
+              className="min-w-0 rounded-xl border border-border bg-card p-4"
+            >
+              <legend className="px-1 text-xs text-muted-foreground">实验 {index + 1}</legend>
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="min-w-0 break-words text-sm font-semibold">
+                  {e.run?.name ?? e.selection.runId}
+                </h2>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`移除：${e.run?.name ?? e.selection.runId}`}
+                  onClick={() =>
+                    choose(state.selections.filter((s) => s.runId !== e.selection.runId))
+                  }
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </Button>
+              </div>
+              {e.error && (
+                <p role="alert" className="mt-3 text-xs text-status-danger">
+                  <CopyableError message={e.error} />
+                </p>
+              )}
+              {!e.run && !e.error ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  正在加载所选实验…
+                </p>
+              ) : e.run ? (
+                <>
+                  <Badge className="mt-2" variant="outline">
+                    {trainingStatusLabels[e.attempt?.status ?? e.run.status]}
+                  </Badge>
+                  <label className="mt-3 block text-xs text-muted-foreground">
+                    {e.run.name}的执行
+                    <NativeSelect
+                      wrapperClassName="mt-1 w-full"
+                      value={e.selection.attemptId}
+                      onChange={(event) =>
+                        choose(
+                          state.selections.map((s) =>
+                            s.runId === e.selection.runId
+                              ? { ...s, attemptId: event.target.value }
+                              : s,
+                          ),
+                        )
+                      }
+                    >
+                      {!e.attempt && <option value={e.selection.attemptId}>所选执行不可用</option>}
+                      {e.attempts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          执行 #{a.ordinal} · {trainingStatusLabels[a.status] ?? a.status}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </label>
+                  {e.run.current_attempt_id !== e.selection.attemptId && (
+                    <p className="mt-2 text-xs text-status-info">
+                      当前比较固定在此执行；可在上方选择其他执行。
+                    </p>
+                  )}
+                </>
+              ) : null}
+            </fieldset>
+          ))}
+        </div>
+      )}
       {experiments.length < 2 ? (
-        <p className="rounded-xl border border-dashed border-border px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+        <p className="rounded-lg bg-muted/40 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
           {experiments.length ? "再加入一个实验即可开始比较。" : "从上方列表加入需要比较的实验。"}
         </p>
       ) : (

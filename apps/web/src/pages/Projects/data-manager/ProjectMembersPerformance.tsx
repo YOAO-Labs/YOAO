@@ -461,35 +461,15 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
 
   return (
     <section aria-label="成员绩效" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <header className="flex shrink-0 flex-wrap items-center gap-3">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <h2 className="text-sm font-semibold text-foreground">成员绩效</h2>
-          <InfoHint
-            kind="help"
-            label="查看成员绩效口径"
-            content="对比当前项目的成员贡献与瓶颈；各项指标独立标明单位与统计范围，点击成员姓名可查看个人趋势与活动依据。"
-          />
-        </div>
-        <div className="ms-auto flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={exportCsv}
-            disabled={exporting || invalidState}
-          >
-            <Icon name="download" size={14} />
-            {exporting ? "导出中…" : "导出 CSV"}
-          </Button>
-        </div>
-      </header>
-
       <MembersToolbar
         state={state}
         range={range}
         maximumDate={maximumDate}
         queryDraft={queryDraft}
         issues={issues}
+        exporting={exporting}
+        exportDisabled={exporting || invalidState}
+        onExport={exportCsv}
         onQueryChange={(value) => {
           syncingQueryDraft.current = false;
           setQueryDraft(value);
@@ -575,6 +555,9 @@ function MembersToolbar({
   maximumDate,
   queryDraft,
   issues,
+  exporting,
+  exportDisabled,
+  onExport,
   onQueryChange,
   onQueryCommit,
   onUpdate,
@@ -585,6 +568,9 @@ function MembersToolbar({
   maximumDate: string;
   queryDraft: string;
   issues: Array<{ key: string; message: string }>;
+  exporting: boolean;
+  exportDisabled: boolean;
+  onExport: () => void;
   onQueryChange: (value: string) => void;
   onQueryCommit: (value: string) => void;
   onUpdate: (update: Partial<ProjectMembersPerformanceUrlState>) => void;
@@ -726,6 +712,16 @@ function MembersToolbar({
               </label>
             </div>
           </FilterPanel>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            onClick={onExport}
+            disabled={exportDisabled}
+          >
+            <Icon name="download" size={14} />
+            {exporting ? "导出中…" : "导出 CSV"}
+          </Button>
         </div>
       </div>
       {customOpen && (

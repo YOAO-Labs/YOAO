@@ -72,7 +72,7 @@ describe("AccountMenu", () => {
       ).toEqual(["个人资料", "API 密钥", "退出登录"]);
       const item = within(menu).getByRole("menuitem", { name: "个人资料" });
       await input.click(item);
-      expect(createPath(router.state.location)).toBe("/settings");
+      expect(createPath(router.state.location)).toBe("/settings/profile");
       expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     },
   );

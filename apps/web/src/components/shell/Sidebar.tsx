@@ -244,7 +244,7 @@ function ProjectShortcut({
     <li data-slot="sidebar-menu-sub-item" className="relative">
       <Tooltip name={project.name} desc={project.display_id} side={rtl ? "left" : "right"}>
         <Link
-          to={`/projects/${project.id}/${owner ? "settings" : "data-manager"}`}
+          to={`/projects/${project.id}/${owner ? "settings/general" : "data-manager/data"}`}
           data-sidebar="menu-sub-button"
           onClick={() => onDismiss?.()}
           className="sc-press relative flex min-h-(--sc-ctrl-h-sm) w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-start text-xs leading-none text-secondary-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"

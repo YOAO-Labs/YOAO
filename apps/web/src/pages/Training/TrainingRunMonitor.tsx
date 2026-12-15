@@ -205,8 +205,7 @@ export function TrainingRunMonitor({
               registrationEligibility?.qualified && (
                 <Link
                   className={buttonVariants({ size: "sm" })}
-                  to={`/projects/${run.project_id}/learning?${new URLSearchParams({
-                    tab: "models",
+                  to={`/projects/${run.project_id}/learning/models?${new URLSearchParams({
                     model_task: task,
                     register_run: run.id,
                     register_attempt: attempt.id,

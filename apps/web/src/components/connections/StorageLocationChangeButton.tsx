@@ -293,7 +293,7 @@ function ChangeOwner({ location, payload, label, disabled, onApplied, onDenied }
               。修改候选、配置或已盘点关系后需重新预览。
             </p>
             {(expired || stale) && (
-              <p role="status" className="text-xs text-status-warning">
+              <p role="status" className="text-xs text-status-caution">
                 {expired ? "预览已过期，请重新预览。" : "确认已失效，请重新预览后再保存。"}
               </p>
             )}

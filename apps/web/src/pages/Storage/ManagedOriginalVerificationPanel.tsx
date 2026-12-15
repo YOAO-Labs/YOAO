@@ -402,7 +402,7 @@ function VerificationOwner({ retirementId, onDenied }: Props) {
                       </p>
                     )}
                     {!item.context_matches && (
-                      <p className="text-xs leading-relaxed text-status-warning">
+                      <p className="text-xs leading-relaxed text-status-caution">
                         锚点内容、定位或配置已变化；本条仅保留为历史观测，不适用于当前记录。
                       </p>
                     )}

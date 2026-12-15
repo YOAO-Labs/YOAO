@@ -18,10 +18,12 @@ import { trainingRunsApi } from "@/api/trainingRuns";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { datasetParentReason } from "./datasetCompatibility";
 import { instanceMaskBridge, supportsInstanceMaskBridge } from "../Training/trainingDatasetBridges";
+import { PageHeader } from "@/components/layout/Page";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ArrowRight } from "lucide-react";
-import { ProjectLearningSectionHeader } from "./ProjectLearningSectionHeader";
+import { LineageOriginLink } from "../Training/LineageOriginLink";
 import { TrainingLoading } from "../Training/TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -44,7 +46,7 @@ import {
 } from "@/pages/Training/trainingViewOwner";
 
 const inputClass =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground";
+  "h-(--sc-ctrl-h-md) w-full rounded-md border border-border bg-background px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground";
 const labels: Record<string, string> = {
   disabled: "已关闭",
   waiting: "等待变化",
@@ -169,6 +171,7 @@ export function ProjectLearningPolicyPanel({
       projectId={projectId}
       task={task}
       taskAvailability={taskAvailability}
+      returnTo={params.get("returnTo")}
       onTask={(value) =>
         setParams((previous) => {
           const next = new URLSearchParams(previous);
@@ -186,11 +189,13 @@ function ProjectLearningPolicyContent({
   task,
   onTask,
   taskAvailability,
+  returnTo,
 }: {
   projectId: string;
   task: LearningTask;
   onTask: (task: LearningTask) => void;
   taskAvailability?: Record<LearningTask, boolean>;
+  returnTo?: string | null;
 }) {
   const view = useTrainingViewOwner(projectId, `policy:${task}`);
   const supported = taskAvailability?.[task] !== false;
@@ -574,9 +579,9 @@ function ProjectLearningPolicyContent({
   };
   return (
     <section aria-labelledby="learning-policy-title">
-      <ProjectLearningSectionHeader
-        id="learning-policy-title"
-        title="自动训练策略"
+      <PageHeader
+        headingId="learning-policy-title"
+        title="自动训练"
         description="按已审核数据增量自动触发训练。"
         hints={[
           {
@@ -591,7 +596,7 @@ function ProjectLearningPolicyContent({
             content: "自动训练完成后不会自动替换预标模型，仍须由负责人人工注册、试用并发布。",
           },
         ]}
-        actions={
+        meta={
           <Badge
             dot
             variant={
@@ -611,22 +616,69 @@ function ProjectLearningPolicyContent({
                   : "尚未配置 · 默认关闭"}
           </Badge>
         }
+        actions={
+          <>
+            <LineageOriginLink projectId={projectId} returnTo={returnTo ?? null} />
+            {!editing && policy.data && (
+              <>
+                <Button
+                  size="sm"
+                  variant="default"
+                  onClick={() => action.mutate("check")}
+                  disabled={busy}
+                >
+                  立即检查与同步
+                </Button>
+                {policy.data.enabled ? (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => action.mutate("disable")}
+                    disabled={busy}
+                  >
+                    关闭自动训练
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => action.mutate("remove")}
+                    disabled={busy}
+                  >
+                    删除策略与记录
+                  </Button>
+                )}
+              </>
+            )}
+            {!editing && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={begin}
+                disabled={busy || policy.isPending || !catalog.data?.enabled || !supported}
+              >
+                {policy.data ? "编辑自动策略" : "配置自动策略"}
+              </Button>
+            )}
+          </>
+        }
       />
-      <label className="mb-4 grid w-fit gap-1 text-xs">
-        自动训练任务
-        <select
-          className={inputClass}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          aria-label="自动训练任务"
           value={task}
-          onChange={(event) => onTask(event.target.value as LearningTask)}
+          onValueChange={(value) => {
+            if (value) onTask(value as LearningTask);
+          }}
         >
-          <option value="detect" disabled={taskAvailability?.detect === false}>
-            图片目标检测
-          </option>
-          <option value="segment" disabled={taskAvailability?.segment === false}>
-            图片实例分割
-          </option>
-        </select>
-      </label>
+          <SegmentedControlItem value="detect" disabled={taskAvailability?.detect === false}>
+            目标检测
+          </SegmentedControlItem>
+          <SegmentedControlItem value="segment" disabled={taskAvailability?.segment === false}>
+            实例分割
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
       <div className="space-y-5">
         {(policy.error || catalog.error || history.error || error) && (
           <p role="alert" className="text-sm text-status-danger">
@@ -638,14 +690,14 @@ function ProjectLearningPolicyContent({
           </p>
         )}
         {!supported && (
-          <p className="text-xs text-status-warning">
+          <p className="text-xs text-status-caution">
             项目尚未启用当前任务工具，仍可关闭已有策略。
           </p>
         )}
         {policy.isPending && <TrainingLoading label="正在加载自动训练策略…" rows={2} />}
         {!policy.isPending && !policy.error && !policy.data && !editing && (
-          <div className="rounded-lg border border-dashed border-border p-4 sm:p-5">
-            <h3 className="text-sm font-medium">按已审核数据的变化触发训练</h3>
+          <div className="rounded-lg bg-muted/40 p-4 sm:p-5">
+            <h2 className="text-sm font-medium">按已审核数据的变化触发训练</h2>
             <ol
               aria-label="自动训练流程"
               className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground"
@@ -709,49 +761,6 @@ function ProjectLearningPolicyContent({
                 ? "最近成功的自动训练数据"
                 : "尚无，首轮统计当前合格训练样本"}
             </p>
-          </div>
-        )}
-        {!editing && (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={begin}
-              disabled={busy || policy.isPending || !catalog.data?.enabled || !supported}
-            >
-              {policy.data ? "编辑自动策略" : "配置自动策略"}
-            </Button>
-            {policy.data && (
-              <>
-                <Button
-                  size="sm"
-                  variant="default"
-                  onClick={() => action.mutate("check")}
-                  disabled={busy}
-                >
-                  立即检查与同步
-                </Button>
-                {policy.data.enabled ? (
-                  <Button
-                    size="sm"
-                    variant="default"
-                    onClick={() => action.mutate("disable")}
-                    disabled={busy}
-                  >
-                    关闭自动训练
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => action.mutate("remove")}
-                    disabled={busy}
-                  >
-                    删除策略与记录
-                  </Button>
-                )}
-              </>
-            )}
           </div>
         )}
         {catalog.isSuccess && !catalog.data?.enabled && (
@@ -980,7 +989,7 @@ function ProjectLearningPolicyContent({
               {task === "segment" &&
                 selectedParent?.contract_profile?.bridge === instanceMaskBridge &&
                 !nativeMaskSupported && (
-                  <p className="text-xs text-status-warning">
+                  <p className="text-xs text-status-caution">
                     当前执行器未提供原生实例掩码桥接资格，暂不能保存此数据的自动训练策略。
                   </p>
                 )}

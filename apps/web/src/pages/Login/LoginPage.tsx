@@ -59,7 +59,7 @@ export function LoginPage() {
   }, [login.isError, login.error, isCaptchaChallenge]);
 
   if (token) {
-    const destination = user?.password_admin_reset_at ? "/settings" : from;
+    const destination = user?.password_admin_reset_at ? "/settings/profile" : from;
     return <Navigate to={destination} replace />;
   }
 

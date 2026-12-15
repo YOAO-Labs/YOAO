@@ -51,7 +51,7 @@ export function ProjectIdentity({ project, canManage }: ProjectIdentityProps) {
       </span>
       <div className="min-w-0 wrap-anywhere">
         <Link
-          to={canManage ? `${path}/settings` : `${path}/data-manager?section=overview`}
+          to={canManage ? `${path}/settings/general` : `${path}/data-manager/overview`}
           className="rounded-sm font-semibold text-foreground underline decoration-strong underline-offset-4 hover:decoration-current"
         >
           {project.name}
@@ -115,7 +115,7 @@ export function ProjectProgress({ project, canManage }: ProjectIdentityProps) {
             </div>
           ) : null}
           <Link
-            to={`/projects/${project.id}/settings?section=batches`}
+            to={`/projects/${project.id}/settings/batches`}
             className="inline-flex min-h-6 items-center rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground"
           >
             查看批次分派

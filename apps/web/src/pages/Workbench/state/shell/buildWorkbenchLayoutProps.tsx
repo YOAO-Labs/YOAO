@@ -620,7 +620,7 @@ export function buildWorkbenchLayoutProps(
       totalCount: tasksTotal,
       isOwner,
       onGoToBatchSettings: () => {
-        if (projectId) navigate(`/projects/${projectId}/settings?section=batches`);
+        if (projectId) navigate(`/projects/${projectId}/settings/batches`);
       },
       sceneQueueContext,
       width: workspaceUi.leftPx,

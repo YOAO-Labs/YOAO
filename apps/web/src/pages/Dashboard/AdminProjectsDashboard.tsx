@@ -172,7 +172,7 @@ export function AdminProjectsDashboard() {
     writeSearchParams(next, { replace: true });
   };
 
-  const onSettings = (p: ProjectResponse) => navigate(`/projects/${p.id}/settings`);
+  const onSettings = (p: ProjectResponse) => navigate(`/projects/${p.id}/settings/general`);
 
   const filtered = Boolean(currentUrl.query || advanced.status || advancedActiveCount);
   const createProject = (

@@ -4,13 +4,14 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw } from "lucide-react";
+import { ClipboardCheck, Plus, RefreshCw } from "lucide-react";
 import {
   sampleEvaluationsApi,
   type EvaluationAggregate,
   type EvaluationComparison,
 } from "@/api/sampleEvaluations";
-import { Page } from "@/components/layout/Page";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { Button } from "@/components/ui/Button";
@@ -265,23 +266,24 @@ function EvaluationContent({
     },
   });
   return (
-    <Page layout="fill">
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="break-words text-heading font-semibold">{run?.name ?? "逐样本评估"}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">冻结成员上的误差证据与候选比较。</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
-          <Link
-            to={`/projects/${projectId}/learning/evaluations/new`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium hover:bg-muted"
-          >
-            <Plus className="size-3.5" />
-            新建评估
-          </Link>
-        </div>
-      </div>
+    <Page>
+      <PageHeader
+        title={run?.name ?? "样本评估"}
+        description="冻结成员上的误差证据与候选比较。"
+        actions={
+          <>
+            <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
+            <Link
+              to={`/projects/${projectId}/learning/evaluations/new`}
+              data-text-edges="end"
+              className={buttonVariants({ size: "sm" })}
+            >
+              <Plus aria-hidden="true" className="size-3.5" />
+              新建评估
+            </Link>
+          </>
+        }
+      />
       {state.error && (
         <div
           role="alert"
@@ -306,53 +308,67 @@ function EvaluationContent({
             </p>
           )}
           {!list.isPending && !list.error && evaluationItems.length === 0 && (
-            <div className="rounded-lg border border-border bg-card">
-              <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                还没有逐样本评估。选择已安装候选和冻结验证成员，开始核对误差。
-              </p>
+            <div className={listStyles.surface}>
+              <div className="flex flex-col items-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+                <ClipboardCheck aria-hidden="true" className="mb-3 size-6 text-muted-foreground" />
+                <h2 className="text-sm font-medium">还没有样本评估</h2>
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  选择已安装候选模型和冻结验证成员，开始核对误差与候选比较。
+                </p>
+                <Link
+                  to={`/projects/${projectId}/learning/evaluations/new`}
+                  className={buttonVariants({ variant: "ghost", size: "sm", className: "mt-3" })}
+                >
+                  新建评估
+                </Link>
+              </div>
             </div>
           )}
           {evaluationItems.length > 0 && (
-            <VirtualListViewport
-              items={evaluationItems}
-              getItemKey={(item) => item.id}
-              estimateSize={72}
-              ariaLabel="逐样本评估历史"
-              className={`${listStyles.viewport} rounded-lg border border-border bg-card`}
-              listClassName="divide-y divide-border"
-              scrollElementRef={listScrollRef}
-              sentinelRef={listInfinite.sentinelRef}
-              onVisibleRangeChange={listInfinite.handleVisibleRange}
-              footer={
-                <VirtualListFooter
-                  loadedCount={evaluationItems.length}
-                  total={evaluationTotal}
-                  hasNextPage={Boolean(list.hasNextPage)}
-                  isFetchingNextPage={list.isFetchingNextPage}
-                  isFetchNextPageError={list.isFetchNextPageError}
-                  onRetryNextPage={() => void list.fetchNextPage()}
-                  onLoadMore={() => void list.fetchNextPage()}
-                  loadMoreLabel="加载更多评估"
-                />
-              }
-            >
-              {(item) => (
-                <Link
-                  to={`/projects/${projectId}/learning/evaluations/${item.id}?attempt=${item.current_attempt_id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 hover:bg-muted"
-                >
-                  <div className="min-w-0">
-                    <p className="break-words text-sm font-medium">{item.name}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {item.spec.samples.length} 个冻结成员 ·{" "}
-                      {new Date(item.created_at).toLocaleString("zh-CN")} ·{" "}
-                      {item.spec.role === "held_out_test" ? "独立测试" : "模型选择验证"}
-                    </p>
-                  </div>
-                  <Badge>{evaluationStatus[item.status]}</Badge>
-                </Link>
-              )}
-            </VirtualListViewport>
+            <div className={listStyles.surface}>
+              <VirtualListViewport
+                items={evaluationItems}
+                getItemKey={(item) => item.id}
+                estimateSize={72}
+                ariaLabel="样本评估历史"
+                className="max-h-[65vh]"
+                listClassName="divide-y divide-border"
+                scrollElementRef={listScrollRef}
+                sentinelRef={listInfinite.sentinelRef}
+                onVisibleRangeChange={listInfinite.handleVisibleRange}
+                footer={
+                  <VirtualListFooter
+                    loadedCount={evaluationItems.length}
+                    total={evaluationTotal}
+                    hasNextPage={Boolean(list.hasNextPage)}
+                    isFetchingNextPage={list.isFetchingNextPage}
+                    isFetchNextPageError={list.isFetchNextPageError}
+                    onRetryNextPage={() => void list.fetchNextPage()}
+                    onLoadMore={() => void list.fetchNextPage()}
+                    loadMoreLabel="加载更多评估"
+                  />
+                }
+              >
+                {(item) => (
+                  <Link
+                    to={`/projects/${projectId}/learning/evaluations/${item.id}?attempt=${item.current_attempt_id}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-medium">{item.name}</p>
+                      <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                        {item.spec.samples.length} 个冻结成员 ·{" "}
+                        <time dateTime={item.created_at}>
+                          {new Date(item.created_at).toLocaleString("zh-CN", { hour12: false })}
+                        </time>{" "}
+                        · {item.spec.role === "held_out_test" ? "独立测试" : "模型选择验证"}
+                      </p>
+                    </div>
+                    <Badge>{evaluationStatus[item.status]}</Badge>
+                  </Link>
+                )}
+              </VirtualListViewport>
+            </div>
           )}
         </>
       )}
@@ -379,7 +395,7 @@ function EvaluationContent({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge>{evaluationStatus[run.status]}</Badge>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       {run.progress.succeeded ?? 0} / {run.spec.samples.length} 成员成功
                     </span>
                   </div>

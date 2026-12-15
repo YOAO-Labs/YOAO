@@ -478,7 +478,7 @@ function InsightsContent({
           {!datasetParentReason(version, version.task ?? "detect") ? (
             <Link
               className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-              to={`/projects/${projectId}/learning/new?${new URLSearchParams({ dataset: version.id, tab: "data", return_tab: "data", return_dataset: version.id, data_task: version.task ?? "detect" })}`}
+              to={`/projects/${projectId}/learning/new?${new URLSearchParams({ dataset: version.id, return_tab: "data", return_dataset: version.id, data_task: version.task ?? "detect" })}`}
             >
               使用此版本新建实验
             </Link>

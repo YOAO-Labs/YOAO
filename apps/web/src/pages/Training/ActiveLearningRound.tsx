@@ -682,7 +682,7 @@ export function RoundContent({
                         {decision.accepted_batch_id ? (
                           <Link
                             className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                            to={`/projects/${projectId}/settings?section=batches`}
+                            to={`/projects/${projectId}/settings/batches`}
                           >
                             {decision.snapshot.batch.display_id} {decision.snapshot.batch.name}
                           </Link>
@@ -697,7 +697,7 @@ export function RoundContent({
             )}
             <Link
               className="mt-2 inline-block text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              to={`/projects/${projectId}/settings?section=batches`}
+              to={`/projects/${projectId}/settings/batches`}
             >
               前往批次分派与正常标注
             </Link>

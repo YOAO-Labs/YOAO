@@ -1,11 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BatchResponse } from "@/api/batches";
 import type { ProjectResponse } from "@/api/projects";
-import { getProjectSettingsNavigation } from "../projectSettingsNavigation";
+import {
+  getProjectSettingsNavigation,
+  projectSettingsSectionUrl,
+} from "../projectSettingsNavigation";
+import { ProjectSettingsRoute } from "../ProjectSettingsRoute";
 import { BatchesKanbanView } from "./BatchesKanbanView";
 import { ClassEditor } from "./ClassEditor";
 import { ClassesSection } from "./ClassesSection";
@@ -242,7 +246,7 @@ describe("ProjectReadinessSection links and pause control", () => {
 
     const classesLink = screen.getByTestId("readiness-item-classes");
     expect(classesLink.tagName).toBe("A");
-    expect(classesLink).toHaveAttribute("href", "/projects/proj-1/settings?section=classes");
+    expect(classesLink).toHaveAttribute("href", "/projects/proj-1/settings/classes");
 
     expect(lastReadinessOptions?.paused).toBe(false);
     await user.click(screen.getByRole("button", { name: "暂停自动刷新" }));
@@ -276,6 +280,47 @@ describe("GeneralSection folds Owner and Danger into 基本信息", () => {
 
     const dangerLink = getProjectSettingsNavigation(proj, true, "?section=danger");
     expect(dangerLink.selected.key).toBe("general");
+
+    expect(
+      getProjectSettingsNavigation(proj, true, "", "/projects/proj-1/settings/members").selected
+        .key,
+    ).toBe("members");
+    expect(
+      getProjectSettingsNavigation(proj, true, "", "/projects/proj-1/settings/attributes").selected
+        .key,
+    ).toBe("classes");
+    expect(projectSettingsSectionUrl("proj-1", "batches")).toBe(
+      "/projects/proj-1/settings/batches",
+    );
+  });
+
+  it("redirects legacy /projects/:id/settings?section= URLs to independent section paths", () => {
+    function Echo() {
+      const loc = useLocation();
+      return <output data-testid="loc">{`${loc.pathname}${loc.search}${loc.hash}`}</output>;
+    }
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/projects/proj-1/settings?section=members&q=alice#row-1"]}>
+        <Routes>
+          <Route path="/projects/:id/settings" element={<ProjectSettingsRoute />} />
+          <Route path="/projects/:id/settings/:section" element={<Echo />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("loc")).toHaveTextContent(
+      "/projects/proj-1/settings/members?q=alice#row-1",
+    );
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/projects/proj-1/settings?section=owner"]}>
+        <Routes>
+          <Route path="/projects/:id/settings" element={<ProjectSettingsRoute />} />
+          <Route path="/projects/:id/settings/:section" element={<Echo />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("loc")).toHaveTextContent("/projects/proj-1/settings/general");
   });
 
   it("renders owner and danger sections inside GeneralSection and gates transfer by permission", () => {

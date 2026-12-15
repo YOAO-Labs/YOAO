@@ -187,7 +187,7 @@ function AuditOwner({ onDenied }: { onDenied: () => void }) {
             {data.measured_at ? ` · 计数观测于 ${date(data.measured_at)}` : " · 当前尚无完成观测"}
           </p>
           {data.error_code && (
-            <p className="text-xs leading-relaxed text-status-warning">
+            <p className="text-xs leading-relaxed text-status-caution">
               最近一轮未完成有效核对；保留的旧结果不代表当前引用已经重新检查。
             </p>
           )}
@@ -204,7 +204,7 @@ function AuditOwner({ onDenied }: { onDenied: () => void }) {
             </dl>
           )}
           {Object.entries(unknownLabels).some(([key]) => (data.unknown[key] ?? 0) > 0) && (
-            <p className="text-xs leading-relaxed text-status-warning">
+            <p className="text-xs leading-relaxed text-status-caution">
               未知覆盖：
               {Object.entries(unknownLabels)
                 .filter(([key]) => (data.unknown[key] ?? 0) > 0)

@@ -67,9 +67,9 @@ export function readDatasetTrainingFilter(raw: string | null, datasetId: string)
 }
 
 export function datasetTrainingPath(projectId: string, datasetId: string, filter?: string) {
-  const params = new URLSearchParams({ tab: "data", dataset_id: datasetId });
+  const params = new URLSearchParams({ dataset_id: datasetId });
   if (filter !== undefined) params.set("dataset_filter", filter);
-  return `/projects/${projectId}/learning?${params}`;
+  return `/projects/${projectId}/learning/data?${params}`;
 }
 
 export function datasetTrainingFilterSummary(filter: DatasetItemFilters) {

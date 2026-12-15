@@ -149,7 +149,7 @@ describe("ProjectContextNav", () => {
     await actor.click(await within(picker).findByRole("button", { name: /北区标注/ }));
 
     await screen.findByRole("button", { name: "北区标注，切换项目" });
-    expect(screen.getByTestId("location").textContent).toBe("/projects/other/data-manager");
+    expect(screen.getByTestId("location").textContent).toBe("/projects/other/data-manager/data");
     expect(screen.getByTestId("location-state")).toHaveTextContent("null");
     expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
     expect(trigger).not.toBeInTheDocument();
@@ -168,6 +168,18 @@ describe("ProjectContextNav", () => {
     expect(models).toHaveAttribute("href", entry);
     await actor.click(models);
     expect(screen.getByTestId("location-key").textContent).toBe(key);
+    expect(screen.getByRole("link", { name: "训练实验" })).toHaveAttribute(
+      "href",
+      "/projects/current/learning/experiments",
+    );
+    expect(screen.getByRole("link", { name: "训练数据" })).toHaveAttribute(
+      "href",
+      "/projects/current/learning/data",
+    );
+    expect(screen.getByRole("link", { name: "自动训练" })).toHaveAttribute(
+      "href",
+      "/projects/current/learning/automation",
+    );
     expect(screen.getByRole("link", { name: "实验对比" })).toHaveAttribute(
       "href",
       "/projects/current/learning/compare",
@@ -188,5 +200,26 @@ describe("ProjectContextNav", () => {
     await actor.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "切换项目" })).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it("highlights independent project settings routes and links siblings by path", async () => {
+    installApi(response("current", ["project.read", "project.manage"], "owner"));
+    const entry = "/projects/current/settings/members?q=alice";
+    renderNav(entry);
+
+    const members = await screen.findByRole("link", { name: "成员管理", current: "page" });
+    expect(members).toHaveAttribute("href", entry);
+    expect(screen.getByRole("link", { name: "基本信息" })).toHaveAttribute(
+      "href",
+      "/projects/current/settings/general",
+    );
+    expect(screen.getByRole("link", { name: "批次管理" })).toHaveAttribute(
+      "href",
+      "/projects/current/settings/batches",
+    );
+    expect(screen.getByRole("link", { name: "模型服务" })).toHaveAttribute(
+      "href",
+      "/projects/current/settings/ml-backends",
+    );
   });
 });

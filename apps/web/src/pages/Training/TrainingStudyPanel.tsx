@@ -6,10 +6,12 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import { trainingStudiesApi } from "@/api/trainingStudies";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
 import { confirmDialog } from "@/components/ui/decisionDialog";
+import { cn } from "@/lib/utils";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 import { trainingStatusLabels } from "./trainingPresentation";
 import { secondsLabel } from "./trainingObservability";
@@ -113,26 +115,33 @@ export function TrainingStudyPanel({
     session.assert();
     const next = new URLSearchParams(params);
     next.set("study", id);
-    next.set("tab", "training");
+    next.delete("tab");
     setParams(next);
     setError("");
   };
   return (
-    <section aria-label="参数搜索" className="mb-5 min-w-0">
+    <section aria-label="参数搜索" className="mt-6 min-w-0 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="flex items-center gap-2 text-sm font-medium"
+          className="-ml-2"
         >
-          <SlidersHorizontal className="size-4 text-muted-foreground" />
+          <SlidersHorizontal aria-hidden="true" className="size-3.5 text-muted-foreground" />
           参数搜索
-          <ChevronDown className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />
-        </button>
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+              expanded && "rotate-180",
+            )}
+          />
+        </Button>
         <Link
           to={`/projects/${projectId}/learning/new?mode=study`}
-          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
         >
           新建参数搜索
         </Link>
@@ -162,7 +171,10 @@ export function TrainingStudyPanel({
                   key={item.id}
                   aria-pressed={selected === item.id}
                   onClick={() => choose(item.id)}
-                  className={`max-w-full break-words rounded-lg border px-3 py-2 text-left text-xs ${selected === item.id ? "border-primary bg-muted" : "border-border"}`}
+                  className={cn(
+                    "inline-flex min-h-(--sc-ctrl-h-sm) max-w-full items-center break-words rounded-md border px-(--sc-ctrl-px-sm) py-1 text-left text-xs leading-tight",
+                    selected === item.id ? "border-primary bg-muted" : "border-border",
+                  )}
                 >
                   {item.name} · {labels[item.status] ?? item.status}
                 </button>
@@ -217,7 +229,7 @@ export function TrainingStudyPanel({
                 ].map(([label, value]) => (
                   <div key={label}>
                     <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="mt-1 font-medium">{value}</dd>
+                    <dd className="mt-1 font-medium tabular-nums">{value}</dd>
                   </div>
                 ))}
               </dl>
@@ -299,7 +311,7 @@ export function TrainingStudyPanel({
                     )}
                     {trial.run_id && (
                       <Link
-                        to={`/projects/${projectId}/learning?tab=training&run=${trial.run_id}${trial.result ? `&attempt=${trial.result.attempt_id}` : ""}`}
+                        to={`/projects/${projectId}/learning/experiments/${encodeURIComponent(trial.run_id)}${trial.result ? `?attempt=${trial.result.attempt_id}` : ""}`}
                         className="mt-2 inline-block text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       >
                         查看实验、日志与续训

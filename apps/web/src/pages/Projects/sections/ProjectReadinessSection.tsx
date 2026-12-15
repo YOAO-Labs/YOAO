@@ -116,7 +116,7 @@ export function ProjectReadinessSection({ project }: { project: ProjectResponse 
             {readiness.map((item) => (
               <li key={item.id}>
                 <Link
-                  to={`/projects/${project.id}/settings?section=${item.href}`}
+                  to={`/projects/${project.id}/settings/${item.href}`}
                   data-testid={`readiness-item-${item.id}`}
                   className="flex w-full items-center gap-3 px-4 py-3 text-start text-inherit no-underline transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                 >

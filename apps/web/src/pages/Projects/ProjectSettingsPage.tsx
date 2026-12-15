@@ -1,8 +1,7 @@
 import { Activity, ClipboardCheck, TableProperties, Target } from "lucide-react";
-import { useEffect, useRef } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
-import { Page } from "@/components/layout/Page";
+import { Page, PageHeader } from "@/components/layout/Page";
 import { Button, buttonVariants } from "@/components/shadcn/ui/button";
 import { Badge } from "@/components/ui/Badge";
 import { listStyles } from "@/components/ui/listStyles";
@@ -21,11 +20,14 @@ import { RenderingConfigSection } from "./sections/RenderingConfigSection";
 import { VideoSamplingSection } from "./sections/VideoSamplingSection";
 import { AnnotationGuideSection } from "./sections/AnnotationGuideSection";
 import { ProjectReadinessSection } from "./sections/ProjectReadinessSection";
-import { getProjectSettingsNavigation, projectWorkbenchEntries } from "./projectSettingsNavigation";
+import {
+  getProjectSettingsNavigation,
+  projectSettingsSectionUrl,
+  projectWorkbenchEntries,
+} from "./projectSettingsNavigation";
 
 export function ProjectSettingsPage() {
-  const { id = "" } = useParams<{ id: string }>();
-  const heading = useRef<HTMLHeadingElement>(null);
+  const { id = "", section: routeSection = "" } = useParams<{ id: string; section?: string }>();
   const location = useLocation();
   const { access, capabilities, hasCapability } = useProjectAccess(id);
   const { data: project, isLoading, error, refetch } = useProject(id);
@@ -33,13 +35,10 @@ export function ProjectSettingsPage() {
   const superAdmin = access?.access_kind === "super_admin";
   const selected =
     project && isOwner
-      ? getProjectSettingsNavigation(project, superAdmin, location.search).selected
+      ? getProjectSettingsNavigation(project, superAdmin, location.search, location.pathname)
+          .selected
       : undefined;
   const section = selected?.key;
-
-  useEffect(() => {
-    if (section) heading.current?.focus();
-  }, [id, section]);
 
   if (isLoading) {
     return (
@@ -64,6 +63,10 @@ export function ProjectSettingsPage() {
   }
   if (error || !project || !selected) return <Navigate to="/unauthorized" replace />;
 
+  if (routeSection !== selected.key) {
+    return <Navigate replace to={projectSettingsSectionUrl(id, selected.key, location)} />;
+  }
+
   const listSection =
     section === "batches" ||
     section === "members" ||
@@ -75,13 +78,17 @@ export function ProjectSettingsPage() {
 
   const content = (
     <>
-      <header className="mb-5 flex shrink-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="basis-full wrap-anywhere lg:hidden">{project.name}</span>
-            <span className="font-mono">{project.display_id}</span>
-            <span aria-hidden="true">·</span>
-            <span>{project.type_label}</span>
+      <p className="mb-1 text-xs wrap-anywhere text-muted-foreground lg:hidden">{project.name}</p>
+      <PageHeader
+        headingId="project-settings-heading"
+        title={selected.label}
+        meta={
+          <>
+            <span className="font-mono text-xs text-muted-foreground">{project.display_id}</span>
+            <span aria-hidden="true" className="text-xs text-muted-foreground">
+              ·
+            </span>
+            <span className="text-xs text-muted-foreground">{project.type_label}</span>
             {statusLabel && (
               <Badge
                 variant={
@@ -98,46 +105,40 @@ export function ProjectSettingsPage() {
                 {statusLabel}
               </Badge>
             )}
-          </div>
-          <h1
-            id="project-settings-heading"
-            ref={heading}
-            tabIndex={-1}
-            className="text-heading font-semibold"
-          >
-            {selected.label}
-          </h1>
-        </div>
-        {section === "general" && (
-          <div className="flex flex-wrap gap-2">
-            {superAdmin && (
-              <Link
-                to={`/audit?target_type=project&target_id=${project.id}`}
-                title="查看该项目的完整审计时间线"
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-              >
-                <Activity aria-hidden="true" />
-                <span>审计追溯</span>
-              </Link>
-            )}
-            {hasCapability("project.read") && (
-              <Link
-                to={`/projects/${project.id}/data-manager`}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-              >
-                <TableProperties aria-hidden="true" />
-                <span>Data Manager</span>
-              </Link>
-            )}
-            {workbench && (
-              <Link to={workbench.to} className={buttonVariants({ size: "sm" })}>
-                <WorkbenchIcon aria-hidden="true" />
-                <span>{workbench.label}</span>
-              </Link>
-            )}
-          </div>
-        )}
-      </header>
+          </>
+        }
+        actions={
+          section === "general" ? (
+            <>
+              {superAdmin && (
+                <Link
+                  to={`/audit?target_type=project&target_id=${project.id}`}
+                  title="查看该项目的完整审计时间线"
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  <Activity aria-hidden="true" />
+                  <span>审计追溯</span>
+                </Link>
+              )}
+              {hasCapability("project.read") && (
+                <Link
+                  to={`/projects/${project.id}/data-manager/data`}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  <TableProperties aria-hidden="true" />
+                  <span>Data Manager</span>
+                </Link>
+              )}
+              {workbench && (
+                <Link to={workbench.to} className={buttonVariants({ size: "sm" })}>
+                  <WorkbenchIcon aria-hidden="true" />
+                  <span>{workbench.label}</span>
+                </Link>
+              )}
+            </>
+          ) : undefined
+        }
+      />
 
       <section
         key={`${project.id}:${section}`}

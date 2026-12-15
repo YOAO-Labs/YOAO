@@ -18,8 +18,8 @@ import { RailDrawerPage, RailUtilityTrigger, useRailUtility } from "./RailUtilit
 const roleLabels: Readonly<Partial<Record<string, string>>> = ROLE_LABELS;
 
 const ACCOUNT_SHORTCUTS: ReadonlyArray<{ path: string; label: string; icon: IconName }> = [
-  { path: "/settings", label: "个人资料", icon: "user" },
-  { path: "/settings?section=apikeys", label: "API 密钥", icon: "key" },
+  { path: "/settings/profile", label: "个人资料", icon: "user" },
+  { path: "/settings/apikeys", label: "API 密钥", icon: "key" },
 ];
 
 const DRAWER_ITEM =

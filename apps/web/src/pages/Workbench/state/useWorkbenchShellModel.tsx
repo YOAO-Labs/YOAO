@@ -2397,7 +2397,7 @@ export function useWorkbenchShellModel({
     s.setCanvasView((current) => switchSplitActiveSurface(current));
   }, [s]);
   const handleOpenProjectToolSettings = useCallback(() => {
-    if (projectId) navigate(`/projects/${projectId}/settings?section=classes`);
+    if (projectId) navigate(`/projects/${projectId}/settings/classes`);
   }, [navigate, projectId]);
 
   const { spacePan, markSpacePanDrag, nudgeMap } = useWorkbenchHotkeys({

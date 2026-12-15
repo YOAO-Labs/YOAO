@@ -5,6 +5,7 @@ import type {
   DataManagerFilterField,
   DataManagerSummary,
 } from "@/api/taskViews";
+import { cn } from "@/lib/utils";
 import { DataManagerCharts } from "./DataManagerCharts";
 import { DataManagerAnalyticsContent } from "./DataManagerOverview";
 
@@ -27,7 +28,10 @@ export function DataManagerAnalyticsPanel({
     <ScrollArea
       as="section"
       aria-label="当前视图统计"
-      className="max-h-[42vh] shrink-0 overflow-auto rounded-md border border-border bg-card p-3"
+      className={cn(
+        "min-h-0 flex-1 overflow-auto pb-4",
+        scope === "tasks" ? "border-t border-border pt-4" : "pt-2",
+      )}
     >
       {scope === "tasks" ? (
         <DataManagerAnalyticsContent

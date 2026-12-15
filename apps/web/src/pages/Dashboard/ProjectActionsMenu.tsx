@@ -46,7 +46,7 @@ export function ProjectActionsMenu({
 
   const settingsAction = canManage ? onSettings : undefined;
   const openDataManager = () => {
-    navigate(`/projects/${project.id}/data-manager?section=overview`);
+    navigate(`/projects/${project.id}/data-manager/overview`);
   };
 
   const loadImportCapability = async () => {

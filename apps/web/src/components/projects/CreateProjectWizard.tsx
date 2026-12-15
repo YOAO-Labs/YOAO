@@ -536,11 +536,11 @@ export function CreateProjectWizard({ open, onClose, sourceProjectId, templateId
                 }}
                 onOpenSettings={() => {
                   onClose();
-                  navigate(`/projects/${created.id}/settings`);
+                  navigate(`/projects/${created.id}/settings/general`);
                 }}
                 onOpenReadiness={() => {
                   onClose();
-                  navigate(`/projects/${created.id}/settings?section=readiness`);
+                  navigate(`/projects/${created.id}/settings/readiness`);
                 }}
                 onDone={onClose}
               />

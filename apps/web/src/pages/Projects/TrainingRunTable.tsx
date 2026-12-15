@@ -68,15 +68,15 @@ export function TrainingRunTable({
           pinnedKey={selectedId || undefined}
           tableAriaLabel="训练实验列表"
           tableAriaBusy={loading || isFetchingNextPage}
-          className="max-h-[65vh] border-t border-border"
+          className="max-h-[65vh]"
           tableClassName={listStyles.table}
           scrollElementRef={scrollRef}
           sentinelRef={infinite.sentinelRef}
           onVisibleRangeChange={infinite.handleVisibleRange}
           header={
-            <tr className="bg-muted/40 text-xs text-muted-foreground">
+            <tr>
               {columns.map((label) => (
-                <th key={label} scope="col" className="px-4 py-3 font-medium">
+                <th key={label} scope="col">
                   {label}
                 </th>
               ))}
@@ -85,12 +85,8 @@ export function TrainingRunTable({
           renderRow={(run) => {
             const progress = trainingProgress(run);
             return (
-              <tr
-                key={run.id}
-                aria-selected={selectedId === run.id}
-                className="border-t border-border hover:bg-muted/30 aria-selected:bg-selected"
-              >
-                <td className="px-4 py-3">
+              <tr key={run.id} aria-selected={selectedId === run.id}>
+                <td>
                   <Link
                     className="inline-block max-w-72 truncate rounded-sm align-middle text-left font-medium text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground"
                     title={run.name}
@@ -99,15 +95,15 @@ export function TrainingRunTable({
                     {run.name}
                   </Link>
                 </td>
-                <td className="px-4 py-3">
+                <td className="whitespace-nowrap">
                   <Badge dot variant={trainingStatusVariant(run.status)}>
                     {trainingStatusLabels[run.status] ?? run.status}
                   </Badge>
                 </td>
-                <td className="px-4 py-3">
+                <td className="whitespace-nowrap">
                   {trainingTaskLabel(run.task ?? trainingTaskOf(run.config))}
                 </td>
-                <td className="px-4 py-3">
+                <td className="whitespace-nowrap">
                   {run.config.framework === "ultralytics"
                     ? "Ultralytics"
                     : run.config.framework === "libreyolo"
@@ -117,19 +113,19 @@ export function TrainingRunTable({
                     {String(run.config.framework_version ?? "")}
                   </span>
                 </td>
-                <td className="px-4 py-3 font-mono">
+                <td className="whitespace-nowrap font-mono">
                   {typeof run.config.base_model === "object" && run.config.base_model !== null
                     ? String((run.config.base_model as { id?: string }).id ?? "—")
                     : String(run.config.base_model ?? "—")}
                 </td>
-                <td className="px-4 py-3 tabular-nums">
+                <td className="whitespace-nowrap tabular-nums">
                   {run.status === "queued"
                     ? "等待调度"
                     : `${progress.epoch} / ${progress.total} 轮`}
                 </td>
-                <td className="px-4 py-3 tabular-nums text-muted-foreground">
+                <td className="whitespace-nowrap tabular-nums text-muted-foreground">
                   <time dateTime={run.created_at}>
-                    {new Date(run.created_at).toLocaleString("zh-CN")}
+                    {new Date(run.created_at).toLocaleString("zh-CN", { hour12: false })}
                   </time>
                 </td>
               </tr>
@@ -138,10 +134,7 @@ export function TrainingRunTable({
           empty={
             !failed ? (
               <tr>
-                <td
-                  colSpan={columns.length}
-                  className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-xs text-muted-foreground"
-                >
+                <td colSpan={columns.length} className={listStyles.empty}>
                   没有符合条件的实验，请调整筛选或新建实验。
                 </td>
               </tr>

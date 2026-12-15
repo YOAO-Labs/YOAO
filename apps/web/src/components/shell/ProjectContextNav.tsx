@@ -80,11 +80,11 @@ function ProjectSwitchOptions({ projectId, area }: { projectId: string; area?: s
       (access.access.access_kind === "owner" || access.access.access_kind === "super_admin");
     const destination =
       area === "settings" && canOpenSettings
-        ? "settings"
+        ? "settings/general"
         : area === "learning" && canManage
           ? "learning"
           : access.hasCapability("project.read")
-            ? "data-manager"
+            ? "data-manager/data"
             : null;
     if (destination) return <Navigate to={`/projects/${target}/${destination}`} />;
   }
@@ -229,6 +229,7 @@ export function ProjectContextNav({
           project,
           access?.access_kind === "super_admin",
           location.search,
+          location.pathname,
         )
       : undefined;
   const current = currentWorkbenchReturnTo(location);
@@ -251,27 +252,31 @@ export function ProjectContextNav({
     const items: SidebarTreeItem[] = [];
 
     if (canRead) {
+      const dmPathSection = matchPath("/projects/:id/data-manager/:section", location.pathname)
+        ?.params.section;
       const dmState = area === "data-manager" ? parseDataManagerUrl(location.search) : null;
-      const dmSection = dmState?.section ?? "data";
+      const dmSection =
+        dmPathSection === "overview" || dmPathSection === "members" || dmPathSection === "data"
+          ? dmPathSection
+          : (dmState?.section ?? "data");
       const onDm = area === "data-manager";
       items.push({
         id: "proj-dm",
         label: "Data Manager",
         icon: "dataManager",
-        to: onDm ? current : `${base}/data-manager`,
+        to: onDm ? current : `${base}/data-manager/data`,
         active: onDm,
         children: [
           {
             id: "dm-overview",
             label: "项目概览",
-            to:
-              onDm && dmSection === "overview" ? current : `${base}/data-manager?section=overview`,
+            to: onDm && dmSection === "overview" ? current : `${base}/data-manager/overview`,
             active: onDm && dmSection === "overview",
           },
           {
             id: "dm-data",
             label: "数据浏览",
-            to: onDm && dmSection === "data" ? current : `${base}/data-manager`,
+            to: onDm && dmSection === "data" ? current : `${base}/data-manager/data`,
             active: onDm && dmSection === "data",
           },
           ...(canManage
@@ -279,10 +284,7 @@ export function ProjectContextNav({
                 {
                   id: "dm-members",
                   label: "成员绩效",
-                  to:
-                    onDm && dmSection === "members"
-                      ? current
-                      : `${base}/data-manager?section=members`,
+                  to: onDm && dmSection === "members" ? current : `${base}/data-manager/members`,
                   active: onDm && dmSection === "members",
                 },
               ]
@@ -299,19 +301,28 @@ export function ProjectContextNav({
       const onCompare = pathname.startsWith(`${base}/learning/compare`);
       const onEval = pathname.startsWith(`${base}/learning/evaluations`);
       const onActiveLearning = pathname.startsWith(`${base}/learning/active-learning`);
-      const onExperiment = pathname.startsWith(`${base}/learning/experiments/`);
-      const onDataDetail = pathname.startsWith(`${base}/learning/data/`);
-      const onModelsDetail =
+      const onExperiments =
+        pathname === `${base}/learning/experiments` ||
+        pathname.startsWith(`${base}/learning/experiments/`) ||
+        pathname === `${base}/learning/new`;
+      const onData =
+        pathname === `${base}/learning/data` || pathname.startsWith(`${base}/learning/data/`);
+      const onModels =
+        pathname === `${base}/learning/models` ||
         pathname.startsWith(`${base}/learning/models/`) ||
         pathname.startsWith(`${base}/learning/lineage/`);
+      const onAutomation =
+        pathname === `${base}/learning/automation` ||
+        pathname.startsWith(`${base}/learning/automation/`);
       const isIndexLearning =
         onLearning &&
         !onCompare &&
         !onEval &&
         !onActiveLearning &&
-        !onExperiment &&
-        !onDataDetail &&
-        !onModelsDetail;
+        !onExperiments &&
+        !onData &&
+        !onModels &&
+        !onAutomation;
 
       const activeTab =
         rawTab === "data" || rawTab === "models" || rawTab === "automation" ? rawTab : "training";
@@ -320,44 +331,44 @@ export function ProjectContextNav({
         id: "proj-learning",
         label: "训练与血缘",
         icon: "spline",
-        to: onLearning ? current : `${base}/learning?tab=training`,
+        to: onLearning ? current : `${base}/learning/experiments`,
         active: onLearning,
         children: [
           {
             id: "learn-training",
             label: "训练实验",
             to:
-              onExperiment || (isIndexLearning && activeTab === "training")
+              onExperiments || (isIndexLearning && activeTab === "training")
                 ? current
-                : `${base}/learning?tab=training`,
-            active: onExperiment || (isIndexLearning && activeTab === "training"),
+                : `${base}/learning/experiments`,
+            active: onExperiments || (isIndexLearning && activeTab === "training"),
           },
           {
             id: "learn-data",
             label: "训练数据",
             to:
-              onDataDetail || (isIndexLearning && activeTab === "data")
+              onData || (isIndexLearning && activeTab === "data")
                 ? current
-                : `${base}/learning?tab=data`,
-            active: onDataDetail || (isIndexLearning && activeTab === "data"),
+                : `${base}/learning/data`,
+            active: onData || (isIndexLearning && activeTab === "data"),
           },
           {
             id: "learn-models",
             label: "模型与发布",
             to:
-              onModelsDetail || (isIndexLearning && activeTab === "models")
+              onModels || (isIndexLearning && activeTab === "models")
                 ? current
-                : `${base}/learning?tab=models`,
-            active: onModelsDetail || (isIndexLearning && activeTab === "models"),
+                : `${base}/learning/models`,
+            active: onModels || (isIndexLearning && activeTab === "models"),
           },
           {
             id: "learn-automation",
             label: "自动训练",
             to:
-              isIndexLearning && activeTab === "automation"
+              onAutomation || (isIndexLearning && activeTab === "automation")
                 ? current
-                : `${base}/learning?tab=automation`,
-            active: isIndexLearning && activeTab === "automation",
+                : `${base}/learning/automation`,
+            active: onAutomation || (isIndexLearning && activeTab === "automation"),
           },
           {
             id: "learn-compare",
@@ -387,18 +398,16 @@ export function ProjectContextNav({
         id: "proj-settings",
         label: "项目设置",
         icon: "settings",
-        to: onSettings ? current : `${base}/settings`,
+        to: onSettings ? current : `${base}/settings/general`,
         active: onSettings,
         children: settings.sections.map(({ key, label }) => {
           const active = onSettings && key === settings.selected.key;
           return {
             id: `proj-set-${key}`,
             label,
-            to: active
-              ? current
-              : projectSettingsSectionUrl(projectId, key, onSettings ? location : undefined),
+            to: active ? current : projectSettingsSectionUrl(projectId, key),
             active,
-            replace: onSettings,
+            replace: false,
             testId: `settings-tab-${key}`,
           };
         }),

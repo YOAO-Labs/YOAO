@@ -40,7 +40,6 @@ export function ProjectModelList({
   task,
   taskFilter,
   defaultPreannotation,
-  children,
 }: {
   projectId: string;
   filters: TrainingListFilters;
@@ -69,7 +68,6 @@ export function ProjectModelList({
     pending: boolean;
     onDisable: (modelId: string) => void;
   };
-  children?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const infinite = useVirtualInfiniteList({
@@ -103,10 +101,7 @@ export function ProjectModelList({
   ];
 
   return (
-    <section
-      aria-label="模型列表"
-      className="mt-5 min-w-0 overflow-hidden rounded-xl border border-border bg-card"
-    >
+    <section aria-label="模型列表" className="min-w-0">
       <TrainingListControls
         kind="模型"
         filters={{ ...filters, task: "" }}
@@ -116,6 +111,7 @@ export function ProjectModelList({
       >
         {taskFilter}
         <NativeSelect
+          size="sm"
           aria-label="模型显示范围"
           value={archive}
           onChange={(event) => onArchive(event.target.value)}
@@ -126,139 +122,146 @@ export function ProjectModelList({
         </NativeSelect>
       </TrainingListControls>
       {defaultPreannotation?.loading && (
-        <p role="status" className="px-3 pb-3 text-xs text-muted-foreground">
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
           正在读取默认预标设置…
         </p>
       )}
-      {error && items.length === 0 ? (
-        <TrainingError message={error} onRetry={onRetry} />
-      ) : loading ? (
-        <TrainingLoading label="正在加载模型列表…" />
-      ) : items.length > 0 ? (
-        <VirtualTableViewport
-          items={items}
-          getItemKey={getItemKey}
-          columnCount={columns.length}
-          estimateSize={56}
-          tableAriaLabel="项目模型列表"
-          tableAriaBusy={loading || isFetchingNextPage}
-          className="max-h-[65vh] border-t border-border"
-          tableClassName={listStyles.table}
-          scrollElementRef={scrollRef}
-          sentinelRef={infinite.sentinelRef}
-          onVisibleRangeChange={infinite.handleVisibleRange}
-          header={
-            <tr className="bg-muted/40 text-xs text-muted-foreground">
-              {columns.map((title) => (
-                <th key={title} scope="col" className="px-4 py-3 font-medium">
-                  {title}
-                </th>
-              ))}
-            </tr>
-          }
-          renderRow={(model) => {
-            const modelTask = trainingTaskOf({ task: model.task ?? model.provenance.task });
-            const baseModel = model.provenance.base_model;
-            const modelSpec = typeof baseModel === "string" ? baseModel : record(baseModel).id;
-            const isDefault =
-              !defaultPreannotation || defaultPreannotation.loading
-                ? !!model.is_current_release
-                : model.id === defaultPreannotation.modelId;
-            const metrics = modelMetrics(model);
-            const score =
-              modelTask === "segment"
-                ? metrics["metrics/mAP50-95(M)"]
-                : (metrics["metrics/mAP50-95(B)"] ?? metrics["metrics/mAP50-95"]);
-            return (
-              <tr key={model.id} className="border-t border-border hover:bg-muted/20">
-                <td className="px-4 py-3">
-                  <Link
-                    className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                    title={model.name}
-                    to={trainingRecordPath(projectId, "models", model.id, modelParams)}
-                  >
-                    {model.name}
-                  </Link>
-                </td>
-                <td className="px-4 py-3 font-mono">
-                  {typeof modelSpec === "string" && modelSpec.trim() ? modelSpec : "—"}
-                </td>
-                <td className="px-4 py-3">{modelTask === "segment" ? "实例分割" : "目标检测"}</td>
-                <td className="px-4 py-3">
-                  <span className="flex flex-wrap items-center gap-2">
-                    {isDefault && <Badge variant="success">默认预标</Badge>}
-                    {model.archived ? <Badge>已归档</Badge> : !isDefault && <Badge>已注册</Badge>}
-                    {isDefault && defaultPreannotation && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        disabled={defaultPreannotation.pending}
-                        onClick={() => defaultPreannotation.onDisable(model.id)}
-                      >
-                        停用默认预标
-                      </Button>
-                    )}
-                    {!isDefault && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        onClick={(event) => onSetDefault(model.id, event.currentTarget)}
-                      >
-                        设为默认预标
-                      </Button>
-                    )}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  {model.framework === "libreyolo" ? "LibreYOLO" : "Ultralytics"}{" "}
-                  <span className="text-muted-foreground">{model.framework_version}</span>
-                </td>
-                <td className="px-4 py-3 tabular-nums">{model.classes.length}</td>
-                <td className="px-4 py-3 font-mono tabular-nums">
-                  {score === undefined ? "—" : score.toFixed(4)}
-                </td>
-                <td className="px-4 py-3 text-muted-foreground">
-                  {new Date(model.created_at).toLocaleString("zh-CN", { hour12: false })}
-                </td>
+      <div className={listStyles.surface}>
+        {error && items.length === 0 ? (
+          <div className="p-3">
+            <TrainingError message={error} onRetry={onRetry} />
+          </div>
+        ) : loading ? (
+          <TrainingLoading label="正在加载模型列表…" />
+        ) : items.length > 0 ? (
+          <VirtualTableViewport
+            items={items}
+            getItemKey={getItemKey}
+            columnCount={columns.length}
+            estimateSize={56}
+            tableAriaLabel="项目模型列表"
+            tableAriaBusy={loading || isFetchingNextPage}
+            className="max-h-[65vh]"
+            tableClassName={listStyles.table}
+            scrollElementRef={scrollRef}
+            sentinelRef={infinite.sentinelRef}
+            onVisibleRangeChange={infinite.handleVisibleRange}
+            header={
+              <tr>
+                {columns.map((title) => (
+                  <th key={title} scope="col">
+                    {title}
+                  </th>
+                ))}
               </tr>
-            );
-          }}
-          footer={
-            <VirtualListFooter
-              loadedCount={items.length}
-              total={total}
-              hasNextPage={hasNextPage}
-              isFetchingNextPage={isFetchingNextPage}
-              isFetchNextPageError={isFetchNextPageError}
-              onRetryNextPage={onFetchNextPage}
-              onLoadMore={onFetchNextPage}
-            />
-          }
-        />
-      ) : (
-        <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-          <Layers aria-hidden="true" className="mx-auto mb-3 size-6 text-muted-foreground" />
-          <h3 className="text-sm font-medium">
-            {filtered ? "没有符合筛选条件的模型" : "尚未注册模型版本"}
-          </h3>
-          <p className="mt-2 text-xs text-muted-foreground">
-            {filtered
-              ? "调整筛选条件，或重置后查看全部模型。"
-              : "成功训练后注册权重，完成评估与加载试用后，可设置对应类型的默认预标模型。"}
-          </p>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-3"
-            onClick={filtered ? onReset : onRegister}
-          >
-            {filtered ? "重置筛选" : "选择训练结果"}
-          </Button>
-        </div>
-      )}
-      {children}
+            }
+            renderRow={(model) => {
+              const modelTask = trainingTaskOf({ task: model.task ?? model.provenance.task });
+              const baseModel = model.provenance.base_model;
+              const modelSpec = typeof baseModel === "string" ? baseModel : record(baseModel).id;
+              const isDefault =
+                !defaultPreannotation || defaultPreannotation.loading
+                  ? !!model.is_current_release
+                  : model.id === defaultPreannotation.modelId;
+              const metrics = modelMetrics(model);
+              const score =
+                modelTask === "segment"
+                  ? metrics["metrics/mAP50-95(M)"]
+                  : (metrics["metrics/mAP50-95(B)"] ?? metrics["metrics/mAP50-95"]);
+              return (
+                <tr key={model.id}>
+                  <td>
+                    <Link
+                      className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+                      title={model.name}
+                      to={trainingRecordPath(projectId, "models", model.id, modelParams)}
+                    >
+                      {model.name}
+                    </Link>
+                  </td>
+                  <td className="whitespace-nowrap font-mono">
+                    {typeof modelSpec === "string" && modelSpec.trim() ? modelSpec : "—"}
+                  </td>
+                  <td className="whitespace-nowrap">
+                    {modelTask === "segment" ? "实例分割" : "目标检测"}
+                  </td>
+                  <td className="whitespace-nowrap">
+                    <span className="inline-flex items-center gap-2">
+                      {isDefault && <Badge variant="success">默认预标</Badge>}
+                      {model.archived ? <Badge>已归档</Badge> : !isDefault && <Badge>已注册</Badge>}
+                      {isDefault && defaultPreannotation && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-foreground"
+                          disabled={defaultPreannotation.pending}
+                          onClick={() => defaultPreannotation.onDisable(model.id)}
+                        >
+                          停用默认预标
+                        </Button>
+                      )}
+                      {!isDefault && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-foreground"
+                          onClick={(event) => onSetDefault(model.id, event.currentTarget)}
+                        >
+                          设为默认预标
+                        </Button>
+                      )}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap">
+                    {model.framework === "libreyolo" ? "LibreYOLO" : "Ultralytics"}{" "}
+                    <span className="text-muted-foreground">{model.framework_version}</span>
+                  </td>
+                  <td className="whitespace-nowrap tabular-nums">{model.classes.length}</td>
+                  <td className="whitespace-nowrap font-mono tabular-nums">
+                    {score === undefined ? "—" : score.toFixed(4)}
+                  </td>
+                  <td className="whitespace-nowrap tabular-nums text-muted-foreground">
+                    <time dateTime={model.created_at}>
+                      {new Date(model.created_at).toLocaleString("zh-CN", { hour12: false })}
+                    </time>
+                  </td>
+                </tr>
+              );
+            }}
+            footer={
+              <VirtualListFooter
+                loadedCount={items.length}
+                total={total}
+                hasNextPage={hasNextPage}
+                isFetchingNextPage={isFetchingNextPage}
+                isFetchNextPageError={isFetchNextPageError}
+                onRetryNextPage={onFetchNextPage}
+                onLoadMore={onFetchNextPage}
+              />
+            }
+          />
+        ) : (
+          <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+            <Layers aria-hidden="true" className="mx-auto mb-3 size-6 text-muted-foreground" />
+            <h3 className="text-sm font-medium">
+              {filtered ? "没有符合筛选条件的模型" : "尚未注册模型版本"}
+            </h3>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {filtered
+                ? "调整筛选条件，或重置后查看全部模型。"
+                : "成功训练后注册权重，完成评估与加载试用后，可设置对应类型的默认预标模型。"}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-3"
+              onClick={filtered ? onReset : onRegister}
+            >
+              {filtered ? "重置筛选" : "选择训练结果"}
+            </Button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

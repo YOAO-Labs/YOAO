@@ -4,13 +4,16 @@ import type { PlatformRole } from "@/types";
 import {
   ACCOUNT_DESTINATIONS,
   buildSectionTreeItems,
+  buildSystemTreeItems,
   getPluginMarketNavigation,
+  getSettingsNavigation,
   getSystemRailMeta,
   getVisibleNavSections,
   NAV,
   navSectionsForRole,
   pluginMarketSectionPath,
   resolveSidebarRoutePanel,
+  settingsSectionPath,
 } from "./navigation";
 
 const ALL_ROLES: readonly PlatformRole[] = ["super_admin", "project_admin", "employee", "viewer"];
@@ -331,5 +334,59 @@ describe("plugin market primary rail navigation", () => {
         },
       ]);
     }
+  });
+});
+
+describe("independent settings navigation", () => {
+  it("builds independent settings paths and strips legacy section params", () => {
+    expect(settingsSectionPath("profile")).toBe("/settings/profile");
+    expect(settingsSectionPath("apikeys")).toBe("/settings/apikeys");
+    expect(settingsSectionPath("notifications")).toBe("/settings/notifications");
+    expect(
+      settingsSectionPath("system", "?section=system&tab=runtime", "#plugin-egress-allowlists"),
+    ).toBe("/settings/system?tab=runtime#plugin-egress-allowlists");
+  });
+
+  it("resolves active settings section from pathname and legacy query and highlights sidebar items", () => {
+    expect(getSettingsNavigation("super_admin", "", "/settings/notifications").selected.key).toBe(
+      "notifications",
+    );
+    expect(getSettingsNavigation("super_admin", "?section=apikeys", "/settings").selected.key).toBe(
+      "apikeys",
+    );
+    expect(getSettingsNavigation("employee", "", "/settings/system").selected.key).toBe("profile");
+
+    const employeeItems = buildSystemTreeItems({
+      pathname: "/settings/notifications",
+      search: "",
+      role: "employee",
+      allowedPages: ROLE_PAGE_ACCESS.employee,
+      flatSettingsOnly: true,
+    });
+    expect(
+      employeeItems.map((item) => ({ id: item.id, to: item.to, active: item.active })),
+    ).toEqual([
+      { id: "sys-set-profile", to: "/settings/profile", active: false },
+      { id: "sys-set-apikeys", to: "/settings/apikeys", active: false },
+      { id: "sys-set-notifications", to: "/settings/notifications", active: true },
+    ]);
+
+    const adminItems = buildSystemTreeItems({
+      pathname: "/settings/system",
+      search: "?tab=runtime",
+      role: "super_admin",
+      allowedPages: ROLE_PAGE_ACCESS.super_admin,
+      flatSettingsOnly: false,
+    });
+    const settingsGroup = adminItems.find((item) => item.id === "sys-settings");
+    expect(settingsGroup?.active).toBe(true);
+    expect(
+      settingsGroup?.children?.map((item) => ({ id: item.id, to: item.to, active: item.active })),
+    ).toEqual([
+      { id: "sys-set-profile", to: "/settings/profile", active: false },
+      { id: "sys-set-apikeys", to: "/settings/apikeys", active: false },
+      { id: "sys-set-notifications", to: "/settings/notifications", active: false },
+      { id: "sys-set-system", to: "/settings/system?tab=runtime", active: true },
+    ]);
   });
 });

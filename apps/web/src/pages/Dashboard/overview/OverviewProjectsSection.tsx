@@ -259,7 +259,7 @@ export function OverviewProjectsSection({
                     <tr
                       key={p.id}
                       className="cursor-pointer"
-                      onClick={() => navigate(`/projects/${p.id}/settings`)}
+                      onClick={() => navigate(`/projects/${p.id}/settings/general`)}
                     >
                       <td className="pl-4">
                         <div className="flex min-w-0 items-center gap-2.5">
@@ -322,7 +322,7 @@ export function OverviewProjectsSection({
                               variant="ghost"
                               className="size-8 px-0 text-muted-foreground hover:text-foreground has-[>svg]:px-0"
                               aria-label={`${p.name} 项目设置`}
-                              onClick={() => navigate(`/projects/${p.id}/settings`)}
+                              onClick={() => navigate(`/projects/${p.id}/settings/general`)}
                             >
                               <Icon name="settings" size={14} />
                             </Button>

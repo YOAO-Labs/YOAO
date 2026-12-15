@@ -275,7 +275,7 @@ export function WorkbenchSettingsDialog({
             </TabsList>
             <footer className="mt-auto hidden flex-col gap-2 pt-6 md:flex">
               <Link
-                to="/settings"
+                to="/settings/profile"
                 onClick={close}
                 className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
@@ -389,7 +389,7 @@ export function WorkbenchSettingsDialog({
             </ScrollArea>
             <footer className="flex shrink-0 justify-between border-t border-border px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-muted-foreground md:hidden">
               <span>更改自动保存</span>
-              <Link className="text-sm" to="/settings" onClick={close}>
+              <Link className="text-sm" to="/settings/profile" onClick={close}>
                 个人设置页 ↗
               </Link>
             </footer>

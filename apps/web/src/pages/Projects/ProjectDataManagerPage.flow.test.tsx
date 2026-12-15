@@ -20,13 +20,21 @@ import {
 } from "@/test/dataManagerApi";
 import { renderWithProviders } from "@/test/renderWithProviders";
 
+import { ProjectDataManagerMembersPage } from "./ProjectDataManagerMembersPage";
+import { ProjectDataManagerOverviewPage } from "./ProjectDataManagerOverviewPage";
 import { ProjectDataManagerPage } from "./ProjectDataManagerPage";
+import { ProjectDataManagerRoute } from "./ProjectDataManagerRoute";
 import { updateDataManagerUrl } from "./data-manager/dataManagerUrlState";
 import { datasetDataManagerPath, datasetTaskFilter } from "./data-manager/datasetScope";
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location">{location.search}</output>;
+  return (
+    <>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="pathname">{location.pathname}</output>
+    </>
+  );
 }
 
 function HistoryProbe() {
@@ -59,7 +67,16 @@ function ExternalViewProbe() {
 function renderDataManager(initialEntry: string, probes?: ReactNode) {
   return renderWithProviders(
     <Routes>
-      <Route path="/projects/:id/data-manager" element={<ProjectDataManagerPage />} />
+      <Route path="/projects/:id/data-manager" element={<ProjectDataManagerRoute />} />
+      <Route
+        path="/projects/:id/data-manager/overview"
+        element={<ProjectDataManagerOverviewPage />}
+      />
+      <Route path="/projects/:id/data-manager/data" element={<ProjectDataManagerPage />} />
+      <Route
+        path="/projects/:id/data-manager/members"
+        element={<ProjectDataManagerMembersPage />}
+      />
       <Route path="/unauthorized" element={<div>unauthorized</div>} />
     </Routes>,
     { initialEntries: [initialEntry], children: probes },
@@ -492,24 +509,80 @@ describe("ProjectDataManagerPage task data", () => {
 });
 
 describe("ProjectDataManagerPage project permissions", () => {
-  it("shows the members section only when performance.read is granted", async () => {
+  it("renders independent overview, data, and members pages without the top segmented switcher", async () => {
     installDataManagerApi({
       capabilities: [...READ_CAPABILITIES, "performance.read"],
     });
+    server.use(
+      http.get("*/api/v1/projects/p1/performance/members", () =>
+        HttpResponse.json({
+          scope: {
+            project_id: "p1",
+            from: "2026-12-09",
+            to: "2026-12-15",
+            timezone: "UTC",
+            work_type: "annotation",
+            account_status: "all",
+            include_historical: false,
+          },
+          coverage: {
+            events_ready: true,
+            active_time_ready: true,
+            history_complete: true,
+            notes: [],
+          },
+          project_totals: {
+            submitted_tasks: { value: 2, status: "ok" },
+            approved_task_outcomes: { value: 1, status: "ok" },
+            current_backlog: { value: 1, status: "ok" },
+            review_backlog: { value: 0, status: "ok" },
+            annotated_images: { value: 2, status: "ok" },
+            retained_objects: { value: 4, status: "ok" },
+          },
+          items: [],
+          next_cursor: null,
+          has_more: false,
+          total: 0,
+        }),
+      ),
+    );
 
-    renderDataManager("/projects/p1/data-manager?lens=tasks&view=builtin:all");
+    const first = renderDataManager(
+      "/projects/p1/data-manager?lens=tasks&view=builtin:all",
+      <LocationProbe />,
+    );
 
     expect(await screen.findByText("T-1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /成员绩效/ })).toBeInTheDocument();
+    expect(screen.getByTestId("pathname")).toHaveTextContent("/projects/p1/data-manager/data");
+    expect(screen.getByRole("heading", { level: 1, name: "数据浏览" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Data Manager 项目区域" })).toBeNull();
+    first.unmount();
+
+    const second = renderDataManager(
+      "/projects/p1/data-manager?section=overview",
+      <LocationProbe />,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "项目概览" })).toBeVisible();
+    expect(screen.getByTestId("pathname")).toHaveTextContent("/projects/p1/data-manager/overview");
+    expect(screen.queryByRole("navigation", { name: "Data Manager 项目区域" })).toBeNull();
+    second.unmount();
+
+    renderDataManager("/projects/p1/data-manager/members", <LocationProbe />);
+    expect(await screen.findByRole("heading", { level: 1, name: "成员绩效" })).toBeVisible();
+    expect(screen.getByTestId("pathname")).toHaveTextContent("/projects/p1/data-manager/members");
+    expect(screen.queryByRole("navigation", { name: "Data Manager 项目区域" })).toBeNull();
   });
 
-  it("drops an unauthorized members section back to data and hides its entry", async () => {
+  it("drops an unauthorized members section back to /data-manager/data", async () => {
     installDataManagerApi({ capabilities: READ_CAPABILITIES });
 
     renderDataManager("/projects/p1/data-manager?lens=tasks&section=members", <LocationProbe />);
 
-    await waitFor(() => expect(currentSearch().get("section")).toBeNull());
-    expect(screen.queryByRole("button", { name: /成员绩效/ })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/projects/p1/data-manager/data"),
+    );
+    expect(currentSearch().get("section")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Data Manager 项目区域" })).toBeNull();
     expect(await screen.findByText("T-1")).toBeInTheDocument();
   });
 });

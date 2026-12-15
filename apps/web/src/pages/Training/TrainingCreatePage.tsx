@@ -31,7 +31,7 @@ import { useProject } from "@/hooks/useProjects";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { getAuthSessionRevision } from "@/stores/authSession";
 import { cn } from "@/lib/utils";
-import type { ProjectLearningOutletContext } from "../Projects/ProjectLearningPage";
+import type { ProjectLearningOutletContext } from "../Projects/ProjectLearningRoute";
 import { datasetParentReason } from "../Projects/datasetCompatibility";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -298,7 +298,11 @@ function TrainingDraftGate({
       />
     );
   return (
-    <Modal open onClose={() => navigate(`/projects/${projectId}/learning`)} title="恢复训练草稿">
+    <Modal
+      open
+      onClose={() => navigate(`/projects/${projectId}/learning/experiments`)}
+      title="恢复训练草稿"
+    >
       {result.kind === "loading" && <p role="status">正在核对本地草稿…</p>}
       {result.kind === "error" && (
         <>
@@ -468,15 +472,17 @@ function TrainingCreateContent({
   cloneUrl.current = `${params.get("clone_run") ?? ""}:${params.get("clone_attempt") ?? ""}`;
   const fileInput = useRef<HTMLInputElement>(null);
   const fileSequence = useRef(0);
-  const backParams = new URLSearchParams({
-    tab: params.get("return_tab") === "data" ? "data" : "training",
-  });
+  const backParams = new URLSearchParams();
+  let back = `/projects/${projectId}/learning/experiments`;
   if (params.get("return_tab") === "data") {
-    if (params.get("return_dataset")) backParams.set("dataset", params.get("return_dataset")!);
     if (params.get("data_task")) backParams.set("data_task", params.get("data_task")!);
+    const returnDataset = params.get("return_dataset");
+    back = returnDataset
+      ? `/projects/${projectId}/learning/data/${encodeURIComponent(returnDataset)}${backParams.size ? `?${backParams}` : ""}`
+      : `/projects/${projectId}/learning/data${backParams.size ? `?${backParams}` : ""}`;
+  } else if (params.get("return_run")) {
+    back = `/projects/${projectId}/learning/experiments/${encodeURIComponent(params.get("return_run")!)}`;
   }
-  if (params.get("return_run")) backParams.set("run", params.get("return_run")!);
-  const back = `/projects/${projectId}/learning?${backParams}`;
 
   const [familyFilter, setFamilyFilter] = useState<{
     task: ExperimentTask;
@@ -1404,7 +1410,7 @@ function TrainingCreateContent({
       if (!(await state.remove(snapshot)) || !state.matches(snapshot)) return;
       void client.invalidateQueries({ queryKey: ["training-runs", projectId] });
       void client.invalidateQueries({ queryKey: ["training-hub"] });
-      navigate(`/projects/${projectId}/learning?tab=training&run=${encodeURIComponent(run.id)}`, {
+      navigate(`/projects/${projectId}/learning/experiments/${encodeURIComponent(run.id)}`, {
         replace: true,
       });
     } catch (reason) {
@@ -1948,7 +1954,7 @@ function TrainingCreateContent({
                 </label>
               </fieldset>
               {modelUnavailableReason && (
-                <p role="status" className="text-xs text-status-warning">
+                <p role="status" className="text-xs text-status-caution">
                   {modelUnavailableReason}
                 </p>
               )}
@@ -2014,7 +2020,7 @@ function TrainingCreateContent({
                 训练数据、训练器、模型家族与规格按所选任务筛选。切换任务后需重新选择数据与模型；已有参数会保留，选择模型时将核对兼容性。
               </p>
               <Link
-                to={`/projects/${projectId}/learning?tab=data`}
+                to={`/projects/${projectId}/learning/data`}
                 className="mt-3 inline-flex text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
               >
                 管理训练数据版本
@@ -2231,7 +2237,7 @@ function TrainingCreateContent({
                     void client.invalidateQueries({ queryKey: ["training-studies", projectId] });
                     void client.invalidateQueries({ queryKey: ["training-runs", projectId] });
                     navigate(
-                      `/projects/${projectId}/learning?tab=training&study=${encodeURIComponent(studyId)}`,
+                      `/projects/${projectId}/learning/experiments?study=${encodeURIComponent(studyId)}`,
                       { replace: true },
                     );
                   }}

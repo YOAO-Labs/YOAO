@@ -1,40 +1,31 @@
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useRef, lazy, Suspense } from "react";
 import { clsx } from "clsx";
-import { useLocation } from "react-router-dom";
-import { listStyles } from "@/components/ui/listStyles";
+import { Page, PageHeader } from "@/components/layout/Page";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
-import { usePermissions } from "@/hooks/usePermissions";
-import { useAuthStore } from "@/stores/authStore";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { ROLE_LABELS } from "@/constants/roles";
 import { useLogoutAll } from "@/hooks/useAuth";
 import {
-  useChangePassword,
-  useUpdateProfile,
-  useRequestDeactivation,
   useCancelDeactivation,
-  useSetAvatarRef,
+  useChangePassword,
   useClearAvatar,
+  useRequestDeactivation,
+  useSetAvatarRef,
+  useUpdateProfile,
   useUploadAvatar,
 } from "@/hooks/useMe";
-import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useAuthStore } from "@/stores/authStore";
+import type { UserRole } from "@/types";
+import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
+import { LogoutButton } from "./LogoutButton";
 
 const AvatarPickerDialog = lazy(() =>
   import("@/components/users/AvatarPickerDialog").then((module) => ({
     default: module.AvatarPickerDialog,
   })),
 );
-import { ROLE_LABELS } from "@/constants/roles";
-import { NotificationPreferencesPanel } from "@/components/notifications/NotificationPreferencesPanel";
-import { ApiKeysPanel } from "@/components/users/ApiKeysPanel";
-import type { UserRole } from "@/types";
-import { Page, PageHeader } from "@/components/layout/Page";
-import { Badge } from "@/components/ui/Badge";
-import { getSettingsNavigation, NAV } from "@/components/shell/navigation";
-import { getPasswordValidationErrors, isPasswordStrong } from "@/utils/password";
-import { LogoutButton } from "./LogoutButton";
-import { SystemSettingsSection } from "./SystemSettingsSection";
-import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 
 const FORM_CLASS = "flex flex-col gap-3.5 p-4";
 const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
@@ -42,48 +33,28 @@ const INPUT_CLASS =
   "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 const INPUT_BUTTON_CLASS =
   "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed";
+const PRIMARY_BUTTON_CLASS =
+  "inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
 const ACTIONS_END_CLASS = "flex justify-end";
 const SECTION_HEADER_CLASS = "flex items-center justify-between px-4 py-3";
 
-export function SettingsPage() {
-  const { role } = usePermissions();
-  const currentUserId = useAuthStore((state) => state.user?.id);
-  const isAdmin = role === "super_admin";
-  const { search } = useLocation();
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const [systemDirty, setSystemDirty] = useState(false);
-  useUnsavedSettingsGuard(systemDirty, "系统设置有未保存修改，确定离开吗？");
+const AVATAR_ACCEPT = "image/png,image/jpeg,image/webp";
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const AVATAR_DECLARED_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "",
+  "application/octet-stream",
+]);
 
-  const { selected } = getSettingsNavigation(role, search);
-  const section = selected.key;
-  const prevSectionRef = useRef(section);
-
-  useEffect(() => {
-    if (prevSectionRef.current === section) return;
-    prevSectionRef.current = section;
-    headingRef.current?.focus();
-  }, [section]);
-
-  const content = (
-    <>
-      <PageHeader
-        title={NAV.settings.label}
-        meta={<Badge variant="outline">{selected.label}</Badge>}
-        headingRef={headingRef}
-      />
-
-      <div key={section} className={section === "apikeys" ? listStyles.pane : "min-w-0"}>
-        {section === "profile" && <ProfileSection />}
-        {section === "apikeys" && <ApiKeysSection />}
-        {section === "notifications" && <NotificationPreferencesSection />}
-        {section === "system" && isAdmin && (
-          <SystemSettingsSection key={currentUserId} onDirtyChange={setSystemDirty} />
-        )}
-      </div>
-    </>
+export function SettingsProfilePage() {
+  return (
+    <Page>
+      <PageHeader title="个人资料" description="管理个人姓名、头像、密码与登录会话。" />
+      <ProfileSection />
+    </Page>
   );
-
-  return section === "apikeys" ? <Page layout="fill">{content}</Page> : <Page>{content}</Page>;
 }
 
 function ProfileSection() {
@@ -172,7 +143,7 @@ function ProfileSection() {
           {requiresPasswordChange && (
             <div
               role="alert"
-              className="border-l-2 border-status-warning px-3 py-2 text-sm text-foreground"
+              className="border-l-2 border-status-caution px-3 py-2 text-sm text-foreground"
             >
               管理员为你生成了临时密码，请先设置个人密码。
             </div>
@@ -304,9 +275,9 @@ function DangerZoneCard() {
   };
 
   return (
-    <div className="[&>*]:border [&>*]:border-rose-500">
+    <div className="[&>*]:border [&>*]:border-status-danger">
       <Card>
-        <div className="flex items-center justify-between border-b border-rose-500 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-status-danger px-4 py-3">
           <h3 className="m-0 text-sm font-semibold text-status-danger">危险区</h3>
           <Icon name="warning" size={14} className="text-status-danger" />
         </div>
@@ -315,11 +286,15 @@ function DangerZoneCard() {
             <>
               <div className="text-sm text-foreground">
                 <div className="mb-1 font-medium">注销申请已提交</div>
-                <div className="text-muted-foreground">
-                  提交时间：{requestedAt ? new Date(requestedAt).toLocaleString("zh-CN") : "—"}
+                <div className="tabular-nums text-muted-foreground">
+                  提交时间：
+                  {requestedAt
+                    ? new Date(requestedAt).toLocaleString("zh-CN", { hour12: false })
+                    : "—"}
                 </div>
-                <div className="text-muted-foreground">
-                  生效时间：{new Date(scheduledAt!).toLocaleString("zh-CN")}（届时账号自动停用）
+                <div className="tabular-nums text-muted-foreground">
+                  生效时间：{new Date(scheduledAt!).toLocaleString("zh-CN", { hour12: false })}
+                  （届时账号自动停用）
                 </div>
               </div>
               <div>
@@ -389,7 +364,7 @@ function DangerZoneCard() {
                 <button
                   type="button"
                   onClick={() => setConfirmOpen(true)}
-                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border border-rose-500 bg-transparent px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-status-danger"
+                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border border-status-danger bg-transparent px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-status-danger"
                 >
                   申请注销账号
                 </button>
@@ -399,14 +374,6 @@ function DangerZoneCard() {
         </div>
       </Card>
     </div>
-  );
-}
-
-function ApiKeysSection() {
-  return (
-    <section className={listStyles.pane}>
-      <ApiKeysPanel active />
-    </section>
   );
 }
 
@@ -456,16 +423,6 @@ function ReadOnly({
     </div>
   );
 }
-
-const AVATAR_ACCEPT = "image/png,image/jpeg,image/webp";
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
-const AVATAR_DECLARED_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "",
-  "application/octet-stream",
-]);
 
 function AvatarField() {
   const user = useAuthStore((s) => s.user);
@@ -597,19 +554,5 @@ function ErrorBanner({ msg }: { msg: string }) {
       <Icon name="warning" size={13} />
       {msg}
     </div>
-  );
-}
-
-const PRIMARY_BUTTON_CLASS =
-  "inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
-
-function NotificationPreferencesSection() {
-  return (
-    <Card>
-      <SectionHeader title="通知偏好" />
-      <div className="px-4 pb-4 pt-3">
-        <NotificationPreferencesPanel />
-      </div>
-    </Card>
   );
 }

@@ -54,7 +54,11 @@ import {
 import { DataManagerAnalyticsPanel } from "./DataManagerAnalyticsPanel";
 import { DataManagerErrorState } from "./DataManagerErrorState";
 import { DataManagerExpressionEditor } from "./DataManagerExpressionEditor";
-import { DataManagerFilterBar, type DataManagerFilterChip } from "./DataManagerFilterBar";
+import {
+  DataManagerFilterBar,
+  DataManagerFilterTrigger,
+  type DataManagerFilterChip,
+} from "./DataManagerFilterBar";
 import { DataManagerLensTabs } from "./DataManagerLensTabs";
 import { DataManagerLensToolbar } from "./DataManagerLensToolbar";
 import { DataManagerViewActions } from "./DataManagerViewActions";
@@ -309,9 +313,7 @@ export function EntityDataManagerLens({
   const [saveName, setSaveName] = useState(scope === "objects" ? "对象视图" : "轨迹视图");
   const [saveVisibility, setSaveVisibility] = useState<"private" | "project">("private");
   const [pendingDeleteViewKey, setPendingDeleteViewKey] = useState<string | null>(null);
-  const [analyticsOpen, setAnalyticsOpen] = useState(
-    () => typeof window !== "undefined" && localStorage.getItem("dm-analytics-open") === "1",
-  );
+  const [analyticsActive, setAnalyticsActive] = useState(false);
   const [viewsRailOpen, setViewsRailOpen] = useState(true);
   const hydrationRef = useRef<string | null>(null);
   const lastWrittenUrlRef = useRef<string | null>(null);
@@ -720,13 +722,6 @@ export function EntityDataManagerLens({
     const nextRule: TaskFilterRule = { field, op: "eq", value };
     setFilter(isEmptyFilter(filter) ? nextRule : { op: "and", rules: [filter, nextRule] });
   };
-  const toggleAnalytics = () => {
-    setAnalyticsOpen((value) => {
-      const next = !value;
-      localStorage.setItem("dm-analytics-open", next ? "1" : "0");
-      return next;
-    });
-  };
   const filterChips: DataManagerFilterChip[] = topRuleEntries.map(({ rule, path }) => {
     const field = fields.find((item) => item.key === rule.field);
     return {
@@ -844,12 +839,20 @@ export function EntityDataManagerLens({
   return (
     <div className={listStyles.pane}>
       <DataManagerLensTabs
-        scope={scope}
+        activeTab={analyticsActive ? "analytics" : scope}
         availableScopes={availableScopes}
-        onScopeChange={(nextScope) => {
-          if (nextScope === scope) return;
-          if (isDirty) setPendingScope(nextScope);
-          else onScopeChange(nextScope);
+        onTabChange={(nextTab) => {
+          if (nextTab === "analytics") {
+            setAnalyticsActive(true);
+            return;
+          }
+          if (nextTab === scope) {
+            setAnalyticsActive(false);
+            return;
+          }
+          setAnalyticsActive(false);
+          if (isDirty) setPendingScope(nextTab);
+          else onScopeChange(nextTab);
         }}
         trailing={
           <div
@@ -864,8 +867,6 @@ export function EntityDataManagerLens({
               {isDirty ? "未保存" : canEditSelected ? "可编辑" : "只读"}
             </Badge>
             <DataManagerViewActions
-              analyticsOpen={analyticsOpen}
-              onToggleAnalytics={toggleAnalytics}
               onRefresh={() => {
                 if (!queryReady || !filterReady) return;
                 activeQ.refetch();
@@ -887,284 +888,305 @@ export function EntityDataManagerLens({
             </div>
           )}
 
-          {analyticsOpen && (
+          {analyticsActive ? (
             <DataManagerAnalyticsPanel
               scope={scope}
               facets={facets}
               isLoading={activeQ.isLoading}
-              onSelect={toggleFacetRule}
-            />
-          )}
-
-          <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
-            <DataManagerViewsRail
-              open={viewsRailOpen}
-              onToggleOpen={() => setViewsRailOpen((open) => !open)}
-              groups={viewGroups}
-              selectedKey={selectedKey}
-              onSelect={(key) => {
-                if (key === selectedKey) return;
-                if (isDirty) setPendingViewKey(key);
-                else switchView(key);
+              onSelect={(field, value) => {
+                toggleFacetRule(field, value);
+                setAnalyticsActive(false);
               }}
-              onRequestDelete={(key) => setPendingDeleteViewKey(key)}
-              deleteDisabled={deleteView.isPending}
             />
-
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-              <DataManagerLensToolbar
-                mobileViewLabel="选择实体视图"
-                mobileViewOptions={views.map((view) => ({
-                  value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
-                  label: view.name,
-                }))}
-                selectedViewKey={selectedKey}
-                onSelectView={(key) => {
+          ) : (
+            <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] gap-3 max-lg:grid-cols-1">
+              <DataManagerViewsRail
+                open={viewsRailOpen}
+                onToggleOpen={() => setViewsRailOpen((open) => !open)}
+                groups={viewGroups}
+                selectedKey={selectedKey}
+                onSelect={(key) => {
                   if (key === selectedKey) return;
                   if (isDirty) setPendingViewKey(key);
                   else switchView(key);
                 }}
-                searchLabel="搜索任务、文件或 Scene"
-                searchPlaceholder="搜索任务、文件或 Scene"
-                searchValue={keyword}
-                onSearchChange={setKeyword}
-                sortLabel="实体排序字段"
-                sortOptions={schemaQ.data?.sort_fields ?? []}
-                sortField={sort[0]?.field ?? ""}
-                onSortFieldChange={(field) => {
-                  setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
-                }}
-                sortDirection={sort[0]?.direction === "desc" ? "desc" : "asc"}
-                onToggleSortDirection={() => {
-                  const current = sort[0];
-                  if (current)
-                    setSort([
-                      { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
-                    ]);
-                }}
-                columns={columnOptions.map((col) => ({
-                  key: col.key,
-                  label: col.label,
-                  locked: columns.length === 1 && columns.includes(col.key),
-                }))}
-                visibleColumns={columns}
-                onToggleColumn={(key) => {
-                  setColumns((prev) =>
-                    prev.includes(key)
-                      ? prev.length > 1
-                        ? prev.filter((item) => item !== key)
-                        : prev
-                      : [...prev, key],
-                  );
-                }}
-                onResetColumns={() => setColumns(defaultEntityColumns)}
-              >
-                <DataManagerFilterBar
-                  fields={fields}
-                  chips={filterChips}
-                  hasConditions={!isEmptyFilter(filter)}
-                  onAdd={(field) => {
-                    const nextRule = {
-                      field: field.key,
-                      op: field.operators[0] ?? "eq",
-                    };
-                    setFilter(
-                      isEmptyFilter(filter) ? nextRule : { op: "and", rules: [filter, nextRule] },
+                onRequestDelete={(key) => setPendingDeleteViewKey(key)}
+                deleteDisabled={deleteView.isPending}
+              />
+
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <DataManagerLensToolbar
+                  mobileViewLabel="选择实体视图"
+                  mobileViewOptions={views.map((view) => ({
+                    value: view.id ? `saved:${view.id}` : `builtin:${view.key}`,
+                    label: view.name,
+                  }))}
+                  selectedViewKey={selectedKey}
+                  onSelectView={(key) => {
+                    if (key === selectedKey) return;
+                    if (isDirty) setPendingViewKey(key);
+                    else switchView(key);
+                  }}
+                  searchLabel="搜索任务、文件或 Scene"
+                  searchPlaceholder="搜索任务、文件或 Scene"
+                  searchValue={keyword}
+                  onSearchChange={setKeyword}
+                  filterTrigger={
+                    <DataManagerFilterTrigger
+                      fields={fields}
+                      count={filterChips.length}
+                      onAdd={(field) => {
+                        const nextRule = {
+                          field: field.key,
+                          op: field.operators[0] ?? "eq",
+                        };
+                        setFilter(
+                          isEmptyFilter(filter)
+                            ? nextRule
+                            : { op: "and", rules: [filter, nextRule] },
+                        );
+                      }}
+                    />
+                  }
+                  sortLabel="实体排序字段"
+                  sortOptions={schemaQ.data?.sort_fields ?? []}
+                  sortField={sort[0]?.field ?? ""}
+                  onSortFieldChange={(field) => {
+                    setSort([{ field, direction: sort[0]?.direction ?? "asc" }]);
+                  }}
+                  sortDirection={sort[0]?.direction === "desc" ? "desc" : "asc"}
+                  onToggleSortDirection={() => {
+                    const current = sort[0];
+                    if (current)
+                      setSort([
+                        { ...current, direction: current.direction === "asc" ? "desc" : "asc" },
+                      ]);
+                  }}
+                  columns={columnOptions.map((col) => ({
+                    key: col.key,
+                    label: col.label,
+                    locked: columns.length === 1 && columns.includes(col.key),
+                  }))}
+                  visibleColumns={columns}
+                  onToggleColumn={(key) => {
+                    setColumns((prev) =>
+                      prev.includes(key)
+                        ? prev.length > 1
+                          ? prev.filter((item) => item !== key)
+                          : prev
+                        : [...prev, key],
                     );
                   }}
-                  onClear={() => setFilter({})}
-                />
-                {isFilterGroup(filter) &&
-                  (!expressionValid || filter.op === "or" || hasNestedGroups(filter)) && (
-                    <DataManagerExpressionEditor
-                      expression={filter}
-                      fields={fields}
-                      onChange={setFilter}
-                      editorId={`${draftOwner}:group`}
-                      onValidityChange={onDraftValidityChange}
-                    />
-                  )}
-                {!filterReady && (
-                  <div role="alert" className="text-xs text-status-danger">
-                    筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
-                  </div>
-                )}
-              </DataManagerLensToolbar>
-
-              <VirtualTableViewport
-                items={rows}
-                getItemKey={(row) => row.entity_key}
-                columnCount={Math.max(1, columns.length)}
-                estimateSize={52}
-                tableAriaLabel={scope === "objects" ? "对象数据表" : "轨迹数据表"}
-                scrollElementRef={tableScrollRef}
-                sentinelRef={sentinelRef}
-                onVisibleRangeChange={handleVisibleRange}
-                className="min-h-[280px] flex-1 w-full min-w-0 max-w-full rounded-md border border-border bg-card"
-                tableClassName={cn(
-                  listStyles.table,
-                  "min-w-[960px] [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap",
-                )}
-                header={
-                  <tr>
-                    {columns.map((column) => {
-                      const schemaColumn = columnOptions.find((item) => item.key === column);
-                      const activeSort = schemaColumn?.sort_field === sort[0]?.field;
-                      return (
-                        <th
-                          key={column}
-                          aria-sort={
-                            activeSort
-                              ? sort[0]?.direction === "desc"
-                                ? "descending"
-                                : "ascending"
-                              : "none"
-                          }
-                          className={cn(NUMERIC_ENTITY_COLUMNS.has(column) && "text-end")}
-                        >
-                          {schemaColumn?.sortable ? (
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                              onClick={() => {
-                                if (!schemaColumn.sort_field) return;
-                                setSort([
-                                  {
-                                    field: schemaColumn.sort_field,
-                                    direction:
-                                      activeSort && sort[0]?.direction === "asc" ? "desc" : "asc",
-                                  },
-                                ]);
-                              }}
-                            >
-                              {schemaColumn.label}
-                              {activeSort && (
-                                <span aria-hidden="true">
-                                  {sort[0]?.direction === "desc" ? "↓" : "↑"}
-                                </span>
-                              )}
-                            </button>
-                          ) : (
-                            (schemaColumn?.label ?? column)
-                          )}
-                        </th>
+                  onResetColumns={() => setColumns(defaultEntityColumns)}
+                >
+                  <DataManagerFilterBar
+                    fields={fields}
+                    chips={filterChips}
+                    hasConditions={!isEmptyFilter(filter)}
+                    showAddTrigger={false}
+                    onAdd={(field) => {
+                      const nextRule = {
+                        field: field.key,
+                        op: field.operators[0] ?? "eq",
+                      };
+                      setFilter(
+                        isEmptyFilter(filter) ? nextRule : { op: "and", rules: [filter, nextRule] },
                       );
-                    })}
-                  </tr>
-                }
-                renderRow={(row, index) => {
-                  const rowId = getEntityId(row);
-                  const entitySelected = selected === rowId;
-                  const selectRow = () => setSelected(rowId);
-                  return (
-                    <tr
-                      key={row.entity_key}
-                      aria-selected={entitySelected}
-                      data-selected={entitySelected || undefined}
-                      className="cursor-pointer"
-                      onClick={selectRow}
-                    >
+                    }}
+                    onClear={() => setFilter({})}
+                  />
+                  {isFilterGroup(filter) &&
+                    (!expressionValid || filter.op === "or" || hasNestedGroups(filter)) && (
+                      <DataManagerExpressionEditor
+                        expression={filter}
+                        fields={fields}
+                        onChange={setFilter}
+                        editorId={`${draftOwner}:group`}
+                        onValidityChange={onDraftValidityChange}
+                      />
+                    )}
+                  {!filterReady && (
+                    <div role="alert" className="text-xs text-status-danger">
+                      筛选条件尚未完成，或字段在当前项目和查看粒度下不可用；完成或移除条件后才会查询。
+                    </div>
+                  )}
+                </DataManagerLensToolbar>
+
+                <VirtualTableViewport
+                  items={rows}
+                  getItemKey={(row) => row.entity_key}
+                  columnCount={Math.max(1, columns.length)}
+                  estimateSize={52}
+                  tableAriaLabel={scope === "objects" ? "对象数据表" : "轨迹数据表"}
+                  scrollElementRef={tableScrollRef}
+                  sentinelRef={sentinelRef}
+                  onVisibleRangeChange={handleVisibleRange}
+                  className="min-h-[280px] flex-1 w-full min-w-0 max-w-full rounded-md border border-border bg-card"
+                  tableClassName={cn(
+                    listStyles.table,
+                    "min-w-[960px] [&_td]:overflow-hidden [&_td]:text-ellipsis [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap",
+                  )}
+                  header={
+                    <tr>
                       {columns.map((column) => {
-                        const content =
-                          scope === "objects"
-                            ? objectCell(
-                                row as DataManagerObject,
-                                column,
-                                index + 1,
-                                trackOrdinals,
-                                selectRow,
-                              )
-                            : trackCell(row as DataManagerTrack, column, index + 1, selectRow);
+                        const schemaColumn = columnOptions.find((item) => item.key === column);
+                        const activeSort = schemaColumn?.sort_field === sort[0]?.field;
                         return (
-                          <td
-                            key={`${row.entity_key}:${column}`}
-                            className={cn(
-                              NUMERIC_ENTITY_COLUMNS.has(column) && listStyles.numericCell,
-                            )}
-                            title={typeof content === "string" ? content : undefined}
+                          <th
+                            key={column}
+                            aria-sort={
+                              activeSort
+                                ? sort[0]?.direction === "desc"
+                                  ? "descending"
+                                  : "ascending"
+                                : "none"
+                            }
+                            className={cn(NUMERIC_ENTITY_COLUMNS.has(column) && "text-end")}
                           >
-                            {content}
-                          </td>
+                            {schemaColumn?.sortable ? (
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  if (!schemaColumn.sort_field) return;
+                                  setSort([
+                                    {
+                                      field: schemaColumn.sort_field,
+                                      direction:
+                                        activeSort && sort[0]?.direction === "asc" ? "desc" : "asc",
+                                    },
+                                  ]);
+                                }}
+                              >
+                                {schemaColumn.label}
+                                {activeSort && (
+                                  <span aria-hidden="true">
+                                    {sort[0]?.direction === "desc" ? "↓" : "↑"}
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              (schemaColumn?.label ?? column)
+                            )}
+                          </th>
                         );
                       })}
                     </tr>
-                  );
-                }}
-                empty={
-                  activeQ.isLoading ? (
-                    <>
-                      {Array.from({ length: 6 }, (_, rowIndex) => (
-                        <tr key={`loading-${rowIndex}`}>
-                          {columns.map((column) => (
-                            <td key={`loading-${rowIndex}-${column}`}>
-                              <Skeleton className="h-4 w-full" />
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </>
-                  ) : activeQ.isError ? (
-                    <tr>
-                      <td colSpan={Math.max(1, columns.length)} className="p-4">
-                        <DataManagerErrorState
-                          title="无法加载当前视图"
-                          description="读取数据失败，请重试。"
-                          onRetry={() => void activeQ.refetch()}
-                          retryLabel="重试"
-                        />
-                      </td>
-                    </tr>
-                  ) : (
-                    <tr>
-                      <td
-                        colSpan={Math.max(1, columns.length)}
-                        className="py-(--sc-pad-empty-y) text-center text-muted-foreground"
+                  }
+                  renderRow={(row, index) => {
+                    const rowId = getEntityId(row);
+                    const entitySelected = selected === rowId;
+                    const selectRow = () => setSelected(rowId);
+                    return (
+                      <tr
+                        key={row.entity_key}
+                        aria-selected={entitySelected}
+                        data-selected={entitySelected || undefined}
+                        className="cursor-pointer"
+                        onClick={selectRow}
                       >
-                        {hasActiveFilters ? (
-                          <div className="flex flex-col items-center justify-center py-4 text-center">
-                            <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                              <Icon name="slidersHorizontal" size={18} />
-                            </div>
-                            <div className="font-semibold text-foreground">
-                              未找到匹配{scope === "objects" ? "对象" : "轨迹"}
-                            </div>
-                            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                              当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
-                            </p>
-                            <Button
-                              variant="default"
-                              size="sm"
-                              className="mt-3 inline-flex items-center gap-1.5"
-                              onClick={() => {
-                                setFilter({});
-                                setKeyword("");
-                              }}
+                        {columns.map((column) => {
+                          const content =
+                            scope === "objects"
+                              ? objectCell(
+                                  row as DataManagerObject,
+                                  column,
+                                  index + 1,
+                                  trackOrdinals,
+                                  selectRow,
+                                )
+                              : trackCell(row as DataManagerTrack, column, index + 1, selectRow);
+                          return (
+                            <td
+                              key={`${row.entity_key}:${column}`}
+                              className={cn(
+                                NUMERIC_ENTITY_COLUMNS.has(column) && listStyles.numericCell,
+                              )}
+                              title={typeof content === "string" ? content : undefined}
                             >
-                              <Icon name="rotate-ccw" size={12} />
-                              重置所有筛选
-                            </Button>
-                          </div>
-                        ) : (
-                          "当前条件没有匹配结果"
-                        )}
-                      </td>
-                    </tr>
-                  )
-                }
-                footer={
-                  <VirtualListFooter
-                    loadedCount={rows.length}
-                    total={total}
-                    hasNextPage={Boolean(activeQ.hasNextPage)}
-                    isFetchingNextPage={activeQ.isFetchingNextPage}
-                    isFetchNextPageError={activeQ.isFetchNextPageError}
-                    onRetryNextPage={() => void activeQ.fetchNextPage()}
-                    onLoadMore={triggerNextPage}
-                  />
-                }
-              />
+                              {content}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  }}
+                  empty={
+                    activeQ.isLoading ? (
+                      <>
+                        {Array.from({ length: 6 }, (_, rowIndex) => (
+                          <tr key={`loading-${rowIndex}`}>
+                            {columns.map((column) => (
+                              <td key={`loading-${rowIndex}-${column}`}>
+                                <Skeleton className="h-4 w-full" />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </>
+                    ) : activeQ.isError ? (
+                      <tr>
+                        <td colSpan={Math.max(1, columns.length)} className="p-4">
+                          <DataManagerErrorState
+                            title="无法加载当前视图"
+                            description="读取数据失败，请重试。"
+                            onRetry={() => void activeQ.refetch()}
+                            retryLabel="重试"
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr>
+                        <td
+                          colSpan={Math.max(1, columns.length)}
+                          className="py-(--sc-pad-empty-y) text-center text-muted-foreground"
+                        >
+                          {hasActiveFilters ? (
+                            <div className="flex flex-col items-center justify-center py-4 text-center">
+                              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                                <Icon name="slidersHorizontal" size={18} />
+                              </div>
+                              <div className="font-semibold text-foreground">
+                                未找到匹配{scope === "objects" ? "对象" : "轨迹"}
+                              </div>
+                              <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                                当前筛选条件未匹配到任何数据，可重置筛选或调整查询关键词。
+                              </p>
+                              <Button
+                                variant="default"
+                                size="sm"
+                                className="mt-3 inline-flex items-center gap-1.5"
+                                onClick={() => {
+                                  setFilter({});
+                                  setKeyword("");
+                                }}
+                              >
+                                <Icon name="rotate-ccw" size={12} />
+                                重置所有筛选
+                              </Button>
+                            </div>
+                          ) : (
+                            "当前条件没有匹配结果"
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  }
+                  footer={
+                    <VirtualListFooter
+                      loadedCount={rows.length}
+                      total={total}
+                      hasNextPage={Boolean(activeQ.hasNextPage)}
+                      isFetchingNextPage={activeQ.isFetchingNextPage}
+                      isFetchNextPageError={activeQ.isFetchNextPageError}
+                      onRetryNextPage={() => void activeQ.fetchNextPage()}
+                      onLoadMore={triggerNextPage}
+                    />
+                  }
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </DataManagerLensTabs>
 

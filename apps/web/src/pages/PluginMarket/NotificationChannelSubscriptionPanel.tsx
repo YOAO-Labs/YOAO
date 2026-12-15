@@ -351,7 +351,7 @@ export function NotificationChannelSubscriptionPanel({
         <p id={`${idPrefix}-locale-hint`} className={HINT_CLASS}>
           绑定完成后，可在{" "}
           <Link
-            to="/settings?section=notifications"
+            to="/settings/notifications"
             className="text-foreground underline underline-offset-2"
           >
             通知偏好设置

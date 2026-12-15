@@ -118,11 +118,14 @@ export default function ProjectActionsPopup({
           <>
             <Action
               icon="users"
-              onSelect={() => navigate(`/projects/${projectId}/data-manager?section=members`)}
+              onSelect={() => navigate(`/projects/${projectId}/data-manager/members`)}
             >
               成员绩效
             </Action>
-            <Action icon="db" onSelect={() => navigate(`/projects/${projectId}/learning`)}>
+            <Action
+              icon="db"
+              onSelect={() => navigate(`/projects/${projectId}/learning/experiments`)}
+            >
               在线学习
             </Action>
             <MenuSeparator className="my-1 h-px bg-border" />

@@ -79,7 +79,7 @@ function ImpactOwner({ location }: { location: StorageLocationOut }) {
             </p>
           )}
           {changed && !denied && (
-            <p role="alert" className="mb-3 text-xs text-status-warning">
+            <p role="alert" className="mb-3 text-xs text-status-caution">
               位置配置已变化，请关闭并重新打开位置详情后盘点。
             </p>
           )}

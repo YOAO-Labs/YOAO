@@ -274,7 +274,7 @@ function ProjectBindingRow({
       </TableCell>
       <TableCell className="text-right">
         <Link
-          to={`/projects/${binding.project_id}/settings?section=ml-backends`}
+          to={`/projects/${binding.project_id}/settings/ml-backends`}
           aria-label={ordinal ? `打开「${projectIdentity}」设置` : undefined}
           className="whitespace-nowrap text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
         >

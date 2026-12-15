@@ -252,7 +252,7 @@ export function TrainingQueuePanel({
             return (
               <div>
                 <Link
-                  to={`/projects/${run.project_id}/learning?tab=training&run=${run.id}`}
+                  to={`/projects/${run.project_id}/learning/experiments/${encodeURIComponent(run.id)}`}
                   className={cn(
                     "group grid grid-cols-2 items-center gap-x-5 gap-y-3 px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5 lg:py-5",
                     columns,

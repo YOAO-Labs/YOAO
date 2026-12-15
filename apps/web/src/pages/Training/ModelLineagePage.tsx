@@ -17,6 +17,7 @@ import {
   type ModelDecisionCreate,
 } from "@/api/modelLineage";
 import { Page } from "@/components/layout/Page";
+import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -157,10 +158,10 @@ const idFactKeys = new Set([
 
 function existingDetail(projectId: string, node: LineageNode) {
   const base = `/projects/${projectId}/learning`;
-  if (node.kind === "dataset") return `${base}?tab=data&dataset=${node.id}`;
-  if (node.kind === "run") return `${base}?tab=training&run=${node.id}`;
+  if (node.kind === "dataset") return `${base}/data/${encodeURIComponent(node.id)}`;
+  if (node.kind === "run") return `${base}/experiments/${encodeURIComponent(node.id)}`;
   if (node.kind === "attempt" && node.facts?.run_id)
-    return `${base}?tab=training&run=${node.facts.run_id}&attempt=${node.id}`;
+    return `${base}/experiments/${encodeURIComponent(node.facts.run_id)}?attempt=${encodeURIComponent(node.id)}`;
   if (node.kind === "model") return `${base}/models/${encodeURIComponent(node.id)}`;
   if (node.kind === "evaluation") return `${base}/evaluations/${node.id}`;
   return undefined;
@@ -183,7 +184,7 @@ export function ModelLineagePage() {
     return (
       <Page>
         <p role="alert">无法识别这条记录的类型</p>
-        <Link to={`/projects/${id}/learning?tab=models`}>返回模型</Link>
+        <Link to={`/projects/${id}/learning/models`}>返回模型</Link>
       </Page>
     );
   return (
@@ -423,10 +424,11 @@ function LineageContent({
             {detailUrl && (
               <Link
                 to={`${detailUrl}${detailUrl.includes("?") ? "&" : "?"}returnTo=${encodeURIComponent(location.pathname + location.search)}`}
-                className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-xs text-primary"
+                data-text-edges="start"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 查看详情
-                <ExternalLink className="size-3.5" />
+                <ExternalLink aria-hidden="true" className="size-3.5" />
               </Link>
             )}
           </div>
@@ -435,7 +437,7 @@ function LineageContent({
       {contentView !== "notes" && cyclic && (
         <p
           role="status"
-          className="mt-3 rounded-md bg-status-warning-soft p-3 text-xs text-status-warning"
+          className="mt-3 rounded-md bg-status-caution-soft p-3 text-xs text-status-caution"
         >
           已回到之前查看过的记录，下面仅显示与这条记录直接相关的内容。
         </p>
@@ -507,7 +509,7 @@ function LineageContent({
                   {input.target ? (
                     nodeLink(input.target)
                   ) : (
-                    <span className="text-status-warning">{input.gap}</span>
+                    <span className="text-status-caution">{input.gap}</span>
                   )}
                 </li>
               ))}

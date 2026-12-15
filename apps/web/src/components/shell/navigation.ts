@@ -171,28 +171,28 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   },
 ];
 
-export function settingsSectionPath(section: SettingsSectionKey, search = "") {
+export function settingsSectionPath(section: SettingsSectionKey, search = "", hash = "") {
   const params = new URLSearchParams(search);
-  if (section === "profile") params.delete("section");
-  else params.set("section", section);
+  params.delete("section");
   const query = params.toString();
-  return query ? `${NAV.settings.path}?${query}` : NAV.settings.path;
+  return `${NAV.settings.path}/${section}${query ? `?${query}` : ""}${hash}`;
 }
 
-export function getSettingsNavigation(role: PlatformRole, search = "") {
+export function getSettingsNavigation(role: PlatformRole, search = "", pathname = "") {
   const sections =
     role === "super_admin"
       ? SETTINGS_SECTIONS
       : SETTINGS_SECTIONS.filter((item) => item.key !== "system");
-  const requested = new URLSearchParams(search).get("section");
+  const pathSection = matchPath("/settings/:section", pathname)?.params.section;
+  const requested = pathSection ?? new URLSearchParams(search).get("section");
   const selected = sections.find((item) => item.key === requested) ?? sections[0];
   const items: SubNavItem[] = sections.map((item) => ({
     key: item.key,
     label: item.label,
     icon: item.icon,
-    to: settingsSectionPath(item.key, search),
+    to: settingsSectionPath(item.key),
     active: item.key === selected.key,
-    replace: true,
+    replace: false,
   }));
   return { label: NAV.settings.label, sections, selected, items };
 }
@@ -446,14 +446,19 @@ export function buildSystemTreeItems({
   flatSettingsOnly: boolean;
 }): SidebarTreeItem[] {
   const onSettings = Boolean(matchPath({ path: NAV.settings.path, end: false }, pathname));
-  const settingsNav = getSettingsNavigation(role, onSettings ? search : "");
+  const settingsNav = getSettingsNavigation(
+    role,
+    onSettings ? search : "",
+    onSettings ? pathname : "",
+  );
+  const currentUrl = `${pathname}${search}`;
 
   if (flatSettingsOnly) {
     return settingsNav.items.map((item) => ({
       id: `sys-set-${item.key}`,
       label: item.label,
       icon: item.icon,
-      to: item.to,
+      to: onSettings && item.active ? currentUrl : item.to,
       active: onSettings && item.active,
       replace: item.replace,
     }));
@@ -511,12 +516,12 @@ export function buildSystemTreeItems({
         id: "sys-settings",
         label: dest.label,
         icon: dest.icon,
-        to: settingsNav.items[0]?.to ?? dest.path,
+        to: onSettings ? currentUrl : (settingsNav.items[0]?.to ?? dest.path),
         active: onSettings,
         children: settingsNav.items.map((sub) => ({
           id: `sys-set-${sub.key}`,
           label: sub.label,
-          to: sub.to,
+          to: onSettings && sub.active ? currentUrl : sub.to,
           active: onSettings && sub.active,
           replace: sub.replace,
         })),

@@ -204,7 +204,7 @@ export function AsyncJobDetailModal({
       } else if (job.project_id) {
         await projectsApi.get(job.project_id);
         if (!current()) return;
-        url = `/projects/${job.project_id}/data-manager`;
+        url = `/projects/${job.project_id}/data-manager/data`;
       } else return;
       if (!current()) return;
       if (navigateExternal) {

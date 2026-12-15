@@ -670,7 +670,7 @@ function RetentionControls({
               {review.receipt.policy_revision + 1}
             </p>
             {review.receipt.shortens_retention && (
-              <p role="status" className="text-xs leading-relaxed text-status-warning">
+              <p role="status" className="text-xs leading-relaxed text-status-caution">
                 本次将缩短本条保留期限，请核对原因。其他相关记录和有效要求仍会保护整组。
               </p>
             )}
@@ -700,7 +700,7 @@ function RetentionControls({
               本次只更新保留设置，不提供物理删除许可，也不证明真实备份、迁移或最小副本已通过验证。
             </p>
             {expired && (
-              <p role="status" className="text-xs text-status-warning">
+              <p role="status" className="text-xs text-status-caution">
                 预览已过期，请返回重新预览。
               </p>
             )}

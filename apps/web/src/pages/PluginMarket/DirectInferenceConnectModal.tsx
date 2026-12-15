@@ -333,7 +333,7 @@ export function DirectInferenceConnectModal({
             提交时实时核验 <span className="font-mono">/health</span> 与{" "}
             <span className="font-mono">/setup</span>。私网或本机回环地址须先在{" "}
             <Link
-              to="/settings?section=system#plugin-egress-allowlists"
+              to="/settings/system#plugin-egress-allowlists"
               className="text-foreground underline underline-offset-2"
             >
               高级设置出网白名单
