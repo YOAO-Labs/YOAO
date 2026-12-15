@@ -333,6 +333,21 @@ ${cliBlock}
 `;
 }
 
+function deriveNormalizedSource(sourceUrl: string, version: string): string {
+  const treeMatch = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/tree\/([^/]+)\/(.+?)\/?$/.exec(
+    sourceUrl,
+  );
+  if (treeMatch) {
+    return `github:${treeMatch[1]}/${treeMatch[3]}@${treeMatch[2]}`;
+  }
+  const ghMatch = /^https?:\/\/github\.com\/(.+?)\/?$/.exec(sourceUrl);
+  if (ghMatch) {
+    const slug = ghMatch[1].replace(/\.git$/, "");
+    return slug.includes("@") ? `github:${slug}` : `github:${slug}@v${version}`;
+  }
+  return sourceUrl;
+}
+
 export function resolveCatalogPluginInspection(
   item: StaticCatalogPluginManifest,
 ): PluginPackageInspection {
@@ -346,12 +361,19 @@ export function resolveCatalogPluginInspection(
   const repoSlug = item.installedFromUrl
     ? item.installedFromUrl.replace(/^https?:\/\/github\.com\//, "").split("@")[0]
     : `yoao-labs/${item.catalogId}`;
-  const sourceUrl = item.installedFromUrl ?? `https://github.com/${repoSlug}@v${item.version}`;
-  const normalizedSource = `github:${repoSlug}@v${item.version}`;
+  const sourceUrl =
+    item.remoteSourceUrl ??
+    item.installedFromUrl ??
+    `https://github.com/${repoSlug}@v${item.version}`;
+  const normalizedSource = item.remoteSourceUrl
+    ? deriveNormalizedSource(item.remoteSourceUrl, item.version)
+    : `github:${repoSlug}@v${item.version}`;
   const contentHash =
     item.customContentHash ??
     deterministicHash(`${item.catalogId}:${item.version}:${item.publisher}`);
-  const commitSha = contentHash.slice(0, 12);
+  const commitSha = item.remoteCommitSha
+    ? item.remoteCommitSha.slice(0, 12)
+    : contentHash.slice(0, 12);
   const readmeMarkdown = item.customReadmeMarkdown || buildDefaultReadme(item);
 
   const payloadFile: DetectedPluginFile =
@@ -436,35 +458,38 @@ export function resolveCatalogPluginInspection(
         capabilities: item.capabilities,
       };
 
-  const rawManifestJson = JSON.stringify(manifestObj, null, 2);
+  const rawManifestJson = item.customRawManifestJson ?? JSON.stringify(manifestObj, null, 2);
 
-  const files: DetectedPluginFile[] = [
-    {
-      path: "manifest.json",
-      roleLabel: "扩展主清单",
-      required: true,
-      status: "valid",
-      sizeBytes: rawManifestJson.length,
-      detail: `符合 yoao-extension-manifest/v1，执行档位 ${execution}`,
-    },
-    {
-      path: "README.zh-CN.md",
-      roleLabel: "详情页说明文档",
-      required: false,
-      status: "valid",
-      sizeBytes: new TextEncoder().encode(readmeMarkdown).length,
-      detail: "UTF-8 Markdown，已剥离原始 HTML 脚本标签用于详情页安全渲染",
-    },
-    {
-      path: "LICENSE",
-      roleLabel: "许可证声明",
-      required: false,
-      status: "valid",
-      sizeBytes: 1092,
-      detail: `SPDX 许可标识 ${item.license}`,
-    },
-    payloadFile,
-  ];
+  const files: DetectedPluginFile[] =
+    item.remoteFiles && item.remoteFiles.length > 0
+      ? [...item.remoteFiles]
+      : [
+          {
+            path: "manifest.json",
+            roleLabel: "扩展主清单",
+            required: true,
+            status: "valid",
+            sizeBytes: rawManifestJson.length,
+            detail: `符合 yoao-extension-manifest/v1，执行档位 ${execution}`,
+          },
+          {
+            path: "README.zh-CN.md",
+            roleLabel: "详情页说明文档",
+            required: false,
+            status: "valid",
+            sizeBytes: new TextEncoder().encode(readmeMarkdown).length,
+            detail: "UTF-8 Markdown，已剥离原始 HTML 脚本标签用于详情页安全渲染",
+          },
+          {
+            path: "LICENSE",
+            roleLabel: "许可证声明",
+            required: false,
+            status: "valid",
+            sizeBytes: 1092,
+            detail: `SPDX 许可标识 ${item.license}`,
+          },
+          payloadFile,
+        ];
 
   const grants = isFrontendData
     ? ["仅写入当前登录用户 ui_preferences 个人偏好分支，零代码执行，零网络出站"]

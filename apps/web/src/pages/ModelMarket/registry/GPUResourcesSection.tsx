@@ -1,21 +1,28 @@
 import { listStyles } from "@/components/ui/listStyles";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { TableCell, TableHead, TableRow } from "@/components/shadcn/ui/table";
 import { Progress } from "@/components/shadcn/ui/progress";
-import { Input } from "@/components/shadcn/ui/input";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { SearchInput } from "@/components/ui/SearchInput";
 
 import type {
   GPUArbiterResourceItem,
   GPUArbiterResourcesResponse,
+  GlobalBackendItem,
 } from "@/api/adminMlIntegrations";
-import { formatShortId } from "./registryShared";
+import {
+  formatRoutingModeDiff,
+  formatShortGpuId,
+  pluginDetailHref,
+  resolvePluginCatalogIdForBackend,
+} from "./registryModel";
 import { urlIssuesForView } from "../marketUrlState";
 import { EmptyState, LoadingState, NullCell, UrlIssueChips } from "./registryUi";
 import type { RegistryScope, RegistrySectionProps } from "./registryTypes";
@@ -49,6 +56,14 @@ function gpuStatusLabel(s: GpuStatus): string {
   }
 }
 
+interface AffectedGpuInstance {
+  registryId: string;
+  name: string;
+  poolName: string | null;
+  vramBudgetMb: number | null;
+  pluginCatalogId: string | null;
+}
+
 export function GPUResourcesSection({
   scope,
   url,
@@ -71,6 +86,12 @@ export function GPUResourcesSection({
   const focusGpuId = url.gpuId;
   const resources = gpuResources ?? [];
   const focusGpuExists = resources.some((r) => r.gpu_resource_id === focusGpuId);
+
+  const backendById = useMemo(() => {
+    const map = new Map<string, GlobalBackendItem>();
+    for (const backend of scope.backends) map.set(backend.id, backend);
+    return map;
+  }, [scope.backends]);
 
   const rows = resources.filter((r) => {
     if (!url.gpuQ) return true;
@@ -112,24 +133,20 @@ export function GPUResourcesSection({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative">
-          <Icon
-            name="search"
-            size={12}
-            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            aria-label="搜索 GPU 资源"
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {summary ? <GPUResourceSummary summary={summary} /> : <span />}
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchInput
+            ariaLabel="搜索 GPU 资源"
             placeholder="搜索资源 ID / 节点 / 设备"
             value={url.gpuQ}
-            onChange={(e) => patchUrl({ gpuQ: e.target.value })}
-            className="h-(--sc-ctrl-h-sm) w-56 pl-7 text-xs"
+            onChange={(value) => patchUrl({ gpuQ: value })}
+            width={240}
           />
+          <UrlIssueChips issues={urlIssuesForView(urlIssues, "gpu")} onDismiss={() => undefined} />
         </div>
-        <UrlIssueChips issues={urlIssuesForView(urlIssues, "gpu")} onDismiss={() => undefined} />
       </div>
-      {summary && <GPUResourceSummary summary={summary} />}
+
       {focusGpuId && !focusGpuExists && (
         <div className="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
           <span>对象不存在或当前不可访问（gpu_id={focusGpuId}）</span>
@@ -138,14 +155,15 @@ export function GPUResourcesSection({
           </Button>
         </div>
       )}
+
       {resources.length === 0 ? (
         <EmptyState icon="activity" message="尚未配置 GPU_ARBITER_RESOURCES_JSON" />
       ) : (
         <VirtualTableViewport
           items={rows}
           getItemKey={(resource) => resource.gpu_resource_id}
-          columnCount={7}
-          estimateSize={84}
+          columnCount={5}
+          estimateSize={72}
           pinnedKey={focusGpuId || undefined}
           handleRef={tableHandleRef}
           tableAriaLabel="GPU 资源"
@@ -154,17 +172,15 @@ export function GPUResourcesSection({
           header={
             <TableRow>
               <TableHead className="w-8" />
-              <TableHead>资源</TableHead>
-              <TableHead>静态声明 / 预算</TableHead>
-              <TableHead>运行时 committed</TableHead>
-              <TableHead>队列与租约</TableHead>
-              <TableHead>模式</TableHead>
-              <TableHead>最高诊断</TableHead>
+              <TableHead>GPU 资源</TableHead>
+              <TableHead>显存预算</TableHead>
+              <TableHead>运行时</TableHead>
+              <TableHead>仲裁模式</TableHead>
             </TableRow>
           }
           empty={
             <TableRow>
-              <TableCell colSpan={7}>
+              <TableCell colSpan={5}>
                 <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
                   没有匹配的 GPU 资源
                 </div>
@@ -176,6 +192,7 @@ export function GPUResourcesSection({
               key={resource.gpu_resource_id}
               resource={resource}
               scope={scope}
+              backendById={backendById}
               expanded={expanded.has(resource.gpu_resource_id)}
               focused={resource.gpu_resource_id === focusGpuId}
               onToggle={() => toggle(resource.gpu_resource_id)}
@@ -191,23 +208,42 @@ function GPUResourceSummary({ summary }: { summary: GPUArbiterResourcesResponse 
   return (
     <div
       data-testid="gpu-resource-summary"
-      className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
     >
       <Badge variant={summary.runtime_ready ? "success" : "danger"}>
         <Icon name={summary.runtime_ready ? "checkCircle" : "alert-triangle"} size={11} />
         {summary.runtime_ready ? "运行时就绪" : "运行时未就绪"}
       </Badge>
-      <span className="text-xs text-muted-foreground">全局期望模式</span>
-      <Badge variant="outline">{summary.global_desired_mode}</Badge>
-      <Badge variant={summary.observe_runtime_ready ? "success" : "warning"}>
-        Observe {summary.observe_runtime_ready ? "就绪" : "未就绪"}
-      </Badge>
-      <Badge variant={summary.enforce_runtime_ready ? "success" : "warning"}>
-        Enforce {summary.enforce_runtime_ready ? "就绪" : "未就绪"}
-      </Badge>
-      <Badge variant={summary.rollout_enabled ? "accent" : "outline"}>
-        Rollout {summary.rollout_enabled ? "已启用" : "未启用"}
-      </Badge>
+      <span className="inline-flex items-center gap-1.5">
+        <span className="text-muted-foreground">默认模式</span>
+        <span className="font-mono font-medium text-foreground">{summary.global_desired_mode}</span>
+      </span>
+      <span className="text-muted-foreground">
+        Observe{" "}
+        <span
+          className={summary.observe_runtime_ready ? "text-status-positive" : "text-status-caution"}
+        >
+          {summary.observe_runtime_ready ? "就绪" : "未就绪"}
+        </span>
+      </span>
+      <span className="text-muted-foreground">
+        Enforce{" "}
+        <span
+          className={summary.enforce_runtime_ready ? "text-status-positive" : "text-status-caution"}
+        >
+          {summary.enforce_runtime_ready ? "就绪" : "未就绪"}
+        </span>
+      </span>
+      <span className="text-muted-foreground">
+        Rollout{" "}
+        <span
+          className={
+            summary.rollout_enabled ? "text-foreground font-medium" : "text-muted-foreground"
+          }
+        >
+          {summary.rollout_enabled ? "已启用" : "未启用"}
+        </span>
+      </span>
     </div>
   );
 }
@@ -215,12 +251,14 @@ function GPUResourceSummary({ summary }: { summary: GPUArbiterResourcesResponse 
 function GpuResourceRow({
   resource,
   scope,
+  backendById,
   expanded,
   focused,
   onToggle,
 }: {
   resource: GPUArbiterResourceItem;
   scope: RegistryScope;
+  backendById: ReadonlyMap<string, GlobalBackendItem>;
   expanded: boolean;
   focused: boolean;
   onToggle: () => void;
@@ -228,19 +266,26 @@ function GpuResourceRow({
   const allocatable = resource.allocatable_mb;
   const claimed = resource.claimed_budget_mb;
   const committed = resource.runtime?.committed_mb ?? null;
+  const leaseCount = resource.runtime?.lease_count ?? null;
+  const cardQueue = resource.runtime?.card_queue_count ?? null;
+  const backendQueue = resource.runtime?.backend_queue_count ?? null;
+  const hasRuntimeMetrics =
+    committed != null || leaseCount != null || cardQueue != null || backendQueue != null;
+
   const budgetKnown = allocatable > 0;
   const staticPct = budgetKnown ? (claimed / allocatable) * 100 : null;
   const runtimePct =
     committed != null && budgetKnown ? Math.min(100, (committed / allocatable) * 100) : null;
   const maxDiagnostic = pickMaxSeverityGpuDiagnostic(resource.gpu_resource_id, scope.diagnostics);
-  const affectedInstances = collectAffectedInstances(resource.gpu_resource_id, scope);
-  const deviceToken = resource.physical_device_token?.trim() || "";
+  const affectedInstances = collectAffectedInstances(resource.gpu_resource_id, scope, backendById);
+  const deviceLabel =
+    resource.physical_device_token?.trim() || formatShortGpuId(resource.gpu_resource_id);
+  const modeLabel = formatRoutingModeDiff(resource.desired_mode, resource.effective_mode);
 
   return (
     <>
       <TableRow
         data-gpu-row={resource.gpu_resource_id}
-        aria-expanded={expanded}
         className={expanded || focused ? "bg-muted/40" : undefined}
       >
         <TableCell className="align-middle">
@@ -256,7 +301,7 @@ function GpuResourceRow({
         </TableCell>
         <TableCell>
           <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <Badge variant={GPU_STATUS_VARIANT[resource.status]}>
                 <Icon
                   name={resource.status === "ok" ? "checkCircle" : "alert-triangle"}
@@ -264,99 +309,87 @@ function GpuResourceRow({
                 />
                 <span>{gpuStatusLabel(resource.status)}</span>
               </Badge>
-              {deviceToken ? (
-                <span className="font-mono text-xs font-medium">{deviceToken}</span>
-              ) : (
-                <span className="text-xs text-muted-foreground">未提供设备序号</span>
-              )}
+              <span className="font-mono text-xs font-medium text-foreground">{deviceLabel}</span>
               <CopyValueButton
                 value={resource.gpu_resource_id}
                 kind="id"
                 label="复制 GPU 资源 ID"
               />
             </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>节点 · {resource.node_id}</span>
-            </div>
-            <div className="text-xs text-muted-foreground">
-              配置 · {resource.configured_mode ?? "未配置"}
-            </div>
+            <div className="text-xs text-muted-foreground">节点 · {resource.node_id}</div>
           </div>
         </TableCell>
         <TableCell>
-          <div className="flex w-36 flex-col gap-1">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="tabular-nums">{claimed.toLocaleString()} MiB</span>
-              <span>{staticPct != null ? `${Math.round(staticPct)}%` : "预算未知"}</span>
+          <div className="flex w-44 flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 font-sans text-xs tabular-nums">
+              <span className="text-foreground">
+                {budgetKnown
+                  ? `${claimed.toLocaleString()} / ${allocatable.toLocaleString()} MiB`
+                  : `${claimed.toLocaleString()} MiB`}
+              </span>
+              <span className="text-muted-foreground">
+                {staticPct != null ? `${Math.round(staticPct)}%` : "预算未知"}
+              </span>
             </div>
-            {staticPct != null ? (
+            {staticPct != null && (
               <Progress
                 aria-label="静态显存预算占用"
                 value={Math.min(100, staticPct)}
                 className={staticPct > 100 ? "bg-status-caution-soft" : undefined}
               />
-            ) : null}
-            <span className="text-xs text-muted-foreground">
-              {budgetKnown ? `预算 ${allocatable.toLocaleString()} MiB · ` : ""}
-              {resource.claimed_backend_count} 个模型服务实例
-            </span>
-            {staticPct != null && staticPct > 100 && (
-              <span className="text-xs text-status-caution">弹性超售</span>
             )}
-          </div>
-        </TableCell>
-        <TableCell>
-          {committed != null && runtimePct != null ? (
-            <div className="flex w-36 flex-col gap-1">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span className="tabular-nums">{committed.toLocaleString()} MiB</span>
-                <span>{Math.round(runtimePct)}%</span>
-              </div>
-              <Progress aria-label="运行时显存预算占用" value={runtimePct} />
-            </div>
-          ) : committed != null ? (
-            <div className="flex flex-col gap-0.5">
-              <span className="tabular-nums text-xs">{committed.toLocaleString()} MiB</span>
-              <span className="text-xs text-muted-foreground">预算未知，无法计算占用</span>
-            </div>
-          ) : (
-            <NullCell>未上报</NullCell>
-          )}
-        </TableCell>
-        <TableCell>
-          <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            <span>GPU 资源等待队列 · {fmtQueue(resource.runtime?.card_queue_count)}</span>
-            <span>实例等待队列 · {fmtQueue(resource.runtime?.backend_queue_count)}</span>
-            <span>
-              租约 ·{" "}
-              {resource.runtime?.lease_count != null ? (
-                <span className="text-foreground">{resource.runtime.lease_count}</span>
-              ) : (
-                "未上报"
+            <div className="flex items-center gap-1.5 font-sans text-xs tabular-nums text-muted-foreground">
+              <span>{resource.claimed_backend_count} 个实例</span>
+              {staticPct != null && staticPct > 100 && (
+                <span className="text-status-caution">· 弹性超售</span>
               )}
-            </span>
+            </div>
           </div>
         </TableCell>
         <TableCell>
-          <div className="flex flex-col gap-0.5">
-            <Badge variant="outline" className="w-fit">
-              {resource.desired_mode}
-            </Badge>
-            <span className="text-xs text-muted-foreground">→ {resource.effective_mode}</span>
-          </div>
-        </TableCell>
-        <TableCell>
-          {maxDiagnostic ? (
-            <DiagnosticBadge diagnostic={maxDiagnostic} showAffected />
+          {!hasRuntimeMetrics ? (
+            <NullCell>未上报</NullCell>
           ) : (
-            <NullCell>无</NullCell>
+            <div className="flex flex-col gap-1 font-sans text-xs tabular-nums">
+              {committed != null && (
+                <div className="flex w-36 flex-col gap-1">
+                  <div className="flex items-center justify-between text-foreground">
+                    <span>{committed.toLocaleString()} MiB</span>
+                    {runtimePct != null && (
+                      <span className="text-muted-foreground">{Math.round(runtimePct)}%</span>
+                    )}
+                  </div>
+                  {runtimePct != null && (
+                    <Progress aria-label="运行时显存预算占用" value={runtimePct} />
+                  )}
+                </div>
+              )}
+              {(leaseCount != null || cardQueue != null || backendQueue != null) && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                  {leaseCount != null && <span>租约 {leaseCount}</span>}
+                  {(cardQueue != null || backendQueue != null) && (
+                    <span>
+                      队列 {cardQueue ?? 0}/{backendQueue ?? 0}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           )}
+        </TableCell>
+        <TableCell>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline" className="w-fit font-mono">
+              {modeLabel}
+            </Badge>
+            {maxDiagnostic && <DiagnosticBadge diagnostic={maxDiagnostic} showAffected />}
+          </div>
         </TableCell>
       </TableRow>
       {expanded && (
         <TableRow className="bg-muted/20">
           <TableCell />
-          <TableCell colSpan={6}>
+          <TableCell colSpan={4}>
             <AffectedInstancesSubRow
               gpuResourceId={resource.gpu_resource_id}
               instances={affectedInstances}
@@ -373,34 +406,46 @@ function AffectedInstancesSubRow({
   instances,
 }: {
   gpuResourceId: string;
-  instances: Array<{ registry_id: string; name: string; pool_name: string }>;
+  instances: AffectedGpuInstance[];
 }): ReactNode {
   if (instances.length === 0) {
     return (
       <div className="py-2 text-xs text-muted-foreground">
-        GPU 资源 {formatShortId(gpuResourceId)} 当前没有拓扑纳管的实例
+        GPU 资源 {formatShortGpuId(gpuResourceId)} 当前没有声明使用该卡的实例
       </div>
     );
   }
   return (
-    <div className="flex flex-col gap-1 py-2">
-      <div className="text-xs text-muted-foreground">受影响实例（{instances.length}）</div>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+    <div className="flex flex-col gap-1.5 py-1.5">
+      <div className="font-sans text-xs tabular-nums text-muted-foreground">
+        已声明使用实例（{instances.length}）
+      </div>
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
         {instances.map((it) => (
-          <li key={it.registry_id} className="flex items-center gap-2">
+          <li key={it.registryId} className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <Icon name="bot" size={11} className="text-muted-foreground" />
-            <span className="font-medium">{it.name}</span>
-            <span className="text-xs text-muted-foreground">服务池 · {it.pool_name}</span>
+            <span className="font-medium text-foreground">{it.name}</span>
+            <span className="text-muted-foreground">
+              {it.poolName ? `服务池 · ${it.poolName}` : "未加入服务池"}
+            </span>
+            {it.vramBudgetMb != null && (
+              <span className="font-sans tabular-nums text-muted-foreground">
+                {it.vramBudgetMb.toLocaleString()} MiB
+              </span>
+            )}
+            {it.pluginCatalogId && (
+              <Link
+                to={pluginDetailHref(it.pluginCatalogId)}
+                className="ml-auto whitespace-nowrap text-xs font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              >
+                插件详情 →
+              </Link>
+            )}
           </li>
         ))}
       </ul>
     </div>
   );
-}
-
-function fmtQueue(n: number | null | undefined): string {
-  if (n == null) return "—";
-  return String(n);
 }
 
 function pickMaxSeverityGpuDiagnostic(
@@ -421,18 +466,39 @@ function pickMaxSeverityGpuDiagnostic(
 function collectAffectedInstances(
   gpuResourceId: string,
   scope: RegistryScope,
-): Array<{ registry_id: string; name: string; pool_name: string }> {
-  const out: Array<{ registry_id: string; name: string; pool_name: string }> = [];
+  backendById: ReadonlyMap<string, GlobalBackendItem>,
+): AffectedGpuInstance[] {
+  const seen = new Set<string>();
+  const out: AffectedGpuInstance[] = [];
+
   for (const pool of scope.vm.pools) {
     for (const member of pool.members) {
-      if (member.gpu_resource_id === gpuResourceId) {
-        out.push({
-          registry_id: member.registry_id,
-          name: member.name,
-          pool_name: pool.name,
-        });
-      }
+      const backend = backendById.get(member.registry_id) ?? null;
+      const memberGpuId = member.gpu_resource_id ?? backend?.gpu_resource_id ?? null;
+      if (memberGpuId !== gpuResourceId) continue;
+      seen.add(member.registry_id);
+      out.push({
+        registryId: member.registry_id,
+        name: member.name,
+        poolName: pool.name,
+        vramBudgetMb: backend?.vram_budget_mb ?? null,
+        pluginCatalogId: resolvePluginCatalogIdForBackend(backend, member.name),
+      });
     }
   }
+
+  for (const backend of scope.backends) {
+    if (seen.has(backend.id)) continue;
+    if (backend.gpu_resource_id !== gpuResourceId) continue;
+    seen.add(backend.id);
+    out.push({
+      registryId: backend.id,
+      name: backend.name,
+      poolName: null,
+      vramBudgetMb: backend.vram_budget_mb,
+      pluginCatalogId: resolvePluginCatalogIdForBackend(backend),
+    });
+  }
+
   return out;
 }

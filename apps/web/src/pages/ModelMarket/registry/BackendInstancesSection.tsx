@@ -3,6 +3,7 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -44,6 +45,12 @@ import { CopyValueButton } from "@/components/ui/CopyValueButton";
 
 import type { GlobalBackendItem } from "@/api/adminMlIntegrations";
 import { formatDateTime, gpuClaimOf, NO_LIMIT, registryStateToHealthAxis } from "./registryShared";
+import {
+  formatRoutingModeDiff,
+  formatTrafficState,
+  pluginDetailHref,
+  resolvePluginCatalogIdForBackend,
+} from "./registryModel";
 import { EmptyState, LoadingState, NullCell, UrlIssueChips } from "./registryUi";
 import { CapabilityDriftReviewDialog } from "./CapabilityDriftReviewDialog";
 import type { RegistryScope, RegistrySectionProps } from "./registryTypes";
@@ -60,13 +67,20 @@ import {
   useResumePoolMember,
 } from "../useGlobalRegistry";
 
-interface DetailState {
+export interface InstanceDetailState {
   backend: GlobalBackendItem;
 }
 
-interface ConfirmState {
+export interface InstanceConfirmState {
   kind: "unload" | "delete";
   backend: GlobalBackendItem;
+}
+
+export interface InstancePoolInfo {
+  poolId: string;
+  poolName: string;
+  poolEnabled: boolean;
+  member: MemberViewModel | null;
 }
 
 export function BackendInstancesSection({
@@ -77,7 +91,7 @@ export function BackendInstancesSection({
   onOpenRegister,
 }: RegistrySectionProps & { onOpenRegister?: () => void }): ReactNode {
   const { isSuperAdmin, backends, loading } = scope;
-  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [confirm, setConfirm] = useState<InstanceConfirmState | null>(null);
   const [editTarget, setEditTarget] = useState<GlobalRegistryEditTarget | null>(null);
   const [editOpen, setEditOpen] = useState(false);
 
@@ -89,7 +103,7 @@ export function BackendInstancesSection({
 
   const focusInstanceId = url.instanceId;
   const detailBackend = backends.find((b) => b.id === focusInstanceId);
-  const detail: DetailState | null = detailBackend ? { backend: detailBackend } : null;
+  const detail: InstanceDetailState | null = detailBackend ? { backend: detailBackend } : null;
 
   const closeDetail = () => {
     if (url.instanceId) patchUrl({ instanceId: "" });
@@ -338,14 +352,9 @@ function InstanceRow({
 }: {
   backend: GlobalBackendItem;
   scope: RegistryScope;
-  poolInfo: {
-    poolId: string;
-    poolName: string;
-    poolEnabled: boolean;
-    member: MemberViewModel | null;
-  } | null;
+  poolInfo: InstancePoolInfo | null;
   onOpenDetail: (b: GlobalBackendItem) => void;
-  onConfirm: (s: ConfirmState) => void;
+  onConfirm: (s: InstanceConfirmState) => void;
   onEdit: (target: GlobalRegistryEditTarget) => void;
 }): ReactNode {
   const { isSuperAdmin } = scope;
@@ -453,19 +462,19 @@ function TrafficStateCell({
   routing: MemberViewModel["routing"];
 }): ReactNode {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <RuntimeStatusBadge axis="health" value={axis} />
       {trafficState && (
         <Badge variant="outline" className="w-fit">
-          接流 · {trafficStateLabel(trafficState)}
+          {formatTrafficState(trafficState)}
         </Badge>
       )}
-      <RuntimeStatusBadge axis="routing" value={routing} prefix="路由" />
+      {routing !== "routable" && <RuntimeStatusBadge axis="routing" value={routing} />}
     </div>
   );
 }
 
-function InstanceActionsMenu({
+export function InstanceActionsMenu({
   backend,
   poolInfo,
   routerMode,
@@ -474,15 +483,10 @@ function InstanceActionsMenu({
   onEdit,
 }: {
   backend: GlobalBackendItem;
-  poolInfo: {
-    poolId: string;
-    poolName: string;
-    poolEnabled: boolean;
-    member: MemberViewModel | null;
-  } | null;
+  poolInfo: InstancePoolInfo | null;
   routerMode: RegistryScope["vm"]["router_mode"];
   ledgerFresh: boolean;
-  onConfirm: (s: ConfirmState) => void;
+  onConfirm: (s: InstanceConfirmState) => void;
   onEdit: (target: GlobalRegistryEditTarget) => void;
 }): ReactNode {
   const pushToast = useToastStore((s) => s.push);
@@ -672,12 +676,12 @@ function InstanceActionsMenu({
   );
 }
 
-function InstanceConfirmDialog({
+export function InstanceConfirmDialog({
   confirm,
   scope,
   onClose,
 }: {
-  confirm: ConfirmState | null;
+  confirm: InstanceConfirmState | null;
   scope: RegistryScope;
   onClose: () => void;
 }): ReactNode {
@@ -783,21 +787,32 @@ function InstanceConfirmDialog({
   );
 }
 
-function InstanceDetailSheet({
+export function InstanceDetailSheet({
   detail,
   scope,
   onClose,
 }: {
-  detail: DetailState | null;
+  detail: InstanceDetailState | null;
   scope: RegistryScope;
   onClose: () => void;
 }): ReactNode {
+  const pluginCatalogId = detail ? resolvePluginCatalogIdForBackend(detail.backend) : null;
   return (
     <Sheet open={!!detail} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-[min(560px,100vw)] sm:max-w-[560px]">
         <SheetHeader>
           <SheetTitle>{detail?.backend.name ?? ""}</SheetTitle>
           <SheetDescription>实例身份、服务池关系、GPU 配置与健康诊断</SheetDescription>
+          {pluginCatalogId && (
+            <div className="pt-1">
+              <Link
+                to={pluginDetailHref(pluginCatalogId)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+              >
+                在插件详情页查看完整运维 →
+              </Link>
+            </div>
+          )}
         </SheetHeader>
         {detail && (
           <DetailBody
@@ -817,12 +832,7 @@ function DetailBody({
   isSuperAdmin,
 }: {
   backend: GlobalBackendItem;
-  poolInfo: {
-    poolId: string;
-    poolName: string;
-    poolEnabled: boolean;
-    member: MemberViewModel | null;
-  } | null;
+  poolInfo: InstancePoolInfo | null;
   isSuperAdmin: boolean;
 }): ReactNode {
   const gpuConfig = backend.gpu_config;
@@ -838,15 +848,15 @@ function DetailBody({
             <span className="font-mono text-xs">{backend.url}</span>
           </DetailRow>
           <DetailRow label="状态">
-            <Badge variant="outline">{backend.state}</Badge>
+            <RuntimeStatusBadge axis="health" value={registryStateToHealthAxis(backend.state)} />
           </DetailRow>
           <DetailRow label="来源">
             <span>{backend.source_project_name || "—"}</span>
           </DetailRow>
           <DetailRow label="所属服务池">
             {poolInfo ? (
-              <span className="text-xs">
-                {poolInfo.poolName}
+              <span className="inline-flex items-center gap-1 text-xs">
+                <span>{poolInfo.poolName}</span>
                 <CopyValueButton value={poolInfo.poolId} kind="id" label="复制服务池 ID" />
               </span>
             ) : (
@@ -855,26 +865,26 @@ function DetailBody({
           </DetailRow>
           {isSuperAdmin && member && (
             <DetailRow label="接流状态">
-              <span className="text-xs">
-                {trafficStateLabel(member.traffic_state)}
+              <span className="font-sans text-xs tabular-nums">
+                {formatTrafficState(member.traffic_state)}
                 {member.weight != null && ` · 权重 ${member.weight}`}
               </span>
             </DetailRow>
           )}
           {isSuperAdmin && member && (
             <DetailRow label="路由">
-              <span className="text-xs">{member.routing}</span>
+              <RuntimeStatusBadge axis="routing" value={member.routing} />
             </DetailRow>
           )}
           <DetailRow label="最大并发">
-            <span className="text-xs">
+            <span className="font-sans text-xs tabular-nums">
               {typeof backend.extra_params?.max_concurrency === "number"
                 ? backend.extra_params.max_concurrency
                 : "未声明"}
             </span>
           </DetailRow>
           <DetailRow label="最近检查">
-            <span className="text-xs text-muted-foreground">
+            <span className="font-sans text-xs tabular-nums text-muted-foreground">
               {formatDateTime(backend.last_checked_at)}
             </span>
           </DetailRow>
@@ -888,14 +898,19 @@ function DetailBody({
               </span>
             </DetailRow>
             <DetailRow label="静态预算">
-              <span className="text-xs">
-                {backend.vram_budget_mb ?? "—"} / {gpuConfig.allocatable_mb ?? "—"} MiB
+              <span className="font-sans text-xs tabular-nums">
+                {backend.vram_budget_mb != null ? backend.vram_budget_mb.toLocaleString() : "—"} /{" "}
+                {gpuConfig.allocatable_mb != null ? gpuConfig.allocatable_mb.toLocaleString() : "—"}{" "}
+                MiB
               </span>
             </DetailRow>
-            <DetailRow label="desired → effective">
-              <span className="text-xs">
-                {gpuConfig.desired_mode ?? "off"} → {gpuConfig.effective_mode ?? "off"}
-              </span>
+            <DetailRow label="仲裁模式">
+              <Badge variant="outline" className="font-mono">
+                {formatRoutingModeDiff(
+                  gpuConfig.desired_mode ?? "off",
+                  gpuConfig.effective_mode ?? "off",
+                )}
+              </Badge>
             </DetailRow>
             {gpuConfig.rollout_state && (
               <DetailRow label="rollout">
@@ -985,16 +1000,8 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }):
   );
 }
 
-function buildRegistryPoolLookup(
-  scope: RegistryScope,
-): Map<
-  string,
-  { poolId: string; poolName: string; poolEnabled: boolean; member: MemberViewModel | null }
-> {
-  const out = new Map<
-    string,
-    { poolId: string; poolName: string; poolEnabled: boolean; member: MemberViewModel | null }
-  >();
+function buildRegistryPoolLookup(scope: RegistryScope): Map<string, InstancePoolInfo> {
+  const out = new Map<string, InstancePoolInfo>();
   for (const pool of scope.vm.pools) {
     for (const member of pool.members) {
       out.set(member.registry_id, {
@@ -1015,17 +1022,4 @@ function findMemberByRegistry(scope: RegistryScope, registryId: string): MemberV
     }
   }
   return null;
-}
-
-function trafficStateLabel(state: MemberViewModel["traffic_state"]): string {
-  switch (state) {
-    case "active":
-      return "接流";
-    case "draining":
-      return "停流中";
-    case "disabled":
-      return "已禁用";
-    default:
-      return state;
-  }
 }

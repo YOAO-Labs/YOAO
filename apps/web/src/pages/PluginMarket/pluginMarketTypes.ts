@@ -16,6 +16,7 @@ import type { PlatformRole } from "@/types";
 export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
+export const PLUGIN_REMOTE_CATALOG_QUERY_KEY = ["plugins", "remote-catalog"] as const;
 export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
 export const PERSONAL_PLUGIN_PREFS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "personal-preferences", userId] as const;
@@ -253,6 +254,11 @@ export type StaticCatalogPluginManifest =
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
       customContentHash?: string;
+      customRawManifestJson?: string;
+      remoteSourceUrl?: string;
+      remoteCommitSha?: string;
+      remoteSyncedAt?: string;
+      remoteFiles?: readonly DetectedPluginFile[];
       themePayload: DeclarativeThemePayload;
     }
   | {
@@ -271,6 +277,11 @@ export type StaticCatalogPluginManifest =
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
       customContentHash?: string;
+      customRawManifestJson?: string;
+      remoteSourceUrl?: string;
+      remoteCommitSha?: string;
+      remoteSyncedAt?: string;
+      remoteFiles?: readonly DetectedPluginFile[];
       presetPayload: WorkbenchPresetPayload;
     }
   | {
@@ -290,6 +301,10 @@ export type StaticCatalogPluginManifest =
       customReadmeMarkdown?: string;
       customContentHash?: string;
       customRawManifestJson?: string;
+      remoteSourceUrl?: string;
+      remoteCommitSha?: string;
+      remoteSyncedAt?: string;
+      remoteFiles?: readonly DetectedPluginFile[];
       defaultArtifact?: string;
       backendBinding: {
         extensionPoint: BackendExtensionPoint;
@@ -708,6 +723,7 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 }
 
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
+export type PluginCatalogView = "catalog" | "enabled";
 export type PluginDetailTab = "readme" | "manifest" | "setup";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
@@ -717,6 +733,7 @@ export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled
 
 export interface PluginMarketUrlState {
   tab: PluginMarketTab;
+  view: PluginCatalogView;
   cat: CatalogCategoryFilter;
   ext: GovernanceExtensionFilter;
   q: string;
@@ -734,6 +751,7 @@ export interface PluginMarketUrlState {
 
 export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
   tab: "catalog",
+  view: "catalog",
   cat: "all",
   ext: "all",
   q: "",
@@ -750,6 +768,7 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
 };
 
 const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
+const VALID_CATALOG_VIEWS: readonly PluginCatalogView[] = ["catalog", "enabled"];
 const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "manifest", "setup"];
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
@@ -796,9 +815,17 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
     const register = (VALID_REGISTERS as readonly string[]).includes(rawRegister)
       ? (rawRegister as BackendExtensionPoint)
       : "";
+    const rawTab = params.get("tab");
+    const parsedTab = pickEnum(rawTab, VALID_TABS, "catalog");
+    const tab: PluginMarketTab = parsedTab === "mine" ? "catalog" : parsedTab;
+    const view: PluginCatalogView =
+      parsedTab === "mine"
+        ? "enabled"
+        : pickEnum(params.get("view"), VALID_CATALOG_VIEWS, "catalog");
     return {
       state: {
-        tab: pickEnum(params.get("tab"), VALID_TABS, "catalog"),
+        tab,
+        view,
         cat: pickEnum(params.get("cat"), VALID_CATS, "all"),
         ext: pickEnum(params.get("ext"), VALID_EXTS, "all"),
         q: params.get("q") ?? "",
@@ -823,6 +850,7 @@ export const pluginMarketUrlCodec: UrlStateCodec<PluginMarketUrlState> = {
       else next.set(key, val);
     };
     syncKey("tab", state.tab, PLUGIN_MARKET_URL_DEFAULTS.tab);
+    syncKey("view", state.view, PLUGIN_MARKET_URL_DEFAULTS.view);
     syncKey("cat", state.cat, PLUGIN_MARKET_URL_DEFAULTS.cat);
     syncKey("ext", state.ext, PLUGIN_MARKET_URL_DEFAULTS.ext);
     syncKey("q", state.q, PLUGIN_MARKET_URL_DEFAULTS.q);

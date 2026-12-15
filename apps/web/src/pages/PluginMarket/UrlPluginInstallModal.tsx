@@ -22,6 +22,7 @@ import { Modal } from "@/components/ui/Modal";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
 import type { BackendExtensionPoint, StaticCatalogPluginManifest } from "./pluginMarketTypes";
+import { toDetectedPluginFiles } from "./remoteCatalogMerge";
 import { URL_PLUGIN_QUICK_SAMPLES, resolveInitialUrlFromSlug } from "./urlPluginRegistry";
 
 export interface UrlPluginInstallModalProps {
@@ -42,7 +43,7 @@ const MANUAL_CATEGORY_ITEMS: { value: BackendExtensionPoint; label: string }[] =
   { value: "notification_channel", label: "通知渠道插件" },
 ];
 
-function toCustomThemePreference(
+export function toCustomThemePreference(
   res: PluginUrlInspectResponse,
 ): CustomThemePluginPreference | null {
   const m = res.manifest;
@@ -67,13 +68,14 @@ function toCustomThemePreference(
   };
 }
 
-function toCatalogManifestFromUrl(
+export function toCatalogManifestFromUrl(
   res: PluginUrlInspectResponse,
 ): StaticCatalogPluginManifest | null {
   const m = res.manifest;
   if (!res.ok || !m) return null;
   if (m.extension_point === "theme") return null;
   const extPoint = m.extension_point as BackendExtensionPoint;
+  const detectedFiles = toDetectedPluginFiles(res.files);
   return {
     catalogId: m.plugin_id,
     category: extPoint,
@@ -91,6 +93,7 @@ function toCatalogManifestFromUrl(
     customReadmeMarkdown: res.readme_markdown ?? undefined,
     customContentHash: res.content_hash ?? undefined,
     customRawManifestJson: res.raw_manifest_json ?? undefined,
+    remoteFiles: detectedFiles.length > 0 ? detectedFiles : undefined,
     defaultArtifact: m.artifact ?? undefined,
     backendBinding: {
       extensionPoint: extPoint,

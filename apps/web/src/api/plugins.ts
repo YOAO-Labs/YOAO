@@ -47,8 +47,57 @@ export interface PluginInstanceStartResponse {
   message: string;
 }
 
+export interface RemoteCatalogPluginItemOut {
+  catalog_id: string;
+  category: "ui_theme" | "notification_channel" | "inference" | "trainer" | "format_adapter";
+  extension_point: "theme" | "notification_channel" | "inference" | "trainer" | "format_adapter";
+  scope_tier: "personal" | "project" | "platform";
+  display_name: string;
+  version: string;
+  publisher: string;
+  license: string;
+  source_tier: "official";
+  summary: string;
+  capabilities: string[];
+  homepage: string;
+  source_url: string;
+  repo_path: string;
+  commit_sha: string;
+  content_hash: string;
+  icon_data_url: string | null;
+  readme_markdown: string;
+  raw_manifest_json: string | null;
+  artifact: string | null;
+  files: DetectedPluginFileOut[];
+  theme_tokens: Record<string, Record<string, string>> | null;
+  match_plugin_ids: string[];
+}
+
+export interface RemotePluginCatalogResponse {
+  source_repo: string;
+  ref: string;
+  commit_sha: string | null;
+  synced_at: string | null;
+  cached: boolean;
+  items: RemoteCatalogPluginItemOut[];
+  warnings: string[];
+}
+
+export interface RemotePluginCatalogSyncResponse extends RemotePluginCatalogResponse {
+  added_ids: string[];
+  updated_ids: string[];
+  removed_ids: string[];
+  unchanged_count: number;
+}
+
 export const pluginsApi = {
   getCatalogStatus: () => apiClient.get<PublicPluginCatalogStatusItem[]>("/plugins/catalog-status"),
+  getRemoteCatalog: () => apiClient.get<RemotePluginCatalogResponse>("/plugins/catalog"),
+  syncRemoteCatalog: (ref?: string) =>
+    apiClient.silentPost<RemotePluginCatalogSyncResponse>(
+      "/plugins/catalog/sync",
+      ref ? { ref } : {},
+    ),
   listManageableInstances: () => apiClient.get<ManageablePluginInstanceOut[]>("/plugins/instances"),
   startInstance: (
     extensionPoint: BackendPluginExtensionPoint,

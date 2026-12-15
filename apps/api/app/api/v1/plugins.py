@@ -28,6 +28,13 @@ from app.modules.notifications.channel_store_postgres import (
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
+from app.services.plugin_catalog_sync import (
+    PluginCatalogSyncError,
+    RemotePluginCatalogResponse,
+    RemotePluginCatalogSyncResponse,
+    get_cached_official_plugin_catalog,
+    sync_official_plugin_catalog,
+)
 from app.services.plugin_egress_settings import (
     get_plugin_catalog_allowlisted_hosts,
 )
@@ -117,6 +124,12 @@ class PluginUrlInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_url: StrictStr = Field(min_length=1, max_length=1024)
+
+
+class PluginCatalogSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
 
 def _get_runner_owned_installations() -> tuple[bool, frozenset[str]]:
@@ -916,3 +929,63 @@ async def inspect_third_party_plugin_url(
     _ = request
     allowlisted = await get_plugin_catalog_allowlisted_hosts(db)
     return await inspect_plugin_url(payload.source_url, allowlisted_hosts=allowlisted)
+
+
+@router.get(
+    "/catalog",
+    response_model=RemotePluginCatalogResponse,
+)
+async def get_official_plugin_catalog(
+    _user: IdentityActorFacts = Depends(get_current_user),
+) -> RemotePluginCatalogResponse:
+    """Return cached official remote plugin catalog snapshot."""
+    return get_cached_official_plugin_catalog()
+
+
+@router.post(
+    "/catalog/sync",
+    response_model=RemotePluginCatalogSyncResponse,
+)
+@limiter.limit("10/minute")
+async def sync_official_plugin_catalog_endpoint(
+    request: Request,
+    payload: PluginCatalogSyncRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    actor: IdentityActorFacts = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
+    ),
+) -> RemotePluginCatalogSyncResponse:
+    """Synchronize official remote plugin catalog and persist atomic local snapshot."""
+    try:
+        result = await sync_official_plugin_catalog(
+            ref=payload.ref if payload is not None else None
+        )
+    except PluginCatalogSyncError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error_code": exc.error_code, "message": exc.message},
+        ) from None
+
+    await AuditService.log(
+        db,
+        actor=actor,
+        action=AuditAction.PLUGIN_CATALOG_SYNCED,
+        target_type="plugin_catalog",
+        target_id=result.source_repo,
+        request=request,
+        status_code=200,
+        detail={
+            "source_repo": result.source_repo,
+            "ref": result.ref,
+            "commit_sha": result.commit_sha,
+            "item_count": len(result.items),
+            "warning_count": len(result.warnings),
+            "added_ids": result.added_ids,
+            "updated_ids": result.updated_ids,
+            "removed_ids": result.removed_ids,
+            "unchanged_count": result.unchanged_count,
+            "actor_role": actor.role,
+        },
+    )
+    await db.commit()
+    return result

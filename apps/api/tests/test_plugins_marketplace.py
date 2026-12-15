@@ -811,3 +811,666 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
     finally:
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_inspect_url_accepts_official_yoao_plugins_theme_capabilities():
+    manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "theme",
+        "plugin_id": "yoao.theme.github",
+        "version": "1.0.0",
+        "display_name": "GitHub",
+        "description": "GitHub Primer Light & Dark semantic theme.",
+        "homepage": "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-theme/v1",
+        "capabilities": ["theme.light", "theme.dark", "wcag-aa"],
+        "extension": {"tokens_file": "tokens.json", "modes": ["light", "dark"]},
+        "icon": "icon.svg",
+    }
+    tokens = {
+        "light": {
+            "--sc-background": "#ffffff",
+            "--sc-card": "#f6f8fa",
+            "--sc-foreground": "#1f2328",
+        },
+        "dark": {
+            "--sc-background": "#0d1117",
+            "--sc-card": "#161b22",
+            "--sc-foreground": "#e6edf3",
+        },
+    }
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+
+    async def fake_fetch(url: str, _max_bytes: int) -> tuple[int, bytes]:
+        if url.endswith("/manifest.json"):
+            return 200, json.dumps(manifest).encode("utf-8")
+        if url.endswith("/tokens.json"):
+            return 200, json.dumps(tokens).encode("utf-8")
+        if url.endswith("/icon.svg"):
+            return 200, svg
+        return 404, b""
+
+    res = await inspect_plugin_url(
+        "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github",
+        fetcher=fake_fetch,
+    )
+    assert res.ok is True
+    assert res.manifest is not None
+    assert res.manifest.capabilities == ["theme.light", "theme.dark", "wcag-aa"]
+    assert res.theme_tokens == tokens
+    assert res.icon_data_url is not None
+    assert res.icon_data_url.startswith("data:image/svg+xml;base64,")
+
+
+def _build_fake_remote_repo(
+    *,
+    commit_sha: str,
+    tree_sha: str,
+    blob_files: dict[str, bytes],
+    owner: str = "YOAO-Labs",
+    repo: str = "YOAO-Plugins",
+    ref: str = "main",
+):
+    commit_url = f"https://api.github.com/repos/{owner}/{repo}/commits/{ref}"
+    tree_url = (
+        f"https://api.github.com/repos/{owner}/{repo}/git/trees/{tree_sha}?recursive=1"
+    )
+    raw_prefix = f"https://raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/"
+
+    async def json_fetcher(url: str):
+        if url == commit_url:
+            return 200, {"sha": commit_sha, "commit": {"tree": {"sha": tree_sha}}}
+        if url == tree_url:
+            return 200, {
+                "sha": tree_sha,
+                "truncated": False,
+                "tree": [
+                    {"path": path, "type": "blob"} for path in sorted(blob_files.keys())
+                ],
+            }
+        return 404, {"message": "Not Found"}
+
+    async def bytes_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
+        if not url.startswith(raw_prefix):
+            return 404, b""
+        rel = url[len(raw_prefix) :]
+        body = blob_files.get(rel)
+        if body is None:
+            return 404, b""
+        if len(body) > max_bytes:
+            return 413, b""
+        return 200, body
+
+    return json_fetcher, bytes_fetcher
+
+
+def _sample_five_kind_blobs() -> dict[str, bytes]:
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    valid_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>'
+
+    theme_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "theme",
+        "plugin_id": "yoao.theme.github",
+        "version": "1.0.0",
+        "display_name": "GitHub",
+        "description": "GitHub Primer theme",
+        "homepage": "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-theme/v1",
+        "capabilities": ["theme.light", "theme.dark", "wcag-aa"],
+        "extension": {"tokens_file": "tokens.json"},
+        "icon": "icon.svg",
+    }
+    theme_tokens = {
+        "light": {
+            "--sc-background": "#ffffff",
+            "--sc-card": "#f6f8fa",
+            "--sc-foreground": "#1f2328",
+        },
+        "dark": {
+            "--sc-background": "#0d1117",
+            "--sc-card": "#161b22",
+            "--sc-foreground": "#e6edf3",
+        },
+    }
+    trainer_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "trainer",
+        "plugin_id": "yoao.trainer.libreyolo",
+        "version": "1.0.0",
+        "display_name": "LibreYOLO Trainer",
+        "description": "MIT LibreYOLO trainer",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-trainer/v1",
+        "entrypoint": ["yoao-trainer-libreyolo"],
+        "capabilities": ["train", "evaluate", "export_weights"],
+        "extension": {"framework_id": "libreyolo"},
+    }
+    format_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "format_adapter",
+        "plugin_id": "yoao.format.labelme-json",
+        "version": "1.0.0",
+        "display_name": "LabelMe JSON",
+        "description": "LabelMe adapter",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-format-adapter/v1",
+        "entrypoint": ["node", "src/server.mjs"],
+        "capabilities": ["import", "export"],
+        "extension": {"format_id": "labelme-json"},
+    }
+    channel_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "notification_channel",
+        "plugin_id": "yoao-feishu-dm",
+        "version": "1.0.0",
+        "display_name": "飞书私信",
+        "description": "飞书通知渠道",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-notification-channel/v1",
+        "entrypoint": ["node", "/app/src/server.mjs"],
+        "capabilities": ["deliver", "verify_address"],
+        "extension": {"channel_id": "feishu_dm"},
+    }
+    yolo_pyproject = (
+        "[project]\n"
+        'name = "yoao-yolo-plugin"\n'
+        'version = "0.2.0"\n'
+        'description = "YOLO inference backend"\n'
+        'license = "MIT"\n'
+    ).encode("utf-8")
+    yolo_readme = (
+        "# Ultralytics YOLO 推理插件\n\n"
+        "[English](README.md) | 简体中文\n\n"
+        "`yoao-yolo-plugin` 提供目标检测与实例分割推理能力，支持受管训练模型。\n\n"
+        "## 能力\n"
+    ).encode("utf-8")
+
+    return {
+        "plugins/theme/github/manifest.json": json.dumps(theme_manifest).encode(
+            "utf-8"
+        ),
+        "plugins/theme/github/tokens.json": json.dumps(theme_tokens).encode("utf-8"),
+        "plugins/theme/github/README.zh-CN.md": b"# GitHub Theme\n",
+        "plugins/theme/github/icon.svg": valid_svg,
+        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/README.zh-CN.md": yolo_readme,
+        "plugins/inference/yolo/LICENSE": b"MIT License\n",
+        "plugins/inference/yolo/AGPL-3.0.txt": b"GNU AFFERO GENERAL PUBLIC LICENSE\n",
+        "plugins/inference/yolo/icon.svg": valid_svg,
+        "plugins/trainer/libreyolo/manifest.json": json.dumps(trainer_manifest).encode(
+            "utf-8"
+        ),
+        "plugins/trainer/libreyolo/README.md": b"# LibreYOLO Trainer\n",
+        "plugins/trainer/libreyolo/LICENSE": b"MIT License\n",
+        "plugins/trainer/libreyolo/icon.png": valid_png,
+        "plugins/format-adapter/labelme-json/manifest.json": json.dumps(
+            format_manifest
+        ).encode("utf-8"),
+        "plugins/format-adapter/labelme-json/README.zh-CN.md": b"# LabelMe\n",
+        "plugins/format-adapter/labelme-json/icon.png": valid_png,
+        "plugins/notification-channel/feishu-dm/manifest.json": json.dumps(
+            channel_manifest
+        ).encode("utf-8"),
+        "plugins/notification-channel/feishu-dm/README.zh-CN.md": b"# Feishu\n",
+        "plugins/notification-channel/feishu-dm/icon.png": valid_png,
+    }
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_discovers_all_five_kinds_and_diffs(
+    tmp_path,
+):
+    from app.services.plugin_catalog_sync import (
+        get_cached_official_plugin_catalog,
+        sync_official_plugin_catalog,
+    )
+
+    cache_dir = tmp_path / "plugin-catalog"
+    empty_cached = get_cached_official_plugin_catalog(cache_dir=cache_dir)
+    assert empty_cached.cached is False
+    assert empty_cached.items == []
+
+    blobs_v1 = _sample_five_kind_blobs()
+    jf1, bf1 = _build_fake_remote_repo(
+        commit_sha="1" * 40,
+        tree_sha="a" * 40,
+        blob_files=blobs_v1,
+    )
+    res1 = await sync_official_plugin_catalog(
+        repo="https://github.com/YOAO-Labs/YOAO-Plugins.git",
+        ref="main",
+        cache_dir=cache_dir,
+        json_fetcher=jf1,
+        bytes_fetcher=bf1,
+    )
+
+    assert res1.source_repo == "YOAO-Labs/YOAO-Plugins"
+    assert res1.ref == "main"
+    assert res1.commit_sha == "1" * 40
+    assert res1.cached is True
+    assert res1.warnings == []
+    assert res1.removed_ids == []
+    assert res1.updated_ids == []
+    assert res1.unchanged_count == 0
+    assert len(res1.items) == 5
+    assert set(res1.added_ids) == {
+        "yoao.theme.github",
+        "yolo",
+        "yoao.trainer.libreyolo",
+        "yoao.format.labelme-json",
+        "yoao-feishu-dm",
+    }
+
+    by_id = {item.catalog_id: item for item in res1.items}
+    assert by_id["yoao.theme.github"].category == "ui_theme"
+    assert by_id["yoao.theme.github"].scope_tier == "personal"
+    assert by_id["yoao.theme.github"].theme_tokens is not None
+    assert by_id["yoao.theme.github"].icon_data_url is not None
+    assert by_id["yoao.theme.github"].icon_data_url.startswith(
+        "data:image/svg+xml;base64,"
+    )
+    assert by_id["yoao.theme.github"].raw_manifest_json is not None
+
+    yolo_item = by_id["yolo"]
+    assert yolo_item.category == "inference"
+    assert yolo_item.extension_point == "inference"
+    assert yolo_item.scope_tier == "project"
+    assert yolo_item.display_name == "Ultralytics YOLO 推理插件"
+    assert (
+        yolo_item.summary
+        == "yoao-yolo-plugin 提供目标检测与实例分割推理能力，支持受管训练模型。"
+    )
+    assert yolo_item.version == "0.2.0"
+    assert yolo_item.license == "AGPL-3.0-only"
+    assert yolo_item.publisher == "YOAO Official"
+    assert yolo_item.raw_manifest_json is None
+    assert yolo_item.match_plugin_ids == ["yolo", "yoao.yolo"]
+    assert any(
+        f.path == "pyproject.toml"
+        and f.role_label == "Python 项目清单"
+        and f.status == "valid"
+        for f in yolo_item.files
+    )
+    assert len(yolo_item.content_hash) == 64
+
+    assert by_id["yoao.format.labelme-json"].match_plugin_ids == [
+        "yoao.format.labelme-json",
+        "labelme-json",
+    ]
+    assert by_id["yoao-feishu-dm"].match_plugin_ids == [
+        "yoao-feishu-dm",
+        "feishu_dm",
+    ]
+    assert by_id["yoao.trainer.libreyolo"].icon_data_url is not None
+    assert by_id["yoao.trainer.libreyolo"].icon_data_url.startswith(
+        "data:image/png;base64,"
+    )
+
+    cached_after = get_cached_official_plugin_catalog(cache_dir=cache_dir)
+    assert cached_after.cached is True
+    assert cached_after.commit_sha == "1" * 40
+    assert len(cached_after.items) == 5
+
+    blobs_v2 = {
+        k: v
+        for k, v in blobs_v1.items()
+        if not k.startswith("plugins/notification-channel/feishu-dm/")
+    }
+    blobs_v2["plugins/inference/yolo/pyproject.toml"] = (
+        "[project]\n"
+        'name = "yoao-yolo-plugin"\n'
+        'version = "0.3.0"\n'
+        'description = "YOLO inference backend"\n'
+        'license = "MIT"\n'
+    ).encode("utf-8")
+    blobs_v2["plugins/inference/rapidocr/pyproject.toml"] = (
+        "[project]\n"
+        'name = "yoao-rapidocr-plugin"\n'
+        'version = "0.1.0"\n'
+        'license = { file = "LICENSE" }\n'
+    ).encode("utf-8")
+    blobs_v2["plugins/inference/rapidocr/README.zh-CN.md"] = (
+        "# RapidOCR 推理插件\n\n[English](README.md) | 简体中文\n\n轻量 OCR 推理插件。\n"
+    ).encode("utf-8")
+    blobs_v2["plugins/inference/rapidocr/LICENSE"] = b"Apache License\nVersion 2.0\n"
+
+    jf2, bf2 = _build_fake_remote_repo(
+        commit_sha="2" * 40,
+        tree_sha="b" * 40,
+        blob_files=blobs_v2,
+    )
+    res2 = await sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        cache_dir=cache_dir,
+        json_fetcher=jf2,
+        bytes_fetcher=bf2,
+    )
+    assert res2.added_ids == ["rapidocr"]
+    assert res2.updated_ids == ["yolo"]
+    assert res2.removed_ids == ["yoao-feishu-dm"]
+    assert res2.unchanged_count == 3
+    rapidocr = next(i for i in res2.items if i.catalog_id == "rapidocr")
+    assert rapidocr.license == "Apache-2.0"
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_isolates_invalid_entries_and_preserves_cache_on_outage(
+    tmp_path,
+):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        get_cached_official_plugin_catalog,
+        sync_official_plugin_catalog,
+    )
+
+    cache_dir = tmp_path / "catalog-outage"
+    blobs = _sample_five_kind_blobs()
+    bad_theme_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "theme",
+        "plugin_id": "yoao.theme.lowcontrast",
+        "version": "1.0.0",
+        "display_name": "Low Contrast",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-theme/v1",
+        "capabilities": ["theme.light"],
+        "extension": {"tokens_file": "tokens.json"},
+    }
+    blobs["plugins/theme/lowcontrast/manifest.json"] = json.dumps(
+        bad_theme_manifest
+    ).encode("utf-8")
+    blobs["plugins/theme/lowcontrast/tokens.json"] = json.dumps(
+        {"light": {"--sc-card": "#888888", "--sc-foreground": "#777777"}}
+    ).encode("utf-8")
+    blobs["plugins/trainer/broken/manifest.json"] = b"{not-valid-json"
+
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="3" * 40,
+        tree_sha="c" * 40,
+        blob_files=blobs,
+    )
+    res = await sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        cache_dir=cache_dir,
+        json_fetcher=jf,
+        bytes_fetcher=bf,
+    )
+    assert len(res.items) == 5
+    assert len(res.warnings) == 2
+    assert any("lowcontrast" in w and "WCAG" in w for w in res.warnings)
+    assert any("trainer/broken" in w for w in res.warnings)
+
+    async def failing_json_fetcher(_url: str):
+        return 503, {"message": "Service Unavailable"}
+
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        await sync_official_plugin_catalog(
+            repo="YOAO-Labs/YOAO-Plugins",
+            ref="main",
+            cache_dir=cache_dir,
+            json_fetcher=failing_json_fetcher,
+            bytes_fetcher=bf,
+        )
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.error_code == "catalog_upstream_unavailable"
+
+    preserved = get_cached_official_plugin_catalog(cache_dir=cache_dir)
+    assert preserved.cached is True
+    assert preserved.commit_sha == "3" * 40
+    assert len(preserved.items) == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_ref",
+    ["../main", "main branch", "/main", "main/", "a//b", "..", "", "x" * 65],
+)
+async def test_sync_official_plugin_catalog_rejects_invalid_ref(tmp_path, bad_ref: str):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        sync_official_plugin_catalog,
+    )
+
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        await sync_official_plugin_catalog(
+            repo="YOAO-Labs/YOAO-Plugins",
+            ref=bad_ref,
+            cache_dir=tmp_path / "catalog",
+        )
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.error_code == "invalid_catalog_ref"
+
+
+@pytest.mark.asyncio
+async def test_catalog_cache_store_refuses_symlinks(tmp_path):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
+        PluginCatalogSyncError,
+    )
+
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    link_dir = tmp_path / "linked"
+    link_dir.symlink_to(real_dir)
+
+    store = PluginCatalogCacheStore(link_dir)
+    assert store.read().cached is False
+
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="4" * 40,
+        tree_sha="d" * 40,
+        blob_files=_sample_five_kind_blobs(),
+    )
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        await store.sync(
+            repo="YOAO-Labs/YOAO-Plugins",
+            ref="main",
+            json_fetcher=jf,
+            bytes_fetcher=bf,
+        )
+    assert exc_info.value.error_code == "catalog_cache_unsafe"
+
+
+@pytest.mark.asyncio
+async def test_catalog_cache_store_maps_mkdir_permission_error(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
+        PluginCatalogSyncError,
+    )
+
+    store = PluginCatalogCacheStore(tmp_path / "unwritable" / "plugin-catalog")
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="4" * 40,
+        tree_sha="d" * 40,
+        blob_files=_sample_five_kind_blobs(),
+    )
+
+    def _deny_mkdir(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", _deny_mkdir)
+    with pytest.raises(PluginCatalogSyncError) as exc_info:
+        await store.sync(
+            repo="YOAO-Labs/YOAO-Plugins",
+            ref="main",
+            json_fetcher=jf,
+            bytes_fetcher=bf,
+        )
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.error_code == "catalog_cache_write_failed"
+
+
+def test_plugin_catalog_cache_dir_defaults_to_xdg_cache_and_honors_override(
+    monkeypatch, tmp_path
+):
+    from app.config import Settings
+
+    xdg_root = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_root))
+    monkeypatch.delenv("PLUGIN_CATALOG_CACHE_DIR", raising=False)
+
+    default_settings = Settings(_env_file=None)
+    assert default_settings.plugin_catalog_cache_dir == str(
+        xdg_root / "ai-annotation-platform" / "plugin-catalog"
+    )
+
+    monkeypatch.setenv("PLUGIN_CATALOG_CACHE_DIR", "   ")
+    blank_settings = Settings(_env_file=None)
+    assert blank_settings.plugin_catalog_cache_dir == str(
+        xdg_root / "ai-annotation-platform" / "plugin-catalog"
+    )
+
+    explicit_dir = tmp_path / "custom-catalog-cache"
+    monkeypatch.setenv("PLUGIN_CATALOG_CACHE_DIR", str(explicit_dir))
+    explicit_settings = Settings(_env_file=None)
+    assert explicit_settings.plugin_catalog_cache_dir == str(explicit_dir)
+
+
+@pytest.mark.asyncio
+async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
+    monkeypatch, tmp_path
+):
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from slowapi import _rate_limit_exceeded_handler
+    from slowapi.errors import RateLimitExceeded
+
+    from app.api.v1 import plugins as plugins_api
+    from app.core.ratelimit import limiter
+    from app.deps import get_current_user, get_db
+    from app.services.audit import AuditAction, AuditService
+    from app.services.identity_contracts import IdentityActorFacts
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogSyncError,
+        RemotePluginCatalogResponse,
+        RemotePluginCatalogSyncResponse,
+    )
+
+    test_app = FastAPI()
+    test_app.state.limiter = limiter
+    test_app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    test_app.include_router(plugins_api.router, prefix="/api/v1/plugins")
+
+    audit_calls: list[dict] = []
+    commit_calls = {"count": 0}
+    current_role = {"role": "employee"}
+
+    class FakeDB:
+        async def commit(self):
+            commit_calls["count"] += 1
+
+        async def rollback(self):
+            return None
+
+    async def fake_audit_log(_db, **kwargs):
+        audit_calls.append(kwargs)
+
+    async def fake_user():
+        return IdentityActorFacts(
+            id=uuid4(),
+            name="catalog-tester",
+            email="catalog-tester@example.com",
+            role=current_role["role"],
+            is_active=True,
+        )
+
+    async def fake_db_dep():
+        yield FakeDB()
+
+    cached_resp = RemotePluginCatalogResponse(
+        source_repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        commit_sha="5" * 40,
+        synced_at="2026-12-15T00:00:00+00:00",
+        cached=True,
+        items=[],
+        warnings=[],
+    )
+
+    monkeypatch.setattr(AuditService, "log", fake_audit_log)
+    monkeypatch.setattr(
+        plugins_api, "get_cached_official_plugin_catalog", lambda: cached_resp
+    )
+
+    async def fake_sync(*, ref=None):
+        if ref == "bad-ref":
+            raise PluginCatalogSyncError(422, "invalid_catalog_ref", "invalid ref")
+        return RemotePluginCatalogSyncResponse(
+            source_repo="YOAO-Labs/YOAO-Plugins",
+            ref=ref or "main",
+            commit_sha="6" * 40,
+            synced_at="2026-12-15T00:01:00+00:00",
+            cached=True,
+            items=[],
+            warnings=[],
+            added_ids=["yolo"],
+            updated_ids=[],
+            removed_ids=[],
+            unchanged_count=0,
+        )
+
+    monkeypatch.setattr(plugins_api, "sync_official_plugin_catalog", fake_sync)
+
+    test_app.dependency_overrides[get_current_user] = fake_user
+    test_app.dependency_overrides[get_db] = fake_db_dep
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app), base_url="http://test"
+        ) as client:
+            r_get = await client.get("/api/v1/plugins/catalog")
+            assert r_get.status_code == 200
+            assert r_get.json()["cached"] is True
+            assert r_get.json()["commit_sha"] == "5" * 40
+
+            for denied_role in ("employee", "viewer"):
+                current_role["role"] = denied_role
+                r_denied = await client.post("/api/v1/plugins/catalog/sync")
+                assert r_denied.status_code == 403
+
+            current_role["role"] = "project_admin"
+            r_extra = await client.post(
+                "/api/v1/plugins/catalog/sync", json={"ref": "main", "extra": 1}
+            )
+            assert r_extra.status_code == 422
+
+            r_bad = await client.post(
+                "/api/v1/plugins/catalog/sync", json={"ref": "bad-ref"}
+            )
+            assert r_bad.status_code == 422
+            assert r_bad.json()["detail"]["error_code"] == "invalid_catalog_ref"
+
+            r_ok = await client.post("/api/v1/plugins/catalog/sync")
+            assert r_ok.status_code == 200
+            assert r_ok.json()["added_ids"] == ["yolo"]
+            assert commit_calls["count"] == 1
+            assert len(audit_calls) == 1
+            assert audit_calls[0]["action"] == AuditAction.PLUGIN_CATALOG_SYNCED
+            assert audit_calls[0]["detail"]["actor_role"] == "project_admin"
+
+            current_role["role"] = "super_admin"
+            r_super = await client.post(
+                "/api/v1/plugins/catalog/sync", json={"ref": "release"}
+            )
+            assert r_super.status_code == 200
+            assert r_super.json()["ref"] == "release"
+            assert commit_calls["count"] == 2
+            assert len(audit_calls) == 2
+    finally:
+        test_app.dependency_overrides.pop(get_current_user, None)
+        test_app.dependency_overrides.pop(get_db, None)

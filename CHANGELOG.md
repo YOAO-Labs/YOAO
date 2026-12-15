@@ -40,6 +40,10 @@
 
 ### Added
 
+- 支持从官方插件仓库远程同步与更新插件目录信息（`GET /api/v1/plugins/catalog`、`POST /api/v1/plugins/catalog/sync`）：
+  - 后端按配置仓库（默认 `YOAO-Labs/YOAO-Plugins`）动态发现五类扩展插件，离线校验清单、`tokens.json` 主题对比度及图标安全边界，锁定精确提交 SHA 与整包 SHA-256 并原子写入本地缓存；同时放行官方主题扩展的 `theme.light` / `theme.dark` / `wcag-aa` 能力标识。
+  - 插件市场顶部与插件详情页新增「从仓库更新」/「远程更新信息」操作，支持官方目录一键远程同步与第三方 URL 插件按源地址刷新元数据，同步结果实时覆盖目录、详情页文档与全局主题宿主。
+
 - 全面优化多节点插件容器部署闭环（端口自动回收与占用探测、标签一键解析不可变摘要、前端可控镜像构建、表单记忆重试与远端节点自检接入）：
   - 前向 Alembic 迁移 `bo0555` 将 `public.ml_backend_registry (url)` 唯一约束升级为排除 `retired` 插件状态的部分唯一索引；`scripts/ops/plugin-deployer-runner.py` 在部署失败时实时捕获容器错误与尾部日志、自动清理未激活容器并撤销平台预留释放端口（不再死锁节点队列），同时将 `qualifying`（GPU 资格校验）与 `activating`（容器激活）拆分为独立阶段，并在心跳中上报本机实际占用端口、Docker 私有仓库信任列表及已缓存/私仓插件镜像清单。
   - 新增 `POST /api/v1/admin/plugin-deployments/resolve-image`、`POST /api/v1/admin/plugin-deployments/nodes/{deployment}/check` 与 `POST /api/v1/admin/plugin-deployments/nodes/{deployment}/onboard`（仅限超管），支持输入 `repo:tag` 一键查询 OCI Registry V2 锁定不可变 `@sha256` 摘要并解析 `io.yoao.plugin.manifest` 元数据、实时自检节点私网白名单/GPU Arbiter/跨主机媒体存储/Docker 私有仓库配置并一键放行私网白名单。
@@ -83,6 +87,12 @@
 
 ### Changed
 
+- 归并模型市场注册管理页（`/model-market?tab=registry`）重复视图与信息，并将推理插件的实例运行态详情收敛至插件详情页：
+  - 将「服务池」与「实例」归并为单一「服务池与实例」视图，路由模式与数据新鲜度上提至顶部摘要条一次展示，移除重复状态文案与无指标占位列；精简「项目绑定」为按项目视角、折叠「GPU 资源」重复模式与空运行态列，并将「问题中心」收敛为摘要条按需入口。
+  - 为插件承载的服务池、实例与 GPU 占用项补充直达 `/plugins?plugin=<id>&pTab=setup` 的跳转链接；在推理插件详情页「部署与启动」标签内嵌实例端点、健康探活、服务池停流/恢复/卸载、GPU 显存配置编辑及项目绑定摘要。
+- 优化插件市场（`/plugins`）信息层级与详情滚动体验：
+  - 顶层视图标签精简为「插件」与「实例」（非管理员隐藏「实例」）；插件视图内左侧分段器切换「插件目录」与「已启用」（通过独立 `view` URL 参数保存，兼容旧 `?tab=mine` 链接），插件类型筛选下沉至右侧「筛选」弹层，列表按「官方插件」与「第三方插件」分区展示。
+  - 修复从插件列表底部进入插件详情页时沿用列表滚动偏移导致首屏停在底部的缺陷，进入详情时将 `#workspace-content` 重置到顶部，返回目录时自动恢复原列表滚动位置。
 - 重构「系统设置 > 高级设置」交互与无障碍体验：整合系统参数、SMTP、存储/插件出网白名单、托管模型运维与部署基线至统一 10 分类页签控制台，支持跨全量参数与环境变量检索及「全部 / 已覆盖 / 未保存」状态筛选；改用扁平分区与底部吸顶原子保存栏，消除嵌套卡片、重复表单标签与窄屏版本号截断，补齐搜索与密码字段无障碍标签、3:1 输入框边框对比度、键盘焦点环、行内范围校验与恢复默认二次确认。
 - 修复插件市场多项表单与高级设置断点：移除直连推理注册后重复调用 `activateDirect` 导致的 409 冲突并恢复受控模型回流/评估高级授权表单、删除孤立旧组件 `DirectInferencePluginModal.tsx`；训练器 Web 登记改为结构化表单且资格核验改由浏览器端 `canonicalJsonSha256` 校验真实 `qualification-report.json`；补齐通知渠道 `PATCH` 令牌轮换与端点配置、推理容器权重资产清单按项勾选审批以及官方目录 CLI 部署命令示例。
 - 原模型市场「插件安装」子视图（`/model-market?tab=registry&registry_view=plugins`）自动重定向至 `/plugins?tab=governance&ext=inference`，统一由插件市场承载全部后端插件生命周期治理。

@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 823,
+  "operation_count": 825,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -13328,6 +13328,34 @@
           }
         }
       }
+    },
+    {
+      "name": "GET /api/v1/plugins/catalog",
+      "method": "GET",
+      "path": "/api/v1/plugins/catalog",
+      "operation_id": "get_official_plugin_catalog_api_v1_plugins_catalog_get",
+      "summary": "Get Official Plugin Catalog",
+      "description": "Return cached official remote plugin catalog snapshot.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePluginCatalogResponse"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/plugins/catalog-status",
@@ -41825,6 +41853,62 @@
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/plugins/catalog/sync",
+      "method": "POST",
+      "path": "/api/v1/plugins/catalog/sync",
+      "operation_id": "sync_official_plugin_catalog_endpoint_api_v1_plugins_catalog_sync_post",
+      "summary": "Sync Official Plugin Catalog Endpoint",
+      "description": "Synchronize official remote plugin catalog and persist atomic local snapshot.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePluginCatalogSyncResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "title": "Payload",
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PluginCatalogSyncRequest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }

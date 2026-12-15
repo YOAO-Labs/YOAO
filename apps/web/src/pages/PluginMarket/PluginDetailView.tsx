@@ -2,9 +2,15 @@ import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import type {
+  GlobalBackendItem,
+  GPUArbiterResourceItem,
+  MLIntegrationsOverview,
+} from "@/api/adminMlIntegrations";
 import type { PluginDeployJobOut } from "@/api/adminPluginDeployments";
 import type { ManageablePluginInstanceOut } from "@/api/plugins";
 import MarkdownView from "@/components/markdown/MarkdownView";
+import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Switch } from "@/components/shadcn/ui/switch";
 import {
   Table,
@@ -22,7 +28,9 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
+import type { Diagnostic, RuntimeTopologyViewModel } from "../ModelMarket/runtimeTopology";
 import type { PluginContainerDeployTarget } from "./PluginDeployJobViews";
+import { PluginInferenceRuntimeSection } from "./PluginInferenceRuntimeSection";
 import {
   EXTENSION_POINT_LABELS,
   RUNTIME_KIND_LABELS,
@@ -84,6 +92,16 @@ export interface PluginPowerSwitchState {
   onToggle: (nextChecked: boolean) => void;
 }
 
+export interface PluginInferenceRuntimeContext {
+  backends: readonly GlobalBackendItem[];
+  vm: RuntimeTopologyViewModel | null;
+  gpuResources: readonly GPUArbiterResourceItem[] | null;
+  overview: MLIntegrationsOverview | null;
+  diagnostics: readonly Diagnostic[];
+  loading: boolean;
+  onRefresh: () => void;
+}
+
 export interface PluginDetailViewProps {
   item: StaticCatalogPluginManifest;
   activeTab: PluginDetailTab;
@@ -118,6 +136,9 @@ export interface PluginDetailViewProps {
   onOpenRegister: (prefill: PlatformRegisterPrefill) => void;
   onOpenDeploy?: (target: PluginContainerDeployTarget) => void;
   onRemoveUrlPlugin?: (catalogId: string) => void;
+  inferenceRuntimeContext?: PluginInferenceRuntimeContext | null;
+  onRefreshRemotePlugin?: () => void;
+  refreshingRemotePlugin?: boolean;
 }
 
 export function PluginDetailView({
@@ -154,6 +175,9 @@ export function PluginDetailView({
   onOpenRegister,
   onOpenDeploy,
   onRemoveUrlPlugin,
+  inferenceRuntimeContext = null,
+  onRefreshRemotePlugin,
+  refreshingRemotePlugin = false,
 }: PluginDetailViewProps): ReactNode {
   const inspection = resolveCatalogPluginInspection(item);
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
@@ -296,7 +320,19 @@ export function PluginDetailView({
         </Button>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          {item.installedFromUrl ? (
+          {item.remoteCommitSha ? (
+            <Badge
+              variant="accent"
+              dot
+              title={
+                item.remoteSyncedAt
+                  ? `提交 ${item.remoteCommitSha.slice(0, 12)} · 同步于 ${item.remoteSyncedAt}`
+                  : `提交 ${item.remoteCommitSha.slice(0, 12)}`
+              }
+            >
+              远程仓库已同步
+            </Badge>
+          ) : item.installedFromUrl ? (
             <Badge variant="ai" dot>
               自定义目录插件
             </Badge>
@@ -305,6 +341,22 @@ export function PluginDetailView({
           )}
           <span className="font-mono">{inspection.normalizedSource}</span>
           <CopyValueButton value={inspection.sourceUrl} label="插件源 URL" />
+          {onRefreshRemotePlugin && (
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              disabled={refreshingRemotePlugin}
+              onClick={onRefreshRemotePlugin}
+            >
+              {refreshingRemotePlugin ? (
+                <Spinner className="size-3" />
+              ) : (
+                <Icon name="refresh" size={12} />
+              )}
+              远程更新信息
+            </Button>
+          )}
         </div>
       </div>
 
@@ -815,6 +867,23 @@ export function PluginDetailView({
                   </p>
                 )}
               </section>
+
+              {item.category === "inference" &&
+                isSuperAdmin &&
+                inferenceRuntimeContext &&
+                matchingAdminEntries.length > 0 && (
+                  <PluginInferenceRuntimeSection
+                    pluginName={item.displayName}
+                    entries={matchingAdminEntries}
+                    backends={inferenceRuntimeContext.backends}
+                    vm={inferenceRuntimeContext.vm}
+                    gpuResources={inferenceRuntimeContext.gpuResources}
+                    overview={inferenceRuntimeContext.overview}
+                    diagnostics={inferenceRuntimeContext.diagnostics}
+                    loading={inferenceRuntimeContext.loading}
+                    onRefresh={inferenceRuntimeContext.onRefresh}
+                  />
+                )}
 
               {isSuperAdmin && (
                 <section className="flex flex-col gap-3 border-b border-border pb-4">

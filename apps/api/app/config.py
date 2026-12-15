@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -35,6 +36,12 @@ _REPO_ROOT_DUCKDB = (
     if len(_PARENTS) > 3
     else "./data/duckdb/analytics.duckdb"
 )
+
+
+def _default_plugin_catalog_cache_dir() -> str:
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
+    return str(base / "ai-annotation-platform" / "plugin-catalog")
 
 
 _ASSETS_SOURCE_TOKEN_ATTRIBUTES = {
@@ -550,6 +557,12 @@ class Settings(BaseSettings):
         if len(_PARENTS) > 3
         else Path("/run/aap-plugin-deployer")
     )
+    plugin_official_catalog_repo: str = "YOAO-Labs/YOAO-Plugins"
+    plugin_official_catalog_ref: str = "main"
+    plugin_catalog_github_token: str | None = Field(default=None, repr=False)
+    plugin_catalog_cache_dir: str = Field(
+        default_factory=_default_plugin_catalog_cache_dir
+    )
 
     @field_validator(
         "ml_managed_auth_dir",
@@ -559,6 +572,16 @@ class Settings(BaseSettings):
     @classmethod
     def _deployment_local_directory(cls, value: str) -> str:
         path = Path(value)
+        root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
+        return str(path if path.is_absolute() else root / path)
+
+    @field_validator("plugin_catalog_cache_dir")
+    @classmethod
+    def _plugin_catalog_cache_directory(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return _default_plugin_catalog_cache_dir()
+        path = Path(cleaned).expanduser()
         root = _PARENTS[3] if len(_PARENTS) > 3 else Path.cwd()
         return str(path if path.is_absolute() else root / path)
 

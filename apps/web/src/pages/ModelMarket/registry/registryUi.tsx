@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Spinner } from "@/components/shadcn/ui/spinner";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import type { UrlStateIssue } from "@/hooks/useUrlFilterState";
 
@@ -14,7 +15,7 @@ export function NullCell({ children = "—" }: { children?: ReactNode }): ReactN
 export function LoadingState({ label = "加载中…" }: { label?: string }): ReactNode {
   return (
     <div className="flex items-center justify-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground">
-      <Icon name="loader2" size={14} className="spin" />
+      <Spinner className="size-3.5" />
       {label}
     </div>
   );

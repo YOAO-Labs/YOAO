@@ -2,7 +2,6 @@ import { listStyles } from "@/components/ui/listStyles";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
@@ -15,7 +14,7 @@ import { duplicateNameOrdinals, type DuplicateNameOrdinal } from "./registryShar
 import { EmptyState, LoadingState, NullCell, UrlIssueChips } from "./registryUi";
 import type { RegistrySectionProps } from "./registryTypes";
 import type { PoolViewModel } from "../runtimeTopology";
-import { urlIssuesForView } from "../marketUrlState";
+import { focusPatchFor, urlIssuesForView } from "../marketUrlState";
 
 interface ProjectBinding {
   project_id: string;
@@ -23,11 +22,6 @@ interface ProjectBinding {
   pools: PoolViewModel[];
   routableCount: number;
   hasEnabledBackend: boolean;
-}
-
-interface PoolBinding {
-  pool: PoolViewModel;
-  projects: Array<{ project_id: string; project_name: string }>;
 }
 
 export function ProjectBindingsSection({
@@ -56,20 +50,6 @@ export function ProjectBindingsSection({
     });
   }, [overview, vm.pools]);
 
-  const poolBindings = useMemo<PoolBinding[]>(() => {
-    if (!overview) return [];
-    return vm.pools.map((pool) => {
-      const memberIds = new Set(pool.members.map((m) => m.registry_id));
-      const projects: Array<{ project_id: string; project_name: string }> = [];
-      for (const proj of overview.projects) {
-        if (proj.backends.some((b) => memberIds.has(b.id))) {
-          projects.push({ project_id: proj.project_id, project_name: proj.project_name });
-        }
-      }
-      return { pool, projects };
-    });
-  }, [overview, vm.pools]);
-
   const projectOrdinals = useMemo(
     () =>
       duplicateNameOrdinals(
@@ -79,17 +59,7 @@ export function ProjectBindingsSection({
       ),
     [projectBindings],
   );
-  const poolOrdinals = useMemo(
-    () =>
-      duplicateNameOrdinals(
-        vm.pools,
-        (pool) => pool.id,
-        (pool) => pool.name,
-      ),
-    [vm.pools],
-  );
 
-  const isByProject = url.bindingView === "by-project";
   const focusPool = url.bindingPool
     ? (vm.pools.find((p) => p.id === url.bindingPool) ?? null)
     : null;
@@ -101,26 +71,13 @@ export function ProjectBindingsSection({
     }
     if (url.projectQ) {
       const q = url.projectQ.trim().toLowerCase();
-      rows = rows.filter(
-        (b) => b.project_name.toLowerCase().includes(q) || b.project_id.toLowerCase().includes(q),
-      );
+      rows = rows.filter((b) => {
+        const poolHay = b.pools.map((p) => `${p.name} ${p.id}`).join(" ");
+        return `${b.project_name} ${b.project_id} ${poolHay}`.toLowerCase().includes(q);
+      });
     }
     return rows;
   }, [projectBindings, url.bindingPool, url.projectQ]);
-
-  const filteredPoolBindings = useMemo(() => {
-    let rows = poolBindings;
-    if (url.bindingPool) {
-      rows = rows.filter((b) => b.pool.id === url.bindingPool);
-    }
-    if (url.projectQ) {
-      const q = url.projectQ.trim().toLowerCase();
-      rows = rows.filter(
-        (b) => b.pool.name.toLowerCase().includes(q) || b.pool.id.toLowerCase().includes(q),
-      );
-    }
-    return rows;
-  }, [poolBindings, url.bindingPool, url.projectQ]);
 
   if (loading.overview) {
     return <LoadingState label="加载项目绑定…" />;
@@ -130,19 +87,18 @@ export function ProjectBindingsSection({
     return <EmptyState icon="folder" message="项目绑定概览不可用" hint="仅超级管理员可见。" />;
   }
 
-  if (overview.projects.length === 0 && vm.pools.length === 0) {
+  if (overview.projects.length === 0) {
     return (
       <div className="flex flex-col gap-3">
         <BindingToolbar
           url={url}
           patchUrl={patchUrl}
           urlIssues={urlIssues}
-          isByProject={isByProject}
           focusPoolName={focusPool?.name ?? null}
         />
         <EmptyState
           icon="folder"
-          message="尚无项目启用 AI 或服务池"
+          message="尚无项目启用 AI 服务"
           hint="在项目设置中启用 AI 和模型服务后会出现在这里。"
         />
       </div>
@@ -155,76 +111,44 @@ export function ProjectBindingsSection({
         url={url}
         patchUrl={patchUrl}
         urlIssues={urlIssues}
-        isByProject={isByProject}
         focusPoolName={focusPool?.name ?? null}
       />
 
-      {isByProject ? (
-        <VirtualTableViewport
-          items={filteredProjectBindings}
-          getItemKey={(b) => b.project_id}
-          columnCount={5}
-          estimateSize={56}
-          tableAriaLabel="按项目查看绑定"
-          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
-          tableClassName={listStyles.table}
-          header={
-            <TableRow>
-              <TableHead>项目</TableHead>
-              <TableHead>关联服务池</TableHead>
-              <TableHead>可用实例</TableHead>
-              <TableHead>风险</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          }
-          empty={
-            <TableRow>
-              <TableCell colSpan={5}>
-                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                  没有匹配的项目
-                </div>
-              </TableCell>
-            </TableRow>
-          }
-          renderRow={(b) => (
-            <ProjectBindingRow
-              key={b.project_id}
-              binding={b}
-              ordinal={projectOrdinals.get(b.project_id)}
-            />
-          )}
-        />
-      ) : (
-        <VirtualTableViewport
-          items={filteredPoolBindings}
-          getItemKey={(b) => b.pool.id}
-          columnCount={4}
-          estimateSize={56}
-          tableAriaLabel="按服务池查看绑定"
-          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
-          tableClassName={listStyles.table}
-          header={
-            <TableRow>
-              <TableHead>服务池</TableHead>
-              <TableHead>可路由实例</TableHead>
-              <TableHead>绑定项目</TableHead>
-              <TableHead>状态</TableHead>
-            </TableRow>
-          }
-          empty={
-            <TableRow>
-              <TableCell colSpan={4}>
-                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                  没有匹配的服务池
-                </div>
-              </TableCell>
-            </TableRow>
-          }
-          renderRow={(b) => (
-            <PoolBindingRow key={b.pool.id} binding={b} ordinal={poolOrdinals.get(b.pool.id)} />
-          )}
-        />
-      )}
+      <VirtualTableViewport
+        items={filteredProjectBindings}
+        getItemKey={(b) => b.project_id}
+        columnCount={5}
+        estimateSize={56}
+        tableAriaLabel="按项目查看绑定"
+        className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+        tableClassName={listStyles.table}
+        header={
+          <TableRow>
+            <TableHead>项目</TableHead>
+            <TableHead>关联服务池</TableHead>
+            <TableHead>可路由实例</TableHead>
+            <TableHead>风险</TableHead>
+            <TableHead className="text-right">操作</TableHead>
+          </TableRow>
+        }
+        empty={
+          <TableRow>
+            <TableCell colSpan={5}>
+              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                没有匹配的项目
+              </div>
+            </TableCell>
+          </TableRow>
+        }
+        renderRow={(b) => (
+          <ProjectBindingRow
+            key={b.project_id}
+            binding={b}
+            ordinal={projectOrdinals.get(b.project_id)}
+            onSelectPool={(poolId) => patchUrl(focusPatchFor("pool", poolId), { replace: false })}
+          />
+        )}
+      />
     </div>
   );
 }
@@ -233,43 +157,31 @@ function BindingToolbar({
   url,
   patchUrl,
   urlIssues,
-  isByProject,
   focusPoolName,
 }: {
   url: RegistrySectionProps["url"];
   patchUrl: RegistrySectionProps["patchUrl"];
   urlIssues: RegistrySectionProps["urlIssues"];
-  isByProject: boolean;
   focusPoolName: string | null;
 }): ReactNode {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          aria-label="关联视图"
-          value={isByProject ? "by-project" : "by-pool"}
-          onValueChange={(next) =>
-            patchUrl({ bindingView: next === "by-pool" ? "by-pool" : "by-project" })
-          }
+        <span
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+          title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
         >
-          <SegmentedControlItem value="by-project">按项目</SegmentedControlItem>
-          <SegmentedControlItem value="by-pool">按服务池</SegmentedControlItem>
-        </SegmentedControl>
+          <Icon name="info" size={11} />
+          依据已启用实例关联
+        </span>
         <SearchInput
-          ariaLabel={isByProject ? "搜索项目" : "搜索服务池"}
-          placeholder={isByProject ? "搜索项目名称 / ID" : "搜索服务池名称 / ID"}
+          ariaLabel="搜索项目"
+          placeholder="搜索项目名称 / ID / 服务池"
           value={url.projectQ}
           onChange={(value) => patchUrl({ projectQ: value })}
           width={240}
         />
       </div>
-      <span
-        className="inline-flex items-center gap-1 text-xs text-muted-foreground"
-        title="项目与服务池的关联按当前拓扑和已启用的模型服务推导，不代表已配置事实；实际配置在项目设置里。"
-      >
-        <Icon name="info" size={11} />
-        依据已启用实例关联
-      </span>
       {url.bindingPool && (
         <div className="flex flex-wrap items-center gap-2">
           <ActiveFilterChip
@@ -292,9 +204,11 @@ function BindingToolbar({
 function ProjectBindingRow({
   binding,
   ordinal,
+  onSelectPool,
 }: {
   binding: ProjectBinding;
   ordinal?: DuplicateNameOrdinal;
+  onSelectPool: (poolId: string) => void;
 }): ReactNode {
   const projectIdentity = ordinal
     ? `${binding.project_name}（同名项目 ${ordinal.index}/${ordinal.total}）`
@@ -306,7 +220,7 @@ function ProjectBindingRow({
     <TableRow>
       <TableCell>
         <div className="flex min-w-0 items-center gap-1">
-          <span className="font-medium">{binding.project_name}</span>
+          <span className="font-medium text-foreground">{binding.project_name}</span>
           {ordinal && (
             <Badge variant="outline">
               同名项目 {ordinal.index}/{ordinal.total}
@@ -323,9 +237,17 @@ function ProjectBindingRow({
         {binding.pools.length > 0 ? (
           <div className="flex flex-wrap gap-1">
             {binding.pools.map((p) => (
-              <Badge key={p.id} variant="outline">
-                {p.name}
-              </Badge>
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectPool(p.id)}
+                title={`定位到服务池「${p.name}」`}
+                className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <Badge variant="outline" className="hover:bg-accent">
+                  {p.name}
+                </Badge>
+              </button>
             ))}
           </div>
         ) : (
@@ -333,7 +255,7 @@ function ProjectBindingRow({
         )}
       </TableCell>
       <TableCell>
-        <span className="text-sm">{binding.routableCount}</span>
+        <span className="font-sans text-sm tabular-nums">{binding.routableCount}</span>
       </TableCell>
       <TableCell>
         {hasRisk ? (
@@ -358,71 +280,6 @@ function ProjectBindingRow({
         >
           打开项目设置 →
         </Link>
-      </TableCell>
-    </TableRow>
-  );
-}
-
-function PoolBindingRow({
-  binding,
-  ordinal,
-}: {
-  binding: PoolBinding;
-  ordinal?: DuplicateNameOrdinal;
-}): ReactNode {
-  const poolIdentity = ordinal
-    ? `${binding.pool.name}（同名服务池 ${ordinal.index}/${ordinal.total}）`
-    : binding.pool.name;
-  return (
-    <TableRow>
-      <TableCell>
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="font-medium">{binding.pool.name}</span>
-          {ordinal && (
-            <Badge variant="outline">
-              同名服务池 {ordinal.index}/{ordinal.total}
-            </Badge>
-          )}
-          <CopyValueButton
-            value={binding.pool.id}
-            kind="id"
-            label={ordinal ? `复制服务池「${poolIdentity}」ID` : "复制服务池 ID"}
-          />
-        </div>
-      </TableCell>
-      <TableCell>
-        <span className="text-sm">
-          <span className="text-status-positive">{binding.pool.availability.routable}</span>
-          <span className="text-muted-foreground"> / {binding.pool.availability.total}</span>
-        </span>
-      </TableCell>
-      <TableCell>
-        {binding.projects.length > 0 ? (
-          <div className="flex flex-wrap gap-1">
-            {binding.projects.map((p) => (
-              <Badge key={p.project_id} variant="outline">
-                {p.project_name}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <NullCell>无项目绑定</NullCell>
-        )}
-      </TableCell>
-      <TableCell>
-        <Badge
-          variant={
-            binding.pool.status === "offline"
-              ? "danger"
-              : binding.pool.status === "degraded"
-                ? "warning"
-                : binding.pool.status === "healthy"
-                  ? "success"
-                  : "outline"
-          }
-        >
-          {binding.pool.status}
-        </Badge>
       </TableCell>
     </TableRow>
   );

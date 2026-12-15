@@ -3,6 +3,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import type { VirtualListHandle } from "@/components/ui/VirtualListViewport";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -44,22 +45,38 @@ import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { useToastStore } from "@/components/ui/Toast";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import type { GlobalBackendItem } from "@/api/adminMlIntegrations";
 
 import {
   duplicateNameOrdinals,
-  NO_LIMIT,
-  NO_METRICS,
+  formatDateTime,
+  formatTime,
+  registryStateToHealthAxis,
   type DuplicateNameOrdinal,
 } from "./registryShared";
+import {
+  formatTrafficState,
+  pluginDetailHref,
+  type ConsolidatedMemberItem,
+  type ConsolidatedPoolItem,
+  type ConsolidatedRegistryModel,
+  type PoolGpuSummary,
+} from "./registryModel";
+import {
+  InstanceActionsMenu,
+  InstanceConfirmDialog,
+  InstanceDetailSheet,
+  type InstanceConfirmState,
+  type InstanceDetailState,
+} from "./BackendInstancesSection";
 import { CapabilityDriftReviewDialog } from "./CapabilityDriftReviewDialog";
 import { AffectedCountChip, EmptyState, NullCell, UrlIssueChips } from "./registryUi";
 import type { RegistryScope, RegistrySectionProps } from "./registryTypes";
 import type { PoolViewModel } from "../runtimeTopology";
 import { derivePoolEffectiveRouting, sortPoolsBySeverity } from "../runtimeTopology";
-import { instancesForPoolPatch, urlIssuesForView } from "../marketUrlState";
-import { FreshnessIndicator } from "../runtime/FreshnessIndicator";
+import { urlIssuesForView, type RegistryHealthFilter } from "../marketUrlState";
 import { RuntimeStatusBadge } from "../runtime/RuntimeStatusBadge";
-import { poolStatusToken } from "../runtime/StateTokens";
+import { GlobalBackendFormModal, type GlobalRegistryEditTarget } from "../GlobalBackendFormModal";
 import {
   useDrainPoolMember,
   useCreateServicePool,
@@ -87,73 +104,102 @@ function policyLabel(policy: string): string {
   }
 }
 
-type GpuSeverity = "ok" | "info" | "warning" | "critical" | "blocker";
+type GpuSeverity = PoolGpuSummary["status"];
+
+const GPU_SEVERITY_RANK: Record<GpuSeverity, number> = {
+  ok: 0,
+  info: 1,
+  warning: 2,
+  critical: 3,
+  blocker: 4,
+};
 
 function identityName(name: string, noun: string, ordinal?: DuplicateNameOrdinal): string {
   return ordinal ? `${name}（同名${noun} ${ordinal.index}/${ordinal.total}）` : name;
 }
 
-function poolMaxGpuSeverity(pool: PoolViewModel, scope: RegistryScope): GpuSeverity | null {
-  if (!scope.gpuResources) return null;
-  const gpuIds = new Set<string>();
-  for (const m of pool.members) {
-    if (m.gpu_resource_id) gpuIds.add(m.gpu_resource_id);
-  }
+function maxGpuSummarySeverity(summaries: readonly PoolGpuSummary[]): GpuSeverity | null {
   let max: GpuSeverity | null = null;
-  const rank: Record<GpuSeverity, number> = {
-    ok: 0,
-    info: 1,
-    warning: 2,
-    critical: 3,
-    blocker: 4,
-  };
-  for (const r of scope.gpuResources) {
-    if (!gpuIds.has(r.gpu_resource_id)) continue;
-    if (max === null || rank[r.status] > rank[max]) max = r.status;
+  for (const item of summaries) {
+    if (max === null || GPU_SEVERITY_RANK[item.status] > GPU_SEVERITY_RANK[max]) {
+      max = item.status;
+    }
   }
   return max;
 }
 
-function gpuSeverityBadge(sev: GpuSeverity): ReactNode {
-  const variant =
-    sev === "blocker" || sev === "critical" ? "danger" : sev === "warning" ? "warning" : "success";
-  const label =
-    sev === "blocker"
-      ? "阻断"
-      : sev === "critical"
-        ? "严重"
-        : sev === "warning"
-          ? "告警"
-          : sev === "info"
-            ? "信息"
-            : "正常";
+function gpuAlertBadge(sev: GpuSeverity): ReactNode {
+  if (sev === "ok" || sev === "info") return null;
+  const variant = sev === "blocker" || sev === "critical" ? "danger" : "warning";
+  const label = sev === "blocker" ? "阻断" : sev === "critical" ? "严重" : "告警";
   return (
     <Badge variant={variant}>
-      <Icon name={sev === "ok" ? "checkCircle" : "alert-triangle"} size={11} />
+      <Icon name="alert-triangle" size={11} />
       <span>{label}</span>
     </Badge>
   );
 }
 
+function trafficBadgeVariant(state: string): "outline" | "warning" | "danger" {
+  if (state === "draining") return "warning";
+  if (state === "disabled") return "danger";
+  return "outline";
+}
+
+function toHealthFilter(value: string | null): RegistryHealthFilter {
+  switch (value) {
+    case "healthy":
+    case "degraded":
+    case "offline":
+    case "unknown":
+      return value;
+    default:
+      return "all";
+  }
+}
+
+const POOL_HEALTH_OPTIONS: FilterComboboxOption[] = [
+  { value: "all", label: "全部" },
+  { value: "healthy", label: "健康" },
+  { value: "degraded", label: "降级" },
+  { value: "offline", label: "离线" },
+  { value: "unknown", label: "未知" },
+];
+
+export interface ServicePoolsSectionProps extends RegistrySectionProps {
+  consolidatedModel: ConsolidatedRegistryModel;
+  primaryPoolProjectCountsLoading: boolean;
+  onOpenRegister?: () => void;
+}
+
 export function ServicePoolsSection({
   scope,
-  primaryPoolProjectCounts,
+  consolidatedModel,
   primaryPoolProjectCountsLoading,
   url,
   patchUrl,
   urlIssues,
   onOpenRegister,
-}: RegistrySectionProps & {
-  primaryPoolProjectCounts: Partial<Record<string, number>> | null;
-  primaryPoolProjectCountsLoading: boolean;
-  onOpenRegister?: () => void;
-}): ReactNode {
+}: ServicePoolsSectionProps): ReactNode {
   const { isSuperAdmin, vm } = scope;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
   const [poolName, setPoolName] = useState("");
+  const [confirm, setConfirm] = useState<InstanceConfirmState | null>(null);
+  const [editTarget, setEditTarget] = useState<GlobalRegistryEditTarget | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const createPool = useCreateServicePool();
   const pushToast = useToastStore((s) => s.push);
+
+  const poolItemById = useMemo(() => {
+    const map = new Map<string, ConsolidatedPoolItem>();
+    for (const item of consolidatedModel.pools) {
+      map.set(item.pool.id, item);
+    }
+    return map;
+  }, [consolidatedModel.pools]);
+
   const poolOrdinals = useMemo(
     () =>
       duplicateNameOrdinals(
@@ -173,8 +219,41 @@ export function ServicePoolsSection({
     [vm.pools],
   );
 
+  const searchQuery = url.poolQ || url.instanceQ;
+  const healthFilter = url.poolHealth !== "all" ? url.poolHealth : url.instanceHealth;
+
   const focusPoolId = url.poolId;
-  const focusPoolExists = vm.pools.some((p) => p.id === focusPoolId);
+  const focusPoolExists = poolItemById.has(focusPoolId);
+
+  const focusInstancePool = url.instancePool ? (poolItemById.get(url.instancePool) ?? null) : null;
+  const focusInstancePoolUnknown =
+    Boolean(url.instancePool) && !scope.loading.backends && !focusInstancePool;
+
+  const focusInstanceId = url.instanceId;
+  const detailBackend = focusInstanceId
+    ? (scope.backends.find((backend) => backend.id === focusInstanceId) ?? null)
+    : null;
+  const detail: InstanceDetailState | null = detailBackend ? { backend: detailBackend } : null;
+  const focusInstancePoolOwnerId = useMemo(() => {
+    if (!focusInstanceId) return null;
+    const owner = consolidatedModel.pools.find((item) =>
+      item.members.some((member) => member.registryId === focusInstanceId),
+    );
+    return owner?.pool.id ?? null;
+  }, [consolidatedModel.pools, focusInstanceId]);
+
+  const closeDetail = () => {
+    if (url.instanceId) patchUrl({ instanceId: "" });
+  };
+
+  const openDetail = (backend: GlobalBackendItem) => {
+    patchUrl({ instanceId: backend.id }, { replace: false });
+  };
+
+  const openEdit = (target: GlobalRegistryEditTarget) => {
+    setEditTarget(target);
+    setEditOpen(true);
+  };
 
   const submitCreate = () => {
     const name = poolName.trim();
@@ -202,49 +281,99 @@ export function ServicePoolsSection({
     });
   };
 
-  const rows = useMemo(() => {
-    const filtered = vm.pools.filter((p) => {
-      if (url.poolQ) {
-        const q = url.poolQ.trim().toLowerCase();
-        const memberHay = p.members.map((m) => `${m.name} ${m.registry_id}`).join(" ");
-        const hay = `${p.name} ${p.id} ${p.routing_policy} ${memberHay}`.toLowerCase();
+  const rows = useMemo<ConsolidatedPoolItem[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filteredPools = consolidatedModel.pools
+      .filter((item) => {
+        if (url.instancePool && item.pool.id !== url.instancePool) return false;
+        if (q) {
+          const memberHay = item.members
+            .map((m) => `${m.name} ${m.registryId} ${m.url ?? ""}`)
+            .join(" ");
+          const hay =
+            `${item.pool.name} ${item.pool.id} ${item.pool.routing_policy} ${memberHay}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (healthFilter !== "all" && item.pool.status !== healthFilter) return false;
+        return true;
+      })
+      .map((item) => item.pool);
+
+    const sortedPools = sortPoolsBySeverity(filteredPools);
+    return sortedPools
+      .map((pool) => poolItemById.get(pool.id))
+      .filter((item): item is ConsolidatedPoolItem => item !== undefined);
+  }, [consolidatedModel.pools, poolItemById, searchQuery, healthFilter, url.instancePool]);
+
+  const filteredUnassigned = useMemo<ConsolidatedMemberItem[]>(() => {
+    if (url.instancePool) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return consolidatedModel.unassignedInstances.filter((item) => {
+      if (q) {
+        const hay =
+          `${item.name} ${item.registryId} ${item.url ?? ""} ${item.backend?.source_project_name ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (url.poolHealth !== "all" && p.status !== url.poolHealth) return false;
+      if (healthFilter !== "all") {
+        const axis = registryStateToHealthAxis(item.backend?.state);
+        if (axis !== healthFilter) return false;
+      }
       return true;
     });
-    return sortPoolsBySeverity(filtered);
-  }, [vm.pools, url.poolQ, url.poolHealth]);
+  }, [consolidatedModel.unassignedInstances, searchQuery, healthFilter, url.instancePool]);
 
-  const [filterOpen, setFilterOpen] = useState(false);
-  const poolHealthOptions: FilterComboboxOption[] = [
-    { value: "all", label: "全部" },
-    { value: "healthy", label: "健康" },
-    { value: "degraded", label: "降级" },
-    { value: "offline", label: "离线" },
-    { value: "unknown", label: "未知" },
-  ];
+  const combinedUrlIssues = useMemo(
+    () => [...urlIssuesForView(urlIssues, "pools"), ...urlIssuesForView(urlIssues, "instances")],
+    [urlIssues],
+  );
+
+  const ledgerFresh =
+    scope.vm.sources.find((source) => source.name === "router_ledger")?.stale === false;
+
+  const activeFilterCount = Number(healthFilter !== "all") + Number(Boolean(url.instancePool));
+
+  const handleSearchChange = (value: string) => {
+    patchUrl({
+      poolQ: value,
+      ...(url.instanceQ ? { instanceQ: "" } : {}),
+    });
+  };
+
+  const handleHealthChange = (next: string | null) => {
+    patchUrl({
+      poolHealth: toHealthFilter(next),
+      ...(url.instanceHealth !== "all" ? { instanceHealth: "all" } : {}),
+    });
+  };
+
+  const clearFilters = () => {
+    patchUrl({
+      poolHealth: "all",
+      instanceHealth: "all",
+      instancePool: "",
+    });
+  };
 
   const toolbar = (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-end gap-2">
         <SearchInput
-          ariaLabel="搜索服务池或成员"
-          placeholder="搜索池名 / 池 ID / 成员"
-          value={url.poolQ}
-          onChange={(value) => patchUrl({ poolQ: value })}
+          ariaLabel="搜索服务池或实例"
+          placeholder="搜索服务池 / 实例 / URL"
+          value={searchQuery}
+          onChange={handleSearchChange}
           width={240}
         />
         <FilterPanel
           open={filterOpen}
           onOpenChange={setFilterOpen}
-          trigger={<FilterTrigger count={url.poolHealth !== "all" ? 1 : 0} />}
-          title="筛选服务池"
+          trigger={<FilterTrigger count={activeFilterCount} />}
+          title="筛选服务池与实例"
           className="w-72"
           footer={
-            url.poolHealth !== "all" ? (
+            activeFilterCount > 0 ? (
               <div className="flex justify-end">
-                <Button size="sm" variant="ghost" onClick={() => patchUrl({ poolHealth: "all" })}>
+                <Button size="sm" variant="ghost" onClick={clearFilters}>
                   清除条件
                 </Button>
               </div>
@@ -252,19 +381,17 @@ export function ServicePoolsSection({
           }
         >
           <FilterCombobox
-            label="按健康状态筛选服务池"
+            label="按健康状态筛选"
             placeholder="筛选健康状态"
-            options={poolHealthOptions}
-            value={url.poolHealth}
+            options={POOL_HEALTH_OPTIONS}
+            value={healthFilter}
             emptyValue="all"
-            onValueChange={(next) =>
-              patchUrl({ poolHealth: (next ?? "all") as typeof url.poolHealth })
-            }
+            onValueChange={handleHealthChange}
             className="w-full"
           />
         </FilterPanel>
         {isSuperAdmin && onOpenRegister && (
-          <Button size="sm" variant="ghost" onClick={onOpenRegister} title="注册新的推理实例">
+          <Button size="sm" variant="default" onClick={onOpenRegister} title="注册新的推理实例">
             <Icon name="plus" size={11} />
             注册实例
           </Button>
@@ -276,22 +403,31 @@ export function ServicePoolsSection({
           </Button>
         )}
       </div>
-      {url.poolHealth !== "all" && (
-        <div className="flex flex-wrap gap-1.5">
-          <ActiveFilterChip
-            label="健康状态"
-            value={
-              poolHealthOptions.find((opt) => opt.value === url.poolHealth)?.label ?? url.poolHealth
-            }
-            onClick={() => setFilterOpen(true)}
-            onRemove={() => patchUrl({ poolHealth: "all" })}
-          />
+      {(healthFilter !== "all" || focusInstancePool) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {healthFilter !== "all" && (
+            <ActiveFilterChip
+              label="健康状态"
+              value={
+                POOL_HEALTH_OPTIONS.find((opt) => opt.value === healthFilter)?.label ?? healthFilter
+              }
+              onClick={() => setFilterOpen(true)}
+              onRemove={() => handleHealthChange("all")}
+            />
+          )}
+          {focusInstancePool && (
+            <ActiveFilterChip
+              label={`仅显示服务池「${focusInstancePool.pool.name}」的实例`}
+              onRemove={() => patchUrl({ instancePool: "" })}
+            />
+          )}
         </div>
       )}
       <UrlIssueChips
-        issues={urlIssuesForView(urlIssues, "pools")}
+        issues={combinedUrlIssues}
         onDismiss={(key) => {
           if (key === "pool_health") patchUrl({ poolHealth: "all" });
+          if (key === "instance_health") patchUrl({ instanceHealth: "all" });
         }}
       />
     </div>
@@ -300,24 +436,36 @@ export function ServicePoolsSection({
   const tableHandleRef = useRef<VirtualListHandle>(null);
 
   useEffect(() => {
-    if (!focusPoolId || !focusPoolExists) return;
+    const targetPoolId =
+      (focusPoolId && focusPoolExists ? focusPoolId : null) ??
+      (focusInstancePool ? focusInstancePool.pool.id : null) ??
+      focusInstancePoolOwnerId;
+    if (!targetPoolId) return;
     setExpanded((prev) => {
-      if (prev.has(focusPoolId)) return prev;
+      if (prev.has(targetPoolId)) return prev;
       const next = new Set(prev);
-      next.add(focusPoolId);
+      next.add(targetPoolId);
       return next;
     });
-    const index = rows.findIndex((pool) => pool.id === focusPoolId);
+    const index = rows.findIndex((item) => item.pool.id === targetPoolId);
     if (index >= 0) tableHandleRef.current?.scrollToIndex(index, "center");
-    const row = document.querySelector<HTMLElement>(`[data-pool-row="${focusPoolId}"]`);
+    const row = document.querySelector<HTMLElement>(`[data-pool-row="${targetPoolId}"]`);
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [focusPoolId, focusPoolExists, rows]);
+  }, [focusPoolId, focusPoolExists, focusInstancePool, focusInstancePoolOwnerId, rows]);
 
-  if (vm.pools.length === 0) {
+  const columnCount = isSuperAdmin ? 6 : 5;
+  const hasAnyPools = consolidatedModel.pools.length > 0;
+  const hasAnyUnassigned = consolidatedModel.unassignedInstances.length > 0;
+
+  if (!hasAnyPools && !hasAnyUnassigned) {
     return (
       <div className="flex flex-col gap-3">
         {toolbar}
-        <EmptyState icon="layers" message="尚无服务池" />
+        <EmptyState
+          icon="layers"
+          message="尚无服务池或注册实例"
+          hint={isSuperAdmin ? "点击「注册实例」或「新建服务池」开始接入推理服务。" : undefined}
+        />
         <CreatePoolDialog
           open={createOpen}
           name={poolName}
@@ -341,58 +489,86 @@ export function ServicePoolsSection({
           </Button>
         </div>
       )}
-      <VirtualTableViewport
-        items={rows}
-        getItemKey={(pool) => pool.id}
-        columnCount={isSuperAdmin ? 8 : 6}
-        estimateSize={72}
-        pinnedKey={focusPoolId || undefined}
-        handleRef={tableHandleRef}
-        tableAriaLabel="服务池"
-        className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
-        tableClassName={listStyles.table}
-        header={
-          <TableRow>
-            <TableHead className="w-8" />
-            <TableHead>服务池</TableHead>
-            <TableHead>成员</TableHead>
-            <TableHead>容量</TableHead>
-            <TableHead title="以此池为主服务池、且当前账号可见的项目数">项目</TableHead>
-            {isSuperAdmin && <TableHead>GPU</TableHead>}
-            <TableHead>状态</TableHead>
-            {isSuperAdmin && <TableHead className="text-right">操作</TableHead>}
-          </TableRow>
-        }
-        empty={
-          <TableRow>
-            <TableCell colSpan={isSuperAdmin ? 8 : 6}>
-              <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-                没有匹配的服务池
-              </div>
-            </TableCell>
-          </TableRow>
-        }
-        renderRow={(pool) => (
-          <PoolRow
-            key={pool.id}
-            pool={pool}
-            projectCount={
-              primaryPoolProjectCountsLoading
-                ? "loading"
-                : primaryPoolProjectCounts === null
-                  ? null
-                  : (primaryPoolProjectCounts[pool.id] ?? 0)
-            }
-            scope={scope}
-            patchUrl={patchUrl}
-            poolOrdinal={poolOrdinals.get(pool.id)}
-            memberOrdinals={memberOrdinals}
-            expanded={expanded.has(pool.id)}
-            focused={pool.id === focusPoolId}
-            onToggle={() => togglePool(pool.id)}
-          />
-        )}
-      />
+      {focusInstancePoolUnknown && (
+        <div className="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          <span>对象不存在或当前不可访问（instance_pool={url.instancePool}）</span>
+          <Button size="sm" variant="ghost" onClick={() => patchUrl({ instancePool: "" })}>
+            移除定位
+          </Button>
+        </div>
+      )}
+      {focusInstanceId && !scope.loading.backends && !detailBackend && (
+        <div className="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+          <span>对象不存在或当前不可访问（instance_id={focusInstanceId}）</span>
+          <Button size="sm" variant="ghost" onClick={() => patchUrl({ instanceId: "" })}>
+            移除定位
+          </Button>
+        </div>
+      )}
+
+      {hasAnyPools && (
+        <VirtualTableViewport
+          items={rows}
+          getItemKey={(item) => item.pool.id}
+          columnCount={columnCount}
+          estimateSize={68}
+          pinnedKey={focusPoolId || focusInstancePoolOwnerId || undefined}
+          handleRef={tableHandleRef}
+          tableAriaLabel="服务池与实例"
+          className={`${listStyles.surface} max-h-[min(60dvh,36rem)]`}
+          tableClassName={listStyles.table}
+          header={
+            <TableRow>
+              <TableHead className="w-8" />
+              <TableHead>服务池</TableHead>
+              <TableHead>运行状态</TableHead>
+              {isSuperAdmin && <TableHead>GPU</TableHead>}
+              <TableHead>绑定项目</TableHead>
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          }
+          empty={
+            <TableRow>
+              <TableCell colSpan={columnCount}>
+                <div className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
+                  没有匹配的服务池
+                </div>
+              </TableCell>
+            </TableRow>
+          }
+          renderRow={(item) => (
+            <PoolRow
+              key={item.pool.id}
+              item={item}
+              primaryPoolProjectCountsLoading={primaryPoolProjectCountsLoading}
+              scope={scope}
+              patchUrl={patchUrl}
+              poolOrdinal={poolOrdinals.get(item.pool.id)}
+              memberOrdinals={memberOrdinals}
+              ledgerFresh={ledgerFresh}
+              expanded={expanded.has(item.pool.id)}
+              focused={item.pool.id === focusPoolId || item.pool.id === focusInstancePoolOwnerId}
+              onToggle={() => togglePool(item.pool.id)}
+              onOpenDetail={openDetail}
+              onConfirm={setConfirm}
+              onEdit={openEdit}
+            />
+          )}
+        />
+      )}
+
+      {filteredUnassigned.length > 0 && (
+        <UnassignedInstancesBlock
+          items={filteredUnassigned}
+          scope={scope}
+          ledgerFresh={ledgerFresh}
+          showDivider={hasAnyPools}
+          onOpenDetail={openDetail}
+          onConfirm={setConfirm}
+          onEdit={openEdit}
+        />
+      )}
+
       <CreatePoolDialog
         open={createOpen}
         name={poolName}
@@ -400,6 +576,16 @@ export function ServicePoolsSection({
         onNameChange={setPoolName}
         onOpenChange={setCreateOpen}
         onSubmit={submitCreate}
+      />
+
+      <InstanceDetailSheet detail={detail} scope={scope} onClose={closeDetail} />
+
+      <InstanceConfirmDialog confirm={confirm} scope={scope} onClose={() => setConfirm(null)} />
+
+      <GlobalBackendFormModal
+        open={editOpen}
+        backend={editTarget}
+        onClose={() => setEditOpen(false)}
       />
     </div>
   );
@@ -452,46 +638,46 @@ function CreatePoolDialog({
 }
 
 function PoolRow({
-  pool,
-  projectCount,
+  item,
+  primaryPoolProjectCountsLoading,
   scope,
   patchUrl,
   poolOrdinal,
   memberOrdinals,
+  ledgerFresh,
   expanded,
   focused,
   onToggle,
+  onOpenDetail,
+  onConfirm,
+  onEdit,
 }: {
-  pool: PoolViewModel;
-  projectCount: number | "loading" | null;
+  item: ConsolidatedPoolItem;
+  primaryPoolProjectCountsLoading: boolean;
   scope: RegistryScope;
   patchUrl: RegistrySectionProps["patchUrl"];
   poolOrdinal?: DuplicateNameOrdinal;
   memberOrdinals: ReadonlyMap<string, DuplicateNameOrdinal>;
+  ledgerFresh: boolean;
   expanded: boolean;
   focused: boolean;
   onToggle: () => void;
+  onOpenDetail: (backend: GlobalBackendItem) => void;
+  onConfirm: (state: InstanceConfirmState) => void;
+  onEdit: (target: GlobalRegistryEditTarget) => void;
 }): ReactNode {
-  const { isSuperAdmin, vm } = scope;
+  const { isSuperAdmin } = scope;
+  const { pool } = item;
   const poolIdentity = identityName(pool.name, "服务池", poolOrdinal);
-  const affectedCount = scope.diagnostics.filter(
-    (d) => d.subject_type === "service_pool" && d.subject_id === pool.id,
-  ).length;
-  const gpuSev = poolMaxGpuSeverity(pool, scope);
-
-  const inflight = pool.capacity.inflight;
-  const limit = pool.capacity.limit;
-  const capacityText = !pool.metrics_available
-    ? NO_METRICS
-    : `${inflight ?? 0} / ${limit == null ? NO_LIMIT : limit}`;
+  const effectiveRouting = derivePoolEffectiveRouting(pool);
+  const showRoutingBadge = effectiveRouting !== "routable" || pool.status !== "healthy";
+  const singleMember = item.members.length === 1 ? item.members[0] : null;
+  const hasNonDefaultPolicy =
+    Boolean(pool.routing_policy) && pool.routing_policy !== "smooth_weighted_round_robin";
 
   return (
     <>
-      <TableRow
-        data-pool-row={pool.id}
-        aria-expanded={expanded}
-        className={expanded || focused ? "bg-muted/40" : undefined}
-      >
+      <TableRow data-pool-row={pool.id} className={expanded || focused ? "bg-muted/40" : undefined}>
         <TableCell className="align-middle">
           <button
             type="button"
@@ -505,8 +691,8 @@ function PoolRow({
         </TableCell>
         <TableCell>
           <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <span className="font-medium">{pool.name}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-foreground">{pool.name}</span>
               {poolOrdinal && (
                 <Badge variant="outline">
                   同名服务池 {poolOrdinal.index}/{poolOrdinal.total}
@@ -517,187 +703,385 @@ function PoolRow({
                 kind="id"
                 label={poolOrdinal ? `复制服务池「${poolIdentity}」ID` : "复制服务池 ID"}
               />
-              {pool.enabled ? null : <Badge variant="outline">已停用</Badge>}
-              {affectedCount > 0 && <AffectedCountChip count={affectedCount} />}
+              {!pool.enabled && <Badge variant="outline">已停用</Badge>}
+              {item.diagnosticsCount > 0 &&
+                (isSuperAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchUrl({ registryView: "issues", issuePool: pool.id }, { replace: false })
+                    }
+                    className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    title="在问题中心查看该服务池的诊断"
+                  >
+                    <AffectedCountChip count={item.diagnosticsCount} />
+                  </button>
+                ) : (
+                  <AffectedCountChip count={item.diagnosticsCount} />
+                ))}
             </div>
-            <div className="flex items-center gap-2">
-              {isSuperAdmin && (
-                <span className="text-xs text-muted-foreground">
-                  策略 · {policyLabel(pool.routing_policy)}
-                </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {singleMember ? (
+                <>
+                  {singleMember.url && (
+                    <span className="font-mono max-w-[260px] truncate" title={singleMember.url}>
+                      {singleMember.url}
+                    </span>
+                  )}
+                  {isSuperAdmin && hasNonDefaultPolicy && (
+                    <span>{policyLabel(pool.routing_policy)}</span>
+                  )}
+                </>
+              ) : item.members.length > 1 ? (
+                <>
+                  {isSuperAdmin && <span>{policyLabel(pool.routing_policy)}</span>}
+                  <span className="font-sans tabular-nums">{pool.member_count} 个实例</span>
+                </>
+              ) : (
+                <>
+                  <span>暂无成员</span>
+                  {isSuperAdmin && hasNonDefaultPolicy && (
+                    <span>{policyLabel(pool.routing_policy)}</span>
+                  )}
+                </>
               )}
             </div>
           </div>
         </TableCell>
         <TableCell>
           <div className="flex flex-col gap-1">
-            <span className="text-sm">
-              <span className="text-status-positive">{pool.availability.routable}</span>
-              <span className="text-muted-foreground"> / {pool.availability.total}</span>
-            </span>
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-sans text-sm tabular-nums">
+                <span
+                  className={
+                    pool.availability.routable > 0
+                      ? "text-status-positive"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {pool.availability.routable}
+                </span>
+                <span className="text-muted-foreground"> / {pool.availability.total}</span>
+              </span>
+              <RuntimeStatusBadge axis="health" value={pool.status} />
+              {showRoutingBadge && <RuntimeStatusBadge axis="routing" value={effectiveRouting} />}
               {pool.availability.draining > 0 && (
                 <Badge variant="warning">{pool.availability.draining} 停流</Badge>
               )}
               {pool.availability.offline > 0 && (
                 <Badge variant="danger">{pool.availability.offline} 离线</Badge>
               )}
+              {pool.capacity.saturated && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Badge tabIndex={0} variant="danger">
+                        <Icon name="alert-triangle" size={11} />
+                        <span>饱和</span>
+                      </Badge>
+                    }
+                  />
+                  <TooltipContent>存在成员被动熔断（circuit_open）</TooltipContent>
+                </Tooltip>
+              )}
+              {pool.capacity.inflight != null && pool.capacity.inflight > 0 && (
+                <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                  执行中 {pool.capacity.inflight}
+                </span>
+              )}
             </div>
+            {pool.status_reason_codes.length > 0 && (
+              <div className="text-xs text-muted-foreground">
+                {pool.status_reason_codes.join(", ")}
+              </div>
+            )}
           </div>
         </TableCell>
-        <TableCell>
-          {pool.capacity.saturated ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Badge tabIndex={0} variant="danger">
-                    <Icon name="alert-triangle" size={11} />
-                    <span>饱和</span>
-                  </Badge>
-                }
-              />
-              <TooltipContent>存在成员被动熔断（circuit_open）</TooltipContent>
-            </Tooltip>
-          ) : (
-            <span className="text-xs">{capacityText}</span>
-          )}
-        </TableCell>
-        <TableCell>
-          {projectCount === "loading" ? (
-            <NullCell>加载中</NullCell>
-          ) : projectCount === null ? (
-            <NullCell>不可用</NullCell>
-          ) : (
-            <span className="text-sm">{projectCount}</span>
-          )}
-        </TableCell>
         {isSuperAdmin && (
-          <TableCell>{gpuSev ? gpuSeverityBadge(gpuSev) : <NullCell>无声明</NullCell>}</TableCell>
-        )}
-        <TableCell>
-          <PoolStatusCell pool={pool} routerMode={vm.router_mode} sources={vm.sources} />
-        </TableCell>
-        {isSuperAdmin && (
-          <TableCell className="text-right">
-            <PoolActionsMenu
-              pool={pool}
-              poolIdentity={poolIdentity}
-              scope={scope}
-              patchUrl={patchUrl}
-            />
+          <TableCell>
+            <PoolGpuCell item={item} />
           </TableCell>
         )}
+        <TableCell>
+          <PoolBoundProjectsCell
+            item={item}
+            scope={scope}
+            primaryPoolProjectCountsLoading={primaryPoolProjectCountsLoading}
+            patchUrl={patchUrl}
+          />
+        </TableCell>
+        <TableCell className="text-right">
+          <div className="flex items-center justify-end gap-1.5">
+            {item.primaryPluginCatalogId && (
+              <Link
+                to={pluginDetailHref(item.primaryPluginCatalogId)}
+                className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap text-foreground no-underline hover:bg-accent"
+              >
+                插件详情
+              </Link>
+            )}
+            {isSuperAdmin ? (
+              <PoolActionsMenu
+                pool={pool}
+                poolIdentity={poolIdentity}
+                scope={scope}
+                expanded={expanded}
+                onToggle={onToggle}
+              />
+            ) : !item.primaryPluginCatalogId ? (
+              <NullCell>—</NullCell>
+            ) : null}
+          </div>
+        </TableCell>
       </TableRow>
       {expanded && (
         <PoolMembersSubRows
-          pool={pool}
+          item={item}
           poolIdentity={poolIdentity}
           memberOrdinals={memberOrdinals}
           scope={scope}
+          ledgerFresh={ledgerFresh}
+          onOpenDetail={onOpenDetail}
+          onConfirm={onConfirm}
+          onEdit={onEdit}
         />
       )}
     </>
   );
 }
 
-function PoolStatusCell({
-  pool,
-  routerMode,
-  sources,
+function PoolGpuCell({ item }: { item: ConsolidatedPoolItem }): ReactNode {
+  if (item.gpuSummaries.length === 1) {
+    const gpu = item.gpuSummaries[0];
+    const alert = gpuAlertBadge(gpu.status);
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="font-sans text-xs tabular-nums text-foreground"
+          title={`${gpu.gpuResourceId} (${gpu.deviceLabel})`}
+        >
+          {gpu.nodeId} · {gpu.claimedMb.toLocaleString()}/{gpu.allocatableMb.toLocaleString()} MiB
+        </span>
+        {alert}
+      </div>
+    );
+  }
+  if (item.gpuSummaries.length > 1) {
+    const maxSev = maxGpuSummarySeverity(item.gpuSummaries);
+    const nodes = Array.from(new Set(item.gpuSummaries.map((g) => g.nodeId))).join(", ");
+    return (
+      <div className="flex flex-wrap items-center gap-1.5" title={nodes}>
+        <span className="font-sans text-xs tabular-nums text-foreground">
+          {item.gpuSummaries.length} 张 GPU
+        </span>
+        {maxSev ? gpuAlertBadge(maxSev) : null}
+      </div>
+    );
+  }
+  const memberGpu = item.members.find((m) => m.gpuSummary)?.gpuSummary ?? null;
+  if (memberGpu) {
+    return (
+      <span
+        className="font-sans text-xs tabular-nums text-muted-foreground"
+        title={memberGpu.gpuResourceId}
+      >
+        {memberGpu.deviceLabel}
+        {memberGpu.vramBudgetMb != null ? ` · ${memberGpu.vramBudgetMb.toLocaleString()} MiB` : ""}
+      </span>
+    );
+  }
+  return <NullCell>无声明</NullCell>;
+}
+
+function PoolBoundProjectsCell({
+  item,
+  scope,
+  primaryPoolProjectCountsLoading,
+  patchUrl,
 }: {
-  pool: PoolViewModel;
-  routerMode: RegistryScope["routerMode"];
-  sources: RegistryScope["vm"]["sources"];
+  item: ConsolidatedPoolItem;
+  scope: RegistryScope;
+  primaryPoolProjectCountsLoading: boolean;
+  patchUrl: RegistrySectionProps["patchUrl"];
 }): ReactNode {
-  const statusToken = poolStatusToken(pool.status);
-  const routerFreshness = sources.find((s) => s.name === "router_ledger");
-  const topologyFreshness = sources.find((s) => s.name === "topology");
-  const effectiveRouting = derivePoolEffectiveRouting(pool);
-  return (
-    <div className="flex flex-col gap-1">
+  if (scope.overview !== null) {
+    if (item.boundProjects.length === 0) {
+      return <NullCell>未绑定</NullCell>;
+    }
+    const visible = item.boundProjects.slice(0, 2);
+    const overflow = item.boundProjects.length - visible.length;
+    return (
       <div className="flex flex-wrap items-center gap-1">
-        <RuntimeStatusBadge axis="health" value={pool.status} prefix="健康" />
-        <RuntimeStatusBadge axis="routing" value={effectiveRouting} prefix="路由" />
+        {visible.map((project) => (
+          <Badge key={project.project_id} variant="outline">
+            {project.project_name}
+          </Badge>
+        ))}
+        {overflow > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              patchUrl({ registryView: "projects", bindingPool: item.pool.id }, { replace: false })
+            }
+            className="cursor-pointer rounded border border-border bg-muted/40 px-1.5 py-0.5 font-sans text-xs tabular-nums text-foreground hover:bg-accent"
+            title={`查看服务池「${item.pool.name}」关联的全部 ${item.boundProjects.length} 个项目`}
+          >
+            +{overflow}
+          </button>
+        )}
       </div>
-      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-        <Badge variant="outline">mode · {routerMode}</Badge>
-        {routerFreshness && <FreshnessIndicator source={routerFreshness} />}
-        {topologyFreshness && <FreshnessIndicator source={topologyFreshness} />}
-      </div>
-      {pool.status_reason_codes.length > 0 && (
-        <div className="text-xs text-muted-foreground">
-          {statusToken.label} · {pool.status_reason_codes.join(", ")}
-        </div>
-      )}
-    </div>
-  );
+    );
+  }
+
+  if (scope.loading.overview || primaryPoolProjectCountsLoading) {
+    return <NullCell>加载中</NullCell>;
+  }
+
+  if (item.boundProjectCountFallback !== null) {
+    if (item.boundProjectCountFallback === 0) {
+      return <NullCell>未绑定</NullCell>;
+    }
+    return (
+      <span className="font-sans text-sm tabular-nums text-foreground">
+        {item.boundProjectCountFallback}
+      </span>
+    );
+  }
+
+  return <NullCell>不可用</NullCell>;
 }
 
 function PoolMembersSubRows({
-  pool,
+  item,
   poolIdentity,
   memberOrdinals,
   scope,
+  ledgerFresh,
+  onOpenDetail,
+  onConfirm,
+  onEdit,
 }: {
-  pool: PoolViewModel;
+  item: ConsolidatedPoolItem;
   poolIdentity: string;
   memberOrdinals: ReadonlyMap<string, DuplicateNameOrdinal>;
   scope: RegistryScope;
+  ledgerFresh: boolean;
+  onOpenDetail: (backend: GlobalBackendItem) => void;
+  onConfirm: (state: InstanceConfirmState) => void;
+  onEdit: (target: GlobalRegistryEditTarget) => void;
 }): ReactNode {
-  if (pool.members.length === 0) {
+  const { pool } = item;
+  const subColSpan = scope.isSuperAdmin ? 5 : 4;
+
+  if (item.members.length === 0) {
     return (
       <TableRow className="bg-muted/20">
         <TableCell />
-        <TableCell colSpan={scope.isSuperAdmin ? 7 : 5}>
+        <TableCell colSpan={subColSpan}>
           <div className="py-2 text-xs text-muted-foreground">该池暂无成员实例</div>
         </TableCell>
       </TableRow>
     );
   }
+
   return (
     <>
-      {pool.members.map((m) => {
-        const memberOrdinal = memberOrdinals.get(m.registry_id);
-        const memberIdentity = identityName(m.name, "实例", memberOrdinal);
+      {item.members.map((entry) => {
+        const m = entry.member;
+        if (!m) return null;
+        const memberBackend = entry.backend;
+        const memberOrdinal = memberOrdinals.get(entry.registryId);
+        const memberIdentity = identityName(entry.name, "实例", memberOrdinal);
         return (
-          <TableRow key={m.registry_id} className="bg-muted/20">
+          <TableRow key={entry.registryId} className="bg-muted/20">
             <TableCell />
-            <TableCell colSpan={scope.isSuperAdmin ? 7 : 5}>
-              <div className="flex flex-wrap items-center gap-3 py-1 text-xs">
+            <TableCell colSpan={subColSpan}>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-0.5 text-xs">
                 <span className="inline-flex min-w-0 items-center gap-1">
-                  <span className="font-medium">{m.name}</span>
+                  <span className="font-medium text-foreground">{entry.name}</span>
                   {memberOrdinal && (
                     <Badge variant="outline">
                       同名实例 {memberOrdinal.index}/{memberOrdinal.total}
                     </Badge>
                   )}
                   <CopyValueButton
-                    value={m.registry_id}
+                    value={entry.registryId}
                     kind="id"
                     label={memberOrdinal ? `复制实例「${memberIdentity}」ID` : "复制实例 ID"}
                   />
                 </span>
-                <Badge variant="outline">{trafficStateLabel(m.traffic_state)}</Badge>
-                <span className="text-muted-foreground">
-                  权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
-                </span>
-                {m.gpu_resource_id && scope.isSuperAdmin && (
+                {entry.url && (
                   <span
-                    className="font-mono text-xs text-muted-foreground"
-                    title={m.gpu_resource_id}
+                    className="font-mono max-w-[240px] truncate text-xs text-muted-foreground"
+                    title={entry.url}
                   >
-                    GPU · {m.gpu_resource_id}
+                    {entry.url}
                   </span>
                 )}
-                {scope.isSuperAdmin && (
-                  <PoolMemberActions
-                    pool={pool}
-                    poolIdentity={poolIdentity}
-                    member={m}
-                    memberIdentity={memberIdentity}
-                    memberOrdinal={memberOrdinal}
-                  />
+                <Badge variant={trafficBadgeVariant(m.traffic_state)}>
+                  {formatTrafficState(m.traffic_state)}
+                </Badge>
+                <span className="font-sans tabular-nums text-muted-foreground">
+                  权重 {scope.isSuperAdmin && m.weight != null ? m.weight : "—"}
+                </span>
+                {scope.isSuperAdmin && entry.gpuSummary && (
+                  <span
+                    className="font-sans tabular-nums text-muted-foreground"
+                    title={entry.gpuSummary.gpuResourceId}
+                  >
+                    {entry.gpuSummary.nodeId ?? entry.gpuSummary.deviceLabel}
+                    {entry.gpuSummary.vramBudgetMb != null
+                      ? ` · ${entry.gpuSummary.vramBudgetMb.toLocaleString()} MiB`
+                      : ""}
+                  </span>
                 )}
+                {entry.lastCheckedAt && (
+                  <span
+                    className="font-sans tabular-nums text-muted-foreground"
+                    title={formatDateTime(entry.lastCheckedAt)}
+                  >
+                    检查 {formatTime(entry.lastCheckedAt)}
+                  </span>
+                )}
+                <div className="ml-auto flex flex-wrap items-center gap-1">
+                  {entry.pluginCatalogId && (
+                    <Link
+                      to={pluginDetailHref(entry.pluginCatalogId)}
+                      className="inline-flex h-(--sc-ctrl-h-xs) items-center rounded px-1.5 text-xs font-medium whitespace-nowrap text-foreground no-underline hover:bg-accent"
+                    >
+                      插件详情
+                    </Link>
+                  )}
+                  {memberBackend && (
+                    <Button size="xs" variant="ghost" onClick={() => onOpenDetail(memberBackend)}>
+                      详情
+                    </Button>
+                  )}
+                  {scope.isSuperAdmin && (
+                    <PoolMemberActions
+                      pool={pool}
+                      poolIdentity={poolIdentity}
+                      member={m}
+                      memberIdentity={memberIdentity}
+                      memberOrdinal={memberOrdinal}
+                    />
+                  )}
+                  {scope.isSuperAdmin && memberBackend && (
+                    <InstanceActionsMenu
+                      backend={memberBackend}
+                      poolInfo={{
+                        poolId: pool.id,
+                        poolName: pool.name,
+                        poolEnabled: pool.enabled,
+                        member: m,
+                      }}
+                      routerMode={scope.vm.router_mode}
+                      ledgerFresh={ledgerFresh}
+                      onConfirm={onConfirm}
+                      onEdit={onEdit}
+                    />
+                  )}
+                </div>
               </div>
             </TableCell>
           </TableRow>
@@ -707,29 +1091,151 @@ function PoolMembersSubRows({
   );
 }
 
-function trafficStateLabel(state: string): string {
-  switch (state) {
-    case "active":
-      return "接流";
-    case "draining":
-      return "停流中";
-    case "disabled":
-      return "已禁用";
-    default:
-      return state;
-  }
+function UnassignedInstancesBlock({
+  items,
+  scope,
+  ledgerFresh,
+  showDivider,
+  onOpenDetail,
+  onConfirm,
+  onEdit,
+}: {
+  items: ConsolidatedMemberItem[];
+  scope: RegistryScope;
+  ledgerFresh: boolean;
+  showDivider: boolean;
+  onOpenDetail: (backend: GlobalBackendItem) => void;
+  onConfirm: (state: InstanceConfirmState) => void;
+  onEdit: (target: GlobalRegistryEditTarget) => void;
+}): ReactNode {
+  const { isSuperAdmin } = scope;
+  return (
+    <section
+      aria-label="未加入服务池的实例"
+      className={
+        showDivider ? "flex flex-col gap-2 border-t border-border pt-3" : "flex flex-col gap-2"
+      }
+    >
+      <div className="flex items-center justify-between">
+        <h3 className="m-0 text-sm font-semibold text-foreground">
+          未加入服务池的实例{" "}
+          <span className="font-sans text-xs font-normal tabular-nums text-muted-foreground">
+            ({items.length})
+          </span>
+        </h3>
+      </div>
+      <div className={listStyles.surface}>
+        <div className={listStyles.scroll}>
+          <table aria-label="未加入服务池的实例" className={listStyles.table}>
+            <thead>
+              <TableRow>
+                <TableHead>实例</TableHead>
+                <TableHead>健康状态</TableHead>
+                {isSuperAdmin && <TableHead>GPU</TableHead>}
+                <TableHead>最近检查</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </thead>
+            <tbody>
+              {items.map((entry) => {
+                const backend = entry.backend;
+                if (!backend) return null;
+                return (
+                  <TableRow key={entry.registryId}>
+                    <TableCell>
+                      <div className="flex max-w-[300px] flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground" title={entry.name}>
+                            {entry.name}
+                          </span>
+                          <CopyValueButton value={entry.registryId} kind="id" label="复制实例 ID" />
+                        </div>
+                        {entry.url && (
+                          <span
+                            className="font-mono max-w-full truncate text-xs text-muted-foreground"
+                            title={entry.url}
+                          >
+                            {entry.url}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <RuntimeStatusBadge
+                        axis="health"
+                        value={registryStateToHealthAxis(backend.state)}
+                      />
+                    </TableCell>
+                    {isSuperAdmin && (
+                      <TableCell>
+                        {entry.gpuSummary ? (
+                          <span
+                            className="font-sans text-xs tabular-nums text-foreground"
+                            title={entry.gpuSummary.gpuResourceId}
+                          >
+                            {entry.gpuSummary.nodeId ?? entry.gpuSummary.deviceLabel}
+                            {entry.gpuSummary.vramBudgetMb != null
+                              ? ` · ${entry.gpuSummary.vramBudgetMb.toLocaleString()} MiB`
+                              : ""}
+                          </span>
+                        ) : (
+                          <NullCell>无声明</NullCell>
+                        )}
+                      </TableCell>
+                    )}
+                    <TableCell>
+                      <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                        {formatDateTime(entry.lastCheckedAt)}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {entry.pluginCatalogId && (
+                          <Link
+                            to={pluginDetailHref(entry.pluginCatalogId)}
+                            className="inline-flex h-(--sc-ctrl-h-sm) items-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap text-foreground no-underline hover:bg-accent"
+                          >
+                            插件详情
+                          </Link>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => onOpenDetail(backend)}>
+                          详情
+                        </Button>
+                        {isSuperAdmin && (
+                          <InstanceActionsMenu
+                            backend={backend}
+                            poolInfo={null}
+                            routerMode={scope.vm.router_mode}
+                            ledgerFresh={ledgerFresh}
+                            onConfirm={onConfirm}
+                            onEdit={onEdit}
+                          />
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function PoolActionsMenu({
   pool,
   poolIdentity,
   scope,
-  patchUrl,
+  expanded,
+  onToggle,
 }: {
   pool: PoolViewModel;
   poolIdentity: string;
   scope: RegistryScope;
-  patchUrl: RegistrySectionProps["patchUrl"];
+  expanded: boolean;
+  onToggle: () => void;
 }): ReactNode {
   const pushToast = useToastStore((s) => s.push);
   const drain = useDrainPoolMember();
@@ -796,12 +1302,10 @@ function PoolActionsMenu({
     | { id: string; label: string; icon: IconName; disabled?: boolean; onSelect: () => void };
   const items: ActionEntry[] = [
     {
-      id: "view-instances",
-      label: "查看实例",
+      id: "toggle-members",
+      label: expanded ? "折叠成员" : "展开成员",
       icon: "layers",
-      onSelect: () => {
-        patchUrl(instancesForPoolPatch(pool.id), { replace: false });
-      },
+      onSelect: onToggle,
     },
     {
       id: "add-member",
@@ -1047,7 +1551,7 @@ function PoolMemberActions({
   return (
     <>
       <Button
-        size="sm"
+        size="xs"
         variant="ghost"
         aria-label={memberOrdinal ? `编辑实例「${memberIdentity}」权重` : undefined}
         onClick={() => setEditOpen(true)}
@@ -1056,7 +1560,7 @@ function PoolMemberActions({
       </Button>
       {member.traffic_state === "disabled" && (
         <Button
-          size="sm"
+          size="xs"
           variant="ghost"
           aria-label={memberOrdinal ? `审核实例「${memberIdentity}」能力变更` : undefined}
           onClick={() => setReviewOpen(true)}
@@ -1065,7 +1569,7 @@ function PoolMemberActions({
         </Button>
       )}
       <Button
-        size="sm"
+        size="xs"
         variant="ghost"
         aria-label={memberOrdinal ? `移除实例「${memberIdentity}」` : undefined}
         onClick={() => setRemoveOpen(true)}

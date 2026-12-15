@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Card } from "@/components/ui/Card";
+import { Spinner } from "@/components/shadcn/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import {
   Tooltip,
@@ -30,13 +31,20 @@ import {
 import { collectDiagnostics, mergeTopologyAndSnapshot } from "./runtimeTopology";
 import { GlobalBackendFormModal } from "./GlobalBackendFormModal";
 import { ServicePoolsSection } from "./registry/ServicePoolsSection";
-import { BackendInstancesSection } from "./registry/BackendInstancesSection";
 import { GPUResourcesSection } from "./registry/GPUResourcesSection";
 import { ProjectBindingsSection } from "./registry/ProjectBindingsSection";
 import { IssueCenter } from "./registry/IssueCenter";
+import {
+  buildConsolidatedRegistryModel,
+  formatPartialReason,
+  type GlobalFreshnessSummary,
+} from "./registry/registryModel";
+import { formatTime } from "./registry/registryShared";
 import type { RegistryScope } from "./registry/registryTypes";
 import type { Severity } from "./runtimeTopology";
 import { SEVERITY_TOKENS } from "./runtime/StateTokens";
+
+type ActiveRegistryTab = "pools" | "projects" | "gpu" | "issues";
 
 export function RegisteredBackendsTab(): ReactNode {
   const { role } = usePermissions();
@@ -140,6 +148,47 @@ export function RegisteredBackendsTab(): ReactNode {
     );
   }, [topology, snapshot, gpuQ.data, isSuperAdmin]);
 
+  const scope = useMemo<RegistryScope | null>(() => {
+    if (!vm || !topology) return null;
+    return {
+      isSuperAdmin,
+      vm,
+      topology,
+      servicePools: null,
+      backends: allQ.data?.items ?? [],
+      gpuResources: isSuperAdmin ? (gpuQ.data?.resources ?? null) : null,
+      overview: isSuperAdmin ? (overviewQ.data ?? null) : null,
+      diagnostics,
+      routerMode: vm.router_mode,
+      loading: {
+        backends: allQ.isLoading,
+        gpu: isSuperAdmin && gpuQ.isLoading,
+        overview: isSuperAdmin && overviewQ.isLoading,
+      },
+    };
+  }, [
+    isSuperAdmin,
+    vm,
+    topology,
+    allQ.data,
+    allQ.isLoading,
+    gpuQ.data,
+    gpuQ.isLoading,
+    overviewQ.data,
+    overviewQ.isLoading,
+    diagnostics,
+  ]);
+
+  const primaryPoolProjectCounts =
+    canReadProjectCounts && primaryPoolProjectCountsQ.isSuccess
+      ? primaryPoolProjectCountsQ.data.counts
+      : null;
+
+  const consolidatedModel = useMemo(
+    () => (scope ? buildConsolidatedRegistryModel(scope, primaryPoolProjectCounts) : null),
+    [scope, primaryPoolProjectCounts],
+  );
+
   if (isSuperAdmin && url.registryView === "plugins") {
     return <Navigate to="/plugins?tab=governance&ext=inference" replace />;
   }
@@ -155,17 +204,17 @@ export function RegisteredBackendsTab(): ReactNode {
       />
     );
   }
-  if (!vm || !topology) {
+  if (!vm || !topology || !scope || !consolidatedModel) {
     return <LoadingShell label="组装视图模型…" />;
   }
-  const narrowedTopology = topology;
-  const narrowedVm = vm;
 
+  const narrowedVm = vm;
   const routableInstances = narrowedVm.pools.reduce((sum, p) => sum + p.availability.routable, 0);
   const totalInstances = narrowedVm.pools.reduce((sum, p) => sum + p.availability.total, 0);
-  const instanceCountPending = allQ.isLoading;
-  const instanceCountError = allQ.isError;
-  const instanceCount = allQ.data?.items.length ?? 0;
+  const poolCount = consolidatedModel.pools.length;
+  const unassignedCount = consolidatedModel.unassignedInstances.length;
+  const poolsTabCount = unassignedCount > 0 ? `${poolCount}+${unassignedCount}` : poolCount;
+
   const gpuCountPending = isSuperAdmin && gpuQ.isLoading;
   const gpuCount = gpuQ.data?.resources.length ?? 0;
   const gpuCountError = isSuperAdmin && gpuQ.isError;
@@ -176,49 +225,23 @@ export function RegisteredBackendsTab(): ReactNode {
   const issueCount = diagnostics.length;
   const issueMaxSeverity = maxSeverityOf(diagnostics);
   const partialData = isSuperAdmin && narrowedVm.partial;
+  const showIssuesTab = isSuperAdmin && (issueCount > 0 || url.registryView === "issues");
 
-  const scope: RegistryScope = {
-    isSuperAdmin,
-    vm: narrowedVm,
-    topology: narrowedTopology,
-    servicePools: null,
-    backends: allQ.data?.items ?? [],
-    gpuResources: isSuperAdmin ? (gpuQ.data?.resources ?? null) : null,
-    overview: isSuperAdmin ? (overviewQ.data ?? null) : null,
-    diagnostics,
-    routerMode: narrowedVm.router_mode,
-    loading: {
-      backends: allQ.isLoading,
-      gpu: isSuperAdmin && gpuQ.isLoading,
-      overview: isSuperAdmin && overviewQ.isLoading,
-    },
-  };
+  const activeTab: ActiveRegistryTab =
+    url.registryView === "projects" || url.registryView === "gpu" || url.registryView === "issues"
+      ? url.registryView
+      : "pools";
 
-  const gpuTab = (
-    <TabsTrigger value="gpu">
-      <Icon name="activity" size={12} />
-      GPU 资源
-      <TabCount value={gpuCountPending ? "…" : gpuCountError ? "?" : gpuCount} />
-    </TabsTrigger>
-  );
-  const projectsTab = (
-    <TabsTrigger value="projects">
-      <Icon name="folder" size={12} />
-      项目绑定
-      <TabCount value={projectCountPending ? "…" : projectCountError ? "?" : projectCount} />
-    </TabsTrigger>
-  );
-  const issuesTab = (
-    <TabsTrigger value="issues">
-      <Icon name="alert-triangle" size={12} />
-      问题中心
-      {issueCount > 0 && issueMaxSeverity && !issueCountPending && (
-        <Badge variant={SEVERITY_TOKENS[issueMaxSeverity].variant} className="ml-1">
-          {issueCount}
-        </Badge>
-      )}
-      {issueCountPending && <TabCount value="…" />}
-    </TabsTrigger>
+  const poolsSection = (
+    <ServicePoolsSection
+      scope={scope}
+      consolidatedModel={consolidatedModel}
+      primaryPoolProjectCountsLoading={primaryPoolProjectCountsQ.isLoading}
+      url={url}
+      patchUrl={patchUrl}
+      urlIssues={urlIssues}
+      onOpenRegister={isSuperAdmin ? () => setRegisterOpen(true) : undefined}
+    />
   );
 
   return (
@@ -229,17 +252,48 @@ export function RegisteredBackendsTab(): ReactNode {
           className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs"
         >
           <SummaryItem label="可路由实例">
-            <span className="text-status-positive">{routableInstances}</span>
-            <span className="text-muted-foreground"> / {totalInstances}</span>
+            <span className="font-sans tabular-nums">
+              <span className="text-status-positive">{routableInstances}</span>
+              <span className="text-muted-foreground"> / {totalInstances}</span>
+            </span>
           </SummaryItem>
-          {isSuperAdmin && (
-            <SummaryItem label="待处理问题">{issueCountPending ? "…" : issueCount}</SummaryItem>
-          )}
-          {partialData && (
-            <Badge variant="warning">
-              <Icon name="alert-triangle" size={11} />
-              数据部分可用
+          <SummaryItem label="路由模式">
+            <Badge variant="outline" className="font-mono">
+              {narrowedVm.router_mode}
             </Badge>
+          </SummaryItem>
+          <GlobalFreshnessIndicator freshness={consolidatedModel.globalFreshness} />
+          {partialData && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Badge tabIndex={0} variant="warning" className="cursor-help">
+                    <Icon name="alert-triangle" size={11} />
+                    数据部分可用
+                  </Badge>
+                }
+              />
+              <TooltipContent>{formatPartialReason(narrowedVm.partial_reason)}</TooltipContent>
+            </Tooltip>
+          )}
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setRegistryView("issues")}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              title="查看问题中心"
+            >
+              <span className="text-muted-foreground">待处理问题</span>
+              {issueCountPending ? (
+                <span className="font-sans tabular-nums text-muted-foreground">…</span>
+              ) : issueCount > 0 && issueMaxSeverity ? (
+                <Badge variant={SEVERITY_TOKENS[issueMaxSeverity].variant}>
+                  <span className="font-sans tabular-nums">{issueCount}</span>
+                </Badge>
+              ) : (
+                <span className="font-sans font-medium tabular-nums text-muted-foreground">0</span>
+              )}
+            </button>
           )}
           <div className="ml-auto flex items-center gap-2">
             {(snapshotQ.isError || gpuQ.isError || overviewQ.isError || allQ.isError) && (
@@ -277,69 +331,58 @@ export function RegisteredBackendsTab(): ReactNode {
               disabled={refreshing}
               title="刷新注册管理全部数据源"
             >
-              <Icon
-                name={refreshing ? "loader2" : "refresh"}
-                size={11}
-                className={refreshing ? "spin" : undefined}
-              />
+              {refreshing ? <Spinner className="size-3.5" /> : <Icon name="refresh" size={11} />}
               刷新
             </Button>
           </div>
         </div>
 
-        <Tabs value={url.registryView} activation="manual" onValueChange={setRegistryView}>
-          <TabsList
-            aria-label="后端注册表"
-            className="mb-2 max-md:mb-2 max-md:w-full max-md:justify-start max-md:overflow-x-auto"
-          >
-            <TabsTrigger value="pools">
-              <Icon name="layers" size={12} />
-              服务池
-              <TabCount value={narrowedVm.pools.length} />
-            </TabsTrigger>
-            <TabsTrigger value="instances">
-              <Icon name="bot" size={12} />
-              实例
-              <TabCount
-                value={instanceCountPending ? "…" : instanceCountError ? "?" : instanceCount}
-              />
-            </TabsTrigger>
-            {isSuperAdmin && gpuTab}
-            {isSuperAdmin && projectsTab}
-            {isSuperAdmin && issuesTab}
-          </TabsList>
-          <TabsContent value="pools">
-            <ServicePoolsSection
-              scope={scope}
-              primaryPoolProjectCounts={
-                canReadProjectCounts && primaryPoolProjectCountsQ.isSuccess
-                  ? primaryPoolProjectCountsQ.data.counts
-                  : null
-              }
-              primaryPoolProjectCountsLoading={primaryPoolProjectCountsQ.isLoading}
-              url={url}
-              patchUrl={patchUrl}
-              urlIssues={urlIssues}
-              onOpenRegister={isSuperAdmin ? () => setRegisterOpen(true) : undefined}
-            />
-          </TabsContent>
-          <TabsContent value="instances">
-            {allQ.isError && !allQ.data ? (
-              <ErrorShell
-                message={`实例列表加载失败：${(allQ.error as Error)?.message ?? "未知错误"}`}
-                onRetry={() => allQ.refetch()}
-              />
-            ) : (
-              <BackendInstancesSection
+        {isSuperAdmin ? (
+          <Tabs value={activeTab} activation="manual" onValueChange={setRegistryView}>
+            <TabsList
+              aria-label="后端注册表"
+              className="mb-2 max-md:mb-2 max-md:w-full max-md:justify-start max-md:overflow-x-auto"
+            >
+              <TabsTrigger value="pools">
+                <Icon name="layers" size={12} />
+                服务池与实例
+                <TabCount value={poolsTabCount} />
+              </TabsTrigger>
+              <TabsTrigger value="projects">
+                <Icon name="folder" size={12} />
+                项目绑定
+                <TabCount
+                  value={projectCountPending ? "…" : projectCountError ? "?" : projectCount}
+                />
+              </TabsTrigger>
+              <TabsTrigger value="gpu">
+                <Icon name="activity" size={12} />
+                GPU 资源
+                <TabCount value={gpuCountPending ? "…" : gpuCountError ? "?" : gpuCount} />
+              </TabsTrigger>
+              {showIssuesTab && (
+                <TabsTrigger value="issues">
+                  <Icon name="alert-triangle" size={12} />
+                  问题中心
+                  {issueCount > 0 && issueMaxSeverity && !issueCountPending ? (
+                    <Badge variant={SEVERITY_TOKENS[issueMaxSeverity].variant} className="ml-1">
+                      {issueCount}
+                    </Badge>
+                  ) : (
+                    <TabCount value={issueCountPending ? "…" : issueCount} />
+                  )}
+                </TabsTrigger>
+              )}
+            </TabsList>
+            <TabsContent value="pools">{poolsSection}</TabsContent>
+            <TabsContent value="projects">
+              <ProjectBindingsSection
                 scope={scope}
                 url={url}
                 patchUrl={patchUrl}
                 urlIssues={urlIssues}
-                onOpenRegister={isSuperAdmin ? () => setRegisterOpen(true) : undefined}
               />
-            )}
-          </TabsContent>
-          {isSuperAdmin && (
+            </TabsContent>
             <TabsContent value="gpu">
               <GPUResourcesSection
                 scope={scope}
@@ -349,23 +392,15 @@ export function RegisteredBackendsTab(): ReactNode {
                 summary={gpuQ.data ?? null}
               />
             </TabsContent>
-          )}
-          {isSuperAdmin && (
-            <TabsContent value="projects">
-              <ProjectBindingsSection
-                scope={scope}
-                url={url}
-                patchUrl={patchUrl}
-                urlIssues={urlIssues}
-              />
-            </TabsContent>
-          )}
-          {isSuperAdmin && (
-            <TabsContent value="issues">
-              <IssueCenter scope={scope} url={url} patchUrl={patchUrl} urlIssues={urlIssues} />
-            </TabsContent>
-          )}
-        </Tabs>
+            {showIssuesTab && (
+              <TabsContent value="issues">
+                <IssueCenter scope={scope} url={url} patchUrl={patchUrl} urlIssues={urlIssues} />
+              </TabsContent>
+            )}
+          </Tabs>
+        ) : (
+          poolsSection
+        )}
 
         <GlobalBackendFormModal
           open={registerOpen}
@@ -374,6 +409,51 @@ export function RegisteredBackendsTab(): ReactNode {
         />
       </div>
     </TooltipProvider>
+  );
+}
+
+function GlobalFreshnessIndicator({ freshness }: { freshness: GlobalFreshnessSummary }): ReactNode {
+  const details: string[] = [];
+  if (freshness.routerLedger) {
+    const suffix = freshness.routerLedger.error
+      ? `（${freshness.routerLedger.error}）`
+      : freshness.routerLedger.stale
+        ? "（已过期）"
+        : "";
+    details.push(`路由执行状态 ${formatTime(freshness.routerLedger.updated_at)}${suffix}`);
+  }
+  if (freshness.topology) {
+    const suffix = freshness.topology.stale ? "（已过期）" : "";
+    details.push(`拓扑 ${formatTime(freshness.topology.updated_at)}${suffix}`);
+  }
+  if (freshness.health) {
+    const suffix = freshness.health.stale ? "（已过期）" : "";
+    details.push(`健康探活 ${formatTime(freshness.health.updated_at)}${suffix}`);
+  }
+  if (!freshness.latestUpdatedAt && details.length === 0) return null;
+
+  const displayTime = formatTime(freshness.latestUpdatedAt);
+  const tooltipText = details.length > 0 ? details.join(" · ") : `拓扑更新于 ${displayTime}`;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            className="inline-flex cursor-help items-center gap-1 text-xs text-muted-foreground"
+          >
+            <Icon
+              name={freshness.anyStale ? "alert-triangle" : "clock"}
+              size={11}
+              className={freshness.anyStale ? "text-status-caution" : undefined}
+            />
+            <span className="font-sans tabular-nums">同步 {displayTime}</span>
+          </span>
+        }
+      />
+      <TooltipContent>{tooltipText}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -387,7 +467,7 @@ function SummaryItem({ label, children }: { label: string; children: ReactNode }
 }
 
 function TabCount({ value }: { value: string | number }): ReactNode {
-  return <span className="text-xs tabular-nums text-muted-foreground">{value}</span>;
+  return <span className="font-sans text-xs tabular-nums text-muted-foreground">{value}</span>;
 }
 
 function SourceErrorBadge({ label, message }: { label: string; message: string }): ReactNode {
@@ -419,7 +499,7 @@ function LoadingShell({ label }: { label: string }): ReactNode {
   return (
     <Card>
       <div className="flex items-center justify-center gap-2 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground">
-        <Icon name="loader2" size={16} className="spin" />
+        <Spinner className="size-4" />
         {label}
       </div>
     </Card>

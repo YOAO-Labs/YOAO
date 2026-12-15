@@ -36,7 +36,7 @@ _UNSAFE_SVG_RE = re.compile(
 )
 
 
-def _sanitize_and_encode_icon(
+def sanitize_and_encode_icon(
     raw_bytes: bytes, path_hint: str
 ) -> tuple[str | None, str]:
     """Validate and base64-encode a plugin icon (PNG/WebP/sanitized SVG, <= 64 KB)."""
@@ -69,6 +69,9 @@ def _sanitize_and_encode_icon(
             "SVG 图标（已通过静态安全清洗与 64KB 上限校验）",
         )
     return None, "仅允许 PNG、WebP 或安全清洗后的 SVG 图标"
+
+
+_sanitize_and_encode_icon = sanitize_and_encode_icon
 
 
 _PLUGIN_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
@@ -112,7 +115,7 @@ _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
     "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
     "notification_channel": frozenset({"deliver", "verify_address"}),
     "format_adapter": frozenset({"import", "export"}),
-    "theme": frozenset({"light", "dark"}),
+    "theme": frozenset({"light", "dark", "theme.light", "theme.dark", "wcag-aa"}),
 }
 
 _TOP_LEVEL_MANIFEST_KEYS = frozenset(
@@ -215,7 +218,7 @@ def is_forbidden_public_host(hostname: str) -> bool:
     return not ip.is_global
 
 
-def _validate_safe_relative_path(raw: str) -> str:
+def validate_safe_relative_path(raw: str) -> str:
     if (
         not isinstance(raw, str)
         or not raw
@@ -227,7 +230,10 @@ def _validate_safe_relative_path(raw: str) -> str:
     return raw
 
 
-def _loads_strict_json(raw: bytes, *, max_bytes: int, label: str) -> dict[str, Any]:
+_validate_safe_relative_path = validate_safe_relative_path
+
+
+def loads_strict_json(raw: bytes, *, max_bytes: int, label: str) -> dict[str, Any]:
     if len(raw) > max_bytes:
         raise ValueError(f"{label} exceeds {max_bytes} byte limit")
     text = raw.decode("utf-8")
@@ -251,6 +257,9 @@ def _loads_strict_json(raw: bytes, *, max_bytes: int, label: str) -> dict[str, A
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must contain a JSON object")
     return parsed
+
+
+_loads_strict_json = loads_strict_json
 
 
 def _check_printable_text(value: Any, *, max_len: int, label: str) -> str:
@@ -566,7 +575,7 @@ async def default_http_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
         return 200, content
 
 
-def _contrast_ratio_hex(fg_hex: str, bg_hex: str) -> float | None:
+def contrast_ratio_hex(fg_hex: str, bg_hex: str) -> float | None:
     def _parse(h: str) -> tuple[int, int, int] | None:
         c = h.strip().lstrip("#")
         if len(c) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", c):
@@ -588,6 +597,9 @@ def _contrast_ratio_hex(fg_hex: str, bg_hex: str) -> float | None:
     l1, l2 = _lum(fg), _lum(bg)
     hi, lo = max(l1, l2), min(l1, l2)
     return (hi + 0.05) / (lo + 0.05)
+
+
+_contrast_ratio_hex = contrast_ratio_hex
 
 
 async def inspect_plugin_url(

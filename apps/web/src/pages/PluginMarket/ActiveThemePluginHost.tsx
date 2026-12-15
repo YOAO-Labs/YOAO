@@ -1,17 +1,20 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { authApi } from "@/api/auth";
+import { pluginsApi } from "@/api/plugins";
 import { useAuthStore } from "@/stores/authStore";
 
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import {
   PERSONAL_PLUGIN_PREFS_QUERY_KEY,
+  PLUGIN_REMOTE_CATALOG_QUERY_KEY,
   validateThemeContrast,
   type CustomThemeCatalogItem,
   type DeclarativeThemePayload,
   type PersonalPluginPreferencesState,
 } from "./pluginMarketTypes";
+import { mergeRemoteAndStaticCatalog, normalizeThemePalette } from "./remoteCatalogMerge";
 
 export const ACTIVE_THEME_STYLE_ID = "yoao-active-theme-plugin";
 
@@ -85,58 +88,18 @@ export function applyDeclarativeThemeStyle(payload: DeclarativeThemePayload | nu
   );
 }
 
-function normalizePalette(
-  raw: Record<string, string> | undefined,
-  appearance: "light" | "dark",
-): DeclarativeThemePayload["tokens"] {
-  const fallback =
-    appearance === "dark"
-      ? {
-          "--sc-background": "#121720",
-          "--sc-card": "#18202c",
-          "--sc-popover": "#18202c",
-          "--sc-foreground": "#eceff4",
-          "--sc-body": "#d8dee9",
-          "--sc-secondary": "#222d3d",
-          "--sc-muted-foreground": "#9aa8bc",
-          "--sc-accent": "#273447",
-          "--sc-border": "#2a384c",
-          "--sc-border-strong": "#3d506b",
-          "--sc-input": "#74869e",
-          "--sc-ring": "#88c0d0",
-        }
-      : {
-          "--sc-background": "#ffffff",
-          "--sc-card": "#f6f8fa",
-          "--sc-popover": "#ffffff",
-          "--sc-foreground": "#1f2328",
-          "--sc-body": "#24292f",
-          "--sc-secondary": "#eaeef2",
-          "--sc-muted-foreground": "#59636e",
-          "--sc-accent": "#ddf4ff",
-          "--sc-border": "#d0d7de",
-          "--sc-border-strong": "#afb8c1",
-          "--sc-input": "#6e7781",
-          "--sc-ring": "#0969da",
-        };
-  return {
-    ...fallback,
-    ...(raw ?? {}),
-  };
-}
-
 export function customPrefToCatalogItem(
   pref: NonNullable<PersonalPluginPreferencesState["custom_url_plugins"]>[number],
 ): CustomThemeCatalogItem {
   const hasLight = Boolean(pref.tokens.light && Object.keys(pref.tokens.light).length > 0);
   const hasDark = Boolean(pref.tokens.dark && Object.keys(pref.tokens.dark).length > 0);
-  const lightPalette = hasLight ? normalizePalette(pref.tokens.light, "light") : undefined;
-  const darkPalette = hasDark ? normalizePalette(pref.tokens.dark, "dark") : undefined;
+  const lightPalette = hasLight ? normalizeThemePalette(pref.tokens.light, "light") : undefined;
+  const darkPalette = hasDark ? normalizeThemePalette(pref.tokens.dark, "dark") : undefined;
   const primaryPalette =
     (pref.base_appearance === "dark" ? darkPalette : lightPalette) ??
     darkPalette ??
     lightPalette ??
-    normalizePalette(undefined, pref.base_appearance);
+    normalizeThemePalette(undefined, pref.base_appearance);
   return {
     catalogId: pref.plugin_id,
     category: "ui_theme",
@@ -195,9 +158,23 @@ export function ActiveThemePluginHost(): null {
     staleTime: 60_000,
   });
 
+  const activeId = prefsQ.data?.active_theme_plugin ?? null;
+
+  const remoteCatalogQ = useQuery({
+    queryKey: PLUGIN_REMOTE_CATALOG_QUERY_KEY,
+    queryFn: () => pluginsApi.getRemoteCatalog(),
+    enabled: Boolean(userId && token && activeId),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const mergedOfficialCatalog = useMemo(
+    () => mergeRemoteAndStaticCatalog(remoteCatalogQ.data, OFFICIAL_PLUGIN_CATALOG),
+    [remoteCatalogQ.data],
+  );
+
   useEffect(() => {
     const prefs = prefsQ.data;
-    const activeId = prefs?.active_theme_plugin;
     if (!activeId) {
       applyDeclarativeThemeStyle(null);
       return;
@@ -211,13 +188,13 @@ export function ActiveThemePluginHost(): null {
       return () => applyDeclarativeThemeStyle(null);
     }
 
-    const builtIn = OFFICIAL_PLUGIN_CATALOG.find(
-      (item): item is Extract<(typeof OFFICIAL_PLUGIN_CATALOG)[number], { category: "ui_theme" }> =>
+    const matchedOfficial = mergedOfficialCatalog.find(
+      (item): item is CustomThemeCatalogItem =>
         item.category === "ui_theme" && item.catalogId === activeId,
     );
-    applyDeclarativeThemeStyle(builtIn?.themePayload ?? null);
+    applyDeclarativeThemeStyle(matchedOfficial?.themePayload ?? null);
     return () => applyDeclarativeThemeStyle(null);
-  }, [prefsQ.data]);
+  }, [activeId, prefsQ.data, mergedOfficialCatalog]);
 
   return null;
 }
