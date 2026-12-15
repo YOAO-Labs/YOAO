@@ -29,8 +29,7 @@ const coldFrames = (
   "5,12,19,26,33,2,9,16,23,30,37,6,13,20,27,34,3,10,17,24"
 )
   .split(",")
-  .map(Number)
-  .filter(Number.isFinite);
+  .map((value) => (value.trim() ? Number(value) : NaN));
 const viewport = { width: 1440, height: 900 };
 const deviceScaleFactor = Number(process.env.POINTCLOUD_BENCH_DPR ?? "1");
 const resourcePhases = [
@@ -59,7 +58,7 @@ if (scenario === "scene-playback") {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   process.exit(0);
 }
-if (coldFrames.length === 0 || coldFrames.some((frame) => frame < 0)) {
+if (coldFrames.some((frame) => !Number.isSafeInteger(frame) || frame < 0)) {
   throw new Error("POINTCLOUD_BENCH_COLD_FRAMES must contain non-negative frame indexes");
 }
 if (!Number.isInteger(rounds) || rounds < 1 || rounds > 10) {
@@ -137,6 +136,37 @@ async function api(path, init = {}) {
   if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path}: HTTP ${response.status}`);
   if (response.status === 204) return null;
   return response.json();
+}
+
+async function resolveBenchmarkFrames(headers) {
+  const available = new Map();
+  const sorted = [...coldFrames].sort((a, b) => a - b);
+  const windowSize = 200;
+  let lastFetched = -1;
+  for (const start of sorted) {
+    if (start + 1 <= lastFetched) continue;
+    lastFetched = Math.min(start + windowSize - 1, sorted.at(-1) + 1);
+    const timeline = await api(
+      `/tasks/${taskId}/scene-timeline?start_frame=${start}&end_frame=${lastFetched}`,
+      { headers },
+    );
+    for (const frame of timeline.frames) {
+      if (frame.state !== "available") continue;
+      available.set(frame.frame_index, {
+        frame: frame.frame_index,
+        inputFrame: frame.frame_index - timeline.scene_start_frame,
+        taskId: frame.task_id,
+      });
+    }
+  }
+  return coldFrames.flatMap((frame) => {
+    const cold = available.get(frame);
+    if (!cold) throw new Error(`Requested cold frame ${frame} is missing or inaccessible`);
+    const adjacent = available.get(frame + 1);
+    const targets = [{ ...cold, kind: "cold" }];
+    if (adjacent) targets.push({ ...adjacent, kind: "warm-adjacent" });
+    return targets;
+  });
 }
 
 async function waitForTwoFrames(page) {
@@ -290,47 +320,50 @@ async function stopDevToolsTrace(session) {
   return summarizeDevToolsTrace(session.events);
 }
 
-async function measureFrame(page, frame, kind, mode) {
-  const target = page.getByTestId(`scene-timeline-frame-${frame}`);
-  await page.waitForFunction((index) => {
-    const container = document.querySelector('[aria-label="Scene 帧列表"]');
-    if (!(container instanceof HTMLElement)) return false;
-    container.scrollLeft = Math.max(0, index * 40 - container.clientWidth / 2);
-    const button = document.querySelector(`[data-testid="scene-timeline-frame-${index}"]`);
-    return button instanceof HTMLButtonElement && !button.disabled;
-  }, frame);
+async function measureFrame(page, { frame, inputFrame, taskId, kind }, mode) {
+  const input = page.getByTestId("playback-dock-frame-input");
+  if (new URL(page.url()).searchParams.get("task") === taskId) {
+    throw new Error(`Frame ${frame} is already displayed. Choose a different benchmark target.`);
+  }
   if (kind === "warm-adjacent" && warmPrefetchLeadMs > 0) {
-    await target.hover();
     await page.waitForTimeout(warmPrefetchLeadMs);
   }
-  await page.evaluate(() => {
+  await input.fill(String(inputFrame));
+  await input.evaluate((element) => {
     window.__pointCloudTimingEvents = [];
     window.__pointCloudNavigationEvents = [];
-  });
-  const diagnosticsStartedAt = await beginFrameDiagnostics(page, `${mode}:${kind}:${frame}`);
-  await page.waitForFunction((index) => {
-    const container = document.querySelector('[aria-label="Scene 帧列表"]');
-    if (container instanceof HTMLElement) {
-      container.scrollLeft = Math.max(0, index * 40 - container.clientWidth / 2);
-    }
-    const button = document.querySelector(`[data-testid="scene-timeline-frame-${index}"]`);
-    if (!(button instanceof HTMLButtonElement) || button.disabled) return null;
-    window.__pointCloudBenchmarkClickAt = null;
-    button.addEventListener(
-      "click",
-      () => {
-        window.__pointCloudBenchmarkClickAt = performance.now();
+    window.__pointCloudGeometry = null;
+    window.__pointCloudSeekAt = null;
+    element.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Enter") window.__pointCloudSeekAt = performance.now();
       },
       { capture: true, once: true },
     );
-    button.click();
-    return typeof window.__pointCloudBenchmarkClickAt === "number";
-  }, frame);
-  const startedAt = await page.evaluate(() => window.__pointCloudBenchmarkClickAt);
-  if (typeof startedAt !== "number")
-    throw new Error(`No click timestamp recorded for frame ${frame}`);
-  const geometry = await waitForTimingPhase(page, "geometry-ready");
-  const color = await waitForTimingPhase(page, "camera-color-ready");
+  });
+  const diagnosticsStartedAt = await beginFrameDiagnostics(page, `${mode}:${kind}:${frame}`);
+  await input.press("Enter");
+  const startedAt = await page.evaluate(() => window.__pointCloudSeekAt);
+  if (startedAt === null) throw new Error(`No seek timestamp recorded for frame ${frame}`);
+  const result = await page.waitForFunction(
+    ({ frame, taskId, startedAt }) => {
+      const geometry = window.__pointCloudGeometry;
+      if (geometry?.taskId !== taskId || geometry.frameIndex !== frame || geometry.at < startedAt)
+        return null;
+      const color = window.__pointCloudTimingEvents.find(
+        (event) =>
+          event.phase === "camera-color-ready" &&
+          event.pointCloudUrl === geometry.pointCloudUrl &&
+          event.at >= geometry.at,
+      );
+      return color && { geometry, color };
+    },
+    { frame, taskId, startedAt },
+    { timeout: 30_000 },
+  );
+  const { geometry, color } = await result.jsonValue();
+  await result.dispose();
   const stages = await page.evaluate(
     ({ after, phases, pointCloudUrl, completedAt }) =>
       phases.flatMap((phase) => {
@@ -353,11 +386,11 @@ async function measureFrame(page, frame, kind, mode) {
   );
   const diagnostics = await endFrameDiagnostics(page, diagnosticsStartedAt, color.at);
   const navigation = await page.evaluate(
-    ({ after, before }) =>
+    ({ after, before, taskId }) =>
       (window.__pointCloudNavigationEvents ?? []).find(
-        (event) => event.at >= after && event.at <= before,
+        (event) => event.taskId === taskId && event.at >= after && event.at <= before,
       ) ?? null,
-    { after: startedAt, before: color.at },
+    { after: startedAt, before: geometry.at, taskId },
   );
   if (!navigation) throw new Error(`No history update recorded for frame ${frame}`);
   const rendererStartedAt = navigation.at;
@@ -475,7 +508,7 @@ async function sampleMemory(browser, page, label) {
   };
 }
 
-async function runMode(browser, token, user, mode) {
+async function runMode(browser, token, user, mode, targets) {
   const context = await browser.newContext({ baseURL: baseUrl, viewport, deviceScaleFactor });
   let benchmarkPreferences = await api("/auth/me/preferences", {
     headers: { Authorization: `Bearer ${token}` },
@@ -534,7 +567,7 @@ async function runMode(browser, token, user, mode) {
           window.__pointCloudNavigationEvents.push({
             method,
             at: performance.now(),
-            url: String(args[2] ?? location.href),
+            taskId: new URL(location.href).searchParams.get("task"),
           });
           return result;
         };
@@ -554,6 +587,9 @@ async function runMode(browser, token, user, mode) {
       window.addEventListener("pointcloud:render-timing", (event) => {
         window.__pointCloudTimingEvents.push(event.detail);
       });
+      window.addEventListener("pointcloud:frame-displayed", (event) => {
+        if (event.detail.reason === "geometry") window.__pointCloudGeometry = event.detail;
+      });
       const original = CanvasRenderingContext2D.prototype.getImageData;
       CanvasRenderingContext2D.prototype.getImageData = function (...args) {
         if (Number(args[2]) * Number(args[3]) > 1) window.__pointCloudImageReadbacks += 1;
@@ -572,14 +608,9 @@ async function runMode(browser, token, user, mode) {
 
   try {
     await page.goto(`/projects/${projectId}/annotate?task=${taskId}`);
-    await page.getByTestId("three-d-scene-timeline").waitFor({ state: "visible", timeout: 30_000 });
-    const expandTimeline = page.getByRole("button", { name: "展开 Scene 时间轴" });
-    if (
-      (await expandTimeline.count()) > 0 &&
-      (await expandTimeline.getAttribute("aria-expanded")) !== "true"
-    ) {
-      await expandTimeline.click();
-    }
+    await page
+      .getByTestId("playback-dock-frame-input")
+      .waitFor({ state: "visible", timeout: 30_000 });
     const initialGeometryMs = (await waitForTimingPhase(page, "geometry-ready")).at;
     const initialRgbMs = (await waitForTimingPhase(page, "camera-color-ready")).at;
     const backendBadge = page.getByTestId("pointcloud-renderer-backend");
@@ -683,12 +714,10 @@ async function runMode(browser, token, user, mode) {
     const frames = [];
     const memoryCheckpoints = [await sampleMemory(browser, page, "initial")];
     for (let cycle = 1; cycle <= frameCycles; cycle += 1) {
-      for (const coldFrame of coldFrames) {
-        frames.push(await measureFrame(page, coldFrame, "cold", mode));
-        await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
-        const warmFrame = coldFrame + 1;
-        if ((await page.getByTestId(`scene-timeline-frame-${warmFrame}`).count()) > 0) {
-          frames.push(await measureFrame(page, warmFrame, "warm-adjacent", mode));
+      for (const target of targets) {
+        frames.push(await measureFrame(page, target, mode));
+        if (target.kind === "cold") {
+          await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
         }
       }
       memoryCheckpoints.push(await sampleMemory(browser, page, `after-cycle-${cycle}`));
@@ -850,6 +879,7 @@ const login = await api("/auth/login", {
 });
 const headers = { Authorization: `Bearer ${login.access_token}` };
 const user = await api("/auth/me", { headers });
+const targets = await resolveBenchmarkFrames(headers);
 const preferences = await api("/auth/me/preferences", { headers });
 const originalColorize = preferences?.workbench?.pointcloud?.colorizeWithCamera ?? false;
 let temporaryBox = null;
@@ -878,8 +908,14 @@ try {
   );
   const reports = [];
   for (let round = 1; round <= rounds; round += 1) {
-    const legacy = await runMode(browser, login.access_token, user, "legacy");
-    const experimental = await runMode(browser, login.access_token, user, "webgpu-experimental");
+    const legacy = await runMode(browser, login.access_token, user, "legacy", targets);
+    const experimental = await runMode(
+      browser,
+      login.access_token,
+      user,
+      "webgpu-experimental",
+      targets,
+    );
     reports.push(buildReport(legacy, experimental, round));
   }
   const output = rounds === 1 ? reports[0] : { rounds: reports };

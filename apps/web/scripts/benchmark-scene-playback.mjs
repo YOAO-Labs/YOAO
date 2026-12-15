@@ -121,6 +121,7 @@ async function resolveFixture(baseUrl, headers, explicitProjectId, explicitTaskI
   return {
     projectId,
     sceneName: meta.scene_name ?? null,
+    sceneStart: meta.scene_start_frame,
     totalFrames: available.length,
     available,
     playFrames,
@@ -516,6 +517,11 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
             task: new URLSearchParams(location.search).get("task"),
             playback: node?.dataset.scenePlayback ?? null,
             ready: node?.dataset.sceneFrameState ?? null,
+            canPlay: Boolean(
+              document.querySelector(
+                '[data-testid="playback-dock-play"]:enabled:not([aria-disabled="true"])',
+              ),
+            ),
             visibleCameras: panels.map((el) => ({
               role: el.dataset.cameraPanelRole,
               contentId: el.dataset.cameraContentId || null,
@@ -553,6 +559,7 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
           s?.task === taskId &&
           s.ready === "ready" &&
           s.playback === "paused" &&
+          s.canPlay &&
           h.hasGeometryDisplayed(contentId, frameIndex, since)
         );
       },
@@ -589,7 +596,7 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
 
   async function jumpToFrame(frameIndex) {
     const input = page.getByTestId("playback-dock-frame-input");
-    await input.fill(String(frameIndex));
+    await input.fill(String(frameIndex - fixture.sceneStart));
     await input.press("Enter");
   }
 
@@ -627,16 +634,13 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
       process.stderr.write(`[scene-playback] profile=${profile} initial cameras aligned\n`);
     }
 
-    const rateSelect = page.locator('[aria-label="Scene 浏览速率"]');
+    const rateSelect = page.getByRole("combobox", { name: "播放速率", exact: true });
+    const rates = await rateSelect.evaluate((select) => Array.from(select.options, (o) => o.value));
+    if (!rates.includes(String(rate))) {
+      throw new Error(`POINTCLOUD_BENCH_PLAYBACK_RATE must be one of ${rates.join(", ")}`);
+    }
     await rateSelect.selectOption(String(rate));
     const playBtn = page.getByTestId("playback-dock-play");
-    await page.waitForFunction(
-      () => {
-        const btn = document.querySelector('[data-testid="playback-dock-play"]');
-        return btn instanceof HTMLButtonElement && !btn.disabled;
-      },
-      { timeout: 15_000 },
-    );
 
     const backend = await page
       .getByTestId("pointcloud-renderer-backend")
@@ -667,10 +671,6 @@ async function runProfile(browser, baseUrl, token, user, fixture, profile, rate,
     await jumpToFrame(firstFrame.frame_index);
     await waitFrameReady(firstFrame, beforeReturn);
     await waitCamerasAligned(firstFrame);
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('[data-testid="scene-timeline-play"]');
-      return btn instanceof HTMLButtonElement && !btn.disabled;
-    });
 
     process.stderr.write(`[scene-playback] profile=${profile} starting warm-replay\n`);
     const warmReplay = await runStep(
@@ -744,7 +744,7 @@ export async function runScenePlaybackBenchmark(options) {
     taskId: explicitTaskId,
     rounds = 1,
   } = options;
-  const rate = Number(process.env.POINTCLOUD_BENCH_PLAYBACK_RATE ?? "4");
+  const rate = Number(process.env.POINTCLOUD_BENCH_PLAYBACK_RATE ?? "6");
   const frameCount = Number(process.env.POINTCLOUD_BENCH_PLAYBACK_FRAMES ?? "6");
   const colorize = process.env.POINTCLOUD_BENCH_COLORIZE === "1";
   const profiles = (process.env.POINTCLOUD_BENCH_CAMERA_PROFILES ?? "collapsed,six-cameras")
