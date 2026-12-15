@@ -124,9 +124,9 @@ image_bench 'image-bench rejects fixture mismatches$' mismatch
 
 布局功能集在图片、视频、点云的标注与审核六种上下文中各做一次标签合并、一次面板浮动。每条都检查画布身份、紧凑模式切换、只写当前上下文的偏好，以及刷新后的实际布局。每种上下文连续重排 54 次的覆盖保留在 `@stress`。
 
-`CI / Plan` 用 `scripts/ci/plan-e2e-suites.mjs` 生成 E2E 矩阵。当前 PR、推送到 `dev` 和每日定时运行都执行全量，包含布局压力测试。定时运行时间为 UTC 20:17（北京时间次日 04:17）。手动运行指定分支时使用 `gh workflow run ci.yml --ref <branch> -f tier=full`。
+`CI / Plan` 通过 `scripts/ci/plan-ci.mjs` 与 `scripts/ci/plan-e2e-suites.mjs` 生成 E2E 矩阵。PR、`dev` 推送和手动 `tier=pr` 按变更选测：纯文档或非浏览器域不启动 E2E，Web/API/运行配置改动运行 `smoke` 与命中的定向/专项套件，改动未映射 spec 自动运行 `E2E changed`。完整 32 套浏览器矩阵（含 `layout-stress`）仅在每周一次夜间全量（周日 UTC 20:17，北京时间周一 04:17）和手动 `gh workflow run ci.yml --ref <branch> -f tier=full` 中运行。
 
-`CI / Verdict` 核对 32 个 E2E 任务的 33 份必需报告。额外一份是 `mask-native` 运行的独立 `mask-worker`。某个套件漏跑或没有执行用例都会导致验收失败。`e2e-selection-report` 制品记录本次选集，独立的 Chromium 时间轴检查由 `CI / Web` 运行。
+`CI / Verdict` 按 `ci-plan.json` 与 `e2e-required` 核对全部选中套件的状态报告（全量下为 32 个任务的 33 份报告，含 `mask-native` 附带的独立 `mask-worker`）。某个必需套件漏跑、跳过或零用例执行都会导致 `CI / Verdict` 失败。独立的 Chromium 时间轴检查在命中布局/视频路径或全量时由 `CI / Web` 运行。
 
 默认 Chromium 功能回归和视频专项均按用例而不是按 spec 文件分片（分别为 16 片和 4 片）。每片仍只有一个 worker，串行执行并独占自己的数据库和存储。这样单个较大的测试文件不会挤占下一片、留下空 Job。改动分片时，核对每片非空，各片 `--list` 并集与未分片清单相同且不重叠，再运行实际浏览器。
 
