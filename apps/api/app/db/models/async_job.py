@@ -21,7 +21,9 @@ from sqlalchemy import (
     String,
     Text,
     desc,
+    event,
     func,
+    inspect as sa_inspect,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -166,3 +168,27 @@ class AsyncJob(Base):
             desc("id"),
         ),
     )
+
+
+def _reject_direct_execution_snapshot_insert(
+    _mapper, _connection, target: AsyncJob
+) -> None:
+    if target.execution_snapshot_id is not None:
+        raise ValueError(
+            "execution_snapshot_id must be bound after creation through "
+            "bind_execution_snapshot"
+        )
+
+
+def _reject_direct_execution_snapshot_update(
+    _mapper, _connection, target: AsyncJob
+) -> None:
+    if sa_inspect(target).attrs.execution_snapshot_id.history.has_changes():
+        raise ValueError(
+            "execution_snapshot_id must be bound after creation through "
+            "bind_execution_snapshot"
+        )
+
+
+event.listen(AsyncJob, "before_insert", _reject_direct_execution_snapshot_insert)
+event.listen(AsyncJob, "before_update", _reject_direct_execution_snapshot_update)

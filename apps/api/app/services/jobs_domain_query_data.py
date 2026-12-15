@@ -16,6 +16,7 @@ from sqlalchemy import (
     union,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import aliased
 
 from app.db.models.async_job import AsyncJob
 from app.db.models.dataset import Dataset
@@ -41,33 +42,34 @@ _UUID_REGEX = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 def _dataset_location_visible_clause(actor_id, location_id_col):
     actor_id_str = str(actor_id)
+    location = aliased(StorageLocation)
+    connection = aliased(StorageConnection)
+    actor = aliased(User)
     connection_visible = exists(
         select(literal(1)).where(
-            StorageConnection.id == StorageLocation.connection_id,
+            connection.id == location.connection_id,
             or_(
-                StorageConnection.scope == "global",
-                StorageConnection.created_by == actor_id,
+                connection.scope == "global",
+                connection.created_by == actor_id,
             ),
         )
     )
     local_visible = and_(
-        StorageLocation.kind.in_(("filesystem", "agent")),
+        location.kind.in_(("filesystem", "agent")),
         or_(
-            StorageLocation.config["scope"].astext == "global",
-            cast(StorageLocation.config["use_user_ids"], JSONB).contains(
-                [actor_id_str]
-            ),
+            location.config["scope"].astext == "global",
+            cast(location.config["use_user_ids"], JSONB).contains([actor_id_str]),
         ),
     )
     return exists(
         select(literal(1))
-        .select_from(StorageLocation)
-        .join(User, User.id == actor_id)
+        .select_from(location)
+        .join(actor, actor.id == actor_id)
         .where(
-            StorageLocation.id == location_id_col,
-            User.is_active.is_(True),
+            location.id == location_id_col,
+            actor.is_active.is_(True),
             or_(
-                User.role == "super_admin",
+                actor.role == "super_admin",
                 connection_visible,
                 local_visible,
             ),
@@ -76,27 +78,28 @@ def _dataset_location_visible_clause(actor_id, location_id_col):
 
 
 def dataset_source_visible_clause(actor_id, source_id_col):
+    source = aliased(DatasetSource)
+    dataset = aliased(Dataset)
+    actor = aliased(User)
     dataset_owned = exists(
         select(literal(1)).where(
-            Dataset.id == DatasetSource.dataset_id,
-            Dataset.created_by == actor_id,
+            dataset.id == source.dataset_id,
+            dataset.created_by == actor_id,
         )
     )
     return exists(
         select(literal(1))
-        .select_from(DatasetSource)
-        .join(User, User.id == actor_id)
+        .select_from(source)
+        .join(actor, actor.id == actor_id)
         .where(
-            DatasetSource.id == source_id_col,
-            User.is_active.is_(True),
+            source.id == source_id_col,
+            actor.is_active.is_(True),
             or_(
-                User.role == "super_admin",
+                actor.role == "super_admin",
                 and_(
-                    User.role == "project_admin",
+                    actor.role == "project_admin",
                     dataset_owned,
-                    _dataset_location_visible_clause(
-                        actor_id, DatasetSource.location_id
-                    ),
+                    _dataset_location_visible_clause(actor_id, source.location_id),
                 ),
             ),
         )
@@ -104,32 +107,36 @@ def dataset_source_visible_clause(actor_id, source_id_col):
 
 
 def _dataset_quality_run_visible_clause(actor_id, run_id_expr):
+    quality_run = aliased(DatasetQualityRun)
+    quality_result = aliased(DatasetQualityResult)
+    dataset = aliased(Dataset)
+    actor = aliased(User)
     dataset_manageable = exists(
         select(literal(1))
-        .select_from(Dataset)
-        .join(User, User.id == actor_id)
+        .select_from(dataset)
+        .join(actor, actor.id == actor_id)
         .where(
-            Dataset.id == DatasetQualityRun.dataset_id,
-            User.is_active.is_(True),
+            dataset.id == quality_run.dataset_id,
+            actor.is_active.is_(True),
             or_(
-                User.role == "super_admin",
+                actor.role == "super_admin",
                 and_(
-                    User.role == "project_admin",
-                    Dataset.created_by == actor_id,
+                    actor.role == "project_admin",
+                    dataset.created_by == actor_id,
                 ),
             ),
         )
     )
     hidden_source_exists = exists(
         select(literal(1)).where(
-            DatasetQualityResult.run_id == DatasetQualityRun.id,
-            DatasetQualityResult.source_id.is_not(None),
-            ~dataset_source_visible_clause(actor_id, DatasetQualityResult.source_id),
+            quality_result.run_id == quality_run.id,
+            quality_result.source_id.is_not(None),
+            ~dataset_source_visible_clause(actor_id, quality_result.source_id),
         )
     )
     return exists(
         select(literal(1)).where(
-            DatasetQualityRun.id == run_id_expr,
+            quality_run.id == run_id_expr,
             dataset_manageable,
             ~hidden_source_exists,
         )
@@ -260,10 +267,11 @@ def _directory_job_ids_subquery(actor_id, location_id):
 
 
 def _snapshot_uses_deployment_clause(snapshot_id_expr, deployment_id_str: str):
+    snapshot = aliased(PredictionExecutionSnapshot)
     return exists(
         select(literal(1)).where(
-            PredictionExecutionSnapshot.id == snapshot_id_expr,
-            PredictionExecutionSnapshot.payload.contains(
+            snapshot.id == snapshot_id_expr,
+            snapshot.payload.contains(
                 {"stages": [{"frozen_model_ref": {"deployment_id": deployment_id_str}}]}
             ),
         )

@@ -85,7 +85,11 @@ async def _load_facts(
     extra_project_ids: list[uuid.UUID] | None = None,
     receiver_ids: list[uuid.UUID] | None = None,
 ) -> _OffboardingFacts:
-    stmt = select(User).where(User.id == target_user_id)
+    stmt = (
+        select(User)
+        .where(User.id == target_user_id)
+        .execution_options(populate_existing=True)
+    )
     if for_update:
         stmt = stmt.with_for_update(nowait=True)
     target = (await db.execute(stmt)).scalar_one_or_none()
@@ -248,6 +252,7 @@ async def _load_facts(
                     select(Project)
                     .where(Project.id.in_(derived_pids))
                     .order_by(Project.id)
+                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()
@@ -262,6 +267,7 @@ async def _load_facts(
                 select(ProjectMember)
                 .where(ProjectMember.user_id == target_user_id)
                 .order_by(ProjectMember.project_id, ProjectMember.role)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -295,6 +301,7 @@ async def _load_facts(
                 select(User)
                 .where(User.id != target_user_id, User.is_active.is_(True))
                 .order_by(User.name, User.email, User.id)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -312,6 +319,7 @@ async def _load_facts(
                     TaskBatch.status != "archived",
                 )
                 .order_by(TaskBatch.project_id, TaskBatch.id)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -333,6 +341,7 @@ async def _load_facts(
                     )
                 )
                 .order_by(Task.project_id.asc().nulls_last(), Task.id)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -344,6 +353,7 @@ async def _load_facts(
                 select(TaskLock)
                 .where(TaskLock.user_id == target_user_id)
                 .order_by(TaskLock.task_id, TaskLock.id)
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -355,6 +365,7 @@ async def _load_facts(
             .outerjoin(IdentityApiKeyUsage, IdentityApiKeyUsage.api_key_id == ApiKey.id)
             .where(ApiKey.user_id == target_user_id)
             .order_by(ApiKey.created_at.desc(), ApiKey.id)
+            .execution_options(populate_existing=True)
         )
     ).all()
     api_keys = [key for key, _ in api_key_rows]
