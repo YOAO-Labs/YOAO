@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -23,6 +23,7 @@ import {
   pluginsApi,
   type ManageablePluginInstanceOut,
   type RemotePluginCatalogResponse,
+  type RemotePluginCatalogSyncResponse,
 } from "@/api/plugins";
 import { ActiveFilterChip } from "@/components/filters/ActiveFilterChip";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
@@ -46,8 +47,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/shadcn/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
+import { getPluginMarketNavigation } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -114,7 +115,6 @@ import {
   type PlatformRegisterPrefill,
   type PluginCatalogView,
   type PluginDetailTab,
-  type PluginMarketTab,
   type PublicBackendPluginStatusItem,
   type RuntimeModeFilter,
   type SourceTierFilter,
@@ -198,6 +198,87 @@ function saveStoredCustomCatalogPlugins(items: StaticCatalogPluginManifest[]): v
   }
 }
 
+type RefreshableThirdPartyTarget = {
+  store: "theme_pref" | "session_catalog";
+  item: StaticCatalogPluginManifest;
+  sourceUrl: string;
+};
+
+type ThirdPartyRefreshOutcome =
+  | {
+      kind: "updated_theme";
+      oldId: string;
+      displayName: string;
+      pref: CustomThemePluginPreference;
+    }
+  | {
+      kind: "updated_catalog";
+      oldId: string;
+      displayName: string;
+      manifest: StaticCatalogPluginManifest;
+    }
+  | {
+      kind: "failed";
+      displayName: string;
+      reason: string;
+    };
+
+type OfficialUpdateOutcome =
+  | { kind: "synced"; data: RemotePluginCatalogSyncResponse }
+  | { kind: "refetched"; data: RemotePluginCatalogResponse }
+  | { kind: "failed"; reason: string };
+
+async function inspectThirdPartyTarget(
+  target: RefreshableThirdPartyTarget,
+): Promise<ThirdPartyRefreshOutcome> {
+  try {
+    const res = await pluginsApi.inspectUrl(target.sourceUrl);
+    if (!res.ok || !res.manifest) {
+      return {
+        kind: "failed",
+        displayName: target.item.displayName,
+        reason: res.message ?? res.title ?? "远程更新插件信息失败",
+      };
+    }
+    if (target.store === "theme_pref") {
+      const pref = toCustomThemePreference(res);
+      if (!pref) {
+        return {
+          kind: "failed",
+          displayName: target.item.displayName,
+          reason: "远端清单不再包含有效的声明式主题色板",
+        };
+      }
+      return {
+        kind: "updated_theme",
+        oldId: target.item.catalogId,
+        displayName: pref.display_name,
+        pref,
+      };
+    }
+    const manifest = toCatalogManifestFromUrl(res);
+    if (!manifest) {
+      return {
+        kind: "failed",
+        displayName: target.item.displayName,
+        reason: "远端清单类型与当前插件不兼容",
+      };
+    }
+    return {
+      kind: "updated_catalog",
+      oldId: target.item.catalogId,
+      displayName: manifest.displayName,
+      manifest,
+    };
+  } catch (err) {
+    return {
+      kind: "failed",
+      displayName: target.item.displayName,
+      reason: err instanceof Error ? err.message : "远程更新插件信息失败",
+    };
+  }
+}
+
 function getWorkspaceScrollContainer(): HTMLElement | null {
   return typeof document !== "undefined" ? document.getElementById("workspace-content") : null;
 }
@@ -218,23 +299,23 @@ export function PluginMarketPage({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const savedListScrollTopRef = useRef<number | null>(null);
 
+  const { search } = useLocation();
+  const pluginNav = getPluginMarketNavigation(actor.role, search);
+
   const { state: url, patch: patchUrl } = useUrlFilterState({
     codec: pluginMarketUrlCodec,
     defaults: PLUGIN_MARKET_URL_DEFAULTS,
   });
 
-  const activeTab: PluginMarketTab =
-    !isSuperAdmin && url.tab === "governance"
-      ? "catalog"
-      : !isProjectAdmin && url.tab === "instances"
-        ? isSuperAdmin
-          ? "governance"
-          : "catalog"
-        : url.tab;
-
-  const topView: "plugins" | "instances" =
-    activeTab === "governance" || activeTab === "instances" ? "instances" : "plugins";
+  const topView = pluginNav.selected.key;
   const pluginView: PluginCatalogView = url.view;
+  const prevTopViewRef = useRef(topView);
+
+  useEffect(() => {
+    if (prevTopViewRef.current === topView) return;
+    prevTopViewRef.current = topView;
+    headingRef.current?.focus();
+  }, [topView]);
 
   useEffect(() => {
     if (!isSuperAdmin && url.tab === "governance") {
@@ -662,6 +743,233 @@ export function PluginMarketPage({
     void persistPersonalPrefs(next, `已移除 URL 插件「${target?.displayName ?? catalogId}」`);
   };
 
+  const handleUpdateAllPlugins = async () => {
+    if (syncingRemoteCatalog) return;
+    setSyncingRemoteCatalog(true);
+    try {
+      const seenIds = new Set<string>();
+      const thirdPartyTargets: RefreshableThirdPartyTarget[] = [];
+      for (const item of persistedUrlThemes) {
+        if (
+          item.installedFromUrl &&
+          !item.installedFromUrl.startsWith("manual://") &&
+          !seenIds.has(item.catalogId)
+        ) {
+          seenIds.add(item.catalogId);
+          thirdPartyTargets.push({ store: "theme_pref", item, sourceUrl: item.installedFromUrl });
+        }
+      }
+      for (const item of sessionUrlPlugins) {
+        if (
+          item.installedFromUrl &&
+          !item.installedFromUrl.startsWith("manual://") &&
+          !seenIds.has(item.catalogId)
+        ) {
+          seenIds.add(item.catalogId);
+          thirdPartyTargets.push({
+            store: "session_catalog",
+            item,
+            sourceUrl: item.installedFromUrl,
+          });
+        }
+      }
+
+      const officialPromise: Promise<OfficialUpdateOutcome> = isManager
+        ? pluginsApi
+            .syncRemoteCatalog()
+            .then(async (synced): Promise<OfficialUpdateOutcome> => {
+              await queryClient.cancelQueries({ queryKey: PLUGIN_REMOTE_CATALOG_QUERY_KEY });
+              queryClient.setQueryData<RemotePluginCatalogResponse>(
+                PLUGIN_REMOTE_CATALOG_QUERY_KEY,
+                synced,
+              );
+              void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+              return { kind: "synced", data: synced };
+            })
+            .catch(
+              (err): OfficialUpdateOutcome => ({
+                kind: "failed",
+                reason: err instanceof Error ? err.message : "官方插件仓库同步失败",
+              }),
+            )
+        : pluginsApi
+            .getRemoteCatalog()
+            .then(async (catalog): Promise<OfficialUpdateOutcome> => {
+              await queryClient.cancelQueries({ queryKey: PLUGIN_REMOTE_CATALOG_QUERY_KEY });
+              queryClient.setQueryData<RemotePluginCatalogResponse>(
+                PLUGIN_REMOTE_CATALOG_QUERY_KEY,
+                catalog,
+              );
+              void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
+              return { kind: "refetched", data: catalog };
+            })
+            .catch(
+              (err): OfficialUpdateOutcome => ({
+                kind: "failed",
+                reason: err instanceof Error ? err.message : "官方插件目录刷新失败",
+              }),
+            );
+
+      const [officialOutcome, thirdPartyOutcomes] = await Promise.all([
+        officialPromise,
+        Promise.all(thirdPartyTargets.map(inspectThirdPartyTarget)),
+      ]);
+
+      const updatedThemes = thirdPartyOutcomes.filter(
+        (outcome): outcome is Extract<ThirdPartyRefreshOutcome, { kind: "updated_theme" }> =>
+          outcome.kind === "updated_theme",
+      );
+      const updatedCatalogs = thirdPartyOutcomes.filter(
+        (outcome): outcome is Extract<ThirdPartyRefreshOutcome, { kind: "updated_catalog" }> =>
+          outcome.kind === "updated_catalog",
+      );
+      const failedThirdParty = thirdPartyOutcomes
+        .filter(
+          (outcome): outcome is Extract<ThirdPartyRefreshOutcome, { kind: "failed" }> =>
+            outcome.kind === "failed",
+        )
+        .map((outcome) => ({ displayName: outcome.displayName, reason: outcome.reason }));
+
+      let succeededThirdPartyCount = updatedThemes.length + updatedCatalogs.length;
+
+      if (updatedThemes.length > 0) {
+        const currentPrefs =
+          queryClient.getQueryData<PersonalPluginPreferencesState>(personalPrefsKey) ??
+          personalPrefs;
+        const replacedOldIds = new Set(updatedThemes.map((entry) => entry.oldId));
+        const newIds = new Set(updatedThemes.map((entry) => entry.pref.plugin_id));
+        const remaining = (currentPrefs.custom_url_plugins ?? []).filter(
+          (entry) => !replacedOldIds.has(entry.plugin_id) && !newIds.has(entry.plugin_id),
+        );
+        let nextActiveTheme = currentPrefs.active_theme_plugin;
+        const nextInstalled = new Set(currentPrefs.installed_frontend_plugins);
+        for (const entry of updatedThemes) {
+          if (nextActiveTheme === entry.oldId) {
+            nextActiveTheme = entry.pref.plugin_id;
+          }
+          if (nextInstalled.has(entry.oldId)) {
+            nextInstalled.delete(entry.oldId);
+            nextInstalled.add(entry.pref.plugin_id);
+          }
+        }
+        const nextPrefs: PersonalPluginPreferencesState = {
+          active_theme_plugin: nextActiveTheme,
+          installed_frontend_plugins: Array.from(nextInstalled),
+          custom_url_plugins: [...updatedThemes.map((entry) => entry.pref), ...remaining],
+        };
+        queryClient.setQueryData(personalPrefsKey, nextPrefs);
+        try {
+          await authApi.updatePreferences({
+            ui: {
+              active_theme_plugin: nextPrefs.active_theme_plugin,
+              installed_frontend_plugins: [...nextPrefs.installed_frontend_plugins],
+              custom_url_plugins: [...(nextPrefs.custom_url_plugins ?? [])],
+            },
+          });
+        } catch (err) {
+          queryClient.setQueryData(personalPrefsKey, currentPrefs);
+          const reason = err instanceof Error ? err.message : "第三方主题偏好保存失败";
+          for (const entry of updatedThemes) {
+            failedThirdParty.push({ displayName: entry.displayName, reason });
+          }
+          succeededThirdPartyCount -= updatedThemes.length;
+        }
+      }
+
+      if (updatedCatalogs.length > 0) {
+        const replacedOldIds = new Set(updatedCatalogs.map((entry) => entry.oldId));
+        const newIds = new Set(updatedCatalogs.map((entry) => entry.manifest.catalogId));
+        queryClient.setQueryData<StaticCatalogPluginManifest[]>(
+          customUrlPluginsKey,
+          (prev = []) => {
+            const next = [
+              ...updatedCatalogs.map((entry) => entry.manifest),
+              ...prev.filter(
+                (entry) => !replacedOldIds.has(entry.catalogId) && !newIds.has(entry.catalogId),
+              ),
+            ];
+            saveStoredCustomCatalogPlugins(next);
+            return next;
+          },
+        );
+      }
+
+      const thirdTotal = thirdPartyTargets.length;
+      const failureSummary =
+        failedThirdParty.length > 0
+          ? failedThirdParty.map((item) => `${item.displayName}：${item.reason}`).join("；")
+          : undefined;
+
+      if (officialOutcome.kind === "synced") {
+        const synced = officialOutcome.data;
+        const shortSha = synced.commit_sha ? synced.commit_sha.slice(0, 7) : synced.ref;
+        const warningText =
+          synced.warnings.length > 0 ? `告警：${synced.warnings.join("；")}` : undefined;
+        if (thirdTotal === 0) {
+          const summaryParts = [
+            `已同步官方插件仓库（${shortSha}），共 ${synced.items.length} 个插件`,
+            `新增 ${synced.added_ids.length}`,
+            `更新 ${synced.updated_ids.length}`,
+          ];
+          if (synced.removed_ids.length > 0) {
+            summaryParts.push(`移除 ${synced.removed_ids.length}`);
+          }
+          const msg = summaryParts.join(" · ");
+          setPoliteNotice(msg);
+          pushToast({
+            msg,
+            sub: warningText,
+            kind: synced.warnings.length > 0 ? "warning" : "success",
+          });
+        } else if (failedThirdParty.length === 0) {
+          const msg = `已更新官方插件仓库（${shortSha}，新增 ${synced.added_ids.length} / 更新 ${synced.updated_ids.length}）与 ${succeededThirdPartyCount} 个第三方插件`;
+          setPoliteNotice(msg);
+          pushToast({
+            msg,
+            sub: warningText,
+            kind: synced.warnings.length > 0 ? "warning" : "success",
+          });
+        } else {
+          const msg = `官方插件仓库已更新（${shortSha}），第三方插件更新 ${succeededThirdPartyCount}/${thirdTotal}（${failedThirdParty.length} 个失败）`;
+          const sub = [failureSummary, warningText].filter(Boolean).join("；") || undefined;
+          setPoliteNotice(msg);
+          pushToast({ msg, sub, kind: "warning" });
+        }
+        return;
+      }
+
+      if (officialOutcome.kind === "refetched") {
+        if (thirdTotal === 0) {
+          const msg = "已刷新官方插件目录";
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        } else if (failedThirdParty.length === 0) {
+          const msg = `已刷新官方插件目录并更新 ${succeededThirdPartyCount} 个第三方插件`;
+          setPoliteNotice(msg);
+          pushToast({ msg, kind: "success" });
+        } else {
+          const msg = `已刷新官方插件目录，第三方插件更新 ${succeededThirdPartyCount}/${thirdTotal}（${failedThirdParty.length} 个失败）`;
+          setPoliteNotice(msg);
+          pushToast({ msg, sub: failureSummary, kind: "warning" });
+        }
+        return;
+      }
+
+      const combinedErrors = [officialOutcome.reason, failureSummary].filter(Boolean).join("；");
+      if (succeededThirdPartyCount > 0) {
+        const msg = `官方插件目录更新失败，已更新 ${succeededThirdPartyCount}/${thirdTotal} 个第三方插件`;
+        setPoliteNotice(msg);
+        pushToast({ msg, sub: combinedErrors || undefined, kind: "warning" });
+      } else {
+        const msg = "更新插件目录失败";
+        setPoliteNotice(msg);
+        pushToast({ msg, sub: combinedErrors || undefined, kind: "error" });
+      }
+    } finally {
+      setSyncingRemoteCatalog(false);
+    }
+  };
+
   const handleSyncRemoteCatalog = async () => {
     setSyncingRemoteCatalog(true);
     try {
@@ -702,72 +1010,57 @@ export function PluginMarketPage({
     if (!item.installedFromUrl || item.installedFromUrl.startsWith("manual://")) return;
     setRefreshingCustomPluginId(item.catalogId);
     try {
-      const res = await pluginsApi.inspectUrl(item.installedFromUrl);
-      if (!res.ok || !res.manifest) {
-        pushToast({
-          msg: res.title ?? "远程更新插件信息失败",
-          sub: res.message ?? undefined,
-          kind: "error",
-        });
+      const outcome = await inspectThirdPartyTarget({
+        store: item.category === "ui_theme" ? "theme_pref" : "session_catalog",
+        item,
+        sourceUrl: item.installedFromUrl,
+      });
+      if (outcome.kind === "failed") {
+        pushToast({ msg: outcome.reason, kind: "error" });
         return;
       }
-      if (item.category === "ui_theme") {
-        const pref = toCustomThemePreference(res);
-        if (!pref) {
-          pushToast({ msg: "远端清单不再包含有效的声明式主题色板", kind: "error" });
-          return;
-        }
+      if (outcome.kind === "updated_theme") {
         const existingCustom = personalPrefs.custom_url_plugins ?? [];
         const nextCustom = [
-          pref,
+          outcome.pref,
           ...existingCustom.filter(
-            (c) => c.plugin_id !== item.catalogId && c.plugin_id !== pref.plugin_id,
+            (c) => c.plugin_id !== item.catalogId && c.plugin_id !== outcome.pref.plugin_id,
           ),
         ];
         const nextPrefs: PersonalPluginPreferencesState = {
           ...personalPrefs,
           custom_url_plugins: nextCustom,
         };
-        const shortHash = pref.content_hash.slice(0, 12);
+        const shortHash = outcome.pref.content_hash.slice(0, 12);
         await persistPersonalPrefs(
           nextPrefs,
-          `已更新主题「${pref.display_name}」至 v${pref.version}（${shortHash}）`,
+          `已更新主题「${outcome.pref.display_name}」至 v${outcome.pref.version}（${shortHash}）`,
         );
-        if (pref.plugin_id !== item.catalogId) {
-          patchUrl({ plugin: pref.plugin_id });
+        if (outcome.pref.plugin_id !== item.catalogId) {
+          patchUrl({ plugin: outcome.pref.plugin_id });
         }
         return;
       }
 
-      const updatedManifest = toCatalogManifestFromUrl(res);
-      if (!updatedManifest) {
-        pushToast({ msg: "远端清单类型与当前插件不兼容", kind: "error" });
-        return;
-      }
       queryClient.setQueryData<StaticCatalogPluginManifest[]>(customUrlPluginsKey, (prev = []) => {
         const next = [
-          updatedManifest,
+          outcome.manifest,
           ...prev.filter(
-            (p) => p.catalogId !== item.catalogId && p.catalogId !== updatedManifest.catalogId,
+            (p) => p.catalogId !== item.catalogId && p.catalogId !== outcome.manifest.catalogId,
           ),
         ];
         saveStoredCustomCatalogPlugins(next);
         return next;
       });
-      if (updatedManifest.catalogId !== item.catalogId) {
-        patchUrl({ plugin: updatedManifest.catalogId });
+      if (outcome.manifest.catalogId !== item.catalogId) {
+        patchUrl({ plugin: outcome.manifest.catalogId });
       }
-      const hashSuffix = updatedManifest.customContentHash
-        ? `（${updatedManifest.customContentHash.slice(0, 12)}）`
+      const hashSuffix = outcome.manifest.customContentHash
+        ? `（${outcome.manifest.customContentHash.slice(0, 12)}）`
         : "";
-      const msg = `已更新插件「${updatedManifest.displayName}」至 v${updatedManifest.version}${hashSuffix}`;
+      const msg = `已更新插件「${outcome.manifest.displayName}」至 v${outcome.manifest.version}${hashSuffix}`;
       setPoliteNotice(msg);
       pushToast({ msg, kind: "success" });
-    } catch (err) {
-      pushToast({
-        msg: err instanceof Error ? err.message : "远程更新插件信息失败，请稍后重试",
-        kind: "error",
-      });
     } finally {
       setRefreshingCustomPluginId(null);
     }
@@ -1044,10 +1337,6 @@ export function PluginMarketPage({
     });
   }, [installedEntries, url.retired, url.ext, url.tier, url.mode, url.status, url.q]);
 
-  const nonRetiredGovernanceCount = useMemo(
-    () => installedEntries.filter((entry) => entry.lifecycleGroup !== "retired").length,
-    [installedEntries],
-  );
   const governanceAttentionCount = useMemo(
     () =>
       installedEntries.filter((entry) => entry.lifecycleGroup !== "retired" && entry.needsAttention)
@@ -2084,8 +2373,8 @@ export function PluginMarketPage({
         <div className="flex flex-col gap-6">
           {showOfficialSection && (
             <section aria-labelledby="plugins-section-official" className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2
                     id="plugins-section-official"
                     className="m-0 text-sm font-semibold text-foreground"
@@ -2095,6 +2384,11 @@ export function PluginMarketPage({
                   <span className="font-sans text-xs tabular-nums text-muted-foreground">
                     {officialTotalInView}
                   </span>
+                  {remoteCatalogQ.data?.cached && remoteCatalogQ.data.commit_sha && (
+                    <Badge variant="accent" dot className="font-mono">
+                      YOAO-Plugins@{remoteCatalogQ.data.commit_sha.slice(0, 7)}
+                    </Badge>
+                  )}
                 </div>
                 <p className="m-0 text-xs text-muted-foreground">来自 YOAO 官方仓库与内置扩展</p>
               </div>
@@ -2105,7 +2399,7 @@ export function PluginMarketPage({
                 </div>
               ) : (
                 <p className="m-0 py-2 text-xs text-muted-foreground">
-                  暂无官方插件，可点击右上角「从仓库更新」同步官方目录。
+                  暂无官方插件，可点击右上角「更新」同步官方目录。
                 </p>
               )}
             </section>
@@ -2253,7 +2547,7 @@ export function PluginMarketPage({
       ) : (
         <>
           <PageHeader
-            title="插件市场"
+            title={pluginNav.label}
             headingRef={headingRef}
             hints={[
               {
@@ -2268,12 +2562,8 @@ export function PluginMarketPage({
             ]}
             meta={
               <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="outline">{pluginNav.selected.label}</Badge>
                 <Badge variant="outline">{ROLE_LABELS[actor.role] ?? actor.role}视角</Badge>
-                {remoteCatalogQ.data?.cached && remoteCatalogQ.data.commit_sha && (
-                  <Badge variant="accent" dot className="font-mono">
-                    YOAO-Plugins@{remoteCatalogQ.data.commit_sha.slice(0, 7)}
-                  </Badge>
-                )}
                 {isSuperAdmin && governanceAttentionCount > 0 && (
                   <Badge variant="warning" dot className="tabular-nums">
                     {governanceAttentionCount} 项门禁待处理
@@ -2283,22 +2573,20 @@ export function PluginMarketPage({
             }
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                {isManager && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="default"
-                    disabled={syncingRemoteCatalog}
-                    onClick={() => void handleSyncRemoteCatalog()}
-                  >
-                    {syncingRemoteCatalog ? (
-                      <Spinner className="size-3.5" />
-                    ) : (
-                      <Icon name="refresh" size={12} />
-                    )}
-                    从仓库更新
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  disabled={syncingRemoteCatalog}
+                  onClick={() => void handleUpdateAllPlugins()}
+                >
+                  {syncingRemoteCatalog ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <Icon name="refresh" size={12} />
+                  )}
+                  更新
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -2312,385 +2600,339 @@ export function PluginMarketPage({
             }
           />
 
-          {isManager ? (
-            <Tabs
-              value={topView}
-              activation="manual"
-              onValueChange={(next) => {
-                if (next === "plugins") {
-                  patchUrl({ tab: "catalog", q: "" }, { replace: false });
-                } else if (next === "instances") {
-                  patchUrl(
-                    { tab: isSuperAdmin ? "governance" : "instances", q: "" },
-                    { replace: false },
-                  );
+          {isManager && topView === "instances" ? (
+            isProjectAdmin ? (
+              <ProjectAdminInstancesTab
+                instances={manageableInstances}
+                isLoading={manageableInstancesQ.isPending}
+                isError={manageableInstancesQ.isError}
+                errorMessage={
+                  manageableInstancesQ.error instanceof Error
+                    ? manageableInstancesQ.error.message
+                    : null
                 }
-              }}
-            >
-              <TabsList aria-label="插件市场视图" className="mb-3">
-                <TabsTrigger value="plugins">
-                  <Icon name="grid" size={13} />
-                  插件
-                  <span className="font-sans text-xs tabular-nums text-muted-foreground">
-                    {allCatalogItems.length}
-                  </span>
-                </TabsTrigger>
-                <TabsTrigger value="instances">
-                  <Icon name={isSuperAdmin ? "shield" : "layers"} size={13} />
-                  实例
-                  <span className="font-sans text-xs tabular-nums text-muted-foreground">
-                    {isSuperAdmin
-                      ? governanceAllLoading
-                        ? "…"
-                        : nonRetiredGovernanceCount
-                      : manageableInstancesQ.isPending
-                        ? "…"
-                        : manageableInstances.length}
-                  </span>
-                </TabsTrigger>
-              </TabsList>
+                isFetching={manageableInstancesQ.isFetching}
+                extFilter={url.ext}
+                searchQuery={url.q}
+                startingKey={startingInstanceKey}
+                trackedJobBanner={trackedJobBanner}
+                onDismissTrackedJob={() => setTrackedStartJob(null)}
+                onExtChange={(ext) => patchUrl({ ext })}
+                onSearchChange={(q) => patchUrl({ q })}
+                onRefresh={() => {
+                  void manageableInstancesQ.refetch();
+                  void catalogStatusQ.refetch();
+                }}
+                onStartInstance={(inst) => void handleStartManageableInstance(inst)}
+              />
+            ) : (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="max-w-full overflow-x-auto">
+                    <SegmentedControl
+                      aria-label="按扩展点筛选平台实例"
+                      value={url.ext}
+                      onValueChange={(next) =>
+                        patchUrl({ ext: (next ?? "all") as GovernanceExtensionFilter })
+                      }
+                    >
+                      <SegmentedControlItem value="all">全部扩展点</SegmentedControlItem>
+                      <SegmentedControlItem value="inference">推理服务</SegmentedControlItem>
+                      <SegmentedControlItem value="trainer">训练器</SegmentedControlItem>
+                      <SegmentedControlItem value="format_adapter">格式适配器</SegmentedControlItem>
+                      <SegmentedControlItem value="notification_channel">
+                        通知渠道
+                      </SegmentedControlItem>
+                    </SegmentedControl>
+                  </div>
 
-              <TabsContent value="plugins">{pluginsPanelContent}</TabsContent>
-
-              <TabsContent value="instances">
-                {isProjectAdmin ? (
-                  <ProjectAdminInstancesTab
-                    instances={manageableInstances}
-                    isLoading={manageableInstancesQ.isPending}
-                    isError={manageableInstancesQ.isError}
-                    errorMessage={
-                      manageableInstancesQ.error instanceof Error
-                        ? manageableInstancesQ.error.message
-                        : null
-                    }
-                    isFetching={manageableInstancesQ.isFetching}
-                    extFilter={url.ext}
-                    searchQuery={url.q}
-                    startingKey={startingInstanceKey}
-                    trackedJobBanner={trackedJobBanner}
-                    onDismissTrackedJob={() => setTrackedStartJob(null)}
-                    onExtChange={(ext) => patchUrl({ ext })}
-                    onSearchChange={(q) => patchUrl({ q })}
-                    onRefresh={() => {
-                      void manageableInstancesQ.refetch();
-                      void catalogStatusQ.refetch();
-                    }}
-                    onStartInstance={(inst) => void handleStartManageableInstance(inst)}
-                  />
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="max-w-full overflow-x-auto">
-                        <SegmentedControl
-                          aria-label="按扩展点筛选平台实例"
-                          value={url.ext}
-                          onValueChange={(next) =>
-                            patchUrl({ ext: (next ?? "all") as GovernanceExtensionFilter })
-                          }
-                        >
-                          <SegmentedControlItem value="all">全部扩展点</SegmentedControlItem>
-                          <SegmentedControlItem value="inference">推理服务</SegmentedControlItem>
-                          <SegmentedControlItem value="trainer">训练器</SegmentedControlItem>
-                          <SegmentedControlItem value="format_adapter">
-                            格式适配器
-                          </SegmentedControlItem>
-                          <SegmentedControlItem value="notification_channel">
-                            通知渠道
-                          </SegmentedControlItem>
-                        </SegmentedControl>
-                      </div>
-
-                      <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
-                        <SearchInput
-                          ariaLabel="搜索已安装插件实例"
-                          placeholder="搜索名称、插件 ID 或协议"
-                          value={url.q}
-                          onChange={(next) => patchUrl({ q: next })}
-                          width={240}
-                        />
-                        <FilterPanel
-                          open={filterOpen && topView === "instances"}
-                          onOpenChange={setFilterOpen}
-                          trigger={
-                            <FilterTrigger
-                              count={
-                                Number(url.tier !== "all") +
-                                Number(url.mode !== "all") +
-                                Number(url.status !== "all") +
-                                Number(url.retired)
-                              }
-                            />
-                          }
-                          title="筛选平台插件实例"
-                          className="w-72"
-                          footer={
-                            hasGovernanceFilters ? (
-                              <div className="flex justify-end">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={clearGovernanceFilters}
-                                >
-                                  清除筛选条件
-                                </Button>
-                              </div>
-                            ) : undefined
-                          }
-                        >
-                          <div className="flex flex-col gap-3">
-                            <FilterCombobox
-                              label="来源层级"
-                              placeholder="全部来源层级"
-                              options={TIER_FILTER_OPTIONS}
-                              value={url.tier}
-                              emptyValue="all"
-                              onValueChange={(next) =>
-                                patchUrl({ tier: (next ?? "all") as SourceTierFilter })
-                              }
-                              className="w-full"
-                            />
-                            <FilterCombobox
-                              label="运行方式"
-                              placeholder="全部运行方式"
-                              options={MODE_FILTER_OPTIONS}
-                              value={url.mode}
-                              emptyValue="all"
-                              onValueChange={(next) =>
-                                patchUrl({ mode: (next ?? "all") as RuntimeModeFilter })
-                              }
-                              className="w-full"
-                            />
-                            <FilterCombobox
-                              label="生命周期状态"
-                              placeholder="全部生命周期状态"
-                              options={STATUS_FILTER_OPTIONS}
-                              value={url.status}
-                              emptyValue="all"
-                              onValueChange={(next) =>
-                                patchUrl({ status: (next ?? "all") as LifecycleGroupFilter })
-                              }
-                              className="w-full"
-                            />
-                            <div className="flex items-center justify-between gap-2 pt-1">
-                              <label
-                                htmlFor="gov-show-retired"
-                                className="cursor-pointer text-xs font-medium text-foreground"
-                              >
-                                显示已退役历史实例
-                              </label>
-                              <Switch
-                                id="gov-show-retired"
-                                size="sm"
-                                checked={url.retired}
-                                onCheckedChange={(checked) => patchUrl({ retired: checked })}
-                              />
-                            </div>
-                          </div>
-                        </FilterPanel>
-
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={isRefreshing}
-                          onClick={refreshGovernance}
-                        >
-                          {isRefreshing ? (
-                            <Spinner className="size-3.5" />
-                          ) : (
-                            <Icon name="refresh" size={12} />
-                          )}
-                          刷新
-                        </Button>
-                      </div>
-                    </div>
-
-                    {hasGovernanceFilters && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {url.ext !== "all" && (
-                          <ActiveFilterChip
-                            label="扩展点"
-                            value={EXTENSION_POINT_LABELS[url.ext]}
-                            onRemove={() => patchUrl({ ext: "all" })}
-                          />
-                        )}
-                        {url.tier !== "all" && (
-                          <ActiveFilterChip
-                            label="来源"
-                            value={url.tier === "official" ? "官方认证" : "第三方 / 自建"}
-                            onClick={() => setFilterOpen(true)}
-                            onRemove={() => patchUrl({ tier: "all" })}
-                          />
-                        )}
-                        {url.mode !== "all" && (
-                          <ActiveFilterChip
-                            label="运行方式"
-                            value={RUNTIME_KIND_LABELS[url.mode]}
-                            onClick={() => setFilterOpen(true)}
-                            onRemove={() => patchUrl({ mode: "all" })}
-                          />
-                        )}
-                        {url.status !== "all" && (
-                          <ActiveFilterChip
-                            label="状态"
-                            value={
-                              STATUS_FILTER_OPTIONS.find((o) => o.value === url.status)?.label ??
-                              url.status
-                            }
-                            onClick={() => setFilterOpen(true)}
-                            onRemove={() => patchUrl({ status: "all" })}
-                          />
-                        )}
-                        {url.retired && (
-                          <ActiveFilterChip
-                            label="历史"
-                            value="包含已退役"
-                            onRemove={() => patchUrl({ retired: false })}
-                          />
-                        )}
-                        {url.q.trim() && (
-                          <ActiveFilterChip
-                            label="关键词"
-                            value={url.q.trim()}
-                            onRemove={() => patchUrl({ q: "" })}
-                          />
-                        )}
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={clearGovernanceFilters}
-                        >
-                          清除筛选条件
-                        </Button>
-                      </div>
-                    )}
-
-                    <PartialSourceAlert
-                      failedSources={failedAdminSources}
-                      onRetry={refreshGovernance}
+                  <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+                    <SearchInput
+                      ariaLabel="搜索已安装插件实例"
+                      placeholder="搜索名称、插件 ID 或协议"
+                      value={url.q}
+                      onChange={(next) => patchUrl({ q: next })}
+                      width={240}
                     />
+                    <FilterPanel
+                      open={filterOpen && topView === "instances"}
+                      onOpenChange={setFilterOpen}
+                      trigger={
+                        <FilterTrigger
+                          count={
+                            Number(url.tier !== "all") +
+                            Number(url.mode !== "all") +
+                            Number(url.status !== "all") +
+                            Number(url.retired)
+                          }
+                        />
+                      }
+                      title="筛选平台插件实例"
+                      className="w-72"
+                      footer={
+                        hasGovernanceFilters ? (
+                          <div className="flex justify-end">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={clearGovernanceFilters}
+                            >
+                              清除筛选条件
+                            </Button>
+                          </div>
+                        ) : undefined
+                      }
+                    >
+                      <div className="flex flex-col gap-3">
+                        <FilterCombobox
+                          label="来源层级"
+                          placeholder="全部来源层级"
+                          options={TIER_FILTER_OPTIONS}
+                          value={url.tier}
+                          emptyValue="all"
+                          onValueChange={(next) =>
+                            patchUrl({ tier: (next ?? "all") as SourceTierFilter })
+                          }
+                          className="w-full"
+                        />
+                        <FilterCombobox
+                          label="运行方式"
+                          placeholder="全部运行方式"
+                          options={MODE_FILTER_OPTIONS}
+                          value={url.mode}
+                          emptyValue="all"
+                          onValueChange={(next) =>
+                            patchUrl({ mode: (next ?? "all") as RuntimeModeFilter })
+                          }
+                          className="w-full"
+                        />
+                        <FilterCombobox
+                          label="生命周期状态"
+                          placeholder="全部生命周期状态"
+                          options={STATUS_FILTER_OPTIONS}
+                          value={url.status}
+                          emptyValue="all"
+                          onValueChange={(next) =>
+                            patchUrl({ status: (next ?? "all") as LifecycleGroupFilter })
+                          }
+                          className="w-full"
+                        />
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <label
+                            htmlFor="gov-show-retired"
+                            className="cursor-pointer text-xs font-medium text-foreground"
+                          >
+                            显示已退役历史实例
+                          </label>
+                          <Switch
+                            id="gov-show-retired"
+                            size="sm"
+                            checked={url.retired}
+                            onCheckedChange={(checked) => patchUrl({ retired: checked })}
+                          />
+                        </div>
+                      </div>
+                    </FilterPanel>
 
-                    {governanceAllLoading ? (
-                      <div
-                        role="status"
-                        className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
-                      >
-                        <Spinner className="size-4" />
-                        正在聚合推理、训练器、格式适配器与通知渠道注册表…
-                      </div>
-                    ) : installedEntries.length === 0 && failedAdminSources.length === 0 ? (
-                      <div className="sc-empty-enter flex flex-col items-center gap-2.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-                        <Icon name="box" size={24} className="text-muted-foreground" />
-                        <div className="text-sm font-medium text-foreground">
-                          尚无已登记的平台级插件实例
-                        </div>
-                        <p className="m-0 max-w-md text-xs text-muted-foreground">
-                          请在「插件目录」中选择目标插件（或点击顶部「添加插件到目录」导入第三方清单），进入对应插件详情页的「部署与启动」标签完成容器部署或端点接入。
-                        </p>
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="primary"
-                            onClick={() => patchUrl({ tab: "catalog" })}
-                          >
-                            <Icon name="grid" size={12} />
-                            前往插件目录部署
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="default"
-                            onClick={() => patchUrl({ installUrl: "1" })}
-                          >
-                            <Icon name="plus" size={12} />
-                            添加插件到目录
-                          </Button>
-                        </div>
-                      </div>
-                    ) : filteredGovernance.length === 0 ? (
-                      <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
-                        <Icon name="search" size={22} className="text-muted-foreground" />
-                        <div className="text-sm font-medium text-foreground">
-                          {url.q.trim()
-                            ? `没有匹配「${url.q.trim()}」的插件实例`
-                            : "当前筛选条件下没有匹配的插件实例"}
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="default"
-                          onClick={clearGovernanceFilters}
-                        >
-                          清除筛选条件
-                        </Button>
-                      </div>
-                    ) : (
-                      <Table containerClassName={listStyles.surface}>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>插件与身份</TableHead>
-                            <TableHead>扩展点 / 协议</TableHead>
-                            <TableHead>来源 / 运行方式</TableHead>
-                            <TableHead>状态与门禁</TableHead>
-                            <TableHead>能力与资源摘要</TableHead>
-                            <TableHead>开关</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {filteredGovernance.map((entry) => (
-                            <GovernanceTableRow
-                              key={entry.uid}
-                              entry={entry}
-                              runnerOwnsContainer={
-                                entry.extensionPoint === "inference" &&
-                                entry.runtimeKind === "container" &&
-                                Boolean(deployerStatusQ.data?.available) &&
-                                ownedContainerIds.has(entry.primaryId)
-                              }
-                              onOpenDetail={() => patchUrl({ detail: entry.uid })}
-                              onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
-                              onContainerAction={(action) =>
-                                void handleManagedContainerAction(entry, action)
-                              }
-                              onRequestConfirm={(kind) => setConfirmState({ entry, kind })}
-                              onQuiesce={() => {
-                                void (async () => {
-                                  try {
-                                    await adminInferencePluginsApi.quiesce(
-                                      entry.primaryId,
-                                      entry.revision,
-                                    );
-                                    setQuiescedRevisions((prev) => ({
-                                      ...prev,
-                                      [entry.primaryId]: entry.revision,
-                                    }));
-                                    const msg = `插件「${entry.displayName}」已完成在途请求排空，现在可安全停止进程或永久退役`;
-                                    setPoliteNotice(msg);
-                                    pushToast({ msg, kind: "success" });
-                                  } catch (err) {
-                                    pushToast({
-                                      msg:
-                                        err instanceof Error
-                                          ? err.message
-                                          : "排空操作失败，请稍后重试",
-                                      kind: "error",
-                                    });
-                                  }
-                                })();
-                              }}
-                            />
-                          ))}
-                        </TableBody>
-                      </Table>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isRefreshing}
+                      onClick={refreshGovernance}
+                    >
+                      {isRefreshing ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <Icon name="refresh" size={12} />
+                      )}
+                      刷新
+                    </Button>
+                  </div>
+                </div>
+
+                {hasGovernanceFilters && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {url.ext !== "all" && (
+                      <ActiveFilterChip
+                        label="扩展点"
+                        value={EXTENSION_POINT_LABELS[url.ext]}
+                        onRemove={() => patchUrl({ ext: "all" })}
+                      />
                     )}
+                    {url.tier !== "all" && (
+                      <ActiveFilterChip
+                        label="来源"
+                        value={url.tier === "official" ? "官方认证" : "第三方 / 自建"}
+                        onClick={() => setFilterOpen(true)}
+                        onRemove={() => patchUrl({ tier: "all" })}
+                      />
+                    )}
+                    {url.mode !== "all" && (
+                      <ActiveFilterChip
+                        label="运行方式"
+                        value={RUNTIME_KIND_LABELS[url.mode]}
+                        onClick={() => setFilterOpen(true)}
+                        onRemove={() => patchUrl({ mode: "all" })}
+                      />
+                    )}
+                    {url.status !== "all" && (
+                      <ActiveFilterChip
+                        label="状态"
+                        value={
+                          STATUS_FILTER_OPTIONS.find((o) => o.value === url.status)?.label ??
+                          url.status
+                        }
+                        onClick={() => setFilterOpen(true)}
+                        onRemove={() => patchUrl({ status: "all" })}
+                      />
+                    )}
+                    {url.retired && (
+                      <ActiveFilterChip
+                        label="历史"
+                        value="包含已退役"
+                        onRemove={() => patchUrl({ retired: false })}
+                      />
+                    )}
+                    {url.q.trim() && (
+                      <ActiveFilterChip
+                        label="关键词"
+                        value={url.q.trim()}
+                        onRemove={() => patchUrl({ q: "" })}
+                      />
+                    )}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={clearGovernanceFilters}
+                    >
+                      清除筛选条件
+                    </Button>
                   </div>
                 )}
-              </TabsContent>
-            </Tabs>
+
+                <PartialSourceAlert
+                  failedSources={failedAdminSources}
+                  onRetry={refreshGovernance}
+                />
+
+                {governanceAllLoading ? (
+                  <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
+                  >
+                    <Spinner className="size-4" />
+                    正在聚合推理、训练器、格式适配器与通知渠道注册表…
+                  </div>
+                ) : installedEntries.length === 0 && failedAdminSources.length === 0 ? (
+                  <div className="sc-empty-enter flex flex-col items-center gap-2.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+                    <Icon name="puzzle" size={24} className="text-muted-foreground" />
+                    <div className="text-sm font-medium text-foreground">
+                      尚无已登记的平台级插件实例
+                    </div>
+                    <p className="m-0 max-w-md text-xs text-muted-foreground">
+                      请在「插件目录」中选择目标插件（或点击顶部「添加插件到目录」导入第三方清单），进入对应插件详情页的「部署与启动」标签完成容器部署或端点接入。
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        onClick={() => patchUrl({ tab: "catalog" })}
+                      >
+                        <Icon name="puzzle" size={12} />
+                        前往插件目录部署
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        onClick={() => patchUrl({ installUrl: "1" })}
+                      >
+                        <Icon name="plus" size={12} />
+                        添加插件到目录
+                      </Button>
+                    </div>
+                  </div>
+                ) : filteredGovernance.length === 0 ? (
+                  <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+                    <Icon name="search" size={22} className="text-muted-foreground" />
+                    <div className="text-sm font-medium text-foreground">
+                      {url.q.trim()
+                        ? `没有匹配「${url.q.trim()}」的插件实例`
+                        : "当前筛选条件下没有匹配的插件实例"}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      onClick={clearGovernanceFilters}
+                    >
+                      清除筛选条件
+                    </Button>
+                  </div>
+                ) : (
+                  <Table containerClassName={listStyles.surface}>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>插件与身份</TableHead>
+                        <TableHead>扩展点 / 协议</TableHead>
+                        <TableHead>来源 / 运行方式</TableHead>
+                        <TableHead>状态与门禁</TableHead>
+                        <TableHead>能力与资源摘要</TableHead>
+                        <TableHead>开关</TableHead>
+                        <TableHead className="text-right">操作</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredGovernance.map((entry) => (
+                        <GovernanceTableRow
+                          key={entry.uid}
+                          entry={entry}
+                          runnerOwnsContainer={
+                            entry.extensionPoint === "inference" &&
+                            entry.runtimeKind === "container" &&
+                            Boolean(deployerStatusQ.data?.available) &&
+                            ownedContainerIds.has(entry.primaryId)
+                          }
+                          onOpenDetail={() => patchUrl({ detail: entry.uid })}
+                          onToggle={(checked) => handleToggleAdminEntry(entry, checked)}
+                          onContainerAction={(action) =>
+                            void handleManagedContainerAction(entry, action)
+                          }
+                          onRequestConfirm={(kind) => setConfirmState({ entry, kind })}
+                          onQuiesce={() => {
+                            void (async () => {
+                              try {
+                                await adminInferencePluginsApi.quiesce(
+                                  entry.primaryId,
+                                  entry.revision,
+                                );
+                                setQuiescedRevisions((prev) => ({
+                                  ...prev,
+                                  [entry.primaryId]: entry.revision,
+                                }));
+                                const msg = `插件「${entry.displayName}」已完成在途请求排空，现在可安全停止进程或永久退役`;
+                                setPoliteNotice(msg);
+                                pushToast({ msg, kind: "success" });
+                              } catch (err) {
+                                pushToast({
+                                  msg:
+                                    err instanceof Error ? err.message : "排空操作失败，请稍后重试",
+                                  kind: "error",
+                                });
+                              }
+                            })();
+                          }}
+                        />
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            )
           ) : (
             pluginsPanelContent
           )}

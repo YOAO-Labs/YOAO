@@ -22,7 +22,11 @@ import { Modal } from "@/components/ui/Modal";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
 import type { BackendExtensionPoint, StaticCatalogPluginManifest } from "./pluginMarketTypes";
-import { toDetectedPluginFiles } from "./remoteCatalogMerge";
+import {
+  buildLocalizedMarkdown,
+  inferFallbackDocLocale,
+  toDetectedPluginFiles,
+} from "./remoteCatalogMerge";
 import { URL_PLUGIN_QUICK_SAMPLES, resolveInitialUrlFromSlug } from "./urlPluginRegistry";
 
 export interface UrlPluginInstallModalProps {
@@ -64,6 +68,11 @@ export function toCustomThemePreference(
     base_appearance: baseAppearance,
     tokens: res.theme_tokens,
     readme_markdown: res.readme_markdown ?? "",
+    readme_markdown_zh_cn: res.readme_markdown_zh_cn ?? null,
+    readme_markdown_en: res.readme_markdown_en ?? null,
+    install_markdown: res.install_markdown ?? null,
+    install_markdown_zh_cn: res.install_markdown_zh_cn ?? null,
+    install_markdown_en: res.install_markdown_en ?? null,
     icon_data_url: res.icon_data_url ?? null,
   };
 }
@@ -76,6 +85,18 @@ export function toCatalogManifestFromUrl(
   if (m.extension_point === "theme") return null;
   const extPoint = m.extension_point as BackendExtensionPoint;
   const detectedFiles = toDetectedPluginFiles(res.files);
+  const customReadmeLocales = buildLocalizedMarkdown({
+    zhCn: res.readme_markdown_zh_cn,
+    en: res.readme_markdown_en,
+    fallback: res.readme_markdown,
+    fallbackLocale: inferFallbackDocLocale(res.files, "README"),
+  });
+  const customInstallLocales = buildLocalizedMarkdown({
+    zhCn: res.install_markdown_zh_cn,
+    en: res.install_markdown_en,
+    fallback: res.install_markdown,
+    fallbackLocale: inferFallbackDocLocale(res.files, "INSTALL"),
+  });
   return {
     catalogId: m.plugin_id,
     category: extPoint,
@@ -91,6 +112,8 @@ export function toCatalogManifestFromUrl(
     brandIconSrc: res.icon_data_url ?? undefined,
     installedFromUrl: res.source_url,
     customReadmeMarkdown: res.readme_markdown ?? undefined,
+    customReadmeLocales,
+    customInstallLocales,
     customContentHash: res.content_hash ?? undefined,
     customRawManifestJson: res.raw_manifest_json ?? undefined,
     remoteFiles: detectedFiles.length > 0 ? detectedFiles : undefined,
@@ -420,7 +443,8 @@ export function UrlPluginInstallModal({
               </div>
               <p id="plugin-url-hint" className="m-0 text-xs text-muted-foreground">
                 离线只读探测 <span className="font-mono text-foreground">manifest.json</span>、
-                <span className="font-mono text-foreground">README.md</span>{" "}
+                <span className="font-mono text-foreground">README.md</span>、
+                <span className="font-mono text-foreground">INSTALL.md</span>{" "}
                 与声明载荷文件，不执行远端脚本，也不立即连接后端或启动容器。
               </p>
 

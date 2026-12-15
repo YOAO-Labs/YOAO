@@ -76,18 +76,11 @@ export const NAV: Record<DestinationId, NavDestination> = {
     icon: "gauge",
     label: "我的绩效",
   },
-  plugins: { page: "plugins", path: "/plugins", icon: "box", label: "插件市场" },
+  plugins: { page: "plugins", path: "/plugins", icon: "puzzle", label: "插件市场" },
   settings: { page: "settings", path: "/settings", icon: "settings", label: "设置" },
 };
 
-export const ACCOUNT_DESTINATIONS = [
-  NAV.users,
-  NAV.audit,
-  NAV.adminHealth,
-  NAV.bugs,
-  NAV.plugins,
-  NAV.settings,
-];
+export const ACCOUNT_DESTINATIONS = [NAV.users, NAV.audit, NAV.adminHealth, NAV.bugs, NAV.settings];
 
 export interface SubNavItem {
   key: string;
@@ -257,8 +250,60 @@ export function getUsersNavigation(search = "") {
   return { label: NAV.users.label, tabs: USERS_TABS, selected, items };
 }
 
+export type PluginMarketSectionKey = "plugins" | "instances";
+
+export interface PluginMarketSectionMeta {
+  key: PluginMarketSectionKey;
+  label: string;
+  icon: IconName;
+}
+
+export function pluginMarketSectionPath(
+  section: PluginMarketSectionKey,
+  role: PlatformRole,
+): string {
+  if (section === "instances") {
+    if (role === "super_admin") return `${NAV.plugins.path}?tab=governance`;
+    if (role === "project_admin") return `${NAV.plugins.path}?tab=instances`;
+  }
+  return NAV.plugins.path;
+}
+
+export function getPluginMarketNavigation(role: PlatformRole, search = "") {
+  const sections: readonly PluginMarketSectionMeta[] =
+    role === "super_admin"
+      ? [
+          { key: "plugins", label: "插件", icon: "blocks" },
+          { key: "instances", label: "实例", icon: "shield" },
+        ]
+      : role === "project_admin"
+        ? [
+            { key: "plugins", label: "插件", icon: "blocks" },
+            { key: "instances", label: "实例", icon: "layers" },
+          ]
+        : [{ key: "plugins", label: "插件", icon: "blocks" }];
+  const params = new URLSearchParams(search);
+  const rawTab = params.get("tab");
+  const activeKey: PluginMarketSectionKey =
+    (role === "super_admin" && (rawTab === "governance" || rawTab === "instances")) ||
+    (role === "project_admin" && rawTab === "instances")
+      ? "instances"
+      : "plugins";
+  const selected = sections.find((item) => item.key === activeKey) ?? sections[0];
+  const hasSelectedPlugin = Boolean(params.get("plugin")?.trim());
+  const items: SubNavItem[] = sections.map((item) => ({
+    key: item.key,
+    label: item.label,
+    icon: item.icon,
+    to: pluginMarketSectionPath(item.key, role),
+    active: item.key === selected.key,
+    replace: false,
+  }));
+  return { label: NAV.plugins.label, sections, selected, items, hasSelectedPlugin };
+}
+
 export interface NavSection {
-  id: "workspace" | "ai" | "assets" | "analytics";
+  id: "workspace" | "ai" | "assets" | "analytics" | "plugins";
   icon: IconName;
   shortLabel: string;
   label: string;
@@ -296,6 +341,13 @@ export const navSectionsForRole = (role: PlatformRole): NavSection[] => [
     shortLabel: "分析",
     label: "绩效与分析",
     items: ["adminPeople", "adminAnalytics", "myPerformance"],
+  },
+  {
+    id: "plugins",
+    icon: "puzzle",
+    shortLabel: "插件",
+    label: "插件市场",
+    items: ["plugins"],
   },
 ];
 
@@ -518,8 +570,22 @@ export function buildSectionTreeItems({
   failedTotal: number;
   datasetId?: string;
 }): SidebarTreeItem[] {
-  const params = new URLSearchParams(search);
   const cleanPathname = pathname.replace(/\/+$/, "") || "/";
+  if (section.id === "plugins") {
+    const onPlugins = Boolean(matchPath({ path: NAV.plugins.path, end: false }, cleanPathname));
+    const pluginNav = getPluginMarketNavigation(role, onPlugins ? search : "");
+    return pluginNav.items.map((item) => ({
+      id: `plugins-${item.key}`,
+      label: item.label,
+      icon: item.icon,
+      to: item.to,
+      active: onPlugins && item.active,
+      allowReselect: onPlugins && pluginNav.hasSelectedPlugin,
+      replace: item.replace,
+    }));
+  }
+
+  const params = new URLSearchParams(search);
   const isSuperAdmin = role === "super_admin";
   const isEmployee = role === "employee";
 

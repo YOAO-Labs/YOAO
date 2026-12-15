@@ -28,7 +28,10 @@ from app.services.plugin_url_inspector import (
     MAX_MANIFEST_BYTES,
     MAX_README_BYTES,
     MAX_TOKENS_BYTES,
+    PLUGIN_DOC_SPECS,
+    append_detected_doc_files,
     contrast_ratio_hex,
+    decode_plugin_docs,
     loads_strict_json,
     sanitize_and_encode_icon,
     validate_extension_manifest_v1,
@@ -180,6 +183,11 @@ class RemoteCatalogPluginItemOut(BaseModel):
     content_hash: str
     icon_data_url: str | None = None
     readme_markdown: str = ""
+    readme_markdown_zh_cn: str | None = None
+    readme_markdown_en: str | None = None
+    install_markdown: str = ""
+    install_markdown_zh_cn: str | None = None
+    install_markdown_en: str | None = None
     raw_manifest_json: str | None = None
     artifact: str | None = None
     files: list[DetectedPluginFileOut] = Field(default_factory=list)
@@ -391,7 +399,7 @@ def _detect_pyproject_license(
 
 
 def _infer_inference_capabilities(readme_markdown: str, description: str) -> list[str]:
-    haystack = f"{description}\n{readme_markdown[:4096]}"
+    haystack = f"{description}\n{readme_markdown[:8196]}"
     capabilities: list[str] = ["inference"]
     for capability, pattern in _INFERENCE_CAPABILITY_SIGNALS:
         if pattern.search(haystack):
@@ -549,24 +557,21 @@ async def _safe_fetch_bytes(
         return 502, b""
 
 
-async def _fetch_readme_and_license(
+async def _fetch_docs_and_license(
     *,
     raw_base: str,
     rel_files: set[str],
     bytes_fetcher: BytesFetcher,
-) -> tuple[str | None, bytes | None, bytes | None]:
-    readme_path: str | None = None
-    readme_bytes: bytes | None = None
-    for candidate in ("README.zh-CN.md", "README.md"):
-        if candidate not in rel_files:
+) -> tuple[dict[str, bytes], bytes | None]:
+    docs_bytes: dict[str, bytes] = {}
+    for doc_spec in PLUGIN_DOC_SPECS:
+        if doc_spec.filename not in rel_files:
             continue
         code, body = await _safe_fetch_bytes(
-            bytes_fetcher, f"{raw_base}/{candidate}", MAX_README_BYTES
+            bytes_fetcher, f"{raw_base}/{doc_spec.filename}", MAX_README_BYTES
         )
         if code == 200 and body:
-            readme_path = candidate
-            readme_bytes = body
-            break
+            docs_bytes[doc_spec.filename] = body
 
     license_bytes: bytes | None = None
     if "LICENSE" in rel_files:
@@ -576,7 +581,7 @@ async def _fetch_readme_and_license(
         if l_code == 200 and l_body:
             license_bytes = l_body
 
-    return readme_path, readme_bytes, license_bytes
+    return docs_bytes, license_bytes
 
 
 async def _fetch_and_sanitize_icon(
@@ -680,12 +685,11 @@ async def _sync_single_plugin(
         raw_manifest_json: str | None = None
         artifact: str | None = None
 
-        readme_path, readme_bytes, license_bytes = await _fetch_readme_and_license(
+        docs_bytes, license_bytes = await _fetch_docs_and_license(
             raw_base=raw_base, rel_files=rel_files, bytes_fetcher=bytes_fetcher
         )
-        readme_markdown = (
-            readme_bytes.decode("utf-8", errors="replace") if readme_bytes else ""
-        )
+        docs = decode_plugin_docs(docs_bytes)
+        readme_markdown = docs.primary_readme
 
         if has_manifest:
             m_code, manifest_bytes = await _safe_fetch_bytes(
@@ -819,8 +823,13 @@ async def _sync_single_plugin(
             display_name = readme_title or pkg_name
             publisher = "YOAO Official"
             summary = readme_intro or pyproject_desc or display_name
+            capability_readme = (
+                f"{readme_markdown[:4096]}\n{docs.readme_en[:4096]}"
+                if docs.readme_en and docs.readme_en != readme_markdown
+                else readme_markdown[:4096]
+            )
             capabilities = _infer_inference_capabilities(
-                readme_markdown, pyproject_desc
+                capability_readme, pyproject_desc
             )
             homepage = default_homepage
             match_plugin_ids = _dedupe_strings([slug, f"yoao.{slug}"])
@@ -837,29 +846,11 @@ async def _sync_single_plugin(
                 )
             )
 
-        if readme_path is not None and readme_bytes is not None:
-            hashed_files[readme_path] = readme_bytes
-            files.append(
-                DetectedPluginFileOut(
-                    path=readme_path,
-                    role_label="详情页说明文档",
-                    required=False,
-                    status="valid",
-                    size_bytes=len(readme_bytes),
-                    detail="UTF-8 Markdown，将在详情页通过安全 AST 渲染（剥离原始 HTML）",
-                )
-            )
-        else:
-            files.append(
-                DetectedPluginFileOut(
-                    path="README.md",
-                    role_label="详情页说明文档",
-                    required=False,
-                    status="missing",
-                    size_bytes=0,
-                    detail="仓库未提供 README.zh-CN.md 或 README.md，将使用清单摘要展示",
-                )
-            )
+        for doc_spec in PLUGIN_DOC_SPECS:
+            doc_bytes = docs_bytes.get(doc_spec.filename)
+            if doc_bytes is not None:
+                hashed_files[doc_spec.filename] = doc_bytes
+        append_detected_doc_files(files, docs_bytes)
 
         if license_bytes is not None:
             hashed_files["LICENSE"] = license_bytes
@@ -904,6 +895,11 @@ async def _sync_single_plugin(
                 content_hash=content_hash,
                 icon_data_url=icon_data_url,
                 readme_markdown=readme_markdown,
+                readme_markdown_zh_cn=docs.readme_zh_cn,
+                readme_markdown_en=docs.readme_en,
+                install_markdown=docs.primary_install or "",
+                install_markdown_zh_cn=docs.install_zh_cn,
+                install_markdown_en=docs.install_en,
                 raw_manifest_json=raw_manifest_json,
                 artifact=artifact,
                 files=files,

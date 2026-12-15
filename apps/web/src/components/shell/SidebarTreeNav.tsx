@@ -44,6 +44,7 @@ export interface SidebarTreeItem {
   icon?: IconName;
   to: string;
   active: boolean;
+  allowReselect?: boolean;
   replace?: boolean;
   external?: boolean;
   testId?: string;
@@ -260,12 +261,10 @@ export function SidebarTreeNav({
                 aria-current={item.active ? "page" : undefined}
                 onClick={(event) => {
                   if (!isPlainLeftClick(event)) return;
-                  if (item.active) {
+                  if (item.active && !item.allowReselect) {
                     event.preventDefault();
-                    onDismiss?.();
-                  } else {
-                    onDismiss?.();
                   }
+                  onDismiss?.();
                 }}
                 className={cn(SIDEBAR_PARENT_ROW_CLASS, "w-full", item.active && ROW_ACTIVE_CLASS)}
               >

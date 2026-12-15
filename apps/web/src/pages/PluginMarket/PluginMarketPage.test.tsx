@@ -131,14 +131,20 @@ describe("PluginMarketPage", () => {
 
     const card = await screen.findByText("Gruvbox");
     expect(card).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).toBeNull();
     expect(screen.queryByRole("tab", { name: /实例/ })).toBeNull();
+    const pageHeader = screen
+      .getByRole("heading", { name: "插件市场" })
+      .closest("header") as HTMLElement;
+    expect(within(pageHeader).getByText("插件")).toBeInTheDocument();
 
     fireEvent.click(card);
 
     await waitFor(() => {
       expect(screen.getByText("README 文档")).toBeTruthy();
     });
-    expect(screen.getByText(/yoao\.theme\.gruvbox/)).toBeTruthy();
+    expect(screen.getAllByText(/yoao\.theme\.gruvbox/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("heading", { name: "Gruvbox Retro 主题插件" })).toBeInTheDocument();
   });
 
   it("persists personal theme selection via authApi.updatePreferences and injects dual-mode theme CSS", async () => {
@@ -247,7 +253,12 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?tab=governance");
 
-    expect(await screen.findByRole("tab", { name: /实例/ })).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).toBeNull();
+    const pageHeader = (await screen.findByRole("heading", { name: "插件市场" })).closest(
+      "header",
+    ) as HTMLElement;
+    expect(within(pageHeader).getByText("实例")).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "全部扩展点" })).toBeInTheDocument();
     expect(await screen.findByText(/trainer service down/)).toBeTruthy();
   });
 
@@ -619,7 +630,11 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins?tab=instances");
 
-    expect(await screen.findByRole("tab", { name: /实例/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).not.toBeInTheDocument();
+    const pageHeader = (await screen.findByRole("heading", { name: "插件市场" })).closest(
+      "header",
+    ) as HTMLElement;
+    expect(within(pageHeader).getByText("实例")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /平台实例治理/ })).not.toBeInTheDocument();
     expect(await screen.findByText(/等待超级管理员完成断网冒烟资格核验/)).toBeInTheDocument();
 
@@ -629,10 +644,15 @@ describe("PluginMarketPage", () => {
     });
   });
 
-  it("hides deployed instances tab from employee role", async () => {
+  it("hides deployed instances view from employee role", async () => {
     renderMarket("/plugins?tab=instances");
     expect(await screen.findByRole("radio", { name: /插件目录/ })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /实例/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).not.toBeInTheDocument();
+    const pageHeader = screen
+      .getByRole("heading", { name: "插件市场" })
+      .closest("header") as HTMLElement;
+    expect(within(pageHeader).getByText("插件")).toBeInTheDocument();
+    expect(within(pageHeader).queryByText("实例")).not.toBeInTheDocument();
   });
 
   it("allows super_admin to submit container plugin deployment and poll job progress", async () => {
@@ -1601,11 +1621,17 @@ describe("PluginMarketPage", () => {
 
     renderMarket("/plugins");
 
-    const syncBtn = await screen.findByRole("button", { name: /从仓库更新/ });
+    const syncBtn = await screen.findByRole("button", { name: /^更新$/ });
     fireEvent.click(syncBtn);
 
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("YOAO-Plugins@abc1234")).toBeInTheDocument();
+    const officialHeading = await screen.findByRole("heading", { name: "官方插件" });
+    const officialSection = officialHeading.closest("section") as HTMLElement;
+    const pageHeader = screen
+      .getByRole("heading", { name: "插件市场" })
+      .closest("header") as HTMLElement;
+    expect(within(officialSection).getByText("YOAO-Plugins@abc1234")).toBeInTheDocument();
+    expect(within(pageHeader).queryByText("YOAO-Plugins@abc1234")).not.toBeInTheDocument();
     expect(await screen.findByText("Solarized")).toBeInTheDocument();
     expect(screen.getByText("CVAT 快捷键")).toBeInTheDocument();
     expect(toastSpy).toHaveBeenCalledWith(expect.stringContaining("abc1234"), expect.anything());
@@ -1929,7 +1955,7 @@ describe("PluginMarketPage", () => {
     await waitFor(() => expect(healthSpy).toHaveBeenCalledWith("reg-libreyolo-1"));
   });
 
-  it("uses 插件/实例 top tabs, 插件目录/已启用 segmented control, category filter inside FilterPanel, and splits 官方插件 vs 第三方插件", async () => {
+  it("renders sidebar-driven 插件/实例 views without top-level tabs, keeps 插件目录/已启用 segmented control, category filter inside FilterPanel, and splits 官方插件 vs 第三方插件", async () => {
     useAuthStore.setState({
       user: {
         id: "u-admin-layout",
@@ -1993,15 +2019,15 @@ describe("PluginMarketPage", () => {
     ]);
 
     const user = userEvent.setup();
-    renderMarket("/plugins");
+    const { unmount } = renderMarket("/plugins");
 
     const officialHeading = await screen.findByRole("heading", { name: "官方插件" });
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
-      expect.stringMatching(/^插件\d+$/),
-      expect.stringMatching(/^实例/),
-    ]);
-    expect(screen.queryByRole("tab", { name: /我的已启用|平台实例治理/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    const catalogHeader = screen
+      .getByRole("heading", { name: "插件市场" })
+      .closest("header") as HTMLElement;
+    expect(within(catalogHeader).getByText("插件")).toBeInTheDocument();
 
     const catalogRadio = screen.getByRole("radio", { name: /插件目录/ });
     const enabledRadio = screen.getByRole("radio", { name: /已启用/ });
@@ -2034,8 +2060,14 @@ describe("PluginMarketPage", () => {
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.queryByText("Sunset 自定义主题")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: /实例/ }));
+    unmount();
+    renderMarket("/plugins?tab=governance");
     expect(await screen.findByRole("radio", { name: "全部扩展点" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "插件市场视图" })).not.toBeInTheDocument();
+    const instancesHeader = screen
+      .getByRole("heading", { name: "插件市场" })
+      .closest("header") as HTMLElement;
+    expect(within(instancesHeader).getByText("实例")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "官方插件" })).not.toBeInTheDocument();
   });
 
@@ -2059,5 +2091,487 @@ describe("PluginMarketPage", () => {
     } finally {
       workspaceMain.remove();
     }
+  });
+
+  it("updates both official repository and remote third-party plugins in one click and isolates partial failures", async () => {
+    useAuthStore.setState({
+      user: {
+        id: "u-admin-combined-update",
+        username: "admin",
+        display_name: "超级管理员",
+        email: "admin@example.com",
+        role: "super_admin",
+        is_active: true,
+        permissions: [],
+      } as never,
+    });
+
+    vi.spyOn(authApi, "getPreferences").mockResolvedValue({
+      ui: {
+        active_theme_plugin: "acme.theme.sunset",
+        installed_frontend_plugins: ["acme.theme.sunset"],
+        custom_url_plugins: [
+          {
+            plugin_id: "acme.theme.sunset",
+            display_name: "Sunset 旧版主题",
+            version: "1.0.0",
+            publisher: "Acme Studio",
+            license: "MIT",
+            summary: "旧版第三方主题",
+            source_url: "https://example.com/sunset",
+            content_hash: "11111111111111111111111111111111",
+            base_appearance: "dark",
+            tokens: {
+              "--sc-background": "#121212",
+              "--sc-card": "#1c1c1c",
+              "--sc-foreground": "#f3f4f6",
+              "--sc-muted-foreground": "#9ca3af",
+              "--sc-input": "#374151",
+            },
+          },
+        ],
+      },
+    } as never);
+
+    window.localStorage.setItem(
+      "yoao:plugin-market:custom-catalog:v1",
+      JSON.stringify([
+        {
+          catalogId: "acme.labelme",
+          category: "format_adapter",
+          scopeTier: "project",
+          displayName: "Acme LabelMe",
+          version: "1.0.0",
+          publisher: "Acme",
+          license: "MIT",
+          sourceTier: "third_party",
+          summary: "旧版适配器",
+          capabilities: ["import"],
+          homepage: "https://example.com/labelme",
+          installedFromUrl: "https://example.com/labelme",
+          backendBinding: {
+            extensionPoint: "format_adapter",
+            matchPluginIds: ["acme.labelme"],
+            supportsWebDirectRegistration: true,
+          },
+        },
+        {
+          catalogId: "acme.broken",
+          category: "format_adapter",
+          scopeTier: "project",
+          displayName: "Broken Adapter",
+          version: "1.0.0",
+          publisher: "Acme",
+          license: "MIT",
+          sourceTier: "third_party",
+          summary: "无法连通的第三方适配器",
+          capabilities: ["import"],
+          homepage: "https://example.com/broken",
+          installedFromUrl: "https://example.com/broken",
+          backendBinding: {
+            extensionPoint: "format_adapter",
+            matchPluginIds: ["acme.broken"],
+            supportsWebDirectRegistration: true,
+          },
+        },
+        {
+          catalogId: "acme.manual",
+          category: "format_adapter",
+          scopeTier: "project",
+          displayName: "Manual Adapter",
+          version: "1.0.0",
+          publisher: "Acme",
+          license: "MIT",
+          sourceTier: "third_party",
+          summary: "手动录入不走远端刷新",
+          capabilities: ["import"],
+          installedFromUrl: "manual://acme.manual",
+          backendBinding: {
+            extensionPoint: "format_adapter",
+            matchPluginIds: ["acme.manual"],
+            supportsWebDirectRegistration: true,
+          },
+        },
+      ]),
+    );
+
+    const warnSpy = vi.spyOn(toast, "warning");
+    const syncSpy = vi.spyOn(pluginsApi, "syncRemoteCatalog").mockResolvedValue({
+      source_repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      commit_sha: "def56781234567890",
+      synced_at: "2026-12-15T04:00:00Z",
+      cached: true,
+      added_ids: [],
+      updated_ids: ["libreyolo"],
+      removed_ids: [],
+      unchanged_count: 14,
+      warnings: [],
+      items: [],
+    });
+
+    const inspectSpy = vi.spyOn(pluginsApi, "inspectUrl").mockImplementation(async (sourceUrl) => {
+      if (sourceUrl === "https://example.com/sunset") {
+        return {
+          ok: true,
+          source_url: sourceUrl,
+          normalized_source: `${sourceUrl}/manifest.json`,
+          content_hash: "22222222222222222222222222222222",
+          needs_approval: false,
+          grants: [],
+          files: [],
+          manifest: {
+            manifest_schema: "yoao-extension-manifest/v1",
+            plugin_id: "acme.theme.sunset",
+            display_name: "Sunset 新版主题",
+            version: "2.0.0",
+            extension_point: "theme",
+            protocol_version: "yoao-theme/v1",
+            capabilities: ["ui.theme.tokens"],
+            publisher: "Acme Studio",
+            license: "MIT",
+            description: "升级后的第三方主题",
+          },
+          readme_markdown: "# Sunset v2",
+          theme_tokens: {
+            dark: {
+              "--sc-background": "#101010",
+              "--sc-card": "#1b1b1b",
+              "--sc-foreground": "#f8fafc",
+              "--sc-muted-foreground": "#94a3b8",
+              "--sc-input": "#334155",
+            },
+          },
+        };
+      }
+      if (sourceUrl === "https://example.com/labelme") {
+        return {
+          ok: true,
+          source_url: sourceUrl,
+          normalized_source: `${sourceUrl}/manifest.json`,
+          content_hash: "33333333333333333333333333333333",
+          needs_approval: true,
+          grants: [],
+          files: [],
+          manifest: {
+            manifest_schema: "yoao-extension-manifest/v1",
+            plugin_id: "acme.labelme",
+            display_name: "Acme LabelMe v2",
+            version: "2.1.0",
+            extension_point: "format_adapter",
+            protocol_version: "yoao-format-adapter/v1",
+            capabilities: ["import", "export"],
+            publisher: "Acme",
+            license: "MIT",
+            description: "升级后的适配器",
+            homepage: sourceUrl,
+          },
+          readme_markdown: "# Acme LabelMe v2",
+          raw_manifest_json: '{"plugin_id":"acme.labelme","version":"2.1.0"}',
+        };
+      }
+      throw new Error("远端源连接超时");
+    });
+
+    renderMarket("/plugins");
+
+    expect(await screen.findByText("Sunset 旧版主题")).toBeInTheDocument();
+    expect(screen.getByText("Acme LabelMe")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^更新$/ }));
+
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(inspectSpy).toHaveBeenCalledTimes(3));
+    expect(inspectSpy).toHaveBeenCalledWith("https://example.com/sunset");
+    expect(inspectSpy).toHaveBeenCalledWith("https://example.com/labelme");
+    expect(inspectSpy).toHaveBeenCalledWith("https://example.com/broken");
+    expect(inspectSpy).not.toHaveBeenCalledWith("manual://acme.manual");
+
+    expect(await screen.findByText("YOAO-Plugins@def5678")).toBeInTheDocument();
+    expect(await screen.findByText("Sunset 新版主题")).toBeInTheDocument();
+    expect(await screen.findByText("Acme LabelMe v2")).toBeInTheDocument();
+    expect(authApi.updatePreferences).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("第三方插件更新 2/3"),
+      expect.objectContaining({ description: expect.stringContaining("Broken Adapter") }),
+    );
+  });
+
+  it("allows employee to click 更新 without calling admin-only syncRemoteCatalog", async () => {
+    vi.spyOn(authApi, "getPreferences").mockResolvedValue({
+      ui: {
+        active_theme_plugin: null,
+        installed_frontend_plugins: [],
+        custom_url_plugins: [
+          {
+            plugin_id: "acme.theme.moss",
+            display_name: "Moss 旧版",
+            version: "1.0.0",
+            publisher: "Acme",
+            license: "MIT",
+            summary: "旧版个人主题",
+            source_url: "https://example.com/moss",
+            content_hash: "44444444444444444444444444444444",
+            base_appearance: "dark",
+            tokens: {
+              "--sc-background": "#121212",
+              "--sc-card": "#1c1c1c",
+              "--sc-foreground": "#f3f4f6",
+              "--sc-muted-foreground": "#9ca3af",
+              "--sc-input": "#374151",
+            },
+          },
+        ],
+      },
+    } as never);
+
+    const syncSpy = vi.spyOn(pluginsApi, "syncRemoteCatalog");
+    const getCatalogSpy = vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
+      source_repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      commit_sha: "cafe123999",
+      synced_at: "2026-12-15T05:00:00Z",
+      cached: true,
+      items: [],
+      warnings: [],
+    });
+    const inspectSpy = vi.spyOn(pluginsApi, "inspectUrl").mockResolvedValue({
+      ok: true,
+      source_url: "https://example.com/moss",
+      normalized_source: "https://example.com/moss/manifest.json",
+      content_hash: "55555555555555555555555555555555",
+      needs_approval: false,
+      grants: [],
+      files: [],
+      manifest: {
+        manifest_schema: "yoao-extension-manifest/v1",
+        plugin_id: "acme.theme.moss",
+        display_name: "Moss 新版",
+        version: "1.2.0",
+        extension_point: "theme",
+        protocol_version: "yoao-theme/v1",
+        capabilities: ["ui.theme.tokens"],
+        publisher: "Acme",
+        license: "MIT",
+        description: "升级后的个人主题",
+      },
+      readme_markdown: "# Moss v1.2",
+      theme_tokens: {
+        dark: {
+          "--sc-background": "#101614",
+          "--sc-card": "#18221e",
+          "--sc-foreground": "#f1f5f9",
+          "--sc-muted-foreground": "#94a3b8",
+          "--sc-input": "#334155",
+        },
+      },
+    });
+
+    renderMarket("/plugins");
+
+    expect(await screen.findByText("Moss 旧版")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^更新$/ }));
+
+    await waitFor(() => expect(inspectSpy).toHaveBeenCalledWith("https://example.com/moss"));
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(getCatalogSpy).toHaveBeenCalled();
+    expect(await screen.findByText("Moss 新版")).toBeInTheDocument();
+  });
+
+  it("switches between Chinese and English README and INSTALL docs via toggle and inline links", async () => {
+    renderMarket("/plugins?plugin=yoao.theme.github");
+
+    expect(await screen.findByText("README.zh-CN.md")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "GitHub Primer 主题插件" })).toBeInTheDocument();
+    const licenseLink = screen.getByRole("link", { name: "MIT" });
+    expect(licenseLink).toHaveAttribute(
+      "href",
+      "https://github.com/YOAO-Labs/YOAO-Plugins/blob/main/LICENSE",
+    );
+
+    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
+
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "GitHub Primer Theme Plugin" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
+    expect(await screen.findByText("INSTALL.md")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "GitHub Primer Theme Installation" }),
+    ).toBeInTheDocument();
+
+    const installLocaleGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(within(installLocaleGroup).getByRole("radio", { name: "简体中文" }));
+    expect(await screen.findByText("INSTALL.zh-CN.md")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "GitHub Primer 主题安装与启用" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "插件介绍" }));
+    expect(await screen.findByText("README.zh-CN.md")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "GitHub Primer 主题插件" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "English" }));
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Installation Guide" }));
+    expect(await screen.findByText("INSTALL.md")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "GitHub Primer Theme Installation" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders synced remote bilingual README and INSTALL verbatim with pinned commit links", async () => {
+    vi.spyOn(pluginsApi, "getRemoteCatalog").mockResolvedValue({
+      source_repo: "YOAO-Labs/YOAO-Plugins",
+      ref: "main",
+      commit_sha: "abc1234567890def",
+      synced_at: "2026-12-15T06:00:00Z",
+      cached: true,
+      warnings: [],
+      items: [
+        {
+          catalog_id: "libreyolo",
+          category: "inference",
+          extension_point: "inference",
+          scope_tier: "project",
+          display_name: "LibreYOLO",
+          version: "1.6.0",
+          publisher: "YOAO Official",
+          license: "MIT",
+          source_tier: "official",
+          summary: "Native LibreYOLO inference plugin.",
+          capabilities: ["detection"],
+          homepage:
+            "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/libreyolo",
+          source_url:
+            "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/inference/libreyolo",
+          repo_path: "plugins/inference/libreyolo",
+          commit_sha: "abc1234567890def",
+          content_hash: "deadbeef1234567890",
+          icon_data_url: null,
+          readme_markdown:
+            "# LibreYOLO 推理插件\n\n[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)\n\n中文介绍正文。\n\n采用 [MIT](../../../LICENSE)。",
+          readme_markdown_zh_cn:
+            "# LibreYOLO 推理插件\n\n[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)\n\n中文介绍正文。\n\n采用 [MIT](../../../LICENSE)。",
+          readme_markdown_en:
+            "# LibreYOLO Inference Plugin\n\nEnglish | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)\n\nEnglish overview body.\n\nLicensed under [MIT](../../../LICENSE).",
+          install_markdown:
+            "# LibreYOLO 安装指南\n\n[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)\n\n中文安装步骤。",
+          install_markdown_zh_cn:
+            "# LibreYOLO 安装指南\n\n[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)\n\n中文安装步骤。",
+          install_markdown_en:
+            "# LibreYOLO Installation\n\nEnglish | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)\n\nEnglish install steps.",
+          raw_manifest_json: null,
+          artifact: null,
+          files: [
+            {
+              path: "README.zh-CN.md",
+              role_label: "中文介绍文档",
+              required: false,
+              status: "valid",
+              size_bytes: 96,
+              detail: "UTF-8",
+            },
+            {
+              path: "README.md",
+              role_label: "英文介绍文档",
+              required: false,
+              status: "valid",
+              size_bytes: 112,
+              detail: "UTF-8",
+            },
+            {
+              path: "INSTALL.zh-CN.md",
+              role_label: "中文安装文档",
+              required: false,
+              status: "valid",
+              size_bytes: 80,
+              detail: "UTF-8",
+            },
+            {
+              path: "INSTALL.md",
+              role_label: "英文安装文档",
+              required: false,
+              status: "valid",
+              size_bytes: 88,
+              detail: "UTF-8",
+            },
+          ],
+          theme_tokens: null,
+          match_plugin_ids: ["libreyolo"],
+        },
+      ],
+    });
+
+    renderMarket("/plugins?plugin=libreyolo");
+
+    expect(await screen.findByText("中文介绍正文。")).toBeInTheDocument();
+    expect(screen.getByText("README.zh-CN.md")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "MIT" })).toHaveAttribute(
+      "href",
+      "https://github.com/YOAO-Labs/YOAO-Plugins/blob/abc1234567890def/LICENSE",
+    );
+
+    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
+    expect(await screen.findByText("English overview body.")).toBeInTheDocument();
+    expect(screen.getByText("README.md")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
+    expect(await screen.findByText("English install steps.")).toBeInTheDocument();
+    expect(screen.getByText("INSTALL.md")).toBeInTheDocument();
+
+    const installLocaleGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(within(installLocaleGroup).getByRole("radio", { name: "简体中文" }));
+    expect(await screen.findByText("中文安装步骤。")).toBeInTheDocument();
+    expect(screen.getByText("INSTALL.zh-CN.md")).toBeInTheDocument();
+  });
+
+  it("supports bilingual README and shows actionable empty state when third-party plugin lacks INSTALL docs", async () => {
+    vi.spyOn(authApi, "getPreferences").mockResolvedValue({
+      ui: {
+        active_theme_plugin: null,
+        installed_frontend_plugins: [],
+        custom_url_plugins: [
+          {
+            plugin_id: "acme.theme.bilingual",
+            display_name: "双语主题",
+            version: "1.0.0",
+            publisher: "Acme",
+            license: "MIT",
+            description: "双语第三方主题",
+            source_url: "https://github.com/acme/yoao-theme-bilingual",
+            content_hash: "88888888888888888888888888888888",
+            base_appearance: "dark",
+            tokens: {
+              dark: {
+                "--sc-background": "#121212",
+                "--sc-card": "#1c1c1c",
+                "--sc-foreground": "#f3f4f6",
+                "--sc-muted-foreground": "#9ca3af",
+                "--sc-input": "#374151",
+              },
+            },
+            readme_markdown: "# 双语主题\n\n中文说明。",
+            readme_markdown_zh_cn: "# 双语主题\n\n中文说明。",
+            readme_markdown_en: "# Bilingual Theme\n\nEnglish description.",
+          },
+        ],
+      },
+    } as never);
+
+    renderMarket("/plugins?plugin=acme.theme.bilingual");
+
+    expect(await screen.findByText("中文说明。")).toBeInTheDocument();
+    const localeGroup = screen.getByRole("radiogroup", { name: "文档语言" });
+    fireEvent.click(within(localeGroup).getByRole("radio", { name: "English" }));
+    expect(await screen.findByText("English description.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /安装文档/ }));
+    expect(await screen.findByText("当前版本尚未包含独立的安装文档")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /前往部署与启动/ }));
+    expect(await screen.findByText("个人主题开关与 WCAG 2.2 对比度实测")).toBeInTheDocument();
   });
 });

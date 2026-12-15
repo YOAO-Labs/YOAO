@@ -92,6 +92,7 @@ export interface AppMotionRuntime {
   ChartPieIcon: ComponentType<AnimatedIconProps>;
   HouseIcon: ComponentType<AnimatedIconProps>;
   LayoutGridIcon: ComponentType<AnimatedIconProps>;
+  PuzzleIcon: ComponentType<AnimatedIconProps>;
   RefreshCwIcon: ComponentType<AnimatedIconProps>;
   SettingsIcon: ComponentType<AnimatedIconProps>;
   CheckIcon: ComponentType<AnimatedIconProps>;

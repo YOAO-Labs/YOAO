@@ -66,6 +66,11 @@ export interface RemoteCatalogPluginItemOut {
   content_hash: string;
   icon_data_url: string | null;
   readme_markdown: string;
+  readme_markdown_zh_cn?: string | null;
+  readme_markdown_en?: string | null;
+  install_markdown?: string;
+  install_markdown_zh_cn?: string | null;
+  install_markdown_en?: string | null;
   raw_manifest_json: string | null;
   artifact: string | null;
   files: DetectedPluginFileOut[];

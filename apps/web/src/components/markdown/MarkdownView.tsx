@@ -7,6 +7,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -32,6 +34,8 @@ export interface MarkdownViewProps {
   resolveImage?: MarkdownImageResolver;
   imageScope?: string;
   modalContainerRef?: RefObject<HTMLElement | null>;
+  resolveHref?: (href: string) => string;
+  onLinkClick?: (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 type ImageStatus = "loading" | "ready" | "unavailable";
@@ -76,7 +80,38 @@ interface MarkdownAstNode {
   children?: MarkdownAstNode[];
 }
 
+interface MarkdownLinkHandlers {
+  resolveHref?: (href: string) => string;
+  onLinkClick?: (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
+}
+
 const MarkdownLinkContext = createContext(false);
+const MarkdownLinkHandlersContext = createContext<MarkdownLinkHandlers>({});
+
+function MarkdownAnchor({
+  href,
+  children,
+  onClick,
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement>) {
+  const { resolveHref, onLinkClick } = useContext(MarkdownLinkHandlersContext);
+  const resolvedHref = href && resolveHref ? resolveHref(href) : href;
+  return (
+    <a
+      href={resolvedHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={styles.link}
+      onClick={(event) => {
+        onClick?.(event);
+        if (href && onLinkClick) onLinkClick(href, event);
+      }}
+      {...props}
+    >
+      <MarkdownLinkContext.Provider value={true}>{children}</MarkdownLinkContext.Provider>
+    </a>
+  );
+}
 
 function isGuideAssetSource(src: string): boolean {
   return src.startsWith("guide-asset:");
@@ -478,6 +513,8 @@ export function MarkdownView({
   resolveImage,
   imageScope,
   modalContainerRef,
+  resolveHref,
+  onLinkClick,
 }: MarkdownViewProps) {
   const [enlargedImage, setEnlargedImage] = useState<EnlargedImage | null>(null);
   const imageCacheRef = useRef<Map<string, ResolvedImage>>(new Map());
@@ -579,10 +616,8 @@ export function MarkdownView({
           {children}
         </p>
       ),
-      a: ({ href, children, node: _node, ...props }) => (
-        <a href={href} target="_blank" rel="noopener noreferrer" className={styles.link} {...props}>
-          <MarkdownLinkContext.Provider value={true}>{children}</MarkdownLinkContext.Provider>
-        </a>
+      a: ({ children, node: _node, ...props }) => (
+        <MarkdownAnchor {...props}>{children}</MarkdownAnchor>
       ),
       strong: ({ children, node: _node, ...props }) => (
         <strong className={styles.strong} {...props}>
@@ -657,17 +692,24 @@ export function MarkdownView({
     [imageScope, onEnlarge, scopedResolveImage],
   );
 
+  const linkHandlers = useMemo<MarkdownLinkHandlers>(
+    () => ({ resolveHref, onLinkClick }),
+    [onLinkClick, resolveHref],
+  );
+
   return (
     <>
       <div className={styles.root} data-compact={compact ? "true" : undefined}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, preserveGuideAssetSources]}
-          skipHtml
-          urlTransform={createUrlTransform(scopedResolveImage)}
-          components={components}
-        >
-          {content}
-        </ReactMarkdown>
+        <MarkdownLinkHandlersContext.Provider value={linkHandlers}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, preserveGuideAssetSources]}
+            skipHtml
+            urlTransform={createUrlTransform(scopedResolveImage)}
+            components={components}
+          >
+            {content}
+          </ReactMarkdown>
+        </MarkdownLinkHandlersContext.Provider>
       </div>
       <Modal
         open={visibleEnlargedImage !== null}

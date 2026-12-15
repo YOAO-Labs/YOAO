@@ -237,6 +237,13 @@ export interface WorkbenchPresetPayload {
   commonShortcuts: ShortcutOverrideBucket;
 }
 
+export type PluginDocLocale = "zh-CN" | "en";
+
+export interface LocalizedPluginMarkdown {
+  zhCn?: string;
+  en?: string;
+}
+
 export type StaticCatalogPluginManifest =
   | {
       catalogId: string;
@@ -253,6 +260,8 @@ export type StaticCatalogPluginManifest =
       brandIconSrc?: string;
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
+      customReadmeLocales?: LocalizedPluginMarkdown;
+      customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
       remoteSourceUrl?: string;
@@ -276,6 +285,8 @@ export type StaticCatalogPluginManifest =
       brandIconSrc?: string;
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
+      customReadmeLocales?: LocalizedPluginMarkdown;
+      customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
       remoteSourceUrl?: string;
@@ -299,6 +310,8 @@ export type StaticCatalogPluginManifest =
       brandIconSrc?: string;
       installedFromUrl?: string;
       customReadmeMarkdown?: string;
+      customReadmeLocales?: LocalizedPluginMarkdown;
+      customInstallLocales?: LocalizedPluginMarkdown;
       customContentHash?: string;
       customRawManifestJson?: string;
       remoteSourceUrl?: string;
@@ -342,6 +355,8 @@ export interface PluginPackageInspection {
   files: readonly DetectedPluginFile[];
   rawManifestJson: string;
   readmeMarkdown: string;
+  readmeLocales: LocalizedPluginMarkdown;
+  installLocales: LocalizedPluginMarkdown;
 }
 
 export type UrlPluginInspectionOutcome =
@@ -724,7 +739,7 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginCatalogView = "catalog" | "enabled";
-export type PluginDetailTab = "readme" | "manifest" | "setup";
+export type PluginDetailTab = "readme" | "install" | "manifest" | "setup";
 export type CatalogCategoryFilter = "all" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
 export type SourceTierFilter = "all" | PluginSourceTier;
@@ -769,7 +784,7 @@ export const PLUGIN_MARKET_URL_DEFAULTS: PluginMarketUrlState = {
 
 const VALID_TABS: readonly PluginMarketTab[] = ["catalog", "mine", "instances", "governance"];
 const VALID_CATALOG_VIEWS: readonly PluginCatalogView[] = ["catalog", "enabled"];
-const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "manifest", "setup"];
+const VALID_DETAIL_TABS: readonly PluginDetailTab[] = ["readme", "install", "manifest", "setup"];
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
   "ui_theme",

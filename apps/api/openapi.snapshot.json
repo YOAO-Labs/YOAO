@@ -12103,6 +12103,42 @@
             ],
             "title": "Icon Data Url"
           },
+          "install_markdown": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown"
+          },
+          "install_markdown_en": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown En"
+          },
+          "install_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown Zh Cn"
+          },
           "license": {
             "maxLength": 64,
             "minLength": 1,
@@ -12127,6 +12163,30 @@
             "maxLength": 65536,
             "title": "Readme Markdown",
             "type": "string"
+          },
+          "readme_markdown_en": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown En"
+          },
+          "readme_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown Zh Cn"
           },
           "source_url": {
             "maxLength": 512,
@@ -41478,6 +41538,39 @@
             ],
             "title": "Icon Data Url"
           },
+          "install_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown"
+          },
+          "install_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown En"
+          },
+          "install_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown Zh Cn"
+          },
           "manifest": {
             "anyOf": [
               {
@@ -41551,6 +41644,28 @@
               }
             ],
             "title": "Readme Markdown"
+          },
+          "readme_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown En"
+          },
+          "readme_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown Zh Cn"
           },
           "recovery_hint": {
             "anyOf": [
@@ -50580,6 +50695,33 @@
             ],
             "title": "Icon Data Url"
           },
+          "install_markdown": {
+            "default": "",
+            "title": "Install Markdown",
+            "type": "string"
+          },
+          "install_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown En"
+          },
+          "install_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Markdown Zh Cn"
+          },
           "license": {
             "title": "License",
             "type": "string"
@@ -50610,6 +50752,28 @@
             "default": "",
             "title": "Readme Markdown",
             "type": "string"
+          },
+          "readme_markdown_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown En"
+          },
+          "readme_markdown_zh_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readme Markdown Zh Cn"
           },
           "repo_path": {
             "title": "Repo Path",

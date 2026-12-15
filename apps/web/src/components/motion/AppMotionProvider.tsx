@@ -22,6 +22,7 @@ import { CheckIcon } from "@/components/animate-ui/icons/check";
 import { HouseIcon } from "@/components/animate-ui/icons/house";
 import { AnimateIcon } from "@/components/animate-ui/icons/icon";
 import { LayoutGridIcon } from "@/components/animate-ui/icons/layout-grid";
+import { PuzzleIcon } from "@/components/animate-ui/icons/puzzle";
 import { RefreshCwIcon } from "@/components/animate-ui/icons/refresh-cw";
 import { SettingsIcon } from "@/components/animate-ui/icons/settings";
 import {
@@ -507,6 +508,7 @@ const RUNTIME: AppMotionRuntime = {
   ChartPieIcon,
   HouseIcon,
   LayoutGridIcon,
+  PuzzleIcon,
   RefreshCwIcon,
   SettingsIcon,
   CheckIcon,

@@ -276,6 +276,11 @@ export interface CustomThemePluginPreference {
   base_appearance: "light" | "dark";
   tokens: Record<string, Record<string, string>>;
   readme_markdown: string;
+  readme_markdown_zh_cn?: string | null;
+  readme_markdown_en?: string | null;
+  install_markdown?: string | null;
+  install_markdown_zh_cn?: string | null;
+  install_markdown_en?: string | null;
   icon_data_url?: string | null;
 }
 

@@ -149,6 +149,110 @@ class DetectedPluginFileOut(BaseModel):
     detail: str
 
 
+@dataclass(frozen=True)
+class PluginDocSpec:
+    filename: str
+    kind: Literal["readme", "install"]
+    role_label: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class DecodedPluginDocs:
+    readme_zh_cn: str | None
+    readme_en: str | None
+    install_zh_cn: str | None
+    install_en: str | None
+
+    @property
+    def primary_readme(self) -> str:
+        return self.readme_zh_cn or self.readme_en or ""
+
+    @property
+    def primary_install(self) -> str | None:
+        return self.install_zh_cn or self.install_en or None
+
+
+PLUGIN_DOC_SPECS: tuple[PluginDocSpec, ...] = (
+    PluginDocSpec(
+        filename="README.zh-CN.md",
+        kind="readme",
+        role_label="详情页说明文档（中文）",
+        detail="UTF-8 Markdown，将在详情页通过安全 AST 渲染（剥离原始 HTML）",
+    ),
+    PluginDocSpec(
+        filename="README.md",
+        kind="readme",
+        role_label="详情页说明文档（English）",
+        detail="UTF-8 Markdown，将在详情页通过安全 AST 渲染（剥离原始 HTML）",
+    ),
+    PluginDocSpec(
+        filename="INSTALL.zh-CN.md",
+        kind="install",
+        role_label="安装与部署文档（中文）",
+        detail="UTF-8 Markdown，将在安装与部署指引页通过安全 AST 渲染（剥离原始 HTML）",
+    ),
+    PluginDocSpec(
+        filename="INSTALL.md",
+        kind="install",
+        role_label="安装与部署文档（English）",
+        detail="UTF-8 Markdown，将在安装与部署指引页通过安全 AST 渲染（剥离原始 HTML）",
+    ),
+)
+
+
+def decode_plugin_docs(docs_bytes: dict[str, bytes]) -> DecodedPluginDocs:
+    def _decode(name: str) -> str | None:
+        raw = docs_bytes.get(name)
+        return raw.decode("utf-8", errors="replace") if raw is not None else None
+
+    return DecodedPluginDocs(
+        readme_zh_cn=_decode("README.zh-CN.md"),
+        readme_en=_decode("README.md"),
+        install_zh_cn=_decode("INSTALL.zh-CN.md"),
+        install_en=_decode("INSTALL.md"),
+    )
+
+
+def append_detected_doc_files(
+    files: list[DetectedPluginFileOut],
+    docs_bytes: dict[str, bytes],
+) -> None:
+    def _valid_entry(spec: PluginDocSpec, body: bytes) -> DetectedPluginFileOut:
+        return DetectedPluginFileOut(
+            path=spec.filename,
+            role_label=spec.role_label,
+            required=False,
+            status="valid",
+            size_bytes=len(body),
+            detail=spec.detail,
+        )
+
+    readme_entries = [
+        _valid_entry(spec, docs_bytes[spec.filename])
+        for spec in PLUGIN_DOC_SPECS
+        if spec.kind == "readme" and spec.filename in docs_bytes
+    ]
+    if readme_entries:
+        files.extend(readme_entries)
+    else:
+        files.append(
+            DetectedPluginFileOut(
+                path="README.md",
+                role_label="详情页说明文档",
+                required=False,
+                status="missing",
+                size_bytes=0,
+                detail="仓库未提供 README.zh-CN.md 或 README.md，将使用清单摘要展示",
+            )
+        )
+    files.extend(
+        _valid_entry(spec, docs_bytes[spec.filename])
+        for spec in PLUGIN_DOC_SPECS
+        if spec.kind == "install" and spec.filename in docs_bytes
+    )
+
+
 class InspectedManifestSummaryOut(BaseModel):
     manifest_schema: str
     extension_point: Literal[
@@ -187,6 +291,11 @@ class PluginUrlInspectResponse(BaseModel):
     manifest: InspectedManifestSummaryOut | None = None
     raw_manifest_json: str | None = None
     readme_markdown: str | None = None
+    readme_markdown_zh_cn: str | None = None
+    readme_markdown_en: str | None = None
+    install_markdown: str | None = None
+    install_markdown_zh_cn: str | None = None
+    install_markdown_en: str | None = None
     theme_tokens: dict[str, dict[str, str]] | None = None
     icon_data_url: str | None = None
 
@@ -744,42 +853,20 @@ async def inspect_plugin_url(
     hasher.update(b"manifest.json\0")
     hasher.update(manifest_bytes)
 
-    readme_markdown = ""
-    readme_path = "README.md"
-    for candidate in ("README.zh-CN.md", "README.md"):
+    docs_bytes: dict[str, bytes] = {}
+    for doc_spec in PLUGIN_DOC_SPECS:
         try:
-            r_code, r_body = await fetcher(
-                f"{active_base}/{candidate}", MAX_README_BYTES
+            d_code, d_body = await fetcher(
+                f"{active_base}/{doc_spec.filename}", MAX_README_BYTES
             )
         except httpx.HTTPError:
-            r_code, r_body = 502, b""
-        if r_code == 200 and r_body:
-            readme_path = candidate
-            readme_markdown = r_body.decode("utf-8", errors="replace")
-            hasher.update(candidate.encode("utf-8") + b"\0")
-            hasher.update(r_body)
-            files.append(
-                DetectedPluginFileOut(
-                    path=candidate,
-                    role_label="详情页说明文档",
-                    required=False,
-                    status="valid",
-                    size_bytes=len(r_body),
-                    detail="UTF-8 Markdown，将在详情页通过安全 AST 渲染（剥离原始 HTML）",
-                )
-            )
-            break
-    else:
-        files.append(
-            DetectedPluginFileOut(
-                path=readme_path,
-                role_label="详情页说明文档",
-                required=False,
-                status="missing",
-                size_bytes=0,
-                detail="仓库未提供 README.zh-CN.md 或 README.md，将使用清单摘要展示",
-            )
-        )
+            d_code, d_body = 502, b""
+        if d_code == 200 and d_body:
+            docs_bytes[doc_spec.filename] = d_body
+            hasher.update(doc_spec.filename.encode("utf-8") + b"\0")
+            hasher.update(d_body)
+    append_detected_doc_files(files, docs_bytes)
+    docs = decode_plugin_docs(docs_bytes)
 
     try:
         l_code, l_body = await fetcher(f"{active_base}/LICENSE", MAX_LICENSE_BYTES)
@@ -1002,7 +1089,12 @@ async def inspect_plugin_url(
         files=files,
         manifest=manifest,
         raw_manifest_json=json.dumps(parsed_manifest, indent=2, ensure_ascii=False),
-        readme_markdown=readme_markdown,
+        readme_markdown=docs.primary_readme,
+        readme_markdown_zh_cn=docs.readme_zh_cn,
+        readme_markdown_en=docs.readme_en,
+        install_markdown=docs.primary_install,
+        install_markdown_zh_cn=docs.install_zh_cn,
+        install_markdown_en=docs.install_en,
         theme_tokens=validated_tokens,
         icon_data_url=icon_data_url,
     )

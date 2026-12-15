@@ -525,6 +525,11 @@ class CustomThemePluginPreference(BaseModel):
     base_appearance: Literal["light", "dark"]
     tokens: dict[str, dict[str, str]]
     readme_markdown: str = Field(default="", max_length=65536)
+    readme_markdown_zh_cn: str | None = Field(default=None, max_length=65536)
+    readme_markdown_en: str | None = Field(default=None, max_length=65536)
+    install_markdown: str | None = Field(default=None, max_length=65536)
+    install_markdown_zh_cn: str | None = Field(default=None, max_length=65536)
+    install_markdown_en: str | None = Field(default=None, max_length=65536)
     icon_data_url: str | None = Field(default=None, max_length=92_000)
 
     @field_validator("tokens")

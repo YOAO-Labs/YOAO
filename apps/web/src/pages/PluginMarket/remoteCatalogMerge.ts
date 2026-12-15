@@ -10,6 +10,8 @@ import {
   type BackendExtensionPoint,
   type DeclarativeThemePayload,
   type DetectedPluginFile,
+  type LocalizedPluginMarkdown,
+  type PluginDocLocale,
   type StaticCatalogPluginManifest,
   type ThemeTokenPalette,
 } from "./pluginMarketTypes";
@@ -60,6 +62,42 @@ export function normalizeThemePalette(
     ...fallback,
     ...overrides,
   };
+}
+
+export function inferFallbackDocLocale(
+  files: readonly { path: string; status: string }[] | undefined,
+  baseName: "README" | "INSTALL",
+): PluginDocLocale | undefined {
+  if (!files || files.length === 0) return undefined;
+  const hasZh = files.some(
+    (file) => file.status === "valid" && file.path === `${baseName}.zh-CN.md`,
+  );
+  const hasEn = files.some((file) => file.status === "valid" && file.path === `${baseName}.md`);
+  if (hasZh && !hasEn) return "zh-CN";
+  if (hasEn && !hasZh) return "en";
+  return undefined;
+}
+
+export function buildLocalizedMarkdown(input: {
+  zhCn?: string | null;
+  en?: string | null;
+  fallback?: string | null;
+  fallbackLocale?: PluginDocLocale;
+}): LocalizedPluginMarkdown | undefined {
+  const zh = input.zhCn?.trim() || "";
+  const en = input.en?.trim() || "";
+  if (zh || en) {
+    return {
+      ...(zh ? { zhCn: zh } : {}),
+      ...(en ? { en } : {}),
+    };
+  }
+  const fallback = input.fallback?.trim() || "";
+  if (!fallback) return undefined;
+  if (input.fallbackLocale === "zh-CN") return { zhCn: fallback };
+  if (input.fallbackLocale === "en") return { en: fallback };
+  const withoutSwitcher = fallback.replace(/\[简体中文\]\([^)]+\)/g, "");
+  return /[\u4e00-\u9fff]/.test(withoutSwitcher) ? { zhCn: fallback } : { en: fallback };
 }
 
 export function toDetectedPluginFiles(
@@ -194,6 +232,18 @@ export function remoteItemToCatalogManifest(
   const homepage = remote.homepage.trim() || staticBaseline?.homepage;
   const brandIconSrc = remote.icon_data_url ?? staticBaseline?.brandIconSrc;
   const remoteFiles = remote.files.length > 0 ? toDetectedPluginFiles(remote.files) : undefined;
+  const customReadmeLocales = buildLocalizedMarkdown({
+    zhCn: remote.readme_markdown_zh_cn,
+    en: remote.readme_markdown_en,
+    fallback: remote.readme_markdown,
+    fallbackLocale: inferFallbackDocLocale(remote.files, "README"),
+  });
+  const customInstallLocales = buildLocalizedMarkdown({
+    zhCn: remote.install_markdown_zh_cn,
+    en: remote.install_markdown_en,
+    fallback: remote.install_markdown,
+    fallbackLocale: inferFallbackDocLocale(remote.files, "INSTALL"),
+  });
   const sharedProvenance = {
     displayName,
     version: remote.version,
@@ -205,6 +255,8 @@ export function remoteItemToCatalogManifest(
     homepage,
     brandIconSrc,
     customReadmeMarkdown: remote.readme_markdown || undefined,
+    customReadmeLocales,
+    customInstallLocales,
     customContentHash: remote.content_hash,
     customRawManifestJson: remote.raw_manifest_json ?? undefined,
     remoteSourceUrl: remote.source_url,

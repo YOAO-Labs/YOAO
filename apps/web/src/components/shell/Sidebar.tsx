@@ -519,10 +519,22 @@ export function Sidebar({
     id: NavSection["id"],
   ): ComponentType<AnimatedIconProps> | undefined => {
     if (!appMotion) return undefined;
-    if (id === "workspace") return appMotion.LayoutGridIcon;
-    if (id === "ai") return appMotion.BrainIcon;
-    if (id === "assets") return appMotion.ArchiveIcon;
-    return appMotion.ChartPieIcon;
+    switch (id) {
+      case "workspace":
+        return appMotion.LayoutGridIcon;
+      case "ai":
+        return appMotion.BrainIcon;
+      case "assets":
+        return appMotion.ArchiveIcon;
+      case "analytics":
+        return appMotion.ChartPieIcon;
+      case "plugins":
+        return appMotion.PuzzleIcon;
+      default: {
+        const _exhaustive: never = id;
+        return _exhaustive;
+      }
+    }
   };
 
   const panelBody =

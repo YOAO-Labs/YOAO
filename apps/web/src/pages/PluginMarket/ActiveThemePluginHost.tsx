@@ -14,7 +14,11 @@ import {
   type DeclarativeThemePayload,
   type PersonalPluginPreferencesState,
 } from "./pluginMarketTypes";
-import { mergeRemoteAndStaticCatalog, normalizeThemePalette } from "./remoteCatalogMerge";
+import {
+  buildLocalizedMarkdown,
+  mergeRemoteAndStaticCatalog,
+  normalizeThemePalette,
+} from "./remoteCatalogMerge";
 
 export const ACTIVE_THEME_STYLE_ID = "yoao-active-theme-plugin";
 
@@ -123,6 +127,16 @@ export function customPrefToCatalogItem(
     brandIconSrc: pref.icon_data_url ?? undefined,
     installedFromUrl: pref.source_url,
     customReadmeMarkdown: pref.readme_markdown || undefined,
+    customReadmeLocales: buildLocalizedMarkdown({
+      zhCn: pref.readme_markdown_zh_cn,
+      en: pref.readme_markdown_en,
+      fallback: pref.readme_markdown,
+    }),
+    customInstallLocales: buildLocalizedMarkdown({
+      zhCn: pref.install_markdown_zh_cn,
+      en: pref.install_markdown_en,
+      fallback: pref.install_markdown,
+    }),
     customContentHash: pref.content_hash,
     themePayload: {
       baseAppearance: pref.base_appearance,

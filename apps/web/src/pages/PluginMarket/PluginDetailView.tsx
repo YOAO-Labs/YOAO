@@ -1,5 +1,5 @@
 import { Hammer, RotateCcw, Rocket, Trash2 } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type {
@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "@/components/shadcn/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
+import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
@@ -42,9 +43,11 @@ import {
   validateThemeContrast,
   type BackendExtensionPoint,
   type InstalledPluginEntry,
+  type LocalizedPluginMarkdown,
   type PlatformRegisterPrefill,
   type PluginCategory,
   type PluginDetailTab,
+  type PluginDocLocale,
   type PublicBackendPluginStatusItem,
   type StaticCatalogPluginManifest,
   type UserNotificationChannelRecord,
@@ -83,6 +86,270 @@ function ColorSwatch({ hex }: { hex: string }) {
 function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+type PluginDocKind = "readme" | "install";
+
+interface ResolvedPluginDoc {
+  locale: PluginDocLocale;
+  filename: string;
+  content: string;
+}
+
+interface PluginRepoBase {
+  origin: string;
+  rootPrefix: string;
+  baseUrl: string;
+}
+
+function resolvePluginDoc(
+  kind: PluginDocKind,
+  locales: LocalizedPluginMarkdown,
+  preferredLocale: PluginDocLocale,
+): ResolvedPluginDoc | null {
+  const zh = locales.zhCn?.trim() || "";
+  const en = locales.en?.trim() || "";
+  if (!zh && !en) return null;
+  const locale: PluginDocLocale =
+    preferredLocale === "en" ? (en ? "en" : "zh-CN") : zh ? "zh-CN" : "en";
+  const baseName = kind === "readme" ? "README" : "INSTALL";
+  return {
+    locale,
+    filename: locale === "zh-CN" ? `${baseName}.zh-CN.md` : `${baseName}.md`,
+    content: locale === "zh-CN" ? zh : en,
+  };
+}
+
+function resolvePluginRepoBase(item: StaticCatalogPluginManifest): PluginRepoBase | null {
+  const candidates = [item.remoteSourceUrl, item.installedFromUrl, item.homepage];
+  for (const rawCandidate of candidates) {
+    const candidate = rawCandidate?.trim();
+    if (!candidate || !/^https?:\/\//i.test(candidate)) continue;
+
+    const ghTree = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/tree\/([^/]+)(?:\/(.*?))?\/?$/.exec(
+      candidate,
+    );
+    if (ghTree) {
+      const ref = item.remoteCommitSha || ghTree[2];
+      const subPath = (ghTree[3] ?? "").replace(/^\/+|\/+$/g, "");
+      const rootPrefix = `/${ghTree[1]}/blob/${ref}/`;
+      const basePath = subPath ? `${rootPrefix}${subPath}/` : rootPrefix;
+      return {
+        origin: "https://github.com",
+        rootPrefix,
+        baseUrl: `https://github.com${basePath}`,
+      };
+    }
+
+    const ghRoot = /^https?:\/\/github\.com\/([^/]+\/[^/@#?]+?)(?:\.git)?(?:@([^/#?]+))?\/?$/.exec(
+      candidate,
+    );
+    if (ghRoot) {
+      const ref = item.remoteCommitSha || ghRoot[2] || "main";
+      const rootPrefix = `/${ghRoot[1]}/blob/${ref}/`;
+      return {
+        origin: "https://github.com",
+        rootPrefix,
+        baseUrl: `https://github.com${rootPrefix}`,
+      };
+    }
+
+    const glTree = /^https?:\/\/gitlab\.com\/(.+?)\/-\/tree\/([^/]+)(?:\/(.*?))?\/?$/.exec(
+      candidate,
+    );
+    if (glTree) {
+      const ref = item.remoteCommitSha || glTree[2];
+      const subPath = (glTree[3] ?? "").replace(/^\/+|\/+$/g, "");
+      const rootPrefix = `/${glTree[1]}/-/blob/${ref}/`;
+      const basePath = subPath ? `${rootPrefix}${subPath}/` : rootPrefix;
+      return {
+        origin: "https://gitlab.com",
+        rootPrefix,
+        baseUrl: `https://gitlab.com${basePath}`,
+      };
+    }
+
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.pathname.endsWith(".json")) {
+        const dirPath = parsed.pathname.slice(0, parsed.pathname.lastIndexOf("/") + 1);
+        return {
+          origin: parsed.origin,
+          rootPrefix: "/",
+          baseUrl: `${parsed.origin}${dirPath}`,
+        };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function resolvePluginDocHref(rawHref: string, repoBase: PluginRepoBase | null): string {
+  const trimmed = rawHref.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("//") ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+  ) {
+    return rawHref;
+  }
+  if (!repoBase) return rawHref;
+  try {
+    const resolved = new URL(trimmed, repoBase.baseUrl);
+    if (resolved.origin !== repoBase.origin || !resolved.pathname.startsWith(repoBase.rootPrefix)) {
+      return rawHref;
+    }
+    return resolved.toString();
+  } catch {
+    return rawHref;
+  }
+}
+
+function parseInAppDocLink(
+  rawHref: string,
+): { kind: PluginDocKind; locale: PluginDocLocale } | null {
+  const pathOnly = rawHref.trim().split(/[?#]/, 1)[0].replace(/^\.\//, "");
+  switch (pathOnly) {
+    case "README.md":
+      return { kind: "readme", locale: "en" };
+    case "README.zh-CN.md":
+      return { kind: "readme", locale: "zh-CN" };
+    case "INSTALL.md":
+      return { kind: "install", locale: "en" };
+    case "INSTALL.zh-CN.md":
+      return { kind: "install", locale: "zh-CN" };
+    default:
+      return null;
+  }
+}
+
+interface PluginDocPanelProps {
+  kind: PluginDocKind;
+  locales: LocalizedPluginMarkdown;
+  preferredLocale: PluginDocLocale;
+  onLocaleChange: (locale: PluginDocLocale) => void;
+  commitSha: string;
+  homepage?: string;
+  hasRemoteCommit: boolean;
+  resolveHref: (href: string) => string;
+  onLinkClick: (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
+  onOpenSetup: () => void;
+  onRefreshRemotePlugin?: () => void;
+  refreshingRemotePlugin?: boolean;
+}
+
+function PluginDocPanel({
+  kind,
+  locales,
+  preferredLocale,
+  onLocaleChange,
+  commitSha,
+  homepage,
+  hasRemoteCommit,
+  resolveHref,
+  onLinkClick,
+  onOpenSetup,
+  onRefreshRemotePlugin,
+  refreshingRemotePlugin = false,
+}: PluginDocPanelProps): ReactNode {
+  const resolved = resolvePluginDoc(kind, locales, preferredLocale);
+  const hasBothLocales = Boolean(locales.zhCn?.trim() && locales.en?.trim());
+  const defaultFilename = kind === "readme" ? "README.md" : "INSTALL.md";
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
+        <div className="flex flex-wrap items-center gap-2">
+          <Icon
+            name={kind === "readme" ? "book" : "download"}
+            size={14}
+            className="text-muted-foreground"
+          />
+          <span className="font-mono text-xs font-medium text-foreground">
+            {resolved?.filename ?? defaultFilename}
+          </span>
+          {resolved && <Badge variant="default">安全 Markdown 渲染</Badge>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {resolved && hasBothLocales && (
+            <SegmentedControl
+              aria-label="文档语言"
+              value={resolved.locale}
+              onValueChange={(next) => {
+                if (next === "zh-CN" || next === "en") {
+                  onLocaleChange(next);
+                }
+              }}
+            >
+              <SegmentedControlItem value="zh-CN">简体中文</SegmentedControlItem>
+              <SegmentedControlItem value="en">English</SegmentedControlItem>
+            </SegmentedControl>
+          )}
+          <span>
+            锁定提交 <span className="font-mono text-foreground">{commitSha}</span>
+          </span>
+          {homepage && (
+            <a
+              href={homepage}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-foreground underline underline-offset-2"
+            >
+              仓库主页
+            </a>
+          )}
+        </div>
+      </div>
+
+      {resolved ? (
+        <div className="p-(--sc-pad-panel)">
+          <MarkdownView
+            content={resolved.content}
+            resolveHref={resolveHref}
+            onLinkClick={onLinkClick}
+          />
+        </div>
+      ) : (
+        <div className="flex flex-col items-start gap-3 px-(--sc-pad-empty-x) py-(--sc-pad-empty-y)">
+          <div className="flex flex-col gap-1">
+            <p className="m-0 text-sm font-medium text-foreground">
+              当前版本尚未包含独立的安装文档
+            </p>
+            <p className="m-0 text-xs text-muted-foreground">
+              {hasRemoteCommit
+                ? "当前缓存的官方目录提交尚未同步 INSTALL.md / INSTALL.zh-CN.md，可点击「更新」拉取最新仓库内容，或直接前往「部署与启动」完成操作。"
+                : "该第三方插件仓库未提供 INSTALL.md / INSTALL.zh-CN.md，可直接前往「部署与启动」查看启用或接入步骤。"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="default" onClick={onOpenSetup}>
+              <Icon name="slidersHorizontal" size={13} />
+              前往部署与启动
+            </Button>
+            {onRefreshRemotePlugin && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={refreshingRemotePlugin}
+                onClick={onRefreshRemotePlugin}
+              >
+                {refreshingRemotePlugin ? (
+                  <Spinner className="size-3.5" />
+                ) : (
+                  <Icon name="refresh" size={13} />
+                )}
+                更新插件信息
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export interface PluginPowerSwitchState {
@@ -180,7 +447,32 @@ export function PluginDetailView({
   onRefreshRemotePlugin,
   refreshingRemotePlugin = false,
 }: PluginDetailViewProps): ReactNode {
-  const inspection = resolveCatalogPluginInspection(item);
+  const inspection = useMemo(() => resolveCatalogPluginInspection(item), [item]);
+  const [docLocale, setDocLocale] = useState<PluginDocLocale>("zh-CN");
+  const repoBase = useMemo(() => resolvePluginRepoBase(item), [item]);
+  const resolveDocHref = useCallback(
+    (href: string) => resolvePluginDocHref(href, repoBase),
+    [repoBase],
+  );
+  const handleDocLinkClick = useCallback(
+    (href: string, event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return;
+      }
+      const target = parseInAppDocLink(href);
+      if (!target) return;
+      const targetLocales =
+        target.kind === "readme" ? inspection.readmeLocales : inspection.installLocales;
+      const targetContent = target.locale === "zh-CN" ? targetLocales.zhCn : targetLocales.en;
+      if (!targetContent?.trim()) return;
+      event.preventDefault();
+      setDocLocale(target.locale);
+      if (activeTab !== target.kind) {
+        onTabChange(target.kind);
+      }
+    },
+    [activeTab, inspection.installLocales, inspection.readmeLocales, onTabChange],
+  );
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
@@ -432,6 +724,10 @@ export function PluginDetailView({
             <Icon name="book" size={13} />
             README 文档
           </TabsTrigger>
+          <TabsTrigger value="install">
+            <Icon name="download" size={13} />
+            安装文档
+          </TabsTrigger>
           <TabsTrigger value="manifest">
             <Icon name="listChecks" size={13} />
             清单与文件检测
@@ -446,33 +742,37 @@ export function PluginDetailView({
         </TabsList>
 
         <TabsContent value="readme">
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel) py-(--sc-pad-box-y)">
-              <div className="flex items-center gap-2">
-                <Icon name="book" size={14} className="text-muted-foreground" />
-                <span className="font-mono text-xs font-medium text-foreground">README.md</span>
-                <Badge variant="default">安全 Markdown 渲染</Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                  锁定提交 <span className="font-mono text-foreground">{inspection.commitSha}</span>
-                </span>
-                {item.homepage && (
-                  <a
-                    href={item.homepage}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-2"
-                  >
-                    仓库主页
-                  </a>
-                )}
-              </div>
-            </div>
-            <div className="p-(--sc-pad-panel)">
-              <MarkdownView content={inspection.readmeMarkdown} />
-            </div>
-          </div>
+          <PluginDocPanel
+            kind="readme"
+            locales={inspection.readmeLocales}
+            preferredLocale={docLocale}
+            onLocaleChange={setDocLocale}
+            commitSha={inspection.commitSha}
+            homepage={item.homepage}
+            hasRemoteCommit={Boolean(item.remoteCommitSha)}
+            resolveHref={resolveDocHref}
+            onLinkClick={handleDocLinkClick}
+            onOpenSetup={() => onTabChange("setup")}
+            onRefreshRemotePlugin={onRefreshRemotePlugin}
+            refreshingRemotePlugin={refreshingRemotePlugin}
+          />
+        </TabsContent>
+
+        <TabsContent value="install">
+          <PluginDocPanel
+            kind="install"
+            locales={inspection.installLocales}
+            preferredLocale={docLocale}
+            onLocaleChange={setDocLocale}
+            commitSha={inspection.commitSha}
+            homepage={item.homepage}
+            hasRemoteCommit={Boolean(item.remoteCommitSha)}
+            resolveHref={resolveDocHref}
+            onLinkClick={handleDocLinkClick}
+            onOpenSetup={() => onTabChange("setup")}
+            onRefreshRemotePlugin={onRefreshRemotePlugin}
+            refreshingRemotePlugin={refreshingRemotePlugin}
+          />
         </TabsContent>
 
         <TabsContent value="manifest">

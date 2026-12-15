@@ -1,11 +1,13 @@
 import {
   validateThemeContrast,
   type DetectedPluginFile,
+  type LocalizedPluginMarkdown,
   type PluginExecutionProfile,
   type PluginPackageInspection,
   type StaticCatalogPluginManifest,
   type UrlPluginInspectionOutcome,
 } from "./pluginMarketTypes";
+import { buildLocalizedMarkdown, inferFallbackDocLocale } from "./remoteCatalogMerge";
 
 export interface UrlPluginQuickSample {
   slug: string;
@@ -115,93 +117,379 @@ function deterministicHash(seed: string): string {
   return parts.join("").slice(0, 64);
 }
 
-const CUSTOM_READMES: Readonly<Record<string, string>> = {
-  "yoao.theme.github": `# GitHub Primer 主题插件
+interface BuiltinPluginDocs {
+  readme: LocalizedPluginMarkdown;
+  install: LocalizedPluginMarkdown;
+}
 
-托管于官方插件仓库 [YOAO-Plugins/plugins/theme/github](https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github)，为 YOAO 提供 **GitHub Primer 亮色 / 暗色单包双模声明式主题**（\`yoao-theme/v1\`）。
+const BUILTIN_PLUGIN_DOCS: Readonly<Record<string, BuiltinPluginDocs>> = {
+  "yoao.theme.github": {
+    readme: {
+      zhCn: `# GitHub Primer 主题插件
 
-## 明暗双模色板指标
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
 
-| 模式 | 页面基底 | 卡片表面 | 主文字 | 主强调色 | 正文对比度 |
-| --- | --- | --- | --- | --- | --- |
-| **Light** | \`#ffffff\` | \`#f6f8fa\` | \`#1f2328\` | \`#0969da\` | **14.8 : 1** |
-| **Dark** | \`#0d1117\` | \`#161b22\` | \`#e6edf3\` | \`#1f6feb\` | **14.6 : 1** |
+\`yoao.theme.github\` 为 YOAO 标注平台提供官方维护的 GitHub Primer 亮色与暗色双模声明式主题，遵循 \`yoao-theme/v1\` 协议。它仅覆写 \`--sc-*\` 语义界面令牌，不会修改工作台图像、视频与 3D 点云的标注类别色。
+
+## 特性
+
+- **原生明暗双色**：同时提供 GitHub Primer Light（背景 \`#ffffff\`、卡片 \`#f6f8fa\`、主色 \`#0969da\`）与 GitHub Primer Dark（背景 \`#0d1117\`、卡片 \`#161b22\`、主色 \`#1f6feb\`、焦点环 \`#58a6ff\`），自动跟随系统或平台外观切换。
+- **WCAG 2.2 AA 对比度**：正文、次级元数据、主操作控件与输入边界在明暗双模下均满足 AA 对比度要求。
+- **个人零脚本隔离**：纯 JSON 令牌覆写并通过 \`yoao-theme/v1\` 白名单校验，仅写入当前账号偏好，不影响团队其他成员。
+
+## 许可证
+
+采用 [MIT](../../../LICENSE) 许可证。
+`,
+      en: `# GitHub Primer Theme Plugin
+
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
+
+\`yoao.theme.github\` provides an official GitHub Primer Light and Dark declarative theme for YOAO under \`yoao-theme/v1\`. It overrides only \`--sc-*\` semantic UI tokens and never alters workbench annotation class colors for images, videos, or 3D point clouds.
+
+## Highlights
+
+- **Dual Light and Dark palettes**: Ships GitHub Primer Light (background \`#ffffff\`, card \`#f6f8fa\`, primary \`#0969da\`) and GitHub Primer Dark (background \`#0d1117\`, card \`#161b22\`, primary \`#1f6feb\`, focus ring \`#58a6ff\`), switching automatically with the app appearance.
+- **WCAG 2.2 AA contrast**: Body text, muted metadata, primary controls, and input borders meet AA contrast requirements across both modes.
+- **Personal zero-script isolation**: Pure JSON token overrides validated by the \`yoao-theme/v1\` allowlist, saved per account without affecting teammates.
+
+## License
+
+Licensed under [MIT](../../../LICENSE).
+`,
+    },
+    install: {
+      zhCn: `# GitHub Primer 主题安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 在 YOAO 中打开**插件市场**，在主题插件分类下找到 **GitHub**（\`yoao.theme.github\`）。
+2. 点击**启用**即可将主题应用到当前账号。切换应用亮色或暗色外观时，YOAO 会自动切换对应的主题令牌。
+3. 可随时在**插件市场**或个人外观偏好中停用本主题或切换为其他主题。
+
+## 通过 URL 导入
+
+如果当前实例目录尚未收录该插件，请打开**插件市场**，选择**通过 URL 导入**并输入以下仓库目录地址：
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github
+\`\`\`
+
+YOAO 会拉取 \`manifest.json\` 与 \`tokens.json\`，按 \`yoao-theme/v1\` 规则校验所有 \`--sc-*\` 令牌键名，随后即可在当前账号中启用。
 
 ## 作用域与安全边界
 
-- **单主题自动跟随明暗**：启用一次即可同时覆盖亮色与暗色两套令牌，切换平台明暗开关时无闪烁即时响应。
-- **个人隔离生效**：写入当前账号 \`UIPreferences.active_theme_plugin\`，跨设备同步且绝不篡改标注画布数据色。
+- **纯声明式数据（\`execution: "data"\`）**：仅包含 \`tokens.json\` 中的纯 CSS \`--sc-*\` 令牌、\`manifest.json\` 与图标资源，不执行任何脚本或服务端进程。
+- **令牌白名单**：通过 \`yoao-theme/v1\` 白名单校验，仅覆写 \`--sc-*\` 语义界面令牌，不改动工作台标注类别颜色。
+- **个人偏好与无损回退**：启用状态仅保存于当前账号偏好且无需管理员审批，停用插件后无损回退至 YOAO 默认系统主题。
 `,
-  "yoao.theme.gruvbox": `# Gruvbox Retro 主题插件
+      en: `# GitHub Primer Theme Installation
 
-托管于官方插件仓库 [YOAO-Plugins/plugins/theme/gruvbox](https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/gruvbox)，将经典的 **Gruvbox 暖复古色调**以单包明暗双模方式引入 YOAO（\`yoao-theme/v1\`）。
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
 
-## 明暗双模色板指标
+## Enabling from the Plugin Market
 
-| 模式 | 页面基底 | 卡片表面 | 主文字 | 主强调色 | 正文对比度 |
-| --- | --- | --- | --- | --- | --- |
-| **Light** | \`#fbf1c7\` | \`#f2e5bc\` | \`#282828\` | \`#9d0006\` | **11.7 : 1** |
-| **Dark** | \`#1d2021\` | \`#282828\` | \`#ebdbb2\` | \`#d79921\` | **10.8 : 1** |
+1. Open **Plugin Market** in YOAO and select **GitHub** (\`yoao.theme.github\`) under theme plugins.
+2. Select **Enable** to apply the theme to your account. YOAO switches between Light and Dark tokens automatically when you change the app appearance.
+3. Disable or switch to another theme at any time from **Plugin Market** or your appearance preferences.
 
-## 特性
+## Importing via URL
 
-- **低眩光暖调**：日间采用羊皮纸暖白，夜间自动切换暖炭黑基底，适合长时间质检与代码审查。
-- **纯声明式安全**：仅覆写受控 \`--sc-*\` 语义令牌，零脚本注入。
-`,
-  "yoao.theme.catppuccin": `# Catppuccin 主题插件
-
-托管于官方插件仓库 [YOAO-Plugins/plugins/theme/catppuccin](https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/catppuccin)，内置 **Catppuccin Latte（亮色）与 Mocha（暗色）** 单包双模色板（\`yoao-theme/v1\`）。
-
-## 明暗双模色板指标
-
-| 模式 | 页面基底 | 卡片表面 | 主文字 | 主强调色 | 正文对比度 |
-| --- | --- | --- | --- | --- | --- |
-| **Light (Latte)** | \`#eff1f5\` | \`#ffffff\` | \`#4c4f69\` | \`#722ed1\` | **8.0 : 1** |
-| **Dark (Mocha)** | \`#181825\` | \`#1e1e2e\` | \`#cdd6f4\` | \`#cba6f7\` | **11.3 : 1** |
-
-## 特性
-
-- **柔和粉彩层次**：Mauve 紫强调色与低疲劳背景层次兼顾，自动跟随系统与平台明暗模式。
-`,
-  "yoao.theme.nord": `# Nord Arctic 主题插件
-
-托管于官方插件仓库 [YOAO-Plugins/plugins/theme/nord](https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/nord)，提供 **Nord Snow Storm（亮色）与 Polar Night（暗色）** 单包双模主题（\`yoao-theme/v1\`）。
-
-## 明暗双模色板指标
-
-| 模式 | 页面基底 | 卡片表面 | 主文字 | 主强调色 | 正文对比度 |
-| --- | --- | --- | --- | --- | --- |
-| **Light (Snow Storm)** | \`#eceff4\` | \`#f8fafc\` | \`#2e3440\` | \`#4c6b94\` | **11.9 : 1** |
-| **Dark (Polar Night)** | \`#242933\` | \`#2e3440\` | \`#eceff4\` | \`#88c0d0\` | **10.8 : 1** |
-
-## 特性
-
-- **极地冷静观感**：霜蓝灰层次减少纯黑高反差光晕，适合点云、遥感与视频工作台。
-`,
-  "url-theme-nord-frost": `# Nord 极地冰蓝暗色主题 (yoao-nord-frost)
-
-通过第三方 Git 仓库 URL 分发的社区暗色主题插件，严格遵循 \`yoao-extension-manifest/v1\` 纯数据扩展规范（对标 Orca \`execution: "data"\` 免审批安全模型）。
-
-## 仓库目录结构与检测清单
+If the plugin is not listed in your instance catalog, open **Plugin Market**, choose **Import from URL**, and enter this repository directory URL:
 
 \`\`\`text
-yoao-nord-frost/
-├── yoao-plugin.json          # 必需：声明 execution="data" 与宿主兼容版本
-├── README.md                 # 市场详情标签页文档源（安全 Markdown AST 渲染）
-├── LICENSE                   # MIT 开源许可证
-└── themes/
-    └── nord-frost.json       # 载荷：仅允许受控 --sc-* 颜色令牌白名单
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/github
 \`\`\`
 
-## 色板特性
+YOAO fetches \`manifest.json\` and \`tokens.json\`, validates all \`--sc-*\` keys against \`yoao-theme/v1\`, and makes the theme available to your account.
 
-1. **北极蓝灰层次**：以 \`#121720\` 作为工作区底色、\`#18202c\` 作为单层卡片表面，消除纯黑 OLED 拖影与高反差疲劳。
-2. **焦点环高辨识度**：将键盘可达焦点环 \`--sc-ring\` 设为冰青色 \`#88c0d0\`，在全键盘审核流中清晰可见。
-3. **离线静态核验**：安装预检器在零代码执行前提下自动完成 JSON Schema 校验、整包 SHA-256 指纹锁定与 WCAG 2.2 AA 对比度计算。
+## Scope and security
+
+- **Declarative data only (\`execution: "data"\`)**: Uses pure CSS \`--sc-*\` tokens from \`tokens.json\` with \`manifest.json\` and an icon asset, executing no scripts or server processes.
+- **Token allowlist**: Passes \`yoao-theme/v1\` allowlist validation and overrides only \`--sc-*\` semantic UI tokens without changing workbench annotation class colors.
+- **Per-account preference and fallback**: Saves selection to your personal account preferences without administrator approval, and disabling the plugin restores the default YOAO theme without data loss.
 `,
-  "yoao.preset.shortcuts-cvat": `# CVAT 习惯快捷键预设包
+    },
+  },
+  "yoao.theme.gruvbox": {
+    readme: {
+      zhCn: `# Gruvbox Retro 主题插件
 
-帮助习惯传统 CVAT 标注工具的团队成员零磨合切换至 YOAO 标注工作台。安装后仅覆盖当前登录账号的个人快捷键分支，随时可一键还原系统默认键位。
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
+
+\`yoao.theme.gruvbox\` 为 YOAO 标注平台提供经典的 Gruvbox 暖复古亮色与暗色双模声明式主题，遵循 \`yoao-theme/v1\` 协议。它仅覆写 \`--sc-*\` 语义界面令牌，不会修改工作台图像、视频与 3D 点云的标注类别色。
+
+## 特性
+
+- **暖复古明暗双色**：同时提供柔和抗眩光亮色（背景 \`#fbf1c7\`、卡片 \`#f2e5bc\`、主色 \`#9d0006\`、焦点环 \`#b57614\`）与温暖低蓝光暗色（背景 \`#1d2021\`、卡片 \`#282828\`、主色 \`#d79921\`、焦点环 \`#fabd2f\`），自动跟随系统或平台外观切换。
+- **WCAG 2.2 AA 对比度**：正文、次级元数据、主操作控件与输入边界均重新校准，在明暗双模下满足 AA 对比度要求。
+- **个人零脚本隔离**：纯 JSON 令牌覆写并通过 \`yoao-theme/v1\` 白名单校验，仅写入当前账号偏好，不影响团队其他成员。
+
+## 许可证
+
+采用 [MIT](../../../LICENSE) 许可证。
+`,
+      en: `# Gruvbox Retro Theme Plugin
+
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
+
+\`yoao.theme.gruvbox\` provides a classic Gruvbox warm retro Light and Dark declarative theme for YOAO under \`yoao-theme/v1\`. It overrides only \`--sc-*\` semantic UI tokens and never alters workbench annotation class colors for images, videos, or 3D point clouds.
+
+## Highlights
+
+- **Warm Light and Dark palettes**: Ships low-glare parchment Light (background \`#fbf1c7\`, card \`#f2e5bc\`, primary \`#9d0006\`, focus ring \`#b57614\`) and low-blue-light charcoal Dark (background \`#1d2021\`, card \`#282828\`, primary \`#d79921\`, focus ring \`#fabd2f\`), switching automatically with the app appearance.
+- **WCAG 2.2 AA contrast**: Body text, muted metadata, primary controls, and input borders are calibrated to satisfy AA contrast requirements across both modes.
+- **Personal zero-script isolation**: Pure JSON token overrides validated by the \`yoao-theme/v1\` allowlist, saved per account without affecting teammates.
+
+## License
+
+Licensed under [MIT](../../../LICENSE).
+`,
+    },
+    install: {
+      zhCn: `# Gruvbox Retro 主题安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 在 YOAO 中打开**插件市场**，在主题插件分类下找到 **Gruvbox**（\`yoao.theme.gruvbox\`）。
+2. 点击**启用**即可将主题应用到当前账号。切换应用亮色或暗色外观时，YOAO 会自动切换对应的主题令牌。
+3. 可随时在**插件市场**或个人外观偏好中停用本主题或切换为其他主题。
+
+## 通过 URL 导入
+
+如果当前实例目录尚未收录该插件，请打开**插件市场**，选择**通过 URL 导入**并输入以下仓库目录地址：
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/gruvbox
+\`\`\`
+
+YOAO 会拉取 \`manifest.json\` 与 \`tokens.json\`，按 \`yoao-theme/v1\` 规则校验所有 \`--sc-*\` 令牌键名，随后即可在当前账号中启用。
+
+## 作用域与安全边界
+
+- **纯声明式数据（\`execution: "data"\`）**：仅包含 \`tokens.json\` 中的纯 CSS \`--sc-*\` 令牌、\`manifest.json\` 与图标资源，不执行任何脚本或服务端进程。
+- **令牌白名单**：通过 \`yoao-theme/v1\` 白名单校验，仅覆写 \`--sc-*\` 语义界面令牌，不改动工作台标注类别颜色。
+- **个人偏好与无损回退**：启用状态仅保存于当前账号偏好且无需管理员审批，停用插件后无损回退至 YOAO 默认系统主题。
+`,
+      en: `# Gruvbox Retro Theme Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+
+## Enabling from the Plugin Market
+
+1. Open **Plugin Market** in YOAO and select **Gruvbox** (\`yoao.theme.gruvbox\`) under theme plugins.
+2. Select **Enable** to apply the theme to your account. YOAO switches between Light and Dark tokens automatically when you change the app appearance.
+3. Disable or switch to another theme at any time from **Plugin Market** or your appearance preferences.
+
+## Importing via URL
+
+If the plugin is not listed in your instance catalog, open **Plugin Market**, choose **Import from URL**, and enter this repository directory URL:
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/gruvbox
+\`\`\`
+
+YOAO fetches \`manifest.json\` and \`tokens.json\`, validates all \`--sc-*\` keys against \`yoao-theme/v1\`, and makes the theme available to your account.
+
+## Scope and security
+
+- **Declarative data only (\`execution: "data"\`)**: Uses pure CSS \`--sc-*\` tokens from \`tokens.json\` with \`manifest.json\` and an icon asset, executing no scripts or server processes.
+- **Token allowlist**: Passes \`yoao-theme/v1\` allowlist validation and overrides only \`--sc-*\` semantic UI tokens without changing workbench annotation class colors.
+- **Per-account preference and fallback**: Saves selection to your personal account preferences without administrator approval, and disabling the plugin restores the default YOAO theme without data loss.
+`,
+    },
+  },
+  "yoao.theme.catppuccin": {
+    readme: {
+      zhCn: `# Catppuccin 主题插件
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
+
+\`yoao.theme.catppuccin\` 为 YOAO 标注平台提供 Catppuccin Latte（亮色）与 Catppuccin Mocha（暗色）双模粉彩声明式主题，遵循 \`yoao-theme/v1\` 协议。它仅覆写 \`--sc-*\` 语义界面令牌，不会修改工作台图像、视频与 3D 点云的标注类别色。
+
+## 特性
+
+- **Latte 与 Mocha 双色**：同时提供 Catppuccin Latte 亮色（背景 \`#eff1f5\`、卡片 \`#ffffff\`、主色 \`#722ed1\`、焦点环 \`#8839ef\`）与 Catppuccin Mocha 暗色（背景 \`#181825\`、卡片 \`#1e1e2e\`、主色与焦点环 \`#cba6f7\`），以 Mauve 紫调搭配中性面板并自动跟随系统或平台外观切换。
+- **WCAG 2.2 AA 对比度**：正文、次级元数据、主操作控件与输入边界在明暗双模下均满足 AA 对比度要求。
+- **个人零脚本隔离**：纯 JSON 令牌覆写并通过 \`yoao-theme/v1\` 白名单校验，仅写入当前账号偏好，不影响团队其他成员。
+
+## 许可证
+
+采用 [MIT](../../../LICENSE) 许可证。
+`,
+      en: `# Catppuccin Theme Plugin
+
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
+
+\`yoao.theme.catppuccin\` provides Catppuccin Latte (Light) and Catppuccin Mocha (Dark) pastel declarative themes for YOAO under \`yoao-theme/v1\`. It overrides only \`--sc-*\` semantic UI tokens and never alters workbench annotation class colors for images, videos, or 3D point clouds.
+
+## Highlights
+
+- **Latte and Mocha palettes**: Ships Catppuccin Latte Light (background \`#eff1f5\`, card \`#ffffff\`, primary \`#722ed1\`, focus ring \`#8839ef\`) and Catppuccin Mocha Dark (background \`#181825\`, card \`#1e1e2e\`, primary and focus ring \`#cba6f7\`), pairing mauve accents with neutral surfaces and switching automatically with the app appearance.
+- **WCAG 2.2 AA contrast**: Body text, muted metadata, primary controls, and input borders meet AA contrast requirements across both modes.
+- **Personal zero-script isolation**: Pure JSON token overrides validated by the \`yoao-theme/v1\` allowlist, saved per account without affecting teammates.
+
+## License
+
+Licensed under [MIT](../../../LICENSE).
+`,
+    },
+    install: {
+      zhCn: `# Catppuccin 主题安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 在 YOAO 中打开**插件市场**，在主题插件分类下找到 **Catppuccin**（\`yoao.theme.catppuccin\`）。
+2. 点击**启用**即可将主题应用到当前账号。切换应用亮色或暗色外观时，YOAO 会自动切换对应的主题令牌。
+3. 可随时在**插件市场**或个人外观偏好中停用本主题或切换为其他主题。
+
+## 通过 URL 导入
+
+如果当前实例目录尚未收录该插件，请打开**插件市场**，选择**通过 URL 导入**并输入以下仓库目录地址：
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/catppuccin
+\`\`\`
+
+YOAO 会拉取 \`manifest.json\` 与 \`tokens.json\`，按 \`yoao-theme/v1\` 规则校验所有 \`--sc-*\` 令牌键名，随后即可在当前账号中启用。
+
+## 作用域与安全边界
+
+- **纯声明式数据（\`execution: "data"\`）**：仅包含 \`tokens.json\` 中的纯 CSS \`--sc-*\` 令牌、\`manifest.json\` 与图标资源，不执行任何脚本或服务端进程。
+- **令牌白名单**：通过 \`yoao-theme/v1\` 白名单校验，仅覆写 \`--sc-*\` 语义界面令牌，不改动工作台标注类别颜色。
+- **个人偏好与无损回退**：启用状态仅保存于当前账号偏好且无需管理员审批，停用插件后无损回退至 YOAO 默认系统主题。
+`,
+      en: `# Catppuccin Theme Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+
+## Enabling from the Plugin Market
+
+1. Open **Plugin Market** in YOAO and select **Catppuccin** (\`yoao.theme.catppuccin\`) under theme plugins.
+2. Select **Enable** to apply the theme to your account. YOAO switches between Light and Dark tokens automatically when you change the app appearance.
+3. Disable or switch to another theme at any time from **Plugin Market** or your appearance preferences.
+
+## Importing via URL
+
+If the plugin is not listed in your instance catalog, open **Plugin Market**, choose **Import from URL**, and enter this repository directory URL:
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/catppuccin
+\`\`\`
+
+YOAO fetches \`manifest.json\` and \`tokens.json\`, validates all \`--sc-*\` keys against \`yoao-theme/v1\`, and makes the theme available to your account.
+
+## Scope and security
+
+- **Declarative data only (\`execution: "data"\`)**: Uses pure CSS \`--sc-*\` tokens from \`tokens.json\` with \`manifest.json\` and an icon asset, executing no scripts or server processes.
+- **Token allowlist**: Passes \`yoao-theme/v1\` allowlist validation and overrides only \`--sc-*\` semantic UI tokens without changing workbench annotation class colors.
+- **Per-account preference and fallback**: Saves selection to your personal account preferences without administrator approval, and disabling the plugin restores the default YOAO theme without data loss.
+`,
+    },
+  },
+  "yoao.theme.nord": {
+    readme: {
+      zhCn: `# Nord Arctic 主题插件
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
+
+\`yoao.theme.nord\` 为 YOAO 标注平台提供 Nord Snow Storm（亮色）与 Polar Night（暗色）极地蓝灰双模声明式主题，遵循 \`yoao-theme/v1\` 协议。它仅覆写 \`--sc-*\` 语义界面令牌，不会修改工作台图像、视频与 3D 点云的标注类别色。
+
+## 特性
+
+- **Snow Storm 与 Polar Night 双色**：同时提供 Nord Snow Storm 亮色（背景 \`#eceff4\`、卡片 \`#f8fafc\`、主色 \`#4c6b94\`、焦点环 \`#5e81ac\`）与 Polar Night 暗色（背景 \`#242933\`、卡片 \`#2e3440\`、主色与焦点环 \`#88c0d0\`），自动跟随系统或平台外观切换。
+- **WCAG 2.2 AA 对比度**：正文、次级元数据、主操作控件与输入边界在明暗双模下均满足 AA 对比度要求。
+- **个人零脚本隔离**：纯 JSON 令牌覆写并通过 \`yoao-theme/v1\` 白名单校验，仅写入当前账号偏好，不影响团队其他成员。
+
+## 许可证
+
+采用 [MIT](../../../LICENSE) 许可证。
+`,
+      en: `# Nord Arctic Theme Plugin
+
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
+
+\`yoao.theme.nord\` provides Nord Snow Storm (Light) and Polar Night (Dark) arctic blue-gray declarative themes for YOAO under \`yoao-theme/v1\`. It overrides only \`--sc-*\` semantic UI tokens and never alters workbench annotation class colors for images, videos, or 3D point clouds.
+
+## Highlights
+
+- **Snow Storm and Polar Night palettes**: Ships Nord Snow Storm Light (background \`#eceff4\`, card \`#f8fafc\`, primary \`#4c6b94\`, focus ring \`#5e81ac\`) and Polar Night Dark (background \`#242933\`, card \`#2e3440\`, primary and focus ring \`#88c0d0\`), switching automatically with the app appearance.
+- **WCAG 2.2 AA contrast**: Body text, muted metadata, primary controls, and input borders meet AA contrast requirements across both modes.
+- **Personal zero-script isolation**: Pure JSON token overrides validated by the \`yoao-theme/v1\` allowlist, saved per account without affecting teammates.
+
+## License
+
+Licensed under [MIT](../../../LICENSE).
+`,
+    },
+    install: {
+      zhCn: `# Nord Arctic 主题安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 在 YOAO 中打开**插件市场**，在主题插件分类下找到 **Nord**（\`yoao.theme.nord\`）。
+2. 点击**启用**即可将主题应用到当前账号。切换应用亮色或暗色外观时，YOAO 会自动切换对应的主题令牌。
+3. 可随时在**插件市场**或个人外观偏好中停用本主题或切换为其他主题。
+
+## 通过 URL 导入
+
+如果当前实例目录尚未收录该插件，请打开**插件市场**，选择**通过 URL 导入**并输入以下仓库目录地址：
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/nord
+\`\`\`
+
+YOAO 会拉取 \`manifest.json\` 与 \`tokens.json\`，按 \`yoao-theme/v1\` 规则校验所有 \`--sc-*\` 令牌键名，随后即可在当前账号中启用。
+
+## 作用域与安全边界
+
+- **纯声明式数据（\`execution: "data"\`）**：仅包含 \`tokens.json\` 中的纯 CSS \`--sc-*\` 令牌、\`manifest.json\` 与图标资源，不执行任何脚本或服务端进程。
+- **令牌白名单**：通过 \`yoao-theme/v1\` 白名单校验，仅覆写 \`--sc-*\` 语义界面令牌，不改动工作台标注类别颜色。
+- **个人偏好与无损回退**：启用状态仅保存于当前账号偏好且无需管理员审批，停用插件后无损回退至 YOAO 默认系统主题。
+`,
+      en: `# Nord Arctic Theme Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+
+## Enabling from the Plugin Market
+
+1. Open **Plugin Market** in YOAO and select **Nord** (\`yoao.theme.nord\`) under theme plugins.
+2. Select **Enable** to apply the theme to your account. YOAO switches between Light and Dark tokens automatically when you change the app appearance.
+3. Disable or switch to another theme at any time from **Plugin Market** or your appearance preferences.
+
+## Importing via URL
+
+If the plugin is not listed in your instance catalog, open **Plugin Market**, choose **Import from URL**, and enter this repository directory URL:
+
+\`\`\`text
+https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/nord
+\`\`\`
+
+YOAO fetches \`manifest.json\` and \`tokens.json\`, validates all \`--sc-*\` keys against \`yoao-theme/v1\`, and makes the theme available to your account.
+
+## Scope and security
+
+- **Declarative data only (\`execution: "data"\`)**: Uses pure CSS \`--sc-*\` tokens from \`tokens.json\` with \`manifest.json\` and an icon asset, executing no scripts or server processes.
+- **Token allowlist**: Passes \`yoao-theme/v1\` allowlist validation and overrides only \`--sc-*\` semantic UI tokens without changing workbench annotation class colors.
+- **Per-account preference and fallback**: Saves selection to your personal account preferences without administrator approval, and disabling the plugin restores the default YOAO theme without data loss.
+`,
+    },
+  },
+  "yoao.preset.shortcuts-cvat": {
+    readme: {
+      zhCn: `# CVAT 习惯快捷键预设包
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
+
+\`yoao.preset.shortcuts-cvat\` 帮助习惯传统 CVAT 标注工具的团队成员零磨合切换至 YOAO 标注工作台。它以纯声明式配置映射帧步进与图层显隐快捷键，仅作用于当前登录账号。
 
 ## 键位映射对照表
 
@@ -211,87 +499,113 @@ yoao-nord-frost/
 | \`frame.prev\` | 视频或序列后退一帧 | \`ArrowLeft\` | \`D\` |
 | \`annotations.toggleVisibility\` | 切换全画布标注图层显隐 | \`Shift + H\` | \`H\` |
 
-## 使用与排障说明
+## 特性
 
-- 启用后立即同步至您的个人偏好档案；若您此前在工作台快捷键面板手动改过单个按键，可在启用或移除本预设后随时微调。
-- 预设包受保留键守卫约束，不允许覆盖 \`Escape\`、\`Tab\` 等浏览器与无障碍焦点逃生键。
+- **个人账号隔离**：仅覆盖当前账号的工作台快捷键分支，跨设备同步且不影响项目其他成员。
+- **保留键安全守卫**：不允许覆写 \`Escape\`、\`Tab\` 等浏览器与无障碍焦点逃生键。
+
+## 许可证
+
+采用 MIT 许可证。
 `,
-  "yoao-feishu-dm": `# 飞书私信通知渠道 (yoao-notification-channel/v1)
+      en: `# CVAT Shortcut Preset Pack
 
-由超级管理员统一部署企业飞书应用网关后，全平台每位员工均可在本页面自主绑定个人飞书 \`Open ID\` 或企业邮箱，接收脱敏后的作业流转提醒。
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
 
-## 双层职责划分
+\`yoao.preset.shortcuts-cvat\` helps annotators familiar with CVAT transition smoothly into the YOAO workbench. It maps frame navigation and annotation visibility actions declaratively for the signed-in account only.
 
-1. **平台网关层（超级管理员）**
-   - 在「平台实例治理」登记飞书通道端点与独立 Fernet 加密访问凭据，配置每分钟投递限流配额。
-   - 目标域名必须预先列入 \`NOTIFICATION_CHANNEL_HOST_ALLOWLIST\` 出网白名单并绑定解析 IP。
-2. **个人订阅层（全体成员自主管理）**
-   - 点击「管理个人绑定」填写本人飞书 \`open_id\` 并触发一次测试验证消息（受 429 速率限制保护）。
-   - 前往「设置 > 通知偏好」按事件类别（批次退回、评论 \`@\` 提及、导出完成）独立开关外部推送。
+## Keybinding Map
 
-## 隐私与载荷白名单
+| Workbench Action | Description | Default Key | Preset Key |
+| --- | --- | --- | --- |
+| \`frame.next\` | Step forward one frame in video or sequence tasks | \`ArrowRight\` | \`F\` |
+| \`frame.prev\` | Step backward one frame in video or sequence tasks | \`ArrowLeft\` | \`D\` |
+| \`annotations.toggleVisibility\` | Toggle visibility of all annotation layers on canvas | \`Shift + H\` | \`H\` |
 
-外发请求仅包含事件类型、项目/任务深链与操作摘要，**绝不携带源媒体图像字节、标注几何坐标或用户鉴权 Token**。
+## Highlights
+
+- **Per-account isolation**: Writes only to your personal workbench shortcut preferences and syncs across devices without affecting teammates.
+- **Reserved-key guard**: Blocks overriding browser and accessibility escape keys such as \`Escape\` and \`Tab\`.
+
+## License
+
+Licensed under MIT.
 `,
-  libreyolo: `# LibreYOLO 检测推理插件 (yoao-inference/v2)
+    },
+    install: {
+      zhCn: `# CVAT 习惯快捷键预设安装与启用
 
-面向私有化 GPU 与 CPU 环境构建的独立目标检测推理扩展，基于 \`aap_inference_plugin\` 组合式开发包实现，不在主 API 进程内加载任何第三方模型依赖。
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
 
-## 支持运行模式
+## 在插件市场中启用
 
-| 运行模式 | 适用场景 | 准入与门禁机制 |
-| --- | --- | --- |
-| **受管 OCI 容器** | 生产单机或多卡服务器，需纳入本机 GPU 显存仲裁 | 通过宿主机 CLI 拉取固定 \`@sha256\` 镜像摘要，经超管完成权重资产清单 SHA-256 审批后激活 |
-| **HTTP 直连服务** | 算法团队远程推理节点或裸机 \`venv\` 调试服务 | 超管在页面填入基础地址与高熵 Bearer Token，实时探测 \`/health\` 与 \`/setup\` 一致后登记 |
+1. 在 YOAO 中打开**插件市场**，找到 **CVAT 快捷键**（\`yoao.preset.shortcuts-cvat\`）。
+2. 开启右上角开关即可将键位映射同步至当前账号偏好。
+3. 随时关闭开关即可一键还原 YOAO 系统默认键位。
 
-## 在线学习闭环能力
+## 作用域与排障说明
 
-- 声明 \`managed_models\` 与 \`managed_evaluation\` 能力后，可直接安全承接 \`LibreYOLO 原生训练器\` 产出的冻结权重回流与候选模型试用评估。
-- 停用或退役前强制执行在途推理排空（Quiesce），杜绝 HTTP 已断开而 CUDA 核函数仍在占用显存的悬挂风险。
+- **纯声明式数据（\`execution: "data"\`）**：不注入任何前端脚本，全角色免管理员审批即可启用。
+- **手动微调兼容**：若此前在工作台快捷键面板修改过单个按键，可在启用或关闭本预设后继续按需微调。
 `,
-  "url-inf-rtdetr-v2": `# RT-DETR v2 实时检测推理插件 (acme.rtdetr_v2)
+      en: `# CVAT Shortcut Preset Installation
 
-由第三方视觉团队通过 Git URL 分发的端到端实时 Transformer 目标检测插件，遵循 \`yoao-extension-manifest/v1\` 与 \`yoao-inference/v2\` HTTP 契约。
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
 
-## URL 检测文件清单
+## Enabling from the Plugin Market
 
-- \`yoao-plugin.json\`：声明 \`execution: "container"\`、不可变 OCI 镜像摘要、GPU 显存预算（\`4096 MB\`）与支持模型列表（\`rtdetrv2_r18vd\`、\`rtdetrv2_r50vd\`）。
-- \`assets.lock.json\`：锁定预训练权重文件的 SHA-256 校验和与内网制品库源地址，与清单中的 \`asset_manifest_sha256\` 严格一致。
-- \`README.md\` & \`LICENSE\`：插件说明文档与 Apache-2.0 授权声明。
+1. Open **Plugin Market** in YOAO and select **CVAT Shortcuts** (\`yoao.preset.shortcuts-cvat\`).
+2. Toggle the switch in the header to apply the keybinding map to your personal preferences.
+3. Toggle the switch off at any time to restore the default YOAO keybindings.
 
-## 为什么需要超级管理员审批指纹
+## Scope and troubleshooting
 
-与纯前端主题（\`execution: "data"\`）不同，本插件需要拉取容器镜像、挂载 GPU 计算设备并读取模型资产。平台按最小权限原则拦截自动执行，生成绑定 \`(plugin_id, version, contentHash, grants)\` 的审批指纹 \`ap1-7d94c18ef02a4b91\`，须由超级管理员核对后导入治理台并完成宿主机容器启动。
+- **Declarative data only (\`execution: "data"\`)**: Injects no frontend scripts and requires no administrator approval for any role.
+- **Custom override compatibility**: If you previously customized individual keys in the workbench shortcut panel, you can still fine-tune them after enabling or disabling this preset.
 `,
+    },
+  },
 };
 
-function buildDefaultReadme(item: StaticCatalogPluginManifest): string {
-  const custom = CUSTOM_READMES[item.catalogId];
-  if (custom) return custom;
-
+function buildDefaultReadmeLocales(item: StaticCatalogPluginManifest): LocalizedPluginMarkdown {
   if (item.category === "ui_theme") {
-    return `# ${item.displayName}
+    return {
+      zhCn: `# ${item.displayName}
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
 
 ${item.summary}
 
-## 声明式色板规范
+## 特性
 
-- **基础明暗模式**：\`${item.themePayload.baseAppearance}\`
-- **实测对比度摘要**：${item.themePayload.contrastSummary}
-- **执行隔离档位**：\`execution: "data"\`（纯 CSS 语义变量覆盖，零脚本执行，全角色免审批即装即用）
+${item.capabilities.map((cap) => `- **${cap}**：严格限制在 \`--sc-*\` 语义令牌白名单内，不影响标注画布原始像素与类别颜色。`).join("\n")}
 
-## 核心特性
+## 许可证
 
-${item.capabilities.map((cap) => `- **${cap}**：严格限制在 \`--sc-*\` 设计令牌白名单内，不影响标注画布原始像素与类别颜色。`).join("\n")}
+采用 \`${item.license}\` 许可证。
+`,
+      en: `# ${item.displayName}
 
-## 启用与回退
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
 
-点击右上角「启用主题」即可对当前账号实时生效；点击「恢复默认主题」可随时无损回退至系统外观。
-`;
+${item.summary}
+
+## Highlights
+
+${item.capabilities.map((cap) => `- **${cap}**: Constrained to the \`--sc-*\` semantic UI token allowlist without altering workbench annotation canvas colors.`).join("\n")}
+
+## License
+
+Licensed under \`${item.license}\`.
+`,
+    };
   }
 
   if (item.category === "workbench_preset") {
-    return `# ${item.displayName}
+    return {
+      zhCn: `# ${item.displayName}
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
 
 ${item.summary}
 
@@ -299,38 +613,177 @@ ${item.summary}
 
 ${item.presetPayload.highlights.map((line) => `- ${line}`).join("\n")}
 
-## 安全与作用域说明
+## 许可证
 
-- 本插件为 \`execution: "data"\` 纯配置映射包，仅修改您个人账号的工作台快捷键分支。
-- 不注入任何前端脚本，不改变项目其他成员的操作键位。
-`;
-  }
+采用 \`${item.license}\` 许可证。
+`,
+      en: `# ${item.displayName}
 
-  const cliBlock = item.backendBinding.cliInstallCommand
-    ? `\n## 宿主机安装与登记命令\n\n\`\`\`bash\n${item.backendBinding.cliInstallCommand}\n\`\`\`\n`
-    : "";
-
-  const allowlistLine = item.backendBinding.allowlistSettingHint
-    ? `- **私网与出网白名单**：直连内网地址需由超级管理员预先在 \`${item.backendBinding.allowlistSettingHint}\` 中显式放行。`
-    : "- **网络隔离**：运行于断网沙箱或受控容器环境，禁止任意未授权公网出站。";
-
-  return `# ${item.displayName}
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
 
 ${item.summary}
 
-## 协议与三层职责边界
+## Highlights
+
+${item.presetPayload.highlights.map((line) => `- ${line}`).join("\n")}
+
+## License
+
+Licensed under \`${item.license}\`.
+`,
+    };
+  }
+
+  return {
+    zhCn: `# ${item.displayName}
+
+[English](README.md) | 简体中文 | [安装指南](INSTALL.zh-CN.md)
+
+${item.summary}
+
+## 能力与元信息
 
 - **扩展点类型**：\`${item.backendBinding.extensionPoint}\`
-- **发布方与许可**：\`${item.publisher}\` · \`${item.license}\`
+- **发布方**：\`${item.publisher}\`
 - **能力标签**：${item.capabilities.map((c) => `\`${c}\``).join("、")}
-${allowlistLine}
-${cliBlock}
+
+## 许可证
+
+采用 \`${item.license}\` 许可证。
+`,
+    en: `# ${item.displayName}
+
+English | [简体中文](README.zh-CN.md) | [Installation Guide](INSTALL.md)
+
+${item.summary}
+
+## Capabilities and Metadata
+
+- **Extension point**: \`${item.backendBinding.extensionPoint}\`
+- **Publisher**: \`${item.publisher}\`
+- **Capabilities**: ${item.capabilities.map((c) => `\`${c}\``).join(", ")}
+
+## License
+
+Licensed under \`${item.license}\`.
+`,
+  };
+}
+
+function buildDefaultInstallLocales(item: StaticCatalogPluginManifest): LocalizedPluginMarkdown {
+  if (item.category === "ui_theme") {
+    return {
+      zhCn: `# ${item.displayName} 安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 打开**插件市场**并进入 **${item.displayName}** 详情页。
+2. 点击右上角开关即可为当前账号启用该主题；关闭开关可随时无损回退至系统默认外观。
+
+## 作用域与安全边界
+
+- **基础明暗模式**：\`${item.themePayload.baseAppearance}\`
+- **对比度摘要**：${item.themePayload.contrastSummary}
+- **执行隔离档位**：\`execution: "data"\`，纯 CSS 语义变量覆盖，全角色免管理员审批。
+`,
+      en: `# ${item.displayName} Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+
+## Enabling from the Plugin Market
+
+1. Open **Plugin Market** and navigate to **${item.displayName}**.
+2. Toggle the switch in the header to apply the theme to your account; toggle it off at any time to restore the default appearance.
+
+## Scope and security
+
+- **Base appearance**: \`${item.themePayload.baseAppearance}\`
+- **Contrast summary**: ${item.themePayload.contrastSummary}
+- **Execution profile**: \`execution: "data"\`, pure CSS semantic token overrides requiring no administrator approval.
+`,
+    };
+  }
+
+  if (item.category === "workbench_preset") {
+    return {
+      zhCn: `# ${item.displayName} 安装与启用
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+
+## 在插件市场中启用
+
+1. 打开**插件市场**并进入 **${item.displayName}** 详情页。
+2. 开启右上角开关即可将预设写入个人工作台偏好，随时可关闭恢复默认配置。
+
+## 作用域与安全边界
+
+- **执行隔离档位**：\`execution: "data"\`，纯配置映射，不注入前端脚本。
+- **账号隔离**：仅影响当前登录账号，不改动项目其他成员的工作台设置。
+`,
+      en: `# ${item.displayName} Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+
+## Enabling from the Plugin Market
+
+1. Open **Plugin Market** and navigate to **${item.displayName}**.
+2. Toggle the switch in the header to write this preset to your personal workbench preferences, or toggle it off to restore defaults.
+
+## Scope and security
+
+- **Execution profile**: \`execution: "data"\`, pure configuration mapping with no frontend scripts.
+- **Per-account isolation**: Applies only to your signed-in account without changing teammates' workbench settings.
+`,
+    };
+  }
+
+  const cliBlockZh = item.backendBinding.cliInstallCommand
+    ? `\n## 宿主机安装与登记命令\n\n\`\`\`bash\n${item.backendBinding.cliInstallCommand}\n\`\`\`\n`
+    : "";
+  const cliBlockEn = item.backendBinding.cliInstallCommand
+    ? `\n## Host Installation and Registration\n\n\`\`\`bash\n${item.backendBinding.cliInstallCommand}\n\`\`\`\n`
+    : "";
+  const allowlistZh = item.backendBinding.allowlistSettingHint
+    ? `- **私网与出网白名单**：直连内网地址需由超级管理员预先在 \`${item.backendBinding.allowlistSettingHint}\` 中显式放行。`
+    : "- **网络隔离**：运行于断网沙箱或受控容器环境，禁止任意未授权公网出站。";
+  const allowlistEn = item.backendBinding.allowlistSettingHint
+    ? `- **Private host allowlist**: Direct internal endpoints must be explicitly permitted by a super admin in \`${item.backendBinding.allowlistSettingHint}\`.`
+    : "- **Network isolation**: Runs in a network-isolated sandbox or controlled container without unauthorized outbound internet access.";
+
+  return {
+    zhCn: `# ${item.displayName} 安装与部署
+
+[English](INSTALL.md) | 简体中文 | [插件介绍](README.zh-CN.md)
+${cliBlockZh}
+## 准入与网络边界
+
+- **扩展点类型**：\`${item.backendBinding.extensionPoint}\`
+${allowlistZh}
+
 ## 角色协作流程
 
-1. **超级管理员**：在「平台实例治理」完成容器制品核验或 HTTP 直连探活、密钥托管与状态启用。
-2. **项目管理员**：平台启用后，在项目设置、模型市场或训练队列中按需选用该插件能力。
+1. **超级管理员**：在「部署与启动」完成容器部署或 HTTP 直连登记、凭据托管与实例启用。
+2. **项目管理员**：实例启用后，在项目设置、模型市场或训练队列中按需选用该插件能力。
 3. **项目成员**：在日常标注、预标注或通知订阅中直接使用已授权能力，无需接触底层主机凭据。
-`;
+`,
+    en: `# ${item.displayName} Installation
+
+English | [简体中文](INSTALL.zh-CN.md) | [Plugin Overview](README.md)
+${cliBlockEn}
+## Access and Network Boundaries
+
+- **Extension point**: \`${item.backendBinding.extensionPoint}\`
+${allowlistEn}
+
+## Role Workflow
+
+1. **Super admin**: Deploy the container or register the direct HTTP endpoint, manage credentials, and enable the instance under **Deploy & Start**.
+2. **Project admin**: Once enabled, bind and use this plugin's capabilities in project settings, Model Market, or training queues.
+3. **Project member**: Use authorized preannotation, labeling, or notification features directly without accessing host credentials.
+`,
+  };
 }
 
 function deriveNormalizedSource(sourceUrl: string, version: string): string {
@@ -374,7 +827,21 @@ export function resolveCatalogPluginInspection(
   const commitSha = item.remoteCommitSha
     ? item.remoteCommitSha.slice(0, 12)
     : contentHash.slice(0, 12);
-  const readmeMarkdown = item.customReadmeMarkdown || buildDefaultReadme(item);
+  const builtinDocs = BUILTIN_PLUGIN_DOCS[item.catalogId];
+  const readmeLocales: LocalizedPluginMarkdown =
+    item.customReadmeLocales ??
+    buildLocalizedMarkdown({
+      fallback: item.customReadmeMarkdown,
+      fallbackLocale: inferFallbackDocLocale(item.remoteFiles, "README"),
+    }) ??
+    builtinDocs?.readme ??
+    buildDefaultReadmeLocales(item);
+  const installLocales: LocalizedPluginMarkdown =
+    item.customInstallLocales ??
+    (!item.remoteCommitSha && !item.installedFromUrl
+      ? (builtinDocs?.install ?? buildDefaultInstallLocales(item))
+      : {});
+  const readmeMarkdown = readmeLocales.zhCn ?? readmeLocales.en ?? "";
 
   const payloadFile: DetectedPluginFile =
     item.category === "ui_theme"
@@ -460,6 +927,58 @@ export function resolveCatalogPluginInspection(
 
   const rawManifestJson = item.customRawManifestJson ?? JSON.stringify(manifestObj, null, 2);
 
+  const encoder = new TextEncoder();
+  const offlineDocFiles: DetectedPluginFile[] = [
+    ...(readmeLocales.zhCn
+      ? [
+          {
+            path: "README.zh-CN.md",
+            roleLabel: "中文介绍文档",
+            required: false,
+            status: "valid" as const,
+            sizeBytes: encoder.encode(readmeLocales.zhCn).length,
+            detail: "UTF-8 Markdown，已剥离原始 HTML 标签用于详情页安全渲染",
+          },
+        ]
+      : []),
+    ...(readmeLocales.en
+      ? [
+          {
+            path: "README.md",
+            roleLabel: "英文介绍文档",
+            required: false,
+            status: "valid" as const,
+            sizeBytes: encoder.encode(readmeLocales.en).length,
+            detail: "UTF-8 Markdown，已剥离原始 HTML 标签用于详情页安全渲染",
+          },
+        ]
+      : []),
+    ...(installLocales.zhCn
+      ? [
+          {
+            path: "INSTALL.zh-CN.md",
+            roleLabel: "中文安装文档",
+            required: false,
+            status: "valid" as const,
+            sizeBytes: encoder.encode(installLocales.zhCn).length,
+            detail: "UTF-8 Markdown，独立安装与配置说明",
+          },
+        ]
+      : []),
+    ...(installLocales.en
+      ? [
+          {
+            path: "INSTALL.md",
+            roleLabel: "英文安装文档",
+            required: false,
+            status: "valid" as const,
+            sizeBytes: encoder.encode(installLocales.en).length,
+            detail: "UTF-8 Markdown，独立安装与配置说明",
+          },
+        ]
+      : []),
+  ];
+
   const files: DetectedPluginFile[] =
     item.remoteFiles && item.remoteFiles.length > 0
       ? [...item.remoteFiles]
@@ -472,14 +991,7 @@ export function resolveCatalogPluginInspection(
             sizeBytes: rawManifestJson.length,
             detail: `符合 yoao-extension-manifest/v1，执行档位 ${execution}`,
           },
-          {
-            path: "README.zh-CN.md",
-            roleLabel: "详情页说明文档",
-            required: false,
-            status: "valid",
-            sizeBytes: new TextEncoder().encode(readmeMarkdown).length,
-            detail: "UTF-8 Markdown，已剥离原始 HTML 脚本标签用于详情页安全渲染",
-          },
+          ...offlineDocFiles,
           {
             path: "LICENSE",
             roleLabel: "许可证声明",
@@ -520,6 +1032,8 @@ export function resolveCatalogPluginInspection(
     files,
     rawManifestJson,
     readmeMarkdown,
+    readmeLocales,
+    installLocales,
   };
 }
 

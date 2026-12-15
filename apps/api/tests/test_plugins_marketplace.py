@@ -1474,3 +1474,375 @@ async def test_plugin_catalog_endpoints_rbac_audit_and_error_mapping(
     finally:
         test_app.dependency_overrides.pop(get_current_user, None)
         test_app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+async def test_sync_official_plugin_catalog_fetches_bilingual_docs_and_loads_legacy_cache(
+    tmp_path,
+):
+    from app.services.plugin_catalog_sync import (
+        PluginCatalogCacheStore,
+        sync_official_plugin_catalog,
+    )
+
+    cache_dir = tmp_path / "bilingual-catalog"
+    theme_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "theme",
+        "plugin_id": "yoao.theme.en-only",
+        "version": "1.0.0",
+        "display_name": "English Only Theme",
+        "description": "English docs theme",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-theme/v1",
+        "capabilities": ["theme.dark"],
+        "extension": {"tokens_file": "tokens.json"},
+    }
+    bare_manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "format_adapter",
+        "plugin_id": "yoao.format.nodocs",
+        "version": "1.0.0",
+        "display_name": "No Docs Adapter",
+        "description": "Adapter without markdown files",
+        "publisher": "YOAO Official",
+        "license": "MIT",
+        "protocol_version": "yoao-format-adapter/v1",
+        "entrypoint": ["node", "server.mjs"],
+        "capabilities": ["import"],
+        "extension": {"format_id": "nodocs"},
+    }
+    tokens = {
+        "dark": {
+            "--sc-background": "#0d1117",
+            "--sc-card": "#161b22",
+            "--sc-foreground": "#e6edf3",
+        }
+    }
+    yolo_pyproject = (
+        "[project]\n"
+        'name = "yoao-yolo-plugin"\n'
+        'version = "0.2.0"\n'
+        'description = "YOLO inference backend"\n'
+        'license = "MIT"\n'
+    ).encode("utf-8")
+    zh_readme = "# YOLO 推理插件\n\n支持目标检测。\n" + ("说明内容。\n" * 900)
+    en_readme = "# YOLO Inference Plugin\n\nSupports video tracking and OCR.\n"
+    zh_install = "# 安装指南\n\n运行 `docker compose up`。\n"
+    en_install = "# Installation\n\nRun `docker compose up`.\n"
+
+    blobs = {
+        "plugins/inference/yolo/pyproject.toml": yolo_pyproject,
+        "plugins/inference/yolo/README.zh-CN.md": zh_readme.encode("utf-8"),
+        "plugins/inference/yolo/README.md": en_readme.encode("utf-8"),
+        "plugins/inference/yolo/INSTALL.zh-CN.md": zh_install.encode("utf-8"),
+        "plugins/inference/yolo/INSTALL.md": en_install.encode("utf-8"),
+        "plugins/theme/en-only/manifest.json": json.dumps(theme_manifest).encode(
+            "utf-8"
+        ),
+        "plugins/theme/en-only/tokens.json": json.dumps(tokens).encode("utf-8"),
+        "plugins/theme/en-only/README.md": b"# English Theme\n",
+        "plugins/theme/en-only/INSTALL.md": b"# Install Theme\n",
+        "plugins/format-adapter/nodocs/manifest.json": json.dumps(bare_manifest).encode(
+            "utf-8"
+        ),
+    }
+
+    jf, bf = _build_fake_remote_repo(
+        commit_sha="7" * 40, tree_sha="e" * 40, blob_files=blobs
+    )
+    res = await sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        cache_dir=cache_dir,
+        json_fetcher=jf,
+        bytes_fetcher=bf,
+    )
+    by_id = {item.catalog_id: item for item in res.items}
+
+    yolo = by_id["yolo"]
+    assert yolo.readme_markdown == zh_readme
+    assert yolo.readme_markdown_zh_cn == zh_readme
+    assert yolo.readme_markdown_en == en_readme
+    assert yolo.install_markdown == zh_install
+    assert yolo.install_markdown_zh_cn == zh_install
+    assert yolo.install_markdown_en == en_install
+    assert {"detection", "video_tracking", "ocr"}.issubset(set(yolo.capabilities))
+    yolo_files = {f.path: f for f in yolo.files}
+    assert yolo_files["README.zh-CN.md"].status == "valid"
+    assert yolo_files["README.zh-CN.md"].role_label == "详情页说明文档（中文）"
+    assert yolo_files["README.md"].status == "valid"
+    assert yolo_files["README.md"].role_label == "详情页说明文档（English）"
+    assert yolo_files["INSTALL.zh-CN.md"].status == "valid"
+    assert yolo_files["INSTALL.zh-CN.md"].role_label == "安装与部署文档（中文）"
+    assert yolo_files["INSTALL.md"].status == "valid"
+    assert yolo_files["INSTALL.md"].role_label == "安装与部署文档（English）"
+
+    en_only = by_id["yoao.theme.en-only"]
+    assert en_only.readme_markdown == "# English Theme\n"
+    assert en_only.readme_markdown_zh_cn is None
+    assert en_only.readme_markdown_en == "# English Theme\n"
+    assert en_only.install_markdown == "# Install Theme\n"
+    assert en_only.install_markdown_zh_cn is None
+    assert en_only.install_markdown_en == "# Install Theme\n"
+    assert [f.path for f in en_only.files if f.status == "missing"] == []
+
+    nodocs = by_id["yoao.format.nodocs"]
+    assert nodocs.readme_markdown == ""
+    assert nodocs.readme_markdown_zh_cn is None
+    assert nodocs.readme_markdown_en is None
+    assert nodocs.install_markdown == ""
+    assert nodocs.install_markdown_zh_cn is None
+    assert nodocs.install_markdown_en is None
+    assert [(f.path, f.status) for f in nodocs.files if f.status == "missing"] == [
+        ("README.md", "missing")
+    ]
+
+    store = PluginCatalogCacheStore(cache_dir)
+    persisted = {item.catalog_id: item for item in store.read().items}
+    assert persisted["yolo"].readme_markdown_en == en_readme
+    assert persisted["yolo"].install_markdown_zh_cn == zh_install
+    assert persisted["yolo"].install_markdown_en == en_install
+
+    updated_blobs = {
+        **blobs,
+        "plugins/inference/yolo/INSTALL.md": b"# Installation\n\nUpdated steps.\n",
+    }
+    jf2, bf2 = _build_fake_remote_repo(
+        commit_sha="8" * 40, tree_sha="f" * 40, blob_files=updated_blobs
+    )
+    res2 = await sync_official_plugin_catalog(
+        repo="YOAO-Labs/YOAO-Plugins",
+        ref="main",
+        cache_dir=cache_dir,
+        json_fetcher=jf2,
+        bytes_fetcher=bf2,
+    )
+    assert res2.updated_ids == ["yolo"]
+
+    legacy_dir = tmp_path / "legacy-catalog"
+    legacy_dir.mkdir()
+    legacy_payload = {
+        "source_repo": "YOAO-Labs/YOAO-Plugins",
+        "ref": "main",
+        "commit_sha": "9" * 40,
+        "synced_at": "2026-12-01T00:00:00+00:00",
+        "cached": True,
+        "warnings": [],
+        "items": [
+            {
+                "catalog_id": "yoao.theme.legacy",
+                "category": "ui_theme",
+                "extension_point": "theme",
+                "scope_tier": "personal",
+                "display_name": "Legacy Theme",
+                "version": "1.0.0",
+                "publisher": "YOAO Official",
+                "license": "MIT",
+                "source_tier": "official",
+                "summary": "Cached before bilingual docs",
+                "capabilities": ["theme.dark"],
+                "homepage": "https://github.com/YOAO-Labs/YOAO-Plugins",
+                "source_url": "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/theme/legacy",
+                "repo_path": "plugins/theme/legacy",
+                "commit_sha": "9" * 40,
+                "content_hash": "b" * 64,
+                "readme_markdown": "# Legacy README\n",
+            }
+        ],
+    }
+    (legacy_dir / "official-catalog.json").write_text(
+        json.dumps(legacy_payload), encoding="utf-8"
+    )
+    legacy_loaded = PluginCatalogCacheStore(legacy_dir).read()
+    assert legacy_loaded.cached is True
+    assert len(legacy_loaded.items) == 1
+    legacy_item = legacy_loaded.items[0]
+    assert legacy_item.readme_markdown == "# Legacy README\n"
+    assert legacy_item.readme_markdown_zh_cn is None
+    assert legacy_item.readme_markdown_en is None
+    assert legacy_item.install_markdown == ""
+    assert legacy_item.install_markdown_zh_cn is None
+    assert legacy_item.install_markdown_en is None
+
+
+@pytest.mark.asyncio
+async def test_inspect_url_fetches_and_hashes_bilingual_readme_and_install_docs():
+    import hashlib
+
+    manifest = {
+        "manifest_schema": "yoao-extension-manifest/v1",
+        "extension_point": "theme",
+        "plugin_id": "community.bilingual-theme",
+        "version": "1.2.0",
+        "display_name": "Bilingual Theme",
+        "description": "Theme with bilingual docs",
+        "publisher": "community",
+        "license": "MIT",
+        "protocol_version": "yoao-theme/v1",
+        "capabilities": ["dark"],
+        "extension": {"theme_id": "bilingual", "tokens_file": "tokens.json"},
+    }
+    tokens = {
+        "dark": {
+            "--sc-background": "#121720",
+            "--sc-card": "#18202c",
+            "--sc-foreground": "#eceff4",
+        }
+    }
+    base = "https://raw.githubusercontent.com/acme/bilingual-theme/v1.2.0"
+    manifest_raw = json.dumps(manifest).encode("utf-8")
+    tokens_raw = json.dumps(tokens).encode("utf-8")
+    zh_readme = b"# \xe4\xb8\xad\xe6\x96\x87\xe8\xaf\xb4\xe6\x98\x8e\n"
+    en_readme = b"# English README\n"
+    zh_install = b"# \xe4\xb8\xad\xe6\x96\x87\xe5\xae\x89\xe8\xa3\x85\n"
+    en_install = b"# English Install\n"
+    license_raw = b"MIT License\n"
+
+    full_store = {
+        f"{base}/manifest.json": manifest_raw,
+        f"{base}/README.zh-CN.md": zh_readme,
+        f"{base}/README.md": en_readme,
+        f"{base}/INSTALL.zh-CN.md": zh_install,
+        f"{base}/INSTALL.md": en_install,
+        f"{base}/LICENSE": license_raw,
+        f"{base}/tokens.json": tokens_raw,
+    }
+
+    async def fetch_full(url: str, _max_bytes: int) -> tuple[int, bytes]:
+        if url in full_store:
+            return 200, full_store[url]
+        return 404, b""
+
+    res = await inspect_plugin_url(
+        "https://github.com/acme/bilingual-theme@v1.2.0", fetcher=fetch_full
+    )
+    assert res.ok is True
+    assert res.readme_markdown == zh_readme.decode("utf-8")
+    assert res.readme_markdown_zh_cn == zh_readme.decode("utf-8")
+    assert res.readme_markdown_en == en_readme.decode("utf-8")
+    assert res.install_markdown == zh_install.decode("utf-8")
+    assert res.install_markdown_zh_cn == zh_install.decode("utf-8")
+    assert res.install_markdown_en == en_install.decode("utf-8")
+    assert [f.path for f in res.files] == [
+        "manifest.json",
+        "README.zh-CN.md",
+        "README.md",
+        "INSTALL.zh-CN.md",
+        "INSTALL.md",
+        "LICENSE",
+        "tokens.json",
+    ]
+    assert all(f.status == "valid" for f in res.files)
+
+    expected_hasher = hashlib.sha256()
+    for name, body in (
+        ("manifest.json", manifest_raw),
+        ("README.zh-CN.md", zh_readme),
+        ("README.md", en_readme),
+        ("INSTALL.zh-CN.md", zh_install),
+        ("INSTALL.md", en_install),
+        ("LICENSE", license_raw),
+        ("tokens.json", tokens_raw),
+    ):
+        expected_hasher.update(name.encode("utf-8") + b"\0")
+        expected_hasher.update(body)
+    assert res.content_hash == expected_hasher.hexdigest()
+
+    en_only_store = {
+        f"{base}/manifest.json": manifest_raw,
+        f"{base}/README.md": en_readme,
+        f"{base}/tokens.json": tokens_raw,
+    }
+
+    async def fetch_en_only(url: str, _max_bytes: int) -> tuple[int, bytes]:
+        if url in en_only_store:
+            return 200, en_only_store[url]
+        return 404, b""
+
+    res_en = await inspect_plugin_url(
+        "https://github.com/acme/bilingual-theme@v1.2.0", fetcher=fetch_en_only
+    )
+    assert res_en.ok is True
+    assert res_en.readme_markdown == "# English README\n"
+    assert res_en.readme_markdown_zh_cn is None
+    assert res_en.readme_markdown_en == "# English README\n"
+    assert res_en.install_markdown is None
+    assert res_en.install_markdown_zh_cn is None
+    assert res_en.install_markdown_en is None
+    assert [f.path for f in res_en.files] == [
+        "manifest.json",
+        "README.md",
+        "tokens.json",
+    ]
+    assert all(f.status == "valid" for f in res_en.files)
+
+    install_only_store = {
+        f"{base}/manifest.json": manifest_raw,
+        f"{base}/INSTALL.md": en_install,
+        f"{base}/tokens.json": tokens_raw,
+    }
+
+    async def fetch_install_only(url: str, _max_bytes: int) -> tuple[int, bytes]:
+        if url in install_only_store:
+            return 200, install_only_store[url]
+        return 404, b""
+
+    res_install_only = await inspect_plugin_url(
+        "https://github.com/acme/bilingual-theme@v1.2.0", fetcher=fetch_install_only
+    )
+    assert res_install_only.ok is True
+    assert res_install_only.readme_markdown == ""
+    assert res_install_only.install_markdown == "# English Install\n"
+    assert [(f.path, f.status) for f in res_install_only.files] == [
+        ("manifest.json", "valid"),
+        ("README.md", "missing"),
+        ("INSTALL.md", "valid"),
+        ("tokens.json", "valid"),
+    ]
+
+
+def test_custom_theme_plugin_preference_accepts_bilingual_docs_and_legacy_payloads():
+    legacy_entry = _valid_theme_entry()
+    stored_legacy, public_legacy = patch_preferences(
+        {}, {"ui": {"custom_url_plugins": [legacy_entry]}}
+    )
+    legacy_out = public_legacy["ui"]["custom_url_plugins"][0]
+    assert (
+        stored_legacy["ui"]["custom_url_plugins"][0]["readme_markdown"]
+        == "# Nord Frost\n"
+    )
+    assert legacy_out["readme_markdown"] == "# Nord Frost\n"
+    assert legacy_out["readme_markdown_zh_cn"] is None
+    assert legacy_out["readme_markdown_en"] is None
+    assert legacy_out["install_markdown"] is None
+    assert legacy_out["install_markdown_zh_cn"] is None
+    assert legacy_out["install_markdown_en"] is None
+
+    bilingual_entry = {
+        **_valid_theme_entry(),
+        "readme_markdown": "# 极地暗色\n",
+        "readme_markdown_zh_cn": "# 极地暗色\n",
+        "readme_markdown_en": "# Nord Frost\n",
+        "install_markdown": "# 安装指引\n",
+        "install_markdown_zh_cn": "# 安装指引\n",
+        "install_markdown_en": "# Install Guide\n",
+    }
+    stored, public = patch_preferences(
+        {}, {"ui": {"custom_url_plugins": [bilingual_entry]}}
+    )
+    for target in (
+        stored["ui"]["custom_url_plugins"][0],
+        public["ui"]["custom_url_plugins"][0],
+    ):
+        assert target["readme_markdown"] == "# 极地暗色\n"
+        assert target["readme_markdown_zh_cn"] == "# 极地暗色\n"
+        assert target["readme_markdown_en"] == "# Nord Frost\n"
+        assert target["install_markdown"] == "# 安装指引\n"
+        assert target["install_markdown_zh_cn"] == "# 安装指引\n"
+        assert target["install_markdown_en"] == "# Install Guide\n"
+
+    oversized = {**_valid_theme_entry(), "install_markdown_en": "x" * 65537}
+    with pytest.raises(PreferenceValidationError):
+        patch_preferences({}, {"ui": {"custom_url_plugins": [oversized]}})
