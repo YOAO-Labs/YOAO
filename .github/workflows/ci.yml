@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [dev, "ci/**"]
   schedule:
-    - cron: "17 20 * * *"
+    - cron: "17 20 * * 0"
   workflow_dispatch:
     inputs:
       tier:
@@ -20,6 +20,12 @@ on:
         required: false
         default: ""
         type: string
+      simulate_report:
+        description: "Drill weekly failure/recovery issue lifecycle on ci/** branches only"
+        required: false
+        default: none
+        type: choice
+        options: [none, failure, recovery]
 
 permissions:
   contents: read
@@ -1149,3 +1155,38 @@ jobs:
           mkdir -p verdict-artifacts/e2e/suite-status
           printf '%s' "$E2E_REQUIRED" > required-suites.json
           node scripts/ci/audit-e2e-requirements.mjs required-suites.json verdict-artifacts/e2e/suite-status | tee -a "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.simulate_report != 'none' && startsWith(github.ref, 'refs/heads/ci/')))
+    needs: [plan, verdict]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Reconcile weekly full regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIMULATE_REPORT: ${{ inputs.simulate_report || 'none' }}
+          VERDICT_RESULT: ${{ needs.verdict.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          args=(
+            --repo "$GITHUB_REPOSITORY"
+            --branch "$GITHUB_REF_NAME"
+            --head-sha "$GITHUB_SHA"
+            --run-id "$GITHUB_RUN_ID"
+            --run-attempt "$GITHUB_RUN_ATTEMPT"
+            --run-url "$RUN_URL"
+            --verdict-result "$VERDICT_RESULT"
+            --json-out "$RUNNER_TEMP/nightly-report-outcome.json"
+          )
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SIMULATE_REPORT" != none ]]; then
+            args+=(--simulate "$SIMULATE_REPORT" --allow-drill)
+          fi
+          python3 scripts/ci/nightly-report.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
