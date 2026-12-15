@@ -18,6 +18,7 @@ import {
 import type { QueueState, TrainingQueuePage } from "@/api/trainingHub";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -119,14 +120,14 @@ export function TrainingQueuePanel({
             </div>
           ))}
         </dl>
-        <p className="my-3 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
-          <Server aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-          统计覆盖当前管理范围，并随训练器筛选更新；失联与停止中的实验仍可能占用资源。
-        </p>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2">
-          <div className="flex items-baseline gap-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 py-2">
+          <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">实验记录</h2>
+            <InfoHint
+              kind="caution"
+              label="查看队列统计与资源说明"
+              content="统计覆盖当前管理范围并随训练器筛选更新；失联与停止中的实验仍可能占用 GPU 资源。"
+            />
             <span className="text-xs tabular-nums text-muted-foreground">
               {total != null ? `${total} 个结果` : items.length ? `${items.length} 个结果` : "—"}
             </span>

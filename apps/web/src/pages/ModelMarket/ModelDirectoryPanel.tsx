@@ -141,9 +141,6 @@ export function ModelDirectoryPanel() {
 
   return (
     <section aria-label="模型目录" className={`${listStyles.pane} gap-3`}>
-      <p className="text-sm text-muted-foreground">
-        同一系列的型号合并展示。在详情中选择具体规格，查看类别、可用状态并进入项目使用。
-      </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           aria-label="来源"

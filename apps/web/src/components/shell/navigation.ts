@@ -104,7 +104,6 @@ export interface SystemHealthTabMeta {
   key: SystemHealthTabKey;
   label: string;
   icon: IconName;
-  description: string;
 }
 
 const SYSTEM_HEALTH_TABS: readonly SystemHealthTabMeta[] = [
@@ -112,13 +111,11 @@ const SYSTEM_HEALTH_TABS: readonly SystemHealthTabMeta[] = [
     key: "services",
     label: "服务健康",
     icon: "activity",
-    description: "查看基础服务与队列探测状态，排查平台可用性。",
   },
   {
     key: "performance",
     label: "性能监控",
     icon: "gauge",
-    description: "按宿主机实时查看推理服务的资源使用情况。",
   },
 ];
 
@@ -156,7 +153,6 @@ export interface SettingsSectionMeta {
   key: SettingsSectionKey;
   label: string;
   icon: IconName;
-  description: string;
 }
 
 const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
@@ -164,25 +160,21 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     key: "profile",
     label: "个人资料",
     icon: "user",
-    description: "管理基本资料、登录密码、活跃会话与账号安全",
   },
   {
     key: "apikeys",
     label: "API 密钥",
     icon: "key",
-    description: "管理用于脚本与外部工具调用的个人访问密钥",
   },
   {
     key: "notifications",
     label: "通知偏好",
     icon: "slidersHorizontal",
-    description: "自定义各类站内通知的接收与弹窗提醒方式",
   },
   {
     key: "system",
     label: "高级设置",
     icon: "settings",
-    description: "管理账号安全、邮件通知、导入预算、图像与视频参数、AI 预标、出网白名单与部署基线",
   },
 ];
 
@@ -218,7 +210,6 @@ export interface UsersTabMeta {
   key: UsersTabKey;
   label: string;
   icon: IconName;
-  description: string;
 }
 
 const USERS_TABS: readonly UsersTabMeta[] = [
@@ -226,25 +217,21 @@ const USERS_TABS: readonly UsersTabMeta[] = [
     key: "members",
     label: "成员",
     icon: "users",
-    description: "管理团队成员账号、状态筛选与批量分组",
   },
   {
     key: "roles",
     label: "角色",
     icon: "shield",
-    description: "查看平台内置角色及其细分操作权限矩阵",
   },
   {
     key: "groups",
     label: "数据组",
     icon: "folder",
-    description: "组织成员数据分组并查看各组成员分布",
   },
   {
     key: "invitations",
     label: "邀请记录",
     icon: "mail",
-    description: "追踪已发出的注册邀请状态、重发或撤销邀请",
   },
 ];
 

@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import type { MyBatchItem } from "@/api/dashboard";
 import type { ProjectResponse } from "@/api/projects";
 import { useAuthStore } from "@/stores/authStore";
@@ -61,9 +62,9 @@ export function WorkPriorityCard({
 
   return (
     <Card>
-      <div className="px-4 pb-2 pt-3.5">
+      <div className="flex items-center gap-1.5 px-4 pb-2 pt-3.5">
         <h2 className="m-0 text-sm font-semibold">优先处理</h2>
-        <p className="m-0 mt-1 text-xs text-muted-foreground">根据你的任务状态和项目截止日期排序</p>
+        <InfoHint kind="help" label="查看优先排序规则" content="按任务状态与项目截止日期排序。" />
       </div>
       <div className="grid gap-4 px-4 pb-4 md:grid-cols-3">
         {continuation?.memory && (

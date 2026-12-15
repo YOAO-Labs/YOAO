@@ -344,12 +344,18 @@ export function MlBackendsSection({ project }: { project: ProjectResponse }) {
 
       <PageSection
         title="已启用模型服务"
+        hints={[
+          {
+            kind: "help",
+            label: "查看推理参数调整位置",
+            content: "推理参数可在工作台或 AI 预标注配置中按需调整。",
+          },
+        ]}
         badge={
           <Badge variant="outline" data-testid="ml-backend-quota" className="tabular-nums">
             {enabledBackends.length} / {items.length}
           </Badge>
         }
-        description="本表展示当前项目已启用的模型服务；推理参数可在工作台或预标注配置中按需调整。"
         actions={
           canManage ? (
             <Button

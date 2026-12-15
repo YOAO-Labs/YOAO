@@ -48,18 +48,21 @@ export function DangerSection({
     <>
       <PageSection
         title="危险操作"
-        description="永久移除本项目及关联的任务、标注、AI 预测和成员关系，此操作不可撤销。"
+        description="永久移除本项目及关联任务、标注、AI 预测和成员关系，此操作不可撤销。"
+        hints={[
+          {
+            kind: "caution",
+            label: "查看删除影响范围",
+            content:
+              "不会删除已注册的数据集本体与原始文件，但本项目内产生的所有标注成果、批次记录和质检反馈将被永久清空。",
+          },
+        ]}
         className={className}
       >
-        <div className="max-w-2xl space-y-4">
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            删除操作不会移除已注册的数据集本体与原始文件，但本项目内产生的所有标注成果、批次记录和质检反馈将被永久清空。
-          </p>
-          <div>
-            <Button type="button" size="sm" variant="destructive" onClick={() => setOpen(true)}>
-              删除此项目
-            </Button>
-          </div>
+        <div className="max-w-2xl">
+          <Button type="button" size="sm" variant="destructive" onClick={() => setOpen(true)}>
+            删除此项目
+          </Button>
         </div>
       </PageSection>
 

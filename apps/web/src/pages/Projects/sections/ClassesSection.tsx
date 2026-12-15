@@ -8,6 +8,7 @@ import { Button } from "@/components/shadcn/ui/button";
 import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
 import { ToolAnnotationModes } from "@/components/projects/ToolAnnotationModes";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHintGroup, type InfoHintItem } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
 import { confirmDialog } from "@/components/ui/decisionDialog";
@@ -505,10 +506,15 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                 </Badge>
               }
               description={
-                dataType === "video"
-                  ? "单帧与轨迹共用同一套类别；点击类别名或「编辑」可修改名称、英文别名与继承来源。"
-                  : "不同工具单位的类别相互隔离；点击类别名或「编辑」可修改名称、英文别名与继承来源。"
+                dataType === "video" ? "单帧与轨迹共用类别。" : "各工具单位类别相互隔离。"
               }
+              hints={[
+                {
+                  kind: "help",
+                  label: "查看类别编辑说明",
+                  content: "点击类别名或「编辑」可修改名称、英文别名与继承来源。",
+                },
+              ]}
             >
               <ClassEditor
                 key={activeUnit}
@@ -532,7 +538,7 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                     {activeBinding.keypointSchema?.nodes.length ?? 0}
                   </Badge>
                 }
-                description="定义关键点节点顺序与骨骼连线，标注画布将按此骨架模板渲染。"
+                description="配置节点顺序与骨骼连线模板。"
               >
                 <KeypointSchemaEditor
                   value={activeBinding.keypointSchema}
@@ -550,7 +556,14 @@ export function ClassesSection({ project }: { project: ProjectResponse }) {
                   {activeBinding.attributeFields.length}
                 </Badge>
               }
-              description="为标注目标附加结构化字段；点击属性名或「编辑」配置类型、选项和适用类别。"
+              description="为标注目标配置结构化字段。"
+              hints={[
+                {
+                  kind: "help",
+                  label: "查看属性配置说明",
+                  content: "点击属性名或「编辑」可配置字段类型、选项与适用类别。",
+                },
+              ]}
               actions={
                 <>
                   <Button
@@ -743,6 +756,7 @@ function CollapsibleSection({
   title,
   badge,
   description,
+  hints,
   actions,
   open,
   onOpenChange,
@@ -751,6 +765,7 @@ function CollapsibleSection({
   title: string;
   badge?: ReactNode;
   description?: ReactNode;
+  hints?: readonly InfoHintItem[];
   actions?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -767,19 +782,22 @@ function CollapsibleSection({
           )}
         >
           <div className="min-w-0">
-            <h2 id={headingId} className="text-sm font-semibold">
-              <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-start text-sm font-semibold text-foreground transition-colors hover:text-foreground/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                <ChevronDown
-                  aria-hidden="true"
-                  className={cn(
-                    "size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-                    !open && "-rotate-90",
-                  )}
-                />
-                <span>{title}</span>
-                {badge}
-              </CollapsibleTrigger>
-            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h2 id={headingId} className="text-sm font-semibold">
+                <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-start text-sm font-semibold text-foreground transition-colors hover:text-foreground/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                      !open && "-rotate-90",
+                    )}
+                  />
+                  <span>{title}</span>
+                  {badge}
+                </CollapsibleTrigger>
+              </h2>
+              <InfoHintGroup hints={hints} size="section" />
+            </div>
             {open && description && (
               <p className="mt-1 ps-5.5 text-xs text-muted-foreground">{description}</p>
             )}

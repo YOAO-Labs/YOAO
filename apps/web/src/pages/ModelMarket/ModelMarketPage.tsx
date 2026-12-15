@@ -5,6 +5,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useUrlFilterState } from "@/hooks/useUrlFilterState";
 import { listStyles } from "@/components/ui/listStyles";
 import { Badge } from "@/components/ui/Badge";
+import type { InfoHintItem } from "@/components/ui/InfoHint";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 
@@ -24,6 +25,28 @@ const TAB_LABELS: Record<MarketTab, string> = {
   protocol: "协议能力",
   runtime: "运行时观测",
   registry: "注册管理",
+};
+
+const TAB_HINTS: Partial<Record<MarketTab, readonly InfoHintItem[]>> = {
+  models: [
+    {
+      kind: "help",
+      label: "查看模型目录说明",
+      content: "同一系列型号合并展示；打开详情可选择具体规格、查看类别与可用状态，并进入项目使用。",
+    },
+  ],
+  protocol: [
+    {
+      kind: "help",
+      label: "查看协议能力说明",
+      content: "先按任务了解适用输入与标注输出，再到模型目录选择具体型号。",
+    },
+    {
+      kind: "caution",
+      label: "查看协议支持边界",
+      content: "协议支持范围不代表平台已有可运行的模型，实际可用状态以模型目录为准。",
+    },
+  ],
 };
 
 export function ModelMarketPage() {
@@ -72,7 +95,7 @@ export function ModelMarketPage() {
       <PageHeader
         title={NAV.modelMarket.label}
         meta={<Badge variant="outline">{TAB_LABELS[activeTab]}</Badge>}
-        description="查找模型、了解协议能力，或管理模型服务与运行状态。"
+        hints={TAB_HINTS[activeTab]}
       />
 
       {migrationNotice && (

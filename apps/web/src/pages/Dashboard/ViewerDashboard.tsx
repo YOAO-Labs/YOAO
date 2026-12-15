@@ -59,7 +59,7 @@ export function ViewerDashboard() {
   const { data: stats } = useProjectStats();
   return (
     <Page>
-      <PageHeader title={NAV.projects.label} description="查看项目进度与数据质量" />
+      <PageHeader title={NAV.projects.label} />
 
       <StatStrip>
         <StatCard

@@ -332,7 +332,6 @@ export function AuditPage() {
     <Page width="full">
       <PageHeader
         title={NAV.audit.label}
-        description="查看团队成员与系统关键业务操作的历史记录。"
         notice={
           !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">

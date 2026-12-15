@@ -8,6 +8,7 @@ import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { listStyles } from "@/components/ui/listStyles";
@@ -97,7 +98,13 @@ export function TrainingPage() {
     <Page layout="fill">
       <PageHeader
         title={NAV.training.label}
-        description="选择项目开始实验，跟进共享 GPU 上的训练。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看训练队列说明",
+            content: "选择项目启动训练实验，并跟进共享 GPU 执行器上的队列进度。",
+          },
+        ]}
         meta={
           <span className="inline-flex flex-wrap items-center gap-2">
             <Badge variant="outline">{TRAINING_TAB_LABELS[tab] ?? "开始训练"}</Badge>
@@ -340,11 +347,13 @@ export function TrainingPage() {
         )}
         {tab === "warehouses" && (
           <div className="space-y-5">
-            <div>
+            <div className="flex items-center gap-1.5">
               <h2 className="text-sm font-semibold">训练仓库与容器环境</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                以下是管理员配置的训练环境。多个框架可由同一容器提供，所有实验共用同一 GPU 资源。
-              </p>
+              <InfoHint
+                kind="caution"
+                label="查看共享训练资源说明"
+                content="由管理员配置的受控训练环境；多个框架可由同一容器提供，所有实验共用同一 GPU 资源。"
+              />
             </div>
             {catalog.isLoading && <TrainingLoading label="正在加载训练执行器…" />}
             {catalog.data && (

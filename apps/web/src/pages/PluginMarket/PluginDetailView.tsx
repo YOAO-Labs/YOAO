@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 
@@ -669,13 +670,15 @@ export function PluginDetailView({
             <div className="flex flex-col gap-5">
               <section className="flex flex-col gap-3 border-b border-border pb-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="flex items-center gap-1.5">
                     <h2 className="m-0 text-sm font-semibold text-foreground">
                       已部署实例与启停控制
                     </h2>
-                    <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                      开启/关闭开关控制平台实例是否对外提供服务；开启后可点击右侧业务入口在项目或个人设置中使用。
-                    </p>
+                    <InfoHint
+                      kind="help"
+                      label="查看实例启停说明"
+                      content="开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
+                    />
                   </div>
                   {isSuperAdmin && matchingAdminEntries.length > 0 && (
                     <Button
@@ -888,14 +891,16 @@ export function PluginDetailView({
               {isSuperAdmin && (
                 <section className="flex flex-col gap-3 border-b border-border pb-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex items-center gap-1.5">
                       <h2 className="m-0 text-sm font-semibold text-foreground">
                         部署或接入新实例（
                         {EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）
                       </h2>
-                      <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                        所有真实容器拉起、端点探活、训练器清单登记与资格核验均在此插件页内发起。
-                      </p>
+                      <InfoHint
+                        kind="help"
+                        label="查看部署与接入说明"
+                        content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                      />
                     </div>
                     <Link
                       to="/settings?section=system#plugin-egress-allowlists"
@@ -1053,14 +1058,15 @@ export function PluginDetailView({
                   return (
                     <section className="flex flex-col gap-2.5 border-b border-border pb-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
+                        <div className="flex items-center gap-1.5">
                           <h2 className="m-0 text-sm font-semibold text-foreground">
                             当前插件的容器部署与构建记录
                           </h2>
-                          <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-                            仅展示 {item.displayName}{" "}
-                            的部署与镜像构建记录，可随时回看实时日志或清理已结束记录。
-                          </p>
+                          <InfoHint
+                            kind="help"
+                            label="查看部署记录说明"
+                            content={`仅展示 ${item.displayName} 的部署与镜像构建记录，可回看实时日志或清理已结束记录。`}
+                          />
                         </div>
                         {onPruneDeployJobs && deletableJobs.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">

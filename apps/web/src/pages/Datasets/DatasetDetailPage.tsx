@@ -9,6 +9,7 @@ import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { TabsList } from "@/components/shadcn/ui/tabs";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Grid2X2, List, Upload } from "lucide-react";
+import { InfoHint } from "@/components/ui/InfoHint";
 import {
   datasetsApi,
   type DatasetItemResponse,
@@ -380,9 +381,7 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-heading font-semibold">{ds.name}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {ds.description || "管理样本、来源与项目使用"}
-          </p>
+          {ds.description && <p className="mt-1 text-sm text-muted-foreground">{ds.description}</p>}
           <p className="mt-2 text-xs text-muted-foreground">
             {ds.file_count.toLocaleString()} 个已登记样本 ·{" "}
             {ds.has_scenes ? "含 Scene" : "无 Scene"} ·{" "}
@@ -417,12 +416,20 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
           aria-label="数据集归档状态"
           className="mb-4 rounded-lg border border-border bg-muted p-4 text-sm"
         >
-          <h2 className="text-sm font-semibold">数据集已归档</h2>
-          <p className="mt-2 leading-relaxed">
-            样本、来源历史、已有项目任务、标注和冻结版本均保留。数据集的新接入、修改、关联和新训练冻结已停止；已有任务继续按当前项目权限使用。
-          </p>
-          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-            恢复只解除归档，不恢复已撤销的人员权限、来源或同步委托，也不自动重启旧后台任务。
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-semibold">数据集已归档</h2>
+            <InfoHint
+              kind="caution"
+              label="查看归档保留与恢复说明"
+              title="归档与恢复规则"
+              items={[
+                "样本、来源历史、已有项目任务、标注与冻结版本均保留，已有任务可继续按当前权限使用。",
+                "恢复仅解除归档，不会恢复已撤销的人员权限、来源或同步委托，也不会自动重启旧后台任务。",
+              ]}
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            新接入、修改、项目关联与新训练冻结已停止，已有样本和任务保持只读保留。
           </p>
         </section>
       )}
@@ -917,10 +924,14 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
       <TabsPanel value="versions">
         <section aria-label="关联训练版本" className="space-y-3">
           <div className="p-3">
-            <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              版本属于各自项目，图片和标注以冻结快照为准；活跃数据集继续变化不会改写版本。
-            </p>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
+              <InfoHint
+                kind="help"
+                label="查看冻结训练版本说明"
+                content="版本属于各自项目，图片与标注以冻结快照为准；活跃数据集的后续变更不会改写已有版本。"
+              />
+            </div>
             <div className="mt-3 flex flex-wrap gap-3">
               {projects
                 .filter((p) => !archived && p.can_manage)

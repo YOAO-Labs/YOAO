@@ -1,6 +1,7 @@
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Monitor } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePageVisible } from "@/hooks/usePageVisible";
 import { useAuthStore } from "@/stores/authStore";
@@ -37,10 +38,12 @@ function ExpandedDiagnostics({ scope }: { scope: TabMetrics }) {
 
   return (
     <>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          帧率、JS 堆和长任务只在展开且位于前台时采集。帧率来自当前健康页，不是工作台帧率。
-        </p>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+        <InfoHint
+          kind="caution"
+          label="查看浏览器诊断采样说明"
+          content="帧率、JS 堆和长任务仅在展开且位于前台时采集；帧率来自当前健康页，不是工作台帧率。"
+        />
         <div className="flex flex-wrap gap-2">
           {!reducedMotion && (
             <Button type="button" size="sm" onClick={() => setMode(live ? "paused" : "live")}>

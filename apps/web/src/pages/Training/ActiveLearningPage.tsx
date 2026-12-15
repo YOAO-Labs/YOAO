@@ -10,6 +10,7 @@ import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
 import { Page } from "@/components/layout/Page";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { listStyles } from "@/components/ui/listStyles";
 import { useTrainingViewOwner } from "./trainingViewOwner";
@@ -106,7 +107,15 @@ function RoundList({
   return (
     <Page layout="fill">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-heading font-semibold">主动学习人工选样</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-heading font-semibold">主动学习人工选样</h1>
+          <InfoHint
+            kind="caution"
+            size="heading"
+            label="查看选样接纳流程说明"
+            content="保留等量随机对照；所有接纳任务仍按普通草稿批次进入正常分派、标注与审核流程。"
+          />
+        </div>
         <Link
           className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-medium text-primary hover:bg-muted"
           to={`/projects/${projectId}/learning/active-learning/new`}
@@ -115,8 +124,8 @@ function RoundList({
           新建选样轮次
         </Link>
       </div>
-      <p className="mb-5 text-sm text-muted-foreground">
-        用固定模型提出下一批人工标注建议，保留等量随机对照。所有接纳任务仍走普通标注与审核流程。
+      <p className="mb-5 mt-1 text-sm text-muted-foreground">
+        基于固定模型推荐下一批人工标注样本并保留随机对照。
       </p>
       <div className="mb-4 flex items-center">
         <SegmentedControl

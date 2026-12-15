@@ -20,6 +20,7 @@ import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useTrainingSessionRevision, useTrainingViewOwner } from "./trainingViewOwner";
 import { trainingInputClass } from "./TrainingParameterField";
 import { trainingRecordPath } from "./TrainingListControls";
@@ -390,13 +391,30 @@ function LineageContent({
             <p className="text-xs text-muted-foreground">{kindNames[kind]} · 来源与使用记录</p>
           )}
           {embedded ? (
-            <h2 className="mt-4 break-words text-sm font-semibold">
-              {node?.name ?? (contentView === "notes" ? "标记与备注" : "来源与使用")}
-            </h2>
+            <div className="mt-4 flex items-center gap-1.5">
+              <h2 className="break-words text-sm font-semibold">
+                {node?.name ?? (contentView === "notes" ? "标记与备注" : "来源与使用")}
+              </h2>
+              {contentView !== "notes" && (
+                <InfoHint
+                  kind="help"
+                  label="查看来源与使用说明"
+                  content="追溯训练来源、使用数据及相关部署、发布和预标注记录；部署检查显示最近结果，历史发布保留当时信息。"
+                />
+              )}
+            </div>
           ) : (
-            <h1 className="mt-1 break-words text-heading font-semibold">
-              {node?.name ?? "来源与使用记录"}
-            </h1>
+            <div className="mt-1 flex items-center gap-2">
+              <h1 className="break-words text-heading font-semibold">
+                {node?.name ?? "来源与使用记录"}
+              </h1>
+              <InfoHint
+                kind="help"
+                size="heading"
+                label="查看来源与使用说明"
+                content="追溯训练来源、使用数据及相关部署、发布和预标注记录；部署检查显示最近结果，历史发布保留当时信息。"
+              />
+            </div>
           )}
         </div>
         {!embedded && (
@@ -414,11 +432,6 @@ function LineageContent({
           </div>
         )}
       </div>
-      {contentView !== "notes" && (
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-          查看这条记录来自哪次训练、使用了哪些数据，以及相关的部署、发布和预标注记录。部署检查显示最近结果，历史发布保留发布时的信息。
-        </p>
-      )}
       {contentView !== "notes" && cyclic && (
         <p
           role="status"
@@ -585,12 +598,16 @@ function LineageContent({
       )}
       {kind === "model" && node && contentView !== "records" && (
         <section className="mt-8 border-t border-border pt-5" aria-labelledby="candidate-decisions">
-          <h2 id="candidate-decisions" className="text-sm font-semibold">
-            模型标记与备注
-          </h2>
-          <p className="mt-2 text-xs text-muted-foreground">
-            记录对这个模型的使用建议和原因，每次保存都会保留操作人、时间及以往说明。标记不会改变默认预标选择，在「评估与发布」中可加载试用或设置默认模型。
-          </p>
+          <div className="flex items-center gap-1.5">
+            <h2 id="candidate-decisions" className="text-sm font-semibold">
+              模型标记与备注
+            </h2>
+            <InfoHint
+              kind="caution"
+              label="查看模型标记与备注说明"
+              content="记录模型使用建议和原因并保留历史修订；标记不会改变默认预标选择，请在「评估与发布」中加载试用或设置默认模型。"
+            />
+          </div>
           <form
             className="mt-4 space-y-3"
             onSubmit={(event) => {

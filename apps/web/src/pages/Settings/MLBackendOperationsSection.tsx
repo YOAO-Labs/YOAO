@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 
 const PROVIDER_NAMES: Record<MLBackendOperationProvider, string> = {
@@ -213,11 +214,24 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
     <section aria-labelledby="ml-operations-title">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
         <div className="min-w-0">
-          <h2 id="ml-operations-title" className="m-0 text-sm font-semibold">
-            ML 服务认证与维护
-          </h2>
+          <div className="flex items-center gap-1.5">
+            <h2 id="ml-operations-title" className="m-0 text-sm font-semibold">
+              ML 服务认证与维护
+            </h2>
+            <InfoHint
+              kind="caution"
+              label="查看认证与容器维护边界说明"
+              title="认证与维护边界"
+              items={[
+                "仅列出部署配置的可信地址，不是已安装插件清单；各地址使用独立凭据且不回显密钥。",
+                "外部服务仍可手动配置认证；认证方式 None 不代表使用系统托管凭据。",
+                "凭据初始化或同步仅使认证生效；容器健康与模型就绪请在模型市场检查。",
+                "初始化不会自动注册服务或启用项目。",
+              ]}
+            />
+          </div>
           <p className="m-0 mt-1 text-xs text-muted-foreground">
-            查看部署指定可信地址的认证状态，并维护由本机 Compose 托管的模型服务容器。
+            查看可信地址认证状态，维护本机 Compose 托管的模型服务容器。
           </p>
         </div>
         <Button
@@ -234,23 +248,6 @@ function OperationsSection({ userId, sessionId }: { userId: string; sessionId: s
         </Button>
       </div>
       <div className="space-y-5 pt-4">
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer font-medium text-foreground">
-            认证与容器维护边界说明
-          </summary>
-          <ul className="m-0 mt-2 list-disc space-y-1 ps-5">
-            <li>
-              这里仅列出部署配置的可信地址，不是已安装插件清单；每个地址使用独立凭据且页面不回显密钥。
-            </li>
-            <li>
-              外部服务仍可手动配置认证；认证方式 None 表示不发送认证信息，不代表使用系统托管凭据。
-            </li>
-            <li>
-              凭据初始化或同步成功仅表示认证配置生效；容器健康与模型推理就绪需在模型市场分别检查。
-            </li>
-            <li>初始化不会自动注册服务或启用项目。</li>
-          </ul>
-        </details>
         {actionError && <ErrorNotice message={actionError} />}
         {auth.isError ? (
           <ErrorNotice message={`无法读取认证状态：${errorMessage(auth.error)}`} />

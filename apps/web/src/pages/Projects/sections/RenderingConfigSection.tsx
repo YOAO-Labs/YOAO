@@ -55,7 +55,15 @@ export function RenderingConfigSection({ project }: { project: ProjectResponse }
     <div className="w-full min-w-0">
       <PageSection
         title="工作台规范（项目级覆盖）"
-        description="项目级覆盖优先于成员的个人「标注偏好」，也可锁定 3D 新框尺寸、关键帧复制策略和 AI 追踪默认模型。"
+        description="统一覆盖本项目的默认工作台偏好。"
+        hints={[
+          {
+            kind: "caution",
+            label: "查看项目级覆盖优先级",
+            content:
+              "项目级覆盖优先于成员个人「标注偏好」，也可锁定 3D 新框尺寸、关键帧复制策略和 AI 追踪默认模型。",
+          },
+        ]}
       >
         <RenderingConfigEditor value={draft} onChange={handleChange} disabled={update.isPending} />
       </PageSection>

@@ -1,5 +1,4 @@
-import { Info } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/shadcn/ui/popover";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Separator } from "@/components/shadcn/ui/separator";
 import { DataManagerErrorState } from "./DataManagerErrorState";
@@ -462,12 +461,14 @@ export function ProjectMembersPerformance({ projectId }: { projectId: string }) 
 
   return (
     <section aria-label="成员绩效" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <header className="flex shrink-0 flex-wrap items-start gap-3">
-        <div className="min-w-0">
+      <header className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="flex min-w-0 items-center gap-1.5">
           <h2 className="text-sm font-semibold text-foreground">成员绩效</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            对比当前项目的成员贡献与瓶颈；每个指标显示自己的单位和数据范围。
-          </p>
+          <InfoHint
+            kind="help"
+            label="查看成员绩效口径"
+            content="对比当前项目的成员贡献与瓶颈；各项指标独立标明单位与统计范围，点击成员姓名可查看个人趋势与活动依据。"
+          />
         </div>
         <div className="ms-auto flex flex-wrap items-center gap-2">
           <Button
@@ -1033,24 +1034,7 @@ function MembersTable({
 }
 
 function ColumnDefinitionHint({ label, description }: { label: string; description: string }) {
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-          >
-            <Info aria-hidden="true" className="size-3.5" />
-          </button>
-        }
-      />
-      <PopoverContent align="end" className="w-72 p-3 text-start text-xs leading-relaxed">
-        {description}
-      </PopoverContent>
-    </Popover>
-  );
+  return <InfoHint kind="help" label={label} content={description} align="end" />;
 }
 
 function MemberSkeletonRow({ workType }: { workType: ProjectMembersWorkType }) {
@@ -1535,12 +1519,17 @@ function RetainedContent({
   return (
     <section aria-label="保留内容" className="border-t border-border pt-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h3 className="text-sm font-semibold text-foreground">保留内容</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            区间内创建且仍有效的标注记录，无需提交或审核。视频轨迹计一条，Scene
-            跨帧实例分别计数；删除或取消会减少计数。已标注图片按任务实际媒体类型统计，不含视频与点云。
-          </p>
+          <InfoHint
+            kind="help"
+            label="查看保留内容统计口径"
+            title="统计口径"
+            items={[
+              "统计区间内创建且仍有效的标注记录，无需提交或审核；删除或取消会减少计数。",
+              "视频轨迹计 1 条，Scene 跨帧实例分别计数；已标注图片按任务实际媒体类型统计，不含视频与点云。",
+            ]}
+          />
         </div>
         <div className="flex gap-3 text-end">
           <div>

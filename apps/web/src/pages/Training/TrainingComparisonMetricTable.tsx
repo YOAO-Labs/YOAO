@@ -1,4 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { cn } from "@/lib/utils";
 import { metricLabel } from "./trainingPresentation";
@@ -40,15 +41,21 @@ export function TrainingComparisonMetricTable({
   );
   return (
     <section aria-labelledby={`${source}-metrics-title`}>
-      <h2 id={`${source}-metrics-title`} className="text-sm font-semibold">
-        {source === "best" ? "最佳权重最终评估" : "最近上报轮次指标"} · {label}
-      </h2>
-      <p className="mb-3 mt-1 text-xs leading-relaxed text-muted-foreground">
-        {source === "best"
-          ? "读取所选成功执行保存的最佳权重最终评估；续训可能沿用历史最佳权重。"
-          : "读取所选执行最近上报的轮次指标，不代表最佳权重的最终评估。"}
-        同口径下每行最优值高亮，并列最优同时标记；绿色差值表示落后最优值的百分点。
-      </p>
+      <div className="mb-3 flex items-center gap-1.5">
+        <h2 id={`${source}-metrics-title`} className="text-sm font-semibold">
+          {source === "best" ? "最佳权重最终评估" : "最近上报轮次指标"} · {label}
+        </h2>
+        <InfoHint
+          kind="help"
+          label={`查看 ${label} 指标口径`}
+          items={[
+            source === "best"
+              ? "读取所选成功执行保存的最佳权重最终评估；续训可能沿用历史最佳权重。"
+              : "读取所选执行最近上报的轮次指标，不代表最佳权重的最终评估。",
+            "同口径下每行最优值高亮，并列最优同时标记；绿色差值表示落后最优值的百分点。",
+          ]}
+        />
+      </div>
       <ScrollArea
         role="region"
         aria-label={`${label} 指标表`}

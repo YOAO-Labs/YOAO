@@ -8,6 +8,7 @@ import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { ManagedOriginalReclamationPanel } from "./ManagedOriginalReclamationPanel";
 import { StorageUsageBreakdown } from "./StorageUsageBreakdown";
@@ -94,9 +95,20 @@ function StorageUsageOwner() {
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold">平台对象占用</h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">平台对象占用</h2>
+              <InfoHint
+                kind="caution"
+                label="查看平台对象占用统计边界"
+                title="统计边界"
+                items={[
+                  "按部署配置的九种用途桶去重，桶标签不代表当前写入绑定。",
+                  "未列入范围的位置与桶、历史版本和物理磁盘开销不在此统计范围。",
+                ]}
+              />
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              按部署配置的九种用途桶去重，桶标签不代表当前写入绑定。未列入范围的位置与桶、历史版本和磁盘开销不在此统计范围。
+              统计当前部署配置的平台用途桶对象占用。
             </p>
           </div>
           <Button

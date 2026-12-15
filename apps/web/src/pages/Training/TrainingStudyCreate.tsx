@@ -9,6 +9,7 @@ import {
 import type { TrainingParameterSchema } from "@/api/generated/types.gen";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { trainingInputClass } from "./TrainingParameterField";
 import { useTrainingViewOwner } from "./trainingViewOwner";
 
@@ -150,10 +151,16 @@ export function TrainingStudyCreate({
   };
   return (
     <section aria-label="有预算的参数搜索" className="mt-5 min-w-0">
-      <h3 className="text-sm font-semibold">有预算的参数搜索</h3>
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        最多 20
-        个组合，逐个加入现有训练队列。使用同一冻结数据与验证集，原生计算时间覆盖每次执行的准备、训练、评估和停止宽限。排队时间另计。
+      <div className="flex items-center gap-1.5">
+        <h3 className="text-sm font-semibold">有预算的参数搜索</h3>
+        <InfoHint
+          kind="caution"
+          label="查看参数搜索预算规则"
+          content="使用同一冻结数据与验证集；原生计算时间覆盖准备、训练、评估和停止宽限，排队时间另计。"
+        />
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        最多 20 个参数组合，逐个加入现有训练队列。
       </p>
       {!base && !pending && (
         <p className="mt-3 text-xs text-status-caution">先检查训练配置，再核对全部组合与预算。</p>

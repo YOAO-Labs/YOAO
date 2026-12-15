@@ -5,6 +5,7 @@ import type { DataManagerFilterField, DataManagerSummary } from "@/api/taskViews
 import { Skeleton } from "@/components/shadcn/ui/skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useDataManagerSummary } from "@/hooks/useTaskViews";
 import { DataManagerCharts } from "./DataManagerCharts";
@@ -317,14 +318,16 @@ export function DataManagerProjectOverview({
   return (
     <ScrollArea className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto pb-4">
       <section aria-labelledby="data-manager-overview-title">
-        <div className="mb-3 flex items-end justify-between gap-3">
-          <div>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
             <h2 id="data-manager-overview-title" className="text-sm font-semibold">
               项目概览
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              当前项目可见任务快照；点击指标可进入对应数据集合。
-            </p>
+            <InfoHint
+              kind="help"
+              label="查看项目概览说明"
+              content="当前项目可见任务快照；点击指标卡片可直接进入对应数据集合。"
+            />
           </div>
           <Badge variant="outline">当前快照</Badge>
         </div>
@@ -427,11 +430,15 @@ export function DataManagerProjectOverview({
             className="rounded-md border border-border bg-card p-(--sc-pad-panel)"
             aria-labelledby="quality-title"
           >
-            <div>
+            <div className="flex items-center gap-1.5">
               <h2 id="quality-title" className="text-sm font-semibold">
                 质量关注
               </h2>
-              <p className="mt-1 text-xs text-muted-foreground">需要负责人优先查看的当前信号</p>
+              <InfoHint
+                kind="help"
+                label="查看质量关注说明"
+                content="汇总需要负责人优先查看的质量信号，点击条目可筛选对应任务。"
+              />
             </div>
             <div className="mt-4 divide-y divide-border">
               <button

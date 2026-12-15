@@ -22,6 +22,7 @@ import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { trainingInputClass } from "./TrainingParameterField";
 import { useTrainingViewOwner, type AssertTrainingOwner } from "./trainingViewOwner";
 import {
@@ -589,12 +590,16 @@ export function RoundContent({
                 </section>
               )}
               <section className="mt-5 rounded-lg border border-border p-4" aria-label="人工决策">
-                <h2 className="mb-3 text-sm font-semibold">
-                  接纳或拒绝所选候选 · {selected.length} 张
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  接纳仅限两组计划内候选，并创建普通草稿批次。任何来源、分派、编辑锁或历史成员变化都会阻止接纳。
-                </p>
+                <div className="mb-3 flex items-center gap-1.5">
+                  <h2 className="text-sm font-semibold">
+                    接纳或拒绝所选候选 · {selected.length} 张
+                  </h2>
+                  <InfoHint
+                    kind="caution"
+                    label="查看候选接纳限制"
+                    content="接纳仅限两组计划内候选并创建普通草稿批次；任何来源、分派、编辑锁或历史成员变化都会阻止接纳。"
+                  />
+                </div>
                 <label className="block text-xs">
                   新批次名称
                   <input
@@ -702,10 +707,14 @@ export function RoundContent({
               className="mt-5 rounded-lg border border-border bg-card p-4"
               aria-label="人工反馈"
             >
-              <h2 className="text-sm font-semibold">实际人工反馈</h2>
-              <p className="text-xs text-muted-foreground">
-                正常提交、审核后追加观察快照。纠正次数和完整工时保持未知；已记录的会话时间只反映部分作业。
-              </p>
+              <div className="mb-2 flex items-center gap-1.5">
+                <h2 className="text-sm font-semibold">实际人工反馈</h2>
+                <InfoHint
+                  kind="caution"
+                  label="查看人工反馈统计边界"
+                  content="正常提交与审核后追加观察快照；纠正次数和完整工时保持未知，已记录的会话时间只反映部分作业。"
+                />
+              </div>
               <details className="mb-3 text-xs">
                 <summary className="cursor-pointer">关联两份后续逐样本评估（可选）</summary>
                 <Link

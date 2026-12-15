@@ -17,6 +17,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useMLBackends } from "@/hooks/useMLBackends";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Page } from "@/components/layout/Page";
 import { trainingInputClass } from "./TrainingParameterField";
 import { useTrainingViewOwner } from "./trainingViewOwner";
@@ -282,9 +283,17 @@ export function CreateContent({ projectId, scope }: { projectId: string; scope: 
   ];
   return (
     <Page>
-      <h1 className="mb-2 text-heading font-semibold">新建人工选样轮次</h1>
+      <div className="mb-1 flex items-center gap-2">
+        <h1 className="text-heading font-semibold">新建人工选样轮次</h1>
+        <InfoHint
+          kind="caution"
+          size="heading"
+          label="查看选样接纳流程说明"
+          content="接纳后创建普通草稿批次，仍须正常分派、标注与审核。"
+        />
+      </div>
       <p className="mb-5 text-sm text-muted-foreground">
-        固定一个模型，从未分派图片中提出人工标注建议，并保留等量随机对照。接纳后仍须正常分派、标注与审核。
+        固定模型从未分派图片中提出标注建议，并保留等量随机对照。
       </p>
       {pending && (
         <div

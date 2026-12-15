@@ -148,7 +148,15 @@ export function ProjectTemplatesPage() {
     <Page layout="fill">
       <PageHeader
         title={NAV.projectTemplates.label}
-        description="模板是独立配置，应用时复制到新项目；后续修改模板不影响已有项目。也可直接从已有项目复制配置。"
+        description="复用项目类别、属性与标注规范。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看项目模板规则",
+            content:
+              "模板是独立配置，应用时复制到新项目；后续修改模板不会影响已有项目，也可直接从已有项目导出模板。",
+          },
+        ]}
         actions={
           <>
             <Button

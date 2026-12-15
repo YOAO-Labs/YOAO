@@ -16,6 +16,7 @@ import { AsyncPaginatedCombobox } from "@/components/ui/AsyncPaginatedCombobox";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -589,12 +590,16 @@ function EvaluationContent({
                 </>
               )}
               <section className="mt-5" aria-labelledby="evaluation-compare">
-                <h2 id="evaluation-compare" className="text-sm font-semibold">
-                  两个候选比较
-                </h2>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  只在冻结基准、类别、用途、匹配设置和推理环境一致时显示差值。差值为第二候选减当前候选，不提供自动排名。
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <h2 id="evaluation-compare" className="text-sm font-semibold">
+                    两个候选比较
+                  </h2>
+                  <InfoHint
+                    kind="caution"
+                    label="查看候选比较条件与差值说明"
+                    content="仅在冻结基准、类别、用途、匹配设置和推理环境一致时显示差值；差值为第二候选减当前候选，不提供自动排名。"
+                  />
+                </div>
                 <div className="mt-3 flex max-w-xl items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <AsyncPaginatedCombobox

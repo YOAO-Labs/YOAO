@@ -14,6 +14,7 @@ import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -180,9 +181,17 @@ export function MigrationWindowPanel({
         <section aria-label="迁移窗口" className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold">迁移维护窗口</h2>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                从已封存复制批次开启，停止普通登记访问后建立窗口清单。全源停写未证明。
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-sm font-semibold">迁移维护窗口</h2>
+                <InfoHint
+                  kind="caution"
+                  label="查看迁移维护窗口边界"
+                  title="停写边界"
+                  content={BOUNDARY}
+                />
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                从已封存复制批次开启窗口，停止普通登记访问后建立窗口清单。
               </p>
             </div>
             <Button

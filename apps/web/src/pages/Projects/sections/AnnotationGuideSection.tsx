@@ -607,7 +607,15 @@ function AnnotationGuideProjectBody({
     <div className="w-full min-w-0 space-y-6">
       <PageSection
         title="指引正文"
-        description="支持可视化 Markdown、源码和 GFM 表格；拖拽或粘贴图片会自动上传到当前项目资源。停止输入后自动保存，也可手动保存。"
+        description="支持 Markdown 编辑与自动保存。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看指引编辑说明",
+            content:
+              "支持可视化 Markdown、源码模式和 GFM 表格；拖拽或粘贴图片会自动上传到当前项目资源，停止输入后自动保存，也可手动保存。",
+          },
+        ]}
       >
         <div className="space-y-3">
           <div className="[&_.ProseMirror]:max-w-[72ch]">
@@ -679,7 +687,13 @@ function AnnotationGuideProjectBody({
       {assets.length > 0 && (
         <PageSection
           title="已上传图片资源"
-          description="删除图片前请确认指引正文中不再引用，以免出现断图。"
+          hints={[
+            {
+              kind: "caution",
+              label: "查看删除图片注意事项",
+              content: "删除图片前请确认指引正文中不再引用，以免文档出现断图。",
+            },
+          ]}
           className="border-t border-border pt-6"
         >
           <ScrollArea

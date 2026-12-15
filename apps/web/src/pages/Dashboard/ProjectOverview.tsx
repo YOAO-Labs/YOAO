@@ -13,7 +13,6 @@ export function ProjectOverview() {
     <Page width="full">
       <PageHeader
         title={NAV.overview.label}
-        description="查看你有权访问的项目进度与标注统计。"
         actions={
           <Link to={NAV.projects.path} className={buttonVariants()}>
             查看项目

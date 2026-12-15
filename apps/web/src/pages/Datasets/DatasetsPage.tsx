@@ -105,7 +105,6 @@ function DatasetsList() {
     <Page layout="fill">
       <PageHeader
         title={NAV.datasets.label}
-        description="浏览样本、管理来源与项目使用"
         actions={
           canManage && (
             <>

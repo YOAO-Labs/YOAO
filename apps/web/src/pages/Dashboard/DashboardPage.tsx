@@ -200,7 +200,6 @@ export function DashboardPage() {
     <Page width="full">
       <PageHeader
         title={NAV.projects.label}
-        description="查看可访问项目的进度，进入项目设置、数据管理或标注工作台。"
         actions={
           <>
             <Can permission="dataset.create">

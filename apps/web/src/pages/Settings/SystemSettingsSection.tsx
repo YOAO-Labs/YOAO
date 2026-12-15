@@ -28,6 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
 import {
   useResetSystemSettings,
@@ -1094,13 +1095,15 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
                     disabled={updateMut.isPending || resetMut.isPending}
                     className="m-0 border-0 p-0"
                   >
-                    <div className="border-b border-border pb-3">
+                    <div className="flex items-center gap-1.5 border-b border-border pb-3">
                       <h2 className="m-0 text-sm font-semibold text-foreground">
                         {activeTabMeta.label}
                       </h2>
-                      <p className="m-0 mt-1 text-xs text-muted-foreground">
-                        {activeTabMeta.description}
-                      </p>
+                      <InfoHint
+                        kind="help"
+                        label={`查看${activeTabMeta.label}说明`}
+                        content={activeTabMeta.description}
+                      />
                     </div>
 
                     <div className="divide-y divide-border">
@@ -1135,12 +1138,13 @@ export function SystemSettingsSection({ onDirtyChange }: SystemSettingsSectionPr
 
           <TabsContent value="allowlists">
             <div className="flex flex-col gap-8">
-              <div className="border-b border-border pb-3">
+              <div className="flex items-center gap-1.5 border-b border-border pb-3">
                 <h2 className="m-0 text-sm font-semibold text-foreground">出网白名单与插件安全</h2>
-                <p className="m-0 mt-1 text-xs text-muted-foreground">
-                  管理存储连接器及推理插件、格式适配器、通知渠道、插件市场源的私网与明文 HTTP
-                  放行规则。
-                </p>
+                <InfoHint
+                  kind="help"
+                  label="查看出网白名单说明"
+                  content="统一管理存储连接器及推理插件、格式适配器、通知渠道、插件市场源的私网与明文 HTTP 放行规则。"
+                />
               </div>
               <ConnectorAllowlistSettings surface="flat" />
               <div className="border-t border-border pt-6">

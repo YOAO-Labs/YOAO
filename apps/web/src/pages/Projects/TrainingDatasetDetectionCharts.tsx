@@ -1,4 +1,5 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useId, useState, type KeyboardEvent } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import type {
@@ -272,9 +273,16 @@ export function TrainingDatasetDetectionCharts({
   return (
     <section aria-label="检测几何与目标密度" className="space-y-4">
       <div>
-        <h3 className="text-sm font-semibold">检测几何与目标密度</h3>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          检查目标在画面中的位置、大小与聚集情况。各图来自冻结成员，包含重复图片项；未知标注不计为零目标。
+        <div className="flex items-center gap-1.5">
+          <h3 className="text-sm font-semibold">检测几何与目标密度</h3>
+          <InfoHint
+            kind="help"
+            label="查看几何统计口径"
+            content="各图来自冻结成员，包含重复图片项；未知标注成员不计为零目标。"
+          />
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          查看目标在画面中的位置、大小与聚集情况。
         </p>
       </div>
       <div className="grid gap-3 lg:grid-cols-3">

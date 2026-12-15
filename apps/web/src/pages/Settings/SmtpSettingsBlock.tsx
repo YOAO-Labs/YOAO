@@ -4,6 +4,7 @@ import { Button } from "@/components/shadcn/ui/button";
 import { Input } from "@/components/shadcn/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { formatDateTimeZh, settingMetadataForKey } from "./advancedSettingsCatalog";
 
 export type SmtpPasswordMode = "preserve" | "change" | "clear";
@@ -51,14 +52,19 @@ export function SmtpSettingsBlock({
     <div className="border-t border-border pt-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="m-0 text-sm font-semibold text-foreground">SMTP 邮件服务</h3>
+            <InfoHint
+              kind="caution"
+              label="查看 SMTP 密钥安全说明"
+              content="密码写入后仅返回是否已设置，绝不回显明文。"
+            />
             <Badge variant={data.smtp.configured ? "success" : "outline"} dot>
               {data.smtp.configured ? "已配置" : "未配置"}
             </Badge>
           </div>
           <p className="m-0 mt-1 text-xs text-muted-foreground">
-            用于发送邀请注册、邮箱验证、密码重置与系统测试邮件。密码写入后仅返回是否已设置，绝不回显明文。
+            用于发送邀请注册、邮箱验证、密码重置与测试邮件。
           </p>
         </div>
       </div>

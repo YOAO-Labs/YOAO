@@ -388,7 +388,6 @@ function UsersPageContent() {
       <PageHeader
         title={NAV.users.label}
         meta={<Badge variant="outline">{activeTabMeta.label}</Badge>}
-        description={activeTabMeta.description}
         headingRef={headingRef}
         notice={
           !!issues.length && (

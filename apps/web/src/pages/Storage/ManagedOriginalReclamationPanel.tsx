@@ -7,6 +7,7 @@ import { useSessionRevision } from "@/hooks/useSessionGuard";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { storageAccessDenied } from "@/components/connections/storageQueryState";
 import { Button } from "@/components/ui/Button";
+import { InfoHintGroup } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
@@ -143,15 +144,33 @@ function ReclamationOwner() {
   return (
     <div className="min-w-0 text-sm">
       <div className="space-y-3 px-4 py-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{scope}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <p className="m-0 text-xs text-muted-foreground">
+              只读观测已登记托管原件的数据库保留关系。
+            </p>
+            <InfoHintGroup
+              hints={[
+                {
+                  kind: "help",
+                  label: "查看保留预演覆盖范围",
+                  title: "覆盖范围",
+                  content: scope,
+                },
+                {
+                  kind: "caution",
+                  label: "查看物理删除与受控回收限制",
+                  title: "操作边界",
+                  content:
+                    "此处仅观测数据库中的保留关系，不提供物理删除许可。如需回收，请在原件详情中展开「受控回收」单独核对准确版本。",
+                },
+              ]}
+            />
+          </div>
           <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
             刷新保留预演
           </Button>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          此处只观测数据库中的保留关系，不提供物理删除许可。可在原件详情中展开“受控回收”，单独核对该记录绑定的准确版本是否满足执行条件。
-        </p>
         {!denied && <ManagedOriginalReferenceAuditPanel onDenied={() => setActionDenied(true)} />}
         {query.isPending && (
           <p role="status" className="text-xs text-muted-foreground">

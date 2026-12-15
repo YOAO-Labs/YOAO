@@ -69,7 +69,6 @@ export function SettingsPage() {
       <PageHeader
         title={NAV.settings.label}
         meta={<Badge variant="outline">{selected.label}</Badge>}
-        description={selected.description}
         headingRef={headingRef}
       />
 

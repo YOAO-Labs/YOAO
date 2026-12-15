@@ -275,7 +275,7 @@ export function BugsPage() {
 
   return (
     <Page layout="fill" width="full">
-      <PageHeader title={NAV.bugs.label} description="查看、筛选与跟进用户提交的问题反馈。" />
+      <PageHeader title={NAV.bugs.label} />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className={styles.totalText}>

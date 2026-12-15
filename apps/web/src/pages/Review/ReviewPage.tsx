@@ -326,7 +326,13 @@ export function ReviewPage() {
     <Page layout="fill">
       <PageHeader
         title={NAV.review.label}
-        description="选择批次，查看待审核任务或勾选任务批量处理。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看质检操作提示",
+            content: "选择批次查看待审任务，可勾选多条任务批量通过或驳回。",
+          },
+        ]}
       />
       <BatchQueueLayout
         sidebar={

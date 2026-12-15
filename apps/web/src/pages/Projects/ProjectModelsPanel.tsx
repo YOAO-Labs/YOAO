@@ -799,7 +799,15 @@ function ModelsContent({
         <ProjectLearningSectionHeader
           id={modelsTitleId}
           title="模型与发布"
-          description="从训练结果添加项目模型，绑定类别并加载试用后，可设为对应类型的默认预标模型。"
+          description="管理项目候选模型与默认预标选择。"
+          hints={[
+            {
+              kind: "help",
+              label: "查看模型发布流程",
+              content:
+                "从训练结果添加项目模型，绑定项目类别并加载试用后，方可设为对应任务的默认预标模型。",
+            },
+          ]}
           actions={
             <>
               <Button

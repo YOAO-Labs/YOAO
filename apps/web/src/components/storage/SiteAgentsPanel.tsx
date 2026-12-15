@@ -19,6 +19,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Modal } from "@/components/ui/Modal";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
@@ -321,9 +322,13 @@ function SiteAgentsOwner() {
     <>
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-3 p-4">
-          <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="text-sm font-semibold">站点与 Agent</h2>
-            <p className={`mt-1 ${hint}`}>管理站点连接，再将 Agent 报告的受控根登记为存储位置。</p>
+            <InfoHint
+              kind="help"
+              label="查看站点与 Agent 接入流程"
+              content="先新建站点并配对 Agent，再将 Agent 上报的受控根登记为存储位置。"
+            />
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={(e) => open({ kind: "site" }, e.currentTarget)}>新建站点</Button>

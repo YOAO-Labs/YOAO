@@ -147,7 +147,15 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
     <div className="w-full min-w-0 space-y-6">
       <PageSection
         title="视频帧采样（逻辑采样）"
-        description="采样只约束「逐帧导航与打点」的网格，不会物理重采样或替换原视频；连续播放仍走原始帧率与所有帧。"
+        description="配置逐帧导航与打点的采样网格。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看逻辑采样说明",
+            content:
+              "采样仅约束逐帧导航与打点网格，不会物理重采样或替换原视频；连续播放仍按原始帧率播放所有帧。",
+          },
+        ]}
       >
         <div className="max-w-2xl space-y-4">
           <fieldset className="space-y-2">
@@ -240,7 +248,14 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
 
       <PageSection
         title="长视频分段协同"
-        description="开启后，标注员按分段认领并在相邻重叠帧独立标注；已有标注后配置会冻结。"
+        description="支持标注员按分段并行认领与标注。"
+        hints={[
+          {
+            kind: "caution",
+            label: "查看分段协同冻结规则",
+            content: "开启后标注员在相邻重叠帧独立标注；项目产生已有标注后，此配置会自动冻结。",
+          },
+        ]}
         className="border-t border-border pt-6"
       >
         <div className="max-w-2xl space-y-4">

@@ -2,6 +2,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { StatCard, StatStrip } from "@/components/ui/StatCard";
@@ -169,12 +170,16 @@ export function ReviewerDashboard() {
       {(stats.pending_tasks.length > 0 || reviewingBatches.length > 0) && (
         <section className="mb-4" aria-labelledby="review-priorities-title">
           <div className={SECTION_HEADER}>
-            <h2 id="review-priorities-title" className={SECTION_TITLE}>
-              优先处理
-            </h2>
-            <p className="m-0 mt-1 text-xs text-muted-foreground">
-              入口直接定位到当前待复核或返修重提任务
-            </p>
+            <div className="flex items-center gap-1.5">
+              <h2 id="review-priorities-title" className={SECTION_TITLE}>
+                优先处理
+              </h2>
+              <InfoHint
+                kind="help"
+                label="查看优先处理入口说明"
+                content="直接定位到当前待复核或返修重提任务。"
+              />
+            </div>
           </div>
           <div className="grid divide-y divide-border">
             {stats.pending_tasks.slice(0, 3).map((task) => (

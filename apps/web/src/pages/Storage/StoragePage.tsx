@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -109,13 +110,15 @@ function VideoAssetFailuresPanel() {
     <div>
       <Card>
         <div className="flex justify-between gap-3 px-4 py-3.5">
-          <div>
+          <div className="flex items-center gap-1.5">
             <h2 ref={heading} tabIndex={-1} className={CARD_TITLE_CLASS}>
               视频资产失败
             </h2>
-            <p className="mt-[3px] text-xs text-muted-foreground">
-              集中查看视频信息、预览、帧时间表、分块和帧缓存的失败记录。
-            </p>
+            <InfoHint
+              kind="help"
+              label="查看视频资产失败范围"
+              content="集中展示视频信息、预览、帧时间表、分块与帧缓存的失败记录。"
+            />
           </div>
           <span className="self-center">
             <Badge
@@ -293,7 +296,6 @@ function StoragePageOwner() {
       <PageHeader
         title={NAV.storage.label}
         meta={<Badge variant="outline">{tabLabel}</Badge>}
-        description="维护存储位置与平台用途，查看节点能力和关联来源。"
         actions={
           <Button onClick={handleRefresh}>
             <Icon name="refresh" size={13} />

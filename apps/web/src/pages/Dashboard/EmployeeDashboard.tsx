@@ -44,7 +44,7 @@ export function EmployeeDashboard() {
   if (projectsQuery.isSuccess && projects.length === 0) {
     return (
       <Page>
-        <PageHeader title={NAV.projects.label} description="查看分配的标注与质检任务" />
+        <PageHeader title={NAV.projects.label} />
         <div className="rounded-lg border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="folder" size={36} className="mx-auto mb-3 opacity-25" />
           <h2 className="text-heading font-semibold">等待分配项目</h2>
@@ -61,7 +61,17 @@ export function EmployeeDashboard() {
       <PageHeader
         title={NAV.projects.label}
         meta={<Badge variant="outline">{WORK_MODE_LABELS[tab]}</Badge>}
-        description="查看分配的标注与质检任务"
+        hints={
+          tab === "browse"
+            ? [
+                {
+                  kind: "caution",
+                  label: "查看只读权限说明",
+                  content: "你在这些项目中拥有只读权限，可浏览项目数据但无法修改。",
+                },
+              ]
+            : undefined
+        }
         actions={
           <>
             <Link
@@ -93,9 +103,6 @@ function ViewerProjectsTab({ projects }: { projects: ProjectResponse[] }) {
   const location = useLocation();
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-sm text-muted-foreground">
-        你在这些项目中拥有只读访问权限，可浏览项目数据。
-      </p>
       <VirtualListViewport
         items={projects}
         getItemKey={(project) => project.id}

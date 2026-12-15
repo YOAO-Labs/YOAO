@@ -126,7 +126,14 @@ export function MyPerformancePage() {
     <Page>
       <PageHeader
         title={NAV.myPerformance.label}
-        description="自己的产出趋势对标团队均线，帮助自我改进。统计窗口：近 4 周，数据实时统计。"
+        description="近 4 周个人产出与团队均线对比。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看绩效统计口径",
+            content: "默认按近 4 周滚动窗口实时统计个人吞吐、质量分与耗时分布。",
+          },
+        ]}
       />
 
       {perfQ.isError && <div className={styles.notReady}>绩效数据暂不可用，请稍后再试。</div>}

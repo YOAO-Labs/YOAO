@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
 
 const GROUP_LABELS: Record<PluginAllowlistGroup, string> = {
@@ -358,12 +359,18 @@ export function PluginSecuritySettingsSection({
             }
           >
             <div className="flex min-w-0 flex-col gap-1">
-              <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold text-foreground">
-                插件出网白名单与运行就绪状态
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 id="plugin-egress-title" className="m-0 text-sm font-semibold text-foreground">
+                  插件出网白名单与运行就绪状态
+                </h3>
+                <InfoHint
+                  kind="help"
+                  label="查看插件白名单适用范围"
+                  content="覆盖推理插件、格式适配器、通知渠道及第三方插件源 URL 预检的私网与明文 HTTP 放行规则，并检查凭据加密密钥状态。"
+                />
+              </div>
               <p className="m-0 max-w-prose text-xs text-muted-foreground">
-                管理推理插件、格式适配器、通知渠道与第三方插件源 URL 预检的私网/明文 HTTP
-                放行名单，并检查凭据加密密钥状态。
+                管理插件扩展点的出网放行名单与加密密钥状态。
               </p>
             </div>
             <Link

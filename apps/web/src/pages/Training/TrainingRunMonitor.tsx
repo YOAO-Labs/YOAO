@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { TrainingLoading } from "./TrainingFeedback";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { FilterCombobox } from "@/components/filters/FilterCombobox";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import type { ModelReturnEligibility, TrainingRegisteredModel } from "@/api/generated/types.gen";
@@ -402,7 +403,23 @@ export function TrainingRunMonitor({
                 <CopyableError message={eventsError} />
               </p>
             )}
-            <p className="mb-3 text-xs text-muted-foreground">{trainingTaskLabel(task)}</p>
+            <div className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span>{trainingTaskLabel(task)}</span>
+              <InfoHint
+                kind="help"
+                label="查看训练指标统计说明"
+                title="指标说明"
+                items={[
+                  "展示所选执行已上报指标，训练时每 3 秒刷新；续训记录分别展示，最近轮次指标与最终最佳权重评估可能不同。",
+                  "训练表现来自关闭增强后的训练集评估，损失越低越好；历史未上报指标不补算，缺失值不补零。",
+                  ...(framework === "libreyolo"
+                    ? [
+                        "LibreYOLO 使用原生 mAP 与 AR100 验证指标，仅上报训练总损失，未提供训练集表现。",
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
             <div className={cn("mb-4 grid grid-cols-2 gap-4", segmentation && "sm:grid-cols-3")}>
               <div>
                 <p className="text-xs text-muted-foreground">
@@ -463,13 +480,6 @@ export function TrainingRunMonitor({
                 />
               </div>
             )}
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              展示所选执行已上报的指标，训练时每 3
-              秒刷新。续训记录分别展示；最近轮次指标与最终最佳权重的评估结果可能不同。
-              训练表现来自关闭增强后的训练集评估，损失越低越好；历史未上报的指标不补算，缺失值不补零。
-              {framework === "libreyolo" &&
-                "LibreYOLO 使用原生 mAP 与 AR100 验证指标，仅上报训练总损失，未提供训练集表现。"}
-            </p>
             {!!points.length && (
               <details className="mt-4 text-xs">
                 <summary className="cursor-pointer font-medium">

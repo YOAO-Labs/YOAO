@@ -38,7 +38,7 @@ function CelerySections({
 }) {
   return (
     <>
-      <PageSection title="Celery 队列" description="按队列查看等待执行的任务。">
+      <PageSection title="Celery 队列">
         {celery.queues.length > 0 ? (
           <VirtualTableViewport
             items={celery.queues}

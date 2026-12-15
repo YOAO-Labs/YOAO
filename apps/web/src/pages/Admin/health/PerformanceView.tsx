@@ -42,7 +42,13 @@ export function PerformanceView() {
     <>
       <PageSection
         title="推理资源"
-        description="同一张物理 GPU 只统计一次。展开服务可查看该容器的趋势。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看推理资源统计说明",
+            content: "同一张物理 GPU 仅统计一次；展开服务行可查看该容器的资源趋势。",
+          },
+        ]}
         badge={
           <Badge
             dot

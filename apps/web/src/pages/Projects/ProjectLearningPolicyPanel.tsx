@@ -18,7 +18,6 @@ import { trainingRunsApi } from "@/api/trainingRuns";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { datasetParentReason } from "./datasetCompatibility";
 import { instanceMaskBridge, supportsInstanceMaskBridge } from "../Training/trainingDatasetBridges";
-import { trainingTaskLabel } from "../Training/trainingPresentation";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { ArrowRight } from "lucide-react";
@@ -578,7 +577,20 @@ function ProjectLearningPolicyContent({
       <ProjectLearningSectionHeader
         id="learning-policy-title"
         title="自动训练策略"
-        description="只使用已审核图片；按训练分区的新增或修正内容计数，相同图片合并。训练完成后仍需人工注册、试用与发布模型。"
+        description="按已审核数据增量自动触发训练。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看自动训练计数规则",
+            content:
+              "仅统计已审核图片在训练分区的新增或修正内容，相同图片去重合并；各任务独立保存策略与基线，同项目自动训练串行执行。",
+          },
+          {
+            kind: "caution",
+            label: "查看候选模型发布限制",
+            content: "自动训练完成后不会自动替换预标模型，仍须由负责人人工注册、试用并发布。",
+          },
+        ]}
         actions={
           <Badge
             dot
@@ -625,10 +637,6 @@ function ProjectLearningPolicyContent({
             />
           </p>
         )}
-        <p className="text-xs text-muted-foreground">
-          {trainingTaskLabel(task)} ·
-          每个任务独立保存策略与基线；同项目自动训练串行执行，候选模型始终由负责人发布。
-        </p>
         {!supported && (
           <p className="text-xs text-status-warning">
             项目尚未启用当前任务工具，仍可关闭已有策略。

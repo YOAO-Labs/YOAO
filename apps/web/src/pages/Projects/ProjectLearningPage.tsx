@@ -25,6 +25,7 @@ import { useProject } from "@/hooks/useProjects";
 import { useProjectDatasets } from "@/hooks/useDatasets";
 import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
@@ -1160,7 +1161,13 @@ function ProjectLearningContent({
           )}
           <ProjectLearningSectionHeader
             title="项目衍生数据集"
-            description="按任务管理冻结版本，检查数据分布与迭代变化。"
+            hints={[
+              {
+                kind: "help",
+                label: "查看衍生数据集说明",
+                content: "按任务冻结训练与验证数据版本，查看样本分布与迭代变化。",
+              },
+            ]}
             actions={
               <>
                 <Button
@@ -1400,12 +1407,16 @@ function ProjectLearningContent({
                   <CopyableError message={error} />
                 </p>
               )}
-              <h2 id="create-dataset-title" className="mb-1 text-sm font-semibold">
-                创建训练数据版本
-              </h2>
-              <p className="mb-4 text-xs leading-relaxed text-muted-foreground">
-                冻结本轮图片、标注与类别，生成包含原图的训练包。后续修改标注不会改变已有版本。
-              </p>
+              <div className="mb-4 flex items-center gap-1.5">
+                <h2 id="create-dataset-title" className="text-sm font-semibold">
+                  创建训练数据版本
+                </h2>
+                <InfoHint
+                  kind="help"
+                  label="查看训练数据冻结规则"
+                  content="冻结本轮图片、标注与类别并生成含原图的训练包；后续修改标注不会改变已有版本。"
+                />
+              </div>
               {pendingCreate && (
                 <div
                   role="status"

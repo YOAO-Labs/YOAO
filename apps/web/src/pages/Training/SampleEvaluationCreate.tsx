@@ -13,6 +13,7 @@ import { trainingDatasetsApi } from "@/api/trainingDatasets";
 import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useMLBackends } from "@/hooks/useMLBackends";
 import { useAuthStore } from "@/stores/authStore";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -245,9 +246,17 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
   const selectedDeployment = model.data?.deployments.find((item) => item.id === deploymentId);
   return (
     <Page>
-      <h1 className="text-heading font-semibold">新建逐样本评估</h1>
-      <p className="mb-5 mt-2 text-sm text-muted-foreground">
-        在冻结验证成员上核对一个已安装候选的误检与漏检。设置和结果会保留为独立历史记录。
+      <div className="flex items-center gap-2">
+        <h1 className="text-heading font-semibold">新建逐样本评估</h1>
+        <InfoHint
+          kind="help"
+          size="heading"
+          label="查看逐样本评估保存规则"
+          content="评估设置与结果会保留为独立历史记录；如需更改匹配口径，需新建评估。"
+        />
+      </div>
+      <p className="mb-5 mt-1 text-sm text-muted-foreground">
+        在冻结验证成员上核对候选模型的误检与漏检。
       </p>
       <form
         onSubmit={(event) => {

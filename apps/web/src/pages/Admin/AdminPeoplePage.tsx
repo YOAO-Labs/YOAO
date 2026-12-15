@@ -210,7 +210,13 @@ export function AdminPeoplePage() {
     <Page layout="fill">
       <PageHeader
         title={NAV.adminPeople.label}
-        description="全员效率卡片网格 · 点击卡片查看详情"
+        hints={[
+          {
+            kind: "help",
+            label: "查看绩效卡片操作提示",
+            content: "点击成员卡片可查看个人趋势与活动明细。",
+          },
+        ]}
         notice={
           !!issues.length && (
             <div role="alert" className="mt-1 text-xs text-status-caution">

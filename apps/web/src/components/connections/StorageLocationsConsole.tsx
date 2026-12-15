@@ -13,6 +13,7 @@ import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { Modal } from "@/components/ui/Modal";
 import { Card } from "@/components/ui/Card";
@@ -226,10 +227,14 @@ function ConsoleOwner({ usagePanel, videoFailuresPanel }: StorageLocationsConsol
       ) : tab === "bindings" ? (
         <Card>
           <div className="p-4">
-            <h2 className="mb-1 text-sm font-semibold">平台用途映射</h2>
-            <p className="mb-3 text-xs text-muted-foreground">
-              用途与物理桶独立计列；已配置表示用途映射有效，不代表位置在线或迁移完成。
-            </p>
+            <div className="mb-3 flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">平台用途映射</h2>
+              <InfoHint
+                kind="caution"
+                label="查看平台用途映射说明"
+                content="用途与物理桶独立计列；「已配置」仅表示用途映射有效，不代表位置在线或迁移完成。"
+              />
+            </div>
             {role !== "super_admin" ? (
               <p className="text-xs text-muted-foreground">全局用途映射仅超级管理员可查看。</p>
             ) : (

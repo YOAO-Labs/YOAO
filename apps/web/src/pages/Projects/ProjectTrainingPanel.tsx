@@ -242,7 +242,13 @@ export function ProjectTrainingPanel({
       <ProjectLearningSectionHeader
         id="training-title"
         title="训练实验"
-        description="选择实验查看实时进度、指标曲线与产物。每次执行和续训独立记录。"
+        hints={[
+          {
+            kind: "help",
+            label: "查看训练实验说明",
+            content: "选择实验查看实时进度、指标曲线与产物；每次执行和续训独立记录。",
+          },
+        ]}
         actions={
           <>
             {mode === "detail" && (

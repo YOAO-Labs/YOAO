@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 import { SearchInput } from "@/components/ui/SearchInput";
 
@@ -106,6 +107,12 @@ export function ProjectAdminInstancesTab({
         </div>
 
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+          <InfoHint
+            kind="caution"
+            label="查看项目管理员操作权限说明"
+            title="权限范围"
+            content="项目管理员仅可启动已通过超级管理员部署与安全核验的平台插件实例；新插件部署、资格核验、资产审批、停用与退役操作仅限超级管理员。"
+          />
           <SearchInput
             ariaLabel="搜索已部署插件实例"
             placeholder="搜索名称、插件 ID 或能力"
@@ -125,10 +132,6 @@ export function ProjectAdminInstancesTab({
           </Button>
         </div>
       </div>
-
-      <p className="m-0 text-xs text-muted-foreground">
-        项目管理员可启动已通过超级管理员部署与安全核验的平台插件实例。新插件部署、资格核验、资产审批、停用与退役操作仅限超级管理员。
-      </p>
 
       {trackedJobBanner && (
         <div

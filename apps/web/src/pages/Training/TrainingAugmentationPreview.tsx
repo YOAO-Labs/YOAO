@@ -14,6 +14,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { trainingInputClass } from "./TrainingParameterField";
 import {
   TrainingPreviewImage,
@@ -314,14 +315,21 @@ function PreviewContent({
   return (
     <section aria-label="原生增强预览" className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <Image className="size-4 text-muted-foreground" />
-          原生增强预览
-        </h3>
+        <div className="flex items-center gap-1.5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Image className="size-4 text-muted-foreground" />
+            原生增强预览
+          </h3>
+          <InfoHint
+            kind="help"
+            label="查看增强预览说明"
+            content="种子和轮次仅用于预览，不会修改训练配置；实际随机训练批次会有所不同。"
+          />
+        </div>
         <Badge variant="outline">独立 CPU</Badge>
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        查看当前参数经过训练器原生变换后的图片与框。种子和轮次仅用于预览，不会修改训练配置；随机训练批次会有所不同。
+      <p className="mt-1.5 text-xs text-muted-foreground">
+        查看当前参数经训练器原生变换后的图片与标注框。
       </p>
       {unavailable && (
         <p role="status" className="mt-3 text-xs text-muted-foreground">

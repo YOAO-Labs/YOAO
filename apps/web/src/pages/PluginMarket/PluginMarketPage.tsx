@@ -2052,7 +2052,7 @@ export function PluginMarketPage({
           <Icon name="brush" size={24} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">尚未启用任何插件</div>
           <p className="m-0 max-w-md text-xs text-muted-foreground">
-            您可以在插件目录中开启外观主题、工作台快捷键预设、个人通知渠道绑定，或在详情页启动已部署的平台扩展。
+            可在插件目录开启主题、快捷键预设或绑定通知账号，或在详情页启动平台扩展。
           </p>
           <Button
             type="button"
@@ -2255,6 +2255,17 @@ export function PluginMarketPage({
           <PageHeader
             title="插件市场"
             headingRef={headingRef}
+            hints={[
+              {
+                kind: "help",
+                label: "查看插件管理说明",
+                title: "插件目录与实例",
+                items: [
+                  "个人扩展（主题、快捷键预设、通知绑定）启用后仅对当前账号生效。",
+                  "平台级插件请在对应插件详情页完成部署、安全核验与启停，再前往业务入口使用。",
+                ],
+              },
+            ]}
             meta={
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="outline">{ROLE_LABELS[actor.role] ?? actor.role}视角</Badge>
@@ -2270,7 +2281,6 @@ export function PluginMarketPage({
                 )}
               </div>
             }
-            description="按目录浏览和添加插件，在具体插件详情页完成部署与启停，并通过开关区分插件启停状态与业务使用入口。"
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 {isManager && (

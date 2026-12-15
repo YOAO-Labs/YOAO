@@ -42,11 +42,6 @@ export function SystemHealthPage() {
       <PageHeader
         title={NAV.adminHealth.label}
         meta={<Badge variant="outline">{selected.label}</Badge>}
-        description={
-          canSeeServices
-            ? selected.description
-            : "项目管理员 · 按宿主机查看推理服务的资源使用情况。"
-        }
         headingRef={headingRef}
       />
       <div className="@container/health-stage">

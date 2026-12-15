@@ -6,6 +6,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { AnnotatorDashboardStats } from "@/api/dashboard";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Button } from "@/components/ui/Button";
 import { buttonVariants } from "@/components/shadcn/ui/button";
 import { Card } from "@/components/ui/Card";
@@ -401,8 +402,14 @@ function WorkStats({ statsQuery }: { statsQuery: UseQueryResult<AnnotatorDashboa
       <div className="mt-4">
         <Card>
           <div className={CARD_HEADER_PLAIN}>
-            <h3 className={CARD_TITLE}>今日专注时段分布</h3>
-            <p className="mt-1 text-xs text-muted-foreground">按小时聚合的标注分钟数（0-23 时）</p>
+            <div className="flex items-center gap-1.5">
+              <h3 className={CARD_TITLE}>今日专注时段分布</h3>
+              <InfoHint
+                kind="help"
+                label="查看专注时段统计口径"
+                content="按小时聚合今日标注分钟数（0–23 时）。"
+              />
+            </div>
           </div>
           <div className="px-4 py-5">
             <Histogram

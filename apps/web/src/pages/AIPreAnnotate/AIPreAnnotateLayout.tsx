@@ -2,27 +2,39 @@ import { Outlet, useLocation } from "react-router-dom";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { Badge } from "@/components/ui/Badge";
+import type { InfoHintItem } from "@/components/ui/InfoHint";
 import { listStyles } from "@/components/ui/listStyles";
 
 const VIEWS: Array<{
   path: string;
   label: string;
-  description: string;
+  hints?: readonly InfoHintItem[];
 }> = [
   {
     path: "/ai-pre",
     label: "执行预标注",
-    description: "选择项目与批次，配置模型或编排，批量生成待审候选。",
+    hints: [
+      {
+        kind: "help",
+        label: "查看执行预标注说明",
+        content: "选择已接入推理服务的项目与批次，配置模型或编排后批量生成待审候选。",
+      },
+    ],
   },
   {
     path: "/ai-pre/pipelines",
     label: "编排库",
-    description: "创建可复用的预标流程，供项目套用并运行。",
+    hints: [
+      {
+        kind: "help",
+        label: "查看编排库说明",
+        content: "创建可复用的多阶段预标流程，保存后可在项目中套用并运行。",
+      },
+    ],
   },
   {
     path: "/ai-pre/jobs",
     label: "图像任务历史",
-    description: "查看图片预标和视频追踪的运行进度、结果与失败记录。",
   },
 ];
 
@@ -41,7 +53,7 @@ export default function AIPreAnnotateLayout() {
       <PageHeader
         title={NAV.aiPre.label}
         meta={<Badge variant="outline">{viewLabel}</Badge>}
-        description={active.description}
+        hints={active.hints}
       />
       <div className={listView ? listStyles.pane : "min-w-0 shrink-0"}>
         <Outlet />

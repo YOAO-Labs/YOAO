@@ -12,6 +12,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useAuthStore } from "@/stores/authStore";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import type { StorageLocationOut, StorageProbeOut } from "@/api/generated/types.gen";
 
 const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground";
@@ -94,10 +95,20 @@ function FilesystemLocationsPanelOwner({
   if (!allowed) return null;
   return (
     <section aria-label="受控目录位置" className="mb-5 rounded-lg border border-border bg-card p-4">
-      <h2 className="mb-1 text-sm font-semibold">受控目录位置</h2>
-      <p className="mb-3 text-xs text-muted-foreground">
-        仅登记部署时已挂载的根内子目录。新增子目录和平台登记无需重启；新增宿主机挂载通常需重建相关容器，无需重建镜像。
-      </p>
+      <div className="mb-1 flex items-center gap-1.5">
+        <h2 className="text-sm font-semibold">受控目录位置</h2>
+        <InfoHint
+          kind="caution"
+          label="查看挂载与重启边界说明"
+          title="挂载与重启要求"
+          items={[
+            "仅登记部署时已挂载的存储根内子目录。",
+            "新增子目录和平台登记无需重启服务。",
+            "新增宿主机挂载通常需重建相关容器，无需重建镜像。",
+          ]}
+        />
+      </div>
+      <p className="mb-3 text-xs text-muted-foreground">登记部署时已挂载的存储根内子目录。</p>
       {!locationId && (
         <>
           <div className="grid items-start gap-4 sm:grid-cols-2">

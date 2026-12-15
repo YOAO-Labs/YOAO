@@ -7,6 +7,7 @@ import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { trainingInputClass } from "./TrainingParameterField";
 import { TrainingMetricChart } from "./TrainingMetricChart";
 import { TrainingComparisonMetricTable } from "./TrainingComparisonMetricTable";
@@ -230,7 +231,18 @@ export function TrainingComparisonResults({
           })}
         </div>
         <section aria-label="本次执行进度与耗时">
-          <h2 className="mb-3 text-sm font-semibold">本次执行进度与耗时</h2>
+          <div className="mb-3 flex items-center gap-1.5">
+            <h2 className="text-sm font-semibold">本次执行进度与耗时</h2>
+            <InfoHint
+              kind="caution"
+              label="查看轮次与耗时口径"
+              title="统计口径"
+              items={[
+                "最新上报轮次不代表最佳权重；提前完成不能据此认定为耐心早停。",
+                "耗时从执行开始计至完成（未完成时计至当前），包含准备、评估与上传，非纯 GPU 计算时间。",
+              ]}
+            />
+          </div>
           <div className={`grid gap-3 ${columns}`}>
             {experiments.map((e) => {
               const points = comparisonPoints(e),
@@ -274,10 +286,6 @@ export function TrainingComparisonResults({
               );
             })}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">
-            最新上报轮次不代表最佳权重。耗时从执行开始计至完成，未完成时计至当前；包含准备、评估和上传，不是
-            GPU 计算时间。提前完成不能据此认定为耐心早停。
-          </p>
         </section>
         <section aria-label="分类别最终评估">
           <h2 className="mb-3 text-sm font-semibold">分类别最终评估</h2>

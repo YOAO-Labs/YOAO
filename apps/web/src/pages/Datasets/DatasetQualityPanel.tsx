@@ -12,6 +12,7 @@ import {
   useQualityRuns,
 } from "@/hooks/useDatasetQuality";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
 import { FilterPanel } from "@/components/filters/FilterPanel";
 import { FilterTrigger } from "@/components/filters/FilterTrigger";
@@ -254,10 +255,15 @@ export function DatasetQualityPanel({
     <section aria-label="图片质量管理" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold">图片质量</h2>
-          <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
-            检查原图解码、尺寸范围与精确重复。每轮固定整份数据集的成员，结果保留检测时的内容身份。
-          </p>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-sm font-semibold">图片质量</h2>
+            <InfoHint
+              kind="help"
+              label="查看图片质量检测范围"
+              content="每轮检测固定整份数据集的成员，结果保留检测时的内容身份（SHA-256 与字节数）。"
+            />
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">检查原图解码、尺寸范围与精确重复。</p>
         </div>
         <Button
           size="sm"

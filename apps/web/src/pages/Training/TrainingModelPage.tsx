@@ -14,9 +14,6 @@ export function TrainingModelPage() {
     <Page>
       <header className="mb-4">
         <h1 className="text-heading font-semibold">模型详情与操作</h1>
-        <p className="mt-1 text-xs text-muted-foreground">
-          查看评估结果、加载试用和发布，或核对模型来源、使用记录与人工备注。
-        </p>
       </header>
       <Tabs
         value={activeView}

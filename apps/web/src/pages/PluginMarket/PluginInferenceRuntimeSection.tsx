@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
 import { isCpuFallback } from "@/utils/mlBackendCompute";
 
@@ -302,13 +303,15 @@ export function PluginInferenceRuntimeSection({
   return (
     <section className="flex flex-col gap-3 border-b border-border pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h2 className="m-0 text-sm font-semibold text-foreground">
             实例运行态、GPU 仲裁与项目绑定
           </h2>
-          <p className="m-0 mt-0.5 text-xs text-muted-foreground">
-            实时查看 {pluginName} 已部署实例的端点健康、服务池流量、GPU 显存预算及项目绑定关系。
-          </p>
+          <InfoHint
+            kind="help"
+            label="查看实例运行态说明"
+            content={`实时查看 ${pluginName} 已部署实例的端点健康、服务池流量、GPU 显存预算及项目绑定关系。`}
+          />
         </div>
         <Button type="button" size="xs" variant="ghost" disabled={loading} onClick={onRefresh}>
           {loading ? <Spinner className="size-3" /> : <Icon name="refresh" size={12} />}

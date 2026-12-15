@@ -2,6 +2,7 @@ import { Copy, Check } from "lucide-react";
 import { useState } from "react";
 import type { RuntimeBaselineGroup, RuntimeBaselineItem } from "@/api/settings";
 import { Badge } from "@/components/ui/Badge";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Button } from "@/components/shadcn/ui/button";
 import { useToastStore } from "@/components/ui/Toast";
 import { formatRuntimeBaselineValue, RUNTIME_BASELINE_GROUP_META } from "./advancedSettingsCatalog";
@@ -64,9 +65,16 @@ export function RuntimeBaselinePanel({ items, search = "" }: RuntimeBaselinePane
     <div className="flex flex-col gap-6">
       {!needle && (
         <div className="border-b border-border pb-4">
-          <h2 className="m-0 text-sm font-semibold text-foreground">部署基线参数（只读）</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 className="m-0 text-sm font-semibold text-foreground">部署基线参数（只读）</h2>
+            <InfoHint
+              kind="caution"
+              label="查看部署基线只读说明"
+              content="进程拓扑、对象切块布局、安全密钥与队列绑定仅支持通过环境变量与部署编排调整；此处仅展示非敏感有效值，不包含密钥明文。"
+            />
+          </div>
           <p className="m-0 mt-1 max-w-prose text-xs text-muted-foreground">
-            以下参数与进程拓扑、对象切块布局、安全密钥或队列绑定，仅支持通过环境变量与部署编排调整；此视图仅展示非敏感有效值，不包含任何密钥明文。
+            只读参数，仅支持通过环境变量与部署编排调整。
           </p>
         </div>
       )}
@@ -81,14 +89,14 @@ export function RuntimeBaselinePanel({ items, search = "" }: RuntimeBaselinePane
             aria-labelledby={`baseline-group-${groupKey}`}
             className="flex flex-col gap-2"
           >
-            <div>
+            <div className="flex items-center gap-1.5">
               <h3
                 id={`baseline-group-${groupKey}`}
                 className="m-0 text-sm font-semibold text-foreground"
               >
                 {meta.label}
               </h3>
-              <p className="m-0 mt-0.5 text-xs text-muted-foreground">{meta.description}</p>
+              <InfoHint kind="help" label={`查看${meta.label}说明`} content={meta.description} />
             </div>
             <div className="overflow-x-auto border-y border-border">
               <table className="w-full min-w-[540px] border-collapse text-start text-sm">

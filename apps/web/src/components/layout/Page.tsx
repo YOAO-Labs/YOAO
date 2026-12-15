@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode, Ref } from "react";
+import { InfoHintGroup, type InfoHintItem } from "@/components/ui/InfoHint";
 import { cn } from "@/lib/utils";
 
 export type PageLayout = "flow" | "fill";
@@ -30,7 +31,8 @@ export function Page({ layout = "flow", width = "standard", className, ...rest }
 
 export interface PageHeaderProps {
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
+  hints?: readonly InfoHintItem[];
   meta?: ReactNode;
   actions?: ReactNode;
   notice?: ReactNode;
@@ -40,6 +42,7 @@ export interface PageHeaderProps {
 export function PageHeader({
   title,
   description,
+  hints,
   meta,
   actions,
   notice,
@@ -51,7 +54,7 @@ export function PageHeader({
       className="mb-3.5 flex shrink-0 flex-wrap items-end justify-between gap-3 max-[900px]:flex-col max-[900px]:items-start"
     >
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <h1
             ref={headingRef}
             tabIndex={headingRef ? -1 : undefined}
@@ -59,11 +62,14 @@ export function PageHeader({
           >
             {title}
           </h1>
+          <InfoHintGroup hints={hints} size="heading" />
           {meta}
         </div>
-        <p data-slot="page-description" className="mt-1 text-sm text-muted-foreground">
-          {description}
-        </p>
+        {description && (
+          <p data-slot="page-description" className="mt-1 text-sm text-muted-foreground">
+            {description}
+          </p>
+        )}
         {notice}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

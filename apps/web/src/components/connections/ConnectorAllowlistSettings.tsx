@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { useToastStore } from "@/components/ui/Toast";
 import { Alert, AlertDescription, AlertTitle } from "@/components/shadcn/ui/alert";
 import {
@@ -204,15 +205,19 @@ export function ConnectorAllowlistSettings({
             }
           >
             <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h3 id="connector-allowlist-title" className="m-0 text-sm font-semibold">
                   存储连接器主机白名单
                 </h3>
+                <InfoHint
+                  kind="caution"
+                  label="查看连接器白名单限制"
+                  content="留空会拒绝全部连接器出网；Loopback、链路本地、多播与保留网段始终硬阻断。"
+                />
                 {query.data.source === "database" && <Badge variant="accent">已覆盖</Badge>}
               </div>
               <p className="m-0 max-w-prose text-xs text-muted-foreground">
-                控制 S3、OSS 与 SFTP
-                存储连接器可访问的目标主机；留空会拒绝全部连接器出网，链路本地与保留网段始终硬阻断。
+                控制 S3、OSS 与 SFTP 连接器可访问的目标主机。
               </p>
             </div>
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">

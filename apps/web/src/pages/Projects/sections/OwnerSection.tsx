@@ -60,11 +60,15 @@ export function OwnerSection({
     <>
       <PageSection
         title="项目负责人"
-        description={
-          canTransfer
-            ? "负责人转移仅由超级管理员执行，新负责人必须是项目管理员角色。"
-            : "当前项目的负责人信息；如需转移请联系超级管理员。"
-        }
+        hints={[
+          {
+            kind: "caution",
+            label: "查看负责人转移权限",
+            content: canTransfer
+              ? "负责人转移仅限超级管理员操作，新负责人须具备项目管理员角色。"
+              : "如需转移项目负责人，请联系超级管理员处理。",
+          },
+        ]}
         className={className}
       >
         <div className="max-w-2xl space-y-4">

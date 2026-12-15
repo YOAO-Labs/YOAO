@@ -11,6 +11,7 @@ import { listStyles } from "@/components/ui/listStyles";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
 import {
   Sheet,
   SheetContent,
@@ -64,9 +65,6 @@ export function ProtocolCatalogPanel() {
   }
   return (
     <section aria-label="协议能力目录" className={`${listStyles.pane} gap-3`}>
-      <p className="text-sm text-muted-foreground">
-        先按任务了解输入与输出，再到模型目录选择具体型号。协议支持范围不代表已有可运行的模型。
-      </p>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <SearchInput
           ariaLabel="搜索协议能力"
@@ -111,9 +109,14 @@ export function ProtocolCatalogPanel() {
       )}
       {protocol.isSuccess && (
         <>
-          <p className="text-xs text-muted-foreground">
-            {tasks.length} 类任务 · 目录数量按具体规格 / 版本统计，可用状态以模型目录为准
-          </p>
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span>共 {tasks.length} 类任务</span>
+            <InfoHint
+              kind="help"
+              label="查看目录统计口径"
+              content="目录数量按具体规格与版本统计，实际可用状态以模型目录为准。"
+            />
+          </div>
           {!tasks.length ? (
             <div className={listStyles.surface}>
               <div

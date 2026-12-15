@@ -16,6 +16,7 @@ import { JOB_STATUS_LABEL } from "@/components/jobs/asyncJobPresentation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { MigrationCopyPanel } from "./MigrationCopyPanel";
@@ -268,16 +269,21 @@ function InventoryOwner({ revision }: { revision: number }) {
       <Card>
         <div className="space-y-3 p-4">
           <div>
-            <h2 className="text-sm font-semibold">建立配置源清单</h2>
-            <p className="mt-2 text-sm leading-relaxed">
-              盘点当前部署配置源的九项平台用途，核验对象内容，为后续迁移准备输入。
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              范围固定为当前配置端点与桶映射，不能选择任意外部位置。已切往其他位置的用途不在本次覆盖内。九用途处理声明均未审定。
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              此操作读取源存储，不执行复制、切换或物理退役。清单完整也不表示已具备迁移条件。报告随任务保留
-              30 天。
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold">建立配置源清单</h2>
+              <InfoHint
+                kind="caution"
+                label="查看配置源清单边界与限制"
+                title="范围与限制"
+                items={[
+                  "范围固定为当前配置端点与九项平台用途桶映射，不能选择任意外部位置；已切往其他位置的用途不在覆盖内。",
+                  "仅读取源存储并核验对象内容，不执行复制、切换或物理退役；清单完整不代表已具备迁移条件。",
+                  "九用途处理声明均未审定；清单报告随任务保留 30 天。",
+                ]}
+              />
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              盘点当前配置源的平台用途对象，为后续迁移准备前置清单。
             </p>
           </div>
           <details>

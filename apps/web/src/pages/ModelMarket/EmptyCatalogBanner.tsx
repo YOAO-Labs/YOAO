@@ -17,8 +17,7 @@ export function EmptyCatalogBanner({ taskCount, onGoToRegistry }: Props) {
           平台支持 {taskCount} 类 AI 标注能力，当前列表暂无模型。
         </div>
         <div className="text-xs leading-normal text-muted-foreground">
-          下方是协议支持的能力，参考服务不代表已注册或已连接。注册后还需检查连接，
-          并在需要使用的项目中启用服务。
+          当前暂无已注册模型，请先在注册管理中接入并检查服务连接，再于项目中启用。
         </div>
       </div>
       <div className="flex flex-[0_0_auto] gap-2">

@@ -2,6 +2,7 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { Page, PageHeader } from "@/components/layout/Page";
 import { NAV } from "@/components/shell/navigation";
 import { CopyableError } from "@/components/ui/CopyableError";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
 
 import { useMemo, useState, type CSSProperties } from "react";
@@ -37,8 +38,8 @@ const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周�
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
 const CARD_CLASS = "rounded-md border border-border bg-card p-4";
-const TITLE_CLASS = "mb-2 text-sm font-semibold";
-const HINT_CLASS = "mb-3 text-xs text-muted-foreground";
+const TITLE_CLASS = "text-sm font-semibold";
+const TITLE_ROW_CLASS = "mb-2 flex items-center gap-1.5";
 const EMPTY_CLASS = "py-2 text-xs text-muted-foreground";
 
 export function AnalyticsPage() {
@@ -106,7 +107,6 @@ export function AnalyticsPage() {
     <Page>
       <PageHeader
         title={NAV.adminAnalytics.label}
-        description="查看团队标注吞吐、退回原因与耗时分布的历史趋势。"
         actions={
           <SegmentedControl
             aria-label="时间范围"
@@ -127,8 +127,14 @@ export function AnalyticsPage() {
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-4">
         <div className={CARD_CLASS} data-testid="panel-throughput">
-          <div className={TITLE_CLASS}>团队日吞吐（task_events.kind=annotate）</div>
-          <div className={HINT_CLASS}>每点 = 1 天的全团队提交事件计数</div>
+          <div className={TITLE_ROW_CLASS}>
+            <div className={TITLE_CLASS}>团队日吞吐</div>
+            <InfoHint
+              kind="help"
+              label="查看团队日吞吐口径"
+              content="按天统计全团队标注提交事件数。"
+            />
+          </div>
           {throughputQ.isError && <NotReady error={throughputQ.error} />}
           {!throughputQ.isError && aggThroughput.length === 0 && (
             <div className={EMPTY_CLASS}>所选范围内暂无数据</div>
@@ -156,9 +162,13 @@ export function AnalyticsPage() {
         </div>
 
         <div className={CARD_CLASS} data-testid="panel-reject-rate">
-          <div className={TITLE_CLASS}>Reject 原因分布</div>
-          <div className={HINT_CLASS}>
-            分母仅包含已标注驳回原因类型的记录（reject_reason_type IS NOT NULL）。
+          <div className={TITLE_ROW_CLASS}>
+            <div className={TITLE_CLASS}>驳回原因分布</div>
+            <InfoHint
+              kind="help"
+              label="查看驳回原因统计口径"
+              content="分母仅计入已填写驳回原因类型的记录。"
+            />
           </div>
           {rejectQ.isError && <NotReady error={rejectQ.error} />}
           {!rejectQ.isError && rejectData.length === 0 && (
@@ -193,8 +203,14 @@ export function AnalyticsPage() {
         </div>
 
         <div className={CARD_CLASS} data-testid="panel-duration">
-          <div className={TITLE_CLASS}>标注耗时分布</div>
-          <div className={HINT_CLASS}>task_events claim → submit 间隔（ms）</div>
+          <div className={TITLE_ROW_CLASS}>
+            <div className={TITLE_CLASS}>标注耗时分布</div>
+            <InfoHint
+              kind="help"
+              label="查看标注耗时统计口径"
+              content="统计任务从领取到提交的耗时分布。"
+            />
+          </div>
           {durationQ.isError && <NotReady error={durationQ.error} />}
           {!durationQ.isError && durationQ.data && (
             <div className="grid grid-cols-[80px_1fr] gap-x-3 gap-y-1.5 text-sm">
@@ -217,8 +233,14 @@ export function AnalyticsPage() {
         </div>
 
         <div className={`${CARD_CLASS} col-span-full`} data-testid="panel-heatmap">
-          <div className={TITLE_CLASS}>工时热力图（started_at · 星期 × 小时）</div>
-          <div className={HINT_CLASS}>颜色深浅 = 该时段 annotate 事件计数占比</div>
+          <div className={TITLE_ROW_CLASS}>
+            <div className={TITLE_CLASS}>工时热力图</div>
+            <InfoHint
+              kind="help"
+              label="查看工时热力图口径"
+              content="按星期与小时展示该时段标注提交占比，颜色越深占比越高。"
+            />
+          </div>
           {heatmapQ.isError && <NotReady error={heatmapQ.error} />}
           {!heatmapQ.isError && heatmap.max === 0 && (
             <div className={EMPTY_CLASS}>所选范围内暂无工时数据</div>

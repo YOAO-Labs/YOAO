@@ -284,7 +284,7 @@ export function AnnotatePage() {
 
   return (
     <Page layout="fill">
-      <PageHeader title={NAV.annotate.label} description="选择批次，查看标注任务和进度。" />
+      <PageHeader title={NAV.annotate.label} />
       <BatchQueueLayout
         sidebar={
           (visibleBatches.length > 0 || !!selectedBatchId) && (

@@ -7,6 +7,7 @@ import { ProjectDetailPanel } from "./components/ProjectDetailPanel";
 import { useAIPreProjectSummary } from "@/hooks/useBulkPreannotateActions";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { Input } from "@/components/shadcn/ui/input";
 
 export default function AIPreAnnotatePage() {
@@ -52,13 +53,15 @@ export default function AIPreAnnotatePage() {
   return (
     <section className={`${listStyles.pane} gap-4`} aria-labelledby="ai-pre-projects-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h2 id="ai-pre-projects-title" className="text-sm font-semibold">
             选择项目
           </h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            仅展示已接入推理服务的项目，选择后配置批次与预标流程。
-          </p>
+          <InfoHint
+            kind="caution"
+            label="查看项目显示条件"
+            content="仅展示已接入推理服务的项目；未列出的项目请先在项目设置中启用模型服务。"
+          />
         </div>
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
           <Input

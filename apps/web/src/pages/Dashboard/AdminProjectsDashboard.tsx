@@ -187,7 +187,6 @@ export function AdminProjectsDashboard() {
     <Page width="full">
       <PageHeader
         title={NAV.projectsAdmin.label}
-        description="查看所有可访问项目的进度，进入项目设置或标注工作台。"
         actions={
           <>
             <Button size="sm" onClick={() => setImportOpen(true)}>
