@@ -1,0 +1,386 @@
+name: Release verify
+
+on:
+  push:
+    tags:
+      - "v*-rc.*"
+  workflow_dispatch:
+    inputs:
+      rc_version:
+        description: "Release candidate version label (e.g. 0.26.2-rc.1)"
+        required: true
+        type: string
+      api_image_ref:
+        description: "Optional prebuilt API image ref@sha256:... (blank builds Dockerfile.api)"
+        required: false
+        default: ""
+        type: string
+      web_image_ref:
+        description: "Optional prebuilt Web image ref@sha256:... (blank builds Dockerfile.web)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ inputs.rc_version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  weekly-gate:
+    name: Weekly full gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Check weekly full CI regression gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/release-gate.py check-weekly \
+            --repo "$GITHUB_REPOSITORY" \
+            --branch dev \
+            --workflow-file ci.yml \
+            --out "$RUNNER_TEMP/weekly-gate.json"
+      - name: Upload weekly gate receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-weekly-gate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/weekly-gate.json
+          retention-days: 30
+
+  candidate-artifacts:
+    name: Candidate artifacts
+    runs-on: ubuntu-24.04
+    outputs:
+      rc-version: ${{ steps.meta.outputs.rc-version }}
+      app-version: ${{ steps.meta.outputs.app-version }}
+      web-version: ${{ steps.meta.outputs.web-version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Resolve candidate version metadata
+        id: meta
+        env:
+          INPUT_RC_VERSION: ${{ inputs.rc_version }}
+        run: |
+          rc_ver="${INPUT_RC_VERSION:-${GITHUB_REF_NAME#v}}"
+          app_ver=$(python3 -c "import re, pathlib; print(re.search(r'^version\s*=\s*\"([^\"]+)\"', pathlib.Path('apps/api/pyproject.toml').read_text(), re.M).group(1))")
+          web_ver=$(python3 -c "import json, pathlib; print(json.loads(pathlib.Path('apps/web/package.json').read_text())['version'])")
+          echo "rc-version=$rc_ver" >> "$GITHUB_OUTPUT"
+          echo "app-version=$app_ver" >> "$GITHUB_OUTPUT"
+          echo "web-version=$web_ver" >> "$GITHUB_OUTPUT"
+      - name: Build or pull API and Web candidate images
+        id: images
+        env:
+          API_IMAGE_REF: ${{ inputs.api_image_ref }}
+          WEB_IMAGE_REF: ${{ inputs.web_image_ref }}
+          RC_VERSION: ${{ steps.meta.outputs.rc-version }}
+        run: |
+          api_ref="${API_IMAGE_REF:-yoao-api-rc:$RC_VERSION}"
+          web_ref="${WEB_IMAGE_REF:-yoao-web-rc:$RC_VERSION}"
+          if [[ -n "$API_IMAGE_REF" ]]; then
+            docker pull "$api_ref"
+          else
+            docker build -f infra/docker/Dockerfile.api -t "$api_ref" .
+          fi
+          if [[ -n "$WEB_IMAGE_REF" ]]; then
+            docker pull "$web_ref"
+          else
+            docker build -f infra/docker/Dockerfile.web -t "$web_ref" .
+          fi
+          api_digest=$(docker image inspect --format '{{.Id}}' "$api_ref")
+          web_digest=$(docker image inspect --format '{{.Id}}' "$web_ref")
+          mkdir -p "$RUNNER_TEMP/rc-images" "$RUNNER_TEMP/web-dist" "$RUNNER_TEMP/rc-checks"
+          cid=$(docker create "$web_ref")
+          docker cp "$cid:/usr/share/nginx/html/." "$RUNNER_TEMP/web-dist/"
+          docker rm "$cid"
+          python3 scripts/ci/verify-release-artifacts.py web-dist \
+            --dist-dir "$RUNNER_TEMP/web-dist" \
+            --out "$RUNNER_TEMP/rc-checks/web_artifact_check.json"
+          docker save "$api_ref" | gzip > "$RUNNER_TEMP/rc-images/api-image.tar.gz"
+          docker save "$web_ref" | gzip > "$RUNNER_TEMP/rc-images/web-image.tar.gz"
+          python3 - "$RUNNER_TEMP/rc-checks/web_artifact_check.json" "$RUNNER_TEMP/rc-images/images-manifest.json" "$api_ref" "$api_digest" "$web_ref" "$web_digest" "${{ steps.meta.outputs.app-version }}" "${{ steps.meta.outputs.web-version }}" <<'PY'
+          import json, pathlib, sys
+          web_check = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          details = web_check["details"]
+          manifest = {
+              "api_image": {
+                  "ref": sys.argv[3],
+                  "digest_sha256": sys.argv[4],
+                  "app_version": sys.argv[7],
+              },
+              "web_artifact": {
+                  "image_ref": sys.argv[5],
+                  "image_digest_sha256": sys.argv[6],
+                  "dist_manifest_sha256": details["dist_manifest_sha256"],
+                  "asset_count": details["asset_count"],
+                  "web_version": sys.argv[8],
+              },
+          }
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+      - name: Upload candidate images and web check
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-images-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rc-images/
+            ${{ runner.temp }}/rc-checks/web_artifact_check.json
+          if-no-files-found: error
+          retention-days: 3
+
+  sdk-verify:
+    name: SDK package check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        run: pip install uv
+      - name: Verify Python SDK sdist and wheel outside checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/verify-release-artifacts.py sdk \
+            --reports-dir "$RUNNER_TEMP/sdk-reports" \
+            --out "$RUNNER_TEMP/sdk_distribution.json"
+      - name: Upload SDK verification check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-sdk-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sdk_distribution.json
+            ${{ runner.temp }}/sdk-reports/
+          retention-days: 14
+
+  install-migrate-smoke:
+    name: Install and migrate
+    needs: candidate-artifacts
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: user
+          POSTGRES_PASSWORD: pass
+          POSTGRES_DB: yoao_rc_verify
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    env:
+      DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_verify
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://user:pass@127.0.0.1:5432/yoao_rc_verify
+      SECRET_KEY: rc-verify-ephemeral-secret
+      MINIO_ENDPOINT: 127.0.0.1:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      RC_MINIO_PROJECT: rc-minio-${{ github.run_id }}-${{ github.run_attempt }}
+      RC_API_CONTAINER: rc-api-${{ github.run_id }}-${{ github.run_attempt }}
+      RC_WEB_CONTAINER: rc-web-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure PostgreSQL client tools
+        run: |
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [ ! -x "$pg_bin/pg_dump" ] || [ ! -x "$pg_bin/pg_restore" ] || ! command -v psql >/dev/null; then
+            scripts/ci/ci-install-apt.sh postgresql-client-16
+          fi
+          echo "$pg_bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-backend-test-python
+      - name: Download candidate images
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-images-${{ github.run_attempt }}
+          path: rc-images
+      - name: Load built API and Web images
+        run: |
+          gunzip -c rc-images/rc-images/api-image.tar.gz | docker load
+          gunzip -c rc-images/rc-images/web-image.tar.gz | docker load
+      - name: Start pinned MinIO for RC verification
+        run: |
+          python3 scripts/ci_minio_image.py prepare "$RUNNER_TEMP/rc-minio"
+          python3 scripts/ci_minio_image.py verify "$RUNNER_TEMP/rc-minio"
+          docker load -i "$RUNNER_TEMP/rc-minio/minio.tar"
+          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml up -d --wait
+      - name: Fresh install inside built API image
+        run: |
+          mkdir -p "$RUNNER_TEMP/rc-checks"
+          api_ref=$(jq -r '.api_image.ref' rc-images/rc-images/images-manifest.json)
+          docker run --rm --network host \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e SECRET_KEY="$SECRET_KEY" \
+            "$api_ref" alembic upgrade head
+          python3 - "$RUNNER_TEMP/rc-checks/fresh_install.json" "$api_ref" "${{ needs.candidate-artifacts.outputs.app-version }}" <<'PY'
+          import json, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_text(json.dumps({
+              "status": "passed",
+              "details": {"api_image_ref": sys.argv[2], "app_version": sys.argv[3], "alembic_head": True},
+          }, indent=2) + "\n")
+          PY
+      - name: Upgrade migration qualification
+        working-directory: apps/api
+        env:
+          AAP_MIGRATION_VALIDATION_OWNER: rc:${{ github.run_id }}
+        run: |
+          uv run python ../../scripts/validate_migrations.py --json > "$RUNNER_TEMP/migration-report.json"
+          python3 - "$RUNNER_TEMP/migration-report.json" "$RUNNER_TEMP/rc-checks/upgrade_migration.json" <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          pathlib.Path(sys.argv[2]).write_text(json.dumps({
+              "status": "passed",
+              "details": report,
+          }, indent=2) + "\n")
+          PY
+      - name: Restricted runtime permission spot-check
+        run: |
+          python3 scripts/ci/verify-release-artifacts.py permission-sql \
+            --database-url "$DATABASE_URL" \
+            --out "$RUNNER_TEMP/rc-checks/permission_check.json"
+      - name: Backup and restore spot-check
+        run: |
+          python3 scripts/ci/verify-release-artifacts.py backup-restore \
+            --out "$RUNNER_TEMP/rc-checks/restore_check.json"
+      - name: Start built API and Web containers and run business smoke
+        run: |
+          api_ref=$(jq -r '.api_image.ref' rc-images/rc-images/images-manifest.json)
+          web_ref=$(jq -r '.web_artifact.image_ref' rc-images/rc-images/images-manifest.json)
+          docker run -d --name "$RC_API_CONTAINER" --network host \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e REDIS_URL="redis://127.0.0.1:6379/0" \
+            -e SECRET_KEY="$SECRET_KEY" \
+            -e MINIO_ENDPOINT="$MINIO_ENDPOINT" \
+            -e MINIO_ACCESS_KEY="$MINIO_ACCESS_KEY" \
+            -e MINIO_SECRET_KEY="$MINIO_SECRET_KEY" \
+            "$api_ref"
+          docker run -d --name "$RC_WEB_CONTAINER" -p 127.0.0.1:18080:80 "$web_ref"
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:18080/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          python3 scripts/ci/verify-release-artifacts.py http-smoke \
+            --api-url http://127.0.0.1:8000 \
+            --web-url http://127.0.0.1:18080 \
+            --expected-version "${{ needs.candidate-artifacts.outputs.app-version }}" \
+            --out "$RUNNER_TEMP/rc-checks/business_smoke.json"
+      - name: Retire RC verification containers
+        if: always()
+        run: |
+          docker rm -f "$RC_API_CONTAINER" "$RC_WEB_CONTAINER" 2>/dev/null || true
+          docker compose --project-name "$RC_MINIO_PROJECT" --file .github/e2e-minio.yml down --volumes 2>/dev/null || true
+      - name: Upload RC runtime checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-runtime-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc-checks/
+          retention-days: 14
+
+  candidate-verdict:
+    name: Candidate verdict
+    if: always()
+    needs:
+      - weekly-gate
+      - candidate-artifacts
+      - sdk-verify
+      - install-migrate-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download weekly gate receipt
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-weekly-gate-${{ github.run_attempt }}
+          path: rc-evidence/weekly
+      - name: Download candidate artifact manifest
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-images-${{ github.run_attempt }}
+          path: rc-evidence/images
+      - name: Download SDK verification receipt
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-sdk-${{ github.run_attempt }}
+          path: rc-evidence/sdk
+      - name: Download runtime verification receipts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-runtime-checks-${{ github.run_attempt }}
+          path: rc-evidence/runtime
+      - name: Assemble and enforce release candidate gate
+        env:
+          RC_VERSION: ${{ needs.candidate-artifacts.outputs.rc-version || inputs.rc_version || github.ref_name }}
+        run: |
+          mkdir -p rc-evidence/all-checks rc-evidence/out
+          cp rc-evidence/images/rc-checks/web_artifact_check.json rc-evidence/all-checks/ 2>/dev/null || true
+          cp rc-evidence/sdk/sdk_distribution.json rc-evidence/all-checks/ 2>/dev/null || true
+          cp rc-evidence/runtime/*.json rc-evidence/all-checks/ 2>/dev/null || true
+          python3 - <<'PY'
+          import json, pathlib
+          images_path = pathlib.Path("rc-evidence/images/rc-images/images-manifest.json")
+          sdk_path = pathlib.Path("rc-evidence/all-checks/sdk_distribution.json")
+          artifacts = json.loads(images_path.read_text()) if images_path.is_file() else {}
+          if sdk_path.is_file():
+              d = json.loads(sdk_path.read_text()).get("details") or {}
+              artifacts["python_sdk"] = {
+                  "wheel_name": d.get("wheel_name", ""),
+                  "wheel_sha256": d.get("wheel_sha256", ""),
+                  "sdist_name": d.get("sdist_name", ""),
+                  "sdist_sha256": d.get("sdist_sha256", ""),
+                  "sdk_version": d.get("sdk_version", ""),
+                  "platform_target_version": d.get("platform_target_version", ""),
+              }
+          pathlib.Path("rc-evidence/artifacts.json").write_text(json.dumps(artifacts, indent=2) + "\n")
+          PY
+          python3 scripts/ci/release-gate.py evaluate \
+            --rc-version "$RC_VERSION" \
+            --git-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --artifacts rc-evidence/artifacts.json \
+            --weekly-gate rc-evidence/weekly/weekly-gate.json \
+            --checks-dir rc-evidence/all-checks \
+            --receipt-out rc-evidence/out/rc-verification-receipt.json \
+            --summary-out rc-evidence/out/summary.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload machine-readable RC verification receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-verification-receipt-${{ needs.candidate-artifacts.outputs.rc-version || inputs.rc_version || github.run_attempt }}
+          path: rc-evidence/out/
+          retention-days: 90
