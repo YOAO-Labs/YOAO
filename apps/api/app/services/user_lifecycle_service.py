@@ -452,6 +452,34 @@ async def soft_delete_user_direct(
         {"uid": target.id},
     )
     await retire_account_credentials(db, target.id)
+    prev_audit_update = await db.scalar(
+        text("SELECT pg_catalog.current_setting('app.allow_audit_update', true)")
+    )
+    await db.execute(
+        text("SELECT pg_catalog.set_config('app.allow_audit_update', 'true', true)")
+    )
+    redacted = await db.execute(
+        text(
+            "UPDATE public.audit_logs "
+            "SET actor_email = NULL, actor_role = NULL "
+            "WHERE actor_id = :uid"
+        ),
+        {"uid": target.id},
+    )
+    redacted_audit_rows = int(redacted.rowcount or 0)
+    await db.execute(
+        text("SELECT pg_catalog.set_config('app.allow_audit_update', :prev, true)"),
+        {"prev": prev_audit_update or ""},
+    )
+    detail: dict[str, Any] = {
+        "email": target.email,
+        "role": target_role,
+        "transferred_to": str(transfer_to_user_id) if transfer_to_user_id else None,
+        "transferred_count": transferred_count,
+        "released_locks": locked_task_count if transfer_to_user_id else 0,
+    }
+    if redacted_audit_rows > 0:
+        detail["redacted_audit_rows"] = redacted_audit_rows
     await AuditService.log(
         db,
         actor=actor,
@@ -460,13 +488,7 @@ async def soft_delete_user_direct(
         target_id=target.id,
         request=request,
         status_code=200,
-        detail={
-            "email": target.email,
-            "role": target_role,
-            "transferred_to": str(transfer_to_user_id) if transfer_to_user_id else None,
-            "transferred_count": transferred_count,
-            "released_locks": locked_task_count if transfer_to_user_id else 0,
-        },
+        detail=detail,
     )
     await db.commit()
     return await serialize_user_out(db, target)

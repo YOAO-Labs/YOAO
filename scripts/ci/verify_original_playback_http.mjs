@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,6 +19,15 @@ const apiRoot = fileURLToPath(new URL("../../apps/api/", import.meta.url));
 const python = fileURLToPath(new URL("../../apps/api/.venv/bin/python", import.meta.url));
 const supervisor = fileURLToPath(new URL("../fixture_native_playwright.py", import.meta.url));
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const maxStages = Number.parseInt(
+  execFileSync(
+    python,
+    ["-c", "from app.services.original_playback_registry import MAX_STAGES; print(MAX_STAGES)"],
+    { cwd: apiRoot, encoding: "utf8" },
+  ).trim(),
+  10,
+);
+assert.ok(Number.isInteger(maxStages) && maxStages >= 2, `Unexpected MAX_STAGES: ${maxStages}`);
 
 let origin;
 let child;
@@ -204,6 +213,10 @@ for (const scope of scopes) {
     const b = await seedViewer(scope === "task" ? "item" : "task", `${scope}b`);
     const aLease = await openLease(a);
     const bLease = await openLease(b);
+    const neighborFillers = [];
+    for (let index = 2; index < maxStages; index += 1) {
+      neighborFillers.push(await openLease(b));
+    }
     await head(aLease);
     await head(bLease);
     const expectedNeighbor = await readBytes(bLease);
@@ -242,6 +255,9 @@ for (const scope of scopes) {
     );
     await seed("owned-cleanup", b.owner);
     await expectRetired(bLease);
+    for (const filler of neighborFillers) {
+      await expectRetired(filler);
+    }
     await expectRetired(replacement);
     completed.add(scope);
   });

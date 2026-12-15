@@ -130,14 +130,51 @@ async def query_groups_page(
     return [_serialize_group(g, counts.get(g.id, 0)) for g in page], has_more, total
 
 
+async def _fence_group_manager(
+    db: AsyncSession, actor: IdentityActorFacts
+) -> IdentityActorFacts:
+    """Fence the actor row with FOR KEY SHARE NOWAIT without blocking member updates."""
+    try:
+        current = (
+            await db.execute(
+                select(User)
+                .where(User.id == actor.id)
+                .with_for_update(read=True, key_share=True, nowait=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail={"reason": "account_busy"})
+        raise
+    if current is None or not current.is_active:
+        raise HTTPException(
+            status_code=401,
+            detail="无效的认证凭据",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    role = getattr(current.role, "value", current.role)
+    if role not in ("super_admin", "project_admin"):
+        raise HTTPException(status_code=403, detail="当前账号已无管理权限")
+    return IdentityActorFacts(
+        id=current.id,
+        name=current.name,
+        email=current.email,
+        role=role,
+        is_active=current.is_active,
+    )
+
+
 async def create_group_direct(
     db: AsyncSession,
     *,
     actor: IdentityActorFacts,
-    request: Request,
+    request: Request | None,
     name: str,
     description: str | None,
+    group_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
+    actor = await _fence_group_manager(db, actor)
     clean_name = name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="名称不能为空")
@@ -146,7 +183,11 @@ async def create_group_direct(
     ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(status_code=409, detail=f"已存在同名数据组: {clean_name}")
-    group = Group(name=clean_name, description=description)
+    group = (
+        Group(id=group_id, name=clean_name, description=description)
+        if group_id is not None
+        else Group(name=clean_name, description=description)
+    )
     db.add(group)
     try:
         await db.flush()
@@ -165,8 +206,11 @@ async def create_group_direct(
         status_code=201,
         detail={"name": clean_name},
     )
-    await db.commit()
-    await db.refresh(group)
+    if commit:
+        await db.commit()
+        await db.refresh(group)
+    else:
+        await db.flush()
     return _serialize_group(group, 0)
 
 
@@ -174,17 +218,21 @@ async def update_group_direct(
     db: AsyncSession,
     *,
     actor: IdentityActorFacts,
-    request: Request,
+    request: Request | None,
     group_id: uuid.UUID,
     name: str | None,
     name_present: bool,
     description: str | None,
     description_present: bool,
+    commit: bool = True,
 ) -> dict[str, Any]:
     try:
         group = (
             await db.execute(
-                select(Group).where(Group.id == group_id).with_for_update(nowait=True)
+                select(Group)
+                .where(Group.id == group_id)
+                .with_for_update(nowait=True)
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
     except DBAPIError as exc:
@@ -192,6 +240,7 @@ async def update_group_direct(
         raise
     if group is None:
         raise HTTPException(status_code=404, detail="数据组不存在")
+    actor = await _fence_group_manager(db, actor)
 
     old_name = group.name
     changed = False
@@ -212,6 +261,12 @@ async def update_group_direct(
             changed = True
             group.name = clean_name
             try:
+                await db.execute(
+                    select(User.id)
+                    .where(User.group_id == group_id)
+                    .order_by(User.id)
+                    .with_for_update(key_share=True, nowait=True)
+                )
                 await db.execute(
                     update(User)
                     .where(User.group_id == group_id)
@@ -247,7 +302,10 @@ async def update_group_direct(
             status_code=200,
             detail=detail,
         )
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     counts = await _member_counts_for(db, [group.id])
     return _serialize_group(group, counts.get(group.id, 0))
 
@@ -256,13 +314,17 @@ async def delete_group_direct(
     db: AsyncSession,
     *,
     actor: IdentityActorFacts,
-    request: Request,
+    request: Request | None,
     group_id: uuid.UUID,
+    commit: bool = True,
 ) -> None:
     try:
         group = (
             await db.execute(
-                select(Group).where(Group.id == group_id).with_for_update(nowait=True)
+                select(Group)
+                .where(Group.id == group_id)
+                .with_for_update(nowait=True)
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
     except DBAPIError as exc:
@@ -270,7 +332,18 @@ async def delete_group_direct(
         raise
     if group is None:
         raise HTTPException(status_code=404, detail="数据组不存在")
+    actor = await _fence_group_manager(db, actor)
     old_name = group.name
+    try:
+        await db.execute(
+            select(User.id)
+            .where(User.group_id == group_id)
+            .order_by(User.id)
+            .with_for_update(key_share=True, nowait=True)
+        )
+    except DBAPIError as exc:
+        raise_for_pg_contention(exc, detail={"reason": "group_busy"})
+        raise
     await AuditService.log(
         db,
         actor=actor,
@@ -287,30 +360,43 @@ async def delete_group_direct(
         .values(group_id=None, group_name=None)
     )
     await db.delete(group)
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
 
 
 async def assign_user_group_direct(
     db: AsyncSession,
     *,
     actor: IdentityActorFacts,
-    request: Request,
+    request: Request | None,
     target_user_id: uuid.UUID,
     group_id: uuid.UUID | None,
 ) -> dict[str, Any]:
     group: Group | None = None
     if group_id is not None:
-        group = (
-            await db.execute(select(Group).where(Group.id == group_id))
-        ).scalar_one_or_none()
+        try:
+            group = (
+                await db.execute(
+                    select(Group)
+                    .where(Group.id == group_id)
+                    .with_for_update(read=True, nowait=True)
+                )
+            ).scalar_one_or_none()
+        except DBAPIError as exc:
+            raise_for_pg_contention(exc, detail={"reason": "group_busy"})
+            raise
         if group is None:
             raise HTTPException(status_code=404, detail="数据组不存在")
+    actor = await _fence_group_manager(db, actor)
     try:
         target = (
             await db.execute(
                 select(User)
                 .where(User.id == target_user_id)
-                .with_for_update(nowait=True)
+                .with_for_update(key_share=True, nowait=True)
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
     except DBAPIError as exc:
@@ -435,17 +521,26 @@ async def apply_bulk_group_assignment_direct(
     db: AsyncSession,
     *,
     actor: IdentityActorFacts,
-    request: Request,
+    request: Request | None,
     user_ids: list[uuid.UUID],
     group_id: uuid.UUID | None,
 ) -> dict[str, Any]:
     group: Group | None = None
     if group_id is not None:
-        group = (
-            await db.execute(select(Group).where(Group.id == group_id))
-        ).scalar_one_or_none()
+        try:
+            group = (
+                await db.execute(
+                    select(Group)
+                    .where(Group.id == group_id)
+                    .with_for_update(read=True, nowait=True)
+                )
+            ).scalar_one_or_none()
+        except DBAPIError as exc:
+            raise_for_pg_contention(exc, detail={"reason": "group_busy"})
+            raise
         if group is None:
             raise HTTPException(status_code=404, detail="数据组不存在")
+    actor = await _fence_group_manager(db, actor)
     allowed = await _allowed_group_target_ids(db, actor=actor, target_ids=user_ids)
     items: list[dict[str, Any]] = []
     succeeded = 0
@@ -456,7 +551,10 @@ async def apply_bulk_group_assignment_direct(
             async with db.begin_nested():
                 target = (
                     await db.execute(
-                        select(User).where(User.id == uid).with_for_update(nowait=True)
+                        select(User)
+                        .where(User.id == uid)
+                        .with_for_update(key_share=True, nowait=True)
+                        .execution_options(populate_existing=True)
                     )
                 ).scalar_one_or_none()
                 if target is None or uid not in allowed:

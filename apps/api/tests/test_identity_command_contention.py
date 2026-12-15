@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
-from datetime import UTC, datetime, timedelta
 import uuid
 
+from fastapi import HTTPException
 import httpx
 import pytest
 from sqlalchemy import delete, select, text
@@ -19,56 +17,25 @@ from app.db.models.audit_log import AuditLog
 from app.db.models.group import Group
 from app.db.models.user import User
 from app.deps import get_db
+from app.services.group_service import (
+    create_group_direct,
+    delete_group_direct,
+    update_group_direct,
+)
+from app.services.identity_contracts import IdentityActorFacts
 from tests.factory import create_user
 
 
-async def _group_command(db, actor_id, operation, payload, *, operation_id=None):
-    from app.modules.identity.contract import Principal
-    from app.modules.identity.group_contract import (
-        decode_native_group_command,
-        decode_native_group_reply,
-    )
-
+async def _actor_facts(db, actor_id) -> IdentityActorFacts:
     actor = await db.get(User, actor_id)
-    command = decode_native_group_command(
-        {
-            "schema": "aap-identity-groups-native/v1",
-            "operation": operation,
-            "operation_id": str(operation_id or uuid.uuid4()),
-            "actor": Principal(
-                actor_id=actor.id,
-                name=actor.name,
-                email=actor.email,
-                role=actor.role,
-                is_active=True,
-                credential_type="jwt",
-                credential_id=uuid.uuid4(),
-                generation=actor.credential_generation,
-                scopes=None,
-                expires_at=datetime.now(UTC) + timedelta(minutes=5),
-            ).model_dump(mode="json"),
-            "expected_key_hash": None,
-            "request_fingerprint": hashlib.sha256(
-                json.dumps(payload, sort_keys=True).encode()
-            ).hexdigest(),
-            "derivation_id": "a" * 64,
-            "audit_context": {
-                "method": None,
-                "path": None,
-                "ip": None,
-                "request_id": None,
-            },
-            "payload": payload,
-        }
+    assert actor is not None
+    return IdentityActorFacts(
+        id=actor.id,
+        name=actor.name,
+        email=actor.email,
+        role=getattr(actor.role, "value", actor.role),
+        is_active=actor.is_active,
     )
-    raw = await db.scalar(
-        text(
-            "SELECT yoao_identity_groups_v1.execute_group_command(CAST(:command AS jsonb))"
-        ),
-        {"command": command.model_dump_json(by_alias=True)},
-    )
-    raw = json.loads(raw) if isinstance(raw, str) else raw
-    return decode_native_group_reply(command, raw)
 
 
 async def _cleanup_groups(maker, user_ids, group_ids):
@@ -116,15 +83,27 @@ async def test_cross_group_managers_do_not_deadlock_account_projections(
             if arrived == 2:
                 ready.set()
             await asyncio.wait_for(ready.wait(), 5)
-            payload = {"group_id": str(group_id)}
+            actor = await _actor_facts(db, actor_id)
             if operation == "rename":
-                payload.update(name=name, description=None)
-            await _group_command(
-                db,
-                actor_id,
-                "update_group" if operation == "rename" else "delete_group",
-                payload,
-            )
+                await update_group_direct(
+                    db,
+                    actor=actor,
+                    request=None,
+                    group_id=group_id,
+                    name=name,
+                    name_present=True,
+                    description=None,
+                    description_present=True,
+                    commit=False,
+                )
+            else:
+                await delete_group_direct(
+                    db,
+                    actor=actor,
+                    request=None,
+                    group_id=group_id,
+                    commit=False,
+                )
             await db.commit()
             return "committed"
 
@@ -217,26 +196,33 @@ async def test_busy_logout_does_not_revoke_token_before_account_admission(
 async def test_group_authority_stays_fenced_until_commit_and_rechecks_disable(
     test_engine,
 ):
-    from app.modules.identity.group_contract import GroupFailure
-
     maker = async_sessionmaker(test_engine, expire_on_commit=False)
     async with maker.begin() as setup:
         actor = await create_user(
             setup, "project_admin", f"authority-{uuid.uuid4()}@groups.test", "Manager"
         )
         actor_id = actor.id
+        actor_facts = IdentityActorFacts(
+            id=actor.id,
+            name=actor.name,
+            email=actor.email,
+            role=getattr(actor.role, "value", actor.role),
+            is_active=True,
+        )
     group_id = uuid.uuid4()
     original_name = f"fenced-{uuid.uuid4()}"
     try:
         async with maker() as writer:
-            reply = await _group_command(
+            created = await create_group_direct(
                 writer,
-                actor_id,
-                "create_group",
-                {"name": original_name, "description": None},
-                operation_id=group_id,
+                actor=actor_facts,
+                request=None,
+                name=original_name,
+                description=None,
+                group_id=group_id,
+                commit=False,
             )
-            assert reply.data.group.id == group_id
+            assert created["id"] == group_id
             async with maker() as revoker:
                 with pytest.raises(DBAPIError) as busy:
                     await revoker.execute(
@@ -252,18 +238,18 @@ async def test_group_authority_stays_fenced_until_commit_and_rechecks_disable(
                     select(User).where(User.id == actor_id).with_for_update()
                 )
                 current.is_active = False
-            with pytest.raises(GroupFailure) as denied:
-                await _group_command(
+            with pytest.raises(HTTPException) as denied:
+                await update_group_direct(
                     writer,
-                    actor_id,
-                    "update_group",
-                    {
-                        "group_id": str(group_id),
-                        "name": "not allowed",
-                        "description": None,
-                    },
+                    actor=actor_facts,
+                    request=None,
+                    group_id=group_id,
+                    name="not allowed",
+                    name_present=True,
+                    description=None,
+                    description_present=True,
                 )
-            assert denied.value.code in {"credential_invalid", "user_inactive"}
+            assert denied.value.status_code == 401
         async with maker() as check:
             assert (await check.get(Group, group_id)).name == original_name
     finally:

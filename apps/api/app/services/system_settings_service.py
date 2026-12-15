@@ -725,18 +725,19 @@ class SystemSettingsService:
             raise ValueError(f"非法配置项: {key}")
         cacheable = not db.sync_session.info.get(_CHANGED_KEYS_INFO)
         if cacheable:
-            hit, value = _cache_get(key)
+            hit, raw = _cache_get(key)
             if hit:
-                return value
+                return _effective(key, raw)
         read_started_at = time.monotonic()
         if key == "connector_host_allowlist":
-            value, _ = await SystemSettingsService.connector_allowlist_state(db)
+            await _flush(db)
+            raw = await db.scalar(_CONNECTOR_OVERRIDE)
         else:
             await _flush(db)
-            value = _effective(key, await db.scalar(_RUNTIME_KNOB, {"key": key}))
+            raw = await db.scalar(_RUNTIME_KNOB, {"key": key})
         if cacheable:
-            _cache_set(key, value, read_started_at)
-        return value
+            _cache_set(key, raw, read_started_at)
+        return _effective(key, raw)
 
     @staticmethod
     async def get_import_limits_snapshot(

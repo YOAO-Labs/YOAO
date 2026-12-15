@@ -785,22 +785,32 @@ def test_operation_client_is_same_origin_nonretrying_and_uses_frozen_budget(
 ):
     from types import SimpleNamespace
 
+    from app.services import managed_original_client
+
     calls = []
     handlers = []
+    closed = []
     client = SimpleNamespace(
         meta=SimpleNamespace(
             events=SimpleNamespace(
                 register=lambda event, handler: handlers.append((event, handler))
             )
-        )
+        ),
+        close=lambda: closed.append(True),
     )
 
     def factory(*args, **kwargs):
         calls.append((args, kwargs))
         return client
 
+    monkeypatch.setattr(managed_original_client, "_CLIENT_CACHE", {})
     monkeypatch.setattr("boto3.client", factory)
-    assert service.create_client(timeout_seconds=640) is client
+    first = service.create_client(timeout_seconds=640)
+    second = service.create_client(timeout_seconds=640)
+    assert first.meta is client.meta and second.meta is client.meta
+    assert len(calls) == 1
+    first.close()
+    assert closed == []
     configuration = calls[0][1]["config"]
     assert configuration.read_timeout == 640 and configuration.connect_timeout == 2
     assert configuration.retries == {"total_max_attempts": 1, "mode": "standard"}
