@@ -151,6 +151,14 @@ test("the CLI accepts an empty test-only manifest only with an explicit nonblank
   assert.equal(run(skip), 0);
   assert.match(output.pop(), /No browser suites required \(test-only\): Only isolated Vitest/);
 
+  const nonBrowser = {
+    classification: "non-browser",
+    reason: "Changed domains (sdk) do not touch browser runtime paths.",
+    suites: [],
+  };
+  assert.equal(run(nonBrowser), 0);
+  assert.match(output.pop(), /No browser suites required \(non-browser\): Changed domains/);
+
   for (const invalid of [
     { ...skip, reason: "" },
     { ...skip, reason: "  " },
@@ -159,6 +167,8 @@ test("the CLI accepts an empty test-only manifest only with an explicit nonblank
     { ...skip, classification: "unit-only" },
     { ...skip, suites: ["smoke"] },
     { ...skip, suites: [{ suite: "smoke", planned: false, reason: "not run" }] },
+    { ...nonBrowser, reason: "" },
+    { ...nonBrowser, suites: ["smoke"] },
   ]) {
     assert.equal(run(invalid), 1, JSON.stringify(invalid));
     assert.match(output.pop(), /invalid-manifest/);

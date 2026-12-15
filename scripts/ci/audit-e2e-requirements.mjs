@@ -26,15 +26,20 @@ export function validateRequiredManifest(manifest) {
       errors: ["manifest must be a suite array or {classification, reason, suites}"],
     };
   }
-  const mayBeEmpty = classification === "docs-only" || classification === "test-only";
+  const mayBeEmpty =
+    classification === "docs-only" ||
+    classification === "test-only" ||
+    classification === "non-browser";
   if (!mayBeEmpty && classification !== "app-code")
     errors.push(`unknown required manifest classification: ${classification}`);
   if (!mayBeEmpty && rawSuites.length === 0)
-    errors.push("empty required list without a docs-only or test-only classification");
+    errors.push(
+      "empty required list without a docs-only, test-only, or non-browser classification",
+    );
   if (mayBeEmpty && (typeof reason !== "string" || !reason.trim()))
     errors.push(`${classification} manifest requires a nonblank reason`);
-  if (classification === "test-only" && rawSuites.length > 0)
-    errors.push("test-only manifest requires an empty suite list");
+  if ((classification === "test-only" || classification === "non-browser") && rawSuites.length > 0)
+    errors.push(`${classification} manifest requires an empty suite list`);
 
   const suites = [];
   const seen = new Set();

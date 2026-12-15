@@ -640,14 +640,127 @@ function dispatchMatrix(entries) {
   const ids = new Set(entries.map(({ suite }) => suite));
   const dedicatedVideo = videoSuites.every(({ suite }) => ids.has(suite));
   return {
-    include: entries.map(({ suite, command, built, scope, requireAllTests }) => ({
+    include: entries.map(({ suite, command, built, scope, requireAllTests, chromiumSubset }) => ({
       suite,
       command,
       built,
-      ...(scope === "targeted" ? { chromiumSubset: true } : {}),
+      ...(scope === "targeted" || chromiumSubset ? { chromiumSubset: true } : {}),
       ...(requireAllTests ? { requireAllTests } : {}),
       ...(dedicatedVideo && suite.startsWith("default-") ? { dedicatedVideo: true } : {}),
     })),
+  };
+}
+
+function orderByDuration(entries) {
+  const { jobSeconds } = JSON.parse(
+    readFileSync(new URL("./e2e-job-durations.json", import.meta.url), "utf8"),
+  );
+  const priority = ({ suite }) => {
+    if (suite === "smoke") return Infinity;
+    return Object.hasOwn(jobSeconds, suite) ? jobSeconds[suite] : -1;
+  };
+  return entries.toSorted((a, b) => priority(b) - priority(a));
+}
+
+function buildRequiredManifest(entries, emptyClassification, emptyReason) {
+  const suites = entries.flatMap(({ suite, flakyPolicy }) => [
+    {
+      suite,
+      planned: true,
+      ...(flakyPolicy ? { flakyPolicy } : {}),
+    },
+    ...(suite === "mask-native" ? [{ suite: "mask-worker", planned: true }] : []),
+  ]);
+  return {
+    classification: suites.length > 0 ? "app-code" : emptyClassification,
+    reason:
+      suites.length > 0 ? `Selected ${suites.length} required E2E suite receipt(s).` : emptyReason,
+    suites,
+  };
+}
+
+export function selectTieredE2E(
+  paths,
+  {
+    full = false,
+    includeSmoke = false,
+    deletedPaths = [],
+    emptyClassification = "non-browser",
+    emptyReason = "No browser-facing paths changed.",
+  } = {},
+) {
+  if (full) {
+    const ordered = orderByDuration(fullSuites);
+    return {
+      matrix: dispatchMatrix(ordered),
+      required: buildRequiredManifest(ordered, "app-code", "Full CI suite."),
+      suites: ordered.map(({ suite }) => suite),
+      timelineLayout: true,
+      reasons: ordered.map(({ suite, reason }) => ({ suite, selected: true, because: reason })),
+    };
+  }
+  const deleted = new Set(deletedPaths);
+  const routes = new Map();
+  let timelineLayout = false;
+  const changedSpecs = [];
+
+  for (const path of paths) {
+    let matchedSuite = false;
+    for (const { suite, triggers } of routedSuites) {
+      if (!matches(path, triggers)) continue;
+      matchedSuite = true;
+      if (!routes.has(suite)) routes.set(suite, path);
+    }
+    if (path === timelineSpec || matches(path, videoTriggers) || matches(path, layoutPaths)) {
+      timelineLayout = true;
+    }
+    if (
+      /^apps\/web\/e2e\/tests\/[A-Za-z0-9._-]+\.spec\.ts$/.test(path) &&
+      !matchedSuite &&
+      !deleted.has(path)
+    ) {
+      changedSpecs.push(path);
+    }
+  }
+
+  const entries = [];
+  const reasons = [];
+  const addEntry = (entry, because) => {
+    entries.push(entry);
+    reasons.push({ suite: entry.suite, selected: true, because });
+  };
+
+  if (includeSmoke) {
+    addEntry(smoke[0], smoke[0].reason);
+  }
+  for (const entry of routedSuites) {
+    if (!routes.has(entry.suite)) continue;
+    addEntry(entry, `${entry.reason} (triggered by ${routes.get(entry.suite)})`);
+  }
+  const uniqueChangedSpecs = [...new Set(changedSpecs)].sort();
+  if (uniqueChangedSpecs.length > 0) {
+    const specArgs = uniqueChangedSpecs.map((path) => path.slice("apps/web/".length)).join(" ");
+    addEntry(
+      {
+        suite: "changed",
+        command: `test:e2e --project=chromium ${specArgs}`,
+        built: true,
+        scope: "targeted",
+        chromiumSubset: true,
+        requireAllTests: true,
+        reason: `Changed E2E spec(s): ${uniqueChangedSpecs.join(", ")}`,
+      },
+      `Changed E2E spec(s): ${uniqueChangedSpecs.join(", ")}`,
+    );
+  }
+
+  const ordered = orderByDuration(entries);
+  return {
+    matrix: dispatchMatrix(ordered),
+    required: buildRequiredManifest(ordered, emptyClassification, emptyReason),
+    suites: ordered.map(({ suite }) => suite),
+    timelineLayout,
+    reasons,
   };
 }
 
