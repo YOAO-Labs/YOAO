@@ -2,23 +2,28 @@
 
 ## Select the exact environment
 
-Run `pnpm dev:worktree -- doctor --mode dev` from the intended checkout before acting. The runtime supports `dev`, `test`, and `e2e`; they do not share databases, Redis, buckets or local files. `exec` defaults to `test`; other commands default to `dev`. Only one active management/execution session may own a mode.
+Run `pnpm dev:worktree -- doctor --mode <mode>` from the intended checkout, specifying `dev`, `test` or `e2e`. Each mode owns its database, Redis, buckets and local files. `exec` defaults to `test`, `recover-inference` is restricted to `e2e`, and other commands default to `dev`. Only one management or execution session can own a mode at a time.
 
-Preserve `.worktree/identity.json` and its checkout binding. Do not copy or symlink `.worktree`, invent ownership tags, or adopt a resource solely because its name has the expected prefix. Do not print credentials or dump the child environment.
+Preserve `.worktree/identity.json` and its checkout binding. If doctor rejects a legacy identity, use a fresh checkout for new work. Inventory and retire legacy resources with the matching old tools. Do not copy or symlink `.worktree`, invent ownership tags, or adopt a resource solely because its name has the expected prefix. Do not print credentials or dump the child environment.
 
 The local launcher shares only the PostgreSQL/MinIO servers. It requires local development endpoints and a migration account able to create/manage owned databases. Do not use it for staging, production, remote infrastructure or account-level security isolation.
 
 ## Start and verify
 
-Use `pnpm dev:worktree` for API/Web and add `up --with-worker` for two current-checkout host workers: ordinary general/CPU queues and the owner-capable `maintenance` queue. GPU and beat are not started. Both workers must register their tasks and exact queue subscriptions before startup succeeds; doctor reports both, and either worker exiting stops the environment. Do not restart the primary Compose workers to refresh this environment. Check registrations and exercise a relevant task after worker changes.
+Use `pnpm dev:worktree` for API/Web. For `up` or `exec`, `--with-worker` starts the following host processes in [worktree_runtime.py](../../../../scripts/worktree_runtime.py). Check the implementation when CLI help differs.
 
-When the configured application and migration URLs use the same LOGIN, explicit preparation provisions a per-mode ordinary LOGIN, with a role comment matching the resource owner and a random password in `.worktree/<mode>/runtime-credentials.json` (0600). The migration role needs CREATEROLE; otherwise require an already separated, preprovisioned application URL. Never fall back to owner credentials. Existing distinct LOGIN configurations are retained. Clear all Identity capability URL/file selectors in child processes. Doctor reads role/login state without provisioning; stop retains the role and secret. Creation and its ownership comment share one transaction; reuse saved credentials after interruption. Before destruction, verify ownership, memberships, dependencies and sessions; drop only the owned database and role, retaining state until all cleanup succeeds. Do not use DROP OWNED against other databases.
+- The ordinary worker consumes `default,media,cleanup,audit,export,image-pyramid,ml.cpu` with the mode's application login and scoped Assets credentials.
+- The `maintenance` worker uses the migration owner as its database login.
+- The `jobs.recovery` worker uses the dispatch and publication roles. Its dedicated Beat schedules only `recover-job-dispatches`.
+- The full Beat schedule and GPU queues require separate provision. Check registered tasks and exact subscriptions for each worker. Refresh these workers through their supervisor, leaving the primary Compose project alone.
+
+Check routing as well as registration for `batch_predict`. Only pipelines with every stage explicitly on CPU default to `ml.cpu`. Mixed, unknown or GPU devices default to `ml`, which needs its own isolated consumer.
+
+Preparation requires a migration account able to create the owned database and worker roles (`CREATEDB` and `CREATEROLE` for new resources). [worktree_resources.py](../../../../scripts/worktree_resources.py) prepares `jobs-dispatch`, `jobs-publication`, `assets-video` and `assets-image` even with a separate application LOGIN. When the application and migration LOGINs coincide, it also creates an ordinary runtime role. Keep the ownership comments and private `.worktree/<mode>/*-credentials.json` files together. Reuse them after interruption. Never substitute the owner for a missing application login.
 
 The Node supervisor reserves API/Web ports and verifies HTTP readiness. The Python owner validates resource ownership and migration history before the supervisor runs. Unknown revisions, duplicate IDs or multiple heads are blockers, not reasons to stamp or downgrade a shared database. `--skip-migrations` requires the database already to be at this checkout's head.
 
-Refresh supervised worktree workers through their owning environment after confirming idle jobs. Do not rely on an individual solo worker's SIGHUP re-exec: its exit can trigger the lifecycle supervisor to stop API/Web. Preserve resources, restore the same owning service and ports, then verify worker registrations, queue dispatch and any separately supervised beat. Unchanged beat code does not require restarting that process.
-
-Source manifests matching the primary checkout are insufficient to share Node dependencies: the installed pnpm lockfile must match too. If sharing is rejected, inspect and detach only the current checkout's links, then install its frozen lockfile. Never install through a shared link.
+Check for active work before stopping the supervisor. An individual solo worker's SIGHUP re-exec can stop API/Web too. Restore the owning environment and ports, verify registrations and exercise a relevant dispatch.
 
 ## Tests and rebuilds
 
@@ -26,9 +31,11 @@ Use `pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/py
 
 Keep the generated `YOAO_WORKTREE_MODE` marker intact. Test entry points reject `dev` before database preparation, and dev processes intentionally receive unusable test DSNs rather than aliases into another mode. API/ordinary workers exclude the migration/test owner credentials. The maintenance worker receives the same database's owner connection as `DATABASE_URL`, with migration/test DSN variables cleared; frontend processes receive only public/system configuration.
 
-When this checkout supports per-mode runtime LOGIN provisioning, preserve its role ownership marker and private runtime-credentials file. Doctor is read-only; do not provision credentials during inspection, bypass destroy ownership checks, or fall back to the migration owner when an ordinary LOGIN cannot be prepared. Preserve the launcher's clearing of capability-specific URL/file selectors so inherited Identity or module-owner credentials cannot leak into an ordinary child.
+Preserve the launcher's clearing of inherited Identity and module-owner selectors. Before destroy, verify role ownership, memberships, dependencies and sessions. Drop only the mode's database and owned roles. Never use `DROP OWNED` against other databases.
 
-Redis logical databases do not isolate Pub/Sub. Keep the dedicated Redis instance and all Celery broker/read/write/result overrides together. Redis AOF and DuckDB/temp files belong to the selected mode. Derive the complete bucket/purpose set from this checkout's launcher and `PURPOSE_BUCKET_ATTRIBUTES` in `apps/api/app/services/dataset_assets.py`, not a remembered bucket count. Branches with accepted-input storage additionally require its separate versioned bucket; never alias it to source or media-cache storage.
+Redis logical databases do not isolate Pub/Sub. Keep the dedicated Redis instance and all Celery broker/read/write/result overrides together. Redis AOF and DuckDB/temp files belong to the selected mode. Derive the complete bucket/purpose set from this checkout's launcher and `PURPOSE_BUCKET_ATTRIBUTES` in `apps/api/app/services/dataset_assets.py`, not a remembered bucket count. The separate `MINIO_INPUTS_BUCKET` requires versioning. Use `init --mode <mode>` to upgrade an older owned environment. Test and E2E modes also enable import bucket versioning.
+
+Manual `up --mode e2e --scenario filtering` preserves a seeded scenario and blocks subsequent `exec` until an explicit reset. Inspect the mode before choosing it for automation. Check the original command in `.worktree/e2e/run.json` before attempting recovery. `recover-inference` requires a reaped supervisor and a settled descendant boundary from a supervised execution. Manual `up` does not produce that receipt. If manual filtering resources remain, inspect `scripts/worktree_filtering.py` for the recorded suite cleanup and `scripts/fixture_inference_services.py` for owner verification and drain. Preserve the records until cleanup is confirmed.
 
 `Ctrl+C` stops the launched processes but retains resources. `stop` also stops the owned Redis container while preserving AOF and business data. Wait for important active tasks before stopping; arbitrary in-flight tasks are not guaranteed resumable.
 
@@ -39,9 +46,8 @@ After successful destruction, the mode's infrastructure manifest is removed but 
 ## Regression checks
 
 - `node --test scripts/tests/dev-worktree.test.mjs`
-- `apps/api/.venv/bin/python -m unittest discover -s scripts -p 'test_worktree*.py' -v`
 - `apps/api/.venv/bin/python scripts/tests/test-orca-worktree-setup.py`
 - `apps/api/.venv/bin/python scripts/verify_worktree_isolation.py -v` creates/deletes random owned resources on validated local infrastructure. This is a live, state-changing acceptance test, not a read-only probe.
-- `apps/api/.venv/bin/python scripts/verify_worktree_maintenance.py` uses disposable PostgreSQL with separate roles plus owned Redis/buckets to exercise all five maintenance tasks and worker shutdown. It does not alter the shared PostgreSQL roles or data.
+- `apps/api/.venv/bin/python scripts/verify_worktree_maintenance.py` uses disposable PostgreSQL with separate roles plus owned Redis/buckets to exercise the selected maintenance tasks and worker shutdown. It does not alter the shared PostgreSQL roles or data.
 
 The user-facing source is [worktree environments](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/worktree-environments). Keep it aligned with the actual CLI, and distinguish local acceptance results from remote CI.

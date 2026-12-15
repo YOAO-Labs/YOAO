@@ -4,7 +4,9 @@
 
 Trace the UI request through its endpoint, job row, dispatch, queue route, worker registration, and result/event update. Compare the API and worker database and Redis identities without exposing credentials. Inspect the relevant logs and consumers before retrying or changing job status.
 
-Do not treat a cancelled database status as proof execution stopped. Check revoke/cooperative-cancellation behavior and side effects. Retry only within the requested scope after resolving the cause.
+For a durable Jobs dispatch, compare the business job, dispatch intent, execution ID and lease with the broker publication in `apps/api/app/services/jobs_dispatch.py`. Check the `jobs.recovery` consumer and `recover-job-dispatches` Beat entry for committed intents awaiting recovery. A cancellation or stale lease does not prove execution stopped. Check cooperative cancellation and actual side effects before retrying.
+
+Plugin deployment jobs use the [host runner queue](../../yoao-backend-boundaries/references/inference-lifecycle.md). Check target heartbeat, job phase and `requires_inspection` before considering another submission.
 
 ## Stored UI reports
 
@@ -29,10 +31,10 @@ For slow or pending remote CI, inspect scheduler/runner wait separately from ste
 
 `apps/api/tests/conftest.py` derives the default `annotation_test` connection from the configured migration connection and permits `TEST_DATABASE_URL` override. Verify the effective target is disposable before tests run migrations or write rows. Keep the existing isolation/role safeguards.
 
-For fixture-created rows that the API must see, use the transaction-bound `httpx_client` fixture. The former `httpx_client_bound` alias has been removed. Tests that intentionally need an independent transaction or cross-connection visibility must follow the explicit connection patterns in `test_worker_signals.py` and `test_discussion_notifications_commit.py`; per-test SAVEPOINT rollback and process-cache cleanup are different concerns.
+The fixture rejects non-PostgreSQL targets, names without the `_test` suffix and retired `aap_wt_` names. Check actual ownership even when the name passes. Use the transaction-bound `httpx_client` for API visibility of fixture rows. For independent commits or cross-connection visibility, see `apps/api/tests/test_worker_signals.py`. SAVEPOINT rollback and process-cache cleanup are separate concerns.
 
 An old test database can be at Alembic head yet lack the current month's `audit_logs` partition. If annotation writes fail locally while fresh CI passes, inspect the database error and partition coverage before changing the frontend. Initial migration `0037_audit_logs_partition.py` creates a finite range; ongoing maintenance belongs to `app/workers/audit_partition.py`. Use the partition service in the verified test environment when repair is required.
 
-After raw-SQL migration updates, `expire_all()` can leave async ORM objects triggering implicit I/O on later attribute access and raise `MissingGreenlet`. Reload the affected rows explicitly; `apps/api/tests/test_migration_0118_compact_track_identity.py` demonstrates a targeted SELECT with `populate_existing=True`. Verify such migration handoffs against PostgreSQL in the integrated environment.
+After raw-SQL migration updates, `expire_all()` can leave async ORM objects triggering implicit I/O on later attribute access and raise `MissingGreenlet`. Reload the affected rows explicitly, as in `apps/api/tests/test_project_member_concurrency.py` with `populate_existing=True`. Verify such migration handoffs against PostgreSQL in the integrated environment.
 
 Use an authorized isolated environment for [on-demand UI checks and capture](../../yoao-doc-media/references/capture.md). Restarting or rebuilding never substitutes for an Alembic migration.

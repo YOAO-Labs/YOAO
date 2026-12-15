@@ -14,11 +14,11 @@ Keep a failed live environment (containers, databases, buckets, host owner proce
 
 Once the cause is recorded, a fix candidate exists, or a later run of the same scenario passes, the live environment has no further consumer. Retire it. New qualification runs create fresh environments; never reuse an old owner journal, host or worktree to continue a different run.
 
-Before starting heavy runs (module-data qualification, canonical Raster, cold CLI, browser suites), check free disk, memory and Docker network count, and retire stale task-owned environments first. Recurring `507 XMinioStorageFull`, Docker "address pools have been fully subnetted" or exhausted private network pools mean retained environments are accumulating; recover capacity by retiring them, not by deleting caches only, raising timeouts or retrying.
+Before starting heavy runs (canonical Raster, cold CLI, browser suites), check free disk, memory and Docker network count, and retire stale task-owned environments first. Recurring `507 XMinioStorageFull`, Docker "address pools have been fully subnetted" or exhausted private network pools mean retained environments are accumulating; recover capacity by retiring them, not by deleting caches only, raising timeouts or retrying.
 
 ## Normal retirement
 
-Use the owning tool first: `scripts/worktree_runtime.py destroy --mode <mode> --confirm <id>:<mode>` for worktree modes, the verifier's own cleanup for module-data runs, and the fixture owner's retirement for fixture stores. These paths verify ownership and settle native work. Destroy worktree modes before removing their worktrees.
+For worktree modes, run `pnpm dev:worktree -- doctor --mode <mode>` and verify the exact owner and confirmation value before `pnpm dev:worktree -- destroy --mode <mode> --confirm <id>:<mode>`. For fixtures use their owner's retirement workflow. Settle native work and destroy owned modes before removing a worktree.
 
 ## Whole-instance retirement of disposable environments
 
@@ -29,5 +29,5 @@ If product guards refuse per-object cleanup inside an exclusively owned disposab
 3. Stop the instance's host processes (Native owners, Celery, fixture backends, Vite/Playwright) with SIGTERM, then SIGKILL after a bounded wait.
 4. Keep the failure report and the smallest evidence needed to diagnose it. Do not dump an exclusively owned database or archive entire runtime roots for hypothetical future review. Export a dump, object inventory or other specific state only when a requested restore check, an active diagnosis or a retention requirement needs it. Keep sensitive evidence in a private directory.
 5. Remove containers with their anonymous volumes, then named volumes no longer attached, then empty networks with the same owner labels. Drop worktree-mode databases and roles in a shared cluster only by verified exact name after collecting any required evidence; `DROP ROLE` must succeed without `CASCADE` (a failure means the role holds rights outside the retired databases).
-6. Remove the owning worktrees through Orca, keeping branches. Use `--force` only when Git refuses because of a submodule, after checking that the submodule is clean, has no stash and its HEAD is contained in a remote branch.
-7. Write a receipt (kept vs retired, counts, before/after capacity) next to the evidence and add one line to the plan status pointing at it.
+6. Remove only worktrees created for this task and ready for retirement, through their original manager. Preserve branches and any unrelated changes.
+7. Retain the cleanup receipt with the evidence. Record it in the plan ledger when working under a plan.

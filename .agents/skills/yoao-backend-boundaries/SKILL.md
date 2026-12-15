@@ -1,29 +1,27 @@
 ---
 name: yoao-backend-boundaries
-description: Change or qualify backend module ownership, transaction-preserving capabilities, independent artifacts and processes, or inference-plugin installation boundaries. Not required for routine route/service edits.
+description: Change or verify backend module ownership, built-in manifests, transaction boundaries, independent services, plugin catalog and deployment, inference installation or GPU lifecycle.
 ---
 
 # Backend owner boundaries
 
-First identify whether the change touches a retained core independent module or an ordinary monolith business domain (see [ADR-0211](../../../docs/adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md)). Ordinary business domains (`identity`, `workspace`, `labeling`, `notifications`, `jobs`, `audit`, `assets_catalog`) live in the `apps/api` monolith and are transitioning from legacy `yoao_*_v1` JSONB wrappers to direct SQLAlchemy queries. Only retained core modules with cross-language optimization or isolation value (`apps/media-probe`, `apps/media`, `apps/mask-store`, `apps/storage-gateway`, `apps/inference`, `apps/training-executor`, `apps/storage-agent`) maintain independent service boundaries and wire contracts.
+## Locate the owner
 
-Start with [backend layers](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers) and [core module boundaries](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment). For retained core modules, also read the module README and its packaged contract. A historical plan or existing wheel does not authorize expanding decoupling to ordinary monolith domains.
+- Follow [ADR-0211](../../../docs/adr/archive/0211-core-cross-language-modules-and-monolith-simplification.md) for the architectural decision and current source for paths. Identity, Workspace, Labeling, Notifications, Jobs, Audit and Assets Catalog live in `apps/api/app/`. Trace the route through `application/`, `services/` and `modules/`. Use the caller's SQLAlchemy session for ordinary business logic. Preserve any restricted capabilities still in use.
+- Retained process boundaries live in `apps/media-probe`, `apps/media`, `apps/mask-store`, `apps/storage-gateway`, `apps/inference`, `apps/training-executor` and `apps/storage-agent`. Check the package contract and actual launch command. A worker can have separate grants and a dedicated process even when its source lives inside the API.
+- For wiring changes start in `apps/api/app/assembly/modules/`. `assembly/registry.py` validates built-in manifests on import. `assembly/builders.py` derives router mounts, Celery includes, Beat schedules, migration inventories and Compose overlays. Check the mount surface (`root` or `api_v1`), prefix, conditions and queue routing before adding an entry. Verify the resulting route or consumer as well as the manifest.
 
-For inference-plugin or GPU lifecycle work, read [installation and lifecycle](references/inference-lifecycle.md). For native model training/return, use [yoao-online-learning](../yoao-online-learning/SKILL.md); for payload/geometry and final labeling writes, use [yoao-prediction-pipeline](../yoao-prediction-pipeline/SKILL.md).
+For the plugin marketplace, container runners, direct inference or GPU arbitration, read [installation and lifecycle](references/inference-lifecycle.md). For trainers and model return see [yoao-online-learning](../yoao-online-learning/SKILL.md). For execution payloads and final labeling writes see [yoao-prediction-pipeline](../yoao-prediction-pipeline/SKILL.md).
 
-## Keep one owner
+## Preserve the transaction
 
-- Separate the algorithm/data owner, caller authorization, transaction owner, and physical execution owner. Reuse the existing typed contract; do not replace a finite capability with generic SQL, arbitrary callbacks, ORM objects, or a second business implementation.
-- A Native capability borrowing the caller's connection must preserve the caller's commit/rollback, savepoint, locks, flush order, dirty rows and ORM cache behavior. Moving that operation to HTTP is a transaction change, not a packaging refactor.
-- Remote operations need the existing durable command/status semantics. Recover an ambiguous acknowledgement by status; unknown does not mean rolled back and does not authorize reposting a mutation.
-- Keep cross-module reads on the current public relation/DTO and writes on their owner. Preserve exact parent/child/project authorization and original API Key proof; a frozen execution scope is context, not continuing permission.
-- Where the current branch uses function-only PostgreSQL capabilities, test with the actual restricted LOGIN and prove private-table and unrelated-function denial. A superuser or owner test does not prove isolation. Retain frozen SQL resources, constrained search paths, object ownership and migration/grant order from that module's implementation.
-- Keep capability-specific credentials with their process owner. An ordinary API/worker must not regain private DSNs, backend secrets, or signing keys through inherited URL/file selectors, broad role grants, or a compatibility fallback.
+- Identify who authorizes, executes and commits. Keep related IDs, current project access and original API Key proof together. A frozen request records context. Recheck current permission at the write boundary.
+- A Native capability borrowing the caller's connection must preserve commit/rollback, savepoints, locks, flush order, dirty rows and ORM cache behavior. Moving it to HTTP changes atomicity. Keep finite typed operations and the owner's public relations or DTOs.
+- Recover an ambiguous remote command through its status protocol. Unknown status gives no permission to replay a mutation. For model execution, follow [the inference owner's single-shot contract](../../../apps/inference/README.md).
+- For function-only PostgreSQL capabilities, preserve migration and grant order, frozen SQL, search paths and object ownership. Test with the restricted LOGIN, including denial of private tables and unrelated functions. Keep private DSNs, backend credentials and signing keys out of ordinary processes, including inherited URL/file selectors.
 
-## Qualify the actual consumer
+## Verify the affected boundary
 
-Verify the requested integrated acceptance slice, not every helper independently. Distinguish source checks, installed-package checks, cold-image execution, real HTTP/worker consumers, restore, daily adoption, and production qualification. Do not infer any later boundary from an earlier one.
+Select the actual consumer from [backend layers](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/backend-layers) and [module deployment](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/module-deployment). For installed artifacts, verify the locked non-editable build, packaged resources and entrypoints in the target image. Record the source inputs, image digest, grants and configuration. Distinguish local source tests, cold-image execution, live consumers, restore and production qualification.
 
-For installed artifacts, use the existing locked non-editable build and verify packaged SQL/schema/resource files plus entrypoints in the target image. Bind evidence to actual source inputs, image digest, grants and runtime configuration; a changed Git SHA alone neither proves invalidation nor permits relabeling old evidence. Reuse unchanged evidence only when the inputs and scope are demonstrably unchanged.
-
-Exercise rollback/late-result/cancellation or process-loss behavior where the change crosses those boundaries. Preserve failed receipts separately from later passes. Refresh the real owning services through [yoao-runtime](../yoao-runtime/SKILL.md); do not switch the user's daily topology, rotate credentials, or revoke old grants unless that cutover is part of the requested task.
+Exercise the relevant rollback, late result, cancellation or process-loss case. Preserve failed receipts separately from later passes. Refresh the owning services through [yoao-runtime](../yoao-runtime/SKILL.md). Limit topology, credential and grant changes to the requested cutover.

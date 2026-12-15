@@ -1,27 +1,29 @@
 ---
 name: yoao-runtime
-description: Set up this project's worktree environment or diagnose and refresh its API/Celery runtime after source, dependency, configuration, or migration changes.
+description: Prepare a YOAO worktree, isolate tests, or diagnose and refresh API, Celery, training and plugin processes after source, dependency, configuration or migration changes.
 ---
 
 # Project runtime and worktrees
 
 Determine which checkout, Compose project, process, and database serve the reported behavior. A worktree's files do not prove a running service uses that checkout. Inspect service names, mounts, working directories, ports, and queue consumers without printing secrets.
 
-For work spanning branches or deleted worktrees, distinguish historical evidence from the checkout that will run the change. Re-discover service names, migrations, capability selectors and storage purposes from that checkout; do not apply another branch's module/plugin deployment recipe just because its session is newer. An absent old directory does not invalidate its session, but its old runtime evidence does not certify today's source.
+Check the effective configuration before editing shared files. `apps/api/app/config.py` loads root `.env` then `.env.local` with process overrides. For settings managed at runtime, compare the authorized `GET /api/v1/settings/system` response with its redacted `runtime_baseline` and the actual consumer. Keep worktree mode markers out of dotenv files.
 
 ## Primary checkout
 
 The main development API/Web may be owned by the user services `aap-development-api.service` and `aap-development-web.service`, while Celery workers and Beat belong to the primary Compose project. Read the [local development runbook](https://yoao-labs.github.io/YOAO-Docs/ops/deploy/development#development-restart), inspect PID/cwd and Compose labels, and use the installed `ai-annotation-platform-dev-restart` wrapper when configured. Its source is `scripts/ops/development-restart.py`; it validates ownership and readiness before restarting. Do not kill an unknown process merely because it owns port 3000 or 8000, and do not use `dev:worktree` to manage the primary checkout.
 
-Changes under `packages/`, backend dependency manifests, Dockerfiles, or copied build inputs can require rebuilding each running ML backend that consumes them. Determine the affected, currently enabled services from Compose inputs; preserve model/checkpoint volumes, recreate only those services, and verify their actual health/setup endpoints afterward. A platform API restart does not reload ML backend images.
+Identify each process consuming a changed package or image. For deployed plugins, use [installation and lifecycle](../yoao-backend-boundaries/references/inference-lifecycle.md) to identify direct endpoints or the host runner and its immutable image. Check the exact instance's health and setup after a change. Preserve model and checkpoint volumes.
 
 ## Worktree setup
 
 Use `orca.yaml` and `scripts/orca-worktree-setup.sh`, not a second bootstrap recipe. Orca supplies `ORCA_ROOT_PATH` and `ORCA_WORKTREE_PATH`; the script refuses the primary checkout. Use the available Orca CLI guide when changing managed worktree state.
 
-The script shares `.env` and optional `.env.local`. It shares the three Node dependency directories only when manifests/lockfiles match the primary checkout and its installed `node_modules/.pnpm/lock.yaml` matches that lockfile. Source manifests alone do not prove the installed graph is current. Before dependency changes, inspect and detach only the intended dependency symlinks; never install through a shared link into another checkout. Preserve existing files and dangling links.
+The script shares `.env` and optional `.env.local`. It shares `node_modules` and `apps/web/node_modules` only when manifests/lockfiles match the primary checkout and its installed `node_modules/.pnpm/lock.yaml` matches that lockfile. Source manifests alone do not prove the installed graph is current. Before dependency changes, inspect and detach only the intended dependency symlinks; never install through a shared link into another checkout. Preserve existing files and dangling links.
 
-`apps/api/.venv`, `packages/python-sdk/.venv`, and `apps/web/src/api/generated` must remain local. Setup syncs the locked API and SDK test environments and runs `pnpm codegen`. SDK tests use the pinned Plugin-SDK release. Setup verifies the manifest and wheel in the local or primary checkout and downloads the pinned artifacts when a cache is unavailable. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
+For Vite font requests returning 403, look for "outside of Vite serving allow list" and compare the resolved paths to the checkout root. If shared dependencies resolve outside it, use a checkout-local install with the frozen lockfile after detaching the verified links.
+
+`apps/api/.venv`, `packages/python-sdk/.venv`, and `apps/web/src/api/generated` must remain local. Setup initializes TrackEval through `scripts/ensure-api-vendor.sh`, verifies or fetches the pinned plugin wheel via `scripts/ci/fetch-python-artifacts.py`, syncs the locked API and SDK test environments and runs `pnpm codegen`. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
 
 A setup fix must exist in the base commit used for future worktrees. Recheck that base's manifests and lockfile; a successful install in one feature branch does not fix the primary branch. For setup-script changes, use `scripts/tests/test-orca-worktree-setup.py`.
 
@@ -38,7 +40,9 @@ For concurrent local checkouts, use `pnpm dev:worktree`, not raw `dev:api` or a 
 | Migration                                          | Apply Alembic in the intended database environment                    |
 | Dependencies, image build inputs, or copied source | Rebuild and recreate affected services                                |
 
-Check `docker-compose.yml` and `apps/api/app/workers/celery_app.py` for queue routing. Worker variants include default, maintenance, GPU, CPU, export, image-pyramid, and GPU-control. The maintenance consumer needs privileges for partition DDL and materialized-view refresh; keep ordinary workers on the runtime connection. Shared task code may affect multiple consumers. Mounted `/app` source has an anonymous `/app/.venv` volume masking the host environment.
+Trace the task through `apps/api/app/modules/jobs/queue_routes.json`, the owning manifest in `apps/api/app/assembly/modules/`, `apps/api/app/workers/celery_app.py` and the actual Compose queue subscriptions. Shared code can affect several workers. The usual `/app` mount masks the host virtualenv with a separate `/app/.venv` volume. In the base [Compose file](../../../docker-compose.yml), `celery-worker-jobs-recovery` uses baked code, so Python changes there require a rebuild and recreation.
+
+Keep the maintenance owner's DDL privileges separate from ordinary worker logins. The recovery worker checks distinct dispatch and publication credentials against the same database. Do not pass dispatch credentials to ordinary workers or publication credentials to Beat.
 
 For a changed task signature, verify the callable inside each affected running container and exercise the relevant dispatch. An unexpected-keyword `TypeError` can mean stale worker code. A healthy API alone does not establish worker readiness.
 
@@ -52,4 +56,4 @@ Dataset/storage changes use [yoao-dataset-storage](../yoao-dataset-storage/SKILL
 
 ## Skill-maintenance evidence
 
-Only when consolidating project skills or past sessions, read the [cross-agent audit](references/session-audit.md). Its [session inventory](references/session-inventory.tsv) and [branch/worktree snapshot](references/branch-worktrees.tsv) retain deleted-worktree aliases and evidence limits without copying raw messages. Do not load these catalogs for ordinary runtime changes.
+For historical session research only, consult the [cross-agent audit](references/session-audit.md). Its [session inventory](references/session-inventory.tsv) and [branch/worktree snapshot](references/branch-worktrees.tsv) retain deleted-worktree aliases and evidence limits without copying raw messages. Do not load these catalogs for ordinary runtime changes.

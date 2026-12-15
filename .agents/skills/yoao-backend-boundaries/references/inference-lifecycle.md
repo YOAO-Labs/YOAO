@@ -1,27 +1,29 @@
-# Inference installation and lifecycle
+# Plugin catalog, deployment and inference lifecycle
 
-## Select this checkout's contract
+## Choose the operation
 
-Use [model routing and authentication](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/ml-backend-routing-and-auth) and [GPU acceptance](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/gpu-arbitration-acceptance) for the current implementation. Some branches additionally have `apps/inference`, `packages/inference-plugin-sdk`, installation schemas and `plugin_installation_observation.py`; inspect those files only after discovering them in the target checkout. Their presence in a historical session does not mean they exist on main or that an unfinished installation is qualified.
+- For the marketplace, trace `apps/web/src/pages/PluginMarket/` to `apps/api/app/api/v1/plugins.py`. Authenticated catalog reads use the cached snapshot. Manager-initiated sync uses `services/plugin_catalog_sync.py` to resolve the configured source, validate artifacts and replace the cache atomically. Keep URL preflight, content hashes and theme tokens separate from installed status, model availability and permission to execute.
+- Use `services/plugin_egress_settings.py` for effective domain allowlists. Preserve the distinct controls for catalog sources, inference endpoints, format adapters and notification channels. Keep authenticated status responses redacted. A manager start requires the current revision and the extension's own eligibility checks. A queued container start still needs a runner result.
+- For instance, pool, GPU or project binding changes, inspect `apps/web/src/pages/ModelMarket/registry/` and `apps/api/app/services/inference_topology_data.py`. Keep per-instance load distinct from shared physical-device telemetry. Check [model routing and authentication](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/ml-backend-routing-and-auth) before changing routing.
 
-## Independent authorities
+## Host deployment jobs
 
-- Backend Bearer authentication, project enablement, route concurrency, GPU admission, runtime residency, and installation activation answer different questions. A healthy endpoint or valid Token does not satisfy the other gates.
-- A route drain stops new route leases only under the router mode that enforces it; it does not unload models or prove native quiescence. Preserve the independent GPU effective mode and installation-state ingress fences where implemented.
-- Keep physical GPU identity separate from container-visible logical device numbering. Bind proof to the exact backend/resource, boot/control identity, runtime, model/weight digest, image and pool topology. A card index or `torch.cuda.is_available()` alone is not that proof.
-- Acquire admission before cold construction or model loading, not only around prediction. Cover all model pools, builders, borrowers, trackers/caches and native in-flight work owned by the service. Unknown or stale residency is not an empty pool.
-- Timeout, revoked request, cancelled job, expired lease, or terminal database status does not establish native work stopped. Preserve uncertainty and accounting until the current owner proves physical completion. Do not replay a single-shot model operation after an ambiguous response.
+Trace `api/v1/admin_plugin_deployments.py` and `services/plugin_deploy_operations.py` under `apps/api/app/` to `scripts/ops/plugin-deployer-runner.py`. The host runner owns Docker. It uses the private local queue or HTTP transport for remote nodes. Keep Docker access out of the API and Celery workers.
 
-## Installable plugins, when implemented
+- Match the target deployment and runner ID to a fresh heartbeat. Use that node's allowed build roots, Git hosts, registries, ports and GPU slots. Resolve a tag to an immutable digest before deployment. Image build, deployment, qualification and activation have separate outcomes.
+- Correlate job ID, phase and ordered logs. Project admins can read only sanitized progress for their own inference container starts. Preserve running and unresolved jobs during pruning.
+- Check `GET /api/v1/admin/plugin-deployments/status` as a super admin before restarting anything. Runner startup, including `--once`, interrupts the node's queued and running jobs during recovery. Running jobs require inspection. Any job marked `requires_inspection` blocks further claims on that node. Verify host and platform state before acknowledgement or retry.
 
-- Reuse the existing Registry/service pools. Keep immutable manifest, approved OCI digest, installation identity, exact instance and resource association together; an upgrade creates a new installation identity rather than changing the artifact beneath old frozen jobs.
-- Administrator launch receipts are trusted local inspection evidence, not remote artifact attestation. Independently inspect the authenticated endpoint's fresh challenge, setup, health, capabilities, runtime and physical resource. Do not let a launch claim substitute for an endpoint observation.
-- Keep disable, quiesce and retire separate. Disable fences new execution; quiesce must close all entries and drain actual execution. Stop only the exact instance authorized by the current durable `safe_to_stop` proof after its revisions/boot/control identity are rechecked. A returned boolean or zero inflight sampled before a race is insufficient.
-- CPU and CUDA entrypoints have distinct device, fallback and lifecycle contracts. Never mark a CPU wheel/smoke or signed protocol fixture as CUDA lifecycle qualification. Include generated author entrypoints and installed images when changing the plugin SDK; source-only imports do not cover packaging.
-- Preserve historical Registry, deployment and release records, active releases, and frozen execution/retry dependencies during retirement. Do not reroute old tasks to a new installation merely because it serves the same model name.
+## Inference installation
 
-## Evidence
+Use `packages/python-sdk/src/yoao_inference_contract/plugin.py`, `apps/api/app/api/v1/admin_plugin_installations.py` and `apps/api/app/services/plugin_installation_observation.py`.
 
-Run only the target module's existing verifier and the affected real operation in an isolated environment. Lifecycle acceptance can load/unload weights and inject failures; it is not a read-only health check. Keep production traffic and the user's unrelated jobs out of the target resource domain.
+- **Container** — Bind the approved OCI digest, manifest, assets, installation, instance and resource. Verify the launch receipt and independently check the authenticated endpoint's fresh challenge, setup, health, capabilities and runtime. Preserve CUDA qualification where required. A changed artifact needs a new installation identity.
+- **Direct** — Registration derives the manifest from a live endpoint. Re-probe on reactivation. Direct activation rejects container receipts. Preserve the GPU identity and local-arbiter collision checks and the direct terminal drain requirements. A remote service has no runner-owned container to stop.
+- Disable fences ingress. Quiescence must drain actual execution. Before stopping a managed container, recheck the exact launch, revision, boot/control identity and durable `safe_to_stop` evidence. Retire only after checking active releases and frozen dependencies. Keep history and retries tied to the original instance.
 
-Report model lifecycle qualification, single-card arbitration, multi-card overlap and cross-host identity separately. Derive thresholds and supported task/device combinations from the current verifier, not this reference or a copied historical success. Preserve the original failed evidence and clean only resources owned by this acceptance run.
+## GPU and verification
+
+Authentication, project enablement, route leases, GPU admission, residency and activation are independent. A route drain alone cannot unload weights. Bind evidence to the physical GPU, logical device mapping, backend, boot identity, image, model digest and pool topology. Acquire admission before cold construction or loading. Account for every pool, borrower, tracker and native operation. Timeouts, revocation and expired leases leave physical completion uncertain.
+
+Use the affected cases in `apps/api/tests/test_plugins_marketplace.py`, `test_plugin_deployments.py`, `apps/inference/tests/test_plugin_*.py` and `packages/python-sdk/tests/contracts/inference_contract/`. For [GPU acceptance](https://yoao-labs.github.io/YOAO-Docs/ops/runbooks/gpu-arbitration-acceptance), isolate the target resource before loading weights or injecting failures. Report CPU protocol checks, CUDA lifecycle, single-card arbitration, multi-card overlap and cross-host identity separately.

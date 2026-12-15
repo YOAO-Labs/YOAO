@@ -1,24 +1,22 @@
 # Prediction inputs and final writes
 
-## Discover the implemented path
+Paths below are relative to `apps/api/app/`.
 
-Trace the current checkout from the initiating route to input capture, execution, result qualification, candidate persistence and acceptance. On the integrated API path, relevant owners include `services/prediction.py`, `reference_native_predictions.py` and `video_prediction_acceptance.py`. Module branches may instead expose `labeling_write_scope`, `labeling_write_guard`, `SecondaryInferenceWritePort`, and accepted-input contracts. Discover these first; do not introduce absent module interfaces as part of a routine pipeline fix.
+## Bind inputs to the execution
 
-## Inputs are facts, not reusable authorization
+- Follow `services/prediction_execution.py` and the candidate predicates in `application/preannotation_execution.py`. Eligible managed workbench images bind a single task through `accepted_input_ids`. Bulk image requests carry the accepted manifest identity and selection digest. Frame work uses its own accepted video contract. Do not feed scene, tracker or text requests through the image manifest path.
+- Persist `execution_scope` in the durable job before fan-out. Preserve the exact task/frame, content, dimensions, transform, selected instance, model/deployment and class mapping. Reuse the frozen snapshot on retry. Never reconstruct missing identity from current selections or replace an expired receipt with today's original.
+- Keep public provenance distinct from private receipts. Follow `services/reference_native_predictions.py` and `services/video_prediction_acceptance.py` to qualify the actual input and result before publishing native masks or video predictions.
 
-- Preserve the exact original/reference content, selected task/frame, logical dimensions, geometry transform, and model/deployment provenance across inference. Do not replace an expired receipt by resolving today's file or defaulting a missing actor/execution scope.
-- Keep public provenance separate from private validation receipts. Metadata copied into a result is not proof that the result came from the qualified input. Preserve the current receipt/anchor validation and persisted qualification before writing native masks or video results.
-- A source or permission change during a long model call must be checked at the final write boundary. An earlier HTTP authorization or captured immutable scope does not authorize a later mutation.
-- Execution results do not own task, annotation or Job transactions. The final labeling/domain owner rechecks authority, locks, task/batch state, source binding and annotation version in its original transaction. A helper must not commit, open an independent write session, or reconstruct a scope from whatever is currently selected.
+## Recover durable results
 
-## Separated module path, only where implemented
+Trace `application/preannotation_results.py`, `application/durable_preannotation.py` and `modules/labeling/preannotation_results/`. Match the execution generation, request digest and member ordinal. On redelivery inspect raw, prepared and applied receipts before issuing another model call.
 
-- Persist the declared execution scope in the durable Job before fan-out; distinguish unknown from intentionally actorless execution. Re-read original user/Key/project access, exact Job/task identity and real terminal state through the existing write guard.
-- Inference returns immutable geometry/attribute facts. A `SecondaryInferenceWritePort` binds those facts to the original transaction and annotation owner; that owner alone applies attributes/children and advances changed versions. Do not restore private-table access or hide a network transaction inside that port.
-- Keep cooperation/cancel intent distinct from the durable terminal fence. Late success, an old failure signal, or a replaced attempt cannot reopen a terminal Job or publish into a new task/session.
+In `_apply_ready_result`, check current authority and source bindings before per-member overwrite. A partial reference result preserves prior candidates. Commit new candidates, partial failure details and prediction IDs, and the applied receipt together. If the commit acknowledgement is uncertain, read the member receipt before retrying. Settle cancellation against committed results. A cooperative cancellation request and a terminal job have different write implications.
 
-## Verification boundary
+## Keep final writes with Labeling
 
-Use the existing tests for the changed route/worker and final owner, then exercise the real operation. Select the relevant race: source changed during inference, revoked original Key, foreign edit lock, terminal Job, changed annotation version, replaced attempt, or assignment after bulk preannotation. Include native-mask/video qualification only when those paths changed. Do not turn one payload or storage fix into an unrelated Tracker/session/review redesign.
+- Carry the explicit `LabelingWriteScope` through inference. `services/labeling_write_guard.py` and `project_access.lock_current_project_access` recheck actor and original API Key, project, task/batch, editor, source annotation version and job state under the relevant locks. A late result or failure signal cannot publish into a superseding attempt.
+- Secondary inference returns immutable facts. In `application/annotation_secondary_inference.py`, `SecondaryInferenceWritePort` binds those facts to the original session, task and annotation. `AnnotationService._apply_secondary_inference` owns attribute/child writes and version changes. Preserve audit and task-lock effects in the caller's transaction.
 
-Current architecture: [prediction pipeline](https://yoao-labs.github.io/YOAO-Docs/dev/concepts/prediction-pipeline). Environment and worker refresh: [yoao-runtime](../../yoao-runtime/SKILL.md). Module isolation and physical inference lifecycle: [yoao-backend-boundaries](../../yoao-backend-boundaries/SKILL.md).
+Use `apps/api/tests/test_prediction_commit_boundary.py` and `apps/api/tests/test_prediction_reference_delivery.py` for the affected delivery cases. Exercise the relevant race, such as source drift, revoked access, a changed annotation, terminal job or replaced attempt.
