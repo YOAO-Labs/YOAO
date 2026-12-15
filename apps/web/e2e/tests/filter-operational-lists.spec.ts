@@ -361,15 +361,14 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   await checked(await initial);
   const trigger = page.getByRole("button", { name: "筛选", exact: true });
   const dialog = page.getByRole("dialog", { name: "高级筛选" });
-  const queries: string[] = [];
+  const dashboardQueries: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    // Resizing remounts the sidebar, which loads recent projects through the same endpoint.
     if (
       url.pathname === "/api/v1/projects/query" &&
       (url.searchParams.get("search") === searchKeys.projects || url.searchParams.has("data_type"))
     ) {
-      queries.push(request.url());
+      dashboardQueries.push(request.url());
     }
   });
   await trigger.click();
@@ -408,7 +407,7 @@ test("project filter stays attached, keeps its draft on resize, and cancels with
   await expect(trigger).toBeFocused();
   expect(new URL(page.url()).searchParams.get("q")).toBe(searchKeys.projects);
   expect(new URL(page.url()).searchParams.has("data_type")).toBe(false);
-  expect(queries).toHaveLength(0);
+  expect(dashboardQueries).toHaveLength(0);
   await trigger.click();
   await expect(dataType).toBeVisible();
   await expect(selectedImage).toHaveCount(0);
