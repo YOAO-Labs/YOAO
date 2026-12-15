@@ -7,6 +7,7 @@ name = "yoao-audit-contract"
 version = "0.1.0"
 description = "Public immutable audit values shared across independent AAP modules"
 requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
 dependencies = ["pydantic>=2.10.0"]
 
 [project.optional-dependencies]
