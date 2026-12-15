@@ -1,12 +1,15 @@
 """Dependency-free read-only Linux roots and verified temporary content."""
 
 from .roots import (
+    MAX_ENTRIES,
     FilesystemStorageError,
     RootSpec,
     browse_directory,
     capture_anchor,
     content_file,
+    file_observation,
     host_identity,
+    location_directory,
     probe_directory,
     relative_path,
     scan_directory,
@@ -14,13 +17,16 @@ from .roots import (
 from .stage import VerifiedStage, stage_content
 
 __all__ = [
+    "MAX_ENTRIES",
     "FilesystemStorageError",
     "RootSpec",
     "VerifiedStage",
     "browse_directory",
     "capture_anchor",
     "content_file",
+    "file_observation",
     "host_identity",
+    "location_directory",
     "probe_directory",
     "relative_path",
     "scan_directory",

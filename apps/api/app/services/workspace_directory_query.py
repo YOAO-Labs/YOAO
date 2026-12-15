@@ -12,40 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
 from app.db.models.user import User
+from app.services.project_access import resolve_project_access_by_id
 
 
 async def _require_accessible_project(
     db: AsyncSession, *, actor_id: uuid.UUID, project_id: uuid.UUID
 ) -> Project:
-    actor = (
-        await db.execute(select(User).where(User.id == actor_id))
-    ).scalar_one_or_none()
-    if actor is None or not actor.is_active:
-        raise HTTPException(
-            status_code=401,
-            detail="无效的认证凭据",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    project = (
-        await db.execute(select(Project).where(Project.id == project_id))
-    ).scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=404, detail="项目不存在")
-
-    actor_role = getattr(actor.role, "value", actor.role)
-    if actor_role == "super_admin" or project.owner_id == actor_id:
-        return project
-
-    member_id = (
-        await db.execute(
-            select(ProjectMember.id).where(
-                ProjectMember.project_id == project_id,
-                ProjectMember.user_id == actor_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if member_id is None:
-        raise HTTPException(status_code=403, detail="无权访问此项目")
+    project, _access = await resolve_project_access_by_id(
+        db, actor_id=actor_id, project_id=project_id
+    )
     return project
 
 

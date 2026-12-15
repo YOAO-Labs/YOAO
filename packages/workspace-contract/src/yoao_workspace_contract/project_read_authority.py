@@ -118,34 +118,3 @@ async def accessible_project_row(request, transaction, step):
     ):
         raise ProjectQueryRejected(403, "仅项目负责人或超级管理员可执行")
     return row
-
-
-async def current_project_access(request, transaction, step) -> ProjectAccess:
-    """Resolve the endpoint's second actor/project/membership read phase."""
-
-    actor = (await step(request, transaction, "actor_status")).actor
-    if actor is None or not actor.is_active:
-        raise ProjectQueryRejected(
-            401, "账号已停用或不存在", {"WWW-Authenticate": "Bearer"}
-        )
-
-    facts = await step(request, transaction, "get_row")
-    row = decode_project_row(facts.row_json, target_id=request.target_id)
-    if row is None:
-        raise ProjectQueryRejected(404, "项目不存在")
-
-    manager = _manager_access(request, platform_role=actor.platform_role, row=row)
-    if manager is not None:
-        return manager
-
-    member = _member_rows(
-        request,
-        await step(request, transaction, "access_member_rows"),
-    )
-    return _member_access(
-        request,
-        platform_role=actor.platform_role,
-        membership_id=member.id if member is not None else None,
-        project_role=member.role if member is not None else None,
-        version=member.version if member is not None else None,
-    )

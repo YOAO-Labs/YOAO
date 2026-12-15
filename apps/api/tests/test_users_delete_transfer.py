@@ -52,7 +52,7 @@ class TestUserDelete:
         await db_session.refresh(temp)
         assert temp.is_active is False
         assert temp.disabled_reason == "管理员删除账号"
-        assert temp.credential_generation == 0
+        assert temp.credential_generation == 1
 
     async def test_delete_creates_audit_log(
         self, httpx_client, super_admin, db_session

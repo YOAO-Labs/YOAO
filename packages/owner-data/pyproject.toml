@@ -7,6 +7,7 @@ name = "yoao-owner-data"
 version = "0.1.0"
 description = "Neutral PostgreSQL capability checks for independent owner clients"
 requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
 dependencies = []
 
 [tool.hatch.build.targets.wheel]

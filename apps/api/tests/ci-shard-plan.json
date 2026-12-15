@@ -6,5 +6,23 @@
     ["tests/test_prediction_commit_boundary.py", "tests/test_comment_attachment_uploads.py"],
     ["tests/test_prediction_reference_delivery.py", "tests/test_reference_original_cache.py"],
     ["tests/test_managed_prediction_worker_ownership.py", "tests/test_original_binary.py"]
-  ]
+  ],
+  "pr": {
+    "shard_count": 3,
+    "budget_seconds": 1260,
+    "full_only": [
+      "tests/test_comment_attachment_uploads.py",
+      "tests/test_managed_original_creation.py",
+      "tests/test_managed_prediction_worker_ownership.py",
+      "tests/test_original_binary.py",
+      "tests/test_original_sources.py",
+      "tests/test_prediction_commit_boundary.py",
+      "tests/test_prediction_inputs.py",
+      "tests/test_prediction_reference_delivery.py",
+      "tests/test_reference_original_cache.py",
+      "tests/test_storage_usage_accounting.py",
+      "tests/test_task_originals.py"
+    ],
+    "shards": [[], [], []]
+  }
 }

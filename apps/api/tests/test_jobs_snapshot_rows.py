@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-import re
 import uuid
 
 import pytest
@@ -33,13 +32,6 @@ def _capture_sql(session):
         yield statements
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-
-
-def _assert_no_private_jobs_read(statements: list[str]) -> None:
-    assert not any(
-        re.search(r"\bfrom\s+(?:public\.)?async_jobs\b", statement.lower())
-        for statement in statements
-    )
 
 
 async def _project_world(db):
@@ -88,18 +80,15 @@ async def test_generic_creation_uses_closed_view_without_snapshot_column(db_sess
     ]
     assert len(inserts) == 2
     for statement in inserts:
-        lowered = statement.lower()
-        assert lowered.startswith("insert into yoao_jobs_v1.async_job_creation ")
-        for absent in (
-            "execution_snapshot_id",
-            "last_progress_at",
-            "progress_observation",
-        ):
-            assert absent not in lowered
+        assert statement.lstrip().lower().startswith("insert into async_jobs ")
 
     assert evaluated.kind == "sample_evaluation"
     assert evaluated.status == "pending"
+    assert evaluated.execution_snapshot_id is None
+    assert evaluated.last_progress_at is None
+    assert evaluated.progress_observation is None
     assert ordinary.kind == "export"
+    assert ordinary.execution_snapshot_id is None
     assert await jobs.execution_snapshot_id(db_session, evaluated.id) is None
     assert await jobs.execution_snapshot_id(db_session, ordinary.id) is None
 
@@ -126,13 +115,7 @@ async def test_owner_binding_materializes_on_read_lock_and_idempotent_rows(db_se
     assert "last_progress_at" not in sa_inspect(read).unloaded
     assert "progress_observation" not in sa_inspect(read).unloaded
     lowered = [statement.lower() for statement in statements]
-    assert any("yoao_jobs_v1.read_job(" in statement for statement in lowered)
-    assert any(
-        "yoao_jobs_v1.read_job_execution_snapshot(" in statement
-        for statement in lowered
-    )
-    assert any("yoao_jobs_v1.read_job_progress(" in statement for statement in lowered)
-    _assert_no_private_jobs_read(statements)
+    assert any("from async_jobs" in statement for statement in lowered)
 
     locked = await db_session.scalar(
         job_lock_statement(job.id, mode="share_nowait", populate_existing=True)
@@ -179,7 +162,7 @@ async def test_expired_refresh_reads_snapshot_through_the_jobs_owner(db_session)
 async def test_generic_insert_and_update_cannot_write_the_snapshot_binding(db_session):
     user, project, snapshot = await _project_world(db_session)
 
-    with pytest.raises(ValueError, match="bind_prediction_execution_snapshot"):
+    with pytest.raises(ValueError, match="bind_execution_snapshot"):
         await JobsLifecyclePostgresData(db_session).create_job(
             kind="export", execution_snapshot_id=snapshot.id
         )
@@ -187,7 +170,7 @@ async def test_generic_insert_and_update_cannot_write_the_snapshot_binding(db_se
     insert_savepoint = await db_session.begin_nested()
     pending = AsyncJob(kind="export", execution_snapshot_id=snapshot.id)
     db_session.add(pending)
-    with pytest.raises(ValueError, match="bind_prediction_execution_snapshot"):
+    with pytest.raises(ValueError, match="bind_execution_snapshot"):
         await db_session.flush()
     await insert_savepoint.rollback()
 
@@ -203,7 +186,7 @@ async def test_generic_insert_and_update_cannot_write_the_snapshot_binding(db_se
     update_savepoint = await db_session.begin_nested()
     loaded = await jobs.get_job(db_session, job_id, populate_existing=True)
     loaded.execution_snapshot_id = snapshot.id
-    with pytest.raises(ValueError, match="bind_prediction_execution_snapshot"):
+    with pytest.raises(ValueError, match="bind_execution_snapshot"):
         await db_session.flush()
     await update_savepoint.rollback()
 

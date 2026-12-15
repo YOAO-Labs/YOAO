@@ -1836,7 +1836,7 @@ GRANT EXECUTE ON FUNCTION
     yoao_jobs_v1.expired_media_backfill_job_ids(timestamptz,integer)
     TO :"application_role";
 
-GRANT SELECT, INSERT ON TABLE public.audit_logs TO :"application_role";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.audit_logs TO :"application_role";
 GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq1 TO :"application_role";
 GRANT SELECT, UPDATE ON TABLE public.project_templates TO :"application_role";
 GRANT SELECT ON TABLE public.organization_members TO :"application_role";

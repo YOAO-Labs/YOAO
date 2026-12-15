@@ -11,13 +11,15 @@
 - 图片工作台按 `U` 时，在当前可见范围内由服务端按预测置信度跨页选题，不再只查已加载的任务。
 - 支持浏览器直传超过 5 GB 的视频和点云。覆盖分片初始化、上传、完成、中止、断点续传、内容校验、判重和失败清理。
 
+## 待验收
+
 ### CI 与发布
 
-- [PR 分层选测](docs/plans/archive/1796131126_pr-tier-ci-and-short-check-names.md#outcome)：先补齐 `dev` 手动全量通过记录，再为 PR、`dev` 推送和手动 `pr` 实现按变更选测。覆盖纯文档、跨域改名和未知路径。验证后端三片无遗漏、无重复，缺报告、零用例或注入回归时 `CI / Verdict` 必须失败。保留夜间和手动 `full` 全量，同步记录风险与决策。
-- 夜间失败时创建或更新问题，恢复后关闭。演练失败与恢复，连续两周统计首次运行耗时、资源消耗和夜间发现的漏检。含排队时间的目标为非文档 PR p50 ≤ 12 分钟、p95 ≤ 20 分钟，纯文档 PR p95 ≤ 4 分钟。[十分钟硬门槛与合并队列](docs/plans/archive/1795575143_ten-minute-pr-ci.md#outcome)已取消。
-- [发布候选制品验证](docs/plans/archive/1795664736_ci-tiering-and-backend-test-optimization.md#outcome)：对实际镜像、前端产物和 Python SDK 安装包执行全新安装、升级迁移、权限与恢复抽查、业务冒烟。保存回执，验证失败或夜间仍有阻断回归时只阻止发布，不阻塞日常 PR。
+> 本地设计、工作流、脚本、负向单测与离线制品校验已落地（见 [ADR-0216](docs/adr/0216-tiered-ci-weekly-full-and-rc-verification.md) 与[实施与线上验收计划](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md)）；因 `YOAO-Labs` GitHub Actions 自 2026-12-02 起暂未恢复，以下远端实跑项待恢复后补齐。
 
-## 待验收
+- [PR 与 `dev` 分层选测](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#1-补齐-dev-手动全量通过记录并按实测重排分片)：远端恢复后先在 `dev` 补齐一次手动 `tier=full` 全量通过记录并用 4 片 JUnit 刷新 `apps/api/tests/ci-shard-plan.json`；再对纯文档、仅 Web、仅 API、CI 规则 PR 及 `dev` 推送（按变更选测，不跑全量）做线上验证并演练注入回归。
+- [周度夜间全量、自动告警与两周观测](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#3-远端周度告警失败与恢复演练)：定时全量已调整为每周一次夜间执行（周日 UTC 20:17，保留手动 `tier=full`）；在 `ci/**` 分支完成一次远端失败建单、更新与恢复自动关闭演练，并用 `scripts/ci/ci-metrics.py` 连续两周统计首次运行耗时（含排队）、资源消耗与周度全量漏检。目标为非文档 PR p50 ≤ 12 分钟、p95 ≤ 20 分钟，纯文档 PR p95 ≤ 4 分钟；[十分钟硬门槛与合并队列](docs/plans/archive/1795575143_ten-minute-pr-ci.md#outcome)已取消。
+- [发布候选制品验证](docs/plans/1797303918_ci-tiered-weekly-and-rc-verification.md#5-远端发布候选制品验证与门禁隔离验收)：在远端 runner 对实际构建的 API/Web 镜像、前端产物和 Python SDK 安装包跑通 `.github/workflows/release-verify.yml`（全新安装、升级迁移、受限权限与恢复抽查、容器业务冒烟）并归档机器可读回执 `rc-verification-receipt.json`；验证存在未关闭 `ci-nightly` 阻断回归时仅阻止发布，绝不阻塞日常 PR 或 `dev` 合并。
 
 ### 播放、轨迹与相机标注
 
