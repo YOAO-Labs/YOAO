@@ -1,6 +1,7 @@
 import { makeCar } from "./particleCar";
 import { makeCity } from "./particleCity";
 import { makeLandscape } from "./particleLandscape";
+import { makeTraffic, type Traffic } from "./particleTraffic";
 import type { XY } from "./particleMotion";
 
 export type Point = {
@@ -9,12 +10,12 @@ export type Point = {
   z: number;
   light: number;
   normal?: [number, number, number];
-  wing?: "fore" | "hind";
+  bone?: number;
 };
 export const scenes = [
+  { name: "路口", dimension: "3D", annotation: "box" },
   { name: "跑车", dimension: "3D", annotation: "box" },
   { name: "鱼群", dimension: "2D", annotation: "box" },
-  { name: "蝴蝶", dimension: "2D", annotation: "box" },
   { name: "水母群", dimension: "3D", annotation: "box" },
   { name: "山景", dimension: "2D", annotation: "segment" },
   { name: "街区", dimension: "3D", annotation: "segment" },
@@ -29,6 +30,7 @@ export type Subject = {
   tailLength?: number;
   color?: string;
   outline?: XY[];
+  traffic?: Traffic;
 };
 const tau = Math.PI * 2;
 
@@ -110,100 +112,6 @@ function makeFish(count: number, random: () => number, species: string): Point[]
       const length = Math.hypot(nx, ny, nz);
       points.push({ x, y, z, light, normal: [nx / length, ny / length, nz / length] });
     }
-  }
-  return points;
-}
-
-const forewing = [
-  [0.024, -0.22],
-  [0.54, -0.79],
-  [1.21, -1.223],
-  [1.792, -1.473],
-  [2.24, -1.59],
-  [2.395, -1.602],
-  [2.301, -1.421],
-  [2.283, -1.292],
-  [2.18, -1.15],
-  [2.153, -1.02],
-  [2.042, -0.844],
-  [2.003, -0.741],
-  [1.871, -0.544],
-  [1.82, -0.416],
-  [1.682, -0.264],
-  [1.624, -0.154],
-  [1.456, -0.058],
-  [1.352, 0.026],
-  [1.165, 0.07],
-  [0.69, 0.087],
-  [0.1, 0.068],
-];
-const hindwing = [
-  [0.046, -0.007],
-  [0.85, -0.034],
-  [1.486, -0.114],
-  [1.602, 0.11],
-  [1.51, 0.249],
-  [1.546, 0.418],
-  [1.402, 0.515],
-  [1.398, 0.717],
-  [1.22, 0.778],
-  [1.159, 0.966],
-  [1.046, 1.026],
-  [1.112, 1.235],
-  [1.335, 1.75],
-  [1.249, 1.789],
-  [0.994, 1.45],
-  [0.836, 1.19],
-  [0.724, 1.321],
-  [0.608, 1.225],
-  [0.445, 1.257],
-  [0.352, 1.094],
-  [0.228, 1.018],
-  [0.115, 0.688],
-  [0.045, 0.212],
-];
-
-function butterfly(count: number, random: () => number) {
-  const points: Point[] = [];
-  for (let i = 0; i < count; i += 2) {
-    const t = random();
-    let x: number, y: number, light: number;
-    let wing: Point["wing"];
-    if (i < count * 0.051) {
-      const antenna = t < 0.33;
-      x = antenna
-        ? 0.412 * (1 - t / 0.33) ** 1.56
-        : random() * (0.049 + 0.036 * Math.sin(8 * (t - 0.33)) ** 2) * (1.12 - t * 0.55);
-      y = antenna ? -1.031 + 1.92 * t : -0.394 + 1.78 * (t - 0.33);
-      light = antenna ? 0.78 : 0.34 + 0.49 * Math.cos(y * 25) ** 4;
-    } else {
-      const front = i < count * 0.61;
-      wing = front ? "fore" : "hind";
-      const margin = front ? forewing : hindwing;
-      const n = t * (margin.length - 1),
-        j = Math.floor(n),
-        u = n - j;
-      const [ax, ay] = margin[j],
-        [bx, by] = margin[j + 1];
-      const r = random() < 0.061 ? 0.997 : Math.sqrt(random());
-      const root = front ? -0.121 : 0.065;
-      x = 0.041 + r * (ax + u * (bx - ax) - 0.041);
-      y = root + r * (ay + u * (by - ay) - root);
-      const angle = Math.atan2(y - root, x);
-      const vein = Math.abs(Math.sin((front ? angle * 15 : angle * 11) + 0.65 * r));
-      const rim = r > 0.764;
-      const spot = ((r - 0.88) / 0.047) ** 2 + (vein / 0.71) ** 2 < 1;
-      const band = Math.abs(r - 0.639 - 0.025 * Math.sin(angle * 8)) < 0.07;
-      const eye = Math.hypot((x - 0.59) / 0.132, (y - 0.995) / 0.102);
-      light = (rim ? 0.1 : 0.21) + 0.23 * random();
-      if (!rim && vein > 0.19) light += (front ? 0.21 : 0.28) + 0.11 * Math.cos(angle * 41) ** 4;
-      if (vein < 0.17 || r < 0.303) light *= 0.24;
-      if ((band && vein > 0.28) || spot || r > 0.979) light = 0.93;
-      if (Math.abs(y) < 0.11 && x > 0.15) light *= 0.49;
-      if (!front && eye < 1.07) light = eye > 0.69 ? 1 : 0.036;
-    }
-    points.push({ x, y, z: 0, light, wing });
-    if (i + 1 < count) points.push({ x: -x, y, z: 0, light, wing });
   }
   return points;
 }
@@ -324,6 +232,16 @@ const bells: Pose[] = [
   [2.21, -0.43, 0.43, "灯塔水母"],
 ];
 
+const subjectTones: Record<string, string> = {
+  银鲹: "#a7cedf",
+  神仙鱼: "#cbc4eb",
+  旗鱼: "#bdd6f6",
+  长尾金鱼: "#f2d5a7",
+  海月水母: "#a6dcdb",
+  狮鬃水母: "#e9c8c4",
+  灯塔水母: "#d2cced",
+};
+
 export function buildScenes(random = Math.random): Subject[][] {
   const car = makeCar(random);
   const count = car.length;
@@ -336,13 +254,21 @@ export function buildScenes(random = Math.random): Subject[][] {
       const points = make(n, random, species);
       const tailLength =
         make === jellyfish ? points.reduce((max, p) => Math.max(max, p.y), 0) : undefined;
-      return { x, y, size, label: species + " " + (index + 1), points, tailLength };
+      return {
+        x,
+        y,
+        size,
+        label: species + " " + (index + 1),
+        color: subjectTones[species] ?? "#bdd6f6",
+        points,
+        tailLength,
+      };
     });
   }
   return [
-    [{ x: 0, y: 0, size: 1, label: "Aventador · 3D", points: car }],
+    makeTraffic(count, random),
+    [{ x: 0, y: 0, size: 1, label: "Aventador · 3D", color: "#bdd6f6", points: car }],
     group(shoal, makeFish),
-    [{ x: 0, y: -0.123, size: 0.929, label: "凤蝶 · 2D", points: butterfly(count, random) }],
     group(bells, jellyfish),
     makeLandscape(count, random),
     makeCity(count, random),

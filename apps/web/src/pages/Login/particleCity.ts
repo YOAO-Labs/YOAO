@@ -44,7 +44,7 @@ export function makeCity(count: number, random: () => number): Subject[] {
     weight += area;
     patches.push({ end: weight, samples: 0, subject, sample });
   }
-  patch(base, 9, (u, v) => {
+  patch(base, 11, (u, v) => {
     const x = (2 * u - 1) * half,
       z = (2 * v - 1) * half;
     const dx = Math.abs(x - 0.08),
@@ -65,14 +65,20 @@ export function makeCity(count: number, random: () => number): Subject[] {
           : road < 0.15
             ? 0.07
             : 0.24;
-    return { x, y: ground, z, light: light + 0.065 * random() };
+    return { x, y: ground, z, light: light + 0.065 * random(), normal: [0, -1, 0] };
   });
-  for (const front of [true, false]) {
-    patch(base, 0.76, (u, v) => ({
-      x: front ? (2 * u - 1) * half : half,
+  for (const side of [
+    { axis: "z" as const, sign: 1, normal: [0, 0, 1] as [number, number, number] },
+    { axis: "z" as const, sign: -1, normal: [0, 0, -1] as [number, number, number] },
+    { axis: "x" as const, sign: 1, normal: [1, 0, 0] as [number, number, number] },
+    { axis: "x" as const, sign: -1, normal: [-1, 0, 0] as [number, number, number] },
+  ]) {
+    patch(base, 0.72, (u, v) => ({
+      x: side.axis === "z" ? (2 * u - 1) * half : side.sign * half,
       y: ground + 0.107 * v,
-      z: front ? half : (2 * u - 1) * half,
-      light: (front ? 0.24 : 0.15) + 0.33 * (1 - v),
+      z: side.axis === "z" ? side.sign * half : (2 * u - 1) * half,
+      light: 0.2 + 0.34 * (1 - v),
+      normal: side.normal,
     }));
   }
 
@@ -91,24 +97,59 @@ export function makeCity(count: number, random: () => number): Subject[] {
       top = bottom - h;
     solids.push({ left, right: left + w, top, bottom, back, front: back + d });
     const floors = Math.max(1, Math.round(h / 0.09));
-    patch(subject, w * d * 1.2, (u, v) => ({
+    patch(subject, w * d * 1.4, (u, v) => ({
       x: left + w * u,
       y: top,
       z: back + d * v,
-      light: (Math.min(edge(u), edge(v)) < 0.044 ? 0.86 : 0.47) + 0.16 * random(),
+      light: (Math.min(edge(u), edge(v)) < 0.044 ? 0.88 : 0.48) + 0.15 * random(),
+      normal: [0, -1, 0],
     }));
-    for (const front of [true, false]) {
-      patch(subject, (front ? w : d) * h, (u, v) => {
+    const faces: Array<{
+      area: number;
+      seed: number;
+      normal: [number, number, number];
+      pos: (u: number, v: number) => [number, number, number];
+    }> = [
+      {
+        area: w * h,
+        seed: 0,
+        normal: [0, 0, 1],
+        pos: (u, v) => [left + w * u, top + h * v, back + d],
+      },
+      {
+        area: w * h,
+        seed: 3,
+        normal: [0, 0, -1],
+        pos: (u, v) => [left + w * (1 - u), top + h * v, back],
+      },
+      {
+        area: d * h,
+        seed: 5,
+        normal: [1, 0, 0],
+        pos: (u, v) => [left + w, top + h * v, back + d * (1 - u)],
+      },
+      {
+        area: d * h,
+        seed: 7,
+        normal: [-1, 0, 0],
+        pos: (u, v) => [left, top + h * v, back + d * u],
+      },
+    ];
+    for (const face of faces) {
+      patch(subject, face.area, (u, v) => {
         const column = u * columns,
           floor = v * floors;
         const windowFrame = edge(column) < 0.082 || edge(floor) < 0.093;
-        const lit = (Math.floor(column) * 17 + Math.floor(floor) * 13 + columns) % 11 < 3;
-        const light = windowFrame ? 0.762 : 0.094 + (lit ? 0.29 : 0) + (front ? 0.194 : 0);
+        const lit =
+          (Math.floor(column) * 17 + Math.floor(floor) * 13 + columns + face.seed * 7) % 11 < 3;
+        const light = windowFrame ? 0.78 : 0.16 + (lit ? 0.34 : 0);
+        const [px, py, pz] = face.pos(u, v);
         return {
-          x: front ? left + w * u : left + w,
-          y: top + h * v,
-          z: front ? back + d : back + d * u,
-          light: light + 0.13 * random(),
+          x: px,
+          y: py,
+          z: pz,
+          light: light + 0.12 * random(),
+          normal: face.normal,
         };
       });
     }
@@ -143,12 +184,10 @@ export function makeCity(count: number, random: () => number): Subject[] {
       );
   }
 
-  const rayX = Math.sin(azimuth) * Math.cos(elevation),
-    rayY = Math.sin(elevation),
-    rayZ = Math.cos(azimuth) * Math.cos(elevation);
   const start = random(),
     startU = random(),
     startV = random();
+  const eps = 1e-4;
   for (let i = 0, accepted = 0; accepted < count; i++) {
     const target = fraction(start + i * 0.8191725134) * weight;
     const patch = patches.find(({ end }) => target < end)!;
@@ -158,12 +197,16 @@ export function makeCity(count: number, random: () => number): Subject[] {
       fraction(startV + j * 0.569840291),
     );
     const { x, y, z } = point;
-    const hidden = solids.some(({ left, right, top, bottom, back, front }) => {
-      const enter = Math.max(0.00001, (left - x) / rayX, (y - bottom) / rayY, (back - z) / rayZ);
-      const leave = Math.min((right - x) / rayX, (y - top) / rayY, (front - z) / rayZ);
-      return enter < leave;
-    });
-    if (hidden) continue;
+    const inside = solids.some(
+      ({ left, right, top, bottom, back, front }) =>
+        x > left + eps &&
+        x < right - eps &&
+        y > top + eps &&
+        y < bottom + eps &&
+        z > back + eps &&
+        z < front - eps,
+    );
+    if (inside) continue;
     patch.subject.points.push(point);
     accepted++;
   }

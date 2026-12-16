@@ -4,7 +4,8 @@
   --sc-body: #d0d0d0;
   --sc-card: #0c0c0c;
   --sc-border: #252525;
-  --sc-input: #323232;
+  --sc-border-strong: #525252;
+  --sc-input: #666;
   --sc-muted-foreground: #a1a1a1;
   --sc-primary: #fff;
   --sc-primary-foreground: #000;
@@ -14,6 +15,8 @@
 }
 
 .page {
+  position: relative;
+  overflow: clip;
   display: grid;
   grid-template-columns: 56% minmax(0, 1fr);
   min-height: max(100dvh, 32vw);
@@ -22,27 +25,219 @@
   color: var(--sc-foreground);
 }
 
-.stage {
-  position: relative;
-  overflow: hidden;
-  min-height: 424px;
-  margin-block: calc(-1 * var(--sc-pad-panel));
-  margin-inline-start: calc(-1 * var(--sc-pad-panel));
-  cursor: crosshair;
-  outline-offset: -3px;
-}
-
-.stage canvas {
+.canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+
+.stage {
+  position: relative;
+  min-height: 424px;
+  margin-block: calc(-1 * var(--sc-pad-panel));
+  margin-inline-start: calc(-1 * var(--sc-pad-panel));
+}
+
+.stageInteractive {
+  position: absolute;
+  inset: 0;
+}
+
+:global(.animate-ui-cursor-none),
+:global(.animate-ui-cursor-none) * {
+  cursor: none !important;
+}
+
+.cursorLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cursorSvg {
+  width: 22px;
+  height: 22px;
+  color: var(--sc-foreground);
+  transform: translate(-2px, -2px);
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.65));
+}
+
+.cursorSvg path {
+  stroke: var(--sc-background);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.cursorBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sc-ctrl-gap-sm);
+  padding: 5px var(--sc-ctrl-px-sm);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--sc-border);
+  background: color-mix(in srgb, var(--sc-card) 88%, transparent);
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(var(--sc-overlay-blur));
+  transition:
+    color var(--sc-duration-color) var(--sc-ease-color),
+    border-color var(--sc-duration-color) var(--sc-ease-color);
+}
+
+.cursorBadge[data-tone="active"] {
+  color: var(--sc-foreground);
+  border-color: color-mix(
+    in srgb,
+    var(--cursor-accent, var(--sc-border-strong)) 52%,
+    var(--sc-border-strong)
+  );
+}
+
+.cursorDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--cursor-accent);
+}
+
+.stageSurface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.stageSurface[data-rotatable="true"] {
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.stageSurface[data-scene="路口"] {
+  touch-action: pinch-zoom;
+}
+
+.stageSurface[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.stage .stageSurface:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: -4px;
+}
+
+.stageControls {
+  position: absolute;
+  z-index: var(--sc-z-local-2);
+  inset-block-end: var(--sc-pad-panel);
+  left: 50%;
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--sc-background) 78%, transparent);
+}
+
+.stageDots {
+  display: inline-flex;
+  align-items: center;
+}
+
+.stageDotBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sc-ctrl-h-xs);
+  height: var(--sc-ctrl-h-xs);
+  padding: 0;
+  border-radius: var(--radius-pill);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.stageDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--sc-input);
+  transition:
+    width var(--sc-duration-collapse) var(--sc-ease-out),
+    background-color var(--sc-duration-color) var(--sc-ease-color);
+}
+
+.stageDotBtn[data-active="true"] .stageDot {
+  width: 18px;
+  background: var(--sc-foreground);
+}
+
+.stageDivider {
+  width: 1px;
+  height: 12px;
+  margin-inline: 4px;
+  background: var(--sc-border);
+}
+
+.stageControlBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sc-ctrl-h-xs);
+  height: var(--sc-ctrl-h-xs);
+  border-radius: var(--radius-pill);
+  color: var(--sc-muted-foreground);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--sc-duration-color) var(--sc-ease-color),
+    color var(--sc-duration-color) var(--sc-ease-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stageDot {
+    transition: background-color var(--sc-duration-color) var(--sc-ease-color);
+  }
 }
 
 .panel {
+  position: relative;
+  z-index: var(--sc-z-local-1);
   display: grid;
   place-items: center;
   padding: clamp(var(--sc-pad-page-x), 4vw, 48px);
+}
+
+.panelInner {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-width: 0;
+  max-width: 380px;
+}
+
+.panelInner::before {
+  content: "";
+  position: absolute;
+  inset: -72px -56px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(0 0 0 / 0.92) 0%,
+    rgb(0 0 0 / 0.72) 55%,
+    rgb(0 0 0 / 0) 100%
+  );
+}
+
+.heading {
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 .field,
@@ -53,17 +248,11 @@
 
 .field {
   padding-inline-start: 42px;
-  transition: border-color var(--sc-duration-color);
+  transition: border-color var(--sc-duration-color) var(--sc-ease-color);
 }
 
-.field:hover {
-  border-color: var(--sc-muted-foreground);
-}
-
-.field:focus {
-  outline: none;
+.field:focus:not(:focus-visible) {
   border-color: var(--sc-ring);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sc-ring) 12%, transparent);
 }
 
 .fieldIcon {
@@ -75,13 +264,36 @@
   color: var(--sc-muted-foreground);
 }
 
-.link {
-  color: var(--sc-primary);
+.pwdToggle {
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--sc-duration-color) var(--sc-ease-color);
 }
 
-.link:hover {
+.link {
+  color: var(--sc-primary);
   text-decoration: underline;
+  text-decoration-color: var(--sc-border-strong);
   text-underline-offset: 4px;
+  transition: text-decoration-color var(--sc-duration-color) var(--sc-ease-color);
+}
+
+@media (hover: hover) {
+  .field:hover {
+    border-color: var(--sc-muted-foreground);
+  }
+
+  .link:hover {
+    text-decoration-color: var(--sc-primary);
+  }
+
+  .stageControlBtn:hover {
+    background: var(--sc-secondary);
+    color: var(--sc-foreground);
+  }
+
+  .stageDotBtn:not([data-active="true"]):hover .stageDot {
+    background: var(--sc-muted-foreground);
+  }
 }
 
 @media (max-width: 779px), (max-aspect-ratio: 11/10) {
@@ -93,8 +305,13 @@
 
   .stage {
     margin: calc(-1 * var(--sc-pad-box-x));
-    min-height: 328px;
-    height: clamp(328px, 42dvh, 500px);
+    margin-block-end: 0;
+    min-height: 200px;
+    height: clamp(200px, 36dvh, 460px);
+  }
+
+  .stageControls {
+    inset-block-end: var(--sc-pad-box-y);
   }
 
   .panel {

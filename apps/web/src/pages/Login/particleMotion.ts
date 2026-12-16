@@ -1,9 +1,21 @@
 import { projectSchool, proximity, type Water } from "./particleWater";
-import { azimuth, elevation } from "./particleCity";
+import { azimuth as defaultAzimuth, elevation as defaultElevation } from "./particleCity";
+import { animateWaterPoint, MOON_BASE_X, moonOffset } from "./particleLandscape";
 import type { Scene, Subject } from "./particleModels";
+import { projectTraffic } from "./particleTraffic";
+import type { Placement } from "./trafficActors";
 
+export const CITY_SPIN_SPEED = 0.16;
 export type XY = [number, number];
-export type Bounds = { corners: XY[]; start: number; end: number; opacity?: number };
+export type ViewOrbit = { azimuth: number; elevation: number };
+export type Bounds = {
+  corners: XY[];
+  start: number;
+  end: number;
+  opacity?: number;
+  offset?: XY;
+  placement?: Placement;
+};
 export type Pixel = {
   x: number;
   y: number;
@@ -16,6 +28,7 @@ export type Pixel = {
   delay: number;
   light: number;
   oldLight: number;
+  depth: number;
 };
 
 export function createCloud(size: number): Pixel[] {
@@ -31,6 +44,7 @@ export function createCloud(size: number): Pixel[] {
     delay: 0,
     light: 0,
     oldLight: 0,
+    depth: 0,
   }));
 }
 
@@ -43,25 +57,82 @@ export function projectCloud(
   extents: XY = [3.11, 3.6],
   water: Water = { school: [] },
   dt = 0,
+  orbit?: ViewOrbit,
+  reuseStreet = false,
 ): Bounds[] {
+  if (scene.name === "路口")
+    return projectTraffic(cloud, subjects, time, extents, orbit, reuseStreet);
   let cursor = 0;
   if (scene.annotation === "segment") {
-    const city = scene.dimension === "3D";
-    const sin = Math.sin(azimuth),
-      cos = Math.cos(azimuth);
-    return subjects.map(({ points }) => {
+    if (scene.dimension === "3D") {
+      const az = orbit ? orbit.azimuth : defaultAzimuth + time * CITY_SPIN_SPEED;
+      const el = orbit ? orbit.elevation : defaultElevation;
+      const sin = Math.sin(az),
+        cos = Math.cos(az);
+      const sinEl = Math.sin(el),
+        cosEl = Math.cos(el);
+      const viewX = sin * cosEl,
+        viewY = -sinEl,
+        viewZ = cos * cosEl;
+      const keyAz = az - 0.48;
+      const keyX = Math.sin(keyAz) * Math.cos(0.55),
+        keyY = -Math.sin(0.55),
+        keyZ = Math.cos(keyAz) * Math.cos(0.55);
+      return subjects.map(({ points }) => {
+        const start = cursor;
+        let highest: XY = [0, Infinity];
+        for (const { x, y, z, light, normal } of points) {
+          const pixel = cloud[cursor++];
+          const facing = normal ? normal[0] * viewX + normal[1] * viewY + normal[2] * viewZ : 1;
+          pixel.targetX = x * cos - z * sin;
+          pixel.targetY = y * cosEl + (x * sin + z * cos) * sinEl;
+          pixel.depth = x * viewX + y * viewY + z * viewZ;
+          if (facing <= -0.02) {
+            pixel.light = 0;
+          } else {
+            const key = normal
+              ? Math.max(0, normal[0] * keyX + normal[1] * keyY + normal[2] * keyZ)
+              : 0.7;
+            pixel.light = Math.min(1.05, light * (0.62 + 0.46 * key));
+            if (pixel.targetY < highest[1]) highest = [pixel.targetX, pixel.targetY];
+          }
+        }
+        return { start, end: cursor, corners: [highest] };
+      });
+    }
+
+    const [moonDx, moonDy] = moonOffset(time);
+    const moonX = MOON_BASE_X + moonDx;
+    return subjects.map(({ label, points }) => {
       const start = cursor;
       let highest: XY = [0, Infinity];
-      for (const { x, y, z, light } of points) {
+      const isMoon = label === "月亮";
+      const isWater = label === "湖面";
+      for (const { x, y, light } of points) {
         const pixel = cloud[cursor++];
-        pixel.light = light;
-        pixel.targetX = city ? x * cos - z * sin : x;
-        pixel.targetY = city
-          ? y * Math.cos(elevation) + (x * sin + z * cos) * Math.sin(elevation)
-          : y;
+        pixel.depth = 0;
+        if (isMoon) {
+          pixel.targetX = x + moonDx;
+          pixel.targetY = y + moonDy;
+          pixel.light = light * (0.96 + 0.04 * Math.sin(time * 0.9 + x * 4 + y * 3));
+        } else if (isWater) {
+          const [fx, fy, fl] = animateWaterPoint(x, y, light, time, moonX);
+          pixel.targetX = fx;
+          pixel.targetY = fy;
+          pixel.light = fl;
+        } else {
+          pixel.targetX = x;
+          pixel.targetY = y;
+          pixel.light = light;
+        }
         if (pixel.targetY < highest[1]) highest = [pixel.targetX, pixel.targetY];
       }
-      return { start, end: cursor, corners: [highest] };
+      return {
+        start,
+        end: cursor,
+        corners: [highest],
+        offset: isMoon ? [moonDx, moonDy] : undefined,
+      };
     });
   }
   const car = scene.name === "跑车";
@@ -102,19 +173,13 @@ export function projectCloud(
         travel * (band + Math.min(1 - Math.abs(band), span) * Math.sin(rise)) +
         size * (0.135 * Math.cos(phase) - 0.024 * Math.sin(phase * 2));
       heading = 0.31 * Math.cos(drift) + 0.097 * Math.sin(phase * 0.56);
-    } else if (car) {
+    } else {
       cx -= 0.105;
       cy -= 0.103;
-    } else {
-      cx += 0.044 * swim;
-      cy += 0.056 * swim;
     }
     const turn = Math.sin(heading),
       forward = Math.cos(heading);
     const contraction = (0.5 + 0.5 * swim) ** 2;
-    const beat = time * 5.15 + 0.44 * Math.sin(time * 2.1);
-    const bank = 0.074 * Math.sin(time * 1.64);
-    if (scene.name === "蝴蝶") cy += 0.036 * Math.sin(beat - 0.68);
     function project(u: number, v: number, w: number): XY {
       const z = u * sin + w * cos;
       const scale = (size * 10) / (10 - z * front + v * up);
@@ -156,25 +221,11 @@ export function projectCloud(
         v = v * forward + along * turn;
         u = tilt * cos + depth * sin;
         w = depth * cos - tilt * sin;
-      } else if (point.wing) {
-        const side = Math.sign(u),
-          span = Math.max(0, Math.abs(u) - 0.042);
-        const phase = beat - span * 0.215 - (point.wing === "hind" ? 0.36 : 0);
-        const angle = 0.801 * (0.5 - 0.5 * Math.cos(phase)) ** 1.25 - 0.072 + side * bank;
-        const depth = span * Math.sin(angle);
-        const perspective = 8 / (8 - depth);
-        u = side * (0.042 + span * Math.cos(angle)) * perspective;
-        v = (v * 0.937 + depth * 0.098 - Math.abs(u) * 0.027) * perspective;
       }
 
       const pixel = cloud[cursor++];
       pixel.light = point.light * (0.675 + 0.325 * exposure);
-      if (scene.dimension === "3D") {
-        [pixel.targetX, pixel.targetY] = project(u, v, w);
-      } else {
-        pixel.targetX = cx + u * size;
-        pixel.targetY = cy + v * size;
-      }
+      [pixel.targetX, pixel.targetY] = project(u, v, w);
       left = Math.min(left, u);
       top = Math.min(top, v);
       right = Math.max(right, u);
@@ -190,10 +241,7 @@ export function projectCloud(
       [right + pad, bottom + pad],
       [left - pad, bottom + pad],
     ];
-    const corners =
-      scene.dimension === "2D"
-        ? rect.map(([u, v]): XY => [cx + u * size, cy + v * size])
-        : [far - pad, near + pad].flatMap((w) => rect.map(([u, v]) => project(u, v, w)));
+    const corners = [far - pad, near + pad].flatMap((w) => rect.map(([u, v]) => project(u, v, w)));
     return { corners, start, end: cursor, opacity: 0.49 + 0.51 * exposure };
   });
 }

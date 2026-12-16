@@ -24,8 +24,8 @@ export function schoolPoses(
   dt = 0,
 ) {
   const school = subjects.map(({ x, y, size }, id) => {
-    const reach = halfWidth - size * 0.5;
-    const start = Math.asin(Math.sin((x / reach) * 1.41) / 0.988);
+    const reach = Math.max(0.25, halfWidth - size * 0.5);
+    const start = Math.asin(Math.max(-1, Math.min(1, Math.sin((x / reach) * 1.41) / 0.988)));
     const near = proximity(size);
     const speed = 0.295 + 0.19 * near + 0.033 * Math.sin(id);
     const riseSpeed = 0.26 + 0.2 * near;
@@ -33,7 +33,7 @@ export function schoolPoses(
     const lane = y / 1.47;
     const current = time * riseSpeed + id * 2.4;
     const wave = 2 * course + y * 1.67;
-    const travel = halfHeight - size * 0.34;
+    const travel = Math.max(0.25, halfHeight - size * 0.34);
     const arc = 0.988 * Math.sin(course);
     const cx = (reach * Math.asin(arc)) / 1.41;
     const amplitude = 0.63 - 0.42 * Math.abs(lane);

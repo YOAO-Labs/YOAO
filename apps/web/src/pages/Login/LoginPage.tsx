@@ -89,44 +89,50 @@ export function LoginPage() {
     resend.mutate(email, { onSuccess: () => setResendDone(true) });
   };
 
+  const showError = login.isError && !(unverified && resendDone);
+  const errorMessage = isCaptchaChallenge
+    ? "请完成下方验证后重试"
+    : ((login.error as Error)?.message ?? "登录失败，请检查账号密码");
+
   return (
     <main className={styles.page} data-theme="dark">
       <ParticleStage />
 
       <section className={styles.panel} aria-labelledby="login-title">
-        <div className="w-full min-w-0 max-w-[380px]">
-          <h1 id="login-title" className="text-heading font-semibold">
+        <div className={styles.panelInner}>
+          <h1 id="login-title" className={`${styles.heading} text-heading font-semibold`}>
             欢迎回来
           </h1>
           <p className="mb-6 mt-2 text-sm text-muted-foreground sm:mb-8">使用工作账号登录 YOAO</p>
 
-          {login.isError && !(unverified && resendDone) && (
+          {showError && (
             <div
+              id="login-error"
               role="alert"
               className="mb-4 flex items-center gap-2 border-l-2 border-status-danger pl-3 text-sm text-status-danger"
             >
               <Icon name="warning" size={14} />
-              {isCaptchaChallenge
-                ? "请完成验证后重试"
-                : ((login.error as Error)?.message ?? "登录失败，请检查账号密码")}
+              {errorMessage}
             </div>
           )}
 
-          {unverified &&
-            (resendDone ? (
-              <p role="status" className="mb-4 text-sm text-status-success">
-                验证邮件已重新发送，请查收邮箱
-              </p>
-            ) : (
-              <button
-                type="button"
-                onClick={handleResend}
-                disabled={resend.isPending}
-                className="mb-4 text-sm text-foreground underline decoration-border-strong underline-offset-2 enabled:hover:decoration-foreground disabled:opacity-60"
-              >
-                {resend.isPending ? "发送中…" : "重新发送验证邮件"}
-              </button>
-            ))}
+          <p
+            role="status"
+            className={unverified && resendDone ? "mb-4 text-sm text-status-positive" : "sr-only"}
+          >
+            {unverified && resendDone ? "验证邮件已重新发送，请查收邮箱" : ""}
+          </p>
+
+          {unverified && !resendDone && (
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={resend.isPending}
+              className="mb-4 inline-flex min-h-6 items-center text-sm text-foreground underline decoration-strong underline-offset-4 enabled:hover:decoration-foreground disabled:opacity-60"
+            >
+              {resend.isPending ? "发送中…" : "重新发送验证邮件"}
+            </button>
+          )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4 sm:gap-5">
             <div>
@@ -134,14 +140,17 @@ export function LoginPage() {
                 账号
               </label>
               <div className="relative">
-                <Icon name="user" size={17} className={styles.fieldIcon} />
+                <Icon name="user" size={16} className={styles.fieldIcon} />
                 <Input
                   id="login-account"
+                  name="username"
                   type="text"
                   autoComplete="username"
                   placeholder="输入账号或邮箱"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  aria-invalid={showError && !isCaptchaChallenge ? true : undefined}
+                  aria-describedby={showError && !isCaptchaChallenge ? "login-error" : undefined}
                   required
                   className={styles.field}
                 />
@@ -149,23 +158,21 @@ export function LoginPage() {
             </div>
 
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <label htmlFor="login-password" className="text-sm font-medium">
-                  密码
-                </label>
-                <Link to="/forgot-password" className={`${styles.link} text-xs`}>
-                  忘记密码？
-                </Link>
-              </div>
+              <label htmlFor="login-password" className="mb-2 block text-sm font-medium">
+                密码
+              </label>
               <div className="relative">
-                <Icon name="lock" size={17} className={styles.fieldIcon} />
+                <Icon name="lock" size={16} className={styles.fieldIcon} />
                 <Input
                   id="login-password"
+                  name="password"
                   type={showPwd ? "text" : "password"}
                   autoComplete="current-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  aria-invalid={showError && !isCaptchaChallenge ? true : undefined}
+                  aria-describedby={showError && !isCaptchaChallenge ? "login-error" : undefined}
                   required
                   className={`${styles.field} pe-11`}
                 />
@@ -173,19 +180,29 @@ export function LoginPage() {
                   type="button"
                   aria-label={showPwd ? "隐藏密码" : "显示密码"}
                   onClick={() => setShowPwd((v) => !v)}
-                  className="absolute inset-y-0 end-0 flex w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                  className={`${styles.pwdToggle} absolute inset-y-0 end-0 flex w-11 items-center justify-center rounded-md text-muted-foreground hover:text-foreground`}
                 >
-                  <Icon name={showPwd ? "eyeOff" : "eye"} size={17} />
+                  <Icon name={showPwd ? "eyeOff" : "eye"} size={16} />
                 </button>
+              </div>
+              <div className="mt-1.5 flex justify-end">
+                <Link
+                  to="/forgot-password"
+                  className={`${styles.link} inline-flex min-h-6 items-center text-xs`}
+                >
+                  忘记密码？
+                </Link>
               </div>
             </div>
 
             {captchaRequired && (
               <div className="flex flex-col gap-1.5">
-                <div className="text-xs text-muted-foreground">
-                  连续失败已达 {failedCount} 次，请完成验证后重试
-                </div>
-                <Captcha key={captchaGeneration} onChange={setCaptchaToken} />
+                {failedCount > 0 && (
+                  <div className="text-xs text-muted-foreground">
+                    连续失败已达 {failedCount} 次，请完成验证后继续
+                  </div>
+                )}
+                <Captcha key={captchaGeneration} theme="dark" onChange={setCaptchaToken} />
               </div>
             )}
 
@@ -212,7 +229,7 @@ export function LoginPage() {
           {regStatus.data?.open_registration_enabled && (
             <div className="mt-5 text-center text-sm text-muted-foreground">
               没有账号？
-              <Link to="/register" className={styles.link}>
+              <Link to="/register" className={`${styles.link} inline-flex min-h-6 items-center`}>
                 立即注册
               </Link>
             </div>
@@ -223,7 +240,11 @@ export function LoginPage() {
               <summary className="flex h-(--sc-ctrl-h-md) cursor-pointer list-none items-center gap-3 rounded-sm hover:text-foreground [&::-webkit-details-marker]:hidden">
                 <span aria-hidden="true" className="h-px flex-1 bg-border" />
                 测试账号
-                <Icon name="chevDown" size={14} className="-ms-2 group-open:rotate-180" />
+                <Icon
+                  name="chevDown"
+                  size={14}
+                  className="-ms-2 motion-safe:transition-transform motion-safe:duration-(--sc-duration-swap) group-open:rotate-180"
+                />
                 <span aria-hidden="true" className="h-px flex-1 bg-border" />
               </summary>
               <p className="mt-2 text-center">

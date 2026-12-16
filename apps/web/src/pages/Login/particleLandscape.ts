@@ -2,6 +2,54 @@ import type { Point, Subject } from "./particleModels";
 import type { XY } from "./particleMotion";
 
 const columns = 520;
+export const MOON_BASE_X = 0.93;
+export const LAKE_HALF_WIDTH = 3.45;
+export const LAKE_TOP = 0.626;
+export const LAKE_BASE_Y = 0.63;
+export const LAKE_DEPTH = 1.95;
+const SHORE_HALF_WIDTH = 2.75;
+
+export function lakeBottom(x: number) {
+  return LAKE_BASE_Y + LAKE_DEPTH * Math.sqrt(Math.max(0, 1 - (x / LAKE_HALF_WIDTH) ** 2));
+}
+
+export function moonOffset(time: number): XY {
+  const phase = time * 0.095;
+  return [-0.48 * Math.sin(phase), -0.11 * Math.sin(phase * 0.5) - 0.05 * (1 - Math.cos(phase))];
+}
+
+export function animateWaterPoint(
+  x: number,
+  y: number,
+  baseLight: number,
+  time: number,
+  moonX: number,
+): [x: number, y: number, light: number] {
+  const yNorm = Math.max(0, Math.min(0.996, (y - LAKE_BASE_Y) / LAKE_DEPTH));
+  const halfSpan = LAKE_HALF_WIDTH * Math.sqrt(Math.max(0.004, 1 - yNorm * yNorm));
+  const span = halfSpan * 2;
+  const speed = 0.052 + 0.048 * Math.sin(Math.PI * Math.min(1, yNorm * 1.15 + 0.15));
+  const fx = ((((x + time * speed + halfSpan) % span) + span) % span) - halfSpan;
+  const wave =
+    0.007 * Math.sin(fx * 4.6 - time * 0.75 + y * 14) + 0.003 * Math.cos(fx * 9.5 - time * 1.05);
+  const maxY = lakeBottom(fx);
+  const fy = Math.max(LAKE_TOP + 0.006, Math.min(maxY - 0.005, y + wave));
+  const edgeFade = Math.min(1, Math.max(0.04, (halfSpan - Math.abs(fx)) / 0.65));
+  const depthRatio = Math.max(0, Math.min(1, (fy - LAKE_TOP) / Math.max(0.05, maxY - LAKE_TOP)));
+  const shoreMask = Math.max(0, Math.min(1, (SHORE_HALF_WIDTH + 0.08 - Math.abs(fx)) / 0.28));
+  const glint = Math.exp(-(((fx - moonX) / (0.24 + 0.34 * depthRatio)) ** 2));
+  const ripple = Math.cos(
+    118 * fy +
+      2 * Math.sin(4.5 * fx - time * 0.48) +
+      0.7 * Math.cos(19 * fx - time * 0.78) -
+      time * 0.92,
+  );
+  const falloff = 1 - 0.92 * depthRatio ** 1.55;
+  const shimmer =
+    falloff * (0.16 + 0.15 * baseLight + 0.22 * ripple + glint * (0.5 + 0.36 * ripple)) +
+    (depthRatio < 0.012 ? 0.42 * shoreMask : 0);
+  return [fx, fy, Math.max(0.02, shimmer) * edgeFade];
+}
 
 function profile(knots: XY[], jaggedness: number): XY[] {
   let k = 1;
@@ -21,18 +69,17 @@ function profile(knots: XY[], jaggedness: number): XY[] {
 
 export function makeLandscape(count: number, random: () => number): Subject[] {
   const scene: Subject[] = [];
-  const tones = {
+  const tones: Record<string, string> = {
     月亮: "#ffe1ad",
     雪山: "#bdd6f6",
     山脊: "#cbc4eb",
     松林: "#a0d6c0",
-    湖面: "#a7cedf",
   };
   let remaining = count;
   function sample(
-    label: keyof typeof tones,
+    label: string,
     share: number,
-    outline: XY[],
+    outline: XY[] | undefined,
     point: (t: number) => Point,
   ) {
     const n = share ? Math.round(share * count) : remaining;
@@ -119,11 +166,8 @@ export function makeLandscape(count: number, random: () => number): Subject[] {
     ],
     0.004,
   );
-  const lake = shore.map(
-    ([x]): XY => [x, 0.63 + 1.034 * Math.sqrt(Math.max(0, 1 - (x / 2.75) ** 2))],
-  );
   function layer(
-    label: keyof typeof tones,
+    label: string,
     share: number,
     top: XY[],
     bottom: XY[],
@@ -141,7 +185,7 @@ export function makeLandscape(count: number, random: () => number): Subject[] {
       return { x, y, z: 0, light: Math.max(0.02, shade(x, y, v)) };
     });
   }
-  layer("雪山", 0.395, peaks, hills, (x, y, v) => {
+  layer("雪山", 0.355, peaks, hills, (x, y, v) => {
     const face = x + 0.65 - 0.24 * (y + 1.32);
     const crag =
       Math.sin(24 * face + 14 * y + 2 * Math.sin(7 * x - y)) + 0.62 * Math.cos(51 * x + 23 * y);
@@ -151,13 +195,11 @@ export function makeLandscape(count: number, random: () => number): Subject[] {
   });
   layer("山脊", 0.105, hills, forest, (_, __, v) => 0.17 + 0.39 * v + 0.13 * random());
   layer("松林", 0.107, forest, shore, (_, __, v) => (v < 0.045 ? 0.76 : 0.103 + 0.24 * random()));
-  layer("湖面", 0, shore, lake, (x, y, v) => {
-    const glint = Math.exp(-(((x - 0.93) / (0.23 + 0.27 * v)) ** 2));
-    const ripple = Math.cos(142 * y + 2 * Math.sin(5 * x) + 0.7 * Math.cos(22 * x));
-    return (
-      (1 - v * v) * (0.164 + 0.19 * random() + 0.24 * ripple + glint * (0.51 + 0.38 * ripple)) +
-      (v < 0.012 ? 0.44 : 0)
-    );
+  sample("湖面", 0, undefined, (t) => {
+    const x = (t - 0.5) * LAKE_HALF_WIDTH * 2;
+    const v = random() ** 1.12;
+    const y = LAKE_TOP + (lakeBottom(x) - LAKE_TOP) * v;
+    return { x, y, z: 0, light: 0.18 + 0.72 * random() };
   });
   return scene;
 }
