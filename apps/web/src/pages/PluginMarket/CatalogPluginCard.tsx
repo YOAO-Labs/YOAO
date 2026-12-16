@@ -1,0 +1,318 @@
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/shadcn/ui/popover";
+import { Switch } from "@/components/shadcn/ui/switch";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Icon, type IconName } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
+
+import type { PluginPowerSwitchState } from "./PluginDetailView";
+import { STATUS_BADGE_META } from "./PluginMarketModals";
+import type {
+  PluginCategory,
+  PluginDetailTab,
+  PublicBackendPluginStatusItem,
+  StaticCatalogPluginManifest,
+  UserNotificationChannelRecord,
+} from "./pluginMarketTypes";
+
+const PURPOSE_FALLBACK_ICONS: Record<PluginCategory, IconName> = {
+  ui_theme: "brush",
+  workbench_preset: "key",
+  notification_channel: "bell",
+  inference: "cpu",
+  trainer: "brain",
+  format_adapter: "layers",
+};
+
+function PluginBrandMark({ item }: { item: StaticCatalogPluginManifest }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-background dark:bg-secondary dark:text-foreground"
+    >
+      {item.brandIconSrc && !imgFailed ? (
+        <img
+          src={item.brandIconSrc}
+          alt=""
+          loading="lazy"
+          className="size-6 rounded-md object-contain"
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <Icon name={PURPOSE_FALLBACK_ICONS[item.category]} size={20} />
+      )}
+    </span>
+  );
+}
+
+function PluginCapabilities({
+  item,
+  channelMode,
+}: {
+  item: StaticCatalogPluginManifest;
+  channelMode: string | null;
+}) {
+  const label = channelMode ?? `${item.capabilities.length} 项能力`;
+  if (!item.capabilities.length) return channelMode;
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={`${label}，查看全部能力：${item.displayName}`}
+        className="relative inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center gap-0.5 rounded-md text-xs leading-none text-body hover:text-foreground hover:underline"
+      >
+        {label}
+        <Icon name="chevDown" size={12} />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        className="max-w-[calc(100vw-24px)] text-xs"
+      >
+        <PopoverTitle className="text-sm wrap-anywhere">{item.displayName}</PopoverTitle>
+        <ul className="mt-1 list-disc space-y-1 ps-4 text-body">
+          {item.capabilities.map((cap) => (
+            <li key={cap} className="wrap-anywhere">
+              {cap}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function CatalogPluginCard({
+  item,
+  categoryLabel,
+  isManager,
+  isSuperAdmin,
+  backendMatch,
+  powerSwitch,
+  isThemeActive,
+  isPresetInstalled,
+  userChannel,
+  onOpenDetail,
+  onOpenBind,
+}: {
+  item: StaticCatalogPluginManifest;
+  categoryLabel: string;
+  isManager: boolean;
+  isSuperAdmin: boolean;
+  backendMatch: PublicBackendPluginStatusItem | null;
+  powerSwitch: PluginPowerSwitchState;
+  isThemeActive: boolean;
+  isPresetInstalled: boolean;
+  userChannel: UserNotificationChannelRecord | null;
+  onOpenDetail: (tab?: PluginDetailTab) => void;
+  onOpenBind: (channelId: string) => void;
+}): ReactNode {
+  const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
+  const isNotif = item.category === "notification_channel";
+  const isBuiltinFormat =
+    item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
+  const builtinCanDisable = isBuiltinFormat
+    ? (backendMatch?.can_disable ?? item.backendBinding.canDisable ?? true)
+    : true;
+  const builtinBlockerReason = isBuiltinFormat
+    ? (backendMatch?.disable_blocker_reason ?? item.backendBinding.disableBlockerReason ?? null)
+    : null;
+  const channelMode = isNotif
+    ? item.backendBinding.builtinPersonalChannel
+      ? "个人免部署"
+      : "组织托管"
+    : null;
+  const suffix = channelMode && `（${channelMode}）`;
+  const name =
+    suffix && item.displayName.endsWith(suffix)
+      ? item.displayName.slice(0, -suffix.length)
+      : item.displayName;
+  const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
+
+  let statusBadge: ReactNode;
+  if (item.category === "ui_theme") {
+    statusBadge = isThemeActive ? (
+      <Badge variant="success" dot>
+        个人已开启
+      </Badge>
+    ) : (
+      <Badge variant="outline">个人免审批</Badge>
+    );
+  } else if (item.category === "workbench_preset") {
+    statusBadge = isPresetInstalled ? (
+      <Badge variant="success" dot>
+        已应用到工作台
+      </Badge>
+    ) : (
+      <Badge variant="outline">个人免审批</Badge>
+    );
+  } else if (isNotif && userChannel?.bound) {
+    statusBadge = (
+      <Badge
+        variant={
+          userChannel.verified_at && userChannel.enabled_event_count > 0 ? "success" : "warning"
+        }
+        dot
+      >
+        {!userChannel.verified_at
+          ? "待核验地址"
+          : userChannel.enabled_event_count > 0
+            ? `已订阅 ${userChannel.enabled_event_count} 项`
+            : "已绑定 · 未选事件"}
+      </Badge>
+    );
+  } else if (isBuiltinFormat) {
+    statusBadge = backendActive ? (
+      <Badge variant="success" dot>
+        {builtinCanDisable ? "内置已启用" : "内置必需"}
+      </Badge>
+    ) : (
+      <Badge variant="warning" dot>
+        内置已停用
+      </Badge>
+    );
+  } else if (backendMatch) {
+    const meta = STATUS_BADGE_META[backendMatch.status];
+    statusBadge = (
+      <Badge variant={meta.variant} dot={meta.dot}>
+        {isNotif && !item.backendBinding.builtinPersonalChannel && !isSuperAdmin
+          ? `组织${meta.label}`
+          : `平台${meta.label}`}
+      </Badge>
+    );
+  } else {
+    statusBadge = (
+      <Badge variant="default">
+        {isNotif && !isSuperAdmin
+          ? "待管理员开通"
+          : item.backendBinding.builtinPersonalChannel
+            ? "未开通"
+            : "平台未部署"}
+      </Badge>
+    );
+  }
+
+  let usageAction: ReactNode = null;
+  if (isBuiltinFormat) {
+    if (!builtinCanDisable && builtinBlockerReason) {
+      usageAction = (
+        <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <span>训练必需</span>
+          <InfoHint
+            kind="help"
+            label={`不可停用原因：${item.displayName}`}
+            title="受依赖保护，不可停用"
+            content={builtinBlockerReason}
+          />
+        </div>
+      );
+    }
+  } else if (isNotif && backendActive && backendMatch) {
+    usageAction = (
+      <Button
+        type="button"
+        size="xs"
+        variant={userChannel?.bound ? "default" : "primary"}
+        aria-label={`${userChannel?.bound ? "管理个人绑定" : "绑定我的账号"}：${item.displayName}`}
+        onClick={() => onOpenBind(backendMatch.plugin_id)}
+      >
+        {userChannel?.bound ? "管理绑定" : "绑定账号"}
+      </Button>
+    );
+  } else if (
+    !isPersonalFrontend &&
+    isManager &&
+    backendActive &&
+    item.backendBinding.projectActionHref &&
+    item.backendBinding.projectActionLabel
+  ) {
+    usageAction = (
+      <Link
+        to={item.backendBinding.projectActionHref}
+        className="inline-flex h-(--sc-ctrl-h-xs) items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-xs) text-xs leading-none font-medium text-foreground no-underline hover:bg-accent"
+      >
+        {item.backendBinding.projectActionLabel}
+      </Link>
+    );
+  } else if (!isPersonalFrontend && isSuperAdmin) {
+    usageAction = (
+      <Button
+        type="button"
+        size="xs"
+        variant="default"
+        aria-label={`部署与启动：${item.displayName}`}
+        onClick={() => onOpenDetail("setup")}
+      >
+        部署与启动
+      </Button>
+    );
+  }
+
+  return (
+    <article className="relative isolate grid min-w-0 grid-cols-1 grid-rows-subgrid gap-y-1.5 rounded-xl border border-border bg-card px-(--sc-pad-box-x) py-(--sc-pad-box-y) hover:border-strong">
+      <div className="flex items-center gap-1.5">
+        <PluginBrandMark key={item.brandIconSrc} item={item} />
+        <button
+          type="button"
+          title={item.displayName}
+          aria-label={item.displayName}
+          className="flex min-w-0 items-center self-stretch text-start text-sm font-semibold text-foreground after:absolute after:inset-0 hover:underline"
+          onClick={() => onOpenDetail("readme")}
+        >
+          <span className="line-clamp-2 text-balance wrap-anywhere break-keep">{name}</span>
+        </button>
+      </div>
+      <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate" title={item.publisher}>
+          {item.publisher}
+          {item.installedFromUrl && " · 自定义目录"}
+        </span>
+        <span className="min-w-0 truncate font-mono" title={item.version}>
+          v{item.version}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-0.5 text-xs [&_[data-slot=badge]]:gap-0.5 [&_[data-slot=badge]]:px-1">
+        {statusBadge}
+        <div className="relative flex min-h-(--sc-ctrl-h-xs) shrink-0 items-center gap-1 text-body">
+          {powerSwitch.label}
+          <Switch
+            size="sm"
+            className="relative after:absolute after:-inset-y-1.5 after:inset-x-0"
+            checked={powerSwitch.checked}
+            disabled={powerSwitch.disabled}
+            aria-label={`开关：${item.displayName}`}
+            title={powerSwitch.title}
+            onCheckedChange={powerSwitch.onToggle}
+          />
+        </div>
+      </div>
+      <p className="line-clamp-3 self-start text-xs wrap-anywhere text-body">{item.summary}</p>
+      <div className="flex flex-wrap items-center justify-between gap-0.5 text-xs text-muted-foreground">
+        {categoryLabel}
+        <PluginCapabilities item={item} channelMode={channelMode} />
+      </div>
+      <div className="relative flex flex-wrap items-center justify-between gap-1 border-t border-border pt-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="-ms-(--sc-ctrl-px-xs-icon)"
+          aria-label={`详情：${item.displayName} README`}
+          onClick={() => onOpenDetail("readme")}
+        >
+          <Icon name="book" size={12} />
+          详情
+        </Button>
+        {usageAction}
+      </div>
+    </article>
+  );
+}

@@ -21,7 +21,7 @@ import {
   DeployJobProgressPanel,
   type TrainerContainerOnboardPrefill,
 } from "./PluginDeployJobViews";
-import type { PluginSourceTier } from "./pluginMarketTypes";
+import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
 
 export interface TrainerContainerOnboardModalProps {
@@ -47,7 +47,7 @@ export function TrainerContainerOnboardModal({
 
   const [selectedDeployment, setSelectedDeployment] = useState<string>("");
   const [image, setImage] = useState("");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [autoEnable, setAutoEnable] = useState(false);
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
@@ -299,7 +299,7 @@ export function TrainerContainerOnboardModal({
                 label="来源层级"
                 className="w-full"
                 value={sourceTier}
-                onValueChange={(next) => setSourceTier(next as PluginSourceTier)}
+                onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
                 items={[
                   { value: "official", label: "官方认证" },
                   { value: "third_party", label: "第三方 / 自建" },

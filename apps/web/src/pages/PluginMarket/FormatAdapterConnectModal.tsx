@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
 import type {
+  ExternalPluginSourceTier,
   FormatAdapterRegistrationPayload,
   PlatformRegisterPrefill,
-  PluginSourceTier,
 } from "./pluginMarketTypes";
 import {
   REGISTER_FIELD_ERROR_CLASS,
@@ -48,7 +48,7 @@ export function FormatAdapterConnectModal({
   const [displayName, setDisplayName] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
   const [authToken, setAuthToken] = useState("");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [activateImmediately, setActivateImmediately] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [description, setDescription] = useState("");

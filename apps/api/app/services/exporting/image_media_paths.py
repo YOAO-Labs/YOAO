@@ -3,6 +3,10 @@
 import re
 import uuid
 
+from app.modules.labeling.format_adapter_contract import (
+    BUILTIN_FORMAT_IDS,
+    FORMAT_ID_PATTERN,
+)
 from app.services.content_snapshot import ContentError
 from yoao_workspace_contract import derive_classes_list
 
@@ -20,6 +24,19 @@ TARGETS = frozenset(
     }
 )
 YOLO_TARGETS = frozenset({"yolo", "yolo-det", "yolo-obb", "yolo-seg"})
+
+
+def is_plugin_target(target):
+    """A format adapter plugin id; the frozen snapshot binds its versions."""
+    return (
+        isinstance(target, str)
+        and FORMAT_ID_PATTERN.fullmatch(target) is not None
+        and target not in BUILTIN_FORMAT_IDS
+    )
+
+
+def is_target(target):
+    return target in TARGETS or is_plugin_target(target)
 
 
 def reject():
@@ -113,11 +130,14 @@ def archive_paths(snapshot):
 def logical_sources(snapshot):
     """Validate all generated names, returning only managed copy mappings."""
     targets = snapshot["targets"]
+    plugins = snapshot.get("format_adapters", {})
     if (
         not isinstance(targets, list)
         or not targets
-        or any(target not in TARGETS for target in targets)
+        or any(target not in TARGETS and target not in plugins for target in targets)
         or len(set(targets)) != len(targets)
+        or not isinstance(plugins, dict)
+        or set(plugins) != {target for target in targets if target not in TARGETS}
     ):
         reject()
     relative, destinations = paths(snapshot), archive_paths(snapshot)
@@ -170,6 +190,8 @@ def logical_sources(snapshot):
         ):
             masks.setdefault(_id(annotation["task_id"]), []).append(annotation)
     for target in targets:
+        if target in plugins:
+            continue
         prefix = f"{target}/" if multi else ""
         if target in YOLO_TARGETS:
             generated(prefix + "data.yaml")

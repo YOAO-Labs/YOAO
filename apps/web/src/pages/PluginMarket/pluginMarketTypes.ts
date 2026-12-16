@@ -44,14 +44,17 @@ export type PluginCategory =
 
 export type PluginScopeTier = "personal" | "project" | "platform";
 
-export type PluginSourceTier = "official" | "third_party";
+export type ExternalPluginSourceTier = "official" | "third_party";
+
+export type PluginSourceTier = "builtin" | ExternalPluginSourceTier;
 
 export type PluginRuntimeKind =
   | "frontend"
   | "direct"
   | "container"
   | "local_process"
-  | "builtin_personal";
+  | "builtin_personal"
+  | "builtin";
 
 export type NormalizedLifecycleGroup = "active" | "pending_gate" | "disabled" | "retired";
 
@@ -74,6 +77,10 @@ export interface PublicBackendPluginStatusItem {
   source_tier: PluginSourceTier;
   status: RawBackendPluginStatus;
   capabilities: readonly string[];
+  media_types?: readonly string[];
+  required_by?: readonly string[];
+  can_disable?: boolean;
+  disable_blocker_reason?: string | null;
   project_route_hint?: string | null;
 }
 
@@ -88,7 +95,7 @@ export interface TrainerPluginRecord {
   homepage: string | null;
   publisher: string | null;
   license: string | null;
-  source_tier: PluginSourceTier;
+  source_tier: ExternalPluginSourceTier;
   execution_mode: "container" | "local_process";
   status: "registered" | "qualified" | "enabled" | "disabled" | "retired";
   revision: number;
@@ -129,7 +136,7 @@ export interface FormatAdapterPluginRecord {
   description: string | null;
   homepage: string | null;
   source_tier: PluginSourceTier;
-  mode: "direct" | "managed";
+  mode: "direct" | "managed" | "builtin";
   status: "prepared" | "active" | "disabled" | "retired";
   revision: number;
   endpoint_url: string;
@@ -139,7 +146,21 @@ export interface FormatAdapterPluginRecord {
   media_types: readonly ("image" | "video" | "lidar")[];
   capabilities: readonly ("import" | "export")[];
   option_schema: FormatAdapterOptionSchema;
+  group?: string | null;
+  group_label?: string | null;
+  group_description?: string | null;
+  import_spec?: {
+    accept?: readonly string[];
+    options?: FormatAdapterOptionSchema;
+  } | null;
+  export_spec?: {
+    options?: FormatAdapterOptionSchema;
+    includes_media?: boolean;
+  } | null;
   artifact: string | null;
+  required_by?: readonly string[];
+  can_disable?: boolean;
+  disable_blocker_reason?: string | null;
   updated_at: string;
 }
 
@@ -165,7 +186,7 @@ export interface NotificationChannelAdminRecord {
   display_name: string;
   description: string | null;
   homepage: string | null;
-  source_tier: PluginSourceTier;
+  source_tier: ExternalPluginSourceTier;
   mode: "direct" | "managed" | "builtin_personal";
   builtin_driver?: string | null;
   status: "prepared" | "active" | "disabled" | "retired";
@@ -185,7 +206,7 @@ export interface UserNotificationChannelRecord {
   display_name: string;
   description: string | null;
   homepage: string | null;
-  source_tier: PluginSourceTier;
+  source_tier: ExternalPluginSourceTier;
   mode?: "direct" | "managed" | "builtin_personal";
   builtin_driver?: string | null;
   status: "active" | "disabled";
@@ -335,6 +356,11 @@ export type StaticCatalogPluginManifest =
         matchPluginIds: readonly string[];
         supportsWebDirectRegistration: boolean;
         builtinPersonalChannel?: boolean;
+        builtinFormat?: boolean;
+        requiredBy?: readonly string[];
+        canDisable?: boolean;
+        disableBlockerReason?: string | null;
+        mediaTypes?: readonly string[];
         cliInstallCommand?: string;
         allowlistSettingHint?: string;
         projectActionLabel?: string;
@@ -342,7 +368,86 @@ export type StaticCatalogPluginManifest =
       };
     };
 
-export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process";
+export type PluginExecutionProfile = "data" | "container" | "direct" | "local_process" | "builtin";
+
+const BUILTIN_MEDIA_TYPE_LABELS: Readonly<Record<string, string>> = {
+  image: "图像",
+  video: "视频",
+  lidar: "3D 点云",
+};
+
+const BUILTIN_CAPABILITY_LABELS: Readonly<Record<string, string>> = {
+  import: "导入",
+  export: "导出",
+};
+
+export function formatSourceTierBadgeLabel(tier: PluginSourceTier): string {
+  switch (tier) {
+    case "builtin":
+      return "内置";
+    case "official":
+      return "官方";
+    case "third_party":
+      return "第三方";
+    default: {
+      const _exhaustive: never = tier;
+      return _exhaustive;
+    }
+  }
+}
+
+export function formatSourceTierFilterLabel(tier: PluginSourceTier): string {
+  switch (tier) {
+    case "builtin":
+      return "平台内置";
+    case "official":
+      return "官方认证";
+    case "third_party":
+      return "第三方 / 自建";
+    default: {
+      const _exhaustive: never = tier;
+      return _exhaustive;
+    }
+  }
+}
+
+export function builtinFormatStatusToCatalogItem(
+  status: PublicBackendPluginStatusItem,
+): Extract<StaticCatalogPluginManifest, { category: BackendExtensionPoint }> {
+  const mediaTypes = status.media_types ?? [];
+  const requiredBy = status.required_by ?? [];
+  const canDisable = status.can_disable ?? requiredBy.length === 0;
+  const mediaLabels = mediaTypes.map((m) => BUILTIN_MEDIA_TYPE_LABELS[m] ?? m);
+  const capLabels = status.capabilities.map((c) => BUILTIN_CAPABILITY_LABELS[c] ?? c);
+  const capabilities = [
+    ...mediaLabels.map((m) => `${m}项目`),
+    ...capLabels.map((c) => `支持${c}`),
+    ...(canDisable ? [] : ["训练依赖保护"]),
+  ];
+
+  return {
+    catalogId: `builtin.format.${status.plugin_id}`,
+    category: "format_adapter",
+    scopeTier: "platform",
+    displayName: status.display_name,
+    version: status.version,
+    publisher: "YOAO 平台内置",
+    license: "Apache-2.0",
+    sourceTier: "builtin",
+    summary: status.description?.trim() || "YOAO 平台进程内内置数据格式适配器。",
+    capabilities,
+    backendBinding: {
+      extensionPoint: "format_adapter",
+      matchPluginIds: [status.plugin_id],
+      supportsWebDirectRegistration: false,
+      builtinFormat: true,
+      requiredBy,
+      canDisable,
+      disableBlockerReason: status.disable_blocker_reason ?? null,
+      mediaTypes,
+    },
+  };
+}
 
 export interface DetectedPluginFile {
   path: string;
@@ -423,6 +528,9 @@ export type InstalledPluginEntry =
     })
   | (InstalledPluginBase & {
       extensionPoint: "format_adapter";
+      canDisable: boolean;
+      requiredBy: readonly string[];
+      disableBlockerReason: string | null;
       raw: FormatAdapterPluginRecord;
     })
   | (InstalledPluginBase & {
@@ -441,7 +549,7 @@ export interface PlatformRegisterPrefill {
   license?: string;
   artifact?: string;
   rawManifestJson?: string;
-  sourceTier?: PluginSourceTier;
+  sourceTier?: ExternalPluginSourceTier;
 }
 
 export function buildRegisterPrefillFromCatalogItem(
@@ -458,7 +566,7 @@ export function buildRegisterPrefillFromCatalogItem(
     license: item.license,
     artifact: item.defaultArtifact,
     rawManifestJson: item.customRawManifestJson,
-    sourceTier: item.sourceTier,
+    sourceTier: item.sourceTier === "builtin" ? undefined : item.sourceTier,
   };
 }
 
@@ -469,7 +577,7 @@ export type PlatformPluginRegistrationPayload =
       displayName: string;
       endpointUrl: string;
       authToken: string;
-      sourceTier: PluginSourceTier;
+      sourceTier: ExternalPluginSourceTier;
       description?: string;
       homepage?: string;
       publisher?: string;
@@ -489,7 +597,7 @@ export type PlatformPluginRegistrationPayload =
       endpointUrl: string;
       authToken: string;
       mode: "direct" | "managed";
-      sourceTier: PluginSourceTier;
+      sourceTier: ExternalPluginSourceTier;
       activateImmediately: boolean;
       description?: string;
       homepage?: string;
@@ -500,7 +608,7 @@ export type PlatformPluginRegistrationPayload =
       displayName: string;
       endpointUrl: string;
       authToken: string;
-      sourceTier: PluginSourceTier;
+      sourceTier: ExternalPluginSourceTier;
       activateImmediately: boolean;
       rateLimitPerMinute: number;
       description?: string;
@@ -633,6 +741,14 @@ export function normalizeInstalledPlugins(input: {
 
   for (const fmt of input.formats) {
     const capText = fmt.capabilities.map((cap) => (cap === "import" ? "导入" : "导出")).join("/");
+    const requiredBy = fmt.required_by ?? [];
+    const canDisable = fmt.can_disable ?? requiredBy.length === 0;
+    const disableBlockerReason = fmt.disable_blocker_reason ?? null;
+    const optionCount =
+      fmt.import_spec || fmt.export_spec
+        ? Object.keys(fmt.import_spec?.options?.properties ?? {}).length +
+          Object.keys(fmt.export_spec?.options?.properties ?? {}).length
+        : Object.keys(fmt.option_schema.properties ?? {}).length;
     entries.push({
       uid: `format_adapter:${fmt.format_id}`,
       extensionPoint: "format_adapter",
@@ -642,21 +758,28 @@ export function normalizeInstalledPlugins(input: {
       displayName: fmt.display_name,
       description: fmt.description,
       homepage: fmt.homepage,
-      publisher: fmt.source_tier === "official" ? "YOAO Labs" : "第三方团队",
+      publisher:
+        fmt.source_tier === "builtin"
+          ? "YOAO 平台内置"
+          : fmt.source_tier === "official"
+            ? "YOAO Labs"
+            : "第三方团队",
       license: "Apache-2.0",
       sourceTier: fmt.source_tier,
-      runtimeKind: fmt.mode === "managed" ? "container" : "direct",
+      runtimeKind:
+        fmt.mode === "builtin" ? "builtin" : fmt.mode === "managed" ? "container" : "direct",
       rawStatus: fmt.status,
       lifecycleGroup: toLifecycleGroup(fmt.status),
       revision: fmt.revision,
       protocolVersion: fmt.protocol_version,
       capabilities: fmt.capabilities,
       artifact: fmt.artifact,
-      gateSummary: `${fmt.media_types.join("/")} · ${capText} · ${
-        Object.keys(fmt.option_schema.properties ?? {}).length
-      } 项配置参数`,
+      gateSummary: `${fmt.media_types.join("/")} · ${capText} · ${optionCount} 项配置参数`,
       needsAttention: false,
       attentionBadge: null,
+      canDisable,
+      requiredBy,
+      disableBlockerReason,
       raw: fmt,
     });
   }
@@ -767,7 +890,8 @@ export type RuntimeModeFilter =
   | "direct"
   | "container"
   | "local_process"
-  | "builtin_personal";
+  | "builtin_personal"
+  | "builtin";
 export type LifecycleGroupFilter = "all" | "active" | "pending_gate" | "disabled";
 
 export interface PluginMarketUrlState {
@@ -831,13 +955,14 @@ const VALID_EXTS: readonly GovernanceExtensionFilter[] = [
   "format_adapter",
   "notification_channel",
 ];
-const VALID_TIERS: readonly SourceTierFilter[] = ["all", "official", "third_party"];
+const VALID_TIERS: readonly SourceTierFilter[] = ["all", "builtin", "official", "third_party"];
 const VALID_MODES: readonly RuntimeModeFilter[] = [
   "all",
   "direct",
   "container",
   "local_process",
   "builtin_personal",
+  "builtin",
 ];
 const VALID_STATUSES: readonly LifecycleGroupFilter[] = [
   "all",

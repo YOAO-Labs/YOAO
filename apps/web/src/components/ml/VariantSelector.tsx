@@ -149,8 +149,8 @@ function normalizeFields(
     const schemaField = asField(schema?.properties?.[key]);
     if (!Array.isArray(schemaField?.enum) || schemaField.enum.length === 0) continue;
     const options: MLBackendSupportedVariantOption[] = schemaField.enum.map((v) => ({
-      value: v,
-      label: v,
+      value: String(v),
+      label: String(v),
     }));
     const fallback =
       defaults?.[key] ??

@@ -89,6 +89,10 @@ pnpm docs:dev
 
 进入管理界面后，在左侧「工作区」选择项目：负责人和超级管理员进入项目设置，其他成员进入数据管理。全局搜索在顶栏；左侧一级栏底部可查看后台任务、AI 预标进度和通知。点击头像打开当前角色可用的管理入口和「设置」。个人资料、标注偏好和通知偏好在「设置」中，退出登录在「个人资料 → 登录会话」。窄屏从顶栏菜单进入，点「返回导航」可切换到其他入口。
 
+## 数据集批量上传
+
+浏览器默认最多同时传输 3 个文件或分片。达到 32 MiB 的文件按 8 MiB 分片，单文件上限 5 GiB。中断后，在原浏览器用同一账号打开原数据集，重新选择原文件。Python SDK 可设置 `upload_files(..., concurrency=3, checkpoint_dir="./checkpoints")`。对接 [数据集上传 API](https://yoao-labs.github.io/YOAO-Docs/api/guides/datasets) 时，在 `upload-init` 与 `upload-complete` 之间用 `POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}` 获取缺片地址并请求合并。
+
 ## 文档
 
 超大 PCD 可[预先生成分层点云](DEV.md#大点云按需加载)。任务点云清单提供 `point_cloud_lod_url` 时，工作台先显示概览，再按视野加载细节；未配置时仍可直接读取原件。

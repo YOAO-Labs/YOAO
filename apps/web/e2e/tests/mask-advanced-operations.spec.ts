@@ -438,8 +438,9 @@ test.describe("Mask 高级编辑用例", { tag: "@mask-native" }, () => {
     );
     const joinedId = joinBody.created_annotations[0].id;
     const joinedRow = page.getByTestId(`box-list-item-${joinedId}`);
-    await expect(joinedRow).toContainText("4 组件", { timeout: 15_000 });
-    await expect(joinedRow).toContainText("1 孔洞");
+    await expect(joinedRow).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(joinedRow).toHaveAttribute("data-mask-components", "4");
+    await expect(joinedRow).toHaveAttribute("data-mask-holes", "1");
     expect(await annotations(request, taskId, token)).toHaveLength(3);
   });
 

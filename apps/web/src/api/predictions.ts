@@ -13,7 +13,7 @@ export interface PredictionImportResult {
   dry_run: boolean;
 }
 
-export type PredictionImportFormat = "native_json" | "coco" | "yolo";
+export type PredictionImportFormat = string;
 export type YoloImportVariant = "det" | "obb" | "seg";
 
 export interface PredictionImportOptions {
@@ -22,6 +22,7 @@ export interface PredictionImportOptions {
   imageWidth?: number;
   imageHeight?: number;
   yoloVariant?: YoloImportVariant;
+  formatOptions?: Record<string, unknown>;
 }
 
 export type PredictionPurgeSourceScope = "ml_backend" | "external_import" | "all";
@@ -105,8 +106,9 @@ export const predictionsApi = {
     dryRun = false,
   ): Promise<PredictionImportResult> => {
     const params = new URLSearchParams({ format, dry_run: String(dryRun) });
-    if (format === "yolo" && options.yoloVariant) {
-      params.set("yolo_variant", options.yoloVariant);
+    const yoloVariant = options.formatOptions?.yolo_variant ?? options.yoloVariant;
+    if (typeof yoloVariant === "string" && yoloVariant.length > 0) {
+      params.set("yolo_variant", yoloVariant);
     }
     const form = new FormData();
     const files = Array.isArray(file) ? file : [file];

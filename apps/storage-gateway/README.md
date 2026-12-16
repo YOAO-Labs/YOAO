@@ -30,16 +30,17 @@ normally requires `datasets:write`; a Dataset with a directory source also
 requires current directory management authority. Scan retains the existing
 `super_admin` and `project_admin` manager set plus `datasets:write`.
 
-Public upload, delete, ZIP and scan use these same owner workflows on the
-API's request transaction, not the Source origin. Keep shared PostgreSQL
-receipts during cutover and reconcile uncertain acknowledgements by key.
+The public API embeds these owner workflows. Upload initialization reserves a
+modern intent before signing a short-lived staging PUT. For resumable uploads,
+the API can instead issue per-part URLs for that staging key, validate uploaded
+SHA-256 checksums and conditionally assemble the object. Completion first checks
+the staging identity, looks for duplicates and obtains a publication target.
+The embedded API releases its transaction before copying and verifying the
+original. It re-locks the intent and Dataset for final acceptance. The standalone
+server retains its caller-owned transaction. Image dimensions come from the
+verified original. Replay a lost acknowledgement with the original phase key.
 
-Each operation uses one PostgreSQL transaction through native reply validation,
-bounded S3 work, and response serialization. Upload initialization reserves a
-modern intent before signing a short-lived staging PUT. Completion verifies the
-staging object, detects duplicates, reads at most 256 KiB for image dimensions,
-conditionally copies to the frozen publication key, and records native
-completion. Image identity binding and durable media admission commit with Item
+Image identity binding and durable media admission commit with Item
 registration; legacy Task completion similarly admits work in the task-status
 transaction. Legacy completion reads the already stored source and never
 copies or deletes it. A lost response replays the existing receipt without
@@ -210,7 +211,9 @@ or archive conflicts. The first completed receipt is retained for replay.
 
 ZIP processing is bounded to 200 MiB compressed and expanded, 5,000 file
 entries, 100 MiB per entry, a 100:1 compression ratio, and 10,000 central
-directory entries. The runtime admits one ZIP upload at a time and spools the
+directory entries. Within a batch, up to three workers publish members in parallel.
+They serialize callbacks on the shared transaction and collect results in archive
+order before acceptance. The standalone server admits one archive at a time and spools the
 authenticated raw stream before opening the database transaction. The
 standalone Compose service is limited to 512 MiB memory and a 256 MiB `/tmp`.
 It preserves the existing hidden/macOS and unsafe-path
@@ -268,10 +271,13 @@ the migration cutover CLI. Omitted cutover configuration does not enable the
 operation using a different bearer.
 
 The binary channel bounds headers, command payloads and concurrent work. It
-spools one seekable upload at a time to the explicitly configured writable
+spools up to `min(4, ASSETS_SOURCE_POOL_MAX_SIZE)` uploads per process to the writable
 `ASSETS_SOURCE_SAVED_IO_SPOOL_DIR` (Source-owned, outside the legacy `/tmp`
 tmpfs). `ASSETS_SOURCE_SAVED_IO_MAX_UPLOAD_BYTES` defaults to `68719476736`
-(64 GiB); size scratch to the selected limit per Source instance. A lower site
+(64 GiB). This limit covers both a single payload and the sum of all active
+upload payloads per process. Admission waits for spool space up to the pool
+timeout. A queue or spool failure before handler dispatch has no outstanding
+provider write. Size scratch for the selected limit per process. A lower site
 limit refuses larger uploads before provider I/O. Downloads stream without
 spooling their complete contents in the shared transport; an interrupted
 receipt never triggers an automatic replay or substitutes a local connection.
@@ -281,6 +287,11 @@ bucket also need `ASSETS_SOURCE_ANNOTATIONS_BUCKET` set on Source.
 ## Configuration
 
 ### Source operations
+
+Source reserves one pool connection for independent original receipts and probes
+when the pool has at least two connections. A one-connection pool still supports
+ordinary transactions. Work requiring an independent commit fails immediately.
+Both outer acquisition and independent borrowing use the configured pool timeout.
 
 All settings are explicit. Generic `DATABASE_URL`, `AWS_*`, MinIO, and API
 settings are never fallback sources.
@@ -344,6 +355,12 @@ docker build -f apps/storage-gateway/Dockerfile .
 with the exact functions in `infra/docker/assets-grants.sql` (`-v grant_import=1`); it exposes
 no HTTP port. Install the lease-bound import capabilities and grants with the
 Source Saved I/O capabilities before starting the worker.
+
+Each importer process runs up to `min(2, ASSETS_IMPORT_POOL_MAX_SIZE // 2)`
+jobs, reserving capacity for lease renewal. The one-shot command claims at most
+one job. Entries within a job follow the persisted cursor. Manifest enumeration
+and transfers needing enlarged buffers share one slot. Source allows two
+concurrent copies to registered destinations per process.
 
 The existing Source process enumerates and opens registered S3 and SFTP objects.
 It admits the exact job and unexpired lease and checks the durable observation

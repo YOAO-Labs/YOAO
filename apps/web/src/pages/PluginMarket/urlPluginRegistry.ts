@@ -805,42 +805,87 @@ export function resolveCatalogPluginInspection(
   item: StaticCatalogPluginManifest,
 ): PluginPackageInspection {
   const isFrontendData = item.category === "ui_theme" || item.category === "workbench_preset";
+  const isBuiltinFormat =
+    item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
   const execution: PluginExecutionProfile = isFrontendData
     ? "data"
-    : item.category === "format_adapter" || item.category === "notification_channel"
-      ? "direct"
-      : "container";
+    : isBuiltinFormat
+      ? "builtin"
+      : item.category === "format_adapter" || item.category === "notification_channel"
+        ? "direct"
+        : "container";
 
+  const formatId = isBuiltinFormat
+    ? (item.backendBinding.matchPluginIds[0] ?? item.catalogId)
+    : item.catalogId;
   const repoSlug = item.installedFromUrl
     ? item.installedFromUrl.replace(/^https?:\/\/github\.com\//, "").split("@")[0]
     : `yoao-labs/${item.catalogId}`;
-  const sourceUrl =
-    item.remoteSourceUrl ??
-    item.installedFromUrl ??
-    `https://github.com/${repoSlug}@v${item.version}`;
-  const normalizedSource = item.remoteSourceUrl
-    ? deriveNormalizedSource(item.remoteSourceUrl, item.version)
-    : `github:${repoSlug}@v${item.version}`;
+  const sourceUrl = isBuiltinFormat
+    ? `builtin://format-adapter/${formatId}`
+    : (item.remoteSourceUrl ??
+      item.installedFromUrl ??
+      `https://github.com/${repoSlug}@v${item.version}`);
+  const normalizedSource = isBuiltinFormat
+    ? `builtin:format_adapter/${formatId}@v${item.version}`
+    : item.remoteSourceUrl
+      ? deriveNormalizedSource(item.remoteSourceUrl, item.version)
+      : `github:${repoSlug}@v${item.version}`;
   const contentHash =
     item.customContentHash ??
     deterministicHash(`${item.catalogId}:${item.version}:${item.publisher}`);
   const commitSha = item.remoteCommitSha
     ? item.remoteCommitSha.slice(0, 12)
-    : contentHash.slice(0, 12);
+    : isBuiltinFormat
+      ? "in-process"
+      : contentHash.slice(0, 12);
   const builtinDocs = BUILTIN_PLUGIN_DOCS[item.catalogId];
+  const builtinFormatReadme: LocalizedPluginMarkdown | null = isBuiltinFormat
+    ? {
+        zhCn: `# ${item.displayName}（\`${formatId}\`）
+
+${item.summary}
+
+## 运行方式
+
+- **执行模型**：进程内内置（\`builtin\`），随 YOAO 平台同步加载，无需部署外部容器或配置访问凭据。
+- **支持能力**：${item.capabilities.join("、") || "数据格式转换"}。
+- **治理控制**：超级管理员可按需停用未受平台能力依赖的内置格式；停用后该格式将从项目导入向导、预测导入与导出格式列表中隐藏，已落库历史标注保持完整可读，随时可重新启用。
+${
+  item.backendBinding.disableBlockerReason
+    ? `\n## 依赖保护\n\n- **不可停用**：${item.backendBinding.disableBlockerReason}\n- **声明依赖方**：${(item.backendBinding.requiredBy ?? []).map((dep) => `\`${dep}\``).join("、")}\n`
+    : ""
+}`,
+        en: `# ${item.displayName} (\`${formatId}\`)
+
+${item.summary}
+
+## Runtime
+
+- **Execution**: In-process built-in format adapter (\`builtin\`) bundled with YOAO. No external container deployment or shared token is required.
+- **Capabilities**: ${item.capabilities.join(", ") || "Format conversion"}.
+${
+  item.backendBinding.requiredBy && item.backendBinding.requiredBy.length > 0
+    ? `\n## Dependency Protection\n\n- **Required by**: ${item.backendBinding.requiredBy.map((dep) => `\`${dep}\``).join(", ")}\n- This format cannot be disabled while platform capabilities depend on it.\n`
+    : ""
+}`,
+      }
+    : null;
   const readmeLocales: LocalizedPluginMarkdown =
     item.customReadmeLocales ??
     buildLocalizedMarkdown({
       fallback: item.customReadmeMarkdown,
       fallbackLocale: inferFallbackDocLocale(item.remoteFiles, "README"),
     }) ??
+    builtinFormatReadme ??
     builtinDocs?.readme ??
     buildDefaultReadmeLocales(item);
-  const installLocales: LocalizedPluginMarkdown =
-    item.customInstallLocales ??
-    (!item.remoteCommitSha && !item.installedFromUrl
-      ? (builtinDocs?.install ?? buildDefaultInstallLocales(item))
-      : {});
+  const installLocales: LocalizedPluginMarkdown = isBuiltinFormat
+    ? {}
+    : (item.customInstallLocales ??
+      (!item.remoteCommitSha && !item.installedFromUrl
+        ? (builtinDocs?.install ?? buildDefaultInstallLocales(item))
+        : {}));
   const readmeMarkdown = readmeLocales.zhCn ?? readmeLocales.en ?? "";
 
   const payloadFile: DetectedPluginFile =
@@ -862,23 +907,32 @@ export function resolveCatalogPluginInspection(
             sizeBytes: 940,
             detail: "键位动作均属受控工作台动作集，未覆盖 Escape / Tab 逃生键",
           }
-        : execution === "container"
+        : isBuiltinFormat
           ? {
-              path: "assets.lock.json",
-              roleLabel: "受控模型资产锁",
+              path: `builtin/formats/${formatId}.json`,
+              roleLabel: "内置格式描述符",
               required: true,
               status: "valid",
-              sizeBytes: 2460,
-              detail: "已锁定预训练权重 SHA-256 摘要与允许拉取的内部源清单",
+              sizeBytes: 760,
+              detail: "平台进程内统一 FormatDescriptor 注册表声明，零外部网络出站",
             }
-          : {
-              path: "schema/endpoint-contract.json",
-              roleLabel: "窄协议端点契约",
-              required: true,
-              status: "valid",
-              sizeBytes: 1820,
-              detail: "符合纯值对象 HTTP 契约，不携带数据库 Session 或平台高权限凭据",
-            };
+          : execution === "container"
+            ? {
+                path: "assets.lock.json",
+                roleLabel: "受控模型资产锁",
+                required: true,
+                status: "valid",
+                sizeBytes: 2460,
+                detail: "已锁定预训练权重 SHA-256 摘要与允许拉取的内部源清单",
+              }
+            : {
+                path: "schema/endpoint-contract.json",
+                roleLabel: "窄协议端点契约",
+                required: true,
+                status: "valid",
+                sizeBytes: 1820,
+                detail: "符合纯值对象 HTTP 契约，不携带数据库 Session 或平台高权限凭据",
+              };
 
   const manifestObj = isFrontendData
     ? {
@@ -911,19 +965,35 @@ export function resolveCatalogPluginInspection(
                 ],
               },
       }
-    : {
-        manifest_schema: "yoao-extension-manifest/v1",
-        plugin_id: item.backendBinding.matchPluginIds[0] ?? item.catalogId,
-        display_name: item.displayName,
-        version: item.version,
-        publisher: item.publisher,
-        license: item.license,
-        yoao_compatibility: ">=0.26.0",
-        extension_point: item.backendBinding.extensionPoint,
-        execution,
-        artifact: execution === "container" ? `ghcr.io/${repoSlug}@sha256:${contentHash}` : null,
-        capabilities: item.capabilities,
-      };
+    : isBuiltinFormat
+      ? {
+          manifest_schema: "yoao-format-adapter/builtin",
+          format_id: formatId,
+          display_name: item.displayName,
+          version: item.version,
+          publisher: item.publisher,
+          license: item.license,
+          source_tier: "builtin",
+          extension_point: "format_adapter",
+          execution: "builtin",
+          media_types: item.backendBinding.mediaTypes ?? [],
+          capabilities: item.capabilities,
+          required_by: item.backendBinding.requiredBy ?? [],
+          can_disable: item.backendBinding.canDisable ?? true,
+        }
+      : {
+          manifest_schema: "yoao-extension-manifest/v1",
+          plugin_id: item.backendBinding.matchPluginIds[0] ?? item.catalogId,
+          display_name: item.displayName,
+          version: item.version,
+          publisher: item.publisher,
+          license: item.license,
+          yoao_compatibility: ">=0.26.0",
+          extension_point: item.backendBinding.extensionPoint,
+          execution,
+          artifact: execution === "container" ? `ghcr.io/${repoSlug}@sha256:${contentHash}` : null,
+          capabilities: item.capabilities,
+        };
 
   const rawManifestJson = item.customRawManifestJson ?? JSON.stringify(manifestObj, null, 2);
 
@@ -989,7 +1059,9 @@ export function resolveCatalogPluginInspection(
             required: true,
             status: "valid",
             sizeBytes: rawManifestJson.length,
-            detail: `符合 yoao-extension-manifest/v1，执行档位 ${execution}`,
+            detail: isBuiltinFormat
+              ? `符合 yoao-format-adapter/builtin，执行档位 ${execution}`
+              : `符合 yoao-extension-manifest/v1，执行档位 ${execution}`,
           },
           ...offlineDocFiles,
           {
@@ -1005,16 +1077,21 @@ export function resolveCatalogPluginInspection(
 
   const grants = isFrontendData
     ? ["仅写入当前登录用户 ui_preferences 个人偏好分支，零代码执行，零网络出站"]
-    : execution === "container"
+    : isBuiltinFormat
       ? [
-          "需拉取固定 @sha256 OCI 容器镜像并在受控宿主机隔离运行",
-          "需挂载声明的计算资源配额与审批通过的只读模型权重卷",
-          "不授予平台数据库直接连接或长期用户鉴权 Token",
+          "在平台 API 与导出 Worker 进程内执行纯格式解析与渲染，无需外部容器或网络出站",
+          "不持有独立访问令牌，通过平台内置格式治理状态表统一控制启用与停用",
         ]
-      : [
-          "需向管理员白名单放行的独立服务端点发起受限窄协议 HTTP 调用",
-          "共享 Bearer Token 由所属领域独立 Fernet 密钥加密托管",
-        ];
+      : execution === "container"
+        ? [
+            "需拉取固定 @sha256 OCI 容器镜像并在受控宿主机隔离运行",
+            "需挂载声明的计算资源配额与审批通过的只读模型权重卷",
+            "不授予平台数据库直接连接或长期用户鉴权 Token",
+          ]
+        : [
+            "需向管理员白名单放行的独立服务端点发起受限窄协议 HTTP 调用",
+            "共享 Bearer Token 由所属领域独立 Fernet 密钥加密托管",
+          ];
 
   return {
     sourceUrl,
@@ -1023,11 +1100,14 @@ export function resolveCatalogPluginInspection(
     commitSha,
     contentHash,
     execution,
-    needsApproval: !isFrontendData,
-    approvalFingerprint: isFrontendData ? null : `ap1-${contentHash.slice(0, 16)}`,
+    needsApproval: !isFrontendData && !isBuiltinFormat,
+    approvalFingerprint:
+      isFrontendData || isBuiltinFormat ? null : `ap1-${contentHash.slice(0, 16)}`,
     executionSummary: isFrontendData
       ? "纯声明数据扩展（execution: data），不运行任何脚本或进程，全角色免超管审批可直接启用。"
-      : `隔离服务扩展（execution: ${execution}），涉及受管进程或网络端点，须由超级管理员核验审批指纹后部署。`,
+      : isBuiltinFormat
+        ? "平台进程内内置格式适配器（execution: builtin），零部署即开即用；超级管理员可按需停用未受平台能力依赖的格式。"
+        : `隔离服务扩展（execution: ${execution}），涉及受管进程或网络端点，须由超级管理员核验审批指纹后部署。`,
     grants,
     files,
     rawManifestJson,

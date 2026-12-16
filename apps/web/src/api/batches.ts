@@ -320,11 +320,14 @@ export const batchesApi = {
     if (opts?.motsFrameBase !== undefined) {
       params.set("mots_frame_base", String(opts.motsFrameBase));
     }
+    const hasFormatOptions =
+      opts?.formatOptions != null && Object.keys(opts.formatOptions).length > 0;
     return apiClient.post<{ job_id: string }>(
       `/projects/${projectId}/batches/${batchId}/export?${params.toString()}`,
       {
         ...(opts?.scope ? { scope: opts.scope } : {}),
         ...(opts?.lidar ? { lidar: { kitti_camera_role: opts.lidar.kittiCameraRole } } : {}),
+        ...(hasFormatOptions ? { format_options: opts.formatOptions } : {}),
       },
     );
   },

@@ -36,6 +36,13 @@ class DatasetUploadData(DatasetUploadDataPort):
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
+    async def queue_write(self, dataset_id: UUID) -> None:
+        """Order short upload transactions across API processes, not object I/O."""
+        await self.db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"dataset-upload:{dataset_id}"},
+        )
+
     async def allocate(self, request: dict) -> ManagedOriginalMaterial:
         return await native_lifecycle.begin_admitted(self.db, request)
 
@@ -139,6 +146,7 @@ class DatasetUploadData(DatasetUploadDataPort):
     async def complete(
         self, request: DatasetUploadCompletion
     ) -> DatasetUploadAcceptance:
+        await self.queue_write(request.dataset_id)
         result = await self._call(
             "SELECT yoao_assets_v1.complete_dataset_upload("
             "CAST(:actor AS uuid), CAST(:dataset AS uuid), CAST(:item AS uuid), "

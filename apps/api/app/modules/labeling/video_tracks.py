@@ -4,6 +4,17 @@ import math
 from typing import Any
 
 VIDEO_FRAME_MODES = {"keyframes", "all_frames"}
+VIDEO_TRACK_GEOMETRY_TYPES = frozenset(
+    {
+        "video_track_bbox",
+        "video_track_polygon",
+        "video_track_polyline",
+        "video_track_mask",
+    }
+)
+VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES = frozenset(
+    {"video_bbox", "video_polygon", "video_polyline"}
+)
 
 
 def is_polygon_track(geometry: dict) -> bool:

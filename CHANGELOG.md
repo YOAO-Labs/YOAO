@@ -40,6 +40,8 @@
 
 ### Added
 
+- 格式适配器插件新增 `yoao-format-adapter/v2` 协议支持（前向 Alembic 迁移 `bo0560`，与既有 `yoao-format-adapter/v1` 双版本兼容，见 `ADR-0218`）：`/setup` 支持声明 `group` / `group_label` / `group_description`、导入可接受文件类型 `import.accept` 及分方向 JSON Schema 选项（`import.options` 与 `export.options`）；`/export/render` 响应支持返回 `media_layout: [{task_id, path}]`，由平台宿主核验归档路径与字节/临时配额后安全嵌入对应原图至导出 ZIP；插件治理详情页同步展示 v2 分组、文件类型与分方向选项预览，官方 `LabelMe JSON` 插件同步升级至 `yoao-format-adapter/v2`（导入仅展示 `ignore_unsupported_shapes` 并过滤 `.json`，导出按 `LabelMe` 分组仅展示 `include_images` 选项）。
+- 浏览器和 Python SDK 支持数据集大文件分片续传。单文件达到 32 MiB 后按 8 MiB 校验并传输，浏览器重新选择原文件即可补传缺片。SDK 和 CLI 可指定断点目录。
 - 优化通知渠道插件安装体验，新增受管容器一键部署、8 种纯个人免部署通知通道以及钉钉/企业微信官方插件：
   - 插件市场拆分组织运维与个人订阅心智：非超管隐藏通知渠道「部署与启动」标签页并直接进入「我的接收与订阅」，支持单页完成绑定、测试核验与一键开启 6 项常用业务提醒，并在卡片与详情页实时展示已订阅事件数（`enabled_event_count` / `total_event_count`）；超管接入弹窗前置检查 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY` 并支持一键将私网主机加入白名单。
   - 新增受管通知渠道容器部署动作（`deploy_notification_channel_container`、`start_notification_channel_container`、`stop_notification_channel_container`、`retire_notification_channel_container`）及 `extension.config_schema` 契约；部署队列采用加密暂存并在 Runner 领取后立即擦除明文密钥，宿主机 Runner 以 `0400` 只读密钥文件与加固非特权容器拉起插件并自动完成 `/health` 探测与平台注册。
@@ -96,6 +98,11 @@
   - 将数据集详情页拆分为 `/datasets/:datasetId`（数据样本）、`/sources`（来源与同步）、`/quality`（质量检测）、`/projects`（项目关联）、`/analytics`（标签统计）与 `/versions`（关联训练版本）六个独立路由并移除重复页内分段导航（兼容旧 `?tab=`、`?source=`、`?scan=`、`?stats_project=` 及 `/data` 链接自动重定向）；进入具体数据集时二级侧栏与项目页一致整体切换为独立上下文导航（`DatasetContextNav`，含「返回数据集」、可搜索的数据集切换器与「数据管理 / 使用与血缘」分组），不再在全局「数据与资产」列表中临时展开子项。
   - 将「来源与同步」内部拆分为「预检与同步 / 扫描条目 / 扫描历史 / 规则与计划」独立页签（零来源时以空态与弹窗配置来源），将「质量检测」内部拆分为「检测结果 / 检测历史 / 批量复核记录」独立页签，并将原「项目关联」中的标签统计抽离至独立 `/analytics` 路由。
   - 统一列表页与全部详情子页为扁平布局、`30px` 单行工具栏与每页单一主操作，点云坐标系选择收口为工具栏弹层，修复关联项目下拉框选后即提交及样本检查器原始英文枚举（如 `image`、`verified_observation`）泄漏，并统一表格语义对齐与 320px 窄屏无横向溢出布局。
+- 插件市场新增「内置格式」分区，统一纳管全部 22 种进程内内置数据格式适配器（`source_tier=builtin`，前向 Alembic 迁移 `bo0559` 持久化启停与修订状态）：超级管理员可按需停用或重新启用未受核心能力依赖的内置格式（如 Pascal VOC、COCO 等），停用后立即从项目导入向导、预测导入向导与导出弹窗中隐藏并阻断对应导入导出请求（项目管理员可在实例页重新启用已停用格式）；受在线学习 `training:ultralytics-yolo` 依赖的 `YOLO 检测` 与 `YOLO 分割` 在后端返回 409 并在插件市场卡片、详情页与治理表中锁定开关并说明依赖原因。
+- 统一标注与预测格式描述符并将前端导入导出全面改为描述符驱动：新增 `GET /api/v1/projects/{project_id}/formats`（支持 `direction=import|export` 与 `target=annotations|predictions` 筛选）替代旧 `GET /api/v1/projects/{project_id}/mask-formats`；所有 22 种内置格式与外部格式插件共用 `FormatDescriptor`（分方向 JSON Schema `options`、可接受扩展名 `accept`、分组、宿主面板、选任务导出能力 `supports_task_selection` 与 UI 可见性），`POST /projects/{id}/export`、`POST /batches/{id}/export`、`POST /projects/{id}/data-manager/tasks/export` 与 `exports:preflight` 新增按格式 `format_options` 校验透传并禁止插件选项声明保留字段 `overwrite`；前端项目导出弹窗、数据管理器选任务导出、标注导入向导与预测导入向导全部移除硬编码格式清单与按格式分支，通过 `SchemaForm` 渲染选项（含整数枚举与必填项校验）并按 `host_panels` 挂载宿主面板；后端图像导出与 COCO / YOLO / 原生 JSON 预测导入全部收口至统一格式适配器注册表（YOLO 预测替换改为仅在存在有效预测时清理旧外部预测，且支持同一 OBB 文件混含矩形与非矩形四边），同步更新 OpenAPI 快照与 Python SDK。
+- 插件市场卡片改为图标与名称并排显示，长名称可换行。开关与状态独立成行，底部操作对齐。点击能力数量或通知渠道的托管方式可查看完整能力列表。
+- 数据集直传在原件复制和校验期间释放数据库锁，限制同时占用连接的上传请求，减少并发导入时的 409 和连接池超时。ZIP 内文件、连接器作业和已登记存储上传支持有限并行。
+- Python SDK 和 CLI 批量导入默认同时传输 3 个文件或分片，可配置 1 到 8。批量失败时汇总成功、失败和未开始的文件，重试时可跳过已成功项。
 - 将项目「训练与血缘」、全局「设置」、项目「设置」及「Data Manager」二级子视图全面拆分为独立路由页面并移除重复顶部页内分段器（兼容旧 `?tab=` / `?section=` 查询链接自动重定向），并同步升级页面交互与视觉一致性：
   - 项目「训练与血缘」拆分为 `/projects/:id/learning/{experiments,data,models,automation}` 四个独立页面，并按统一设计系统重构训练实验、训练数据、模型与发布、自动训练、模型血缘、样本评测与主动学习等 7 个视图的页头、30px 工具栏、扁平数据表与下拉控件对比度。
   - 全局设置（`/settings/{profile,api-keys,notifications,system}`）与项目设置（`/projects/:id/settings/:section`）改为独立路径子页并更新全站内链与二级侧栏高亮。
@@ -185,8 +192,14 @@
 ### Fixed
 
 - 修复部分扩展名为 `.mp4`、带 IMKH 文件头的 MPEG-PS 录像无法在项目中播放的问题。工作台使用经校验的 H.264 副本，按首帧校正时间轴。数据集不再把缺少元数据一直显示为生成中，补生成失败时会提示原因。
+- 为导出媒体条件 `PutObject` 与受管成员写入失败补充可按尝试标识（`attempt_id`）关联的脱敏 Worker 私有诊断日志，记录耗时、分类与白名单校验后的 S3 错误码/HTTP 状态/请求标识，在不泄露敏感信息、不增加重试且不伪造服务端结果的前提下区分超时、连接中断与服务端错误。
+- 修复格式适配器插件声明了导出能力却无法导出的问题：图像项目的导出弹窗与数据管理器选任务导出均动态列出已启用的格式插件（如 LabelMe JSON）并通过 `SchemaForm` 填写选项（含必填项），导出预检将栅格 Mask 标记为不支持而非无损，导出作业冻结时记录插件版本与 `format_options`，执行时调用插件 `/export/render` 并把返回文件写入导出包；插件在导出期间被停用或升级、凭据或出网校验失败、返回文件与平台文件或延迟下载媒体路径冲突（含大小写折叠冲突）或超出文件数预算时，作业以明确错误码失败。插件导出暂不支持视频与点云项目，暂不携带栅格 Mask 标注（跳过数量记录在 `data_contract.json`）。
+- 修复插件市场同步官方目录后，飞书、钉钉和企业微信的个人群机器人仍显示通用铃铛的问题。它们现在与各自的官方通知插件共用图标。
+- 修复工作台上下文工具胶囊（`ContextToolbar`）在悬停或聚焦自动展开后被首次点击误收起的问题。
+- 修复包含图片与视频任务的混合项目中，打开视频任务或预取邻近任务时误向图片任务请求 `/video/manifest` 与 `/video/segments` 导致 HTTP 400 的问题。
 - 修复通知渠道投递 Worker（`run_notification_channel_deliveries`）未读取「系统设置 > 插件出网白名单」数据库动态覆写的问题，确保管理员在线放行的主机与明文内网列表实时生效于 Celery 投递链路。
 - 修复「模型市场 > 注册管理 > 服务池」在受管容器插件启用后单实例服务池仍处于 `enabled=false`（`pool_disabled` / 离线阻塞）以及退役或失败尝试残留孤立服务池与成员记录的问题：激活/注册插件自动启用单实例服务池，退役或撤销预留时自动移除成员并删除空池，拓扑、运行态快照、实例列表与模型目录过滤退役插件记录，并附前向迁移 `bo0557` 清理历史遗留数据。
+- 修复浏览器批量导入文件时，同一批次的上传请求相互冲突导致部分文件导入失败的问题。文件仍可并行传输，数据集短暂繁忙时会自动重试申请上传地址或确认入库，无需重新传输文件。
 - 修复「系统健康 > 性能监控」重复纳入已退役/未启用插件实例及远端受管 GPU 节点无法回退到权威宿主机归属（导致「宿主机未确认」与 GPU/容器指标缺失）的问题（附前向迁移 `bo0556`）。
 - 非 Scene 点云项目只创建单帧标注，3D 和相机视图不再显示轨迹切换。Scene 项目可在新建项目或「类别与属性」中为 3D 框和支持轨迹的相机工具分别选择「单帧与轨迹」「仅单帧」或「仅轨迹」。
 - 修复 3D 工作台悬浮相机拖动范围与画布错位的问题。拖动一个相机时，同侧的其他相机不再自动移到中间。

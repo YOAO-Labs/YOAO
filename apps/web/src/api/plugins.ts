@@ -27,8 +27,8 @@ export interface ManageablePluginInstanceOut {
   display_name: string;
   description: string | null;
   homepage: string | null;
-  source_tier: "official" | "third_party";
-  execution_mode: "direct" | "container" | "local_process";
+  source_tier: "builtin" | "official" | "third_party";
+  execution_mode: "direct" | "container" | "local_process" | "builtin";
   status: "prepared" | "registered" | "qualified" | "active" | "enabled" | "disabled";
   revision: number;
   capabilities: string[];
@@ -36,6 +36,9 @@ export interface ManageablePluginInstanceOut {
   start_blocker_reason: string | null;
   requires_host_runner: boolean;
   runner_available: boolean;
+  required_by?: string[];
+  can_disable?: boolean;
+  disable_blocker_reason?: string | null;
 }
 
 export interface PluginInstanceStartResponse {

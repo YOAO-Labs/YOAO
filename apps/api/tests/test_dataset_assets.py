@@ -493,3 +493,126 @@ async def test_upload_completion_maps_storage_races_to_conflict(
         )
         == "pending"
     )
+
+
+@pytest.mark.asyncio
+async def test_dataset_multipart_resumes_only_verified_parts_for_this_intent(
+    httpx_client, db_session, super_admin, monkeypatch
+):
+    import base64
+    from tests.fakes.managed_creation_storage import client_error
+
+    class StagingClient(ObjectClient):
+        def list_parts(self, *, Bucket, Key, UploadId, **kwargs):
+            if UploadId not in self.uploads:
+                raise client_error("NoSuchUpload", 404, "ListParts")
+            upload = self.uploads[UploadId]
+            assert (Bucket, Key) == (upload["bucket"], upload["key"])
+            return self.response(
+                Parts=[
+                    {
+                        "PartNumber": n,
+                        "ETag": self.etag(data),
+                        "Size": len(data),
+                        "ChecksumSHA256": base64.b64encode(
+                            hashlib.sha256(data).digest()
+                        ).decode(),
+                    }
+                    for n, data in upload["parts"].items()
+                ]
+            )
+
+    fake = StagingClient()
+    monkeypatch.setattr(storage_service, "client", fake)
+    user, token = super_admin
+    headers = {"Authorization": f"Bearer {token}"}
+    dataset = await DatasetService(db_session).create("parts", "", "video", user.id)
+    root = f"/api/v1/datasets/{dataset.id}/items"
+
+    async def reserve(name):
+        response = await httpx_client.post(
+            root + "/upload-init",
+            headers=headers,
+            json={"file_name": name, "content_type": "video/mp4"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["item_id"]
+
+    item = await reserve("first.mp4")
+    other = await reserve("second.mp4")
+    data = [b"x" * (8 * 1024**2), b"tail"]
+    digests = [hashlib.sha256(part).hexdigest() for part in data]
+    manifest = {
+        "action": "prepare",
+        "size_bytes": sum(map(len, data)),
+        "sha256": digests,
+    }
+
+    async def send(status, target=item, **params):
+        response = await httpx_client.post(
+            f"{root}/upload-parts/{target}",
+            headers=headers,
+            json={**manifest, **params},
+        )
+        assert response.status_code == status, response.text
+        return response.json()
+
+    await send(422, sha256=digests[:1])
+    await send(422, size_bytes=5 * 1024**3 + 1)
+    await send(422, action="finish")
+    assert not fake.uploads
+    first = await send(200)
+    assert [part["number"] for part in first["parts"]] == [1, 2]
+    manifest["upload_id"] = first["upload_id"]
+    await send(409, target=other)
+    await send(409, sha256=digests[::-1])
+    await send(409, upload_id="invalid")
+    await send(409, action="finish")
+    assert len(fake.uploads) == 1
+    part1, part2 = fake.presigned[-2:]
+    assert part1[0] == "upload_part"
+    assert part1[1]["Key"] == f"dataset-uploads/{item}/source"
+    assert (
+        part1[1]["ChecksumSHA256"]
+        == base64.b64encode(bytes.fromhex(digests[0])).decode()
+    )
+    fake.upload_part(**part2[1], Body=b"fake")
+    await send(409)
+    fake.upload_part(**part2[1], Body=data[1])
+    resumed = await send(200)
+    assert resumed["parts"] == first["parts"][:1]
+    fake.upload_part(**part1[1], Body=data[0])
+    assert (await send(200, action="finish"))["ready"]
+    assert fake.objects[part1[1]["Key"]] == b"".join(data)
+    assert fake.calls[-1][-1]["IfNoneMatch"] == "*"
+    assert not fake.uploads
+    assert await db_session.get(DatasetItem, uuid.UUID(item)) is None
+
+    manifest.pop("upload_id")
+    manifest["upload_id"] = (await send(200, other))["upload_id"]
+    await send(200, other, action="abort")
+    await send(200, other, action="abort")
+    assert not fake.uploads
+    assert (await send(410, other))["detail"]["code"] == "upload_parts_expired"
+
+
+@pytest.mark.asyncio
+async def test_dataset_writes_wait_only_for_the_same_dataset_transaction(test_engine):
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services.dataset_upload_data import DatasetUploadData
+
+    dataset_id = uuid.uuid4()
+    async with AsyncSession(test_engine) as first, AsyncSession(test_engine) as second:
+        await DatasetUploadData(first).queue_write(dataset_id)
+        uploads = DatasetUploadData(second)
+        await second.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        await uploads.queue_write(uuid.uuid4())
+        with pytest.raises(DBAPIError) as busy:
+            await uploads.queue_write(dataset_id)
+        assert busy.value.orig.sqlstate == "55P03"
+        await second.rollback()
+        await first.commit()
+        await second.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        await uploads.queue_write(dataset_id)

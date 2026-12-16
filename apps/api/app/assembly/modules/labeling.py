@@ -126,6 +126,7 @@ MANIFEST = BuiltinModuleManifest(
             ("yoao_labeling_v1", "video_execution_checkpoint_mask_sets"),
             ("yoao_labeling_v1", "video_writer_receipts"),
             ("yoao_labeling_v1", "format_adapter_plugins"),
+            ("yoao_labeling_v1", "builtin_format_states"),
         ),
     ),
 )

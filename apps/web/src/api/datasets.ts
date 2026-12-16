@@ -8,6 +8,8 @@ import type {
   DatasetSavedViewOut,
   DatasetSavedViewWrite,
   DatasetSceneOptions,
+  DatasetUploadPartsRequest,
+  DatasetUploadPartsResponse,
 } from "./generated/types.gen";
 import type { LidarAxisConvention } from "@/types";
 
@@ -311,6 +313,12 @@ export const datasetsApi = {
       `/datasets/${id}/items/upload-init`,
       payload,
       { headers: { "Idempotency-Key": options?.idempotencyKey ?? crypto.randomUUID() } },
+    ),
+
+  uploadParts: (id: string, itemId: string, payload: DatasetUploadPartsRequest) =>
+    apiClient.post<DatasetUploadPartsResponse>(
+      `/datasets/${id}/items/upload-parts/${itemId}`,
+      payload,
     ),
 
   uploadComplete: (id: string, itemId: string, options?: { idempotencyKey?: string }) =>

@@ -5,6 +5,7 @@ import json
 import uuid
 import zipfile
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -12,11 +13,23 @@ from typing import Any
 from PIL import Image
 
 from app.config import settings
-from app.schemas.mask_format import MaskFormatPlan, MaskFormatPlanItem
+from app.modules.labeling.video_export_scope import (
+    VideoExportScope,
+    clip_video_geometry,
+)
+from app.schemas.mask_format import (
+    FormatImportTarget,
+    MaskFormatPlan,
+    MaskFormatPlanItem,
+)
 from app.services.mask_formats.contracts import (
+    ExportArchiveSink,
+    ExportRenderContext,
+    FormatDescriptor,
+    FormatExportHost,
     FormatHostPort,
     FormatProjectContext,
-    MaskFormatDescriptor,
+    ParsedImportBatch,
     ResolvedTaskInfo,
     StagedObject,
     canonical_digest,
@@ -27,13 +40,12 @@ from app.services.mask_formats.image_codecs import (
     rasterize_coco_polygons,
 )
 from yoao_storage_gateway.archive import ArchiveLimits, SafeZipArchive
-from app.services.raster_mask_storage import build_rle_reference, load_coco_rle
 from app.services.video_tracks import resolve_track_at_frame
-from app.services.exporting.video_scope import (
-    VideoExportScope,
-    clip_video_geometry,
+from app.utils.raster_mask_rle import (
+    build_rle_reference,
+    coco_rle_area,
+    validate_coco_rle,
 )
-from app.utils.raster_mask_rle import coco_rle_area, validate_coco_rle
 
 from .adapters import LegacyPackagingAdapter
 from .png_contract import validate_png_contract
@@ -800,7 +812,9 @@ Parser = Any
 
 
 class VideoMaskFormatAdapter:
-    def __init__(self, descriptor: MaskFormatDescriptor, parser: Parser) -> None:
+    needs_dataset_items_cache: bool = False
+
+    def __init__(self, descriptor: FormatDescriptor, parser: Parser) -> None:
         self.descriptor = descriptor
         self._parser = parser
 
@@ -1060,7 +1074,7 @@ class VideoMaskFormatAdapter:
                 if geometry is None:
                     continue
                 for keyframe in geometry.get("keyframes") or []:
-                    keyframe["mask_rle"] = await load_coco_rle(
+                    keyframe["mask_rle"] = await host.load_coco_rle(
                         keyframe.get("mask") or {}
                     )
                 hydrated.append((pixel_id, geometry, int(annotation.z_order or 0)))
@@ -1136,6 +1150,31 @@ class VideoMaskFormatAdapter:
             }
         )
         return _plan(payload)
+
+    async def parse_import(
+        self,
+        host: FormatHostPort,
+        *,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        options: Mapping[str, Any],
+        target: FormatImportTarget = "predictions",
+    ) -> ParsedImportBatch:
+        del host, project, staged, options
+        raise ValueError(
+            f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+        )
+
+    async def render_export(
+        self,
+        host: FormatExportHost,
+        context: ExportRenderContext,
+        sink: ExportArchiveSink,
+    ) -> None:
+        del host, context, sink
+        raise NotImplementedError(
+            f"format_export_renderer_not_implemented:{self.descriptor.format_id}"
+        )
 
 
 VIDEO_IMPORT_PARSERS = {

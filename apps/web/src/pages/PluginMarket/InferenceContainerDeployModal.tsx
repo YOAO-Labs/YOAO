@@ -22,7 +22,7 @@ import {
   DeployJobProgressPanel,
   type InferenceContainerDeployPrefill,
 } from "./PluginDeployJobViews";
-import type { PluginSourceTier } from "./pluginMarketTypes";
+import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
 
 interface InferenceDeployDraft {
@@ -34,7 +34,7 @@ interface InferenceDeployDraft {
   gpuChoice?: string;
   prepareAssets?: boolean;
   runQualify?: boolean;
-  sourceTier?: PluginSourceTier;
+  sourceTier?: ExternalPluginSourceTier;
 }
 
 function draftStorageKey(catalogId?: string): string {
@@ -119,7 +119,7 @@ export function InferenceContainerDeployModal({
   const [gpuChoice, setGpuChoice] = useState("cpu");
   const [prepareAssets, setPrepareAssets] = useState(true);
   const [runQualify, setRunQualify] = useState(false);
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [resolvingImage, setResolvingImage] = useState(false);
   const [resolvedMeta, setResolvedMeta] = useState<ResolvePluginImageOut | null>(null);
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null);
@@ -697,7 +697,7 @@ export function InferenceContainerDeployModal({
                 label="来源层级"
                 className="w-full"
                 value={sourceTier}
-                onValueChange={(next) => setSourceTier(next as PluginSourceTier)}
+                onValueChange={(next) => setSourceTier(next as ExternalPluginSourceTier)}
                 items={[
                   { value: "official", label: "官方认证" },
                   { value: "third_party", label: "第三方 / 自建" },

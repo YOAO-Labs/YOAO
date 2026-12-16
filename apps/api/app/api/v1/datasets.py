@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated
 from contextlib import asynccontextmanager, suppress
 import uuid
@@ -79,6 +80,10 @@ from app.schemas.dataset_view import DatasetItemQuery
 from app.schemas.project import ProjectOut
 from app.services.audit import AuditAction, AuditService
 from app.services.dataset import DatasetService
+from app.services.dataset_multipart import (
+    DatasetUploadPartsRequest,
+    DatasetUploadPartsResponse,
+)
 from app.services.assets_catalog import AssetsCatalogGateway
 from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
 from app.application.dataset_deletion import (
@@ -142,7 +147,48 @@ async def recheck_directory_write(request, db, dataset_id, *, project_id=None):
     )
 
 
-router = APIRouter(dependencies=[Depends(directory_dataset_write_access)])
+async def upload_key_revision(request, db, actor):
+    from app.services.dataset_source_access import key_authority
+
+    return await key_authority(
+        db, actor, getattr(request.state, "api_key_id", None), "datasets:write"
+    )
+
+
+async def admit_dataset_upload(request: Request):
+    if request.scope.get("endpoint") not in (
+        upload_init,
+        upload_complete,
+        upload_parts,
+        upload_zip,
+        scan_items,
+    ):
+        yield
+        return
+    state = request.app.state
+    if not hasattr(state, "dataset_upload_slots"):
+        state.dataset_upload_slots = asyncio.Semaphore(10)
+    slots = state.dataset_upload_slots
+    try:
+        await asyncio.wait_for(slots.acquire(), timeout=10)
+    except TimeoutError:
+        raise HTTPException(
+            503,
+            {"code": "dataset_upload_capacity", "message": "上传队列已满，请稍后重试"},
+            headers={"Retry-After": "2"},
+        ) from None
+    try:
+        yield
+    finally:
+        slots.release()
+
+
+router = APIRouter(
+    dependencies=[
+        Depends(admit_dataset_upload),
+        Depends(directory_dataset_write_access),
+    ]
+)
 
 _MANAGERS = (UserRole.SUPER_ADMIN, UserRole.PROJECT_ADMIN)
 
@@ -796,6 +842,7 @@ async def upload_init(
             content_type=data.content_type,
         )
     )
+    await recheck_directory_write(request, db, dataset_id)
     await db.commit()
     response.headers["Idempotency-Key"] = str(result.item_id)
     return DatasetUploadInitResponse(
@@ -803,6 +850,36 @@ async def upload_init(
         upload_url=result.upload_url,
         expires_in=result.expires_in,
     )
+
+
+@router.post(
+    "/{dataset_id}/items/upload-parts/{item_id}",
+    response_model=DatasetUploadPartsResponse,
+    dependencies=[Depends(require_scopes("datasets:write"))],
+)
+async def upload_parts(
+    request: Request,
+    dataset_id: uuid.UUID,
+    item_id: uuid.UUID,
+    data: DatasetUploadPartsRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: IdentityActorFacts = Depends(get_current_user),
+):
+    """Prepare, resume, finish or abort multipart transfer to the reserved staging object."""
+    gateway = AssetsSourceGateway(db)
+    key_revision = await upload_key_revision(request, db, current_user)
+    intent = await gateway.multipart_intent(
+        actor_id=current_user.id,
+        dataset_id=dataset_id,
+        item_id=item_id,
+    )
+    await db.commit()
+    result = await gateway.upload_parts(intent, data)
+    if key_revision != await upload_key_revision(request, db, current_user):
+        raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
+    await recheck_directory_write(request, db, dataset_id)
+    await db.commit()
+    return result
 
 
 @router.post(
@@ -835,9 +912,18 @@ async def upload_complete(
         item_id=item_id,
     )
     gateway = AssetsSourceGateway(db)
+    key_revision = (
+        await upload_key_revision(http_request, db, current_user)
+        if http_request is not None
+        else None
+    )
     outcome = await gateway.complete_upload(request)
     if http_request is not None:
         try:
+            if key_revision != await upload_key_revision(
+                http_request, db, current_user
+            ):
+                raise HTTPException(403, detail={"code": "api_key_authority_revoked"})
             await recheck_directory_write(http_request, db, dataset_id)
         except BaseException:
             await db.rollback()

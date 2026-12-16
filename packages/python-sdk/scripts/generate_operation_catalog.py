@@ -977,6 +977,16 @@ for _namespace, _methods, _note in [
     ),
     (
         "datasets",
+        "upload_parts",
+        "Active account and datasets:write. Prepare, resume, finish or abort 8 MiB parts against an existing upload reservation. Supply the same size and ordered SHA-256 digests with the opaque upload_id. Finish still requires upload_complete. No automatic retry.",
+    ),
+    (
+        "datasets",
+        "upload_files",
+        "Active account and datasets:write. Transfers up to 3 files or parts concurrently by default (1–8), publishes in input order and retries only 409 dataset_busy up to five times per stage. Set checkpoint_dir for resumable files of at least 32 MiB. Retry only unfinished files.",
+    ),
+    (
+        "datasets",
         "upload_complete",
         "Active account and datasets:write; modern uploads require the original actor and matching parent. Copies the frozen staging generation and commits Item, task append and receipt together. Save this phase UUID for uncertain legacy completion; missing/duplicate returns400/409 without deleting old sources. Successful media dispatch is asynchronous. No automatic retry.",
     ),

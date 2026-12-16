@@ -64,10 +64,17 @@ test("image workbench reload permits aborted bootstrap and task reads", () => {
     "/api/v1/audit-logs",
     task,
     `${task}/annotations`,
+    `${annotation}/history`,
     `${project}/access`,
     "/api/v1/files/tasks/00000000-0000-0000-0000-000000000000/original-image",
   ])
     expectAllowed({ ...abort, method: "GET", path }, imageWorkbenchAborts);
+  for (const method of ["POST", "PATCH", "DELETE"] as const)
+    expectDenied({ ...abort, method, path: `${annotation}/history` }, imageWorkbenchAborts);
+  expectDenied(
+    { ...abort, method: "GET", path: `${annotation}/history/export` },
+    imageWorkbenchAborts,
+  );
 });
 test("retired original reads remain distinct from HTTP and write failures", () => {
   const id = "00000000-0000-0000-0000-000000000000";

@@ -24,7 +24,10 @@ from app.deps import (
     require_project_capability,
 )
 from app.schemas.mask_format import (
-    MaskFormatDescriptorOut,
+    FormatDescriptorOut,
+    FormatImportTarget,
+    FormatMediaType,
+    MaskFormatDirection,
     MaskFormatExportPreflightRequest,
     MaskFormatExportPreflightResponse,
     MaskFormatImportBatchOut,
@@ -41,7 +44,6 @@ from app.modules.labeling.format_adapter_security import (
     FormatAdapterCryptoError,
     FormatAdapterKeyNotConfigured,
 )
-from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import canonical_digest
 from app.services.mask_formats.dynamic_registry import (
     list_format_descriptors,
@@ -113,17 +115,32 @@ async def _upload_storage_call(call, *args, **kwargs):
 
 
 @router.get(
-    "/projects/{project_id}/mask-formats",
-    response_model=list[MaskFormatDescriptorOut],
+    "/projects/{project_id}/formats",
+    response_model=list[FormatDescriptorOut],
 )
-async def list_mask_formats(
+async def list_project_formats(
+    direction: MaskFormatDirection | None = None,
+    target: FormatImportTarget | None = None,
     project: Project = Depends(require_project_visible),
     db: AsyncSession = Depends(get_db),
-) -> list[MaskFormatDescriptorOut]:
+) -> list[FormatDescriptorOut]:
+    if direction == "export" and target is not None:
+        raise HTTPException(
+            status_code=422, detail="target filter only applies to import formats"
+        )
+    media_type = project.data_type or "image"
     descriptors = await list_format_descriptors(
-        db, media_type=project.data_type or "image"
+        db,
+        media_type=media_type,
+        direction=direction,
+        target=target,
     )
-    return [descriptor.to_out() for descriptor in descriptors]
+    resolved_media_type: FormatMediaType | None = (
+        media_type if media_type in ("image", "video", "lidar") else None
+    )
+    return [
+        descriptor.to_out(media_type=resolved_media_type) for descriptor in descriptors
+    ]
 
 
 @router.post(
@@ -139,6 +156,7 @@ async def preflight_mask_format_export(
         require_project_capability(ProjectCapability.EXPORT_ANNOTATIONS.value)
     ),
 ) -> MaskFormatExportPreflightResponse:
+    from app.services.exporting.format_options import resolve_export_format_options
     from app.services.exporting.video_scope import normalize_video_export_scope
 
     try:
@@ -162,20 +180,21 @@ async def preflight_mask_format_export(
         **body.options,
     }
     host, project_ctx = format_host(db, project)
-    for format_id in sorted(set(body.targets)):
+    media_type = project.data_type or "image"
+    unique_targets = sorted(set(body.targets))
+    resolved_adapters = []
+    for format_id in unique_targets:
         try:
-            adapter = registry.get(format_id)
-        except ValueError:
-            try:
-                adapter = await resolve_format_adapter(db, format_id)
-            except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            adapter = await resolve_format_adapter(db, format_id)
+        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         descriptor = adapter.descriptor
         if (
-            not descriptor.export_capability.supported
-            or (project.data_type or "image") not in descriptor.media_types
+            descriptor.export_capability is None
+            or media_type not in descriptor.media_types
+            or (descriptor.runtime == "remote" and media_type != "image")
         ):
             raise HTTPException(
                 status_code=422,
@@ -184,13 +203,34 @@ async def preflight_mask_format_export(
                     "format_id": format_id,
                 },
             )
+        resolved_adapters.append((format_id, adapter))
+
+    try:
+        resolved_format_options = await resolve_export_format_options(
+            db,
+            media_type=media_type,
+            targets=unique_targets,
+            format_options=body.format_options,
+            descriptors={
+                format_id: adapter.descriptor
+                for format_id, adapter in resolved_adapters
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    for format_id, adapter in resolved_adapters:
+        target_options = {
+            **options,
+            **(resolved_format_options.get(format_id) or {}),
+        }
         try:
             plans.append(
                 await adapter.preflight_export(
                     host,
                     project=project_ctx,
                     scope=scope,
-                    options=options,
+                    options=target_options,
                 )
             )
         except ValueError as exc:

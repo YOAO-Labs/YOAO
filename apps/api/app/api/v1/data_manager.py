@@ -59,6 +59,7 @@ from app.services.data_management.tracks import DataManagerTrackService
 from app.services import jobs_lifecycle_data as async_job_service
 from app.services.audit import AuditService
 from app.services.exporting.packaging import clean_export_targets
+from app.services.mask_formats.dynamic_registry import list_format_descriptors
 from app.services.data_management.task_filters import visible_tasks_stmt
 from app.services.jobs_queue import dispatch_job
 from app.services.jobs_dispatch import (
@@ -166,16 +167,22 @@ async def export_data_manager_tasks(
         )
 
     try:
-        targets = clean_export_targets(payload.targets, project.data_type)
+        targets = await clean_export_targets(db, payload.targets, project.data_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    descriptors = {
+        descriptor.format_id: descriptor
+        for descriptor in await list_format_descriptors(
+            db, media_type=project.data_type, direction="export"
+        )
+    }
     unsupported_partial = {
-        "voc",
-        "coco-multicamera",
-        "nuscenes",
-        "kitti",
-        "pointmask",
-    } & set(targets)
+        target
+        for target in targets
+        if (descriptor := descriptors.get(target)) is None
+        or descriptor.export_capability is None
+        or not descriptor.export_capability.supports_task_selection
+    }
     if unsupported_partial:
         raise HTTPException(
             status_code=422,
@@ -186,11 +193,26 @@ async def export_data_manager_tasks(
             },
         )
 
+    from app.services.exporting.format_options import resolve_export_format_options
+
+    try:
+        resolved_format_options = await resolve_export_format_options(
+            db,
+            media_type=project.data_type,
+            targets=targets,
+            format_options=payload.format_options,
+            descriptors=descriptors,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     options = payload.model_dump(
         mode="json",
-        exclude={"task_ids", "targets", "scope"},
+        exclude={"task_ids", "targets", "scope", "format_options"},
         exclude_none=True,
     )
+    if resolved_format_options:
+        options["format_options"] = resolved_format_options
     idempotency_key = normalize_idempotency_key(idempotency_key)
     request_key_digest = request_digest(
         {

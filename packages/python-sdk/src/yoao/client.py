@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import mimetypes
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Literal, Sequence
 from uuid import UUID, uuid4
 
+from httpx import ConnectError, ConnectTimeout
+
+from yoao._dataset_uploads import Transfer, submit_stage, upload_batch
 from yoao._http import HttpTransport, _drop_none, _idempotency_headers
 from yoao.batch_operation_models import (
     AdminBatchLockRequest,
@@ -26,7 +30,14 @@ from yoao.batch_operation_models import (
 )
 from yoao.config import load_config
 from yoao.data_manager import DataManager
-from yoao.errors import SDKError, InstallError, JobFailedError, JobTimeoutError
+from yoao.errors import (
+    APIStatusError,
+    ConflictError,
+    SDKError,
+    InstallError,
+    JobFailedError,
+    JobTimeoutError,
+)
 from yoao.dataset_operation_models import (
     DatasetBackfillDimensionsResult,
     DatasetBackfillMediaResult,
@@ -37,6 +48,7 @@ from yoao.dataset_operation_models import (
     DatasetSniffAxisResult,
     DatasetUploadCompleteResult,
     DatasetUploadInitResult,
+    DatasetUploadPartsResult,
 )
 from yoao.export_models import ExportRequestBody, LidarExportPreflightRequest
 from yoao.project_operation_models import (
@@ -690,29 +702,155 @@ class Datasets:
         )
         return DatasetUploadCompleteResult.model_validate(reply.json())
 
+    def upload_parts(
+        self,
+        dataset_id: IdLike,
+        item_id: IdLike,
+        *,
+        action: Literal["prepare", "finish", "abort"],
+        size_bytes: int,
+        sha256: Sequence[str],
+        upload_id: str | None = None,
+    ) -> DatasetUploadPartsResult:
+        """Prepare missing parts or finish/abort the same staged upload."""
+        reply = self._http.request(
+            "POST",
+            f"/datasets/{dataset_id}/items/upload-parts/{item_id}",
+            json=_drop_none(
+                {
+                    "action": action,
+                    "size_bytes": size_bytes,
+                    "sha256": list(sha256),
+                    "upload_id": upload_id,
+                }
+            ),
+        )
+        return DatasetUploadPartsResult.model_validate(reply.json())
+
     def upload_files(
         self,
         dataset_id: IdLike,
         paths: Sequence[str | Path],
         on_progress: Callable[[int, int, str], None] | None = None,
+        *,
+        concurrency: int = 3,
+        checkpoint_dir: str | Path | None = None,
     ) -> list[UploadedItem]:
-        """逐文件三步流: upload-init → PUT 预签名 URL → upload-complete。
+        """按输入顺序入库，并行传输文件或分片。并发数为 1 到 8。
 
-        on_progress(done, total, file_name) 在每个文件完成后回调。
+        大于等于 32 MiB 的文件使用 8 MiB 分片。指定 checkpoint_dir 后，
+        对相同账号凭据、数据集、文件路径和内容，重新调用可续传未完成的文件。
+        on_progress(成功数, 总数, 文件名) 在调用线程依次报告入库成功的文件。
+        多文件遇错会停止启动新文件，收尾在途文件后抛出 DatasetUploadError。
         """
-        files = [Path(p) for p in paths]
-        items: list[UploadedItem] = []
-        for i, path in enumerate(files):
-            content_type = (
-                mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        directory = Path(checkpoint_dir) if checkpoint_dir is not None else None
+
+        def parts(
+            transfer: Transfer, action: Literal["prepare", "finish", "abort"]
+        ) -> DatasetUploadPartsResult:
+            item_id = transfer.state.item_id
+            assert item_id is not None
+            return submit_stage(
+                lambda: self.upload_parts(
+                    dataset_id,
+                    item_id,
+                    action=action,
+                    size_bytes=transfer.size,
+                    sha256=transfer.digests,
+                    upload_id=transfer.state.upload_id,
+                )
             )
-            init = self.upload_init(dataset_id, path.name, content_type)
-            self._http.put_presigned(init.upload_url, path, content_type)
-            done = self.upload_complete(dataset_id, init.item_id)
-            items.append(UploadedItem(file_name=path.name, **done.model_dump()))
-            if on_progress is not None:
-                on_progress(i + 1, len(files), path.name)
-        return items
+
+        def start(path: Path, pool: ThreadPoolExecutor) -> Transfer:
+            transfer = Transfer.open(
+                path, directory, self._http.upload_scope, str(dataset_id)
+            )
+            state = transfer.state
+            if state.item_id is None:
+                mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+                init = submit_stage(
+                    lambda: self.upload_init(
+                        dataset_id, path.name, mime, idempotency_key=state.init_key
+                    )
+                )
+                state.item_id = init.item_id
+                if not transfer.digests:
+                    transfer.puts.append(
+                        pool.submit(
+                            lambda: self._http.put_presigned(
+                                init.upload_url, path, mime
+                            )
+                        )
+                    )
+                    return transfer
+                transfer.save()
+
+            if not state.ready:
+                try:
+                    prepared = parts(transfer, "prepare")
+                except APIStatusError as exc:
+                    if (
+                        transfer.checkpoint is not None
+                        and exc.status_code == 410
+                        and isinstance(exc.detail, dict)
+                        and exc.detail.get("code") == "upload_parts_expired"
+                    ):
+                        transfer.checkpoint.unlink(missing_ok=True)
+                    raise
+                indices = [part.number for part in prepared.parts]
+                if (
+                    (prepared.ready and indices)
+                    or len(set(indices)) != len(indices)
+                    or any(n > len(transfer.digests) for n in indices)
+                ):
+                    raise SDKError("服务端返回了无效的分片列表")
+                state.upload_id = prepared.upload_id
+                state.ready = prepared.ready
+                transfer.save()
+                transfer.puts = [
+                    pool.submit(transfer.put_part, self._http, part)
+                    for part in prepared.parts
+                ]
+            return transfer
+
+        def finish(transfer: Transfer) -> UploadedItem:
+            state = transfer.state
+            try:
+                transfer.wait()
+            except (SDKError, OSError, ConnectError, ConnectTimeout) as failed:
+                if state.upload_id and transfer.checkpoint is None:
+                    try:
+                        parts(transfer, "abort")
+                    except Exception as cleanup:
+                        raise failed from cleanup
+                raise
+            if state.upload_id and not state.ready:
+                result = parts(transfer, "finish")
+                if not result.ready:
+                    raise SDKError("分片合并尚未完成")
+                state.ready = True
+                transfer.save()
+            item_id = state.item_id
+            assert item_id is not None
+            try:
+                done = submit_stage(
+                    lambda: self.upload_complete(
+                        dataset_id, item_id, idempotency_key=state.complete_key
+                    )
+                )
+            except ConflictError as exc:
+                if (
+                    transfer.checkpoint is not None
+                    and isinstance(exc.detail, dict)
+                    and exc.detail.get("duplicate_of")
+                ):
+                    transfer.checkpoint.unlink(missing_ok=True)
+                raise
+            if transfer.checkpoint is not None:
+                transfer.checkpoint.unlink(missing_ok=True)
+            return UploadedItem(file_name=transfer.path.name, **done.model_dump())
+
+        return upload_batch(paths, concurrency, start, finish, on_progress)
 
     def upload_zip(
         self,

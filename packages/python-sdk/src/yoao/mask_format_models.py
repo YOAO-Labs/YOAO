@@ -12,6 +12,13 @@ from yoao.export_models import VideoExportScopeRequest
 
 MaskFormatDirection = Literal["import", "export"]
 MaskFormatLossClass = Literal["lossless", "lossy", "unsupported"]
+FormatMediaType = Literal["image", "video", "lidar"]
+FormatSourceTier = Literal["builtin", "official", "third_party"]
+FormatRuntime = Literal["in_process", "remote"]
+FormatImportTarget = Literal["annotations", "predictions"]
+FormatImportHostPanel = Literal["prediction_default_image_size"]
+FormatHostPanel = Literal["video_frame_mode", "lidar_camera_role", "lidar_preflight"]
+FormatExportDelivery = Literal["async_zip", "sync_download"]
 
 
 class _MaskFormatRequest(BaseModel):
@@ -26,21 +33,37 @@ class _MaskFormatResponse(BaseModel):
     )
 
 
-class MaskFormatCapability(_MaskFormatResponse):
-    supported: bool
-    verified: bool = False
-    enabled_for_ui: bool = False
+class FormatImportCapability(_MaskFormatResponse):
+    targets: list[FormatImportTarget] = Field(min_length=1)
+    accept: list[str] = Field(default_factory=list)
+    options: dict[str, Any] = Field(default_factory=dict)
+    host_panels: list[FormatImportHostPanel] = Field(default_factory=list)
 
 
-class MaskFormatDescriptor(_MaskFormatResponse):
+class FormatExportCapability(_MaskFormatResponse):
+    options: dict[str, Any] = Field(default_factory=dict)
+    includes_media: bool = False
+    delivery: FormatExportDelivery = "async_zip"
+    host_panels: list[FormatHostPanel] = Field(default_factory=list)
+    supports_task_selection: bool = True
+    ui_visible: bool = True
+
+
+class FormatDescriptor(_MaskFormatResponse):
     format_id: str
     label: str
+    description: str | None = None
+    group: str | None = None
+    group_label: str | None = None
+    group_description: str | None = None
+    source_tier: FormatSourceTier
+    runtime: FormatRuntime
     adapter_version: str
     manifest_version: str
-    media_types: list[str]
-    import_capability: MaskFormatCapability
-    export_capability: MaskFormatCapability
-    option_schema: dict[str, Any] = Field(default_factory=dict)
+    media_types: list[FormatMediaType]
+    import_capability: FormatImportCapability | None = None
+    export_capability: FormatExportCapability | None = None
+    required_by: list[str] = Field(default_factory=list)
 
 
 class MaskFormatCode(_MaskFormatResponse):
@@ -96,6 +119,7 @@ class MaskFormatExportPreflightRequest(_MaskFormatRequest):
     axis_frame: Literal["iso", "source"] = "iso"
     scope: VideoExportScopeRequest | None = None
     options: dict[str, Any] = Field(default_factory=dict)
+    format_options: dict[str, dict[str, Any]] | None = None
 
 
 class MaskFormatExportPreflightResult(_MaskFormatResponse):

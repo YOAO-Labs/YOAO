@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui/Icon";
 
-import type { PluginSourceTier } from "./pluginMarketTypes";
+import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 
 export const REGISTER_LABEL_CLASS = "mb-1.5 block text-xs font-medium text-foreground";
 export const REGISTER_HINT_CLASS = "mt-1 text-xs text-muted-foreground";
@@ -101,8 +101,8 @@ export function SourceTierField({
   onChange,
 }: {
   id: string;
-  value: PluginSourceTier;
-  onChange: (next: PluginSourceTier) => void;
+  value: ExternalPluginSourceTier;
+  onChange: (next: ExternalPluginSourceTier) => void;
 }): ReactNode {
   return (
     <div>
@@ -113,7 +113,7 @@ export function SourceTierField({
         id={id}
         value={value}
         aria-describedby={`${id}-hint`}
-        onChange={(e) => onChange(e.target.value as PluginSourceTier)}
+        onChange={(e) => onChange(e.target.value as ExternalPluginSourceTier)}
         className={REGISTER_SELECT_CLASS}
       >
         <option value="third_party">第三方 / 团队自建</option>

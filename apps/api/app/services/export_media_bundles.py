@@ -339,6 +339,7 @@ def _sources(data, project_id):
 def _image_sources(data, project_id):
     """Image copies exclude references; each frozen Task still has exact coverage."""
     project, targets = data.get("project"), data.get("targets")
+    plugins = data.get("format_adapters", {})
     tasks, references, media = (
         data.get("tasks"),
         data.get("references"),
@@ -351,8 +352,10 @@ def _image_sources(data, project_id):
         or project.get("data_type") != "image"
         or not isinstance(targets, list)
         or not targets
+        or not isinstance(plugins, dict)
         or any(
-            not isinstance(target, str) or target not in IMAGE_TARGETS
+            not isinstance(target, str)
+            or (target not in IMAGE_TARGETS and target not in plugins)
             for target in targets
         )
         or len(set(targets)) != len(targets)

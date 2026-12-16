@@ -141,7 +141,7 @@ export function useWorkbenchPrefetchAndOffline({
         imageCurrent()
       ) {
         void loadAbortableImage(t.thumbnail_url, controller.signal).catch(() => {});
-      } else if (stageKind === "video") {
+      } else if (stageKind === "video" && t.file_type === "video") {
         const videoOwnerKey = videoDerivativeOwnerKey();
         if (videoOwnerKey) {
           void queryClient

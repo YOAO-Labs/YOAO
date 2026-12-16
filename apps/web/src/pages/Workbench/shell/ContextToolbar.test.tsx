@@ -91,4 +91,34 @@ describe("ContextToolbar canvas priority", () => {
     expect(panel.getAttribute("aria-hidden")).toBeNull();
     expect(panel.className).toContain("pointer-events-auto");
   });
+
+  it("keeps quick disclosure open when a pointer click follows hover or focus auto-open, then collapses on second click", () => {
+    renderToolbar();
+    const trigger = screen.getByTestId("geometry-settings-trigger");
+    const capsule = screen.getByTestId("geometry-tool-capsule");
+
+    const enter = new MouseEvent("pointerover", { bubbles: true, buttons: 0 });
+    Object.defineProperty(enter, "pointerType", { value: "mouse" });
+    fireEvent(capsule, enter);
+    expect(capsule.getAttribute("data-expanded")).toBe("true");
+
+    fireEvent.click(trigger, { detail: 1 });
+    expect(capsule.getAttribute("data-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(trigger, { detail: 1 });
+    expect(capsule.getAttribute("data-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      trigger.focus();
+    });
+    expect(capsule.getAttribute("data-expanded")).toBe("true");
+
+    fireEvent.click(trigger, { detail: 1 });
+    expect(capsule.getAttribute("data-expanded")).toBe("true");
+
+    fireEvent.click(trigger, { detail: 1 });
+    expect(capsule.getAttribute("data-expanded")).toBe("false");
+  });
 });

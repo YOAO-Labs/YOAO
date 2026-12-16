@@ -42,6 +42,11 @@ from app.deps import (
 )
 from app.db.enums import UserRole
 from app.db.models.project import Project
+from app.modules.labeling.format_adapter_contract import FORMAT_ID_PATTERN
+from app.modules.labeling.format_adapter_security import (
+    FormatAdapterCryptoError,
+    FormatAdapterKeyNotConfigured,
+)
 from app.schemas.native_json import ImportErrorEntry, ImportResult
 from app.schemas.prediction import (
     PredictionPurgeCounts,
@@ -326,7 +331,7 @@ async def restore_failed_prediction(
 async def import_predictions(
     request: Request,
     files: list[UploadFile] = File(..., alias="file"),
-    format: str = Query("native_json", pattern="^(native_json|coco|yolo)$"),
+    format: str = Query("native_json", pattern=FORMAT_ID_PATTERN.pattern),
     yolo_variant: str = Query("det", pattern="^(det|obb|seg)$"),
     dry_run: bool = Query(False),
     model_version: str | None = Form(None),
@@ -347,18 +352,39 @@ async def import_predictions(
 
     from app.services import jobs_lifecycle_data as async_job_svc
     from app.services.async_job_notify import notify_job_terminal
+    from app.services.mask_formats.dynamic_registry import resolve_format_adapter
     from app.services.predictions_import import (
-        import_native_json,
-        import_coco,
-        import_yolo,
+        import_predictions as run_prediction_import,
     )
+
+    try:
+        adapter = await resolve_format_adapter(db, format, target="predictions")
+    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    capability = adapter.descriptor.import_capability
+    media_type = project.data_type or "image"
+    if (
+        capability is None
+        or "predictions" not in capability.targets
+        or media_type not in adapter.descriptor.media_types
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"format {format!r} does not support prediction import "
+                f"for {media_type} projects"
+            ),
+        )
 
     raw_files = [(upload.filename or "file", await upload.read()) for upload in files]
     if not raw_files:
         raise HTTPException(status_code=422, detail="file is required")
 
     image_size_hint: tuple[int, int] | None = None
-    if format == "coco":
+    if "prediction_default_image_size" in capability.host_panels:
         if (image_width is None) != (image_height is None):
             raise HTTPException(
                 status_code=422,
@@ -371,6 +397,16 @@ async def import_predictions(
                     detail="image_width and image_height must be positive",
                 )
             image_size_hint = (image_width, image_height)
+
+    option_properties = capability.options.get("properties")
+    has_yolo_variant = (
+        isinstance(option_properties, dict) and "yolo_variant" in option_properties
+    )
+    adapter_options: dict[str, Any] = {}
+    if image_size_hint is not None:
+        adapter_options["image_size_hint"] = image_size_hint
+    if has_yolo_variant:
+        adapter_options["yolo_variant"] = yolo_variant
 
     aj_id: uuid.UUID | None = None
     if not dry_run:
@@ -389,7 +425,7 @@ async def import_predictions(
                     "overwrite_existing": overwrite_existing,
                     "model_version_fallback": model_version,
                     "image_size_hint": image_size_hint,
-                    "yolo_variant": yolo_variant if format == "yolo" else None,
+                    "yolo_variant": yolo_variant if has_yolo_variant else None,
                 },
             )
             await async_job_svc.mark_running(db, aj.id)
@@ -404,44 +440,20 @@ async def import_predictions(
         purged_tasks: set[uuid.UUID] = set()
         for filename, raw in raw_files:
             try:
-                if format == "native_json":
-                    part = await import_native_json(
-                        db,
-                        project.id,
-                        raw,
-                        actor_id=current_user.id,
-                        job_id=aj_id,
-                        model_version_fallback=model_version,
-                        overwrite_existing=overwrite_existing,
-                        dry_run=dry_run,
-                        purged_tasks=purged_tasks,
-                    )
-                elif format == "coco":
-                    part = await import_coco(
-                        db,
-                        project.id,
-                        raw,
-                        actor_id=current_user.id,
-                        job_id=aj_id,
-                        model_version_fallback=model_version,
-                        overwrite_existing=overwrite_existing,
-                        dry_run=dry_run,
-                        image_size_hint=image_size_hint,
-                        purged_tasks=purged_tasks,
-                    )
-                else:
-                    part = await import_yolo(
-                        db,
-                        project.id,
-                        raw,
-                        actor_id=current_user.id,
-                        job_id=aj_id,
-                        yolo_variant=yolo_variant,
-                        model_version_fallback=model_version,
-                        overwrite_existing=overwrite_existing,
-                        dry_run=dry_run,
-                        purged_tasks=purged_tasks,
-                    )
+                part = await run_prediction_import(
+                    db,
+                    project.id,
+                    raw,
+                    format_id=format,
+                    filename=filename,
+                    actor_id=current_user.id,
+                    job_id=aj_id,
+                    options=adapter_options,
+                    model_version_fallback=model_version,
+                    overwrite_existing=overwrite_existing,
+                    dry_run=dry_run,
+                    purged_tasks=purged_tasks,
+                )
             except RasterMaskContractError:
                 raise
             except ValueError as exc:
@@ -507,7 +519,7 @@ async def import_predictions(
                 "image_size_hint": list(image_size_hint)
                 if image_size_hint is not None
                 else None,
-                "yolo_variant": yolo_variant if format == "yolo" else None,
+                "yolo_variant": yolo_variant if has_yolo_variant else None,
                 **({"job_id": str(aj_id)} if aj_id is not None else {}),
             },
         )

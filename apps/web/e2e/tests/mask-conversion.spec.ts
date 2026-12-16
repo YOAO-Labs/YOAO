@@ -252,7 +252,9 @@ test.describe("annotation conversion center", () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     for (let frame = 1; frame <= 5; frame += 1) {
       await page.keyboard.press("ArrowRight");
-      await expect(page.getByText(new RegExp(`F ${frame} /`))).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue(String(frame), {
+        timeout: 10_000,
+      });
     }
     await page.locator('button[aria-label="转 Mask"]:visible').last().click();
     await dialog.getByLabel("允许物化 held / 插值帧").click();
