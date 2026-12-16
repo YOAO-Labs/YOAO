@@ -19,7 +19,11 @@ export async function openContextToolbar(page: Page, id: ToolbarId) {
       Promise.allSettled(
         element
           .getAnimations({ subtree: true })
-          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .filter(
+            (animation) =>
+              animation.timeline === element.ownerDocument.timeline &&
+              animation.effect?.getComputedTiming().iterations !== Infinity,
+          )
           .map((animation) => animation.finished),
       ),
     );

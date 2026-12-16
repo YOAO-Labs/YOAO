@@ -14,7 +14,11 @@ export async function openMaskSettings(page: Page) {
       Promise.allSettled(
         node
           .getAnimations({ subtree: true })
-          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .filter(
+            (animation) =>
+              animation.timeline === node.ownerDocument.timeline &&
+              animation.effect?.getComputedTiming().iterations !== Infinity,
+          )
           .map((animation) => animation.finished),
       ),
     );
@@ -40,7 +44,11 @@ export async function closeMaskSettings(page: Page) {
       Promise.allSettled(
         node
           .getAnimations({ subtree: true })
-          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .filter(
+            (animation) =>
+              animation.timeline === node.ownerDocument.timeline &&
+              animation.effect?.getComputedTiming().iterations !== Infinity,
+          )
           .map((animation) => animation.finished),
       ),
     );
