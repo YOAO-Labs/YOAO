@@ -310,10 +310,9 @@ test.describe("native Mask interactive candidate acceptance", () => {
       fixture.rles[2],
     );
     const row = page.getByTestId(`box-list-item-${accepted.annotation.id}`);
-    await expect(row.locator("[title]").first()).toHaveAttribute("title", /3 组件/, {
-      timeout: 15_000,
-    });
-    await expect(row.locator("[title]").first()).toHaveAttribute("title", /1 孔洞/);
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-components", "3");
+    await expect(row).toHaveAttribute("data-mask-holes", "1");
 
     const stage = page.getByTestId("workbench-stage");
     const stageBox = await stage.boundingBox();

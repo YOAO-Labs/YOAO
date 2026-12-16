@@ -296,10 +296,28 @@ export function BoxListItem({
   const temporalRole = !isAi && "temporal_role" in b ? b.temporal_role : undefined;
   const temporalRoleLabel =
     temporalRole === "keyframe" ? "关键帧" : temporalRole === "derived" ? "派生" : null;
+  const rasterMaskAttrs =
+    b.geometry?.type === "raster_mask" && rasterMaskStatus
+      ? {
+          "data-mask-status": rasterMaskStatus.state,
+          "data-mask-area":
+            rasterMaskStatus.state === "ready" ? String(rasterMaskStatus.area) : undefined,
+          "data-mask-components":
+            rasterMaskStatus.state === "ready"
+              ? String(rasterMaskStatus.componentCount)
+              : undefined,
+          "data-mask-holes":
+            rasterMaskStatus.state === "ready" ? String(rasterMaskStatus.holeCount) : undefined,
+          "data-mask-error-reason": rasterMaskIssue
+            ? (rasterMaskIssue.backendReason ?? rasterMaskIssue.reason)
+            : undefined,
+        }
+      : undefined;
   return (
     <QueueRow
       data-testid={`box-list-item-${b.id}`}
       data-selected={selected}
+      {...rasterMaskAttrs}
       selected={selected}
       onClick={(e) => onSelect({ shiftKey: e.shiftKey })}
       className={cn("select-none", dimmed && "opacity-55")}

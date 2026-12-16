@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { planE2ESuites, selectSuites, shadowPlan, SUITE_CONTRACT } from "../ci/plan-e2e-suites.mjs";
+import {
+  planE2ESuites,
+  selectSuites,
+  selectTieredE2E,
+  shadowPlan,
+  SUITE_CONTRACT,
+} from "../ci/plan-e2e-suites.mjs";
 import { auditE2ERequirements } from "../ci/audit-e2e-requirements.mjs";
 import { buildSummary } from "../ci/summarize-e2e-results.mjs";
 
@@ -465,6 +471,18 @@ test("short dock layout follows shared layout code without scheduling long stres
   ]);
   assert.deepEqual(viewportHeader.planned, ["smoke", "layout-short"]);
   assert.equal(viewportHeader.timelineLayout, false);
+  for (const path of [
+    "apps/web/src/pages/Workbench/shell/ContextToolbar.tsx",
+    "apps/web/src/components/shadcn/ui/scroll-area.tsx",
+  ]) {
+    const selected = selectSuites("pull_request", [path]);
+    assert.deepEqual(selected.planned, ["smoke", "mask-toolbar-native", "layout-short"], path);
+  }
+  const overlayTiered = selectTieredE2E(["apps/web/src/lib/overlayScrollbars.ts"], {
+    includeSmoke: true,
+  });
+  assert.ok(overlayTiered.suites.includes("mask-toolbar-native"));
+  assert.ok(overlayTiered.suites.includes("layout-short"));
   assert.deepEqual(
     selectSuites("pull_request", ["apps/web/e2e/tests/workbench-layout-matrix.spec.ts"]).planned,
     ["smoke", "layout-stress", "layout-short"],

@@ -131,6 +131,15 @@ function chromiumSubset(suite, specs, paths, reason) {
   };
 }
 
+const contextToolbarPaths = [
+  `${workbench}/shell/ContextToolbar.tsx`,
+  `${workbench}/shell/ContextToolbar.module.css`,
+  `${workbench}/shell/ContextToolbarPanel.tsx`,
+  `${workbench}/shell/workbenchToolbarChrome.tsx`,
+  `${web}/components/shadcn/ui/scroll-area.tsx`,
+  `${web}/lib/overlayScrollbars.ts`,
+];
+
 const shortLayout = chromiumSubset(
   "layout-short",
   [
@@ -142,6 +151,7 @@ const shortLayout = chromiumSubset(
   ],
   [
     ...layoutPaths,
+    ...contextToolbarPaths,
     `${workbench}/shell/ViewportDisplayHeader.tsx`,
     `${workbench}/shell/viewportDisplayRegistry.ts`,
     `${workbench}/shell/workbenchDisplayControls.tsx`,
@@ -260,7 +270,7 @@ const functional = [
     legacyGate: true,
     scope: "specialty",
     requireAllTests: true,
-    triggers: [...maskTriggers, specPath("workbench-ai-toolbar-layers")],
+    triggers: [...maskTriggers, specPath("workbench-ai-toolbar-layers"), ...contextToolbarPaths],
     reason: "native Mask workbench AI toolbar writes and recovery",
     runtime: { collects: 6, skipped: 0 },
   },

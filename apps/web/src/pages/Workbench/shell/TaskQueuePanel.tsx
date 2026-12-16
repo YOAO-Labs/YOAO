@@ -116,6 +116,7 @@ function TaskItem({
               : "未开始";
   return (
     <QueueRow
+      data-testid={`task-queue-item-${task.id}`}
       selected={isActive}
       tone={isRejected ? "danger" : "default"}
       aria-current={isActive || undefined}
