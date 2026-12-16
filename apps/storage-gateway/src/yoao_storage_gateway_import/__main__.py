@@ -10,7 +10,7 @@ from contextlib import suppress
 
 from yoao_storage_gateway.import_contract import ImportFailure, ImportState
 
-from .config import load_config
+from .config import ImportConfig, load_config
 from .database import ImportDatabase
 from .storage import DestinationStorage
 from .workflow import (
@@ -53,43 +53,53 @@ async def _run(*, healthcheck: bool, once: bool = False) -> None:
             config,
             shutdown=shutdown,
         )
-        logger.info("Dataset import worker ready")
-        while not shutdown.is_set():
-            try:
-                state = await claim_next(database, config)
-            except Exception as exc:
-                logger.warning(
-                    "Dataset import claim failed kind=%s", type(exc).__name__
-                )
-                state = None
-            if state is None:
-                if once:
-                    return
-                try:
-                    await asyncio.wait_for(shutdown.wait(), timeout=config.poll_seconds)
-                except TimeoutError:
-                    pass
-                continue
-            try:
-                await workflow.run_claimed(state)
-            except WorkerStopping:
-                return
-            except (LeaseUnavailable, PersistenceBusy):
-                logger.info(
-                    "Dataset import lease will be recovered job=%s", state.job_id
-                )
-            except ImportFailure as exc:
-                await _handle_failure(database, state, exc)
-            except Exception as exc:
-                logger.warning(
-                    "Dataset import stopped job=%s kind=%s",
-                    state.job_id,
-                    type(exc).__name__,
-                )
-            if once:
-                return
+        slots = 1 if once else min(2, config.pool_max_size // 2)
+        logger.info("Dataset import worker ready slots=%d", slots)
+        async with asyncio.TaskGroup() as group:
+            for _ in range(slots):
+                group.create_task(_consume(database, workflow, config, shutdown, once))
     finally:
         await database.close()
+
+
+async def _consume(
+    database: ImportDatabase,
+    workflow: ImportWorkflow,
+    config: ImportConfig,
+    shutdown: asyncio.Event,
+    once: bool,
+) -> None:
+    """Claim only when this slot can immediately start renewing a lease."""
+    while not shutdown.is_set():
+        try:
+            state = await claim_next(database, config)
+        except Exception as exc:
+            logger.warning("Dataset import claim failed kind=%s", type(exc).__name__)
+            state = None
+        if state is None:
+            if once:
+                return
+            try:
+                await asyncio.wait_for(shutdown.wait(), timeout=config.poll_seconds)
+            except TimeoutError:
+                pass
+            continue
+        try:
+            await workflow.run_claimed(state)
+        except WorkerStopping:
+            return
+        except (LeaseUnavailable, PersistenceBusy):
+            logger.info("Dataset import lease will be recovered job=%s", state.job_id)
+        except ImportFailure as exc:
+            await _handle_failure(database, state, exc)
+        except Exception as exc:
+            logger.warning(
+                "Dataset import stopped job=%s kind=%s",
+                state.job_id,
+                type(exc).__name__,
+            )
+        if once:
+            return
 
 
 async def _handle_failure(
