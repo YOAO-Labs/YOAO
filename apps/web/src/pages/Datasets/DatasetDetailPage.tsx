@@ -1,206 +1,124 @@
-import { VirtualGridViewport } from "@/components/ui/VirtualGridViewport";
-import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
-import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
-import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tabs, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { TabsList } from "@/components/shadcn/ui/tabs";
-import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
-import { Grid2X2, List, Upload } from "lucide-react";
-import { InfoHint } from "@/components/ui/InfoHint";
-import {
-  datasetsApi,
-  type DatasetItemResponse,
-  type DatasetResponse,
-  type DatasetWorkbenchProject,
-} from "@/api/datasets";
-import {
-  useDataset,
-  useDatasetItems,
-  useDatasetItem,
-  useDatasetWorkbench,
-  useDatasetTrainingVersions,
-  useLinkProject,
-  useUnlinkProject,
-  useScanDatasetItems,
-  useBackfillDimensions,
-  useBackfillMedia,
-  useUpdateDataset,
-} from "@/hooks/useDatasets";
-import { DatasetItemFilters } from "./DatasetItemFilters";
-import { mediaBackfillPending, mediaFailureHint, mediaInfo } from "./datasetMedia";
-import { DatasetQualityPanel } from "./DatasetQualityPanel";
-import { DatasetProjectStatistics } from "./DatasetProjectStatistics";
-import { datasetDataManagerPath } from "../Projects/data-manager/datasetScope";
-import {
-  datasetTrainingFilterJSON,
-  datasetTrainingFilterSummary,
-  datasetTrainingPath,
-} from "./datasetTrainingSelection";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Pencil, Upload } from "lucide-react";
+import type { DatasetResponse } from "@/api/datasets";
 import { DatasetLifecycleAction } from "@/components/datasets/DatasetLifecycleAction";
-import { ReferenceReplicas } from "@/components/datasets/ReferenceReplicas";
-import {
-  AgentSourceStatus,
-  agentAvailabilityReason,
-} from "@/components/datasets/AgentSourceStatus";
-import { DatasetSavedViews } from "./DatasetSavedViews";
-import { projectsApi } from "@/api/projects";
-import { usePermissions } from "@/hooks/usePermissions";
-import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
-import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-import { useAuthStore } from "@/stores/authStore";
-import { useVerifiedImage, verifiedContentError } from "@/hooks/useVerifiedImage";
-import {
-  captureOriginalOwner,
-  isOriginalOwnerCurrent,
-  readOriginal as downloadOriginalBytes,
-} from "@/api/originals";
-import { parseReference } from "@/utils/referenceContent";
-import { Page } from "@/components/layout/Page";
-import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/Badge";
-import { Modal } from "@/components/ui/Modal";
-import { listStyles } from "@/components/ui/listStyles";
-import { CopyableError } from "@/components/ui/CopyableError";
-import { useToastStore } from "@/components/ui/Toast";
-import { confirmDialog } from "@/components/ui/decisionDialog";
 import { DirectoryReferencePanel } from "@/components/datasets/DirectoryReferencePanel";
 import { ImportDatasetWizard } from "@/components/datasets/ImportDatasetWizard";
-import { LinkJobProgress } from "@/components/datasets/LinkJobProgress";
-import { AxisConventionPicker } from "@/components/datasets/AxisConventionPicker";
-import type { LidarAxisConvention } from "@/types";
+import { Page, PageHeader } from "@/components/layout/Page";
+import { buttonVariants } from "@/components/shadcn/ui/button";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { CopyableError } from "@/components/ui/CopyableError";
+import { InfoHint } from "@/components/ui/InfoHint";
+import { Modal } from "@/components/ui/Modal";
+import { useToastStore } from "@/components/ui/Toast";
+import { listStyles } from "@/components/ui/listStyles";
+import { useDataset, useDatasetWorkbench, useUpdateDataset } from "@/hooks/useDatasets";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useSessionGuard, useSessionRevision } from "@/hooks/useSessionGuard";
+import { useAuthStore } from "@/stores/authStore";
+import { cn } from "@/lib/utils";
+import { DatasetItemInspectorModal } from "./DatasetItemInspectorModal";
+import { DatasetProjectStatistics } from "./DatasetProjectStatistics";
+import { DatasetProjectsSection } from "./DatasetProjectsSection";
+import { DatasetQualityPanel } from "./DatasetQualityPanel";
+import { DatasetSamplesSection } from "./DatasetSamplesSection";
+import { DatasetVersionsSection } from "./DatasetVersionsSection";
+import { datasetTypeLabel, formatDateTimeZh } from "./datasetPresentation";
 import {
-  availabilityLabels,
-  datasetFilterPatch,
+  DATASET_SECTION_LABELS,
+  datasetSectionPath,
   parseDatasetDetailUrl,
+  resolveDatasetSection,
   safeDatasetsReturn,
   type DatasetTab,
 } from "./datasetsUrlState";
 
-const inputClass =
-  "rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
-const tdClass = "border-b border-border px-3 py-2.5 text-left text-sm";
-const tabs: { value: DatasetTab; label: string }[] = [
-  { value: "data", label: "数据" },
-  { value: "sources", label: "来源与同步" },
-  { value: "quality", label: "质量" },
-  { value: "projects", label: "项目关联" },
-  { value: "versions", label: "关联版本" },
-];
-const statusLabels: Record<string, string> = {
-  pending: "待构建",
-  running: "构建中",
-  ready: "已就绪",
-  failed: "失败",
-  cancelled: "已取消",
-};
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请重试";
 }
-function ErrorState({ error, retry }: { error: unknown; retry: () => void }) {
+
+function ErrorBanner({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-2 rounded-md bg-status-danger-soft p-3 text-xs text-status-danger"
+      className="flex flex-wrap items-center justify-between gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
     >
       <CopyableError message={errorMessage(error)} />
-      <Button size="sm" onClick={retry}>
+      <Button size="xs" onClick={retry}>
         重试
       </Button>
     </div>
   );
 }
-function Availability({ item }: { item: DatasetItemResponse }) {
-  return (
-    <span
-      className={
-        item.availability && ["missing", "changed", "unavailable"].includes(item.availability.state)
-          ? "text-status-caution"
-          : "text-muted-foreground"
-      }
-    >
-      {availabilityLabels[item.availability?.state ?? "unverified"]}
-      {item.availability?.agent_status && item.availability.agent_status.state !== "online" && (
-        <span className="ml-2">
-          <AgentSourceStatus status={item.availability.agent_status} compact />
-        </span>
-      )}
-      {item.availability?.original_cache_recorded && (
-        <span className="ml-2 text-xs text-muted-foreground">有完整缓存记录</span>
-      )}
-    </span>
-  );
-}
-function previewPath(datasetId: string, item: DatasetItemResponse) {
-  return item.availability?.preview_available &&
-    item.availability.allowed_actions.includes("read_preview")
-    ? `/datasets/${datasetId}/items/${item.id}/preview`
-    : null;
-}
-function ItemThumbnail({ datasetId, item }: { datasetId: string; item: DatasetItemResponse }) {
-  const image = useVerifiedImage(previewPath(datasetId, item));
-  const url = image.url ?? (!parseReference(item.file_path) ? item.thumbnail_url : null);
-  return url ? (
-    <img
-      loading="lazy"
-      src={url}
-      alt={`${item.file_name} 缩略图`}
-      className="h-24 w-full rounded-md bg-muted object-contain"
-    />
-  ) : (
-    <div className="flex h-24 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">
-      {image.error ? "预览暂不可用" : "无可用预览"}
-    </div>
-  );
-}
+
 export function DatasetDetailPage() {
-  const { datasetId = "" } = useParams();
+  const { datasetId = "", section: routeSection } = useParams<{
+    datasetId: string;
+    section?: string;
+  }>();
+  const [params] = useSearchParams();
   const revision = useSessionRevision();
-  return <DatasetDetailOwner key={`${revision}/${datasetId}`} datasetId={datasetId} />;
+
+  const resolved = resolveDatasetSection(routeSection, params);
+  if (resolved.canonicalRedirect !== null) {
+    const query = resolved.datasetQuery.toString();
+    const target = resolved.canonicalRedirect
+      ? `/datasets/${encodeURIComponent(datasetId)}/${resolved.canonicalRedirect}`
+      : `/datasets/${encodeURIComponent(datasetId)}`;
+    return <Navigate replace to={query ? `${target}?${query}` : target} />;
+  }
+
+  return (
+    <DatasetDetailOwner
+      key={`${revision}/${datasetId}`}
+      datasetId={datasetId}
+      section={resolved.section}
+    />
+  );
 }
-function DatasetDetailOwner({ datasetId }: { datasetId: string }) {
+
+function DatasetDetailOwner({ datasetId, section }: { datasetId: string; section: DatasetTab }) {
   const result = useDataset(datasetId);
   const [params] = useSearchParams();
   const returnTo = safeDatasetsReturn(params.get("return"));
   const originLink = returnTo !== "/datasets" && (
-    <Link
-      to={returnTo}
-      className="inline-flex items-center text-sm text-foreground underline decoration-border-strong underline-offset-2"
-    >
+    <Link to={returnTo} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+      <ArrowLeft aria-hidden="true" className="size-3.5 rtl:rotate-180" />
       {returnTo.startsWith("/storage") ? "查看来源存储位置" : "查看来源列表"}
     </Link>
   );
+
   if (result.data && !result.error)
-    return <DatasetDetailContent ds={result.data} originLink={originLink} />;
+    return <DatasetDetailContent ds={result.data} section={section} originLink={originLink} />;
+
   return (
     <Page>
       {result.isLoading && (
-        <p
-          role="status"
-          className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
-        >
+        <p role="status" className={listStyles.empty}>
           正在加载数据集详情…
         </p>
       )}
-      {result.error && <ErrorState error={result.error} retry={() => void result.refetch()} />}
-      {originLink}
+      {result.error && <ErrorBanner error={result.error} retry={() => void result.refetch()} />}
+      {originLink && <div className="mt-3">{originLink}</div>}
     </Page>
   );
 }
-function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originLink: ReactNode }) {
+
+function DatasetDetailContent({
+  ds,
+  section,
+  originLink,
+}: {
+  ds: DatasetResponse;
+  section: DatasetTab;
+  originLink: ReactNode;
+}) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const state = parseDatasetDetailUrl(params);
-  const [freezeFilter, setFreezeFilter] = useState<{ query: string; signature: string } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (freezeFilter && freezeFilter.signature !== location.key) setFreezeFilter(null);
-  }, [freezeFilter, location.key]);
-  const filterJson = datasetTrainingFilterJSON(state.filters);
-  const freezeButtonRef = useRef<HTMLButtonElement>(null);
+  const state = parseDatasetDetailUrl(params, section);
   const capture = useSessionGuard();
   const currentOwner = capture();
   const { role } = usePermissions();
@@ -213,100 +131,28 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
   const client = useQueryClient();
   const toast = useToastStore((s) => s.push);
   const workbench = useDatasetWorkbench(ds.id);
-  const files = useDatasetItems(
-    ds.id,
-    {
-      limit: 50,
-      ...state.filters,
-    },
-    !state.restoreSavedView,
-  );
-  const fileItems = useMemo(
-    () => (state.restoreSavedView ? [] : (files.data?.pages.flatMap((page) => page.items) ?? [])),
-    [files.data?.pages, state.restoreSavedView],
-  );
-  const fileTotal = state.restoreSavedView ? 0 : (files.data?.pages[0]?.total ?? null);
-  const filesScrollRef = useRef<HTMLDivElement | null>(null);
-  const {
-    sentinelRef: filesSentinelRef,
-    handleVisibleRange: handleFilesVisibleRange,
-    triggerNextPage: triggerFilesNextPage,
-  } = useVirtualInfiniteList({
-    itemCount: fileItems.length,
-    estimateSize: state.view === "grid" ? 184 : 48,
-    hasNextPage: Boolean(files.hasNextPage),
-    isFetchingNextPage: files.isFetchingNextPage,
-    isFetchNextPageError: files.isFetchNextPageError,
-    fetchNextPage: () => files.fetchNextPage(),
-    resetKey: `${ds.id}|${state.view}|${JSON.stringify(state.filters)}`,
-    scrollElementRef: filesScrollRef,
-    enabled: !state.restoreSavedView && !files.isLoading,
-  });
-  const versions = useDatasetTrainingVersions(ds.id, 20, state.tab === "versions");
-  const versionItems = useMemo(
-    () => versions.data?.pages.flatMap((page) => page.items) ?? [],
-    [versions.data?.pages],
-  );
-  const versionTotal = versions.data?.pages[0]?.total ?? null;
-  const versionsScrollRef = useRef<HTMLDivElement | null>(null);
-  const {
-    sentinelRef: versionsSentinelRef,
-    handleVisibleRange: handleVersionsVisibleRange,
-    triggerNextPage: triggerVersionsNextPage,
-  } = useVirtualInfiniteList({
-    itemCount: versionItems.length,
-    estimateSize: 64,
-    hasNextPage: Boolean(versions.hasNextPage),
-    isFetchingNextPage: versions.isFetchingNextPage,
-    isFetchNextPageError: versions.isFetchNextPageError,
-    fetchNextPage: () => versions.fetchNextPage(),
-    resetKey: `${ds.id}|versions`,
-    scrollElementRef: versionsScrollRef,
-    enabled: state.tab === "versions" && !versions.isLoading,
-  });
-  const allProjects = useQuery({
-    queryKey: ["dataset-link-project-options", ds.id, revision],
-    queryFn: async ({ signal }) => {
-      if (!currentOwner() || signal.aborted) throw new DOMException("请求已失效", "AbortError");
-      const value = await projectsApi.list(undefined, { signal });
-      if (!currentOwner() || signal.aborted) throw new DOMException("请求已失效", "AbortError");
-      return value;
-    },
-    enabled: canManage && state.tab === "projects",
-  });
-  const link = useLinkProject(ds.id);
-  const unlink = useUnlinkProject();
-  const scan = useScanDatasetItems(ds.id);
-  const dimensions = useBackfillDimensions(ds.id);
-  const media = useBackfillMedia(ds.id);
-  const mediaJob = useQuery({
-    queryKey: ["dataset-media-backfill", ds.id, media.data?.job_id, revision],
-    enabled: !!media.data && mediaBackfillPending(media.data.status),
-    initialData: media.data,
-    queryFn: async ({ signal }) => {
-      if (!media.data || !currentOwner()) throw new DOMException("请求已失效", "AbortError");
-      return datasetsApi.mediaBackfillStatus(ds.id, media.data.job_id, { signal });
-    },
-    refetchInterval: ({ state }) =>
-      state.status !== "error" && mediaBackfillPending(state.data?.status) ? 1500 : false,
-    retry: false,
-  });
-  const jobStatus = mediaJob.data?.status;
-  const mediaSettled = !!jobStatus && !mediaBackfillPending(jobStatus);
-  const mediaBusy = media.isPending || (!!media.data && !mediaSettled);
-  useEffect(() => {
-    if (!mediaSettled) return;
-    void client.invalidateQueries({ queryKey: ["dataset-items", ds.id] });
-    void client.invalidateQueries({ queryKey: ["dataset-item", ds.id] });
-  }, [client, ds.id, mediaSettled, media.data?.job_id]);
   const update = useUpdateDataset();
-  const [unlinkProject, setUnlinkProject] = useState<DatasetWorkbenchProject | null>(null);
-  const [linkJob, setLinkJob] = useState<{ jobId: string; projectId: string } | null>(null);
+
+  const editFormId = useId();
+  const editNameId = useId();
+  const editNameErrId = useId();
+  const editDescId = useId();
+  const editNameRef = useRef<HTMLInputElement>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [name, setName] = useState(ds.name);
   const [description, setDescription] = useState(ds.description);
+  const [nameError, setNameError] = useState("");
   const [actionError, setActionError] = useState("");
   const selectedTrigger = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const previous = document.title;
+    document.title = `${ds.name} · ${DATASET_SECTION_LABELS[section]} - YOAO`;
+    return () => {
+      document.title = previous;
+    };
+  }, [ds.name, section]);
+
   const patch = (changes: Record<string, string | undefined>, replace = false) => {
     if (!currentOwner()) return;
     setParams(
@@ -320,6 +166,7 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
       { replace },
     );
   };
+
   const refresh = () => {
     if (!currentOwner()) return;
     [
@@ -335,93 +182,93 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
       "project-stats",
     ].forEach((key) => void client.invalidateQueries({ queryKey: [key] }));
   };
+
   const success = (msg: string) => {
     if (currentOwner()) {
       setActionError("");
       refresh();
-      toast({ msg });
+      toast({ msg, kind: "success" });
     }
   };
+
   const failure = (error: unknown) => {
     if (currentOwner()) setActionError(errorMessage(error));
   };
+
   const projects = workbench.error ? [] : (workbench.data?.projects ?? []);
-  const sources = workbench.data?.sources ?? [];
-  const availableProjects = (allProjects.data ?? []).filter(
-    (project) => !projects.some((linked) => linked.id === project.id),
-  );
   const importOpen = ["1", ds.id].includes(params.get("import") ?? "");
-  const changeAxis = async (next: LidarAxisConvention) => {
-    if (!canManage || next === (ds.axis_convention ?? "iso_8855") || update.isPending) return;
-    if (
-      (ds.project_count ?? 0) > 0 &&
-      !(await confirmDialog({
-        title: "切换坐标系约定",
-        description: "该数据集已关联项目。若已有 3D 标注，切换坐标系后历史标注可能与点云不一致。",
-        confirmLabel: "继续切换",
-      }))
-    )
-      return;
-    if (!currentOwner()) return;
-    update.mutate(
-      {
-        id: ds.id,
-        payload: { axis_convention: next },
-        idempotencyKey: crypto.randomUUID(),
-      },
-      { onSuccess: () => success("坐标系约定已更新"), onError: failure },
-    );
-  };
-  return (
-    <Tabs
-      value={state.tab}
-      render={<Page />}
-      className={state.tab === "data" || state.tab === "versions" ? listStyles.page : undefined}
-      activation="manual"
-      onValueChange={(tab) => {
-        if (tab !== null) patch({ tab });
-      }}
-    >
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-heading font-semibold">{ds.name}</h1>
-          {ds.description && <p className="mt-1 text-sm text-muted-foreground">{ds.description}</p>}
-          <p className="mt-2 text-xs text-muted-foreground">
-            {ds.file_count.toLocaleString()} 个已登记样本 ·{" "}
-            {ds.has_scenes ? "含 Scene" : "无 Scene"} ·{" "}
-            {ds.is_temporal ? "时序数据集" : "普通数据集"} · 最近变更{" "}
-            {new Date(ds.updated_at).toLocaleString("zh-CN")}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {originLink}
-          {canManageLifecycle && <DatasetLifecycleAction dataset={ds} onApplied={refresh} />}
-          {canManage && (
-            <div className="flex gap-2">
-              <Button
-                onClick={() => {
-                  setName(ds.name);
-                  setDescription(ds.description);
-                  setEditOpen(true);
-                }}
-              >
-                编辑信息
-              </Button>
-              <Button onClick={() => patch({ import: "1" })}>
-                <Upload className="mr-1.5 size-3.5" />
-                上传文件
-              </Button>
-            </div>
-          )}
-        </div>
-      </header>
+  const fillLayout = section === "data" || section === "versions" || section === "quality";
+
+  const content = (
+    <>
+      <PageHeader
+        title={ds.name}
+        description={ds.description || undefined}
+        meta={
+          <>
+            <Badge variant="outline">{DATASET_SECTION_LABELS[section]}</Badge>
+            <Badge variant="default">{datasetTypeLabel(ds.data_type)}</Badge>
+            {ds.has_scenes && <Badge variant="outline">含 Scene</Badge>}
+            {ds.is_temporal && <Badge variant="outline">时序</Badge>}
+            {archived && (
+              <Badge variant="warning" dot>
+                已归档
+              </Badge>
+            )}
+            <span className="font-mono text-xs text-muted-foreground">{ds.display_id}</span>
+            <span aria-hidden="true" className="text-xs text-muted-foreground">
+              ·
+            </span>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {ds.file_count.toLocaleString()} 个样本
+            </span>
+            <span aria-hidden="true" className="text-xs text-muted-foreground">
+              ·
+            </span>
+            <time dateTime={ds.updated_at} className="text-xs tabular-nums text-muted-foreground">
+              更新于 {formatDateTimeZh(ds.updated_at)}
+            </time>
+          </>
+        }
+        actions={
+          <>
+            {originLink}
+            {canManage && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setName(ds.name);
+                    setDescription(ds.description);
+                    setNameError("");
+                    setEditOpen(true);
+                  }}
+                >
+                  <Pencil aria-hidden="true" className="size-3.5" />
+                  编辑信息
+                </Button>
+                <Button
+                  size="sm"
+                  variant={section === "data" ? "primary" : "default"}
+                  onClick={() => patch({ import: "1" })}
+                >
+                  <Upload aria-hidden="true" className="size-3.5" />
+                  上传文件
+                </Button>
+              </>
+            )}
+            {canManageLifecycle && <DatasetLifecycleAction dataset={ds} onApplied={refresh} />}
+          </>
+        }
+      />
+
       {archived && (
         <section
           aria-label="数据集归档状态"
-          className="mb-4 rounded-lg border border-border bg-muted p-4 text-sm"
+          className="mb-3 shrink-0 border-s-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs"
         >
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-sm font-semibold">数据集已归档</h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-status-caution">数据集已归档</span>
             <InfoHint
               kind="caution"
               label="查看归档保留与恢复说明"
@@ -431,616 +278,114 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
                 "恢复仅解除归档，不会恢复已撤销的人员权限、来源或同步委托，也不会自动重启旧后台任务。",
               ]}
             />
+            <span className="text-muted-foreground">
+              新接入、修改、项目关联与新训练冻结已停止，已有样本和任务保持只读保留。
+            </span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            新接入、修改、项目关联与新训练冻结已停止，已有样本和任务保持只读保留。
-          </p>
         </section>
       )}
+
       {actionError && (
         <div
           role="alert"
-          className="mb-3 rounded-md bg-status-danger-soft p-3 text-xs text-status-danger"
+          className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
         >
           <CopyableError message={actionError} />
+          <Button size="xs" variant="ghost" onClick={() => setActionError("")}>
+            关闭
+          </Button>
         </div>
       )}
-      <TabsList aria-label="数据集详情页签" className="mb-4 flex-wrap">
-        {tabs.map((tab) => (
-          <TabsTab key={tab.value} value={tab.value}>
-            {tab.label}
-          </TabsTab>
-        ))}
-      </TabsList>
+
       {workbench.error && (
-        <div className="mb-3">
-          <ErrorState error={workbench.error} retry={() => void workbench.refetch()} />
+        <div className="mb-3 shrink-0">
+          <ErrorBanner error={workbench.error} retry={() => void workbench.refetch()} />
         </div>
       )}
-      <TabsPanel value="data">
-        <section aria-label="数据浏览" className="space-y-3">
-          {!archived && freezeFilter && freezeFilter.signature === location.key && (
-            <Modal
-              open
-              returnFocusRef={freezeButtonRef}
-              title="冻结当前筛选"
-              onClose={() => setFreezeFilter(null)}
-            >
-              <div className="space-y-4 text-sm">
-                <p>选择管理的关联项目，使用该项目的标注准备训练版本。</p>
-                <p className="break-all text-xs leading-relaxed text-muted-foreground">
-                  {datasetTrainingFilterSummary(JSON.parse(freezeFilter.query))}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  当前条件仍为动态查询。进入项目后检查最终任务、标注资格与复制体量，再创建固定版本；页面分页不限制范围。
-                </p>
-                {!workbench.error &&
-                  projects
-                    .filter((project) => project.can_manage)
-                    .map((project) => (
-                      <Link
-                        key={project.id}
-                        to={datasetTrainingPath(project.id, ds.id, freezeFilter.query)}
-                        className="block rounded-md border border-border px-3 py-2 text-primary hover:bg-muted"
-                      >
-                        在“{project.name}”中准备版本
-                      </Link>
-                    ))}
-              </div>
-            </Modal>
-          )}
-          <DatasetSavedViews
-            datasetId={ds.id}
+
+      <div className={cn(fillLayout ? listStyles.pane : "min-w-0", "border-t border-border pt-3")}>
+        {section === "data" && (
+          <DatasetSamplesSection
+            ds={ds}
+            workbench={workbench.data}
+            workbenchError={Boolean(workbench.error)}
             filters={state.filters}
-            selectedId={state.savedViewId}
-            restore={state.restoreSavedView}
-            onApply={(filters, id) =>
-              patch({
-                ...datasetFilterPatch(filters),
-                saved_view: id,
-                view_query: id ? "1" : undefined,
-                page: undefined,
-              })
-            }
-            onSelect={(id) => patch({ saved_view: id, view_query: id ? "1" : undefined })}
+            savedViewId={state.savedViewId}
+            restoreSavedView={state.restoreSavedView}
+            view={state.view}
+            canManage={canManage}
+            archived={archived}
+            onPatch={patch}
+            onInspectItem={(itemId, trigger) => {
+              selectedTrigger.current = trigger;
+              patch({ item: itemId });
+            }}
+            onOpenImport={() => patch({ import: "1" })}
+            onSuccess={success}
+            onFailure={failure}
           />
-          <div className="p-3">
-            <DatasetItemFilters
-              key={JSON.stringify([
-                state.filters.media_type,
-                state.filters.extension,
-                state.filters.dimension_state,
-                state.filters.min_width,
-                state.filters.max_width,
-                state.filters.min_height,
-                state.filters.max_height,
-              ])}
-              filters={state.filters}
-              datasetId={ds.id}
-              hasScenes={!!ds.has_scenes}
-              sources={sources}
-              onChange={(filters) => patch({ ...datasetFilterPatch(filters), page: undefined })}
-            />
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              {projects.some((project) => project.can_manage) && (
-                <Button
-                  size="sm"
-                  ref={freezeButtonRef}
-                  disabled={
-                    archived ||
-                    state.restoreSavedView ||
-                    !files.data ||
-                    files.isFetching ||
-                    !!files.error ||
-                    filterJson === null ||
-                    !!workbench.error
-                  }
-                  onClick={() => {
-                    if (!archived && currentOwner() && filterJson !== null)
-                      setFreezeFilter({ query: filterJson, signature: location.key });
-                  }}
-                >
-                  冻结当前筛选
-                </Button>
-              )}
-              <SegmentedControl
-                aria-label="内容展示视图"
-                value={state.view}
-                onValueChange={(next) => patch({ view: next === "grid" ? "grid" : undefined })}
-              >
-                <SegmentedControlItem value="table" aria-label="表格视图" className="size-8 p-0">
-                  <List className="size-3.5" />
-                </SegmentedControlItem>
-                <SegmentedControlItem value="grid" aria-label="网格视图" className="size-8 p-0">
-                  <Grid2X2 className="size-3.5" />
-                </SegmentedControlItem>
-              </SegmentedControl>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 py-2 text-xs text-muted-foreground">
-            {Object.entries(workbench.data?.availability_counts ?? {}).map(([key, count]) => (
-              <span key={key}>
-                {availabilityLabels[key as keyof typeof availabilityLabels] ?? key}：{count}
-              </span>
-            ))}
-            <span>状态基于最近观测，实际读取时重新核验。</span>
-          </div>
-          {canManage && (
-            <div className="flex flex-wrap gap-2 p-3">
-              <Button
-                size="sm"
-                disabled={scan.isPending}
-                onClick={() =>
-                  scan.mutate(undefined, {
-                    onSuccess: (value) =>
-                      success(
-                        value.new_items
-                          ? `扫描完成，新增 ${value.new_items} 个文件`
-                          : "扫描完成，无新文件",
-                      ),
-                    onError: failure,
-                  })
-                }
-              >
-                {scan.isPending ? "扫描中…" : "扫描导入"}
-              </Button>
-              {ds.data_type === "image" && (
-                <Button
-                  size="sm"
-                  disabled={dimensions.isPending}
-                  onClick={() =>
-                    dimensions.mutate(undefined, {
-                      onSuccess: (receipt) =>
-                        success(
-                          receipt.job_id ? `回填作业已提交 · ${receipt.job_id}` : "回填作业已排队",
-                        ),
-                      onError: failure,
-                    })
-                  }
-                >
-                  {dimensions.isPending ? "回填中…" : "回填维度"}
-                </Button>
-              )}
-              {ds.data_type === "video" && (
-                <Button
-                  size="sm"
-                  disabled={mediaBusy}
-                  onClick={() =>
-                    media.mutate(undefined, {
-                      onSuccess: () => setActionError(""),
-                      onError: failure,
-                    })
-                  }
-                >
-                  {media.isPending ? "正在提交…" : "补生成元数据"}
-                </Button>
-              )}
-              {media.data && (
-                <div className="flex items-center gap-2 text-sm">
-                  {mediaJob.isError ? (
-                    <>
-                      <span role="alert" className="text-status-danger">
-                        无法获取补生成任务状态
-                      </span>
-                      <Button size="sm" onClick={() => void mediaJob.refetch()}>
-                        重新查询
-                      </Button>
-                    </>
-                  ) : jobStatus === "failed" ? (
-                    <span role="alert" className="text-status-danger">
-                      补生成失败，{mediaFailureHint(mediaJob.data?.error_code)}
-                    </span>
-                  ) : (
-                    <span role="status" className="text-muted-foreground">
-                      {jobStatus === "ready"
-                        ? "补生成任务已完成"
-                        : jobStatus === "canceled"
-                          ? "补生成已取消"
-                          : jobStatus === "running"
-                            ? "正在处理视频"
-                            : "等待任务执行"}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {ds.data_type === "point_cloud" && (
-            <div className="p-3">
-              <h2 className="mb-2 text-xs font-medium">点云坐标系</h2>
-              <AxisConventionPicker
-                value={ds.axis_convention}
+        )}
+
+        {section === "sources" && (
+          <section aria-label="来源与同步" className="min-w-0">
+            {canManageLifecycle && ds.data_type === "image" && !ds.is_temporal ? (
+              <DirectoryReferencePanel
+                key={`${ds.id}/${revision}`}
+                persistUrl
                 datasetId={ds.id}
-                disabled={!canManage || update.isPending}
-                onChange={changeAxis}
+                archived={archived}
+                initialSourceId={params.get("source") ?? undefined}
+                initialScanId={params.get("scan") ?? undefined}
               />
-            </div>
-          )}
-          {(files.isLoading || state.restoreSavedView) && (
-            <p
-              role="status"
-              className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-sm text-muted-foreground"
-            >
-              {state.restoreSavedView
-                ? "等待恢复个人视图；不可用时请重新选择视图。"
-                : "正在加载样本…"}
-            </p>
-          )}
-          {files.error && !fileItems.length && (
-            <ErrorState error={files.error} retry={() => void files.refetch()} />
-          )}
-          {state.view === "table" ? (
-            <div className="rounded-lg border border-border bg-card">
-              <VirtualTableViewport
-                items={fileItems}
-                getItemKey={(item) => item.id}
-                columnCount={7}
-                estimateSize={48}
-                className="max-h-[min(65dvh,40rem)] overflow-x-auto"
-                tableClassName={`${listStyles.table} min-w-full`}
-                scrollElementRef={filesScrollRef}
-                sentinelRef={filesSentinelRef}
-                onVisibleRangeChange={handleFilesVisibleRange}
-                header={
-                  <tr>
-                    {["文件名", "类型", "大小", "媒体信息", "来源", "原图状态", "登记时间"].map(
-                      (label) => (
-                        <th
-                          key={label}
-                          className={`${tdClass} bg-muted font-medium text-muted-foreground`}
-                        >
-                          {label}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                }
-                renderRow={(item) => (
-                  <tr key={item.id}>
-                    <td className={tdClass}>
-                      <button
-                        className="max-w-72 truncate text-left font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                        onClick={(e) => {
-                          selectedTrigger.current = e.currentTarget;
-                          patch({ item: item.id });
-                        }}
-                      >
-                        {item.file_name}
-                      </button>
-                      {typeof item.metadata.source_revision_number === "number" && (
-                        <Badge variant="outline">修订 {item.metadata.source_revision_number}</Badge>
-                      )}
-                    </td>
-                    <td className={tdClass}>{item.file_type}</td>
-                    <td className={`${tdClass} tabular-nums`}>
-                      {item.file_size == null ? "—" : `${(item.file_size / 1024).toFixed(1)} KB`}
-                    </td>
-                    <td className={tdClass}>{mediaInfo(item)}</td>
-                    <td className={tdClass}>
-                      {item.availability?.source_name ?? "托管上传或未提供"}
-                    </td>
-                    <td className={tdClass}>
-                      <Availability item={item} />
-                    </td>
-                    <td className={tdClass}>
-                      {new Date(item.created_at).toLocaleDateString("zh-CN")}
-                    </td>
-                  </tr>
-                )}
-                empty={
-                  !state.restoreSavedView && !files.isLoading && !files.error ? (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground"
-                      >
-                        {Object.keys(state.filters).length
-                          ? "没有匹配的样本，调整筛选后重试"
-                          : "暂无已登记样本；扫描中时请等待来源任务完成"}
-                      </td>
-                    </tr>
-                  ) : null
-                }
-                footer={
-                  <VirtualListFooter
-                    loadedCount={fileItems.length}
-                    total={fileTotal}
-                    hasNextPage={Boolean(files.hasNextPage)}
-                    isFetchingNextPage={files.isFetchingNextPage}
-                    isFetchNextPageError={files.isFetchNextPageError}
-                    errorMessage={errorMessage(files.error)}
-                    onRetryNextPage={() => void files.fetchNextPage()}
-                    onLoadMore={triggerFilesNextPage}
-                    loadMoreLabel="加载更多样本"
-                  />
-                }
-              />
-            </div>
-          ) : fileItems.length > 0 ? (
-            <VirtualGridViewport
-              items={fileItems}
-              getItemKey={(item) => item.id}
-              minColumnWidth={200}
-              gap={12}
-              estimateRowHeight={184}
-              overscan={2}
-              ariaLabel="样本缩略图网格"
-              className="max-h-[min(65dvh,40rem)] p-3"
-              scrollElementRef={filesScrollRef}
-              sentinelRef={filesSentinelRef}
-              onVisibleRangeChange={handleFilesVisibleRange}
-              renderItem={(item) => (
-                <button
-                  key={item.id}
-                  className="min-w-0 rounded-md border border-border bg-card p-2 text-left text-sm hover:bg-muted"
-                  onClick={(e) => {
-                    selectedTrigger.current = e.currentTarget;
-                    patch({ item: item.id });
-                  }}
+            ) : (
+              <div className="sc-empty-enter flex flex-col items-center px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
+                <h2 className="text-sm font-medium text-foreground">目录接入暂不可用</h2>
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                  当前账号没有此数据集的来源管理权限，或该数据类型暂未开放目录接入。样本读取状态可在「数据样本」中查看；来源问题请联系管理员。
+                </p>
+                <Link
+                  to={datasetSectionPath(ds.id, "data")}
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "mt-3")}
                 >
-                  <ItemThumbnail datasetId={ds.id} item={item} />
-                  <span className="mt-2 block truncate font-medium">{item.file_name}</span>
-                  <span className="mt-1 block">
-                    <Availability item={item} />
-                  </span>
-                </button>
-              )}
-              footer={
-                <VirtualListFooter
-                  loadedCount={fileItems.length}
-                  total={fileTotal}
-                  hasNextPage={Boolean(files.hasNextPage)}
-                  isFetchingNextPage={files.isFetchingNextPage}
-                  isFetchNextPageError={files.isFetchNextPageError}
-                  errorMessage={errorMessage(files.error)}
-                  onRetryNextPage={() => void files.fetchNextPage()}
-                  onLoadMore={triggerFilesNextPage}
-                  loadMoreLabel="加载更多样本"
-                />
-              }
-            />
-          ) : !state.restoreSavedView && !files.isLoading && !files.error ? (
-            <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center text-sm text-muted-foreground">
-              {Object.keys(state.filters).length
-                ? "没有匹配的样本，调整筛选后重试"
-                : "暂无已登记样本；扫描中时请等待来源任务完成"}
-            </p>
-          ) : null}
-        </section>
-      </TabsPanel>
-      <TabsPanel value="quality">
-        <DatasetQualityPanel datasetId={ds.id} canManage={canManage} />
-      </TabsPanel>
-      <TabsPanel value="sources">
-        <section aria-label="来源与同步">
-          {canManageLifecycle && ds.data_type === "image" && !ds.is_temporal ? (
-            <DirectoryReferencePanel
-              key={`${ds.id}/${revision}`}
-              {...{ persistUrl: true }}
-              datasetId={ds.id}
-              archived={archived}
-              initialSourceId={params.get("source") ?? undefined}
-              initialScanId={params.get("scan") ?? undefined}
-            />
-          ) : (
-            <p className="rounded-md bg-muted p-4 text-sm text-muted-foreground">
-              当前账号没有此数据集的来源管理权限，或该数据类型暂未开放目录接入。样本读取状态请在“数据”中查看；来源问题请联系管理员。
-            </p>
-          )}
-        </section>
-      </TabsPanel>
-      <TabsPanel value="projects">
-        <section aria-label="项目关联" className="space-y-3">
-          {workbench.isLoading && <p role="status">正在加载关联项目…</p>}
-          {workbench.data && !workbench.error && (
-            <DatasetProjectStatistics
-              datasetId={ds.id}
-              projects={projects}
-              selectedProjectId={state.statsProjectId}
-              onProjectChange={(id) => patch({ stats_project: id })}
-            />
-          )}
-          {!workbench.isLoading && !workbench.error && !projects.length && (
-            <p className="rounded-md bg-muted p-4 text-sm text-muted-foreground">
-              未关联可见项目；关联后可在项目中标注，并创建冻结训练版本。
-            </p>
-          )}
-          {projects.length > 0 && (
-            <VirtualListViewport
-              items={projects}
-              getItemKey={(project) => project.id}
-              estimateSize={132}
-              ariaLabel="关联项目"
-              className="max-h-[min(60dvh,32rem)]"
-              listClassName="space-y-3"
-            >
-              {(project) => (
-                <article className="rounded-lg border border-border bg-card p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <Link
-                        to={datasetDataManagerPath(project.id, ds.id)}
-                        className="text-sm font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                      >
-                        {project.name}
-                      </Link>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {project.display_id} · {project.type_label}
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      {!archived && project.can_manage && (
-                        <Link
-                          className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                          to={datasetTrainingPath(project.id, ds.id)}
-                        >
-                          为整份数据集创建版本
-                        </Link>
-                      )}
-                      {canManage && project.can_manage && (
-                        <Button size="sm" variant="ghost" onClick={() => setUnlinkProject(project)}>
-                          取消关联
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <dl className="mt-3 flex flex-wrap gap-5 text-xs">
-                    <div>
-                      <dt className="text-muted-foreground">本数据集任务</dt>
-                      <dd className="mt-1 tabular-nums">{project.total_tasks}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">有标注任务</dt>
-                      <dd className="mt-1 tabular-nums">{project.labeled_tasks}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">已完成任务</dt>
-                      <dd className="mt-1 tabular-nums">{project.completed_tasks}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">待审核任务</dt>
-                      <dd className="mt-1 tabular-nums">{project.review_tasks}</dd>
-                    </div>
-                  </dl>
-                </article>
-              )}
-            </VirtualListViewport>
-          )}
-          {canManage && !workbench.error && availableProjects.length > 0 && (
-            <label className="grid max-w-md gap-2 text-xs">
-              关联到项目
-              <select
-                className={inputClass}
-                aria-label="关联到项目"
-                value=""
-                disabled={link.isPending}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  if (id)
-                    link.mutate(id, {
-                      onSuccess: (value) => {
-                        if (!currentOwner()) return;
-                        if (value.async_job_id)
-                          setLinkJob({ jobId: value.async_job_id, projectId: id });
-                        success("项目已关联");
-                      },
-                      onError: failure,
-                    });
-                }}
-              >
-                <option value="">选择项目…</option>
-                {availableProjects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name} ({project.display_id})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {allProjects.error && (
-            <ErrorState error={allProjects.error} retry={() => void allProjects.refetch()} />
-          )}
-          {linkJob && (
-            <LinkJobProgress
-              {...linkJob}
-              onDone={() => {
-                if (currentOwner()) {
-                  setLinkJob(null);
-                  refresh();
-                }
-              }}
-            />
-          )}
-        </section>
-      </TabsPanel>
-      <TabsPanel value="versions">
-        <section aria-label="关联训练版本" className="space-y-3">
-          <div className="p-3">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-semibold">项目中的冻结训练版本</h2>
-              <InfoHint
-                kind="help"
-                label="查看冻结训练版本说明"
-                content="版本属于各自项目，图片与标注以冻结快照为准；活跃数据集的后续变更不会改写已有版本。"
-              />
-            </div>
-            <div className="mt-3 flex flex-wrap gap-3">
-              {projects
-                .filter((p) => !archived && p.can_manage)
-                .map((project) => (
-                  <Link
-                    key={project.id}
-                    className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                    to={datasetTrainingPath(project.id, ds.id)}
-                  >
-                    为“{project.name}”冻结整份数据集
-                  </Link>
-                ))}
-            </div>
-            {!projects.some((p) => p.can_manage) && (
-              <p className="mt-2 text-xs text-muted-foreground">请先关联有管理权限的项目。</p>
+                  查看数据样本
+                </Link>
+              </div>
             )}
-          </div>
-          {versions.isLoading && (
-            <p role="status" className="p-4 text-xs">
-              正在加载关联版本…
-            </p>
-          )}
-          {versions.error && !versionItems.length && (
-            <ErrorState error={versions.error} retry={() => void versions.refetch()} />
-          )}
-          {versionItems.length > 0 && (
-            <VirtualListViewport
-              items={versionItems}
-              getItemKey={(version) => version.id}
-              estimateSize={68}
-              ariaLabel="关联训练版本"
-              className="max-h-[min(60dvh,32rem)]"
-              scrollElementRef={versionsScrollRef}
-              sentinelRef={versionsSentinelRef}
-              onVisibleRangeChange={handleVersionsVisibleRange}
-              footer={
-                <VirtualListFooter
-                  loadedCount={versionItems.length}
-                  total={versionTotal}
-                  hasNextPage={Boolean(versions.hasNextPage)}
-                  isFetchingNextPage={versions.isFetchingNextPage}
-                  isFetchNextPageError={versions.isFetchNextPageError}
-                  errorMessage={errorMessage(versions.error)}
-                  onRetryNextPage={() => void versions.fetchNextPage()}
-                  onLoadMore={triggerVersionsNextPage}
-                  loadMoreLabel="加载更多关联版本"
-                />
-              }
-            >
-              {(version) => (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3 text-sm">
-                  <div>
-                    <Link
-                      className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                      to={`/projects/${version.project_id}/learning/data/${version.id}`}
-                    >
-                      {version.name}
-                    </Link>
-                    <p className="mt-1 text-muted-foreground">
-                      {version.project_name} ·{" "}
-                      {new Date(version.created_at).toLocaleString("zh-CN")}
-                    </p>
-                  </div>
-                  <Badge variant="outline">{statusLabels[version.status] ?? version.status}</Badge>
-                </div>
-              )}
-            </VirtualListViewport>
-          )}
-          {!versions.isLoading && !versions.error && !versionItems.length && (
-            <p className="px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-xs text-muted-foreground">
-              暂无可见的关联训练版本
-            </p>
-          )}
-        </section>
-      </TabsPanel>
+          </section>
+        )}
+
+        {section === "quality" && <DatasetQualityPanel datasetId={ds.id} canManage={canManage} />}
+
+        {section === "projects" && (
+          <DatasetProjectsSection
+            ds={ds}
+            projects={projects}
+            workbenchLoading={workbench.isLoading}
+            workbenchError={Boolean(workbench.error)}
+            canManage={canManage}
+            archived={archived}
+            onSuccess={success}
+            onFailure={failure}
+            onRefresh={refresh}
+          />
+        )}
+
+        {section === "analytics" && (
+          <DatasetProjectStatistics
+            datasetId={ds.id}
+            projects={projects}
+            selectedProjectId={state.statsProjectId}
+            onProjectChange={(id) => patch({ stats_project: id })}
+          />
+        )}
+
+        {section === "versions" && (
+          <DatasetVersionsSection ds={ds} projects={projects} archived={archived} />
+        )}
+      </div>
+
       {state.itemId && (
-        <ItemInspector
+        <DatasetItemInspectorModal
           key={`${ds.id}/${state.itemId}`}
           datasetId={ds.id}
           itemId={state.itemId}
@@ -1050,34 +395,7 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
           archived={archived}
         />
       )}
-      {!archived && unlinkProject && (
-        <UnlinkDatasetProject
-          key={unlinkProject.id}
-          dataset={ds}
-          project={unlinkProject}
-          pending={unlink.isPending}
-          onClose={() => setUnlinkProject(null)}
-          onConfirm={() =>
-            unlink.mutate(
-              {
-                datasetId: ds.id,
-                projectId: unlinkProject.id,
-                idempotencyKey: crypto.randomUUID(),
-              },
-              {
-                onSuccess: (value) => {
-                  if (!currentOwner()) return;
-                  setUnlinkProject(null);
-                  success(
-                    `已取消关联 · 清理 ${value.deleted_tasks} 个任务、${value.deleted_annotations} 个标注`,
-                  );
-                },
-                onError: failure,
-              },
-            )
-          }
-        />
-      )}
+
       <ImportDatasetWizard
         open={importOpen && canManage}
         onClose={() => patch({ import: undefined }, true)}
@@ -1085,16 +403,53 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
         datasetName={ds.name}
         onUploaded={refresh}
       />
-      <Modal open={editOpen && canManage} onClose={() => setEditOpen(false)} title="编辑数据集信息">
+
+      <Modal
+        open={editOpen && canManage}
+        onClose={() => {
+          if (!update.isPending) setEditOpen(false);
+        }}
+        title="编辑数据集信息"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={update.isPending}
+              onClick={() => setEditOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form={editFormId}
+              size="sm"
+              variant="primary"
+              disabled={update.isPending}
+            >
+              {update.isPending ? "正在保存…" : "保存修改"}
+            </Button>
+          </div>
+        }
+      >
         <form
-          className="grid gap-3"
+          id={editFormId}
+          noValidate
+          className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
+            const trimmed = name.trim();
+            if (trimmed.length < 2) {
+              setNameError("请输入至少 2 个字符的数据集名称");
+              editNameRef.current?.focus();
+              return;
+            }
             if (!currentOwner()) return;
+            setNameError("");
             update.mutate(
               {
                 id: ds.id,
-                payload: { name: name.trim(), description },
+                payload: { name: trimmed, description },
                 idempotencyKey: crypto.randomUUID(),
               },
               {
@@ -1108,368 +463,47 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
             );
           }}
         >
-          <label className="grid gap-1 text-xs">
-            数据集名称
+          <div className="space-y-1.5">
+            <label htmlFor={editNameId} className="block text-xs font-medium text-muted-foreground">
+              数据集名称
+            </label>
             <input
-              className={inputClass}
+              ref={editNameRef}
+              id={editNameId}
+              className="h-(--sc-ctrl-h-md) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground aria-invalid:border-status-danger"
               minLength={2}
               maxLength={60}
-              required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              aria-invalid={Boolean(nameError) || undefined}
+              aria-describedby={nameError ? editNameErrId : undefined}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (nameError) setNameError("");
+              }}
             />
-          </label>
-          <label className="grid gap-1 text-xs">
-            说明
+            {nameError && (
+              <p id={editNameErrId} role="alert" className="text-xs text-status-danger">
+                {nameError}
+              </p>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={editDescId} className="block text-xs font-medium text-muted-foreground">
+              说明
+            </label>
             <textarea
-              className={inputClass}
+              id={editDescId}
+              rows={3}
+              className="w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-2 text-sm text-foreground"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
-          </label>
+          </div>
           <p className="text-xs text-muted-foreground">修改名称或说明不会移动原图或修改源目录。</p>
-          <Button type="submit" disabled={update.isPending || name.trim().length < 2}>
-            保存
-          </Button>
         </form>
       </Modal>
-    </Tabs>
+    </>
   );
-}
-function ItemInspector({
-  datasetId,
-  itemId,
-  onClose,
-  returnFocusRef,
-  detailReturn,
-  archived,
-}: {
-  datasetId: string;
-  itemId: string;
-  onClose: () => void;
-  returnFocusRef: React.RefObject<HTMLElement | null>;
-  detailReturn: string;
-  archived: boolean;
-}) {
-  const result = useDatasetItem(datasetId, itemId);
-  const [readOriginal, setReadOriginal] = useState(false);
-  const [readPreview, setReadPreview] = useState(false);
-  const item = result.data;
-  const identity = item ? parseReference(item.file_path) : null;
-  const actions = item?.availability?.allowed_actions ?? [];
-  const imagePath =
-    readOriginal && item && identity && actions.includes("read_original")
-      ? `/dataset-items/${item.id}/content?sha256=${identity.sha256}`
-      : readPreview && item
-        ? previewPath(datasetId, item)
-        : null;
-  const image = useVerifiedImage(imagePath);
-  const userId = useAuthStore((state) => state.user?.id);
-  const sessionId = useAuthStore((state) => state.sessionId);
-  const downloadScope = JSON.stringify([userId, sessionId, datasetId, itemId]);
-  const downloadOwner = useRef({ scope: downloadScope, active: true, epoch: 0 });
-  if (downloadOwner.current.scope !== downloadScope) {
-    downloadOwner.current.active = false;
-    downloadOwner.current = { scope: downloadScope, active: true, epoch: 0 };
-  }
-  const scope = downloadOwner.current;
-  const pendingDownload = useRef<AbortController | null>(null);
-  const [downloadState, setDownloadState] = useState<{
-    scope: string;
-    pending: boolean;
-    error?: string;
-  }>({ scope: downloadScope, pending: false });
-  useEffect(() => {
-    scope.active = true;
-    return () => {
-      scope.active = false;
-      scope.epoch += 1;
-      pendingDownload.current?.abort();
-      pendingDownload.current = null;
-    };
-  }, [scope]);
-  const downloadOriginal = async () => {
-    const owner = captureOriginalOwner();
-    if (!item || !owner || pendingDownload.current) return;
-    const epoch = scope.epoch;
-    const controller = new AbortController();
-    pendingDownload.current = controller;
-    const current = () =>
-      downloadOwner.current === scope &&
-      scope.active &&
-      epoch === scope.epoch &&
-      !controller.signal.aborted &&
-      isOriginalOwnerCurrent(owner);
-    setDownloadState({ scope: downloadScope, pending: true });
-    let url: string | undefined;
-    let anchor: HTMLAnchorElement | undefined;
-    try {
-      const { blob } = await downloadOriginalBytes(
-        { kind: "item", datasetId, itemId },
-        { owner, signal: controller.signal },
-      );
-      if (!current()) return;
-      url = URL.createObjectURL(blob);
-      anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = item.file_name;
-      anchor.hidden = true;
-      document.body.appendChild(anchor);
-      anchor.click();
-    } catch (error) {
-      if (current())
-        setDownloadState({
-          scope: downloadScope,
-          pending: false,
-          error:
-            (error as { status?: number })?.status === 413
-              ? "原件超过完整下载大小限制，请联系管理员处理"
-              : verifiedContentError(error),
-        });
-    } finally {
-      anchor?.remove();
-      if (url) URL.revokeObjectURL(url);
-      if (pendingDownload.current === controller) pendingDownload.current = null;
-      if (current()) setDownloadState((previous) => ({ ...previous, pending: false }));
-    }
-  };
-  const closeInspector = () => {
-    scope.active = false;
-    scope.epoch += 1;
-    pendingDownload.current?.abort();
-    pendingDownload.current = null;
-    onClose();
-  };
-  return (
-    <Modal
-      open
-      onClose={closeInspector}
-      title="样本检查器"
-      width={720}
-      returnFocusRef={returnFocusRef}
-    >
-      {result.isLoading && <p role="status">正在读取样本…</p>}
-      {result.error && <ErrorState error={result.error} retry={() => void result.refetch()} />}
-      {item && (
-        <>
-          <h2 className="break-words text-sm font-semibold">{item.file_name}</h2>
-          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <dt className="text-muted-foreground">媒体信息</dt>
-              <dd className="mt-1">
-                {mediaInfo(item)} · {item.file_type}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">大小</dt>
-              <dd className="mt-1">
-                {item.file_size == null ? "未提供" : `${item.file_size.toLocaleString()} 字节`}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">原图状态</dt>
-              <dd className="mt-1">
-                <Availability item={item} />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">完整原图缓存</dt>
-              <dd className="mt-1">
-                {item.availability?.original_cache_recorded
-                  ? "已有登记，读取时复核"
-                  : "无当前有效记录"}
-              </dd>
-              {item.availability?.original_cache_expires_at && (
-                <dd className="mt-1 text-muted-foreground">
-                  到期{" "}
-                  {new Date(item.availability.original_cache_expires_at).toLocaleString("zh-CN")}
-                </dd>
-              )}
-            </div>
-            <div>
-              <dt className="text-muted-foreground">预览状态</dt>
-              <dd className="mt-1">
-                {item.availability?.preview_available ? "已有预览，读取时复核" : "无可用预览"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">来源</dt>
-              <dd className="mt-1">{item.availability?.source_name ?? "托管上传或未提供"}</dd>
-              {item.availability?.agent_status && (
-                <dd className="mt-1">
-                  <AgentSourceStatus status={item.availability.agent_status} />
-                </dd>
-              )}
-            </div>
-            <div>
-              <dt className="text-muted-foreground">状态观测时间</dt>
-              <dd className="mt-1">
-                {item.availability?.observed_at
-                  ? new Date(item.availability.observed_at).toLocaleString("zh-CN")
-                  : "未提供"}
-              </dd>
-            </div>
-          </dl>
-          {item.availability?.reason_code && (
-            <p className="mt-3 break-all text-xs text-muted-foreground">
-              状态原因：
-              {agentAvailabilityReason(item.availability.reason_code) ??
-                item.availability.reason_code}
-            </p>
-          )}
-          <p className="mt-3 text-xs text-muted-foreground">
-            来源状态是历史观测；完整缓存记录不表示来源已恢复。预览仅供只读浏览，不能代替原图。核验读取后仍须进入有权限的项目进行标注。
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {identity && actions.includes("read_original") && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setReadOriginal(true);
-                  setReadPreview(false);
-                }}
-              >
-                核验读取原图
-              </Button>
-            )}
-            {actions.includes("read_preview") && item.availability?.preview_available && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setReadPreview(true);
-                  setReadOriginal(false);
-                }}
-              >
-                读取只读预览
-              </Button>
-            )}
-            {!identity && (
-              <Button
-                size="sm"
-                disabled={downloadState.scope === downloadScope && downloadState.pending}
-                onClick={() => void downloadOriginal()}
-              >
-                {downloadState.scope === downloadScope && downloadState.pending
-                  ? "正在核验并下载…"
-                  : "核验下载原件"}
-              </Button>
-            )}
-            {actions.includes("view_location") && item.availability?.location_id && (
-              <Link
-                className="text-xs text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-                to={`/storage?${new URLSearchParams({ location: item.availability.location_id, returnTo: detailReturn })}`}
-              >
-                查看存储位置
-              </Link>
-            )}
-          </div>
-          {downloadState.scope === downloadScope && downloadState.error && (
-            <p role="alert" className="mt-3 text-xs text-status-danger">
-              {downloadState.error}
-            </p>
-          )}
-          {image.url && (
-            <img
-              src={image.url}
-              alt={readOriginal ? "已核验原图" : "只读缓存预览"}
-              className="mt-3 max-h-96 w-full object-contain"
-            />
-          )}
-          {imagePath && !image.url && (
-            <p role="status" className="mt-3 text-xs text-muted-foreground">
-              {image.error ?? "正在读取并复核内容…"}
-            </p>
-          )}
-          {image.error && (
-            <Button size="sm" onClick={image.retry}>
-              重试图片读取
-            </Button>
-          )}
-          {identity && actions.includes("manage_source") && (
-            <ReferenceReplicas
-              itemId={item.id}
-              archived={archived}
-              onChanged={() => result.refetch()}
-            />
-          )}
-        </>
-      )}
-    </Modal>
-  );
-}
-function UnlinkDatasetProject({
-  dataset,
-  project,
-  pending,
-  onClose,
-  onConfirm,
-}: {
-  dataset: DatasetResponse;
-  project: DatasetWorkbenchProject;
-  pending: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const revision = useSessionRevision();
-  const capture = useSessionGuard();
-  const current = capture();
-  const [name, setName] = useState("");
-  const preview = useQuery({
-    queryKey: ["dataset-unlink-preview", dataset.id, project.id, revision],
-    queryFn: async ({ signal }) => {
-      if (!current() || signal.aborted) throw new DOMException("请求已失效", "AbortError");
-      const value = await datasetsApi.previewUnlink(dataset.id, project.id, { signal });
-      if (!current() || signal.aborted) throw new DOMException("请求已失效", "AbortError");
-      return value;
-    },
-    retry: false,
-  });
-  const dangerous = (preview.data?.will_delete_tasks ?? 0) > 0;
-  return (
-    <Modal open onClose={onClose} title="确认取消关联">
-      <p className="text-sm">
-        取消“{dataset.name}”与“{project.name}”的关联
-      </p>
-      {preview.isLoading && (
-        <p role="status" className="mt-3 text-xs">
-          正在统计影响范围…
-        </p>
-      )}
-      {preview.error && (
-        <div className="mt-3">
-          <ErrorState error={preview.error} retry={() => void preview.refetch()} />
-          <p className="mt-2 text-xs text-muted-foreground">影响范围未确认，暂不能取消关联。</p>
-        </div>
-      )}
-      {preview.data && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          将删除 {preview.data.will_delete_tasks} 个任务、{preview.data.will_delete_annotations}{" "}
-          个标注，并清理 {preview.data.will_delete_batches} 个空批次。此操作不可恢复。
-        </p>
-      )}
-      {dangerous && (
-        <label className="mt-3 grid gap-1 text-xs">
-          请输入数据集名称“{dataset.name}”确认
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-      )}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={onClose}>取消</Button>
-        <Button
-          variant="danger"
-          disabled={
-            !preview.isSuccess ||
-            preview.isFetching ||
-            pending ||
-            (dangerous && name.trim() !== dataset.name)
-          }
-          onClick={() => {
-            if (current()) onConfirm();
-          }}
-        >
-          确认删除并取消关联
-        </Button>
-      </div>
-    </Modal>
-  );
+
+  return fillLayout ? <Page layout="fill">{content}</Page> : <Page>{content}</Page>;
 }

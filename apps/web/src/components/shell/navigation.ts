@@ -358,6 +358,7 @@ export interface SidebarSection extends Omit<NavSection, "items"> {
 export type SidebarPanel =
   | { kind: "none" }
   | { kind: "project"; projectId: string }
+  | { kind: "dataset"; datasetId: string }
   | { kind: "system"; title: string; flatSettingsOnly: boolean }
   | { kind: "section"; section: SidebarSection };
 
@@ -410,6 +411,7 @@ export function resolveSidebarRoutePanel({
   allowedPages,
   sections,
   projectId,
+  datasetId,
 }: {
   pathname: string;
   search?: string;
@@ -417,8 +419,10 @@ export function resolveSidebarRoutePanel({
   allowedPages: readonly PageKey[];
   sections: readonly SidebarSection[];
   projectId?: string;
+  datasetId?: string;
 }): SidebarPanel {
   if (projectId) return { kind: "project", projectId };
+  if (datasetId) return { kind: "dataset", datasetId };
   const systemDestinations = getVisibleSystemDestinations(role, allowedPages);
   if (systemDestinations.some(({ path }) => matchPath({ path, end: false }, pathname))) {
     const meta = getSystemRailMeta(role, allowedPages);
@@ -564,7 +568,6 @@ export function buildSectionTreeItems({
   reviewCount,
   preAnnotatedTotal,
   failedTotal,
-  datasetId,
 }: {
   section: SidebarSection;
   pathname: string;
@@ -573,7 +576,6 @@ export function buildSectionTreeItems({
   reviewCount: number;
   preAnnotatedTotal: number;
   failedTotal: number;
-  datasetId?: string;
 }): SidebarTreeItem[] {
   const cleanPathname = pathname.replace(/\/+$/, "") || "/";
   if (section.id === "plugins") {
@@ -823,56 +825,6 @@ export function buildSectionTreeItems({
 
     if (dest.page === "datasets") {
       const onDatasets = Boolean(matchPath({ path: "/datasets", end: false }, cleanPathname));
-      if (datasetId) {
-        const rawTab = params.get("tab");
-        const activeTab =
-          rawTab === "sources" ||
-          rawTab === "quality" ||
-          rawTab === "projects" ||
-          rawTab === "versions"
-            ? rawTab
-            : "data";
-        const base = `/datasets/${datasetId}`;
-        return {
-          id: "nav-datasets",
-          label: dest.label,
-          icon: dest.icon,
-          to: "/datasets",
-          active: onDatasets,
-          children: [
-            {
-              id: "ds-data",
-              label: "数据样本",
-              to: `${base}?tab=data`,
-              active: activeTab === "data",
-            },
-            {
-              id: "ds-sources",
-              label: "来源与同步",
-              to: `${base}?tab=sources`,
-              active: activeTab === "sources",
-            },
-            {
-              id: "ds-quality",
-              label: "质量概览",
-              to: `${base}?tab=quality`,
-              active: activeTab === "quality",
-            },
-            {
-              id: "ds-projects",
-              label: "项目关联",
-              to: `${base}?tab=projects`,
-              active: activeTab === "projects",
-            },
-            {
-              id: "ds-versions",
-              label: "关联训练版本",
-              to: `${base}?tab=versions`,
-              active: activeTab === "versions",
-            },
-          ],
-        };
-      }
       return {
         id: "nav-datasets",
         label: dest.label,

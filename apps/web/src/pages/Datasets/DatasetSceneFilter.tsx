@@ -89,6 +89,7 @@ function SceneFilterOwner({
 
   return (
     <div className="space-y-1.5">
+      <span className="block text-xs font-medium text-muted-foreground">Scene</span>
       <AsyncPaginatedCombobox
         label="Scene 筛选"
         hideLabel
@@ -114,30 +115,29 @@ function SceneFilterOwner({
         loadMoreLabel="加载更多 Scene"
         className="w-full"
       />
-      <p id={hint} className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        Scene 条件按场景 ID
-        筛选，包含同场景的多模态与校准成员。查找或加载更多只改变选项，保留当前筛选。
+      <p id={hint} className="text-xs leading-relaxed text-muted-foreground">
+        按场景 ID 筛选，包含同场景的多模态与校准成员。
       </p>
       {optionsQuery.isPending && (
-        <p role="status" className="mt-2 text-xs text-muted-foreground">
+        <p role="status" className="text-xs text-muted-foreground">
           正在读取 Scene 选项…
         </p>
       )}
       {optionsQuery.error && (
-        <p role="alert" className="mt-2 text-xs leading-relaxed text-status-danger">
-          Scene 选项读取失败，当前筛选已保留。请重试，或选择全部 Scene 清除此条件。
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-status-danger">
+          <span>Scene 选项读取失败，当前筛选已保留。</span>
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="xs"
             onClick={() => void optionsQuery.refetch()}
           >
-            重试选项
+            重试
           </Button>
-        </p>
+        </div>
       )}
       {firstPage && total === 0 && (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {search.trim() ? "没有匹配的 Scene 选项。" : "暂无 Scene 选项。"}
         </p>
       )}

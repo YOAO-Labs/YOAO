@@ -49,6 +49,6 @@
 }
 
 .error {
-  color: var(--sc-destructive);
+  color: var(--sc-status-danger);
   font-size: var(--sc-text-xs);
 }

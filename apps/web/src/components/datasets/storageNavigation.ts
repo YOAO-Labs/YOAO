@@ -1,5 +1,5 @@
 const DATASET_PATH =
-  /^\/datasets(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
+  /^\/datasets(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/(?:data|sources|quality|projects|analytics|versions))?)?$/i;
 
 export function safeDatasetReturn(value: string | null | undefined): string | null {
   if (!value || value.length > 8000 || !value.startsWith("/") || value.includes("\\")) return null;

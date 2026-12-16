@@ -545,6 +545,14 @@ export function App() {
             }
           />
           <Route
+            path="/datasets/:datasetId/:section"
+            element={
+              <RequirePagePermission pageKey="datasets">
+                <DatasetDetailPage />
+              </RequirePagePermission>
+            }
+          />
+          <Route
             path="/datasets/:datasetId"
             element={
               <RequirePagePermission pageKey="datasets">

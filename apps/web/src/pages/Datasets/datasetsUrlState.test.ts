@@ -4,10 +4,12 @@ import {
   datasetItemFilters,
   datasetFilterPatch,
   datasetFilterSignature,
+  datasetSectionPath,
   datasetsUrlCodec,
   legacyDatasetDetailPath,
   parseDatasetDetailUrl,
   parseDatasetsUrlWithIssues,
+  resolveDatasetSection,
   safeDatasetsReturn,
 } from "./datasetsUrlState";
 describe("Datasets URL state", () => {
@@ -156,4 +158,43 @@ it("preserves archive filters through legacy links and return navigation", () =>
     state: { state: "active" },
     issues: [{ key: "state" }],
   });
+});
+
+it("resolves independent dataset section routes and canonicalizes legacy query tabs", () => {
+  expect(datasetSectionPath("ds-1", "data", "?tab=sources&return=%2Fdatasets")).toBe(
+    "/datasets/ds-1?return=%2Fdatasets",
+  );
+  expect(datasetSectionPath("ds-1", "analytics", "?tab=projects&stats_project=p1")).toBe(
+    "/datasets/ds-1/analytics?stats_project=p1",
+  );
+
+  expect(resolveDatasetSection(undefined, new URLSearchParams())).toMatchObject({
+    section: "data",
+    canonicalRedirect: null,
+  });
+  expect(resolveDatasetSection("data", new URLSearchParams("q=car"))).toMatchObject({
+    section: "data",
+    canonicalRedirect: "",
+  });
+  expect(resolveDatasetSection("quality", new URLSearchParams("quality_run=r1"))).toMatchObject({
+    section: "quality",
+    canonicalRedirect: null,
+  });
+  expect(
+    resolveDatasetSection(undefined, new URLSearchParams("tab=projects&stats_project=p1")),
+  ).toMatchObject({
+    section: "analytics",
+    canonicalRedirect: "analytics",
+  });
+  expect(resolveDatasetSection(undefined, new URLSearchParams("source=s1"))).toMatchObject({
+    section: "sources",
+    canonicalRedirect: "sources",
+  });
+  expect(
+    resolveDatasetSection("unknown-section", new URLSearchParams("tab=versions")),
+  ).toMatchObject({
+    section: "data",
+    canonicalRedirect: "",
+  });
+  expect(parseDatasetDetailUrl(new URLSearchParams("q=car"), "analytics").tab).toBe("analytics");
 });

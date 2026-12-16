@@ -390,3 +390,50 @@ describe("independent settings navigation", () => {
     ]);
   });
 });
+
+describe("independent dataset detail navigation", () => {
+  it("resolves /datasets/:datasetId/* to a dedicated dataset context panel while keeping assets list static", () => {
+    const allowedPages = ROLE_PAGE_ACCESS.super_admin;
+    const sections = getVisibleNavSections("super_admin", allowedPages);
+    const assetsSection = sections.find((entry) => entry.id === "assets");
+    if (!assetsSection) throw new Error("Expected assets section");
+
+    expect(
+      resolveSidebarRoutePanel({
+        pathname: "/datasets",
+        role: "super_admin",
+        allowedPages,
+        sections,
+      }),
+    ).toEqual({ kind: "section", section: assetsSection });
+
+    expect(
+      resolveSidebarRoutePanel({
+        pathname: "/datasets/ds-1/analytics",
+        role: "super_admin",
+        allowedPages,
+        sections,
+        datasetId: "ds-1",
+      }),
+    ).toEqual({ kind: "dataset", datasetId: "ds-1" });
+
+    const items = buildSectionTreeItems({
+      section: assetsSection,
+      pathname: "/datasets",
+      search: "",
+      role: "super_admin",
+      reviewCount: 0,
+      preAnnotatedTotal: 0,
+      failedTotal: 0,
+    });
+    const datasetItem = items.find((item) => item.id === "nav-datasets");
+    expect(datasetItem).toEqual({
+      id: "nav-datasets",
+      label: "数据集",
+      icon: "layers",
+      to: "/datasets",
+      active: true,
+    });
+    expect(datasetItem?.children).toBeUndefined();
+  });
+});

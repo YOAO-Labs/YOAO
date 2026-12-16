@@ -1,15 +1,20 @@
 import { useRef, useState } from "react";
-import { useSessionGuard } from "@/hooks/useSessionGuard";
-import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-import { DirectoryMoveConfirmation } from "./DirectoryMoveConfirmation";
-import { DirectoryRevisionConfirmation } from "./DirectoryRevisionConfirmation";
 import type { DatasetSourceChangeOut, SourceMoveCandidate } from "@/api/generated/types.gen";
-import { listStyles } from "@/components/ui/listStyles";
 import { FilterCombobox, type FilterComboboxOption } from "@/components/filters/FilterCombobox";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { InfoHint } from "@/components/ui/InfoHint";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { listStyles } from "@/components/ui/listStyles";
+import { useSessionGuard } from "@/hooks/useSessionGuard";
 import { verifiedContentError } from "@/hooks/useVerifiedImage";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { cn } from "@/lib/utils";
+import type { BadgeStatusVariant } from "@/pages/Datasets/datasetPresentation";
+import { DirectoryMoveConfirmation } from "./DirectoryMoveConfirmation";
+import { DirectoryRevisionConfirmation } from "./DirectoryRevisionConfirmation";
 
 const labels: Record<string, string> = {
   added: "新增路径",
@@ -18,6 +23,14 @@ const labels: Record<string, string> = {
   not_seen: "本轮未见",
   excluded: "本轮排除",
   unreadable: "核验失败",
+};
+const kindVariants: Record<string, BadgeStatusVariant> = {
+  added: "accent",
+  unchanged: "success",
+  changed: "warning",
+  not_seen: "default",
+  excluded: "outline",
+  unreadable: "danger",
 };
 const kindOptions: FilterComboboxOption[] = Object.entries(labels).map(([value, label]) => ({
   value,
@@ -91,26 +104,19 @@ export function DirectorySourceChanges({
     scrollElementRef: scrollRef,
     enabled: complete && !pending,
   });
+
   return (
-    <section aria-label="本轮增量差异" className="mt-4 text-sm">
-      <h3 className="text-sm font-semibold">本轮增量差异</h3>
-      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-        对比预检开始时已接纳的样本，内容与观测均核验后才列为相同。本轮未见不代表删除，旧样本、任务和标注保留；使用原图时仍会严格核验。
-      </p>
-      {!complete ? (
-        <p role="status" className="mt-2">
-          预检未完成，尚不发布差异与未见候选。
-        </p>
-      ) : (
-        <>
-          <dl className="my-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
-            {Object.entries(labels).map(([key, label]) => (
-              <div key={key}>
-                <dt className="text-xs leading-relaxed text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-sm font-semibold tabular-nums">{counts?.[key] ?? "—"}</dd>
-              </div>
-            ))}
-          </dl>
+    <section aria-label="本轮增量差异" className="space-y-3 border-t border-border pt-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h4 className="text-sm font-semibold">本轮增量差异</h4>
+          <InfoHint
+            kind="help"
+            label="查看增量差异对比规则"
+            content="对比预检开始时已接纳的样本，内容与观测均核验后才列为相同。本轮未见不代表删除，旧样本、任务和标注保留。"
+          />
+        </div>
+        {complete && (
           <div className="flex flex-wrap items-center gap-2">
             <FilterCombobox
               label="差异类型"
@@ -119,7 +125,7 @@ export function DirectorySourceChanges({
               value={kind || null}
               emptyValue=""
               onValueChange={(next) => onKind(next ?? "")}
-              className="w-56"
+              className="w-52"
             />
             {pending && (
               <span role="status" className="text-xs text-muted-foreground">
@@ -127,78 +133,111 @@ export function DirectorySourceChanges({
               </span>
             )}
           </div>
+        )}
+      </div>
+
+      {!complete ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          预检未完成，尚不发布差异与未见候选。
+        </p>
+      ) : (
+        <>
+          <StatStrip className="mb-0 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+            {Object.entries(labels).map(([key, label]) => (
+              <StatCard key={key} label={label} value={counts?.[key] ?? "—"} />
+            ))}
+          </StatStrip>
+
           {error ? (
-            <p role="alert" className="mt-2 text-status-danger">
+            <p role="alert" className="text-xs text-status-danger">
               {verifiedContentError(error)}
             </p>
           ) : null}
-          <VirtualTableViewport
-            items={items}
-            getItemKey={(entry) => entry.path_digest}
-            columnCount={3}
-            estimateSize={48}
-            className="mt-2 max-h-96 overflow-x-auto"
-            tableClassName={listStyles.table}
-            scrollElementRef={scrollRef}
-            sentinelRef={sentinelRef}
-            onVisibleRangeChange={handleVisibleRange}
-            header={
-              <tr className="text-muted-foreground">
-                <th className="p-2">相对路径</th>
-                <th>差异</th>
-                <th>依据与处理</th>
-              </tr>
-            }
-            renderRow={(entry) => (
-              <tr key={entry.path_digest} className="border-t border-border">
-                <td className="max-w-64 break-words">{entry.relative_path}</td>
-                <td>{labels[entry.kind]}</td>
-                <td>
-                  {entry.relocated_to_path
-                    ? `已重定位 · 目标 ${entry.relocated_to_path} · 保留样本 ${entry.accepted_item_id}`
-                    : entry.accepted_revision_id
-                      ? entry.accepted_item_id === entry.before_item_id
-                        ? `已重新核验 · 保留样本 ${entry.accepted_item_id}，可重新读取或重开原任务`
-                        : `已接受为新修订 · 新样本 ${entry.accepted_item_id}`
-                      : entry.reason
-                        ? (reasons[entry.reason] ?? entry.reason)
-                        : entry.registration_state === "error"
-                          ? "本轮登记异常，详见下方结果"
-                          : entry.registration_state === "registered"
-                            ? "本轮已登记"
-                            : entry.registration_state === "unchanged"
-                              ? "已有样本保留"
-                              : entry.kind === "added"
-                                ? "确认后登记为新增样本"
-                                : "保留已有样本与内容绑定"}
-                  {entry.can_relocate && onRelocate && (
-                    <Button size="sm" disabled={busy} onClick={() => setMoving({ ...entry })}>
-                      选择移动目标
-                    </Button>
-                  )}
-                  {(entry.can_accept_revision || entry.can_revalidate) && onAccept && (
-                    <Button size="sm" disabled={busy} onClick={() => setSelected({ ...entry })}>
-                      {entry.can_revalidate ? "重新核验并保留样本" : "接受为新修订"}
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            )}
-            footer={
-              <VirtualListFooter
-                loadedCount={items.length}
-                total={total}
-                hasNextPage={hasNextPage}
-                isFetchingNextPage={isFetchingNextPage}
-                isFetchNextPageError={isFetchNextPageError}
-                onRetryNextPage={onFetchNextPage}
-                onLoadMore={triggerNextPage}
-                loadMoreLabel="加载更多差异"
-              />
-            }
-          />
+
+          <div
+            role="region"
+            aria-label="本轮增量差异列表"
+            tabIndex={0}
+            className="border-t border-border"
+          >
+            <VirtualTableViewport
+              items={items}
+              getItemKey={(entry) => entry.path_digest}
+              columnCount={3}
+              estimateSize={48}
+              tableAriaLabel="本轮增量差异列表"
+              className="max-h-96 overflow-x-auto"
+              tableClassName={cn(listStyles.table, "min-w-[600px]")}
+              scrollElementRef={scrollRef}
+              sentinelRef={sentinelRef}
+              onVisibleRangeChange={handleVisibleRange}
+              header={
+                <tr>
+                  <th scope="col">相对路径</th>
+                  <th scope="col">差异</th>
+                  <th scope="col">依据与处理</th>
+                </tr>
+              }
+              renderRow={(entry) => (
+                <tr key={entry.path_digest}>
+                  <td className="max-w-64 break-words font-mono text-xs">{entry.relative_path}</td>
+                  <td className="whitespace-nowrap">
+                    <Badge variant={kindVariants[entry.kind] ?? "outline"} dot>
+                      {labels[entry.kind] ?? entry.kind}
+                    </Badge>
+                  </td>
+                  <td>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {entry.relocated_to_path
+                          ? `已重定位 · 目标 ${entry.relocated_to_path} · 保留样本 ${entry.accepted_item_id}`
+                          : entry.accepted_revision_id
+                            ? entry.accepted_item_id === entry.before_item_id
+                              ? `已重新核验 · 保留样本 ${entry.accepted_item_id}，可重新读取或重开原任务`
+                              : `已接受为新修订 · 新样本 ${entry.accepted_item_id}`
+                            : entry.reason
+                              ? (reasons[entry.reason] ?? entry.reason)
+                              : entry.registration_state === "error"
+                                ? "本轮登记异常，详见下方结果"
+                                : entry.registration_state === "registered"
+                                  ? "本轮已登记"
+                                  : entry.registration_state === "unchanged"
+                                    ? "已有样本保留"
+                                    : entry.kind === "added"
+                                      ? "确认后登记为新增样本"
+                                      : "保留已有样本与内容绑定"}
+                      </span>
+                      {entry.can_relocate && onRelocate && (
+                        <Button size="xs" disabled={busy} onClick={() => setMoving({ ...entry })}>
+                          选择移动目标
+                        </Button>
+                      )}
+                      {(entry.can_accept_revision || entry.can_revalidate) && onAccept && (
+                        <Button size="xs" disabled={busy} onClick={() => setSelected({ ...entry })}>
+                          {entry.can_revalidate ? "重新核验并保留样本" : "接受为新修订"}
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
+              footer={
+                <VirtualListFooter
+                  loadedCount={items.length}
+                  total={total}
+                  hasNextPage={hasNextPage}
+                  isFetchingNextPage={isFetchingNextPage}
+                  isFetchNextPageError={isFetchNextPageError}
+                  onRetryNextPage={onFetchNextPage}
+                  onLoadMore={triggerNextPage}
+                  loadMoreLabel="加载更多差异"
+                />
+              }
+            />
+          </div>
         </>
       )}
+
       {moving && registrationId && scanId && onRelocate && (
         <DirectoryMoveConfirmation
           key={moving.path_digest}

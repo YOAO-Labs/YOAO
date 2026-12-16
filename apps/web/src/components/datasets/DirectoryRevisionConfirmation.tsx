@@ -32,6 +32,21 @@ export function DirectoryRevisionConfirmation({
         if (!busy) onClose();
       }}
       width={640}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button size="sm" disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || !reviewed || !image.url}
+            onClick={onConfirm}
+          >
+            {busy ? "正在接纳…" : revalidate ? "确认重新核验此项" : "确认接纳此项新修订"}
+          </Button>
+        </div>
+      }
     >
       <p className="break-all font-medium">{entry.relative_path}</p>
       <p className="mt-2">
@@ -61,7 +76,7 @@ export function DirectoryRevisionConfirmation({
         <img
           src={image.url}
           alt="待接纳修订的核验原图"
-          className="max-h-64 w-full rounded-md object-contain"
+          className="max-h-64 w-full rounded-md bg-muted object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
         />
       )}
       {image.error && (
@@ -86,18 +101,10 @@ export function DirectoryRevisionConfirmation({
           : "已核对这一项，创建新样本与空白任务，保留旧标注"}
       </label>
       {error && (
-        <p role="alert" className="mt-2 text-status-danger">
+        <p role="alert" className="mt-2 text-xs text-status-danger">
           {error}
         </p>
       )}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button disabled={busy} onClick={onClose}>
-          取消
-        </Button>
-        <Button variant="primary" disabled={busy || !reviewed || !image.url} onClick={onConfirm}>
-          {busy ? "正在接纳…" : revalidate ? "确认重新核验此项" : "确认接纳此项新修订"}
-        </Button>
-      </div>
     </Modal>
   );
 }

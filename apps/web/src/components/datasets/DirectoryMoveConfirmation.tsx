@@ -75,6 +75,23 @@ export function DirectoryMoveConfirmation({
         if (!busy) onClose();
       }}
       width={640}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button size="sm" disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || !target || !reviewed || !image.url}
+            onClick={() => {
+              if (target) onConfirm(target);
+            }}
+          >
+            {busy ? "正在重定位…" : "确认移动此样本"}
+          </Button>
+        </div>
+      }
     >
       <p>
         旧路径：<span className="break-all font-medium">{entry.relative_path}</span>
@@ -139,7 +156,7 @@ export function DirectoryMoveConfirmation({
         <img
           src={image.url}
           alt="移动目标的核验原图"
-          className="max-h-56 w-full rounded-md object-contain"
+          className="max-h-56 w-full rounded-md bg-muted object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
         />
       )}
       {image.error && (
@@ -162,24 +179,10 @@ export function DirectoryMoveConfirmation({
         已核对旧路径与目标，保留原样本、任务和标注
       </label>
       {error && (
-        <p role="alert" className="mt-2 text-status-danger">
+        <p role="alert" className="mt-2 text-xs text-status-danger">
           {error}
         </p>
       )}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button disabled={busy} onClick={onClose}>
-          取消
-        </Button>
-        <Button
-          variant="primary"
-          disabled={busy || !target || !reviewed || !image.url}
-          onClick={() => {
-            if (target) onConfirm(target);
-          }}
-        >
-          {busy ? "正在重定位…" : "确认移动此样本"}
-        </Button>
-      </div>
     </Modal>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,38 +8,48 @@ import {
 } from "@/api/datasetQualityReview";
 import type { QualityRun } from "@/api/datasetQuality";
 import { asyncJobsApi } from "@/api/asyncJobs";
-import { useDatasetOwner } from "@/hooks/useDatasets";
-import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { CopyableError } from "@/components/ui/CopyableError";
+import { Modal } from "@/components/ui/Modal";
+import { NativeSelect } from "@/components/ui/NativeSelect";
+import { SelectionBar } from "@/components/ui/SelectionBar";
+import { StatCard, StatStrip } from "@/components/ui/StatCard";
+import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
+import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
+import { listStyles } from "@/components/ui/listStyles";
 import {
   reviewBatchActive,
   useReviewBatch,
   useReviewBatches,
   useReviewMembers,
 } from "@/hooks/useDatasetQualityReview";
-import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
-import { SelectionBar } from "@/components/ui/SelectionBar";
-import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
-import { VirtualTableViewport } from "@/components/ui/VirtualTableViewport";
-import { listStyles } from "@/components/ui/listStyles";
-import { CopyableError } from "@/components/ui/CopyableError";
-import { AsyncJobDetailModal } from "@/components/jobs/AsyncJobDetailModal";
+import { useDatasetOwner } from "@/hooks/useDatasets";
+import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
+import { cn } from "@/lib/utils";
+import { formatDateTimeZh, type BadgeStatusVariant } from "./datasetPresentation";
 
-const input =
-  "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground";
+const textareaClass =
+  "w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-md) py-2 text-sm text-foreground aria-invalid:border-status-danger";
 const decisions: Record<string, string> = {
   open: "待复核",
   confirmed: "已确认",
   dismissed: "已忽略",
 };
-const statuses: Record<string, string> = {
-  preview: "未确认预览",
-  pending: "等待执行",
-  running: "执行中",
-  completed: "已完成",
-  partial: "部分完成",
-  cancelled: "已取消",
-  failed: "已中断",
+const decisionVariants: Record<string, BadgeStatusVariant> = {
+  open: "default",
+  confirmed: "warning",
+  dismissed: "outline",
+};
+const statuses: Record<string, { label: string; variant: BadgeStatusVariant }> = {
+  preview: { label: "未确认预览", variant: "outline" },
+  pending: { label: "等待执行", variant: "warning" },
+  running: { label: "执行中", variant: "warning" },
+  completed: { label: "已完成", variant: "success" },
+  partial: { label: "部分完成", variant: "warning" },
+  cancelled: { label: "已取消", variant: "default" },
+  failed: { label: "已中断", variant: "danger" },
 };
 const outcomes: Record<string, string> = {
   pending: "等待处理",
@@ -52,32 +62,161 @@ const errors: Record<string, string> = {
   worker_failed: "执行中断，可恢复尚未处理的成员。",
   cancelled: "已取消，已完成的复核和审计记录会保留。",
 };
-const date = (value: string) => new Date(value).toLocaleString("zh-CN");
+
 function Failure({ error }: { error: unknown }) {
   return (
-    <div role="alert" className="rounded-md bg-status-danger-soft p-3 text-xs text-status-danger">
+    <div
+      role="alert"
+      className="border-s-2 border-status-danger bg-status-danger-soft px-3 py-2 text-xs text-status-danger"
+    >
       <CopyableError message={error instanceof Error ? error.message : "操作失败，请重试"} />
     </div>
   );
 }
+
 function Counts({ batch }: { batch: ReviewBatch }) {
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
-      {[
-        ["固定成员", batch.total],
-        ["可复核", batch.actionable_count],
-        ["已复核", batch.summary.applied_count ?? 0],
-        [
-          "冲突 / 阻止",
-          `${batch.summary.conflict_count ?? 0} / ${batch.summary.blocked_count ?? 0}`,
-        ],
-      ].map(([label, value]) => (
-        <div key={String(label)}>
-          <dt className="text-xs text-muted-foreground">{String(label)}</dt>
-          <dd className="mt-1 font-medium tabular-nums">{String(value)}</dd>
-        </div>
-      ))}
-    </dl>
+    <StatStrip className="mb-0 lg:grid-cols-4">
+      <StatCard label="固定成员" value={batch.total} />
+      <StatCard label="可复核" value={batch.actionable_count} />
+      <StatCard label="已复核" value={Number(batch.summary.applied_count ?? 0)} />
+      <StatCard
+        label="冲突 / 阻止"
+        value={`${Number(batch.summary.conflict_count ?? 0)} / ${Number(batch.summary.blocked_count ?? 0)}`}
+      />
+    </StatStrip>
+  );
+}
+
+export function useQualityBulkReviewHistory(datasetId: string, runId: string) {
+  const history = useReviewBatches(datasetId, runId, 10);
+  const items = useMemo(
+    () => history.data?.pages.flatMap((p) => p.items) ?? [],
+    [history.data?.pages],
+  );
+  const total = history.data?.pages[0]?.total ?? null;
+  return { history, items, total };
+}
+
+export function DatasetQualityBulkReviewHistory({
+  datasetId,
+  runId,
+  onSelectBatch,
+}: {
+  datasetId: string;
+  runId: string;
+  onSelectBatch: (batchId: string, triggerEl: HTMLElement) => void;
+}) {
+  const { history, items, total } = useQualityBulkReviewHistory(datasetId, runId);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { sentinelRef, handleVisibleRange, triggerNextPage } = useVirtualInfiniteList({
+    itemCount: items.length,
+    estimateSize: 48,
+    hasNextPage: Boolean(history.hasNextPage),
+    isFetchingNextPage: history.isFetchingNextPage,
+    isFetchNextPageError: history.isFetchNextPageError,
+    fetchNextPage: () => history.fetchNextPage(),
+    resetKey: `${datasetId}|${runId}|bulk-history`,
+    scrollElementRef: scrollRef,
+    enabled: !history.isLoading,
+  });
+
+  if (history.error && !items.length) return <Failure error={history.error} />;
+
+  return (
+    <div
+      role="region"
+      aria-label="批量复核历史"
+      tabIndex={0}
+      className={cn(listStyles.pane, "border-t border-border")}
+    >
+      <VirtualTableViewport
+        items={items}
+        getItemKey={(row) => row.id}
+        columnCount={5}
+        estimateSize={48}
+        tableAriaLabel="批量复核历史"
+        tableAriaBusy={history.isLoading || history.isFetchingNextPage}
+        className={cn(listStyles.viewport, "overflow-x-auto")}
+        tableClassName={cn(listStyles.table, "min-w-[640px]")}
+        scrollElementRef={scrollRef}
+        sentinelRef={sentinelRef}
+        onVisibleRangeChange={handleVisibleRange}
+        header={
+          <tr>
+            <th scope="col">创建时间</th>
+            <th scope="col">决定</th>
+            <th scope="col" className="text-end">
+              固定成员
+            </th>
+            <th scope="col">状态</th>
+            <th scope="col" className="text-end">
+              操作
+            </th>
+          </tr>
+        }
+        renderRow={(row) => {
+          const statusMeta = statuses[row.status] ?? {
+            label: row.status,
+            variant: "outline" as const,
+          };
+          return (
+            <tr key={row.id}>
+              <td className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                <time dateTime={row.created_at}>{formatDateTimeZh(row.created_at)}</time>
+              </td>
+              <td className="whitespace-nowrap">
+                <Badge variant={decisionVariants[row.decision] ?? "outline"}>
+                  {decisions[row.decision] ?? row.decision}
+                </Badge>
+              </td>
+              <td className={listStyles.numericCell}>{row.total.toLocaleString()}</td>
+              <td className="whitespace-nowrap">
+                <Badge variant={statusMeta.variant} dot>
+                  {statusMeta.label}
+                </Badge>
+              </td>
+              <td className="whitespace-nowrap text-end">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={(e) => onSelectBatch(row.id, e.currentTarget)}
+                >
+                  查看记录
+                </Button>
+              </td>
+            </tr>
+          );
+        }}
+        empty={
+          history.isLoading ? (
+            <tr>
+              <td colSpan={5} className={listStyles.empty}>
+                <span role="status">正在加载批量复核历史…</span>
+              </td>
+            </tr>
+          ) : (
+            <tr>
+              <td colSpan={5} className={listStyles.empty}>
+                当前检测轮次暂无批量复核记录。可在「检测结果」中勾选结果或直接发起批量复核。
+              </td>
+            </tr>
+          )
+        }
+        footer={
+          <VirtualListFooter
+            loadedCount={items.length}
+            total={total}
+            hasNextPage={Boolean(history.hasNextPage)}
+            isFetchingNextPage={history.isFetchingNextPage}
+            isFetchNextPageError={history.isFetchNextPageError}
+            onRetryNextPage={() => void history.fetchNextPage()}
+            onLoadMore={triggerNextPage}
+            loadMoreLabel="加载更多复核历史"
+          />
+        }
+      />
+    </div>
   );
 }
 
@@ -88,6 +227,9 @@ export function DatasetQualityBulkReview({
   clearSelection,
   query,
   context,
+  openRequest,
+  onOpenHandled,
+  externalTriggerRef,
 }: {
   datasetId: string;
   run: QualityRun;
@@ -95,17 +237,19 @@ export function DatasetQualityBulkReview({
   clearSelection: () => void;
   query: ReviewPreview["query"];
   context: string;
+  openRequest: number;
+  onOpenHandled: () => void;
+  externalTriggerRef: React.RefObject<HTMLElement | null>;
 }) {
+  const scopeId = useId();
+  const decisionId = useId();
+  const noteId = useId();
+  const noteErrorId = useId();
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const owner = useDatasetOwner();
   const client = useQueryClient();
   const [url, setUrl] = useSearchParams();
   const batchId = url.get("quality_batch");
-  const history = useReviewBatches(datasetId, run.id, 10);
-  const historyItems = useMemo(
-    () => history.data?.pages.flatMap((p) => p.items) ?? [],
-    [history.data?.pages],
-  );
-  const historyTotal = history.data?.pages[0]?.total ?? null;
   const detail = useReviewBatch(datasetId, run.id, batchId);
   const members = useReviewMembers(datasetId, run.id, detail.data, 20);
   const memberItems = useMemo(
@@ -117,6 +261,7 @@ export function DatasetQualityBulkReview({
   const [scope, setScope] = useState<"selected" | "filtered">("filtered");
   const [decision, setDecision] = useState<"open" | "confirmed" | "dismissed">("confirmed");
   const [note, setNote] = useState("");
+  const [noteError, setNoteError] = useState("");
   const [preview, setPreview] = useState<ReviewBatch | null>(null);
   const previewMembers = useReviewMembers(datasetId, run.id, preview ?? undefined, 20);
   const previewMemberItems = useMemo(
@@ -124,22 +269,6 @@ export function DatasetQualityBulkReview({
     [previewMembers.data?.pages],
   );
   const previewMemberTotal = previewMembers.data?.pages[0]?.total ?? null;
-  const historyScrollRef = useRef<HTMLDivElement | null>(null);
-  const {
-    sentinelRef: historySentinelRef,
-    handleVisibleRange: handleHistoryVisibleRange,
-    triggerNextPage: triggerHistoryNextPage,
-  } = useVirtualInfiniteList({
-    itemCount: historyItems.length,
-    estimateSize: 48,
-    hasNextPage: Boolean(history.hasNextPage),
-    isFetchingNextPage: history.isFetchingNextPage,
-    isFetchNextPageError: history.isFetchNextPageError,
-    fetchNextPage: () => history.fetchNextPage(),
-    resetKey: `${datasetId}|${run.id}|bulk-history`,
-    scrollElementRef: historyScrollRef,
-    enabled: !history.isLoading,
-  });
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const {
     sentinelRef: previewSentinelRef,
@@ -176,11 +305,11 @@ export function DatasetQualityBulkReview({
   const [error, setError] = useState<unknown>(null);
   const [job, setJob] = useState<string | null>(null);
   const [clock, setClock] = useState(Date.now());
-  const trigger = useRef<HTMLElement | null>(null);
   const alive = useRef(true);
   const operation = useRef(0);
   const contextRef = useRef(`${context}/${batchId ?? ""}`);
   contextRef.current = `${context}/${batchId ?? ""}`;
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -191,6 +320,7 @@ export function DatasetQualityBulkReview({
     operation.current++;
     setForm(null);
     setPreview(null);
+    setNoteError("");
     setError(null);
     setPending(false);
     setJob(null);
@@ -212,6 +342,20 @@ export function DatasetQualityBulkReview({
     }
   }, [client, datasetId, detail.data]);
 
+  const active = ["pending", "running"].includes(run.status);
+
+  useEffect(() => {
+    if (!openRequest || active) return;
+    setScope(selectedIds.length ? "selected" : "filtered");
+    setDecision("confirmed");
+    setNote("");
+    setNoteError("");
+    setPreview(null);
+    setError(null);
+    setForm({ ids: [...selectedIds], query: { ...query } });
+    onOpenHandled();
+  }, [active, onOpenHandled, openRequest, query, selectedIds]);
+
   function patchBatch(id: string | null) {
     setUrl((previous) => {
       const next = new URLSearchParams(previous);
@@ -226,6 +370,7 @@ export function DatasetQualityBulkReview({
     setPending(false);
     setForm(null);
     setPreview(null);
+    setNoteError("");
     setError(null);
   }
   function edit() {
@@ -257,32 +402,43 @@ export function DatasetQualityBulkReview({
       if (current()) setPending(false);
     }
   }
-  function openBulkReviewModal(triggerElement: HTMLElement) {
-    trigger.current = triggerElement;
-    setScope(selectedIds.length ? "selected" : "filtered");
-    setDecision("confirmed");
-    setNote("");
-    setPreview(null);
-    setError(null);
-    setForm({ ids: [...selectedIds], query: { ...query } });
+
+  function handleGeneratePreview() {
+    if (!form) return;
+    if (!note.trim()) {
+      setNoteError("请填写复核原因");
+      noteInputRef.current?.focus();
+      return;
+    }
+    if (scope === "selected" && !form.ids.length) {
+      setError(new Error("当前没有已勾选的样本，请切换为「全部筛选结果」或返回勾选样本。"));
+      return;
+    }
+    setNoteError("");
+    const body: ReviewPreview = {
+      scope,
+      state: decision,
+      note: note.trim(),
+      query: form.query,
+      result_ids: scope === "selected" ? form.ids : [],
+    };
+    void perform(
+      () => api.preview(datasetId, run.id, body),
+      (value) => {
+        setPreview(value);
+        setClock(Date.now());
+      },
+    );
   }
-  const active = ["pending", "running"].includes(run.status);
+
   const expired = !!preview && new Date(preview.expires_at).getTime() <= clock;
   const batch = detail.data;
+  const batchStatusMeta = batch
+    ? (statuses[batch.status] ?? { label: batch.status, variant: "outline" as const })
+    : null;
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          size="sm"
-          variant="default"
-          disabled={active || pending}
-          onClick={(e) => openBulkReviewModal(e.currentTarget)}
-        >
-          批量复核
-        </Button>
-        <p className="text-xs text-muted-foreground">最多勾选 200 项，也可复核全部筛选结果</p>
-        {active && <p className="text-xs text-muted-foreground">检测停止后可生成批量预览。</p>}
-      </div>
       <SelectionBar
         placement="floating"
         count={selectedIds.length}
@@ -295,86 +451,38 @@ export function DatasetQualityBulkReview({
           size="sm"
           variant="primary"
           disabled={active || pending}
-          onClick={(e) => openBulkReviewModal(e.currentTarget)}
+          onClick={(e) => {
+            externalTriggerRef.current = e.currentTarget;
+            setScope("selected");
+            setDecision("confirmed");
+            setNote("");
+            setNoteError("");
+            setPreview(null);
+            setError(null);
+            setForm({ ids: [...selectedIds], query: { ...query } });
+          }}
         >
           批量复核已选
         </Button>
       </SelectionBar>
-      {!!history.error && <Failure error={history.error} />}
+
       {!!(error && !form && !batchId) && <Failure error={error} />}
-      {!!historyItems.length && (
-        <details className={listStyles.surface}>
-          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-            批量复核历史 · {historyTotal ?? historyItems.length} 条
-          </summary>
-          <VirtualTableViewport
-            items={historyItems}
-            getItemKey={(row) => row.id}
-            columnCount={5}
-            estimateSize={48}
-            className="max-h-72 overflow-x-auto"
-            tableClassName={listStyles.table}
-            scrollElementRef={historyScrollRef}
-            sentinelRef={historySentinelRef}
-            onVisibleRangeChange={handleHistoryVisibleRange}
-            header={
-              <tr>
-                <th>创建时间</th>
-                <th>决定</th>
-                <th>固定成员</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            }
-            renderRow={(row) => (
-              <tr key={row.id}>
-                <td className="whitespace-nowrap">{date(row.created_at)}</td>
-                <td>{decisions[row.decision]}</td>
-                <td>{row.total}</td>
-                <td>{statuses[row.status] ?? row.status}</td>
-                <td>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      trigger.current = e.currentTarget;
-                      setError(null);
-                      patchBatch(row.id);
-                    }}
-                  >
-                    查看记录
-                  </Button>
-                </td>
-              </tr>
-            )}
-            footer={
-              <VirtualListFooter
-                loadedCount={historyItems.length}
-                total={historyTotal}
-                hasNextPage={Boolean(history.hasNextPage)}
-                isFetchingNextPage={history.isFetchingNextPage}
-                isFetchNextPageError={history.isFetchNextPageError}
-                onRetryNextPage={() => void history.fetchNextPage()}
-                onLoadMore={triggerHistoryNextPage}
-                loadMoreLabel="加载更多复核历史"
-              />
-            }
-          />
-        </details>
-      )}
+
       <Modal
         open={!!form}
         onClose={closeForm}
         title="批量复核 · 固定范围"
         width={680}
-        returnFocusRef={trigger}
+        returnFocusRef={externalTriggerRef}
         footer={
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={closeForm}>
+            <Button size="sm" variant="ghost" onClick={closeForm}>
               关闭
             </Button>
             {preview ? (
               <Button
+                size="sm"
+                variant="primary"
                 disabled={pending || expired || !preview.actionable_count}
                 onClick={() => {
                   const frozen = preview;
@@ -392,24 +500,10 @@ export function DatasetQualityBulkReview({
               </Button>
             ) : (
               <Button
-                disabled={pending || !note.trim() || (scope === "selected" && !form?.ids.length)}
-                onClick={() => {
-                  if (!form) return;
-                  const body: ReviewPreview = {
-                    scope,
-                    state: decision,
-                    note: note.trim(),
-                    query: form.query,
-                    result_ids: scope === "selected" ? form.ids : [],
-                  };
-                  void perform(
-                    () => api.preview(datasetId, run.id, body),
-                    (value) => {
-                      setPreview(value);
-                      setClock(Date.now());
-                    },
-                  );
-                }}
+                size="sm"
+                variant="primary"
+                disabled={pending}
+                onClick={handleGeneratePreview}
               >
                 {pending ? "正在生成…" : "生成影响预览"}
               </Button>
@@ -419,16 +513,18 @@ export function DatasetQualityBulkReview({
       >
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            先固定本轮质量证据，再确认复核。已变化的复核修订会跳过并记录冲突。此操作只更新复核决定与原因。
+            先固定本轮质量证据，再确认复核。已变化的复核修订会跳过并记录冲突；此操作仅更新复核决定与原因。
           </p>
-          <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-            选择范围
-            <select
-              className={input}
+          <div className="space-y-1.5">
+            <label htmlFor={scopeId} className="block text-xs font-medium text-muted-foreground">
+              选择范围
+            </label>
+            <NativeSelect
+              id={scopeId}
               value={scope}
               disabled={pending}
-              aria-label="选择范围"
               aria-describedby="bulk-scope-hint"
+              wrapperClassName="w-full"
               onChange={(e) => {
                 setScope(e.target.value as typeof scope);
                 edit();
@@ -436,19 +532,23 @@ export function DatasetQualityBulkReview({
             >
               {!!form?.ids.length && <option value="selected">已勾选的结果</option>}
               <option value="filtered">全部筛选结果</option>
-            </select>
-            <span id="bulk-scope-hint" className="leading-relaxed">
+            </NativeSelect>
+            <p id="bulk-scope-hint" className="text-xs leading-relaxed text-muted-foreground">
               {scope === "selected"
                 ? `固定已勾选的 ${form?.ids.length ?? 0} 项，包含其他分页的勾选。`
                 : "固定当前筛选命中的所有结果，包含其他分页；上限 10000 项。"}
-            </span>
-          </label>
-          <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-            复核决定
-            <select
-              className={input}
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor={decisionId} className="block text-xs font-medium text-muted-foreground">
+              复核决定
+            </label>
+            <NativeSelect
+              id={decisionId}
               value={decision}
               disabled={pending}
+              wrapperClassName="w-full"
               onChange={(e) => {
                 setDecision(e.target.value as typeof decision);
                 edit();
@@ -459,34 +559,58 @@ export function DatasetQualityBulkReview({
                   {label}
                 </option>
               ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-            复核原因
+            </NativeSelect>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor={noteId} className="block text-xs font-medium text-muted-foreground">
+              复核原因
+            </label>
             <textarea
-              className={input}
+              ref={noteInputRef}
+              id={noteId}
+              className={textareaClass}
               rows={3}
               maxLength={2000}
               disabled={pending}
               value={note}
               onChange={(e) => {
                 setNote(e.target.value);
+                if (noteError) setNoteError("");
                 edit();
               }}
-              aria-label="复核原因"
-              aria-describedby="bulk-note-hint"
+              aria-invalid={Boolean(noteError) || undefined}
+              aria-describedby={noteError ? `${noteErrorId} bulk-note-hint` : "bulk-note-hint"}
             />
-            <span id="bulk-note-hint">必填。每个成功处理的成员都会保留此原因和独立审计记录。</span>
-          </label>
+            {noteError && (
+              <p id={noteErrorId} role="alert" className="text-xs text-status-danger">
+                {noteError}
+              </p>
+            )}
+            <p id="bulk-note-hint" className="text-xs text-muted-foreground">
+              必填。每个成功处理的成员都会保留此原因和独立审计记录。
+            </p>
+          </div>
+
           {preview && (
             <section
               aria-label="固定范围影响预览"
-              className="space-y-3 rounded-lg border border-border bg-muted/30 p-4"
+              className="space-y-3 border-t border-border pt-4"
             >
-              <h3 className="text-sm font-medium">固定范围影响预览</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">固定范围影响预览</h3>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => setPreview(null)}
+                >
+                  重新生成预览
+                </Button>
+              </div>
               <Counts batch={preview} />
-              <p className="text-xs text-muted-foreground">
-                {decisions[preview.decision]} · 预览有效至 {date(preview.expires_at)}
+              <p className="text-xs tabular-nums text-muted-foreground">
+                {decisions[preview.decision]} · 预览有效至 {formatDateTimeZh(preview.expires_at)}
               </p>
               {!!preview.historical_count && (
                 <p className="text-xs leading-relaxed text-status-caution">
@@ -505,7 +629,9 @@ export function DatasetQualityBulkReview({
                 </p>
               )}
               <details>
-                <summary className="cursor-pointer py-2 text-sm">查看固定名单</summary>
+                <summary className="cursor-pointer py-1.5 text-sm font-medium text-foreground">
+                  查看固定名单
+                </summary>
                 {!!previewMembers.error && <Failure error={previewMembers.error} />}
                 {previewMembers.isLoading && (
                   <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
@@ -517,16 +643,18 @@ export function DatasetQualityBulkReview({
                   getItemKey={(member) => member.id}
                   columnCount={3}
                   estimateSize={44}
-                  className="max-h-60 overflow-x-auto"
+                  className="mt-2 max-h-60 overflow-x-auto border-t border-border"
                   tableClassName={listStyles.table}
                   scrollElementRef={previewScrollRef}
                   sentinelRef={previewSentinelRef}
                   onVisibleRangeChange={handlePreviewVisibleRange}
                   header={
                     <tr>
-                      <th>固定样本</th>
-                      <th>预期复核修订</th>
-                      <th>可处理性</th>
+                      <th scope="col">固定样本</th>
+                      <th scope="col" className="text-end">
+                        预期复核修订
+                      </th>
+                      <th scope="col">可处理性</th>
                     </tr>
                   }
                   renderRow={(member) => (
@@ -534,7 +662,9 @@ export function DatasetQualityBulkReview({
                       <td className="max-w-64 break-all">
                         {String(member.snapshot.file_name ?? "历史样本")}
                       </td>
-                      <td>{String(member.snapshot.review_revision ?? 0)}</td>
+                      <td className={listStyles.numericCell}>
+                        {String(member.snapshot.review_revision ?? 0)}
+                      </td>
                       <td>
                         {member.state === "blocked" ? "检测未完成，将跳过" : "按固定证据检查"}
                       </td>
@@ -554,14 +684,12 @@ export function DatasetQualityBulkReview({
                   }
                 />
               </details>
-              <Button size="sm" variant="ghost" disabled={pending} onClick={() => setPreview(null)}>
-                重新生成预览
-              </Button>
             </section>
           )}
           {!!error && <Failure error={error} />}
         </div>
       </Modal>
+
       <Modal
         open={!!batchId}
         onClose={() => {
@@ -572,7 +700,7 @@ export function DatasetQualityBulkReview({
         }}
         title="批量复核记录"
         width={880}
-        returnFocusRef={trigger}
+        returnFocusRef={externalTriggerRef}
       >
         <div className="space-y-4">
           {!!(detail.error || members.error || error) && (
@@ -583,15 +711,20 @@ export function DatasetQualityBulkReview({
               正在加载固定范围…
             </p>
           )}
-          {batch && (
+          {batch && batchStatusMeta && (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium">
-                    {statuses[batch.status] ?? batch.status} · {decisions[batch.decision]}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {date(batch.created_at)} · 已处理 {batch.processed} / {batch.total}
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={batchStatusMeta.variant} dot>
+                      {batchStatusMeta.label}
+                    </Badge>
+                    <Badge variant={decisionVariants[batch.decision] ?? "outline"}>
+                      {decisions[batch.decision] ?? batch.decision}
+                    </Badge>
+                  </div>
+                  <p className="text-xs tabular-nums text-muted-foreground">
+                    {formatDateTimeZh(batch.created_at)} · 已处理 {batch.processed} / {batch.total}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -603,7 +736,6 @@ export function DatasetQualityBulkReview({
                   {reviewBatchActive(batch) && batch.async_job_id && (
                     <Button
                       size="sm"
-                      variant="default"
                       disabled={pending}
                       onClick={() => {
                         void perform(() => asyncJobsApi.cancel(batch.async_job_id!));
@@ -616,6 +748,7 @@ export function DatasetQualityBulkReview({
                     batch.processed < batch.total && (
                       <Button
                         size="sm"
+                        variant="primary"
                         disabled={pending}
                         onClick={() => {
                           void perform(() => api.resume(datasetId, run.id, batch.id));
@@ -648,22 +781,24 @@ export function DatasetQualityBulkReview({
                   包含 {batch.historical_count} 项历史证据，决定不会转移到新内容。
                 </p>
               )}
-              <div className={listStyles.surface}>
+              <div className="border-t border-border">
                 <VirtualTableViewport
                   items={memberItems}
                   getItemKey={(member) => member.id}
                   columnCount={3}
                   estimateSize={56}
                   className="max-h-80 overflow-x-auto"
-                  tableClassName={`${listStyles.table} min-w-xl`}
+                  tableClassName={cn(listStyles.table, "min-w-xl")}
                   scrollElementRef={membersScrollRef}
                   sentinelRef={membersSentinelRef}
                   onVisibleRangeChange={handleMembersVisibleRange}
                   header={
                     <tr>
-                      <th>固定样本</th>
-                      <th>处理结果</th>
-                      <th>复核修订</th>
+                      <th scope="col">固定样本</th>
+                      <th scope="col">处理结果</th>
+                      <th scope="col" className="text-end">
+                        复核修订
+                      </th>
                     </tr>
                   }
                   renderRow={(member) => (
@@ -672,12 +807,12 @@ export function DatasetQualityBulkReview({
                         <p className="max-w-64 break-all">
                           {String(member.snapshot.file_name ?? "历史样本")}
                         </p>
-                        <p className="mt-1 text-xs text-muted-foreground">
+                        <p className="mt-0.5 text-xs text-muted-foreground">
                           {member.snapshot.historical === true ? "历史证据" : "预览固定证据"}
                         </p>
                       </td>
                       <td>{outcomes[member.state] ?? member.state}</td>
-                      <td className="tabular-nums">
+                      <td className={listStyles.numericCell}>
                         {String(member.snapshot.review_revision ?? 0)} →{" "}
                         {member.applied_revision ?? "—"}
                       </td>

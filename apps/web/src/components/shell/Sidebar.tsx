@@ -19,7 +19,6 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useElementStyle } from "@/components/ui/useElementStyle";
 import { useAdminStats } from "@/hooks/useDashboard";
-import { useDataset } from "@/hooks/useDatasets";
 import { useFailedPredictions } from "@/hooks/useFailedPredictions";
 import { useIsProjectOwner } from "@/hooks/useIsProjectOwner";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -56,6 +55,10 @@ const ProjectContextNav = lazy(() =>
   import("./ProjectContextNav").then((module) => ({ default: module.ProjectContextNav })),
 );
 
+const DatasetContextNav = lazy(() =>
+  import("./DatasetContextNav").then((module) => ({ default: module.DatasetContextNav })),
+);
+
 const RAIL_ITEM_DESKTOP =
   "sc-press relative flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -67,12 +70,6 @@ const RAIL_ACTIVE_DESKTOP =
 
 const RAIL_ACTIVE_DRAWER =
   "bg-selected text-foreground before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground";
-
-const DATASET_TYPE_LABELS: Record<string, string> = {
-  image: "图像",
-  video: "视频",
-  point_cloud: "点云",
-};
 
 type BrowsedTarget = NavSection["id"] | "settings";
 
@@ -215,21 +212,6 @@ function RailDrawerButton({
   );
 }
 
-function DatasetContextHeader({ datasetId }: { datasetId: string }) {
-  const { data } = useDataset(datasetId);
-  if (!data) return null;
-  const typeLabel = DATASET_TYPE_LABELS[data.data_type] ?? data.data_type;
-  return (
-    <div className="px-5 pt-0.5 pb-2">
-      <bdi className="block truncate text-xs font-medium text-foreground">{data.name}</bdi>
-      <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
-        {data.file_count.toLocaleString()} 样本 · {typeLabel}
-      </p>
-      <div aria-hidden="true" className="mt-2.5 h-px bg-border/60" />
-    </div>
-  );
-}
-
 function ProjectShortcut({
   project,
   rtl,
@@ -322,14 +304,12 @@ function WorkspaceProjects({ rtl, onDismiss }: { rtl: boolean; onDismiss?: () =>
 function SidebarPanelTree({
   title,
   items,
-  datasetId,
   showWorkspaceProjects,
   rtl,
   onDismiss,
 }: {
   title: string;
   items: ReturnType<typeof buildSectionTreeItems>;
-  datasetId?: string;
   showWorkspaceProjects?: boolean;
   rtl: boolean;
   onDismiss?: () => void;
@@ -345,15 +325,7 @@ function SidebarPanelTree({
       >
         <div className="flex items-center justify-between gap-2 px-5 pt-3.5 pb-1.5">
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-          {datasetId && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="size-1.5 rounded-full bg-status-positive" aria-hidden="true" />
-              上下文
-            </span>
-          )}
         </div>
-
-        {datasetId && <DatasetContextHeader datasetId={datasetId} />}
 
         <div className="px-3 pt-1">
           <SidebarTreeNav
@@ -393,7 +365,7 @@ export function Sidebar({
   const drawer = onDismiss !== undefined;
   const location = useLocation();
   const projectRoute = useMatch("/projects/:id/*");
-  const datasetRoute = useMatch("/datasets/:datasetId");
+  const datasetRoute = useMatch("/datasets/:datasetId/*");
   const fallbackPanelId = useId();
   const panelId = sharedPanelId ?? fallbackPanelId;
   const [browsedState, setBrowsedState] = useState<{
@@ -421,8 +393,17 @@ export function Sidebar({
         allowedPages,
         sections,
         projectId: projectRoute?.params.id,
+        datasetId: datasetRoute?.params.datasetId,
       }),
-    [allowedPages, location.pathname, location.search, projectRoute?.params.id, role, sections],
+    [
+      allowedPages,
+      datasetRoute?.params.datasetId,
+      location.pathname,
+      location.search,
+      projectRoute?.params.id,
+      role,
+      sections,
+    ],
   );
   const browsedSection =
     drawer && browsed && browsed !== "settings"
@@ -452,11 +433,13 @@ export function Sidebar({
         ? browsedSection.id
         : routePanel.kind === "project"
           ? "workspace"
-          : routePanel.kind === "system"
-            ? "settings"
-            : routePanel.kind === "section"
-              ? routePanel.section.id
-              : null;
+          : routePanel.kind === "dataset"
+            ? "assets"
+            : routePanel.kind === "system"
+              ? "settings"
+              : routePanel.kind === "section"
+                ? routePanel.section.id
+                : null;
   const sidebarRef = useElementStyle<HTMLElement>({
     width: drawer ? "100%" : SIDEBAR_COLLAPSED + (collapsed ? 0 : width),
   });
@@ -470,10 +453,6 @@ export function Sidebar({
   const adminStatsQ = useAdminStats(showAi && role === "super_admin");
   const preAnnotatedTotal =
     role === "super_admin" ? (adminStatsQ.data?.pre_annotated_batches ?? 0) : 0;
-  const activeDatasetId =
-    panel.kind === "section" && panel.section.id === "assets"
-      ? datasetRoute?.params.datasetId
-      : undefined;
 
   const sectionTreeItems = useMemo(
     () =>
@@ -486,19 +465,9 @@ export function Sidebar({
             reviewCount,
             preAnnotatedTotal,
             failedTotal,
-            datasetId: activeDatasetId,
           })
         : [],
-    [
-      activeDatasetId,
-      failedTotal,
-      location.pathname,
-      location.search,
-      panel,
-      preAnnotatedTotal,
-      reviewCount,
-      role,
-    ],
+    [failedTotal, location.pathname, location.search, panel, preAnnotatedTotal, reviewCount, role],
   );
 
   const systemTreeItems = useMemo(
@@ -558,6 +527,25 @@ export function Sidebar({
             />
           </Suspense>
         </ScrollArea>
+      ) : panel.kind === "dataset" ? (
+        <ScrollArea
+          as="div"
+          className="h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-4"
+        >
+          <Suspense
+            fallback={
+              <p role="status" className="p-4 text-xs text-muted-foreground">
+                正在加载数据集导航…
+              </p>
+            }
+          >
+            <DatasetContextNav
+              key={panel.datasetId}
+              datasetId={panel.datasetId}
+              onDismiss={onDismiss}
+            />
+          </Suspense>
+        </ScrollArea>
       ) : panel.kind === "system" ? (
         <SidebarPanelTree
           key="panel-system"
@@ -571,7 +559,6 @@ export function Sidebar({
           key={`panel-${panel.section.id}`}
           title={panel.section.label}
           items={sectionTreeItems}
-          datasetId={activeDatasetId}
           showWorkspaceProjects={panel.section.id === "workspace"}
           rtl={rtl}
           onDismiss={onDismiss}

@@ -151,7 +151,13 @@ function LifecycleOwner({ dataset, onApplied }: Props) {
   };
   return (
     <div className="min-w-0">
-      <Button ref={trigger} disabled={busy || denied} onClick={() => void preview()}>
+      <Button
+        ref={trigger}
+        size="sm"
+        variant={operation === "archive" ? "danger" : "default"}
+        disabled={busy || denied}
+        onClick={() => void preview()}
+      >
         {busy && !review ? "正在预览…" : `${action}数据集`}
       </Button>
       {!review && error && (
@@ -176,7 +182,7 @@ function LifecycleOwner({ dataset, onApplied }: Props) {
               重新预览
             </Button>
             <Button
-              variant="primary"
+              variant={operation === "archive" ? "danger" : "primary"}
               size="sm"
               disabled={busy || stale || expired}
               onClick={() => void apply()}
