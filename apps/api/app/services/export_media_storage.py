@@ -8,10 +8,15 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import cache
 import hashlib
+import http.client
 import json
+import logging
 import os
 import re
+import socket
+import ssl
 import stat
 import time
 from urllib.parse import urlsplit
@@ -25,6 +30,8 @@ from app.services.storage_access import (
     failure_unsettled,
     mark_unsettled,
 )
+
+log = logging.getLogger(__name__)
 
 LEGACY_LOCATION_ID = uuid.uuid5(uuid.NAMESPACE_URL, "aap:platform-storage:legacy")
 MAX_OBJECT_BYTES = 256 * 1024**2
@@ -40,6 +47,14 @@ _UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _PREFIX = re.compile(r"lidar-export-media/objects/" + _UUID + "/")
 _RELATIVE = re.compile(_UUID + r"\.bin")
 _SHA = re.compile(r"[0-9a-f]{64}")
+_S3_ERROR_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_S3_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_S3_HOST_ID_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_S3_HOST_ID_BASE64 = re.compile(
+    r"(?:[A-Za-z0-9+/]{4}){1,63}"
+    r"(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})\Z"
+)
+_SAFE_EXCEPTION_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}\Z")
 _FIELDS = frozenset(
     {
         "schema",
@@ -385,12 +400,370 @@ def _expected(record, owner, relative):
     )
 
 
+def _raw_response_error_code(exc):
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return ""
+    error = response.get("Error")
+    if not isinstance(error, dict):
+        return ""
+    code = error.get("Code")
+    if isinstance(code, str):
+        return code
+    if type(code) is int:
+        return str(code)
+    return ""
+
+
+def _header_value(headers, target_lower):
+    if not isinstance(headers, dict):
+        return None
+    for key, value in headers.items():
+        if isinstance(key, str) and key.lower() == target_lower:
+            return value
+    return None
+
+
+def _first_present(*values):
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _sanitize_token(value, pattern):
+    if isinstance(value, str) and pattern.fullmatch(value) is not None:
+        return value
+    return None
+
+
+def _sanitize_host_id(value):
+    if not isinstance(value, str):
+        return None
+    if _S3_HOST_ID_TOKEN.fullmatch(value) is not None:
+        return value
+    if _S3_HOST_ID_BASE64.fullmatch(value) is not None and (
+        len(value) >= 16 or "+" in value or value.endswith("=")
+    ):
+        return value
+    return None
+
+
+def _safe_exception_type(exc):
+    cls = type(exc)
+    module = cls.__module__
+    name = cls.__name__
+    raw = name if not module or module == "builtins" else f"{module}.{name}"
+    return raw if _SAFE_EXCEPTION_TYPE.fullmatch(raw) is not None else "Exception"
+
+
+@cache
+def _put_error_types():
+    from botocore import exceptions as botocore_exc
+    import httpcore
+    import httpx
+    from urllib3 import exceptions as urllib3_exc
+
+    worker_timeout = ()
+    try:
+        from billiard import exceptions as billiard_exc
+
+        worker_timeout = (
+            *worker_timeout,
+            billiard_exc.SoftTimeLimitExceeded,
+            billiard_exc.TimeLimitExceeded,
+        )
+    except ImportError:
+        pass
+    try:
+        from celery import exceptions as celery_exc
+
+        for candidate in (
+            celery_exc.SoftTimeLimitExceeded,
+            celery_exc.TimeLimitExceeded,
+        ):
+            if candidate not in worker_timeout:
+                worker_timeout = (*worker_timeout, candidate)
+    except ImportError:
+        pass
+    return {
+        "client_error": botocore_exc.ClientError,
+        "botocore_error": botocore_exc.BotoCoreError,
+        "max_retry_error": urllib3_exc.MaxRetryError,
+        "urllib3_connect_timeout": urllib3_exc.ConnectTimeoutError,
+        "urllib3_timeout": urllib3_exc.TimeoutError,
+        "urllib3_new_connection": urllib3_exc.NewConnectionError,
+        "worker_timeout": worker_timeout,
+        "connect_timeout": (
+            botocore_exc.ConnectTimeoutError,
+            httpx.ConnectTimeout,
+            httpcore.ConnectTimeout,
+        ),
+        "read_timeout": (
+            botocore_exc.ReadTimeoutError,
+            urllib3_exc.ReadTimeoutError,
+            httpx.ReadTimeout,
+            httpcore.ReadTimeout,
+        ),
+        "write_timeout": (httpx.WriteTimeout, httpcore.WriteTimeout),
+        "pool_timeout": (
+            httpx.PoolTimeout,
+            httpcore.PoolTimeout,
+            urllib3_exc.EmptyPoolError,
+        ),
+        "generic_timeout": (
+            TimeoutError,
+            httpx.TimeoutException,
+            httpcore.TimeoutException,
+        ),
+        "ssl_error": (botocore_exc.SSLError, urllib3_exc.SSLError, ssl.SSLError),
+        "generic_wrapper": (
+            botocore_exc.BotoCoreError,
+            urllib3_exc.HTTPError,
+            httpx.TransportError,
+            httpcore.NetworkError,
+            httpcore.ProtocolError,
+            http.client.HTTPException,
+            OSError,
+        ),
+        "endpoint_connection": (
+            botocore_exc.EndpointConnectionError,
+            botocore_exc.ProxyConnectionError,
+            urllib3_exc.NewConnectionError,
+            urllib3_exc.ProxyError,
+            httpx.ConnectError,
+            httpx.ProxyError,
+            httpcore.ConnectError,
+            httpcore.ProxyError,
+            ConnectionRefusedError,
+            socket.gaierror,
+        ),
+        "connection_interrupted": (
+            botocore_exc.ConnectionClosedError,
+            botocore_exc.IncompleteReadError,
+            botocore_exc.ResponseStreamingError,
+            urllib3_exc.ProtocolError,
+            urllib3_exc.IncompleteRead,
+            http.client.RemoteDisconnected,
+            http.client.IncompleteRead,
+            http.client.BadStatusLine,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            BrokenPipeError,
+            httpx.RemoteProtocolError,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpcore.RemoteProtocolError,
+            httpcore.ReadError,
+            httpcore.WriteError,
+        ),
+        "transport_error": (
+            botocore_exc.HTTPClientError,
+            botocore_exc.ConnectionError,
+            urllib3_exc.HTTPError,
+            httpx.TransportError,
+            httpcore.NetworkError,
+            httpcore.ProtocolError,
+            httpcore.ProxyError,
+            httpcore.UnsupportedProtocol,
+            httpcore.ConnectionNotAvailable,
+            http.client.HTTPException,
+            ConnectionError,
+            OSError,
+        ),
+    }
+
+
+def _timeout_or_ssl_kind(exc, types):
+    if isinstance(exc, types["connect_timeout"]) or (
+        isinstance(exc, types["urllib3_connect_timeout"])
+        and not isinstance(exc, types["urllib3_new_connection"])
+    ):
+        return "connect_timeout"
+    if isinstance(exc, types["read_timeout"]):
+        return "read_timeout"
+    if isinstance(exc, types["write_timeout"]):
+        return "write_timeout"
+    if isinstance(exc, types["pool_timeout"]):
+        return "pool_timeout"
+    if isinstance(exc, types["generic_timeout"]) or (
+        isinstance(exc, types["urllib3_timeout"])
+        and not isinstance(exc, types["urllib3_new_connection"])
+    ):
+        return "timeout"
+    if isinstance(exc, types["ssl_error"]):
+        return "ssl_error"
+    return None
+
+
+def _direct_causes(exc, types):
+    causes = []
+    if exc.__cause__ is not None:
+        causes.append(exc.__cause__)
+    elif exc.__context__ is not None and not exc.__suppress_context__:
+        causes.append(exc.__context__)
+    if isinstance(exc, types["botocore_error"]):
+        kwargs = getattr(exc, "kwargs", None)
+        wrapped = kwargs.get("error") if isinstance(kwargs, dict) else None
+        if isinstance(wrapped, BaseException) and wrapped not in causes:
+            causes.append(wrapped)
+    if isinstance(exc, types["max_retry_error"]):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, BaseException) and reason not in causes:
+            causes.append(reason)
+    return causes
+
+
+def _classify_put_failure(exc, *, has_server_response, raw_s3_code, http_status, types):
+    if has_server_response:
+        if raw_s3_code in {"412", "PreconditionFailed"} and http_status in {None, 412}:
+            return "s3_precondition_failed"
+        return "s3_error"
+    if (
+        isinstance(exc, ExportMediaStorageError)
+        and exc.code == "export_media_storage_redirect_denied"
+    ):
+        return "redirect_denied"
+    if types["worker_timeout"] and isinstance(exc, types["worker_timeout"]):
+        return "worker_timeout"
+    direct = _timeout_or_ssl_kind(exc, types)
+    if direct is not None:
+        return direct
+    if isinstance(exc, types["generic_wrapper"]):
+        for cause in _direct_causes(exc, types):
+            nested = _timeout_or_ssl_kind(cause, types)
+            if nested is not None:
+                return nested
+    if isinstance(exc, types["endpoint_connection"]):
+        return "endpoint_connection_error"
+    if isinstance(exc, types["connection_interrupted"]):
+        return "connection_interrupted"
+    if isinstance(exc, types["transport_error"]):
+        return "transport_error"
+    return "unexpected_error"
+
+
+def _put_failure_diagnostics(attempt, exc, duration_ms):
+    types = _put_error_types()
+    handle_id = getattr(getattr(attempt, "handle", None), "id", None)
+    if isinstance(handle_id, uuid.UUID):
+        attempt_id, attempt_id_source = str(handle_id), "accounting_mutation"
+    elif isinstance(handle_id, str) and _S3_REQUEST_ID.fullmatch(handle_id) is not None:
+        attempt_id, attempt_id_source = handle_id, "accounting_mutation"
+    else:
+        attempt_id, attempt_id_source = str(uuid.uuid4()), "ephemeral"
+
+    response = getattr(exc, "response", None)
+    response = response if isinstance(response, dict) else None
+    error = (
+        response.get("Error")
+        if response is not None and isinstance(response.get("Error"), dict)
+        else None
+    )
+    metadata = (
+        response.get("ResponseMetadata")
+        if response is not None and isinstance(response.get("ResponseMetadata"), dict)
+        else None
+    )
+    headers = (
+        metadata.get("HTTPHeaders")
+        if metadata is not None and isinstance(metadata.get("HTTPHeaders"), dict)
+        else None
+    )
+
+    raw_status = metadata.get("HTTPStatusCode") if metadata is not None else None
+    http_status = (
+        raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+    )
+    raw_s3_code = _raw_response_error_code(exc)
+    s3_error_code = _sanitize_token(raw_s3_code, _S3_ERROR_CODE)
+
+    raw_request_id = _first_present(
+        metadata.get("RequestId") if metadata is not None else None,
+        _header_value(headers, "x-amz-request-id"),
+        error.get("RequestId") if error is not None else None,
+    )
+    s3_request_id = _sanitize_token(raw_request_id, _S3_REQUEST_ID)
+
+    raw_host_id = _first_present(
+        metadata.get("HostId") if metadata is not None else None,
+        _header_value(headers, "x-amz-id-2"),
+        error.get("HostId") if error is not None else None,
+    )
+    s3_host_id = _sanitize_host_id(raw_host_id)
+
+    has_server_response = (
+        http_status is not None
+        or s3_error_code is not None
+        or s3_request_id is not None
+        or s3_host_id is not None
+        or (
+            isinstance(exc, types["client_error"])
+            and response is not None
+            and (bool(error) or bool(metadata))
+        )
+    )
+    failure_kind = _classify_put_failure(
+        exc,
+        has_server_response=has_server_response,
+        raw_s3_code=raw_s3_code,
+        http_status=http_status,
+        types=types,
+    )
+    server_outcome = (
+        "not_written" if failure_kind == "s3_precondition_failed" else "unknown"
+    )
+    safe_duration_ms = (
+        max(0, int(duration_ms))
+        if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool)
+        else 0
+    )
+    return {
+        "operation": "PutObject",
+        "attempt_id": attempt_id,
+        "attempt_id_source": attempt_id_source,
+        "duration_ms": safe_duration_ms,
+        "failure_kind": failure_kind,
+        "exception_type": _safe_exception_type(exc),
+        "has_server_response": has_server_response,
+        "http_status": http_status,
+        "s3_error_code": s3_error_code,
+        "s3_request_id": s3_request_id,
+        "s3_host_id": s3_host_id,
+        "server_outcome": server_outcome,
+    }
+
+
+def _log_put_failure(attempt, exc, duration_ms):
+    diagnostics = _put_failure_diagnostics(attempt, exc, duration_ms)
+    log.warning(
+        "Export media storage write failed "
+        "operation=%s attempt_id=%s attempt_id_source=%s duration_ms=%d "
+        "failure_kind=%s exception_type=%s has_server_response=%s "
+        "http_status=%s s3_error_code=%s s3_request_id=%s s3_host_id=%s "
+        "server_outcome=%s",
+        diagnostics["operation"],
+        diagnostics["attempt_id"],
+        diagnostics["attempt_id_source"],
+        diagnostics["duration_ms"],
+        diagnostics["failure_kind"],
+        diagnostics["exception_type"],
+        "true" if diagnostics["has_server_response"] else "false",
+        "none" if diagnostics["http_status"] is None else diagnostics["http_status"],
+        diagnostics["s3_error_code"] or "none",
+        diagnostics["s3_request_id"] or "none",
+        diagnostics["s3_host_id"] or "none",
+        diagnostics["server_outcome"],
+    )
+
+
 def _translate(exc):
     if isinstance(exc, BaseExceptionGroup):
         return exc
     if isinstance(exc, ExportMediaStorageError) and not failure_unsettled(exc):
         return exc
-    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+    code = _raw_response_error_code(exc)
     suffix = (
         "missing"
         if code in {"404", "NoSuchKey", "NoSuchVersion", "NotFound"}
@@ -698,6 +1071,7 @@ def write_object(
                 client,
                 key,
                 expected,
+                on_error=_log_put_failure,
                 Bucket=owner.bucket,
                 Key=key,
                 Body=stream,
