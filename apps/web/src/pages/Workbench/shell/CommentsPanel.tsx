@@ -918,6 +918,7 @@ export function CommentsPanel({
       {tab === "comments" && taskContext && (
         <div className="shrink-0">
           <DeferredFilterCombobox
+            testId="discussion-read-scope"
             label="评论阅读范围"
             placeholder="选择阅读范围"
             clearable={false}

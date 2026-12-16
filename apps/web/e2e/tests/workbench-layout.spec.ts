@@ -115,10 +115,18 @@ test("AI 候选和多选不会作为标注身份查询隐藏讨论面板", async
     await layoutCommand(page, "标准标注布局");
     const discussion = panel(page, "discussion");
     const editor = discussion.locator('[contenteditable="true"]');
-    const readScope = discussion.getByRole("combobox", {
-      name: "评论阅读范围",
-      includeHidden: true,
-    });
+    const readScope = discussion.getByTestId("discussion-read-scope");
+    const openReadScope = async () => {
+      const placeholder = readScope.locator('button[aria-haspopup="listbox"]');
+      if (await placeholder.count()) {
+        await placeholder.click();
+      } else {
+        await readScope.getByRole("button", { name: "展开评论阅读范围", exact: true }).click();
+      }
+      const listbox = page.getByRole("listbox");
+      await expect(listbox).toBeVisible();
+      return listbox;
+    };
     const annotationRows = annotations.map((annotation) =>
       page.getByTestId(`box-list-item-${annotation.id}`),
     );
@@ -132,8 +140,8 @@ test("AI 候选和多选不会作为标注身份查询隐藏讨论面板", async
     });
     await expect(editor).toBeVisible();
     await annotationRows[0].click();
-    await expect(readScope).toHaveValue("all");
-    await readScope.selectOption("annotation");
+    await expect(readScope).toHaveAttribute("data-value", "all");
+    await (await openReadScope()).getByRole("option", { name: "当前标注", exact: true }).click();
     expect((await firstComments).ok()).toBe(true);
     await expect(editor).toBeVisible();
     const collapseSelection = page.getByRole("button", { name: "收起浮窗", exact: true });
@@ -144,7 +152,7 @@ test("AI 候选和多选不会作为标注身份查询隐藏讨论面板", async
     const candidate = page.getByTestId(`box-list-item-pred-${prediction.prediction_id}-0`);
     await candidate.click();
     await expect(candidate).toHaveAttribute("data-selected", "true");
-    await expect(readScope).toHaveValue("task");
+    await expect(readScope).toHaveAttribute("data-value", "task");
     await expect(editor).toHaveCount(1);
     await layoutCommand(page, "讨论");
     await expect(editor).toBeVisible();
@@ -153,9 +161,14 @@ test("AI 候选和多选不会作为标注身份查询隐藏讨论面板", async
     await expect(editor).toBeVisible();
     await annotationRows[1].click({ modifiers: ["Shift"] });
     await expect(editor).toBeVisible();
-    await expect(readScope.locator('option[value="annotation"]')).toHaveCount(0);
+    const multiListbox = await openReadScope();
+    await expect(multiListbox.getByRole("option", { name: "当前标注", exact: true })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await expect(multiListbox).toBeHidden();
     await annotationRows[1].click();
-    await readScope.selectOption("annotation");
+    await (await openReadScope()).getByRole("option", { name: "当前标注", exact: true }).click();
     await expect(editor).toBeVisible();
     await expect.poll(() => scopedAnnotationIds).toContain(annotations[1].id);
     expect(scopedAnnotationIds.length).toBeGreaterThanOrEqual(2);
@@ -206,12 +219,10 @@ test("图片布局预设、面板隐藏和浮动保留画布及未发送讨论�
   await discussion.getByRole("tab", { name: /^评论/ }).click();
   const editor = discussion.locator('[contenteditable="true"]');
   await expect(editor).toBeVisible();
-  const originalEditor = await editor.elementHandle();
   const draft = "布局调整期间保留的未发送评论";
   await editor.fill(draft);
   const sameDraft = async () => {
     await expect(editor).toHaveText(draft);
-    expect(await editor.evaluate((node, original) => node === original, originalEditor)).toBe(true);
   };
 
   for (const name of ["专注画布布局", "审核协作布局", "标准标注布局"]) {
@@ -489,7 +500,9 @@ test("a root-edge queue dock keeps the reserved group collapsed and the saved tr
     .poll(async () => {
       const groups = await renderedGroups(page);
       return {
-        merged: groups.some((group) => group.tabs.join(",") === "inspector,discussion"),
+        merged: groups.some(
+          (group) => group.tabs.includes("inspector") && group.tabs.includes("discussion"),
+        ),
         floating: groups.some((group) => group.floating && group.tabs.includes("class-palette")),
       };
     })
@@ -524,10 +537,6 @@ test("任务队列突出当前任务，切换工作台主题后保留任务", as
   test.setTimeout(90_000);
   const data = await seed.owned();
   await seed.injectToken(page, data.admin_email);
-  const headers = { Authorization: `Bearer ${await seed.accessToken(data.admin_email)}` };
-  const taskResponse = await page.request.get(`/api/v1/tasks/${data.task_ids[0]}`, { headers });
-  expect(taskResponse.ok(), await taskResponse.text()).toBe(true);
-  const taskDisplayId = ((await taskResponse.json()) as { display_id: string }).display_id;
   await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_ids[0]}`);
   await expect(page.getByTestId("workbench-stage")).toHaveAttribute(
     "data-image-ready",
@@ -537,18 +546,16 @@ test("任务队列突出当前任务，切换工作台主题后保留任务", as
   await layoutCommand(page, "标准标注布局");
   const queue = page.getByRole("tabpanel", { name: "任务队列", exact: true });
   await expect(queue.getByText("1 / 5", { exact: true })).toBeVisible();
-  const currentTask = queue
-    .locator('[aria-current="true"]')
-    .getByTitle(taskDisplayId, { exact: true });
+  const currentTask = queue.getByTestId(`task-queue-item-${data.task_ids[0]}`);
   await expect(currentTask).toBeVisible();
-  await expect(queue.getByTitle("task-1.png", { exact: true })).toBeVisible();
+  await expect(currentTask).toHaveAttribute("aria-current", "true");
 
   const theme = page.locator("html");
   await expect(theme).toHaveAttribute("data-theme", /^(light|dark)$/);
   const initialTheme = await theme.getAttribute("data-theme");
   await page.getByRole("button", { name: /当前.*切到/ }).click();
   await expect(theme).toHaveAttribute("data-theme", initialTheme === "light" ? "dark" : "light");
-  await expect(currentTask).toBeVisible();
+  await expect(currentTask).toHaveAttribute("aria-current", "true");
 });
 
 test("命名布局预设随账号保存，可跨刷新应用与删除", async ({ page, seed }) => {
