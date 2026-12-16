@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { clsx } from "clsx";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { Icon } from "@/components/ui/Icon";
 import { Captcha, isCaptchaRequired } from "@/components/Captcha";
 import {
   useResolveInvitation,
@@ -16,23 +14,18 @@ import { isCurrentAuthOwner, useAuthStore } from "@/stores/authStore";
 import { ROLE_LABELS } from "@/constants/roles";
 import type { UserRole } from "@/types";
 import type { ApiError } from "@/api/client";
-import type { InvitationAcceptance, RegisterResponse } from "@/api/invitations";
-import { getPasswordRequirements, isPasswordStrong } from "@/utils/password";
+import type { InvitationAcceptance, InvitationResolved, RegisterResponse } from "@/api/invitations";
+import { isPasswordStrong } from "@/utils/password";
+import { AuthField, NewPasswordFields } from "../Login/AuthFields";
+import {
+  AuthButton,
+  AuthError,
+  AuthFooter,
+  AuthHeading,
+  AuthPrimaryLink,
+} from "../Login/AuthLayout";
+import auth from "../Login/LoginPage.module.css";
 import styles from "./RegisterPage.module.css";
-
-function PasswordStrengthIndicator({ pwd }: { pwd: string }) {
-  if (!pwd) return null;
-  const rules = getPasswordRequirements(pwd);
-  return (
-    <div className={styles.passwordRules}>
-      {rules.map((r) => (
-        <span key={r.label} className={r.ok ? styles.passwordRuleOk : styles.passwordRuleBad}>
-          {r.ok ? "✓" : "✗"} {r.label}
-        </span>
-      ))}
-    </div>
-  );
-}
 
 export function RegisterPage() {
   const [params] = useSearchParams();
@@ -65,16 +58,15 @@ function OpenRegisterForm() {
   const [name, setName] = useState("");
   const [pwd, setPwd] = useState("");
   const [pwd2, setPwd2] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
   const captchaRequired = isCaptchaRequired();
 
   if (regStatus.isLoading) {
     return (
-      <CenteredCard>
-        <span className={styles.mutedText}>加载中…</span>
-      </CenteredCard>
+      <div role="status">
+        <AuthHeading icon="loader2" title="加载中…" />
+      </div>
     );
   }
 
@@ -86,12 +78,11 @@ function OpenRegisterForm() {
     return <VerificationSentPanel email={verificationSentTo} />;
   }
 
-  const passwordsMatch = !pwd || !pwd2 || pwd === pwd2;
-  const passwordsValid = isPasswordStrong(pwd);
+  const passwordsValid = pwd === pwd2 && isPasswordStrong(pwd);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !name.trim() || !passwordsValid || pwd !== pwd2) return;
+    if (!email.trim() || !name.trim() || !passwordsValid) return;
     if (captchaRequired && !captchaToken) return;
     openRegister.mutate(
       {
@@ -114,103 +105,72 @@ function OpenRegisterForm() {
   };
 
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <h1 className={styles.title}>注册账号</h1>
-        <p className={styles.description}>创建账号后默认为观察者角色，管理员可为你分配更高权限。</p>
+    <>
+      <AuthHeading title="注册账号">新账号默认为观察者，管理员可为你分配更多权限。</AuthHeading>
+      {openRegister.isError && <AuthError>{openRegister.error.message}</AuthError>}
+      <form onSubmit={submit} className={auth.form}>
+        <AuthField
+          id="register-email"
+          label="邮箱地址"
+          autoFocus
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          maxLength={255}
+          placeholder="your@company.com"
+        />
+        <AuthField
+          id="register-name"
+          label="姓名"
+          autoComplete="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={100}
+          placeholder="如何在平台中称呼你"
+        />
+        <NewPasswordFields
+          prefix="register"
+          password={pwd}
+          confirm={pwd2}
+          onPasswordChange={setPwd}
+          onConfirmChange={setPwd2}
+        />
+        <Captcha theme="dark" onChange={setCaptchaToken} />
+        <AuthButton
+          pending={openRegister.isPending}
+          disabled={
+            !email.trim() || !name.trim() || !passwordsValid || (captchaRequired && !captchaToken)
+          }
+        >
+          {openRegister.isPending ? "注册中…" : "注册"}
+        </AuthButton>
+      </form>
+      <AuthFooter prompt="已有账号？">立即登录</AuthFooter>
+    </>
+  );
+}
 
-        {openRegister.isError && <ErrorBanner msg={(openRegister.error as Error).message} />}
-
-        <form onSubmit={submit} className={styles.form}>
-          <Field label="邮箱">
-            <input
-              required
-              autoFocus
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              maxLength={255}
-              placeholder="your@email.com"
-              className={styles.input}
-            />
-          </Field>
-
-          <Field label="姓名">
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={100}
-              placeholder="如何在平台中称呼你"
-              className={styles.input}
-            />
-          </Field>
-
-          <Field label="密码（至少 8 位，需含大小写字母和数字）">
-            <div className={styles.passwordField}>
-              <input
-                required
-                type={showPwd ? "text" : "password"}
-                value={pwd}
-                onChange={(e) => setPwd(e.target.value)}
-                minLength={8}
-                maxLength={128}
-                className={clsx(styles.input, styles.passwordInput)}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPwd((v) => !v)}
-                className={styles.eyeButton}
-                aria-label="切换密码可见性"
-              >
-                <Icon name={showPwd ? "eyeOff" : "eye"} size={14} />
-              </button>
-            </div>
-            <PasswordStrengthIndicator pwd={pwd} />
-          </Field>
-
-          <Field label="再次输入密码">
-            <input
-              required
-              type={showPwd ? "text" : "password"}
-              value={pwd2}
-              onChange={(e) => setPwd2(e.target.value)}
-              maxLength={128}
-              className={clsx(styles.input, !passwordsMatch && styles.inputInvalid)}
-            />
-            {!passwordsMatch && <div className={styles.mismatchText}>两次密码不一致</div>}
-          </Field>
-
-          <Captcha onChange={setCaptchaToken} />
-
-          <button
-            type="submit"
-            disabled={
-              !email.trim() ||
-              !name.trim() ||
-              !passwordsValid ||
-              !passwordsMatch ||
-              openRegister.isPending ||
-              (captchaRequired && !captchaToken)
-            }
-            className={clsx(
-              styles.primaryButton,
-              openRegister.isPending && styles.primaryButtonPending,
-            )}
-          >
-            {openRegister.isPending ? "注册中..." : "注册"}
-          </button>
-        </form>
-
-        <div className={styles.loginPrompt}>
-          <span className={styles.mutedText}>已有账号？</span>{" "}
-          <a href="/login" className={styles.link}>
-            立即登录
-          </a>
-        </div>
-      </div>
-    </CenteredCard>
+function InvitationDetails({ invitation }: { invitation: InvitationResolved }) {
+  return (
+    <dl className={styles.invitation}>
+      <dt>角色</dt>
+      <dd>{ROLE_LABELS[invitation.role as UserRole] ?? invitation.role}</dd>
+      {invitation.group_name && (
+        <>
+          <dt>用户组</dt>
+          <dd>{invitation.group_name}</dd>
+        </>
+      )}
+      {invitation.project_name && (
+        <>
+          <dt>项目</dt>
+          <dd>{invitation.project_name}</dd>
+        </>
+      )}
+      <dt>有效期至</dt>
+      <dd>{new Date(invitation.expires_at).toLocaleString("zh-CN")}</dd>
+    </dl>
   );
 }
 
@@ -224,15 +184,14 @@ function InviteRegisterForm({ token }: { token: string }) {
   const [name, setName] = useState("");
   const [pwd, setPwd] = useState("");
   const [pwd2, setPwd2] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
 
   if (accepted) return <InviteAcceptedPanel acceptance={accepted.acceptance} />;
 
   if (resolve.isLoading) {
     return (
-      <CenteredCard>
-        <span className={styles.mutedText}>正在校验邀请链接…</span>
-      </CenteredCard>
+      <div role="status">
+        <AuthHeading icon="loader2" title="正在校验邀请链接…" />
+      </div>
     );
   }
 
@@ -249,10 +208,11 @@ function InviteRegisterForm({ token }: { token: string }) {
   }
 
   const inv = resolve.data!;
+  const passwordsValid = pwd === pwd2 && isPasswordStrong(pwd);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !isPasswordStrong(pwd) || pwd !== pwd2) return;
+    if (!name.trim() || !passwordsValid) return;
     const ownerToken = useAuthStore.getState().token;
     register.mutate(
       { token, name: name.trim(), password: pwd },
@@ -272,104 +232,47 @@ function InviteRegisterForm({ token }: { token: string }) {
     );
   };
 
-  const passwordsMatch = !pwd || !pwd2 || pwd === pwd2;
-  const passwordsValid = isPasswordStrong(pwd);
-
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <h1 className={styles.title}>设置你的账号</h1>
-        <p className={styles.description}>
-          来自 <strong>{inv.invited_by_name ?? "管理员"}</strong> 的邀请，绑定邮箱{" "}
-          <span className={clsx("font-mono", styles.inviteEmail)}>{inv.email}</span>
-        </p>
-
-        <div className={styles.pillRow}>
-          <Pill>{ROLE_LABELS[inv.role as UserRole] ?? inv.role}</Pill>
-          {inv.group_name && <Pill>{inv.group_name}</Pill>}
-          {inv.project_name && <Pill>项目：{inv.project_name}</Pill>}
-          <Pill>有效期至 {new Date(inv.expires_at).toLocaleString("zh-CN")}</Pill>
-        </div>
-
-        {register.isError && <ErrorBanner msg={(register.error as Error).message} />}
-
-        <form onSubmit={submit} className={styles.form}>
-          <Field label="姓名">
-            <input
-              required
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={100}
-              placeholder="如何在平台中称呼你"
-              className={styles.input}
-            />
-          </Field>
-
-          <Field label="密码（至少 8 位，需含大小写字母和数字）">
-            <div className={styles.passwordField}>
-              <input
-                required
-                type={showPwd ? "text" : "password"}
-                value={pwd}
-                onChange={(e) => setPwd(e.target.value)}
-                minLength={8}
-                maxLength={128}
-                className={clsx(styles.input, styles.passwordInput)}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPwd((v) => !v)}
-                className={styles.eyeButton}
-                aria-label="切换密码可见性"
-              >
-                <Icon name={showPwd ? "eyeOff" : "eye"} size={14} />
-              </button>
-            </div>
-            <PasswordStrengthIndicator pwd={pwd} />
-          </Field>
-
-          <Field label="再次输入密码">
-            <input
-              required
-              type={showPwd ? "text" : "password"}
-              value={pwd2}
-              onChange={(e) => setPwd2(e.target.value)}
-              maxLength={128}
-              className={clsx(styles.input, !passwordsMatch && styles.inputInvalid)}
-            />
-            {!passwordsMatch && <div className={styles.mismatchText}>两次密码不一致</div>}
-          </Field>
-
-          <button
-            type="submit"
-            disabled={!name.trim() || !passwordsValid || !passwordsMatch || register.isPending}
-            className={clsx(
-              styles.primaryButton,
-              register.isPending && styles.primaryButtonPending,
-            )}
-          >
-            {register.isPending ? "创建中..." : "完成注册并登录"}
-          </button>
-        </form>
-
-        <div className={styles.loginPrompt}>
-          已有账号？
-          <a
-            href={`/login?next=${encodeURIComponent(`/register?token=${token}`)}`}
-            className={styles.link}
-          >
-            登录后确认加入
-          </a>
-        </div>
-      </div>
-    </CenteredCard>
+    <>
+      <AuthHeading title="设置你的账号">
+        {inv.invited_by_name ?? "管理员"} 邀请你使用{" "}
+        <span className="text-foreground">{inv.email}</span> 注册 YOAO。
+      </AuthHeading>
+      <InvitationDetails invitation={inv} />
+      {register.isError && <AuthError>{register.error.message}</AuthError>}
+      <form onSubmit={submit} className={auth.form}>
+        <AuthField
+          id="register-name"
+          label="姓名"
+          autoFocus
+          autoComplete="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={100}
+          placeholder="如何在平台中称呼你"
+        />
+        <NewPasswordFields
+          prefix="register"
+          password={pwd}
+          confirm={pwd2}
+          onPasswordChange={setPwd}
+          onConfirmChange={setPwd2}
+        />
+        <AuthButton pending={register.isPending} disabled={!name.trim() || !passwordsValid}>
+          {register.isPending ? "创建中…" : "完成注册并登录"}
+        </AuthButton>
+      </form>
+      <AuthFooter
+        prompt="已有账号？"
+        to={`/login?next=${encodeURIComponent(`/register?token=${token}`)}`}
+      >
+        登录后确认加入
+      </AuthFooter>
+    </>
   );
 }
 
 function ExistingAccountInviteForm({ token }: { token: string }) {
-  const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const resolve = useResolveInvitation(token);
@@ -379,9 +282,9 @@ function ExistingAccountInviteForm({ token }: { token: string }) {
   if (accepted) return <InviteAcceptedPanel acceptance={accepted} />;
   if (resolve.isLoading) {
     return (
-      <CenteredCard>
-        <span className={styles.mutedText}>正在校验邀请链接…</span>
-      </CenteredCard>
+      <div role="status">
+        <AuthHeading icon="loader2" title="正在校验邀请链接…" />
+      </div>
     );
   }
   if (resolve.isError) {
@@ -416,44 +319,29 @@ function ExistingAccountInviteForm({ token }: { token: string }) {
   };
 
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <h1 className={styles.title}>确认加入项目</h1>
-        <p className={styles.description}>
-          当前登录账号{" "}
-          <span className={clsx("font-mono", styles.inviteEmail)}>{currentUser?.email}</span>{" "}
-          {emailMatches
-            ? "与邀请邮箱一致。确认后会保留你的全局角色，只新增目标项目成员关系。"
-            : `与邀请邮箱 ${inv.email} 不一致。请返回首页退出当前账号，再使用被邀请邮箱登录。`}
-        </p>
-        <div className={styles.pillRow}>
-          <Pill>{ROLE_LABELS[inv.role as UserRole] ?? inv.role}</Pill>
-          {inv.group_name && <Pill>{inv.group_name}</Pill>}
-          {inv.project_name && <Pill>项目：{inv.project_name}</Pill>}
-          <Pill>有效期至 {new Date(inv.expires_at).toLocaleString("zh-CN")}</Pill>
-        </div>
-        {accept.isError && <ErrorBanner msg={(accept.error as Error).message} />}
-        <button
-          type="button"
-          onClick={submit}
-          disabled={accept.isPending || !emailMatches}
-          className={clsx(styles.primaryButton, accept.isPending && styles.primaryButtonPending)}
-        >
-          {accept.isPending ? "确认中…" : "确认并加入"}
-        </button>
-        <div className={styles.loginPrompt}>
-          <button type="button" onClick={() => navigate("/dashboard")} className={styles.link}>
-            返回首页
-          </button>
-        </div>
-      </div>
-    </CenteredCard>
+    <>
+      <AuthHeading title="确认加入项目">
+        当前登录账号 <span className="text-foreground">{currentUser?.email}</span>{" "}
+        {emailMatches
+          ? "与邀请邮箱一致。加入项目后，你的全局角色保持不变。"
+          : `与邀请邮箱 ${inv.email} 不一致。请返回首页退出当前账号，再使用被邀请邮箱登录。`}
+      </AuthHeading>
+      <InvitationDetails invitation={inv} />
+      {accept.isError && <AuthError>{accept.error.message}</AuthError>}
+      <AuthButton
+        type="button"
+        onClick={submit}
+        pending={accept.isPending}
+        disabled={!emailMatches}
+      >
+        {accept.isPending ? "确认中…" : "确认并加入"}
+      </AuthButton>
+      <AuthFooter to="/dashboard">返回首页</AuthFooter>
+    </>
   );
 }
 
 function InviteAcceptedPanel({ acceptance }: { acceptance?: InvitationAcceptance | null }) {
-  const navigate = useNavigate();
   const projectId = acceptance?.project_id;
   const memberRole = acceptance?.project_member_role;
   const workPath = projectId
@@ -466,32 +354,30 @@ function InviteAcceptedPanel({ acceptance }: { acceptance?: InvitationAcceptance
   const hasWork = acceptance?.next_action === "start_work";
 
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <h1 className={styles.title}>邀请已完成</h1>
-        <p className={styles.description}>
+    <>
+      <div role="status">
+        <AuthHeading title="邀请已完成" icon="checkCircle">
           {acceptance?.project_name
             ? `你已加入项目「${acceptance.project_name}」。`
             : "账号已创建，管理员可以继续为你分配项目。"}
-        </p>
+        </AuthHeading>
         {acceptance?.project_name && (
-          <div className={styles.acceptanceStatus}>
-            <div className={styles.acceptanceStatusTitle}>
+          <div className="mb-6 text-sm">
+            <p className="font-medium">
               {hasWork ? "已有可开始的工作" : acceptance.next_action_label}
-            </div>
-            <div className={styles.acceptanceStatusText}>
+            </p>
+            <p className="mt-1 text-muted-foreground">
               {hasWork
                 ? `当前有 ${acceptance.active_batch_count} 个活动批次。`
                 : `项目负责人：${acceptance.responsible_person_name ?? "待指定"}。加入项目本身不会自动产生激活批次。`}
-            </div>
+            </p>
           </div>
         )}
-        <button type="button" onClick={() => navigate(workPath)} className={styles.primaryButton}>
-          {hasWork ? "开始工作" : acceptance?.project_id ? "打开项目" : "进入首页"}
-        </button>
       </div>
-    </CenteredCard>
+      <AuthPrimaryLink to={workPath}>
+        {hasWork ? "开始工作" : acceptance?.project_id ? "打开项目" : "进入首页"}
+      </AuthPrimaryLink>
+    </>
   );
 }
 
@@ -501,52 +387,20 @@ function invitationError(error: ApiError): string {
   return error.message || "无法读取邀请信息";
 }
 
-function Brand() {
-  return (
-    <div className={styles.identity}>
-      <img
-        src="/ai-annotation-platform-icon.svg"
-        alt=""
-        aria-hidden="true"
-        className={styles.identityIcon}
-      />
-      <div>
-        <div className={styles.identityTitle}>YOAO</div>
-        <div className={styles.identitySubtitle}>You Only Annotate Once</div>
-      </div>
-    </div>
-  );
-}
-
-function CenteredCard({ children }: { children: React.ReactNode }) {
-  return (
-    <div className={styles.page}>
-      <div className={styles.shell}>{children}</div>
-    </div>
-  );
-}
-
 function ErrorPanel({ title, hint }: { title: string; hint: string }) {
-  const navigate = useNavigate();
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <div className={styles.errorPanelTitleRow}>
-          <Icon name="warning" size={16} />
-          <h1 className={styles.errorPanelTitle}>{title}</h1>
-        </div>
-        <p className={styles.errorPanelHint}>{hint}</p>
-        <button onClick={() => navigate("/login")} className={styles.primaryButton}>
-          前往登录
-        </button>
+    <>
+      <div role="alert">
+        <AuthHeading title={title} icon="circleAlert">
+          {hint}
+        </AuthHeading>
       </div>
-    </CenteredCard>
+      <AuthPrimaryLink to="/login">前往登录</AuthPrimaryLink>
+    </>
   );
 }
 
 function VerificationSentPanel({ email }: { email: string }) {
-  const navigate = useNavigate();
   const resend = useResendVerification();
   const [cooldown, setCooldown] = useState(0);
 
@@ -569,57 +423,27 @@ function VerificationSentPanel({ email }: { email: string }) {
   };
 
   return (
-    <CenteredCard>
-      <Brand />
-      <div className={styles.card}>
-        <h1 className={styles.title}>验证邮件已发送</h1>
-        <p className={styles.description}>
-          我们已向 <span className={clsx("font-mono", styles.inviteEmail)}>{email}</span>{" "}
-          发送了一封验证邮件， 请点击邮件中的链接完成验证后再登录。
-        </p>
-        <button
-          type="button"
-          onClick={handleResend}
-          disabled={cooldown > 0 || resend.isPending}
-          className={clsx(
-            styles.primaryButton,
-            (cooldown > 0 || resend.isPending) && styles.primaryButtonPending,
-          )}
-        >
-          {resend.isPending
-            ? "发送中..."
-            : cooldown > 0
-              ? `重新发送（${cooldown}s）`
-              : "重新发送验证邮件"}
-        </button>
-        <div className={styles.loginPrompt}>
-          <button type="button" onClick={() => navigate("/login")} className={styles.link}>
-            返回登录
-          </button>
-        </div>
+    <>
+      <div role="status">
+        <AuthHeading title="验证邮件已发送" icon="mail">
+          请打开 <span className="text-foreground">{email}</span>{" "}
+          收到的邮件，点击链接完成验证后再登录。
+        </AuthHeading>
       </div>
-    </CenteredCard>
+      {resend.isError && <AuthError>{resend.error.message}</AuthError>}
+      <AuthButton
+        type="button"
+        onClick={handleResend}
+        disabled={cooldown > 0}
+        pending={resend.isPending}
+      >
+        {resend.isPending
+          ? "发送中…"
+          : cooldown > 0
+            ? `重新发送（${cooldown}s）`
+            : "重新发送验证邮件"}
+      </AuthButton>
+      <AuthFooter />
+    </>
   );
-}
-
-function ErrorBanner({ msg }: { msg: string }) {
-  return (
-    <div className={styles.errorBanner}>
-      <Icon name="warning" size={13} />
-      {msg}
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className={styles.field}>
-      <div className={styles.fieldLabel}>{label}</div>
-      {children}
-    </label>
-  );
-}
-
-function Pill({ children }: { children: React.ReactNode }) {
-  return <span className={styles.pill}>{children}</span>;
 }
