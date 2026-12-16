@@ -489,10 +489,28 @@ export function PluginDetailView({
   const isNotif = item.category === "notification_channel";
   const isBuiltinPersonalNotif =
     item.category === "notification_channel" && Boolean(item.backendBinding.builtinPersonalChannel);
+  const isBuiltinFormat =
+    item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
+  const builtinCanDisable = isBuiltinFormat
+    ? (backendMatch?.can_disable ?? item.backendBinding.canDisable ?? true)
+    : true;
+  const builtinRequiredBy = isBuiltinFormat
+    ? (backendMatch?.required_by ?? item.backendBinding.requiredBy ?? [])
+    : [];
+  const builtinBlockerReason = isBuiltinFormat
+    ? (backendMatch?.disable_blocker_reason ?? item.backendBinding.disableBlockerReason ?? null)
+    : null;
+  const builtinMediaTypes = isBuiltinFormat
+    ? (backendMatch?.media_types ?? item.backendBinding.mediaTypes ?? [])
+    : [];
   const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
   const showSetupTab = !isNotif || isSuperAdmin;
   const effectiveActiveTab: PluginDetailTab =
-    isNotif && !isSuperAdmin && activeTab === "setup" ? "subscribe" : activeTab;
+    isNotif && !isSuperAdmin && activeTab === "setup"
+      ? "subscribe"
+      : isBuiltinFormat && activeTab === "install"
+        ? "readme"
+        : activeTab;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -538,6 +556,16 @@ export function PluginDetailView({
           : userChannel.enabled_event_count > 0
             ? `已订阅 ${userChannel.enabled_event_count} 项`
             : "已绑定 · 未选事件"}
+      </Badge>
+    );
+  } else if (isBuiltinFormat) {
+    statusBadge = backendActive ? (
+      <Badge variant="success" dot>
+        {builtinCanDisable ? "内置已启用" : "内置必需"}
+      </Badge>
+    ) : (
+      <Badge variant="warning" dot>
+        内置已停用
       </Badge>
     );
   } else if (backendMatch) {
@@ -594,7 +622,7 @@ export function PluginDetailView({
           <Icon name="arrowRight" size={13} />
         </Link>
       );
-    } else if (isSuperAdmin && effectiveActiveTab !== "setup") {
+    } else if (isSuperAdmin && !isBuiltinFormat && effectiveActiveTab !== "setup") {
       usageAction = (
         <Button type="button" size="sm" variant="primary" onClick={() => onTabChange("setup")}>
           <Icon name="slidersHorizontal" size={13} />
@@ -621,6 +649,12 @@ export function PluginDetailView({
       isInfContainer && deployerAvailable && Boolean(ownedContainerIds?.has(entry.primaryId));
 
     if (isActive) {
+      if (entry.extensionPoint === "format_adapter" && !entry.canDisable) {
+        return {
+          allowed: false,
+          reason: entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用",
+        };
+      }
       if (isInfContainer && !runnerOwns) {
         return { allowed: false, reason: "请连接宿主机部署器或使用 CLI 停止该推理容器" };
       }
@@ -653,7 +687,9 @@ export function PluginDetailView({
         </Button>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          {item.remoteCommitSha ? (
+          {isBuiltinFormat ? (
+            <Badge variant="outline">平台进程内内置</Badge>
+          ) : item.remoteCommitSha ? (
             <Badge
               variant="accent"
               dot
@@ -673,7 +709,7 @@ export function PluginDetailView({
             <Badge variant="outline">内置版本化目录</Badge>
           )}
           <span className="font-mono">{inspection.normalizedSource}</span>
-          <CopyValueButton value={inspection.sourceUrl} label="插件源 URL" />
+          {!isBuiltinFormat && <CopyValueButton value={inspection.sourceUrl} label="插件源 URL" />}
           {onRefreshRemotePlugin && (
             <Button
               type="button"
@@ -741,15 +777,21 @@ export function PluginDetailView({
           <span>
             执行模型：
             <span className="font-mono text-foreground">
-              {isBuiltinPersonalNotif ? "builtin_personal" : inspection.execution}
+              {isBuiltinPersonalNotif
+                ? "builtin_personal"
+                : isBuiltinFormat
+                  ? "builtin"
+                  : inspection.execution}
             </span>
             {isBuiltinPersonalNotif
               ? "（平台内置安全直发 · 零容器部署）"
-              : isNotif && !isSuperAdmin
-                ? "（组织网关后台投递）"
-                : inspection.needsApproval
-                  ? "（需超管审批指纹）"
-                  : "（纯数据零代码 · 免审批）"}
+              : isBuiltinFormat
+                ? "（平台进程内内置 · 零容器部署）"
+                : isNotif && !isSuperAdmin
+                  ? "（组织网关后台投递）"
+                  : inspection.needsApproval
+                    ? "（需超管审批指纹）"
+                    : "（纯数据零代码 · 免审批）"}
           </span>
           <span>
             作用域：
@@ -757,11 +799,28 @@ export function PluginDetailView({
               ? "个人账号隔离生效"
               : isBuiltinPersonalNotif
                 ? "个人免部署 · 即填即用"
-                : isNotif
-                  ? "组织开通 · 个人自主订阅"
-                  : "平台部署 · 项目按需启用"}
+                : isBuiltinFormat
+                  ? "平台内置 · 全局导入导出可用"
+                  : isNotif
+                    ? "组织开通 · 个人自主订阅"
+                    : "平台部署 · 项目按需启用"}
           </span>
         </div>
+
+        {isBuiltinFormat && builtinRequiredBy.length > 0 && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution"
+          >
+            <span className="font-medium">
+              {builtinBlockerReason ?? "平台能力依赖此格式，不可停用"}
+            </span>
+            <span className="text-muted-foreground">
+              依赖方：
+              <span className="font-mono text-foreground">{builtinRequiredBy.join(", ")}</span>
+            </span>
+          </div>
+        )}
       </section>
 
       <Tabs
@@ -774,10 +833,12 @@ export function PluginDetailView({
             <Icon name="book" size={13} />
             README 文档
           </TabsTrigger>
-          <TabsTrigger value="install">
-            <Icon name="download" size={13} />
-            安装文档
-          </TabsTrigger>
+          {!isBuiltinFormat && (
+            <TabsTrigger value="install">
+              <Icon name="download" size={13} />
+              安装文档
+            </TabsTrigger>
+          )}
           <TabsTrigger value="manifest">
             <Icon name="listChecks" size={13} />
             清单与文件检测
@@ -794,7 +855,7 @@ export function PluginDetailView({
           {showSetupTab && (
             <TabsTrigger value="setup">
               <Icon name="slidersHorizontal" size={13} />
-              {isNotif ? "平台接入与部署" : "部署与启动"}
+              {isBuiltinFormat ? "启停与状态" : isNotif ? "平台接入与部署" : "部署与启动"}
             </TabsTrigger>
           )}
         </TabsList>
@@ -816,22 +877,24 @@ export function PluginDetailView({
           />
         </TabsContent>
 
-        <TabsContent value="install">
-          <PluginDocPanel
-            kind="install"
-            locales={inspection.installLocales}
-            preferredLocale={docLocale}
-            onLocaleChange={setDocLocale}
-            commitSha={inspection.commitSha}
-            homepage={item.homepage}
-            hasRemoteCommit={Boolean(item.remoteCommitSha)}
-            resolveHref={resolveDocHref}
-            onLinkClick={handleDocLinkClick}
-            onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
-            onRefreshRemotePlugin={onRefreshRemotePlugin}
-            refreshingRemotePlugin={refreshingRemotePlugin}
-          />
-        </TabsContent>
+        {!isBuiltinFormat && (
+          <TabsContent value="install">
+            <PluginDocPanel
+              kind="install"
+              locales={inspection.installLocales}
+              preferredLocale={docLocale}
+              onLocaleChange={setDocLocale}
+              commitSha={inspection.commitSha}
+              homepage={item.homepage}
+              hasRemoteCommit={Boolean(item.remoteCommitSha)}
+              resolveHref={resolveDocHref}
+              onLinkClick={handleDocLinkClick}
+              onOpenSetup={() => onTabChange(showSetupTab ? "setup" : "subscribe")}
+              onRefreshRemotePlugin={onRefreshRemotePlugin}
+              refreshingRemotePlugin={refreshingRemotePlugin}
+            />
+          </TabsContent>
+        )}
 
         <TabsContent value="manifest">
           <div className="flex flex-col gap-4">
@@ -842,7 +905,11 @@ export function PluginDetailView({
                     离线包完整性与执行隔离核验
                   </span>
                   <Badge variant={inspection.needsApproval ? "warning" : "success"} dot>
-                    {inspection.needsApproval ? "需超管指纹审批" : "纯数据免审批"}
+                    {inspection.needsApproval
+                      ? "需超管指纹审批"
+                      : isBuiltinFormat
+                        ? "平台内置免审批"
+                        : "纯数据免审批"}
                   </Badge>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -1096,7 +1163,9 @@ export function PluginDetailView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <h2 className="m-0 text-sm font-semibold text-foreground">
-                        {isBuiltinPersonalNotif ? "平台开关控制" : "已部署实例与启停控制"}
+                        {isBuiltinPersonalNotif || isBuiltinFormat
+                          ? "平台开关控制"
+                          : "已部署实例与启停控制"}
                       </h2>
                       <InfoHint
                         kind="help"
@@ -1104,7 +1173,9 @@ export function PluginDetailView({
                         content={
                           isBuiltinPersonalNotif
                             ? "内置个人通道无需容器部署；开启开关后，全体成员即可在「我的接收与订阅」填入个人凭据。"
-                            : "开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
+                            : isBuiltinFormat
+                              ? "内置格式随平台进程加载，无需外部部署。停用后将从项目导入导出列表中隐藏；受训练能力依赖的格式不可停用。"
+                              : "开关控制平台实例是否对外提供服务；开启后可通过右侧入口在项目或个人设置中使用。"
                         }
                       />
                     </div>
@@ -1123,9 +1194,11 @@ export function PluginDetailView({
                   {isSuperAdmin ? (
                     matchingAdminEntries.length === 0 ? (
                       <p className="m-0 text-xs text-muted-foreground">
-                        {isBuiltinPersonalNotif
-                          ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此一键开启，无需部署容器。`
-                          : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
+                        {isBuiltinFormat
+                          ? "正在同步平台内置格式状态，请稍后刷新查看。"
+                          : isBuiltinPersonalNotif
+                            ? `当前平台尚未预置「${item.displayName}」的内置通道记录。请先对当前数据库执行最新迁移，之后即可在此一键开启，无需部署容器。`
+                            : `当前尚未部署「${item.displayName}」的平台实例。请在下方选择容器部署或端点接入方式完成首次部署。`}
                       </p>
                     ) : (
                       <Table containerClassName={listStyles.surface}>
@@ -1186,7 +1259,13 @@ export function PluginDetailView({
                                       }
                                     />
                                     <span className="text-xs text-muted-foreground">
-                                      {isActive ? "已开启" : "已关闭"}
+                                      {isActive &&
+                                      entry.extensionPoint === "format_adapter" &&
+                                      !entry.canDisable
+                                        ? "不可停用"
+                                        : isActive
+                                          ? "已开启"
+                                          : "已关闭"}
                                     </span>
                                   </div>
                                 </TableCell>
@@ -1201,7 +1280,9 @@ export function PluginDetailView({
                                       {entry.extensionPoint === "trainer" &&
                                       entry.rawStatus === "registered"
                                         ? "提交资格核验"
-                                        : "核验与高级设置"}
+                                        : entry.runtimeKind === "builtin"
+                                          ? "查看详情"
+                                          : "核验与高级设置"}
                                     </Button>
                                   )}
                                 </TableCell>
@@ -1214,7 +1295,9 @@ export function PluginDetailView({
                   ) : isManager ? (
                     matchingManageableInstances.length === 0 ? (
                       <p className="m-0 text-xs text-muted-foreground">
-                        平台尚未部署该插件实例，请联系超级管理员完成首次部署与安全核验。
+                        {isBuiltinFormat
+                          ? "正在同步平台内置格式状态，请稍后刷新查看。"
+                          : "平台尚未部署该插件实例，请联系超级管理员完成首次部署与安全核验。"}
                       </p>
                     ) : (
                       <Table containerClassName={listStyles.surface}>
@@ -1264,7 +1347,13 @@ export function PluginDetailView({
                                 <TableCell className="text-right">
                                   <div className="inline-flex items-center justify-end gap-2">
                                     <span className="text-xs text-muted-foreground">
-                                      {isStarting ? "启动中" : isActive ? "已开启" : "已关闭"}
+                                      {isStarting
+                                        ? "启动中"
+                                        : isActive && inst.can_disable === false
+                                          ? "不可停用"
+                                          : isActive
+                                            ? "已开启"
+                                            : "已关闭"}
                                     </span>
                                     <Switch
                                       size="sm"
@@ -1273,7 +1362,10 @@ export function PluginDetailView({
                                       aria-label={`实例开关：${inst.display_name}`}
                                       title={
                                         isActive
-                                          ? "停用平台插件仅限超级管理员"
+                                          ? inst.can_disable === false
+                                            ? (inst.disable_blocker_reason ??
+                                              "平台能力依赖此格式，不可停用")
+                                            : "停用平台插件仅限超级管理员"
                                           : (inst.start_blocker_reason ??
                                             `开启：${inst.display_name}`)
                                       }
@@ -1324,20 +1416,26 @@ export function PluginDetailView({
                         <h2 className="m-0 text-sm font-semibold text-foreground">
                           {isBuiltinPersonalNotif
                             ? "内置免部署通道说明"
-                            : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
+                            : isBuiltinFormat
+                              ? "进程内内置格式运行时说明"
+                              : `部署或接入新实例（${EXTENSION_POINT_LABELS[item.backendBinding.extensionPoint]}）`}
                         </h2>
-                        <InfoHint
-                          kind="help"
-                          label="查看部署与接入说明"
-                          content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
-                        />
+                        {!isBuiltinFormat && (
+                          <InfoHint
+                            kind="help"
+                            label="查看部署与接入说明"
+                            content="容器拉起、端点探活、训练器清单登记与资格核验均在此页发起。"
+                          />
+                        )}
                       </div>
-                      <Link
-                        to="/settings/system#plugin-egress-allowlists"
-                        className="text-xs text-foreground underline underline-offset-2"
-                      >
-                        配置系统出网白名单
-                      </Link>
+                      {!isBuiltinFormat && (
+                        <Link
+                          to="/settings/system#plugin-egress-allowlists"
+                          className="text-xs text-foreground underline underline-offset-2"
+                        >
+                          配置系统出网白名单
+                        </Link>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1356,7 +1454,8 @@ export function PluginDetailView({
                                     name: item.catalogId.replace(/\./g, "-"),
                                     displayName: item.displayName,
                                     image: item.defaultArtifact,
-                                    sourceTier: item.sourceTier,
+                                    sourceTier:
+                                      item.sourceTier === "builtin" ? "official" : item.sourceTier,
                                   })
                                 }
                               >
@@ -1408,7 +1507,8 @@ export function PluginDetailView({
                                     catalogId: item.catalogId,
                                     displayName: item.displayName,
                                     image: item.defaultArtifact,
-                                    sourceTier: item.sourceTier,
+                                    sourceTier:
+                                      item.sourceTier === "builtin" ? "official" : item.sourceTier,
                                   })
                                 }
                               >
@@ -1446,7 +1546,33 @@ export function PluginDetailView({
                         </>
                       )}
 
-                      {item.category === "format_adapter" && (
+                      {item.category === "format_adapter" && isBuiltinFormat && (
+                        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+                          <p className="m-0">
+                            该数据格式在 YOAO 进程内运行（
+                            <span className="font-mono text-foreground">builtin</span>
+                            ），无需部署外部容器或配置访问令牌。
+                            {builtinMediaTypes.length > 0 && (
+                              <>
+                                {" "}
+                                适用项目模态：
+                                <span className="font-mono text-foreground">
+                                  {builtinMediaTypes.join(" / ")}
+                                </span>
+                                。
+                              </>
+                            )}
+                          </p>
+                          {builtinRequiredBy.length > 0 && (
+                            <p className="m-0 text-status-caution">
+                              {builtinBlockerReason ?? "平台能力依赖此格式，不可停用"}（依赖方：
+                              <span className="font-mono">{builtinRequiredBy.join(", ")}</span>）
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {item.category === "format_adapter" && !isBuiltinFormat && (
                         <Button
                           type="button"
                           size="sm"
@@ -1503,7 +1629,8 @@ export function PluginDetailView({
                                     description: item.summary,
                                     homepage: item.homepage,
                                     image: item.defaultArtifact,
-                                    sourceTier: item.sourceTier,
+                                    sourceTier:
+                                      item.sourceTier === "builtin" ? "official" : item.sourceTier,
                                     configFields:
                                       extractNotificationConfigFieldsFromManifest(
                                         inspection.rawManifestJson,

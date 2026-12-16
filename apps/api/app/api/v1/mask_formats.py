@@ -44,7 +44,6 @@ from app.modules.labeling.format_adapter_security import (
     FormatAdapterCryptoError,
     FormatAdapterKeyNotConfigured,
 )
-from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import canonical_digest
 from app.services.mask_formats.dynamic_registry import (
     list_format_descriptors,
@@ -186,14 +185,11 @@ async def preflight_mask_format_export(
     resolved_adapters = []
     for format_id in unique_targets:
         try:
-            adapter = registry.get(format_id)
-        except ValueError:
-            try:
-                adapter = await resolve_format_adapter(db, format_id)
-            except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            adapter = await resolve_format_adapter(db, format_id)
+        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         descriptor = adapter.descriptor
         if (
             descriptor.export_capability is None

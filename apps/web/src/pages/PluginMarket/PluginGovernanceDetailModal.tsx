@@ -29,11 +29,12 @@ import {
   inspectTrainerQualificationReport,
   parseStrictJsonObject,
 } from "./pluginCanonicalHash";
-import type {
-  BackendExtensionPoint,
-  InstalledPluginEntry,
-  PluginSourceTier,
-  RawBackendPluginStatus,
+import {
+  formatSourceTierBadgeLabel,
+  type BackendExtensionPoint,
+  type ExternalPluginSourceTier,
+  type InstalledPluginEntry,
+  type RawBackendPluginStatus,
 } from "./pluginMarketTypes";
 
 const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-foreground";
@@ -65,13 +66,14 @@ const STATUS_BADGE_META: Record<
 };
 
 const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "local_process" | "builtin_personal",
+  "direct" | "container" | "local_process" | "builtin_personal" | "builtin",
   string
 > = {
   direct: "HTTP 直连",
   container: "受管容器",
   local_process: "本地隔离进程",
   builtin_personal: "个人免部署",
+  builtin: "进程内内置",
 };
 
 function DetailField({ label, value }: { label: string; value: ReactNode }): ReactNode {
@@ -147,7 +149,8 @@ export function GovernanceInstanceDetailModal({
   const [channelDisplayName, setChannelDisplayName] = useState("");
   const [channelDescription, setChannelDescription] = useState("");
   const [channelHomepage, setChannelHomepage] = useState("");
-  const [channelSourceTier, setChannelSourceTier] = useState<PluginSourceTier>("third_party");
+  const [channelSourceTier, setChannelSourceTier] =
+    useState<ExternalPluginSourceTier>("third_party");
   const [channelAdvancedOpen, setChannelAdvancedOpen] = useState(false);
   const [channelUpdateError, setChannelUpdateError] = useState<string | null>(null);
   const [updatingChannel, setUpdatingChannel] = useState(false);
@@ -264,7 +267,8 @@ export function GovernanceInstanceDetailModal({
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
   const isInferenceContainer =
     entry.extensionPoint === "inference" && entry.runtimeKind === "container";
-  const supportsProbe = entry.extensionPoint !== "trainer" && !isRetired;
+  const supportsProbe =
+    entry.extensionPoint !== "trainer" && entry.runtimeKind !== "builtin" && !isRetired;
 
   const canEnableInWeb =
     !isRetired &&
@@ -437,7 +441,7 @@ export function GovernanceInstanceDetailModal({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
-            {entry.sourceTier === "official" ? "官方" : "第三方"}
+            {formatSourceTierBadgeLabel(entry.sourceTier)}
           </Badge>
           <Badge variant="default">{RUNTIME_KIND_LABELS[entry.runtimeKind]}</Badge>
           <Badge variant={statusMeta.variant} dot={statusMeta.dot}>
@@ -819,14 +823,37 @@ export function GovernanceInstanceDetailModal({
         )}
 
         {entry.extensionPoint === "format_adapter" && (
-          <section className="flex flex-col gap-2 border-t border-border pt-4">
+          <section className="flex flex-col gap-2.5 border-t border-border pt-4">
             <h3 className="m-0 text-sm font-semibold text-foreground">
-              动态导入导出选项 Schema 预览
+              {entry.runtimeKind === "builtin"
+                ? "进程内内置格式能力与选项 Schema"
+                : "动态导入导出选项 Schema 预览"}
             </h3>
             <p className="m-0 text-xs text-muted-foreground">
-              启用后自动注入项目导入向导与图片项目导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。
+              {entry.runtimeKind === "builtin"
+                ? "随平台进程内加载，无需外部容器部署或共享凭据。启用后自动出现在对应项目模态的导入、预测与导出列表中；停用后隐藏，已落库历史标注保持完整可读。"
+                : "启用后自动注入项目导入向导与图片项目导出弹窗；停用后立即从新作业列表中隐藏，已落库历史标注仍完整可读。"}
             </p>
+            {entry.requiredBy.length > 0 && (
+              <div
+                role="status"
+                className="flex flex-col gap-1 border-l-2 border-status-caution bg-status-caution-soft px-3 py-2 text-xs text-status-caution"
+              >
+                <span className="font-medium">
+                  {entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用"}
+                </span>
+                <span className="text-muted-foreground">
+                  声明依赖方：
+                  <span className="font-mono text-foreground">{entry.requiredBy.join(", ")}</span>
+                </span>
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5">
+              {entry.raw.media_types.map((media) => (
+                <Badge key={media} variant="default">
+                  <span className="font-mono">{media}</span>
+                </Badge>
+              ))}
               {Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (
                 <Badge key={propKey} variant="outline">
                   <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
@@ -949,7 +976,9 @@ export function GovernanceInstanceDetailModal({
                       <select
                         id={`${idPrefix}-ch-tier`}
                         value={channelSourceTier}
-                        onChange={(e) => setChannelSourceTier(e.target.value as PluginSourceTier)}
+                        onChange={(e) =>
+                          setChannelSourceTier(e.target.value as ExternalPluginSourceTier)
+                        }
                         className={SELECT_CLASS}
                       >
                         <option value="third_party">第三方 / 团队自建</option>

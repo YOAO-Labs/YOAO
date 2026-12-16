@@ -532,6 +532,20 @@ async def build_export_zip(
                 pass
             return tmp_path, 0, _export_size(tmp_path)
 
+        if (
+            project.data_type in {"video", "lidar"}
+            and db is not None
+            and hasattr(db, "scalar")
+        ):
+            from app.services.mask_formats.dynamic_registry import (
+                list_disabled_builtin_format_ids,
+            )
+
+            disabled_ids = await list_disabled_builtin_format_ids(db)
+            for target in targets:
+                if target in disabled_ids:
+                    raise UnsupportedExportError(f"format adapter disabled: {target}")
+
         if project.data_type == "video":
             needs_ann = bool(
                 {

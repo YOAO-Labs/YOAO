@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.labeling.format_adapter_contract import (
+    BuiltinFormatState,
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
+    builtin_format_disable_blocker_reason,
 )
 from app.modules.labeling.format_adapter_security import (
     FormatAdapterHttpClient,
@@ -110,6 +114,104 @@ def descriptor_from_plugin(
     )
 
 
+_BUILTIN_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _builtin_option_schema(descriptor: FormatDescriptor) -> dict[str, Any]:
+    merged_properties: dict[str, Any] = {}
+    merged_required: list[str] = []
+    for capability in (descriptor.import_capability, descriptor.export_capability):
+        if capability is None or not capability.options:
+            continue
+        props = capability.options.get("properties")
+        if isinstance(props, dict):
+            for key, spec in props.items():
+                if key not in merged_properties:
+                    merged_properties[key] = dict(spec)
+        req = capability.options.get("required")
+        if isinstance(req, list):
+            for key in req:
+                if key not in merged_required:
+                    merged_required.append(key)
+    if not merged_properties:
+        return {}
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": merged_properties,
+    }
+    if merged_required:
+        schema["required"] = merged_required
+    return schema
+
+
+def builtin_format_record(
+    descriptor: FormatDescriptor,
+    state: BuiltinFormatState | None,
+) -> FormatAdapterPluginRecord:
+    required_by = sorted(descriptor.required_by)
+    capabilities = [
+        *(["import"] if descriptor.import_capability is not None else []),
+        *(["export"] if descriptor.export_capability is not None else []),
+    ]
+    updated_at = state.updated_at if state is not None else _BUILTIN_EPOCH
+    return FormatAdapterPluginRecord(
+        id=uuid.uuid5(
+            uuid.NAMESPACE_URL, f"yoao:builtin-format:{descriptor.format_id}"
+        ),
+        format_id=descriptor.format_id,
+        display_name=descriptor.label,
+        description=descriptor.description,
+        homepage=None,
+        source_tier="builtin",
+        mode="builtin",
+        status=state.status if state is not None else "active",
+        revision=state.revision if state is not None else 1,
+        endpoint_url="",
+        protocol_version="yoao-format-adapter/builtin",
+        adapter_version=descriptor.adapter_version,
+        manifest_version=descriptor.manifest_version,
+        media_types=sorted(descriptor.media_types),
+        capabilities=capabilities,
+        option_schema=_builtin_option_schema(descriptor),
+        manifest=None,
+        required_by=required_by,
+        can_disable=not bool(required_by),
+        disable_blocker_reason=builtin_format_disable_blocker_reason(required_by),
+        created_at=_BUILTIN_EPOCH,
+        updated_at=updated_at,
+        disabled_at=state.disabled_at if state is not None else None,
+        retired_at=None,
+    )
+
+
+async def list_disabled_builtin_format_ids(db: AsyncSession) -> frozenset[str]:
+    states = await FormatAdapterStorePostgresData(db).list_builtin_states()
+    return frozenset(state.format_id for state in states if state.status == "disabled")
+
+
+async def is_builtin_format_disabled(db: AsyncSession, format_id: str) -> bool:
+    state = await FormatAdapterStorePostgresData(db).get_builtin_state(format_id)
+    return state is not None and state.status == "disabled"
+
+
+async def list_builtin_format_records(
+    db: AsyncSession,
+    *,
+    store: FormatAdapterStorePostgresData | None = None,
+) -> list[FormatAdapterPluginRecord]:
+    resolved_store = store or FormatAdapterStorePostgresData(db)
+    states = {
+        state.format_id: state for state in await resolved_store.list_builtin_states()
+    }
+    return [
+        builtin_format_record(
+            adapter.descriptor, states.get(adapter.descriptor.format_id)
+        )
+        for adapter in registry.list()
+    ]
+
+
 def _matches_filters(
     descriptor: FormatDescriptor,
     *,
@@ -134,6 +236,7 @@ async def list_format_descriptors(
 ) -> list[FormatDescriptor]:
     if direction == "export" and target is not None:
         raise ValueError("target filter only applies to import formats")
+    disabled_builtin_ids = await list_disabled_builtin_format_ids(db)
     builtins = [
         adapter.descriptor
         for adapter in registry.list(
@@ -141,6 +244,7 @@ async def list_format_descriptors(
             direction=direction,
             target=target,
         )
+        if adapter.descriptor.format_id not in disabled_builtin_ids
     ]
     builtin_ids = {adapter.descriptor.format_id for adapter in registry.list()}
     seen = {descriptor.format_id for descriptor in builtins}
@@ -198,6 +302,8 @@ async def resolve_format_adapter(
     except ValueError:
         adapter = None
     if adapter is not None:
+        if await is_builtin_format_disabled(db, format_id):
+            raise ValueError(f"format adapter disabled: {format_id}")
         if target is not None and (
             adapter.descriptor.import_capability is None
             or target not in adapter.descriptor.import_capability.targets

@@ -1795,6 +1795,9 @@ GRANT EXECUTE ON FUNCTION
     yoao_labeling_v1.register_format_adapter_plugin(jsonb),
     yoao_labeling_v1.transition_format_adapter_plugin(jsonb),
     yoao_labeling_v1.open_format_adapter_plugin_secret(text),
+    yoao_labeling_v1.list_builtin_format_states(),
+    yoao_labeling_v1.get_builtin_format_state(text),
+    yoao_labeling_v1.transition_builtin_format_state(jsonb),
     yoao_diagnostics_v1.bug_report_visible_to_actor(uuid,uuid)
     TO :"application_role";
 

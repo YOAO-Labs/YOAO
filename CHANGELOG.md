@@ -92,6 +92,7 @@
 
 ### Changed
 
+- 插件市场新增「内置格式」分区，统一纳管全部 22 种进程内内置数据格式适配器（`source_tier=builtin`，前向 Alembic 迁移 `bo0559` 持久化启停与修订状态）：超级管理员可按需停用或重新启用未受核心能力依赖的内置格式（如 Pascal VOC、COCO 等），停用后立即从项目导入向导、预测导入向导与导出弹窗中隐藏并阻断对应导入导出请求（项目管理员可在实例页重新启用已停用格式）；受在线学习 `training:ultralytics-yolo` 依赖的 `YOLO 检测` 与 `YOLO 分割` 在后端返回 409 并在插件市场卡片、详情页与治理表中锁定开关并说明依赖原因。
 - 统一标注与预测格式描述符并将前端导入导出全面改为描述符驱动：新增 `GET /api/v1/projects/{project_id}/formats`（支持 `direction=import|export` 与 `target=annotations|predictions` 筛选）替代旧 `GET /api/v1/projects/{project_id}/mask-formats`；所有 22 种内置格式与外部格式插件共用 `FormatDescriptor`（分方向 JSON Schema `options`、可接受扩展名 `accept`、分组、宿主面板、选任务导出能力 `supports_task_selection` 与 UI 可见性），`POST /projects/{id}/export`、`POST /batches/{id}/export`、`POST /projects/{id}/data-manager/tasks/export` 与 `exports:preflight` 新增按格式 `format_options` 校验透传并禁止插件选项声明保留字段 `overwrite`；前端项目导出弹窗、数据管理器选任务导出、标注导入向导与预测导入向导全部移除硬编码格式清单与按格式分支，通过 `SchemaForm` 渲染选项（含整数枚举与必填项校验）并按 `host_panels` 挂载宿主面板；后端图像导出与 COCO / YOLO / 原生 JSON 预测导入全部收口至统一格式适配器注册表（YOLO 预测替换改为仅在存在有效预测时清理旧外部预测，且支持同一 OBB 文件混含矩形与非矩形四边），同步更新 OpenAPI 快照与 Python SDK。
 - 插件市场卡片改为图标与名称并排显示，长名称可换行。开关与状态独立成行，底部操作对齐。点击能力数量或通知渠道的托管方式可查看完整能力列表。
 - 将项目「训练与血缘」、全局「设置」、项目「设置」及「Data Manager」二级子视图全面拆分为独立路由页面并移除重复顶部页内分段器（兼容旧 `?tab=` / `?section=` 查询链接自动重定向），并同步升级页面交互与视觉一致性：

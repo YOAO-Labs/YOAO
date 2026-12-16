@@ -361,6 +361,13 @@ async def resolve_image_export_adapters(
             raise UnsupportedExportError(
                 f"unsupported export target: {target}"
             ) from None
+        if db is not None and hasattr(db, "scalar"):
+            from app.services.mask_formats.dynamic_registry import (
+                is_builtin_format_disabled,
+            )
+
+            if await is_builtin_format_disabled(db, target):
+                raise UnsupportedExportError(f"format adapter disabled: {target}")
         descriptor = adapter.descriptor
         if (
             "image" not in descriptor.media_types

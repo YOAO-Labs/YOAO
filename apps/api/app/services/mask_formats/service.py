@@ -34,7 +34,6 @@ from app.services import storage_access
 from app.services import storage_migration_artifact_reads as migration_reads
 from app.services import storage_migration_read_publications as read_publications
 from app.services.mask_formats.contracts import StagedObject, canonical_digest
-from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 from app.services.mask_formats.runtime import format_host
 from app.modules.labeling.format_adapter_security import (
@@ -508,20 +507,17 @@ async def preflight_import(
     before_publish=None,
 ) -> MaskFormatImportPreflightResponse:
     try:
-        adapter = registry.get(format_id)
-    except ValueError:
-        try:
-            adapter = await resolve_format_adapter(db, format_id)
-        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-            raise MaskFormatError(
-                "format_adapter_credentials_unavailable",
-                str(exc),
-                status_code=503,
-            ) from exc
-        except ValueError as exc:
-            raise MaskFormatError(
-                "format_adapter_not_found", str(exc), status_code=404
-            ) from exc
+        adapter = await resolve_format_adapter(db, format_id)
+    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+        raise MaskFormatError(
+            "format_adapter_credentials_unavailable",
+            str(exc),
+            status_code=503,
+        ) from exc
+    except ValueError as exc:
+        raise MaskFormatError(
+            "format_adapter_not_found", str(exc), status_code=404
+        ) from exc
     capability = adapter.descriptor.import_capability
     if (
         capability is None
@@ -657,22 +653,19 @@ async def execute_import(
             status_code=410,
         )
     try:
-        adapter = registry.get(batch.format_id)
-    except ValueError:
-        try:
-            adapter = await resolve_format_adapter(db, batch.format_id)
-        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-            raise MaskFormatError(
-                "format_adapter_credentials_unavailable",
-                str(exc),
-                status_code=503,
-            ) from exc
-        except ValueError as exc:
-            raise MaskFormatError(
-                "format_adapter_not_found",
-                str(exc),
-                status_code=409,
-            ) from exc
+        adapter = await resolve_format_adapter(db, batch.format_id)
+    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+        raise MaskFormatError(
+            "format_adapter_credentials_unavailable",
+            str(exc),
+            status_code=503,
+        ) from exc
+    except ValueError as exc:
+        raise MaskFormatError(
+            "format_adapter_not_found",
+            str(exc),
+            status_code=409,
+        ) from exc
     if (
         batch.adapter_version != adapter.descriptor.adapter_version
         or batch.manifest_version != adapter.descriptor.manifest_version
@@ -770,22 +763,19 @@ async def resume_import(
             status_code=422,
         )
     try:
-        registry.get(batch.format_id)
-    except ValueError:
-        try:
-            await resolve_format_adapter(db, batch.format_id)
-        except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
-            raise MaskFormatError(
-                "format_adapter_credentials_unavailable",
-                str(exc),
-                status_code=503,
-            ) from exc
-        except ValueError as exc:
-            raise MaskFormatError(
-                "format_adapter_not_found",
-                str(exc),
-                status_code=409,
-            ) from exc
+        await resolve_format_adapter(db, batch.format_id)
+    except (FormatAdapterKeyNotConfigured, FormatAdapterCryptoError) as exc:
+        raise MaskFormatError(
+            "format_adapter_credentials_unavailable",
+            str(exc),
+            status_code=503,
+        ) from exc
+    except ValueError as exc:
+        raise MaskFormatError(
+            "format_adapter_not_found",
+            str(exc),
+            status_code=409,
+        ) from exc
     job = await async_job_svc.create_job(
         db,
         kind=AsyncJobKind.MASK_FORMAT_IMPORT.value,

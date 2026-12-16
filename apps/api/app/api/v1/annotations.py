@@ -504,10 +504,31 @@ async def import_annotations(
     from app.services import jobs_lifecycle_data as async_job_svc
     from app.services.async_job_notify import notify_job_terminal
     from app.services.annotations_import import import_native_json_annotations
+    from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 
     from app.services.reference_access import reject_reference_scope
 
     await reject_reference_scope(db, project_id=project.id)
+
+    try:
+        adapter = await resolve_format_adapter(db, format, target="annotations")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    capability = adapter.descriptor.import_capability
+    media_type = project.data_type or "image"
+    if (
+        capability is None
+        or "annotations" not in capability.targets
+        or media_type not in adapter.descriptor.media_types
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"format {format!r} does not support annotation import "
+                f"for {media_type} projects"
+            ),
+        )
     max_import_bytes = 64 * 1024 * 1024
     raw = await file.read(max_import_bytes + 1)
     if len(raw) > max_import_bytes:

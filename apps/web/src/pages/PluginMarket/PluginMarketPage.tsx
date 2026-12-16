@@ -109,6 +109,9 @@ import {
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
   RECOMMENDED_EXTERNAL_NOTIFICATION_EVENTS,
   USER_NOTIFICATION_CHANNELS_QUERY_KEY,
+  builtinFormatStatusToCatalogItem,
+  formatSourceTierBadgeLabel,
+  formatSourceTierFilterLabel,
   normalizeInstalledPlugins,
   pluginMarketUrlCodec,
   usePluginMarketActor,
@@ -166,11 +169,13 @@ const CATEGORY_FILTER_OPTIONS: FilterComboboxOption[] = [
 const TIER_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部来源层级" },
   { value: "official", label: "官方认证" },
+  { value: "builtin", label: "平台内置" },
   { value: "third_party", label: "第三方 / 自建" },
 ];
 
 const MODE_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部运行方式" },
+  { value: "builtin", label: "进程内内置" },
   { value: "builtin_personal", label: "个人免部署" },
   { value: "direct", label: "HTTP 直连" },
   { value: "container", label: "受管容器" },
@@ -541,6 +546,12 @@ export function PluginMarketPage({
   });
 
   const personalPrefs = personalPrefsQ.data ?? DEFAULT_PERSONAL_PREFS;
+  const userChannels = useMemo(() => userChannelsQ.data ?? [], [userChannelsQ.data]);
+  const backendStatuses = useMemo(() => catalogStatusQ.data ?? [], [catalogStatusQ.data]);
+  const manageableInstances = useMemo(
+    () => manageableInstancesQ.data ?? [],
+    [manageableInstancesQ.data],
+  );
   const persistedUrlThemes = useMemo(
     () => (personalPrefs.custom_url_plugins ?? []).map(customPrefToCatalogItem),
     [personalPrefs.custom_url_plugins],
@@ -550,23 +561,32 @@ export function PluginMarketPage({
     () => mergeRemoteAndStaticCatalog(remoteCatalogQ.data, OFFICIAL_PLUGIN_CATALOG),
     [remoteCatalogQ.data],
   );
+  const builtinFormatCatalogItems = useMemo(
+    () =>
+      backendStatuses
+        .filter(
+          (status) =>
+            status.extension_point === "format_adapter" && status.source_tier === "builtin",
+        )
+        .map(builtinFormatStatusToCatalogItem),
+    [backendStatuses],
+  );
   const allCatalogItems = useMemo(() => {
     const seen = new Set<string>();
     const combined: StaticCatalogPluginManifest[] = [];
-    for (const item of [...persistedUrlThemes, ...sessionUrlPlugins, ...officialCatalogItems]) {
+    for (const item of [
+      ...persistedUrlThemes,
+      ...sessionUrlPlugins,
+      ...officialCatalogItems,
+      ...builtinFormatCatalogItems,
+    ]) {
       if (!seen.has(item.catalogId)) {
         seen.add(item.catalogId);
         combined.push(item);
       }
     }
     return combined;
-  }, [persistedUrlThemes, sessionUrlPlugins, officialCatalogItems]);
-  const userChannels = useMemo(() => userChannelsQ.data ?? [], [userChannelsQ.data]);
-  const backendStatuses = useMemo(() => catalogStatusQ.data ?? [], [catalogStatusQ.data]);
-  const manageableInstances = useMemo(
-    () => manageableInstancesQ.data ?? [],
-    [manageableInstancesQ.data],
-  );
+  }, [persistedUrlThemes, sessionUrlPlugins, officialCatalogItems, builtinFormatCatalogItems]);
 
   useEffect(() => {
     const activeThemeId = personalPrefs.active_theme_plugin;
@@ -636,6 +656,11 @@ export function PluginMarketPage({
       await queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_STATUS_QUERY_KEY });
       if (instance.extension_point === "notification_channel") {
         await queryClient.invalidateQueries({ queryKey: userChannelsKey });
+      }
+      if (instance.extension_point === "format_adapter") {
+        await queryClient.invalidateQueries({
+          predicate: (q) => q.queryKey.includes("formats"),
+        });
       }
       if (res.status === "queued" && res.job_id) {
         setTrackedStartJob({ jobId: res.job_id, instanceName: instance.display_name });
@@ -1276,6 +1301,10 @@ export function PluginMarketPage({
           await adminFormatAdaptersApi.retire(entry.primaryId, entry.revision);
         }
         await queryClient.invalidateQueries({ queryKey: ADMIN_FORMAT_ADAPTERS_QUERY_KEY });
+        await queryClient.invalidateQueries({ queryKey: MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY });
+        await queryClient.invalidateQueries({
+          predicate: (q) => q.queryKey.includes("formats"),
+        });
       } else {
         if (action === "enable") {
           await notificationChannelsApi.enableAdmin(entry.primaryId, entry.revision);
@@ -1299,6 +1328,20 @@ export function PluginMarketPage({
       pushToast({ msg, kind: "success" });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
+        const detailObj =
+          err.detailRaw && typeof err.detailRaw === "object"
+            ? (err.detailRaw as { error_code?: unknown; message?: unknown })
+            : null;
+        if (detailObj?.error_code === "builtin_format_required") {
+          pushToast({
+            msg:
+              typeof detailObj.message === "string" && detailObj.message
+                ? detailObj.message
+                : "平台能力依赖此内置格式，不可停用。",
+            kind: "warning",
+          });
+          return;
+        }
         refreshGovernance();
         pushToast({
           msg: "插件状态或修订版本已被其他操作更新，已自动刷新最新数据，请确认后重试。",
@@ -1399,8 +1442,12 @@ export function PluginMarketPage({
     () => filteredCatalog.filter((item) => item.sourceTier === "official"),
     [filteredCatalog],
   );
+  const builtinCatalog = useMemo(
+    () => filteredCatalog.filter((item) => item.sourceTier === "builtin"),
+    [filteredCatalog],
+  );
   const thirdPartyCatalog = useMemo(
-    () => filteredCatalog.filter((item) => item.sourceTier !== "official"),
+    () => filteredCatalog.filter((item) => item.sourceTier === "third_party"),
     [filteredCatalog],
   );
   const filteredOrphanBoundChannels = useMemo(() => {
@@ -1875,7 +1922,7 @@ export function PluginMarketPage({
           catalogId: selectedPluginItem?.catalogId,
           displayName: selectedPluginItem?.displayName,
           image: imageRef,
-          sourceTier: selectedPluginItem?.sourceTier ?? "official",
+          sourceTier: selectedPluginItem?.sourceTier === "third_party" ? "third_party" : "official",
         },
       });
       return;
@@ -1901,7 +1948,7 @@ export function PluginMarketPage({
           description: selectedPluginItem?.summary,
           homepage: selectedPluginItem?.homepage,
           image: imageRef,
-          sourceTier: selectedPluginItem?.sourceTier ?? "official",
+          sourceTier: selectedPluginItem?.sourceTier === "third_party" ? "third_party" : "official",
         },
       });
       return;
@@ -1921,7 +1968,7 @@ export function PluginMarketPage({
         displayName: selectedPluginItem?.displayName,
         name: baseName,
         image: imageRef,
-        sourceTier: selectedPluginItem?.sourceTier ?? "official",
+        sourceTier: selectedPluginItem?.sourceTier === "third_party" ? "third_party" : "official",
       },
     });
   };
@@ -2207,6 +2254,14 @@ export function PluginMarketPage({
 
     const backendMatch = resolveBackendMatch(item);
     const backendActive = backendMatch?.status === "active" || backendMatch?.status === "enabled";
+    const isBuiltinFormat =
+      item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
+    const requiredFormatBlocker =
+      backendMatch?.can_disable === false
+        ? (backendMatch.disable_blocker_reason ?? "平台能力依赖此格式，不可停用")
+        : item.backendBinding.canDisable === false
+          ? (item.backendBinding.disableBlockerReason ?? "平台能力依赖此格式，不可停用")
+          : null;
 
     if (isSuperAdmin) {
       const entries = resolveMatchingAdminEntries(item);
@@ -2215,6 +2270,20 @@ export function PluginMarketPage({
       );
       const targetEntry = activeEntry ?? entries[0] ?? null;
       if (!targetEntry) {
+        if (isBuiltinFormat) {
+          return {
+            checked: backendActive,
+            disabled: true,
+            label:
+              backendActive && requiredFormatBlocker
+                ? "不可停用"
+                : backendActive
+                  ? "已开启"
+                  : "已关闭",
+            title: requiredFormatBlocker ?? "正在同步内置格式治理状态",
+            onToggle: () => {},
+          };
+        }
         return {
           checked: false,
           disabled: true,
@@ -2234,6 +2303,15 @@ export function PluginMarketPage({
         ownedContainerIds.has(targetEntry.primaryId);
 
       if (isActive) {
+        if (targetEntry.extensionPoint === "format_adapter" && !targetEntry.canDisable) {
+          return {
+            checked: true,
+            disabled: true,
+            label: "不可停用",
+            title: targetEntry.disableBlockerReason ?? "平台能力依赖此格式，不可停用",
+            onToggle: () => {},
+          };
+        }
         const disabled = isInfContainer && !runnerOwns;
         return {
           checked: true,
@@ -2291,8 +2369,8 @@ export function PluginMarketPage({
         return {
           checked: true,
           disabled: true,
-          label: "已开启",
-          title: "停用平台插件仅限超级管理员",
+          label: requiredFormatBlocker ? "不可停用" : "已开启",
+          title: requiredFormatBlocker ?? "停用平台插件仅限超级管理员",
           onToggle: () => {},
         };
       }
@@ -2325,14 +2403,20 @@ export function PluginMarketPage({
     return {
       checked: backendActive,
       disabled: true,
-      label: backendActive
-        ? "已开启"
-        : backendMatch
-          ? "已关闭"
-          : item.backendBinding.builtinPersonalChannel
-            ? "未开通"
-            : "未部署",
-      title: "平台级插件开关由管理员控制",
+      label:
+        backendActive && requiredFormatBlocker
+          ? "不可停用"
+          : backendActive
+            ? "已开启"
+            : backendMatch
+              ? "已关闭"
+              : item.backendBinding.builtinPersonalChannel
+                ? "未开通"
+                : "未部署",
+      title:
+        backendActive && requiredFormatBlocker
+          ? requiredFormatBlocker
+          : "平台级插件开关由管理员控制",
       onToggle: () => {},
     };
   };
@@ -2436,12 +2520,15 @@ export function PluginMarketPage({
     (ch) => ch.source_tier !== "official",
   );
   const officialTotalInView = officialCatalog.length + officialOrphanChannels.length;
+  const builtinTotalInView = builtinCatalog.length;
   const thirdPartyTotalInView = thirdPartyCatalog.length + thirdPartyOrphanChannels.length;
   const showOfficialSection =
-    url.tier !== "third_party" &&
+    (url.tier === "all" || url.tier === "official") &&
     (officialTotalInView > 0 || (pluginView === "catalog" && !hasCatalogFilters));
+  const showBuiltinSection =
+    (url.tier === "all" || url.tier === "builtin") && builtinTotalInView > 0;
   const showThirdPartySection =
-    url.tier !== "official" &&
+    (url.tier === "all" || url.tier === "third_party") &&
     (thirdPartyTotalInView > 0 || (pluginView === "catalog" && !hasCatalogFilters));
   const catalogFilterCount = Number(url.cat !== "all") + Number(url.tier !== "all");
 
@@ -2536,7 +2623,7 @@ export function PluginMarketPage({
           {url.tier !== "all" && (
             <ActiveFilterChip
               label="来源"
-              value={url.tier === "official" ? "官方认证" : "第三方 / 自建"}
+              value={formatSourceTierFilterLabel(url.tier)}
               onClick={() => setFilterOpen(true)}
               onRemove={() => patchUrl({ tier: "all" })}
             />
@@ -2597,7 +2684,7 @@ export function PluginMarketPage({
             浏览插件目录
           </Button>
         </div>
-      ) : officialTotalInView === 0 && thirdPartyTotalInView === 0 ? (
+      ) : officialTotalInView === 0 && builtinTotalInView === 0 && thirdPartyTotalInView === 0 ? (
         <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="search" size={22} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">
@@ -2650,11 +2737,40 @@ export function PluginMarketPage({
             </section>
           )}
 
+          {showBuiltinSection && (
+            <section
+              aria-labelledby="plugins-section-builtin"
+              className={
+                showOfficialSection
+                  ? "flex flex-col gap-3 border-t border-border pt-6"
+                  : "flex flex-col gap-3"
+              }
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h2
+                    id="plugins-section-builtin"
+                    className="m-0 text-sm font-semibold text-foreground"
+                  >
+                    内置格式
+                  </h2>
+                  <span className="font-sans text-xs tabular-nums text-muted-foreground">
+                    {builtinTotalInView}
+                  </span>
+                </div>
+                <p className="m-0 text-xs text-muted-foreground">
+                  进程内内置数据格式，可按需停用；受训练等平台能力依赖的格式不可停用
+                </p>
+              </div>
+              <div className={CATALOG_GRID_CLASS}>{builtinCatalog.map(renderCatalogCard)}</div>
+            </section>
+          )}
+
           {showThirdPartySection && (
             <section
               aria-labelledby="plugins-section-third-party"
               className={
-                showOfficialSection
+                showOfficialSection || showBuiltinSection
                   ? "flex flex-col gap-3 border-t border-border pt-6"
                   : "flex flex-col gap-3"
               }
@@ -3016,7 +3132,7 @@ export function PluginMarketPage({
                     {url.tier !== "all" && (
                       <ActiveFilterChip
                         label="来源"
-                        value={url.tier === "official" ? "官方认证" : "第三方 / 自建"}
+                        value={formatSourceTierFilterLabel(url.tier)}
                         onClick={() => setFilterOpen(true)}
                         onRemove={() => patchUrl({ tier: "all" })}
                       />
@@ -3640,6 +3756,10 @@ function GovernanceTableRow({
   const isActive = entry.rawStatus === "active" || entry.rawStatus === "enabled";
   const isInferenceContainer =
     entry.extensionPoint === "inference" && entry.runtimeKind === "container";
+  const isBuiltinFormat =
+    entry.extensionPoint === "format_adapter" && entry.runtimeKind === "builtin";
+  const blockedByRequiredDep =
+    isActive && entry.extensionPoint === "format_adapter" && !entry.canDisable;
 
   const canEnableInWeb =
     !isRetired &&
@@ -3655,16 +3775,19 @@ function GovernanceTableRow({
     entry.rawStatus === "disabled" &&
     entry.assetApproved;
 
-  const canTurnOff = isActive && (!isInferenceContainer || runnerOwnsContainer);
+  const canTurnOff =
+    isActive && !blockedByRequiredDep && (!isInferenceContainer || runnerOwnsContainer);
   const canTurnOn = canEnableInWeb || canEnableContainer;
   const switchDisabled = isRetired || (isActive ? !canTurnOff : !canTurnOn);
 
   const switchTitle = isRetired
     ? "已退役实例不可开关"
     : isActive
-      ? canTurnOff
-        ? `关闭：${entry.displayName}`
-        : "请连接宿主机部署器或使用 CLI 停止该推理容器"
+      ? blockedByRequiredDep
+        ? (entry.disableBlockerReason ?? "平台能力依赖此格式，不可停用")
+        : canTurnOff
+          ? `关闭：${entry.displayName}`
+          : "请连接宿主机部署器或使用 CLI 停止该推理容器"
       : canTurnOn
         ? `开启：${entry.displayName}`
         : entry.extensionPoint === "trainer" && entry.rawStatus === "registered"
@@ -3714,7 +3837,7 @@ function GovernanceTableRow({
       <TableCell>
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={entry.sourceTier === "official" ? "accent" : "outline"}>
-            {entry.sourceTier === "official" ? "官方" : "第三方"}
+            {formatSourceTierBadgeLabel(entry.sourceTier)}
           </Badge>
           <Badge variant="default">{RUNTIME_KIND_LABELS[entry.runtimeKind]}</Badge>
         </div>
@@ -3734,6 +3857,11 @@ function GovernanceTableRow({
       <TableCell>
         <div className="flex flex-col gap-1">
           <span className="text-xs tabular-nums text-foreground">{entry.gateSummary}</span>
+          {entry.extensionPoint === "format_adapter" &&
+            !entry.canDisable &&
+            entry.disableBlockerReason && (
+              <span className="text-xs text-muted-foreground">{entry.disableBlockerReason}</span>
+            )}
           {cliCommand && !isActive && !isRetired && !runnerOwnsContainer && (
             <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>容器激活请执行 CLI</span>
@@ -3757,7 +3885,9 @@ function GovernanceTableRow({
             title={switchTitle}
             onCheckedChange={onToggle}
           />
-          <span className="text-xs text-muted-foreground">{isActive ? "已开启" : "已关闭"}</span>
+          <span className="text-xs text-muted-foreground">
+            {blockedByRequiredDep ? "不可停用" : isActive ? "已开启" : "已关闭"}
+          </span>
         </div>
       </TableCell>
 
@@ -3785,7 +3915,7 @@ function GovernanceTableRow({
             </Button>
           )}
 
-          {!isRetired && (
+          {!isRetired && !isBuiltinFormat && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={`更多操作：${entry.displayName}`}

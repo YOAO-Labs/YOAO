@@ -7,7 +7,7 @@ import ipaddress
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -642,6 +642,31 @@ class FormatAdapterExportRenderResponse(BaseModel):
         return self
 
 
+_REQUIRED_BY_LABELS: Mapping[str, str] = {
+    "training:ultralytics-yolo": "在线学习（Ultralytics YOLO 训练数据集冻结）",
+}
+
+
+def builtin_format_disable_blocker_reason(
+    required_by: Sequence[str],
+) -> str | None:
+    items = [item for item in required_by if item]
+    if not items:
+        return None
+    labels = [_REQUIRED_BY_LABELS.get(item, item) for item in items]
+    return f"{'、'.join(labels)}依赖此格式，不可停用"
+
+
+class BuiltinFormatState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format_id: str
+    status: Literal["active", "disabled"]
+    revision: int = Field(ge=1)
+    updated_at: datetime
+    disabled_at: datetime | None = None
+
+
 class FormatAdapterPluginRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -650,8 +675,8 @@ class FormatAdapterPluginRecord(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
-    source_tier: Literal["official", "third_party"]
-    mode: Literal["direct", "managed"]
+    source_tier: Literal["builtin", "official", "third_party"] = "third_party"
+    mode: Literal["direct", "managed", "builtin"]
     status: Literal["prepared", "active", "disabled", "retired"]
     revision: int
     endpoint_url: str
@@ -662,6 +687,9 @@ class FormatAdapterPluginRecord(BaseModel):
     capabilities: list[str]
     option_schema: dict[str, Any] = Field(default_factory=dict)
     manifest: dict[str, Any] | None = None
+    required_by: list[str] = Field(default_factory=list)
+    can_disable: bool = True
+    disable_blocker_reason: str | None = None
     created_at: datetime
     updated_at: datetime
     disabled_at: datetime | None = None

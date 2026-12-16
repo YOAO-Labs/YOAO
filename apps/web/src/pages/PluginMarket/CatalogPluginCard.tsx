@@ -11,6 +11,7 @@ import { Switch } from "@/components/shadcn/ui/switch";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { InfoHint } from "@/components/ui/InfoHint";
 
 import type { PluginPowerSwitchState } from "./PluginDetailView";
 import { STATUS_BADGE_META } from "./PluginMarketModals";
@@ -116,6 +117,14 @@ export function CatalogPluginCard({
 }): ReactNode {
   const isPersonalFrontend = item.category === "ui_theme" || item.category === "workbench_preset";
   const isNotif = item.category === "notification_channel";
+  const isBuiltinFormat =
+    item.category === "format_adapter" && Boolean(item.backendBinding.builtinFormat);
+  const builtinCanDisable = isBuiltinFormat
+    ? (backendMatch?.can_disable ?? item.backendBinding.canDisable ?? true)
+    : true;
+  const builtinBlockerReason = isBuiltinFormat
+    ? (backendMatch?.disable_blocker_reason ?? item.backendBinding.disableBlockerReason ?? null)
+    : null;
   const channelMode = isNotif
     ? item.backendBinding.builtinPersonalChannel
       ? "个人免部署"
@@ -160,6 +169,16 @@ export function CatalogPluginCard({
             : "已绑定 · 未选事件"}
       </Badge>
     );
+  } else if (isBuiltinFormat) {
+    statusBadge = backendActive ? (
+      <Badge variant="success" dot>
+        {builtinCanDisable ? "内置已启用" : "内置必需"}
+      </Badge>
+    ) : (
+      <Badge variant="warning" dot>
+        内置已停用
+      </Badge>
+    );
   } else if (backendMatch) {
     const meta = STATUS_BADGE_META[backendMatch.status];
     statusBadge = (
@@ -182,7 +201,21 @@ export function CatalogPluginCard({
   }
 
   let usageAction: ReactNode = null;
-  if (isNotif && backendActive && backendMatch) {
+  if (isBuiltinFormat) {
+    if (!builtinCanDisable && builtinBlockerReason) {
+      usageAction = (
+        <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <span>训练必需</span>
+          <InfoHint
+            kind="help"
+            label={`不可停用原因：${item.displayName}`}
+            title="受依赖保护，不可停用"
+            content={builtinBlockerReason}
+          />
+        </div>
+      );
+    }
+  } else if (isNotif && backendActive && backendMatch) {
     usageAction = (
       <Button
         type="button"

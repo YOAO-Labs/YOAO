@@ -22029,6 +22029,11 @@
             "title": "Adapter Version",
             "type": "string"
           },
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -22051,6 +22056,17 @@
               }
             ],
             "title": "Description"
+          },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
           },
           "disabled_at": {
             "anyOf": [
@@ -22118,7 +22134,8 @@
           "mode": {
             "enum": [
               "direct",
-              "managed"
+              "managed",
+              "builtin"
             ],
             "title": "Mode",
             "type": "string"
@@ -22131,6 +22148,13 @@
           "protocol_version": {
             "title": "Protocol Version",
             "type": "string"
+          },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
           },
           "retired_at": {
             "anyOf": [
@@ -22149,7 +22173,9 @@
             "type": "integer"
           },
           "source_tier": {
+            "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -22176,7 +22202,6 @@
           "id",
           "format_id",
           "display_name",
-          "source_tier",
           "mode",
           "status",
           "revision",
@@ -29055,6 +29080,11 @@
       "ManageablePluginInstanceOut": {
         "description": "Desensitized runtime instance projection for project_admin and super_admin.",
         "properties": {
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "can_start": {
             "title": "Can Start",
             "type": "boolean"
@@ -29077,6 +29107,17 @@
             ],
             "title": "Description"
           },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -29085,7 +29126,8 @@
             "enum": [
               "direct",
               "container",
-              "local_process"
+              "local_process",
+              "builtin"
             ],
             "title": "Execution Mode",
             "type": "string"
@@ -29119,6 +29161,13 @@
             "title": "Plugin Id",
             "type": "string"
           },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
+          },
           "requires_host_runner": {
             "default": false,
             "title": "Requires Host Runner",
@@ -29136,6 +29185,7 @@
           "source_tier": {
             "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -41170,6 +41220,7 @@
         "additionalProperties": false,
         "properties": {
           "expected_revision": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
@@ -49543,6 +49594,11 @@
       "PublicPluginCatalogStatusItem": {
         "description": "Desensitized platform plugin availability item safe for all authenticated roles.",
         "properties": {
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -49560,6 +49616,17 @@
               }
             ],
             "title": "Description"
+          },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
           },
           "display_name": {
             "title": "Display Name",
@@ -49586,13 +49653,28 @@
             ],
             "title": "Homepage"
           },
+          "media_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          },
           "plugin_id": {
             "title": "Plugin Id",
             "type": "string"
           },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
+          },
           "source_tier": {
             "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -72498,6 +72580,7 @@
         "additionalProperties": false,
         "properties": {
           "expected_revision": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"

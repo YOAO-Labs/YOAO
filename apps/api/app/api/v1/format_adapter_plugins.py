@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.labeling.format_adapter_contract import (
     FormatAdapterManifestV1,
     FormatAdapterPluginRecord,
+    builtin_format_disable_blocker_reason,
     validate_description,
     validate_display_name,
     validate_format_id,
@@ -37,9 +38,13 @@ from app.db.enums import UserRole
 from app.deps import get_db, require_roles
 from app.services.audit import AuditService
 from app.services.identity_contracts import IdentityActorFacts
+from app.services.mask_formats.catalog import registry as format_registry
+from app.services.mask_formats.contracts import FormatDescriptor
 from app.services.mask_formats.dynamic_registry import (
     build_format_adapter_http_client,
+    builtin_format_record,
     format_adapter_encryption_key,
+    list_builtin_format_records,
 )
 from app.services.plugin_egress_settings import get_format_adapter_allowlists
 
@@ -82,7 +87,7 @@ class RegisterFormatAdapterRequest(BaseModel):
 class TransitionFormatAdapterRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_revision: StrictInt = Field(ge=1)
+    expected_revision: StrictInt = Field(ge=1, le=2_147_483_647)
 
 
 class FormatAdapterProbeResponse(BaseModel):
@@ -97,6 +102,13 @@ class FormatAdapterProbeResponse(BaseModel):
     detail: str | None = None
 
 
+def _get_builtin_descriptor(format_id: str) -> FormatDescriptor | None:
+    try:
+        return format_registry.get(format_id).descriptor
+    except ValueError:
+        return None
+
+
 @router.get(
     "/admin/format-adapters",
     response_model=list[FormatAdapterPluginRecord],
@@ -106,9 +118,11 @@ async def list_format_adapter_plugins(
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> list[FormatAdapterPluginRecord]:
-    return await FormatAdapterStorePostgresData(db).list_plugins(
+    builtin_records = await list_builtin_format_records(db)
+    remote_records = await FormatAdapterStorePostgresData(db).list_plugins(
         include_retired=include_retired
     )
+    return [*builtin_records, *remote_records]
 
 
 @router.get(
@@ -120,6 +134,10 @@ async def get_format_adapter_plugin(
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterPluginRecord:
+    descriptor = _get_builtin_descriptor(format_id)
+    if descriptor is not None:
+        state = await FormatAdapterStorePostgresData(db).get_builtin_state(format_id)
+        return builtin_format_record(descriptor, state)
     record = await FormatAdapterStorePostgresData(db).get_plugin(format_id)
     if record is None:
         raise HTTPException(status_code=404, detail="format adapter plugin not found")
@@ -269,6 +287,11 @@ async def probe_format_adapter_plugin(
     _admin: IdentityActorFacts = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> FormatAdapterProbeResponse:
+    if _get_builtin_descriptor(format_id) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="builtin format adapter runs in-process and cannot be probed",
+        )
     secret = await FormatAdapterStorePostgresData(db).open_secret(format_id)
     if secret is None:
         raise HTTPException(status_code=404, detail="format adapter plugin not found")
@@ -315,6 +338,52 @@ async def _transition(
     target_status: Literal["active", "disabled", "retired"],
     action: str,
 ) -> FormatAdapterPluginRecord:
+    descriptor = _get_builtin_descriptor(format_id)
+    if descriptor is not None:
+        if target_status == "retired":
+            raise HTTPException(
+                status_code=409,
+                detail="builtin format adapter cannot be retired",
+            )
+        if target_status == "disabled" and descriptor.required_by:
+            required_by = sorted(descriptor.required_by)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "builtin_format_required",
+                    "required_by": required_by,
+                    "message": builtin_format_disable_blocker_reason(required_by),
+                },
+            )
+        try:
+            state = await FormatAdapterStorePostgresData(db).transition_builtin_state(
+                {
+                    "format_id": format_id,
+                    "expected_revision": expected_revision,
+                    "target_status": target_status,
+                }
+            )
+        except FormatAdapterStoreError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=exc.reason
+            ) from None
+        await AuditService.log(
+            db,
+            actor=admin,
+            action=action,
+            target_type="format_adapter_plugin",
+            target_id=format_id,
+            request=request,
+            status_code=200,
+            detail={
+                "source_tier": "builtin",
+                "status": state.status,
+                "revision": state.revision,
+            },
+        )
+        await db.commit()
+        return builtin_format_record(descriptor, state)
+
     try:
         record = await FormatAdapterStorePostgresData(db).transition_plugin(
             {

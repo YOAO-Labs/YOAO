@@ -1122,6 +1122,13 @@ class ExportService:
         if not project:
             return b""
         _assert_image_export_supported(project, "voc")
+        if self.db is not None and hasattr(self.db, "scalar"):
+            from app.services.mask_formats.dynamic_registry import (
+                is_builtin_format_disabled,
+            )
+
+            if await is_builtin_format_disabled(self.db, "voc"):
+                raise UnsupportedExportError("format adapter disabled: voc")
         from app.services.reference_keys import is_reference
 
         if any(is_reference(task.file_path) for task in tasks):
