@@ -500,6 +500,8 @@ export class VectorMaskGpuPass {
   private masks: MaskData | null = null;
   private vectors: PackedVectorSceneBuffers | null = null;
   private colorSpans: readonly DrawSpan[] = [];
+  private lastColorFormat: GPUTextureFormat | null = null;
+  private colorBundle: GPURenderBundle | null = null;
   private sceneRevision = 0;
   private maxDrawRank = 1;
   private imageWidth = 1;
@@ -693,7 +695,11 @@ export class VectorMaskGpuPass {
         vectors.dirtyRanges?.circleData,
       );
     }
-    if (masksChanged || vectorsChanged) this.colorSpans = colorDrawSpans(scene);
+    if (masksChanged || vectorsChanged) {
+      this.colorSpans = colorDrawSpans(scene);
+      this.lastColorFormat = null;
+      this.colorBundle = null;
+    }
     this.masks = masks;
     this.vectors = vectors;
     this.imageWidth = width;
@@ -729,7 +735,7 @@ export class VectorMaskGpuPass {
   }
 
   private encodeDraws(
-    pass: GPURenderPassEncoder,
+    pass: GPURenderPassEncoder | GPURenderBundleEncoder,
     vpBuffer: GPUBuffer,
     pipelines: Pipelines,
     draws: readonly DrawSpan[],
@@ -767,7 +773,6 @@ export class VectorMaskGpuPass {
       if (primitive === "tri") pass.draw(count, 1, first);
       else pass.draw(6, count, 0, first);
     }
-    pass.end();
   }
 
   encodeColorOverlayPass(
@@ -796,12 +801,31 @@ export class VectorMaskGpuPass {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: targetView, loadOp: "load", storeOp: "store" }],
     });
-    this.encodeDraws(
-      pass,
-      this.session.root.unwrap(this.colorVpUniform.buffer),
-      useRgba8Format ? this.rgbaPipelines : this.colorPipelines,
-      this.colorSpans,
-    );
+    const format = useRgba8Format ? "rgba8unorm" : this.session.preferredFormat;
+    const pipelines = useRgba8Format ? this.rgbaPipelines : this.colorPipelines;
+    if (this.lastColorFormat === format && this.colorSpans.length > 1) {
+      if (!this.colorBundle) {
+        const bundle = this.session.device.createRenderBundleEncoder({ colorFormats: [format] });
+        this.encodeDraws(
+          bundle,
+          this.session.root.unwrap(this.colorVpUniform.buffer),
+          pipelines,
+          this.colorSpans,
+        );
+        this.colorBundle = bundle.finish();
+      }
+      pass.executeBundles([this.colorBundle]);
+    } else {
+      this.lastColorFormat = format;
+      this.colorBundle = null;
+      this.encodeDraws(
+        pass,
+        this.session.root.unwrap(this.colorVpUniform.buffer),
+        pipelines,
+        this.colorSpans,
+      );
+    }
+    pass.end();
   }
 
   private encodePick(
@@ -846,6 +870,7 @@ export class VectorMaskGpuPass {
       this.pickPipelines,
       drawSpans,
     );
+    pass.end();
   }
 
   encodeSinglePixelPickPass(
@@ -897,6 +922,7 @@ export class VectorMaskGpuPass {
     this.disposed = true;
     this.sceneRevision++;
     this.colorSpans = [];
+    this.colorBundle = null;
     this.masks = null;
     this.vectors = null;
     this.triBuffer.destroy();

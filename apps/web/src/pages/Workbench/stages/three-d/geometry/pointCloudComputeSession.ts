@@ -113,6 +113,7 @@ export class PointCloudComputeSession {
       else pending.reject(new Error(response.error));
     };
     worker.onerror = (event) => {
+      if (this.worker !== worker) return;
       this.failWorker(event.error ?? new Error(event.message));
     };
     this.worker = worker;
@@ -157,7 +158,7 @@ export class PointCloudComputeSession {
     return new Promise((resolve, reject) => {
       const abort = () => {
         const error = new DOMException("Point-cloud computation aborted", "AbortError");
-        if (options.terminateWorkerOnAbort) {
+        if (options.terminateWorkerOnAbort && this.pending.size === 1) {
           this.failWorker(error);
           return;
         }
@@ -273,9 +274,6 @@ let sharedSession: PointCloudComputeSession | null = null;
 let activeDecodeSession: PointCloudComputeSession | null = null;
 let prefetchDecodeSession: PointCloudComputeSession | null = null;
 let colorizeSession: PointCloudComputeSession | null = null;
-let neighborSession: PointCloudComputeSession | null = null;
-let activeDepthSession: PointCloudComputeSession | null = null;
-let prefetchDepthSession: PointCloudComputeSession | null = null;
 let sharedSessionOwners = 0;
 
 export function getPointCloudComputeSession(): PointCloudComputeSession {
@@ -289,22 +287,11 @@ export function getPointCloudColorizeSession(): PointCloudComputeSession {
 }
 
 export function getPointCloudNeighborSession(): PointCloudComputeSession {
-  neighborSession ??= new PointCloudComputeSession();
-  return neighborSession;
+  return getPointCloudComputeSession();
 }
 
-export function getPointCloudDepthSession(
-  lane: "shared" | "active" | "prefetch",
-): PointCloudComputeSession {
-  if (lane === "active") {
-    activeDepthSession ??= new PointCloudComputeSession();
-    return activeDepthSession;
-  }
-  if (lane === "prefetch") {
-    prefetchDepthSession ??= new PointCloudComputeSession();
-    return prefetchDepthSession;
-  }
-  return getPointCloudComputeSession();
+export function getPointCloudDepthSession(lane: PointCloudDecodeLane): PointCloudComputeSession {
+  return getPointCloudDecodeSession(lane);
 }
 
 function getPointCloudDecodeSession(lane: PointCloudDecodeLane): PointCloudComputeSession {
@@ -329,9 +316,6 @@ export function getPointCloudComputeDiagnostics(): {
     activeDecodeSession,
     prefetchDecodeSession,
     colorizeSession,
-    neighborSession,
-    activeDepthSession,
-    prefetchDepthSession,
   ].filter((session): session is PointCloudComputeSession => session !== null);
   const diagnostics = sessions.map((session) => session.getDiagnostics());
   return {
@@ -366,12 +350,6 @@ export function retainPointCloudComputeSession(): () => void {
       prefetchDecodeSession = null;
       colorizeSession?.dispose();
       colorizeSession = null;
-      neighborSession?.dispose();
-      neighborSession = null;
-      activeDepthSession?.dispose();
-      activeDepthSession = null;
-      prefetchDepthSession?.dispose();
-      prefetchDepthSession = null;
     }
   };
 }

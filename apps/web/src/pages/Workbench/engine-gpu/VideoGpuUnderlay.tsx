@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NativeVideoFrameEvidence } from "../stage/useFrameClock";
-import type { MediaEnhanceFullParams } from "../stage/shared/mediaImageEnhancer";
+import {
+  needsPixelEnhancementPass,
+  type MediaEnhanceFullParams,
+} from "../stage/shared/mediaImageEnhancer";
 import type { CachedVideoBitmap } from "../stage/useVideoBitmapCache";
 import type { DecodedVideoFrameBitmap } from "../stage/useVideoChunkDecoder";
 import type { VideoFramePresentation } from "../stage/videoStageControls";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
+import { MediaEnhancementUnavailable } from "./MediaEnhancementUnavailable";
 import {
   IncrementalBitMaskPacker,
   type BitMaskScenePackInput,
   type PackedBitMaskSceneBuffers,
 } from "./maskBitTileShader";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "./runtime";
-import type { GpuTileDrawEntry, WorkbenchGpuBackendKind } from "./schemas";
+import { isSoftwareAdapter, type GpuTileDrawEntry, type WorkbenchGpuBackendKind } from "./schemas";
 import { VectorMaskGpuPass } from "./VectorMaskGpuPass";
 import {
   IncrementalVectorScenePacker,
@@ -61,6 +65,7 @@ export interface VideoGpuUnderlayProps {
 
 type ActiveCanvasMode =
   | { readonly kind: "probing" }
+  | { readonly kind: "native" }
   | { readonly kind: "webgpu"; readonly session: WorkbenchGpuReadySession }
   | { readonly kind: "webgl2"; readonly generation: number }
   | { readonly kind: "disabled" };
@@ -100,9 +105,11 @@ export function VideoGpuUnderlay({
   onPresentingChange,
 }: VideoGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
+  const needsEnhancement = needsPixelEnhancementPass(mediaEnhance);
   const [mode, setMode] = useState<ActiveCanvasMode>({ kind: "probing" });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const failedWebGpuGenerationRef = useRef<number | null>(null);
+  const failedPlaybackFrame = useRef(false);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
@@ -253,6 +260,11 @@ export function VideoGpuUnderlay({
         selectFallback();
         return;
       }
+      if (isSoftwareAdapter(session.adapterInfo)) {
+        if (needsEnhancement) selectFallback();
+        else setMode((prev) => (prev.kind === "native" ? prev : { kind: "native" }));
+        return;
+      }
       setMode((prev) =>
         prev.kind === "webgpu" && prev.session.generation === session.generation
           ? prev
@@ -266,7 +278,7 @@ export function VideoGpuUnderlay({
       cancelled = true;
       unsubscribe();
     };
-  }, [forceWebGl2Fallback, gpuSinkScopeKey, runtime, updatePresenting]);
+  }, [forceWebGl2Fallback, gpuSinkScopeKey, needsEnhancement, runtime, updatePresenting]);
 
   useLayoutEffect(() => {
     lastVideoVecInputRef.current = null;
@@ -368,21 +380,37 @@ export function VideoGpuUnderlay({
     };
   }, [mode, runtime, sourceIdentity, syncOverlayForFrame, gpuSinkScopeKey, updatePresenting]);
 
+  const needsGpuOverlay =
+    mode.kind === "webgpu" &&
+    Boolean(
+      videoVectorInput?.entries.length ||
+      videoVectorInput?.previews.length ||
+      videoVectorInput?.ghost ||
+      videoVectorInput?.carryOverGhosts?.length ||
+      videoMaskInput?.videoMaskRecords?.length ||
+      videoMaskInput?.compareTiles?.length,
+    );
+  const playbackVectors = needsGpuOverlay ? videoVectorInput : null;
+  const playbackMasks = needsGpuOverlay ? videoMaskInput : null;
+
+  useLayoutEffect(() => {
+    failedPlaybackFrame.current = false;
+    if (!isPlaybackActive) return;
+    getVideoFrameGpuSink(gpuSinkScopeKey)?.invalidateFrame();
+    updatePresenting(false, "legacy-canvas2d");
+  }, [isPlaybackActive, gpuSinkScopeKey, sourceIdentity, mode, updatePresenting]);
+
   useLayoutEffect(() => {
     if (!isPlaybackActive) return;
+    if (!needsEnhancement && !needsGpuOverlay) {
+      failedPlaybackFrame.current = false;
+      updatePresenting(false, "legacy-canvas2d");
+      return;
+    }
     if (mode.kind !== "webgpu" && mode.kind !== "webgl2") return;
-
-    updatePresenting(false, "legacy-canvas2d");
     const webgpu = webgpuRendererRef.current;
     const webgl2 = webgl2RendererRef.current;
-    let pausedFrameSink = getVideoFrameGpuSink(gpuSinkScopeKey);
-    let cancelled = false;
-    let rafId: number | null = null;
-    let tick = 0;
-
-    const renderPlaybackStep = () => {
-      if (cancelled) return;
-      tick += 1;
+    const rafId = window.requestAnimationFrame(() => {
       const cur = latestRenderStateRef.current;
       const vid = cur.videoEl;
       let backend: WorkbenchGpuBackendKind = "legacy-canvas2d";
@@ -404,13 +432,11 @@ export function VideoGpuUnderlay({
           scale: cur.scale,
         };
         if (webgpu) {
-          pausedFrameSink?.invalidateFrame();
-          pausedFrameSink = undefined;
           const overlay = syncOverlayForFrame(
             cur.imageWidth,
             cur.imageHeight,
-            cur.videoVectorInput ?? null,
-            cur.videoMaskInput ?? null,
+            playbackVectors,
+            playbackMasks,
           );
           const ok = webgpu.renderFrame({
             sourceIdentity: cur.sourceIdentity,
@@ -420,7 +446,7 @@ export function VideoGpuUnderlay({
               source: vid,
               width: vid.videoWidth || cur.imageWidth,
               height: vid.videoHeight || cur.imageHeight,
-              frameToken: `live:${tick}`,
+              frameToken: `live:${cur.frameIndex}`,
               closeSourceAfterSubmit: false,
             },
             imageWidth: cur.imageWidth,
@@ -450,25 +476,42 @@ export function VideoGpuUnderlay({
             backend = "webgl2-media-fallback";
           }
         }
+        if (backend === "legacy-canvas2d" && failedPlaybackFrame.current) {
+          if (mode.kind === "webgpu") {
+            failedWebGpuGenerationRef.current = mode.session.generation;
+            setMode({ kind: "webgl2", generation: mode.session.generation });
+          } else {
+            runtime.setFallbackBackend("legacy-canvas2d");
+            setMode({ kind: "disabled" });
+          }
+        }
+        failedPlaybackFrame.current = backend === "legacy-canvas2d";
       }
       updatePresenting(backend !== "legacy-canvas2d", backend);
-      rafId = window.requestAnimationFrame(renderPlaybackStep);
-    };
-
-    rafId = window.requestAnimationFrame(renderPlaybackStep);
-    return () => {
-      cancelled = true;
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-    };
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [
     isPlaybackActive,
+    needsEnhancement,
+    needsGpuOverlay,
+    frameIndex,
+    videoEl,
+    imageWidth,
+    imageHeight,
+    canvasWidth,
+    canvasHeight,
+    dprOverride,
+    panX,
+    panY,
+    scale,
+    imageSmoothingEnabled,
+    mediaEnhance,
+    playbackVectors,
+    playbackMasks,
     mode,
     runtime,
     sourceIdentity,
     syncOverlayForFrame,
-    gpuSinkScopeKey,
     updatePresenting,
   ]);
 
@@ -636,6 +679,7 @@ export function VideoGpuUnderlay({
       }
       runtime.setFallbackBackend("legacy-canvas2d");
       updatePresenting(false, "legacy-canvas2d");
+      setMode({ kind: "disabled" });
       return;
     }
 
@@ -666,7 +710,10 @@ export function VideoGpuUnderlay({
     updatePresenting,
   ]);
 
-  if (mode.kind === "disabled" || mode.kind === "probing") {
+  if (mode.kind === "disabled" && needsEnhancement) {
+    return <MediaEnhancementUnavailable />;
+  }
+  if (mode.kind === "disabled" || mode.kind === "probing" || mode.kind === "native") {
     return null;
   }
 

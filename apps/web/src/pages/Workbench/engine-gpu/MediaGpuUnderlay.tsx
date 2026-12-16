@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ImageTileScheduler } from "../stage/imageTileScheduler";
-import type { MediaEnhanceFullParams, MediaRasterFrame } from "../stage/shared/mediaImageEnhancer";
+import {
+  needsPixelEnhancementPass,
+  type MediaEnhanceFullParams,
+  type MediaRasterFrame,
+} from "../stage/shared/mediaImageEnhancer";
+import { MediaEnhancementUnavailable } from "./MediaEnhancementUnavailable";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
 import { GpuR32UintPicker } from "./gpuPicker";
 import {
@@ -9,7 +14,12 @@ import {
   type PackedBitMaskSceneBuffers,
 } from "./maskBitTileShader";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "./runtime";
-import type { GpuTileDrawEntry, GpuViewportTransform, WorkbenchGpuBackendKind } from "./schemas";
+import {
+  isSoftwareAdapter,
+  type GpuTileDrawEntry,
+  type GpuViewportTransform,
+  type WorkbenchGpuBackendKind,
+} from "./schemas";
 import type {
   GpuDeclutteredLabelViewportQuery,
   GpuStagePickController,
@@ -80,8 +90,8 @@ export function MediaGpuUnderlay({
   tileRevision = 0,
   imageSmoothingEnabled,
   mediaEnhance,
-  vectorSceneInput = null,
-  maskSceneInput = null,
+  vectorSceneInput: requestedVectors = null,
+  maskSceneInput: requestedMasks = null,
   className,
   dprOverride,
   forceWebGl2Fallback = false,
@@ -91,7 +101,11 @@ export function MediaGpuUnderlay({
 }: MediaGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
   const [mode, setMode] = useState<ActiveCanvasMode>({ kind: "probing" });
+  const vectorSceneInput = mode.kind === "webgpu" ? requestedVectors : null;
+  const maskSceneInput = mode.kind === "webgpu" ? requestedMasks : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const inFlight = useRef<{ sourceIdentity: string; redraw: boolean } | null>(null);
+  const [drawRevision, setDrawRevision] = useState(0);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
@@ -233,10 +247,17 @@ export function MediaGpuUnderlay({
 
   useEffect(() => {
     let cancelled = false;
-    let fallbackGen = 0;
+    let request = 0;
+    let awaitingRecovery = false;
+    const selectFallback = () =>
+      setMode((prev) =>
+        prev.kind === "webgl2" || prev.kind === "disabled"
+          ? prev
+          : { kind: "webgl2", generation: 1 },
+      );
 
     if (forceWebGl2Fallback) {
-      setMode((prev) => (prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: 1 }));
+      selectFallback();
       return () => {
         cancelled = true;
         clearPickController();
@@ -245,31 +266,33 @@ export function MediaGpuUnderlay({
     }
 
     const syncFromRuntime = async () => {
+      const current = ++request;
       const session = await runtime.acquireSession();
-      if (cancelled) return;
-      if (session) {
+      if (cancelled || current !== request) return;
+      if (session && !isSoftwareAdapter(session.adapterInfo)) {
         setMode((prev) =>
           prev.kind === "webgpu" && prev.session.generation === session.generation
             ? prev
             : { kind: "webgpu", session },
         );
       } else {
-        fallbackGen += 1;
-        setMode((prev) =>
-          prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: fallbackGen },
-        );
+        selectFallback();
       }
     };
 
-    void syncFromRuntime();
     const unsub = runtime.subscribe(() => {
       if (cancelled) return;
       const status = runtime.getStatus(true);
       if (status.fallbackReason !== null) {
-        fallbackGen += 1;
-        setMode({ kind: "webgl2", generation: fallbackGen });
+        request++;
+        awaitingRecovery = true;
+        selectFallback();
+      } else if (awaitingRecovery && status.active) {
+        awaitingRecovery = false;
+        void syncFromRuntime();
       }
     });
+    void syncFromRuntime();
 
     return () => {
       cancelled = true;
@@ -328,6 +351,7 @@ export function MediaGpuUnderlay({
     }
 
     return () => {
+      inFlight.current = null;
       clearPickController();
       vectorMaskPassRef.current?.dispose();
       vectorMaskPassRef.current = null;
@@ -341,6 +365,17 @@ export function MediaGpuUnderlay({
   }, [mode, runtime]);
 
   useLayoutEffect(() => {
+    if (inFlight.current?.sourceIdentity === sourceIdentity && mode.kind === "webgpu") {
+      inFlight.current.redraw = true;
+      if (
+        vectorSceneInput !== lastVectorInputRef.current ||
+        maskSceneInput !== lastMaskInputRef.current
+      ) {
+        clearPickController();
+      }
+      return;
+    }
+    inFlight.current = null;
     if (mode.kind === "webgl2" || mode.kind === "disabled") {
       onVectorBackendChange?.("fallback");
     } else if (mode.kind === "probing") {
@@ -479,6 +514,20 @@ export function MediaGpuUnderlay({
         vectorMaskOverlay: vectorSceneInput || maskSceneInput ? overlayPass : null,
       });
       if (ok) {
+        const submitted = { sourceIdentity, redraw: false };
+        inFlight.current = submitted;
+        void mode.session.device.queue.onSubmittedWorkDone().then(
+          () => {
+            if (inFlight.current !== submitted) return;
+            inFlight.current = null;
+            if (submitted.redraw) setDrawRevision((revision) => revision + 1);
+          },
+          () => {
+            if (inFlight.current !== submitted) return;
+            inFlight.current = null;
+            setMode({ kind: "webgl2", generation: mode.session.generation });
+          },
+        );
         updatePresenting(true, "webgpu");
         if (vectorSceneInput || maskSceneInput) {
           publishPickController(combinedRevision);
@@ -516,6 +565,7 @@ export function MediaGpuUnderlay({
       }
       runtime.setFallbackBackend("legacy-canvas2d");
       updatePresenting(false, "legacy-canvas2d");
+      setMode({ kind: "disabled" });
       return;
     }
 
@@ -523,6 +573,7 @@ export function MediaGpuUnderlay({
   }, [
     mode,
     runtime,
+    drawRevision,
     sourceIdentity,
     canvasWidth,
     canvasHeight,
@@ -543,6 +594,9 @@ export function MediaGpuUnderlay({
     dprOverride,
   ]);
 
+  if (mode.kind === "disabled" && needsPixelEnhancementPass(mediaEnhance)) {
+    return <MediaEnhancementUnavailable />;
+  }
   if (mode.kind === "disabled" || mode.kind === "probing") {
     return null;
   }

@@ -100,7 +100,7 @@ function gpuFixture() {
     new Uint8Array(target.bytes).set(bytes.subarray(start, start + length), offset);
     writes.push({ offset, size: length, target });
   };
-  const createCommandEncoder = () => ({
+  const createCommandEncoder = (target: SubmittedDraw[] = draws) => ({
     beginRenderPass() {
       let pipeline: GPURenderPipelineDescriptor;
       let group: GPUBindGroupDescriptor;
@@ -112,7 +112,10 @@ function gpuFixture() {
           group = g;
         },
         draw(vertices: number, instances = 1, firstVertex = 0, firstInstance = 0) {
-          draws.push({ pipeline, group, vertices, instances, firstVertex, firstInstance });
+          target.push({ pipeline, group, vertices, instances, firstVertex, firstInstance });
+        },
+        executeBundles(bundles: SubmittedDraw[][]) {
+          for (const bundle of bundles) target.push(...bundle);
         },
         end() {},
       };
@@ -145,7 +148,12 @@ function gpuFixture() {
       return {};
     },
   });
+  const createRenderBundleEncoder = vi.fn(() => {
+    const recorded: SubmittedDraw[] = [];
+    return { ...createCommandEncoder(recorded).beginRenderPass(), finish: () => recorded };
+  });
   const device = {
+    createRenderBundleEncoder,
     createBuffer: (descriptor: GPUBufferDescriptor) =>
       new TestBuffer(descriptor.size, () => {
         const pending = gate;
@@ -187,6 +195,7 @@ function gpuFixture() {
     pass: new VectorMaskGpuPass(runtime, session),
     picker: () => new GpuR32UintPicker(runtime, session),
     encoder: () => device.createCommandEncoder(),
+    createRenderBundleEncoder,
     view,
     draws,
     writes,
@@ -358,6 +367,44 @@ it("submits translucent fills and outlines back-to-front across primitive types"
   expect(packer.pickExactAtNormalizedPoint(0.5, 0.5, scene.imgW, scene.imgH, 1)?.annotationId).toBe(
     "top",
   );
+  gpu.pass.dispose();
+});
+
+it("replays ordered overlays while panning and drops the old draws when the scene changes", () => {
+  const gpu = gpuFixture();
+  const packer = new IncrementalVectorScenePacker();
+  const polygon: Annotation = {
+    ...box("poly"),
+    polygon: [
+      [0, 0],
+      [0.5, 0],
+      [0.5, 0.5],
+    ],
+  };
+  const draw = (panX: number) => {
+    gpu.draws.length = 0;
+    gpu.pass.encodeColorOverlayPass(gpu.encoder(), gpu.view, { ...viewport, panX });
+    return gpu.draws.map((d) => d.pipeline.fragment?.entryPoint);
+  };
+  const sync = (items: Annotation[]) =>
+    gpu.pass.syncScene({
+      masks: null,
+      imageWidth: scene.imgW,
+      imageHeight: scene.imgH,
+      vectors: packer.packImageScene({ ...scene, visibleSortedUserBoxes: items }),
+    });
+  sync([box("back"), polygon, box("front")]);
+  const expected = ["fsObbColor", "fsPolyTriColor", "fsSegmentColor", "fsObbColor"];
+  expect(draw(0)).toEqual(expected);
+  expect(gpu.createRenderBundleEncoder).not.toHaveBeenCalled();
+  expect(draw(40)).toEqual(expected);
+  expect(draw(90)).toEqual(expected);
+  expect(gpu.createRenderBundleEncoder).toHaveBeenCalledOnce();
+  expect(new Float32Array(getBoundData(gpu.draws[0], 0))[2]).toBe(90 * viewport.dpr);
+  sync([polygon]);
+  expect(draw(120)).toEqual(["fsPolyTriColor", "fsSegmentColor"]);
+  expect(draw(130)).toEqual(["fsPolyTriColor", "fsSegmentColor"]);
+  expect(gpu.createRenderBundleEncoder).toHaveBeenCalledTimes(2);
   gpu.pass.dispose();
 });
 

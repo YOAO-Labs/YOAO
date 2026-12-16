@@ -60,6 +60,7 @@ import {
   panelMinimumWidth,
   panelSupportsContext,
   workbenchPanelTitle,
+  WorkbenchPanelVisibleContext,
   type WorkbenchPanelSlots,
   type WorkbenchWorkspaceCommands,
   type WorkbenchWorkspaceState,
@@ -166,10 +167,14 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
       data-workbench-panel={api.id}
       aria-hidden={!visible}
     >
-      {hasBeenVisible ||
-      !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(api.id)
-        ? slots[api.id as PanelId]
-        : null}
+      <WorkbenchPanelVisibleContext.Provider value={visible}>
+        {hasBeenVisible ||
+        !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(
+          api.id,
+        )
+          ? slots[api.id as PanelId]
+          : null}
+      </WorkbenchPanelVisibleContext.Provider>
     </div>
   );
 }

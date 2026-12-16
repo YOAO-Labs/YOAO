@@ -2,7 +2,6 @@ import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
 import { expect, test as base, type SeedData } from "../fixtures/seed";
-import { rangeValueForFrame, timelineClickX } from "../helpers/video-timeline-seek";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const MAIN_FIXTURE = "h264-issue-context";
@@ -104,14 +103,10 @@ async function expectPaintSettled(page: Page) {
 }
 
 async function setFrameByRange(page: Page, frame: number) {
-  const window = await readTimeline(page);
-  const input = page.getByLabel("视频帧时间轴", { exact: true });
+  const input = page.getByRole("slider", { name: "播放位置", exact: true });
   await input.scrollIntoViewIfNeeded();
-  const mapping = rangeValueForFrame(frame, window);
-  expect(mapping.expressible, `起始帧 F${frame} 在窗口 [${window.from}, ${window.to}] 可表达`).toBe(
-    true,
-  );
-  await input.fill(String(mapping.value));
+  await expect(input).toHaveAttribute("max", String(MAX_FRAME));
+  await input.fill(String(frame));
   await expect(stage(page)).toHaveAttribute("data-video-frame-index", String(frame));
   await expectPaintSettled(page);
 }
@@ -132,9 +127,11 @@ async function clickTimelineFrame(page: Page, frame: number) {
   ).toBe(true);
   const shell = timelineShell(page);
   await shell.scrollIntoViewIfNeeded();
-  const rect = (await shell.boundingBox())!;
-  await shell.click({
-    position: { x: timelineClickX(frame, window, rect.width), y: rect.height / 2 },
+  const rail = (await shell.locator("svg").first().boundingBox())!;
+  const input = shell.getByRole("slider", { name: "播放位置", exact: true });
+  const box = (await input.boundingBox())!;
+  await input.click({
+    position: { x: rail.x - box.x + (frame / MAX_FRAME) * rail.width, y: box.height / 2 },
   });
 }
 

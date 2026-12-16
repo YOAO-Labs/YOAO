@@ -31,10 +31,9 @@ import {
   type TriView,
 } from "./geometry/triview";
 import {
-  loadOctreeLodNodeBytes,
+  loadOctreeLodNodes,
   loadPointCloudLodManifestV1,
   type OctreeLodFetch,
-  type OctreeNodeLoadOptions,
 } from "./pointCloudAssetCache";
 import {
   GpuCuboidFitCompute,
@@ -52,6 +51,7 @@ import {
   type AapPointCloudLodManifestV1,
 } from "../../engine-gpu/octreeCullCompute";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "../../engine-gpu/runtime";
+import { isSoftwareAdapter } from "../../engine-gpu/schemas";
 import { readUnifiedWebGpuExperiment } from "../../engine-gpu/unifiedGpuExperiment";
 import { loadTimedDecodedPointCloudFrame } from "./pointCloudAssetCache";
 import {
@@ -1027,7 +1027,8 @@ export class PointCloudScene {
 
   private async acquireComputeSession(): Promise<WorkbenchGpuReadySession | null> {
     const runtime = getWorkbenchGpuRuntime();
-    const session = this.isGpuComputePreferred() ? await runtime.acquireSession() : null;
+    const acquired = this.isGpuComputePreferred() ? await runtime.acquireSession() : null;
+    const session = acquired && !isSoftwareAdapter(acquired.adapterInfo) ? acquired : null;
     if (this.disposed) return null;
     if (this.computeSession !== session) {
       this.disposeCompute();
@@ -1222,17 +1223,11 @@ export class PointCloudScene {
     maxPoints: number,
     viewProjMatrix?: Float32Array,
   ) {
-    const nodeLoadOptions: OctreeNodeLoadOptions = {
+    const slices = await loadOctreeLodNodes(manifest, nodes, {
       chunkUrl: options.chunkUrl,
       signal,
       fetchImpl: options.fetchImpl,
-    };
-    const slices = await Promise.all(
-      nodes.map(async (node) => ({
-        node,
-        packedBytes: (await loadOctreeLodNodeBytes(manifest, node, nodeLoadOptions)).bytes,
-      })),
-    );
+    });
     signal.throwIfAborted();
     const session = await this.acquireComputeSession();
     signal.throwIfAborted();

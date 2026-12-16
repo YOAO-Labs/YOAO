@@ -2961,6 +2961,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       <div
         ref={setContainerNode}
         data-testid="video-konva-stage"
+        data-video-unified-gpu={unifiedGpuEnabled}
+        data-video-pixel-enhancement={needsPixelEnhancementPass(mediaEnhanceParams)}
+        data-video-playback-backend={
+          isPlaybackActive ? (videoGpuPresenting ? videoGpuBackend : "native") : undefined
+        }
+        data-video-overlay-backend={videoGpuVectorActive ? "webgpu" : "konva"}
         data-video-frame-source={
           frameSource === "webcodecs"
             ? "webcodecs"

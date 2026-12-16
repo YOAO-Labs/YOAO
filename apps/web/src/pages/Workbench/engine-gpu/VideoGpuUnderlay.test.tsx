@@ -1,5 +1,6 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
 import {
   DEFAULT_MEDIA_ENHANCE_ADVANCED,
   resolveMediaEnhanceFullParams,
@@ -12,7 +13,10 @@ const gpu = vi.hoisted(() => ({
   renderWebGpu: vi.fn((_frame: WebGpuClaheFrameRequest) => true),
   renderWebGl2: vi.fn(() => true),
   listeners: new Set<() => void>(),
-  session: { generation: 1 } as { generation: number } | null,
+  session: null as {
+    generation: number;
+    adapterInfo: { isFallbackAdapter?: boolean; architecture?: string };
+  } | null,
 }));
 
 vi.mock("./runtime", () => {
@@ -110,7 +114,7 @@ beforeEach(() => {
     return nextRaf;
   });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => rafs.delete(id));
-  gpu.session = { generation: 1 };
+  gpu.session = { generation: 1, adapterInfo: {} };
   gpu.renderWebGpu.mockReset().mockReturnValue(true);
   gpu.renderWebGl2.mockReset().mockReturnValue(true);
 });
@@ -122,13 +126,108 @@ afterEach(() => {
 });
 
 describe("GPU video presentation", () => {
+  it.each([false, true])(
+    "leaves ordinary playback on the native plane (WebGL fallback: %s)",
+    async (fallback) => {
+      const input = props({ forceWebGl2Fallback: fallback });
+      const view = render(<VideoGpuUnderlay {...input} />);
+      const canvas = await view.findByTestId("workbench-video-gpu-underlay");
+      stepPlayback();
+      view.rerender(<VideoGpuUnderlay {...input} frameIndex={28} />);
+      stepPlayback();
+      expect(canvas).not.toBeVisible();
+      expect(gpu.renderWebGpu).not.toHaveBeenCalled();
+      expect(gpu.renderWebGl2).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ isFallbackAdapter: true }, { architecture: "swiftshader" }])(
+    "keeps software adapters off the video path and still honors Gamma (%o)",
+    async (adapterInfo) => {
+      gpu.session = { generation: 1, adapterInfo };
+      const input = props();
+      const view = render(<VideoGpuUnderlay {...input} />);
+      await act(async () => {});
+      expect(getVideoFrameGpuSink(input.gpuSinkScopeKey)).toBeUndefined();
+      expect(view.queryByTestId("workbench-video-gpu-underlay")).toBeNull();
+      view.rerender(
+        <VideoGpuUnderlay {...input} mediaEnhance={{ ...input.mediaEnhance, gamma: 1.5 }} />,
+      );
+      const canvas = await view.findByTestId("workbench-video-gpu-underlay");
+      stepPlayback();
+      expect(gpu.renderWebGpu).not.toHaveBeenCalled();
+      expect(gpu.renderWebGl2).toHaveBeenCalledTimes(1);
+      expect(canvas).toBeVisible();
+      view.rerender(<VideoGpuUnderlay {...input} />);
+      await waitFor(() => expect(canvas).not.toBeInTheDocument());
+    },
+  );
+
+  it("presents the overlay and releases the plane as soon as the last annotation leaves", async () => {
+    const input = props({
+      videoVectorInput: {
+        imgW: 1280,
+        imgH: 720,
+        visual: DEFAULT_ANNOTATION_VISUAL,
+        entries: [],
+        previews: [],
+        ghost: {
+          id: "ghost",
+          color: "#ff0000",
+          labelText: "",
+          geom: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+        },
+        occludedDotFillHex: "#ffffff",
+        excludedIds: new Set(),
+      },
+    });
+    const view = render(<VideoGpuUnderlay {...input} />);
+    const canvas = await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    expect(canvas).toBeVisible();
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].vectorMaskOverlay).toBeTruthy();
+    view.rerender(<VideoGpuUnderlay {...input} videoVectorInput={null} />);
+    stepPlayback();
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(1);
+    expect(canvas).not.toBeVisible();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
+  });
+
+  it("draws only once per frame or viewport change and cancels stale draws", async () => {
+    const input = props();
+    const enhanced = { ...input, mediaEnhance: { ...input.mediaEnhance, gamma: 1.5 } };
+    const view = render(<VideoGpuUnderlay {...enhanced} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    stepPlayback();
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(1);
+    view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={28} />);
+    view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={29} />);
+    stepPlayback();
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(2);
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo?.frameToken).toBe("live:29");
+    view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={29} panX={17} />);
+    stepPlayback();
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].viewport.panX).toBe(17);
+    view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={30} />);
+    view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={30} isPlaybackActive={false} />);
+    stepPlayback();
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     { fallback: false, backend: "webgpu", attempt: gpu.renderWebGpu },
     { fallback: true, backend: "webgl2-media-fallback", attempt: gpu.renderWebGl2 },
   ])(
     "reveals native playback after a failed $backend frame and recovers",
     async ({ fallback, backend, attempt }) => {
-      const input = props({ forceWebGl2Fallback: fallback });
+      const input = props({
+        forceWebGl2Fallback: fallback,
+        mediaEnhance: resolveMediaEnhanceFullParams("", {
+          ...DEFAULT_MEDIA_ENHANCE_ADVANCED,
+          gamma: 1.5,
+        }),
+      });
       const view = render(<VideoGpuUnderlay {...input} />);
       const canvas = await view.findByTestId("workbench-video-gpu-underlay");
       await waitFor(() => expect(rafs.size).toBe(1));
@@ -136,15 +235,38 @@ describe("GPU video presentation", () => {
       stepPlayback();
       expect(input.onPresentingChange).toHaveBeenLastCalledWith(true, backend);
       attempt.mockReturnValueOnce(false);
+      view.rerender(<VideoGpuUnderlay {...input} frameIndex={28} />);
       stepPlayback();
       expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
       expect(canvas).not.toBeVisible();
 
+      view.rerender(<VideoGpuUnderlay {...input} frameIndex={29} />);
       stepPlayback();
       expect(input.onPresentingChange).toHaveBeenLastCalledWith(true, backend);
       expect(canvas).toBeVisible();
     },
   );
+
+  it("stops repeated failures, restores native video and reports unavailable enhancement", async () => {
+    const input = props();
+    const enhanced = { ...input, mediaEnhance: { ...input.mediaEnhance, gamma: 1.5 } };
+    const view = render(<VideoGpuUnderlay {...enhanced} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    gpu.renderWebGpu.mockReturnValue(false);
+    gpu.renderWebGl2.mockReturnValue(false);
+    for (let frame = 28; frame <= 34; frame++) {
+      view.rerender(<VideoGpuUnderlay {...enhanced} frameIndex={frame} />);
+      stepPlayback();
+    }
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(3);
+    expect(gpu.renderWebGl2).toHaveBeenCalledTimes(2);
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
+    expect(view.getByRole("status")).toHaveTextContent("画面增强暂不可用");
+    expect(rafs.size).toBe(0);
+    view.rerender(<VideoGpuUnderlay {...input} />);
+    expect(view.queryByRole("status")).toBeNull();
+  });
 
   it("retires the paused GPU token on loss and presents only the recovered pixels", async () => {
     const markPainted = vi.fn();
@@ -216,7 +338,7 @@ describe("GPU video presentation", () => {
 
     gpu.renderWebGpu.mockClear();
     await act(async () => {
-      gpu.session = { generation: 3 };
+      gpu.session = { generation: 3, adapterInfo: {} };
       gpu.listeners.forEach((listener) => listener());
     });
     expect(view.getByTestId("workbench-video-gpu-underlay")).toHaveAttribute(

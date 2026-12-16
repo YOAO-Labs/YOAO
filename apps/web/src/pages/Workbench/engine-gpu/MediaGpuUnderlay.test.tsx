@@ -1,0 +1,191 @@
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_ANNOTATION_VISUAL } from "../stage/annotationVisual";
+import {
+  DEFAULT_MEDIA_ENHANCE_ADVANCED,
+  resolveMediaEnhanceFullParams,
+} from "../stage/shared/mediaImageEnhancer";
+import { MediaGpuUnderlay, type MediaGpuUnderlayProps } from "./MediaGpuUnderlay";
+
+const device = vi.hoisted(() => ({ queue: { onSubmittedWorkDone: vi.fn(async () => {}) } }));
+const gpu = vi.hoisted(() => ({
+  draw: vi.fn(() => true),
+  acquireSession: vi.fn(async () => ({
+    device,
+    generation: 1,
+    adapterInfo: { architecture: "swiftshader" },
+  })),
+  listeners: new Set<() => void>(),
+  subscribe: (listener: () => void) => {
+    gpu.listeners.add(listener);
+    return () => gpu.listeners.delete(listener);
+  },
+  getStatus: vi.fn((): { active: boolean; fallbackReason: string | null } => ({
+    active: true,
+    fallbackReason: null,
+  })),
+  webgpuDraw: vi.fn(() => true),
+  setFallbackBackend: vi.fn(),
+  recordFrameTelemetry: vi.fn(),
+}));
+vi.mock("./runtime", () => ({ getWorkbenchGpuRuntime: () => gpu }));
+vi.mock("./clahePipeline", () => ({
+  WebGpuClaheSurfaceRenderer: class {
+    renderFrame = gpu.webgpuDraw;
+    dispose() {}
+  },
+}));
+vi.mock("./VectorMaskGpuPass", () => ({
+  VectorMaskGpuPass: class {
+    syncScene() {}
+    dispose() {}
+  },
+}));
+vi.mock("./gpuPicker", () => ({
+  GpuR32UintPicker: class {
+    invalidateHoverCache() {}
+    dispose() {}
+  },
+}));
+vi.mock("./webgl2ClaheFallback", () => ({
+  WebGl2ClaheFallbackRenderer: class {
+    renderFrame = gpu.draw;
+    dispose() {}
+  },
+}));
+
+function imageProps(): MediaGpuUnderlayProps {
+  return {
+    sourceIdentity: "image",
+    canvasWidth: 800,
+    canvasHeight: 600,
+    panX: 0,
+    panY: 0,
+    scale: 1,
+    baseImage: document.createElement("canvas"),
+    imageWidth: 4096,
+    imageHeight: 2160,
+    imageSmoothingEnabled: true,
+    mediaEnhance: resolveMediaEnhanceFullParams("", DEFAULT_MEDIA_ENHANCE_ADVANCED),
+    onPresentingChange: vi.fn(),
+    onVectorBackendChange: vi.fn(),
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+it("leaves the WebGL2 image untouched while Konva edits annotations, but redraws for tiles and view changes", async () => {
+  const props = imageProps();
+  const view = render(<MediaGpuUnderlay {...props} />);
+  expect(await view.findByTestId("workbench-media-gpu-underlay")).toHaveAttribute(
+    "data-gpu-backend",
+    "webgl2-media-fallback",
+  );
+  expect(props.onVectorBackendChange).toHaveBeenLastCalledWith("fallback");
+  expect(props.onPresentingChange).toHaveBeenLastCalledWith(true, "webgl2-media-fallback");
+  const vectors = {
+    imgW: 4096,
+    imgH: 2160,
+    visual: DEFAULT_ANNOTATION_VISUAL,
+    fadedOpacity: 0.35,
+    objectColorState: { mode: "class" as const, seed: 1 },
+    colorConfig: {},
+    aiBoxes: [],
+    visibleSortedUserBoxes: [],
+    excludedIds: new Set<string>(),
+  };
+  for (let i = 0; i < 40; i++) {
+    view.rerender(
+      <MediaGpuUnderlay
+        {...props}
+        vectorSceneInput={{ ...vectors, excludedIds: new Set([String(i)]) }}
+      />,
+    );
+  }
+  expect(gpu.draw).toHaveBeenCalledTimes(1);
+  view.rerender(<MediaGpuUnderlay {...props} panX={45} />);
+  view.rerender(<MediaGpuUnderlay {...props} panX={45} tileRevision={2} />);
+  expect(gpu.draw).toHaveBeenCalledTimes(3);
+});
+
+it("ignores stale sessions during loss and adopts a recovered device only once", async () => {
+  const adapterInfo = { architecture: "ampere" };
+  let ready!: () => void;
+  gpu.acquireSession.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        ready = () => resolve({ generation: 1, adapterInfo, device });
+      }),
+  );
+  const props = imageProps();
+  const view = render(<MediaGpuUnderlay {...props} />);
+  function notify() {
+    for (const listener of gpu.listeners) listener();
+  }
+  gpu.getStatus.mockReturnValue({ active: false, fallbackReason: "webgpu-device-lost" });
+  await act(async () => {
+    notify();
+    ready();
+  });
+  expect(gpu.webgpuDraw).not.toHaveBeenCalled();
+  const fallback = view.getByTestId("workbench-media-gpu-underlay");
+  expect(fallback).toHaveAttribute("data-gpu-backend", "webgl2-media-fallback");
+  act(notify);
+  expect(gpu.draw).toHaveBeenCalledOnce();
+  gpu.acquireSession.mockResolvedValueOnce({ generation: 3, adapterInfo, device });
+  gpu.getStatus.mockReturnValue({ active: true, fallbackReason: null });
+  await act(async () => {
+    notify();
+    notify();
+  });
+  expect(gpu.webgpuDraw).toHaveBeenCalledOnce();
+  expect(fallback).not.toBeInTheDocument();
+  expect(props.onPresentingChange).toHaveBeenLastCalledWith(true, "webgpu");
+});
+
+it("coalesces pan events until GPU completion without blocking another image", async () => {
+  gpu.acquireSession.mockResolvedValueOnce({
+    generation: 4,
+    adapterInfo: { architecture: "ampere" },
+    device,
+  });
+  const frames: Array<() => void> = [];
+  device.queue.onSubmittedWorkDone.mockImplementation(
+    () => new Promise<void>((resolve) => frames.push(resolve)),
+  );
+  const props = imageProps();
+  const view = render(<MediaGpuUnderlay {...props} />);
+  await view.findByTestId("workbench-media-gpu-underlay");
+  for (let panX = 1; panX <= 40; panX++) view.rerender(<MediaGpuUnderlay {...props} panX={panX} />);
+  expect(gpu.webgpuDraw).toHaveBeenCalledOnce();
+  await act(async () => frames[0]());
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(2);
+  expect(gpu.webgpuDraw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viewport: expect.objectContaining({ panX: 40 }) }),
+  );
+  view.rerender(<MediaGpuUnderlay {...props} panX={45} />);
+  view.rerender(<MediaGpuUnderlay {...props} sourceIdentity="another" />);
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(3);
+  await act(async () => frames[1]());
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(3);
+  view.rerender(<MediaGpuUnderlay {...props} sourceIdentity="another" panX={10} />);
+  view.unmount();
+  await act(async () => frames[2]());
+  expect(gpu.webgpuDraw).toHaveBeenCalledTimes(3);
+  device.queue.onSubmittedWorkDone.mockResolvedValue(undefined);
+});
+
+it("releases the failed layer and shows the enhancement warning without changing preferences", async () => {
+  const props = imageProps();
+  gpu.draw.mockReturnValueOnce(false);
+  const view = render(
+    <MediaGpuUnderlay {...props} mediaEnhance={{ ...props.mediaEnhance, gamma: 1.8 }} />,
+  );
+  expect(await view.findByRole("status")).toHaveTextContent("画面增强暂不可用");
+  expect(view.queryByTestId("workbench-media-gpu-underlay")).toBeNull();
+  view.rerender(<MediaGpuUnderlay {...props} />);
+  expect(view.queryByRole("status")).toBeNull();
+});

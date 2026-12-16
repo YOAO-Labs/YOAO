@@ -15,7 +15,7 @@ export function planOctreeFixture(smoke) {
   const totalPoints = smoke ? 200_000 : 20_000_000;
   const rootPoints = smoke ? 1_200 : 120_000;
   const pointBudget = smoke ? 100_000 : OCTREE_BUDGET;
-  const leafPoints = (totalPoints - 9 * rootPoints) / 64;
+  const leafPairs = (totalPoints - 9 * rootPoints) / 2 / 64;
   const nodes = [];
   let offset = 0;
   const add = (id, parent, depth, count, bounds, spacing) => {
@@ -37,7 +37,7 @@ export function planOctreeFixture(smoke) {
     add(branchId, "r", 1, rootPoints, branch, 0.35);
     octants(branch).forEach((leaf, j) => {
       const ordinal = i * 8 + j;
-      const count = Math.floor((ordinal + 1) * leafPoints) - Math.floor(ordinal * leafPoints);
+      const count = 2 * (Math.floor((ordinal + 1) * leafPairs) - Math.floor(ordinal * leafPairs));
       add(`${branchId}${j}`, branchId, 2, count, leaf, 0.06);
     });
   });

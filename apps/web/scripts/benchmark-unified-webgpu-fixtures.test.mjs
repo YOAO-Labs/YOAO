@@ -15,6 +15,7 @@ function assertContiguousPackedLayout({ nodes, totalPoints, byteLength, pointBud
     assert.ok(node.point_count > 0);
     assert.equal(node.byte_offset, cursor);
     assert.equal(node.byte_length, node.point_count * 6);
+    assert.equal(node.byte_length % 4, 0, node.id + " must be aligned for packed GPU reads");
     if (node.parent !== null) {
       const parent = byId.get(node.parent);
       assert.equal(node.depth, parent.depth + 1);
