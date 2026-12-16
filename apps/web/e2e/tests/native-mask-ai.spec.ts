@@ -233,7 +233,10 @@ async function generateAndAccept(
   await expect(page.getByText(pendingLabel, { exact: true })).toBeVisible({ timeout: 10_000 });
   await page.waitForTimeout(media === "image" ? 250 : 750);
   if (options?.zoomBeforeAccept) {
-    const zoomLabel = page.getByText(/^\d+%$/).first();
+    const zoomLabel = page
+      .getByTestId("viewport-zoom-control")
+      .getByText(/^\d+%$/)
+      .first();
     const initialZoom = await zoomLabel.textContent();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
     await page.keyboard.down("Control");
