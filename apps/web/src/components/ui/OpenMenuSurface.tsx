@@ -10,6 +10,22 @@ type Props = ComponentProps<typeof DropdownMenuContent> & {
   initialFocus?: "first" | "last";
 };
 
+function swallowPairedMouseDown() {
+  const swallow = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cleanup();
+  };
+  const timer = window.setTimeout(cleanup, 0);
+  function cleanup() {
+    window.clearTimeout(timer);
+    window.removeEventListener("mousedown", swallow, true);
+    window.removeEventListener("pointerup", cleanup, true);
+  }
+  window.addEventListener("mousedown", swallow, true);
+  window.addEventListener("pointerup", cleanup, true);
+}
+
 export function OpenMenuSurface({
   trigger,
   anchor,
@@ -70,6 +86,7 @@ export function OpenMenuSurface({
       ) {
         event.preventDefault();
         event.stopPropagation();
+        swallowPairedMouseDown();
       }
     };
     document.addEventListener("pointerdown", onOutsideCanvasPointerDown, true);

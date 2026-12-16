@@ -113,15 +113,20 @@ describe("ToolDock overflow menu lifecycle", () => {
     }
   });
 
-  it("consumes outside canvas pointerdown when dismissing overflow menu while leaving dock buttons clickable", async () => {
+  it("consumes outside canvas pointerdown and paired mousedown when dismissing overflow menu while leaving dock buttons clickable", async () => {
     const user = userEvent.setup();
     const onCanvasPointerDown = vi.fn();
+    const onCanvasMouseDown = vi.fn();
     const onSelectTool = vi.fn();
 
     render(
       <div data-workbench-canvas="">
         <ToolDock tool="polygon" onSetTool={onSelectTool} />
-        <canvas data-testid="mock-stage-canvas" onPointerDown={onCanvasPointerDown} />
+        <canvas
+          data-testid="mock-stage-canvas"
+          onPointerDown={onCanvasPointerDown}
+          onMouseDown={onCanvasMouseDown}
+        />
       </div>,
     );
 
@@ -131,13 +136,26 @@ describe("ToolDock overflow menu lifecycle", () => {
     expect(more).toHaveAttribute("aria-expanded", "true");
 
     const canvas = screen.getByTestId("mock-stage-canvas");
-    const canvasDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    const canvasPointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    const canvasMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     act(() => {
-      canvas.dispatchEvent(canvasDown);
+      canvas.dispatchEvent(canvasPointerDown);
     });
-    expect(canvasDown.defaultPrevented).toBe(true);
+    act(() => {
+      canvas.dispatchEvent(canvasMouseDown);
+    });
+    expect(canvasPointerDown.defaultPrevented).toBe(true);
+    expect(canvasMouseDown.defaultPrevented).toBe(true);
     expect(onCanvasPointerDown).not.toHaveBeenCalled();
+    expect(onCanvasMouseDown).not.toHaveBeenCalled();
     expect(more).toHaveAttribute("aria-expanded", "false");
+
+    const nextMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => {
+      canvas.dispatchEvent(nextMouseDown);
+    });
+    expect(nextMouseDown.defaultPrevented).toBe(false);
+    expect(onCanvasMouseDown).toHaveBeenCalledTimes(1);
 
     await user.click(more);
     await screen.findByTestId("tool-dock-menu");
