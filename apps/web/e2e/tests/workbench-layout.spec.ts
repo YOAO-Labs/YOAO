@@ -254,11 +254,11 @@ test("图片布局预设、面板隐藏和浮动保留画布及未发送讨论�
   await sameDraft();
   const floating = page.getByRole("dialog", { name: "讨论", exact: true });
   const oldRect = await floating.boundingBox();
-  const handle = await floating.locator(".dv-resize-handle-bottomright").boundingBox();
+  const handle = await floating.locator(".dv-resize-handle-topleft").boundingBox();
   if (!oldRect || !handle) throw new Error("Floating resize handle has no bounds");
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 + 80, handle.y + handle.height / 2 + 40, {
+  await page.mouse.move(handle.x + handle.width / 2 - 80, handle.y + handle.height / 2 - 40, {
     steps: 8,
   });
   await page.mouse.up();
