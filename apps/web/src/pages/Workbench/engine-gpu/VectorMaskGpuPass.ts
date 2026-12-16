@@ -21,6 +21,8 @@ import {
   type VectorViewportUniformsInput,
 } from "./vectorPacker";
 
+const VECTOR_KIND = { tri: 0, obb: 1, seg: 2, circle: 3 } as const;
+
 export const VECTOR_INSTANCED_WGSL = tgpu.resolve({
   externals: {
     VectorViewportUniforms: VectorViewportUniformsSchema,
@@ -78,7 +80,11 @@ fn vsPolyTri(@builtin(vertex_index) vid: u32) -> TriVsOut {
 
 @fragment
 fn fsPolyTriColor(in: TriVsOut) -> @location(0) vec4<f32> {
-  let col = unpack4x8unorm(in.fillRgba);
+  return triangleColor(in.fillRgba);
+}
+
+fn triangleColor(fill: u32) -> vec4<f32> {
+  let col = unpack4x8unorm(fill);
   if (col.a <= 0.001) {
     discard;
   }
@@ -106,6 +112,10 @@ fn vsObb(
   @builtin(vertex_index) vid: u32,
   @builtin(instance_index) iid: u32,
 ) -> ObbVsOut {
+  return makeObb(vid, iid);
+}
+
+fn makeObb(vid: u32, iid: u32) -> ObbVsOut {
   var quad = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0),
     vec2<f32>(1.0, -1.0),
@@ -136,6 +146,10 @@ fn vsObb(
 
 @fragment
 fn fsObbColor(in: ObbVsOut) -> @location(0) vec4<f32> {
+  return shadeObb(in);
+}
+
+fn shadeObb(in: ObbVsOut) -> vec4<f32> {
   let b = obbs[in.instanceIdx];
   let q = abs(in.localPx) - in.halfSizePx;
   let dist = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
@@ -200,6 +214,10 @@ fn vsSegment(
   @builtin(vertex_index) vid: u32,
   @builtin(instance_index) iid: u32,
 ) -> SegVsOut {
+  return makeSegment(vid, iid);
+}
+
+fn makeSegment(vid: u32, iid: u32) -> SegVsOut {
   var corners = array<vec2<f32>, 6>(
     vec2<f32>(0.0, -1.0),
     vec2<f32>(1.0, -1.0),
@@ -238,6 +256,10 @@ fn vsSegment(
 
 @fragment
 fn fsSegmentColor(in: SegVsOut) -> @location(0) vec4<f32> {
+  return shadeSegment(in);
+}
+
+fn shadeSegment(in: SegVsOut) -> vec4<f32> {
   let s = segs[in.instanceIdx];
   let clampedAlong = clamp(in.alongPx, 0.0, in.segLenPx);
   let dist = length(vec2<f32>(in.alongPx - clampedAlong, in.perpPx));
@@ -284,6 +306,10 @@ fn vsCircle(
   @builtin(vertex_index) vid: u32,
   @builtin(instance_index) iid: u32,
 ) -> CircleVsOut {
+  return makeCircle(vid, iid);
+}
+
+fn makeCircle(vid: u32, iid: u32) -> CircleVsOut {
   var quad = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0),
     vec2<f32>(1.0, -1.0),
@@ -313,6 +339,10 @@ fn vsCircle(
 
 @fragment
 fn fsCircleColor(in: CircleVsOut) -> @location(0) vec4<f32> {
+  return shadeCircle(in);
+}
+
+fn shadeCircle(in: CircleVsOut) -> vec4<f32> {
   let c = circles[in.instanceIdx];
   let dist = length(in.localPx);
   let fillCov = clamp(in.radiusPx + 0.5 - dist, 0.0, 1.0);
@@ -339,6 +369,53 @@ fn fsCirclePick(in: CircleVsOut) -> @location(0) u32 {
     discard;
   }
   return c.pickId;
+}
+
+struct OrderedVertex {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) localPx: vec2<f32>,
+  @location(1) @interpolate(flat) dimensions: vec3<f32>,
+  @location(2) @interpolate(flat) triangle: u32,
+};
+
+@vertex
+fn vsOrdered(@builtin(vertex_index) vid: u32, @location(0) triangle: u32) -> OrderedVertex {
+  let kind = triangle >> 30u;
+  let index = triangle & 0x3fffffffu;
+  let corner = (index & 1u) * 3u + vid;
+  let instance = index >> 1u;
+  switch kind {
+    case ${VECTOR_KIND.tri}u: {
+      let v = triVerts[index * 3u + vid];
+      let pos = screenPxToClip(v.posNorm * vp.imageSize * vp.scale + vp.pan, v.drawRank);
+      return OrderedVertex(pos, vec2f(0.0), vec3f(0.0), triangle);
+    }
+    case ${VECTOR_KIND.obb}u: {
+      let v = makeObb(corner, instance);
+      return OrderedVertex(v.pos, v.localPx, vec3f(v.halfSizePx, v.halfStrokePx), triangle);
+    }
+    case ${VECTOR_KIND.seg}u: {
+      let v = makeSegment(corner, instance);
+      return OrderedVertex(v.pos, vec2f(v.alongPx, v.perpPx), vec3f(v.segLenPx, v.halfVisualPx, v.halfHitPx), triangle);
+    }
+    default: {
+      let v = makeCircle(corner, instance);
+      return OrderedVertex(v.pos, v.localPx, vec3f(v.radiusPx, v.halfStrokePx, v.hitRadiusPx), triangle);
+    }
+  }
+}
+
+@fragment
+fn fsOrdered(v: OrderedVertex) -> @location(0) vec4<f32> {
+  let index = v.triangle & 0x3fffffffu;
+  let instance = index >> 1u;
+  let dims = v.dimensions;
+  switch (v.triangle >> 30u) {
+    case ${VECTOR_KIND.tri}u: { return triangleColor(triVerts[index * 3u].fillRgba); }
+    case ${VECTOR_KIND.obb}u: { return shadeObb(ObbVsOut(v.pos, v.localPx, dims.xy, dims.z, instance)); }
+    case ${VECTOR_KIND.seg}u: { return shadeSegment(SegVsOut(v.pos, v.localPx.x, v.localPx.y, dims.x, dims.y, dims.z, instance)); }
+    default: { return shadeCircle(CircleVsOut(v.pos, v.localPx, dims.x, dims.y, dims.z, instance)); }
+  }
 }
 `,
 });
@@ -402,13 +479,22 @@ const PRIMITIVES = {
 } as const;
 
 type Primitive = keyof typeof PRIMITIVES;
-type Pipelines = Record<Primitive, GPURenderPipeline>;
+const SEPARATE_DRAW_LIMIT = Object.keys(PRIMITIVES).length;
+type Pipelines = Record<Primitive, GPURenderPipeline> & { ordered: () => GPURenderPipeline };
 
 interface DrawSpan {
   readonly primitive: Primitive;
   readonly first: number;
   readonly count: number;
 }
+type ColorDraw =
+  | DrawSpan
+  | {
+      readonly primitive: "ordered";
+      readonly count: number;
+      readonly first: number;
+      readonly buffer: GPUBuffer;
+    };
 
 interface DrawStream {
   readonly primitive: Primitive;
@@ -499,7 +585,8 @@ export class VectorMaskGpuPass {
 
   private masks: MaskData | null = null;
   private vectors: PackedVectorSceneBuffers | null = null;
-  private colorSpans: readonly DrawSpan[] = [];
+  private colorSpans: readonly ColorDraw[] = [];
+  private triangleOrder: { buffer: GPUBuffer; words: Uint32Array } | null = null;
   private lastColorFormat: GPUTextureFormat | null = null;
   private colorBundle: GPURenderBundle | null = null;
   private sceneRevision = 0;
@@ -580,12 +667,33 @@ export class VectorMaskGpuPass {
           primitive: { topology: "triangle-list" },
         });
       };
+      let ordered: GPURenderPipeline | undefined;
       return {
         mask: make("mask"),
         tri: make("tri"),
         obb: make("obb"),
         seg: make("seg"),
         circle: make("circle"),
+        ordered: () =>
+          (ordered ??= device.createRenderPipeline({
+            layout: vecLayout,
+            vertex: {
+              module: vecMod,
+              entryPoint: "vsOrdered",
+              buffers: [
+                {
+                  arrayStride: 4,
+                  stepMode: "instance",
+                  attributes: [{ shaderLocation: 0, offset: 0, format: "uint32" }],
+                },
+              ],
+            },
+            fragment: {
+              module: vecMod,
+              entryPoint: "fsOrdered",
+              targets: [{ format, blend: PREMULTIPLIED_ALPHA_BLEND }],
+            },
+          })),
       };
     };
 
@@ -623,8 +731,65 @@ export class VectorMaskGpuPass {
     return target;
   }
 
+  private batchVectorDraws(
+    spans: DrawSpan[],
+    vectors: PackedVectorSceneBuffers | null,
+  ): ColorDraw[] {
+    if (!vectors || spans.length <= SEPARATE_DRAW_LIMIT) {
+      this.triangleOrder?.buffer.destroy();
+      this.triangleOrder = null;
+      return spans;
+    }
+    const triangles =
+      vectors.triVertexCount / 3 + 2 * (vectors.obbCount + vectors.segCount + vectors.circleCount);
+    const { device } = this.session;
+    let changed = false;
+    if (!this.triangleOrder || this.triangleOrder.words.length < triangles) {
+      this.triangleOrder?.buffer.destroy();
+      const words = new Uint32Array(triangles);
+      const buffer = device.createBuffer({
+        size: words.byteLength,
+        usage: GPU_BUFFER_USAGE.VERTEX | GPU_BUFFER_USAGE.COPY_DST,
+      });
+      this.triangleOrder = { buffer, words };
+      changed = true;
+    }
+    const { buffer, words } = this.triangleOrder;
+    const draws: ColorDraw[] = [];
+    let start = 0;
+    let end = 0;
+    const flush = () => {
+      if (end > start)
+        draws.push({ primitive: "ordered", first: start, count: end - start, buffer });
+      start = end;
+    };
+    for (const span of spans) {
+      const { primitive, first, count } = span;
+      if (primitive === "mask") {
+        flush();
+        draws.push(span);
+        continue;
+      }
+      const firstTriangle = primitive === "tri" ? first / 3 : first * 2;
+      const length = primitive === "tri" ? count / 3 : count * 2;
+      const tag = VECTOR_KIND[primitive] << 30;
+      for (let i = 0; i < length; i++) {
+        const word = (tag | (firstTriangle + i)) >>> 0;
+        if (words[end] !== word) {
+          changed = true;
+          words[end] = word;
+        }
+        end++;
+      }
+    }
+    flush();
+    if (changed) device.queue.writeBuffer(buffer, 0, words.buffer, 0, triangles * 4);
+    return draws;
+  }
+
   private syncVramAccounting(): void {
     const totalBytes =
+      (this.triangleOrder?.buffer.size ?? 0) +
       this.triBuffer.size +
       this.obbBuffer.size +
       this.segBuffer.size +
@@ -696,7 +861,7 @@ export class VectorMaskGpuPass {
       );
     }
     if (masksChanged || vectorsChanged) {
-      this.colorSpans = colorDrawSpans(scene);
+      this.colorSpans = this.batchVectorDraws(colorDrawSpans(scene), vectors);
       this.lastColorFormat = null;
       this.colorBundle = null;
     }
@@ -738,13 +903,14 @@ export class VectorMaskGpuPass {
     pass: GPURenderPassEncoder | GPURenderBundleEncoder,
     vpBuffer: GPUBuffer,
     pipelines: Pipelines,
-    draws: readonly DrawSpan[],
+    draws: readonly ColorDraw[],
   ): void {
     const { device } = this.session;
     let maskBg: GPUBindGroup | undefined;
     let vectorBg: GPUBindGroup | undefined;
     let bound: GPUBindGroup | undefined;
-    for (const { primitive, first, count } of draws) {
+    for (const draw of draws) {
+      const { primitive, first, count } = draw;
       const group =
         primitive === "mask"
           ? (maskBg ??= device.createBindGroup({
@@ -765,12 +931,15 @@ export class VectorMaskGpuPass {
                 { binding: 4, resource: { buffer: this.circleBuffer } },
               ],
             }));
-      pass.setPipeline(pipelines[primitive]);
+      pass.setPipeline(primitive === "ordered" ? pipelines.ordered() : pipelines[primitive]);
       if (bound !== group) {
         pass.setBindGroup(0, group);
         bound = group;
       }
-      if (primitive === "tri") pass.draw(count, 1, first);
+      if (draw.primitive === "ordered") {
+        pass.setVertexBuffer(0, draw.buffer);
+        pass.draw(3, count, 0, first);
+      } else if (primitive === "tri") pass.draw(count, 1, first);
       else pass.draw(6, count, 0, first);
     }
   }
@@ -925,6 +1094,8 @@ export class VectorMaskGpuPass {
     this.colorBundle = null;
     this.masks = null;
     this.vectors = null;
+    this.triangleOrder?.buffer.destroy();
+    this.triangleOrder = null;
     this.triBuffer.destroy();
     this.obbBuffer.destroy();
     this.segBuffer.destroy();

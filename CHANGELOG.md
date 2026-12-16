@@ -95,7 +95,7 @@
 ### Changed
 
 - 视频工作台在无需画面增强或 GPU 标注叠加时直接播放原生视频，减少高刷新率屏幕上的重复绘制。隐藏轨迹面板后暂停逐帧更新列表，重新打开时显示当前帧。
-- 图片工作台在密集标注下复用绘制命令，快速平移时优先绘制最新位置。WebGL2 回退时，单独修改标注不再重复上传底图。图片或视频无法应用 Gamma、CLAHE 时显示提示并保留设置。
+- 图片工作台按图层顺序合并绘制密集标注，平移时优先显示最新位置，并复用同一视口的拾取数据。在显存预算内按需扩大瓦片缓存，减少平移大图时的重复上传。WebGL2 回退时，单独修改标注不再重复上传底图。图片或视频无法应用 Gamma、CLAHE 时显示提示并保留设置。
 - 点云工作台限制单批八叉树分块的并发读取，复用解码与深度计算线程，取消过期帧时保留同一线程上的其他请求。
 - 插件市场新增「内置格式」分区，统一纳管全部 22 种进程内内置数据格式适配器（`source_tier=builtin`，前向 Alembic 迁移 `bo0559` 持久化启停与修订状态）：超级管理员可按需停用或重新启用未受核心能力依赖的内置格式（如 Pascal VOC、COCO 等），停用后立即从项目导入向导、预测导入向导与导出弹窗中隐藏并阻断对应导入导出请求（项目管理员可在实例页重新启用已停用格式）；受在线学习 `training:ultralytics-yolo` 依赖的 `YOLO 检测` 与 `YOLO 分割` 在后端返回 409 并在插件市场卡片、详情页与治理表中锁定开关并说明依赖原因。
 - 统一标注与预测格式描述符并将前端导入导出全面改为描述符驱动：新增 `GET /api/v1/projects/{project_id}/formats`（支持 `direction=import|export` 与 `target=annotations|predictions` 筛选）替代旧 `GET /api/v1/projects/{project_id}/mask-formats`；所有 22 种内置格式与外部格式插件共用 `FormatDescriptor`（分方向 JSON Schema `options`、可接受扩展名 `accept`、分组、宿主面板、选任务导出能力 `supports_task_selection` 与 UI 可见性），`POST /projects/{id}/export`、`POST /batches/{id}/export`、`POST /projects/{id}/data-manager/tasks/export` 与 `exports:preflight` 新增按格式 `format_options` 校验透传并禁止插件选项声明保留字段 `overwrite`；前端项目导出弹窗、数据管理器选任务导出、标注导入向导与预测导入向导全部移除硬编码格式清单与按格式分支，通过 `SchemaForm` 渲染选项（含整数枚举与必填项校验）并按 `host_panels` 挂载宿主面板；后端图像导出与 COCO / YOLO / 原生 JSON 预测导入全部收口至统一格式适配器注册表（YOLO 预测替换改为仅在存在有效预测时清理旧外部预测，且支持同一 OBB 文件混含矩形与非矩形四边），同步更新 OpenAPI 快照与 Python SDK。

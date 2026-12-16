@@ -286,6 +286,45 @@ describe("WorkbenchGpuRuntime lifecycle, VRAM budget, and circuit breaker", () =
 });
 
 describe("GpuTileAtlas slot caching, LRU eviction, and VRAM release", () => {
+  it("keeps an entire 4K viewport resident across pans within the device and memory limits", () => {
+    const { mockDevice: device } = createMockGpuEnvironment();
+    const atlas = new GpuTileAtlas({ device });
+    const tiles: GpuTileDrawEntry[] = Array.from({ length: 60 }, (_, i) => ({
+      key: String(i),
+      image: document.createElement("canvas"),
+      decodedWidth: 384,
+      decodedHeight: 360,
+      crop: { x: 0, y: 0, width: 384, height: 360 },
+      world: { x: (i % 10) * 384, y: Math.floor(i / 10) * 360, width: 384, height: 360 },
+    }));
+    const draw = (visible: GpuTileDrawEntry[]) => {
+      const batch = atlas.prepareFrame(visible);
+      expect(batch).toBeGreaterThan(0);
+      visible.forEach((tile, index) => {
+        if (index % batch === 0) atlas.beginFrame();
+        expect(atlas.ensureTileLayer("image", tile)).not.toBeNull();
+      });
+    };
+    draw(tiles.slice(0, 4));
+    expect(atlas.allocatedBytes).toBeLessThanOrEqual(48 * 1024 * 1024);
+    draw(tiles);
+    vi.mocked(device.queue.copyExternalImageToTexture).mockClear();
+    draw(tiles);
+    expect(device.queue.copyExternalImageToTexture).not.toHaveBeenCalled();
+    expect(atlas.residentTileCount).toBe(60);
+    expect(atlas.allocatedBytes).toBeLessThanOrEqual(192 * 1024 * 1024);
+    expect(
+      atlas.prepareFrame(
+        tiles.map((tile) => ({ ...tile, decodedWidth: 1024, decodedHeight: 1024 })),
+      ),
+    ).toBe(48);
+    expect(atlas.allocatedBytes).toBe(192 * 1024 * 1024);
+    atlas.dispose();
+    const limited = new GpuTileAtlas({ device, maxLayers: 12 });
+    expect(limited.prepareFrame(tiles)).toBe(12);
+    limited.dispose();
+  });
+
   it("reuses cached tile layers without re-uploading and evicts unpinned LRU slots when full", () => {
     const env = createMockGpuEnvironment();
     let reportedVram = 0;

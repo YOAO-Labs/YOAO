@@ -59,8 +59,11 @@ export class GpuR32UintPicker {
   private mapHeight = 0;
   private mapBytesPerRow = 0;
   private context: PickContext | null = null;
-  private mapContext: PickContext | null = null;
-  private cachedMapGrid: Uint32Array | null = null;
+  private mappedGrid: {
+    readonly context: PickContext;
+    readonly buffer: GPUBuffer;
+    readonly words: Uint32Array;
+  } | null = null;
 
   private inFlight: Promise<GpuPickQueryResult> | null = null;
   private latestHoverResult: {
@@ -108,6 +111,7 @@ export class GpuR32UintPicker {
     ) {
       return;
     }
+    this.releaseMappedGrid();
     this.mapColorTex?.destroy();
     this.mapDepthTex?.destroy();
     this.mapReadbackBuf?.destroy();
@@ -136,13 +140,16 @@ export class GpuR32UintPicker {
       kind: "media",
       bytes: SINGLE_PICK_BYTES + (width * PIXEL_TARGET_BYTES + bytesPerRow) * height,
     });
-    this.mapContext = null;
-    this.cachedMapGrid = null;
+  }
+
+  private releaseMappedGrid(): void {
+    this.mappedGrid?.buffer.unmap();
+    this.mappedGrid = null;
   }
 
   invalidateHoverCache(): void {
     this.context = null;
-    this.mapContext = null;
+    this.releaseMappedGrid();
     this.latestHoverResult = null;
   }
 
@@ -177,7 +184,7 @@ export class GpuR32UintPicker {
       this.mapHeight - 1,
       Math.floor((cssY * this.mapHeight) / viewport.canvasHeight),
     );
-    return this.cachedMapGrid?.[py * this.mapWidth + px] ?? 0;
+    return this.mappedGrid?.words[py * (this.mapBytesPerRow >>> 2) + px] ?? 0;
   }
 
   private finishPick(
@@ -220,6 +227,7 @@ export class GpuR32UintPicker {
       context.viewportKey !== key ||
       !this.isCurrent(context)
     ) {
+      this.releaseMappedGrid();
       const presented = pass.getLastViewport();
       context = {
         pass,
@@ -235,7 +243,7 @@ export class GpuR32UintPicker {
       await this.inFlight.catch(() => undefined);
       if (!this.isCurrent(context)) return NO_GPU_PICK;
     }
-    if (this.mapContext === context) {
+    if (this.mappedGrid?.context === context) {
       return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
     }
 
@@ -291,23 +299,11 @@ export class GpuR32UintPicker {
       if (!this.isCurrent(context)) return NO_GPU_PICK;
       const mapped = readback.getMappedRange();
       if (mapped.byteLength >= bytesPerRow * mapH) {
-        const grid = this.cachedMapGrid ?? new Uint32Array(mapW * mapH);
-        const src = new Uint32Array(mapped);
-        const wordsPerRow = bytesPerRow >>> 2;
-        if (wordsPerRow === mapW) {
-          grid.set(src.subarray(0, mapW * mapH));
-        } else {
-          for (let row = 0; row < mapH; row++) {
-            const start = row * wordsPerRow;
-            grid.set(src.subarray(start, start + mapW), row * mapW);
-          }
-        }
-        this.cachedMapGrid = grid;
-        this.mapContext = context;
+        this.mappedGrid = { context, buffer: readback, words: new Uint32Array(mapped) };
         return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
       }
     } finally {
-      readback.unmap();
+      if (this.mappedGrid?.context !== context) readback.unmap();
     }
 
     const pixel = this.device.createCommandEncoder();
@@ -358,7 +354,7 @@ export class GpuR32UintPicker {
       (!viewport || context.viewportKey === viewportKey(viewport));
     if (
       matchingContext &&
-      context === this.mapContext &&
+      context === this.mappedGrid?.context &&
       viewport &&
       cssX >= 0 &&
       cssY >= 0 &&
@@ -423,7 +419,6 @@ export class GpuR32UintPicker {
     if (this.disposed) return;
     this.disposed = true;
     this.invalidateHoverCache();
-    this.cachedMapGrid = null;
     this.pickColorTex1x1.destroy();
     this.pickDepthTex1x1.destroy();
     this.readbackBuf1x1.destroy();

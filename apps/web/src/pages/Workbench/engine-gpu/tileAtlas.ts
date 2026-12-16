@@ -17,7 +17,7 @@ export interface GpuTileAtlasOptions {
 }
 
 const DEFAULT_SLOT_SIZE = 512;
-const DEFAULT_MAX_LAYERS = 48;
+const INITIAL_LAYERS = 48;
 const MAX_ATLAS_BYTES = 192 * 1024 * 1024;
 
 function nextPowerOfTwo(value: number, minVal: number, maxVal: number): number {
@@ -46,7 +46,8 @@ export class GpuTileAtlas {
     const initial = Math.min(options.initialSlotSize ?? DEFAULT_SLOT_SIZE, maxDim);
     this.slotWidth = initial;
     this.slotHeight = initial;
-    this.maxLayers = Math.max(1, Math.min(options.maxLayers ?? DEFAULT_MAX_LAYERS, maxArr));
+    const memoryLimit = Math.floor(MAX_ATLAS_BYTES / (initial * initial * 4));
+    this.maxLayers = Math.max(1, Math.min(options.maxLayers ?? maxArr, maxArr, memoryLimit));
     this.onVramBytesChange = options.onVramBytesChange;
   }
 
@@ -71,17 +72,27 @@ export class GpuTileAtlas {
     return this.slotWidth * this.slotHeight * this.slots.length * 4;
   }
 
-  private ensureTexture(minWidth: number, minHeight: number): GPUTexture | null {
+  private ensureTexture(minWidth: number, minHeight: number, visibleLayers = 1): GPUTexture | null {
     const maxDim = this.device.limits?.maxTextureDimension2D ?? 8192;
     if (minWidth > maxDim || minHeight > maxDim) return null;
     const neededW = nextPowerOfTwo(minWidth, this.slotWidth, maxDim);
     const neededH = nextPowerOfTwo(minHeight, this.slotHeight, maxDim);
-    if (this.texture && neededW <= this.slotWidth && neededH <= this.slotHeight) {
+    const limit = Math.min(this.maxLayers, Math.floor(MAX_ATLAS_BYTES / (neededW * neededH * 4)));
+    if (!limit) return null;
+    const neededLayers = Math.min(limit, visibleLayers);
+    if (
+      this.texture &&
+      neededW === this.slotWidth &&
+      neededH === this.slotHeight &&
+      this.slots.length >= neededLayers
+    ) {
       return this.texture;
     }
 
-    const layers = Math.min(this.maxLayers, Math.floor(MAX_ATLAS_BYTES / (neededW * neededH * 4)));
-    if (!layers) return null;
+    const layers = Math.min(
+      limit,
+      Math.max(INITIAL_LAYERS, nextPowerOfTwo(neededLayers, 1, limit)),
+    );
     this.destroyTextureOnly();
     this.slotWidth = neededW;
     this.slotHeight = neededH;
@@ -120,7 +131,7 @@ export class GpuTileAtlas {
       width = Math.max(width, tile.decodedWidth);
       height = Math.max(height, tile.decodedHeight);
     }
-    return this.ensureTexture(width, height) ? this.slots.length : 0;
+    return this.ensureTexture(width, height, tiles.length) ? this.slots.length : 0;
   }
 
   beginFrame(): void {

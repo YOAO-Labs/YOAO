@@ -44,6 +44,8 @@ function box(id: string, cls = "red", x = 0.25): Annotation {
 
 class TestBuffer {
   readonly bytes: ArrayBuffer;
+  mapped = false;
+  destroyed = false;
   constructor(
     readonly size: number,
     private readonly waitForMap: () => Promise<void> | undefined,
@@ -51,13 +53,19 @@ class TestBuffer {
     this.bytes = new ArrayBuffer(size);
   }
   async mapAsync(): Promise<void> {
+    if (this.mapped) throw new Error("Readback buffer is still mapped");
     await this.waitForMap();
+    this.mapped = true;
   }
   getMappedRange(): ArrayBuffer {
     return this.bytes;
   }
-  unmap(): void {}
-  destroy(): void {}
+  unmap(): void {
+    this.mapped = false;
+  }
+  destroy(): void {
+    this.destroyed = true;
+  }
 }
 
 interface SubmittedDraw {
@@ -81,6 +89,8 @@ function getBoundData(draw: SubmittedDraw, binding: number): ArrayBuffer {
 function gpuFixture() {
   vi.stubGlobal("GPUBufferUsage", GPU_BUFFER_USAGE);
   const draws: SubmittedDraw[] = [];
+  const orderBuffers: TestBuffer[] = [];
+  const readbacks: TestBuffer[] = [];
   const writes: { offset: number; size: number; target: TestBuffer }[] = [];
   let gate: Promise<void> | undefined;
   let submissions = 0;
@@ -111,6 +121,9 @@ function gpuFixture() {
         setBindGroup(_index: number, g: GPUBindGroupDescriptor) {
           group = g;
         },
+        setVertexBuffer(_index: number, buffer: TestBuffer) {
+          orderBuffers.push(buffer);
+        },
         draw(vertices: number, instances = 1, firstVertex = 0, firstInstance = 0) {
           target.push({ pipeline, group, vertices, instances, firstVertex, firstInstance });
         },
@@ -125,6 +138,8 @@ function gpuFixture() {
       target: { buffer: TestBuffer; bytesPerRow: number },
       [w, h]: number[],
     ) {
+      if (target.buffer.mapped) throw new Error("Cannot copy to a mapped readback buffer");
+      readbacks.push(target.buffer);
       let i = draws.length - 1;
       while (i >= 0 && draws[i].pipeline.fragment?.entryPoint !== "fsObbPick") i--;
       const draw = draws[i];
@@ -198,6 +213,8 @@ function gpuFixture() {
     createRenderBundleEncoder,
     view,
     draws,
+    orderBuffers,
+    readbacks,
     writes,
     holdNextReadback() {
       let release!: () => void;
@@ -234,6 +251,33 @@ it("rasterizes and reads a pick map in viewport coordinates above the horizontal
   expect((await picker.pickAtScreenPoint(gpu.pass, viewport, x, y - 120)).annotationId).toBeNull();
   expect(gpu.submissions).toBe(1);
   picker.dispose();
+  gpu.pass.dispose();
+});
+
+it("reads padded pick rows in place and unmaps before a new viewport, invalidation or disposal", async () => {
+  const gpu = gpuFixture();
+  const picker = gpu.picker();
+  const small = { ...viewport, canvasWidth: 333, canvasHeight: 257, panY: 20, scale: 0.1 };
+  const vectors = new IncrementalVectorScenePacker().packImageScene({
+    ...scene,
+    visibleSortedUserBoxes: [box("center")],
+  });
+  gpu.pass.syncScene({ masks: null, vectors, imageWidth: scene.imgW, imageHeight: scene.imgH });
+  const pick = (panX: number, x: number) =>
+    picker.pickAtScreenPoint(gpu.pass, { ...small, panX }, x, 92);
+  expect((await pick(37, 12)).annotationId).toBeNull();
+  const [grid] = gpu.readbacks;
+  expect(grid.mapped).toBe(true);
+  expect((await pick(37, 165)).annotationId).toBe("center");
+  expect(gpu.submissions).toBe(1);
+  expect((await pick(38, 166)).annotationId).toBe("center");
+  expect(gpu.submissions).toBe(2);
+  picker.invalidateHoverCache();
+  expect(grid.mapped).toBe(false);
+  expect((await pick(38, 166)).annotationId).toBe("center");
+  expect(grid.mapped).toBe(true);
+  picker.dispose();
+  expect(grid.mapped).toBe(false);
   gpu.pass.dispose();
 });
 
@@ -405,6 +449,59 @@ it("replays ordered overlays while panning and drops the old draws when the scen
   expect(draw(120)).toEqual(["fsPolyTriColor", "fsSegmentColor"]);
   expect(draw(130)).toEqual(["fsPolyTriColor", "fsSegmentColor"]);
   expect(gpu.createRenderBundleEncoder).toHaveBeenCalledTimes(2);
+  gpu.pass.dispose();
+});
+
+it("batches alternating fills and outlines in rank order, reusing the order until shapes move between layers", () => {
+  const gpu = gpuFixture();
+  const packer = new IncrementalVectorScenePacker();
+  const polygon = (id: string): Annotation => ({
+    ...box(id, "blue"),
+    polygon: [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ],
+  });
+  const render = (items: Annotation[]) => {
+    gpu.draws.length = 0;
+    gpu.writes.length = 0;
+    gpu.pass.syncScene({
+      masks: null,
+      imageWidth: scene.imgW,
+      imageHeight: scene.imgH,
+      vectors: packer.packImageScene({ ...scene, visibleSortedUserBoxes: items }),
+    });
+    gpu.pass.encodeColorOverlayPass(gpu.encoder(), gpu.view, viewport);
+  };
+  const items = [box("a"), polygon("b"), box("c"), polygon("d"), box("e")];
+  render(items);
+  expect(gpu.draws).toHaveLength(1);
+  expect(gpu.draws[0]).toMatchObject({ vertices: 3, instances: 26, firstInstance: 0 });
+  const [order] = gpu.orderBuffers;
+  const readOrder = () =>
+    Array.from(new Uint32Array(order.bytes), (word) => [word >>> 30, word & 0x3fffffff]);
+  const range = (kind: number, first: number, count: number) =>
+    Array.from({ length: count }, (_, i) => [kind, first + i]);
+  expect(readOrder()).toEqual([
+    ...range(1, 0, 2),
+    ...range(0, 0, 2),
+    ...range(2, 0, 8),
+    ...range(1, 2, 2),
+    ...range(0, 2, 2),
+    ...range(2, 8, 8),
+    ...range(1, 4, 2),
+  ]);
+  items[2] = box("c", "green", 0.125);
+  render(items);
+  expect(gpu.writes.some((w) => w.target === order)).toBe(false);
+  render([items[1], items[0], items[3], items[2], items[4]]);
+  expect(gpu.writes.some((w) => w.target === order)).toBe(true);
+  expect(readOrder().slice(0, 2)).toEqual(range(0, 0, 2));
+  render([items[0]]);
+  expect(order.destroyed).toBe(true);
+  expect(gpu.draws[0].pipeline.fragment?.entryPoint).toBe("fsObbColor");
   gpu.pass.dispose();
 });
 
