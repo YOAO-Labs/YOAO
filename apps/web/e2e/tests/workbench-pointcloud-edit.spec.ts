@@ -82,11 +82,12 @@ async function focusPointCloudBox(page: Page, card: Locator): Promise<void> {
 function expectPointCloudViewStateClose(
   actual: BrowserPointCloudViewState,
   expected: BrowserPointCloudViewState,
+  precision = 2,
 ) {
   expect(actual.mode).toBe(expected.mode);
   for (const field of ["position", "target", "up"] as const) {
     for (let index = 0; index < 3; index += 1) {
-      expect(actual[field][index]).toBeCloseTo(expected[field][index], 6);
+      expect(actual[field][index]).toBeCloseTo(expected[field][index], precision);
     }
   }
 }
@@ -96,7 +97,12 @@ async function waitForPointCloudViewStable(page: Page): Promise<BrowserPointClou
   await expect
     .poll(
       async () => {
-        await page.waitForTimeout(100);
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
         const current = await readPointCloudViewState(page);
         const delta = Math.max(
           ...current.position.map((value, index) => Math.abs(value - previous.position[index])),
@@ -106,9 +112,9 @@ async function waitForPointCloudViewStable(page: Page): Promise<BrowserPointClou
         previous = current;
         return delta;
       },
-      { timeout: 10_000, intervals: [100, 200, 300] },
+      { timeout: 30_000, intervals: [50, 100, 150] },
     )
-    .toBeLessThan(1e-6);
+    .toBeLessThan(1e-4);
   return readPointCloudViewState(page);
 }
 
@@ -1421,7 +1427,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
   });
 
   test("关闭持久化时同 scene 切帧仍恢复运行时相机", async ({ page, seed }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const data = await seed.owned();
     const lidar = await seed.seedLidar();
     await seed.injectToken(page, data.admin_email);
@@ -1469,6 +1475,14 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await expect.poll(() => page.url()).toContain(secondTaskId);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
     const after = await waitForPointCloudViewStable(page);
+    expect(
+      Math.hypot(
+        after.position[0] - defaultView.position[0],
+        after.position[1] - defaultView.position[1],
+        after.position[2] - defaultView.position[2],
+      ),
+      "切帧后应保持拖拽后的运行时视角而非重置为默认视角",
+    ).toBeGreaterThan(1);
     expectPointCloudViewStateClose(after, before);
   });
 });

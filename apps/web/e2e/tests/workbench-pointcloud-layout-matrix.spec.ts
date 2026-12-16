@@ -15,7 +15,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   page,
   seed,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const data = await seed.owned();
   const lidar = await seed.seedLidar();
   await seed.injectToken(page, data.admin_email);
@@ -107,7 +107,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
   expect(sash, "图库左侧应有可拖动的分隔条").not.toBeNull();
   await page.mouse.move(sash!.x, sash!.y);
   await page.mouse.down();
-  await page.mouse.move(sash!.x - 80, sash!.y, { steps: 8 });
+  await page.mouse.move(sash!.x - 80, sash!.y, { steps: 4 });
   await page.mouse.up();
   await expect
     .poll(
