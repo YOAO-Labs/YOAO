@@ -55,6 +55,15 @@ class Delivery(FrozenImage):
             "size_bytes": receipt.size,
         }
 
+    def media_size(self, task_id: uuid.UUID) -> int:
+        try:
+            identifier = uuid.UUID(str(task_id))
+        except (TypeError, ValueError, AttributeError):
+            _reject("image_export_delivery_scope_unknown", 422)
+        if identifier not in self._receipts:
+            _reject("image_export_delivery_scope_unknown", 422)
+        return self._receipts[identifier].size
+
     async def read_media(
         self, task_id: uuid.UUID, read_fn: Callable[[Any, int], Any]
     ) -> Any:

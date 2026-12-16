@@ -854,13 +854,11 @@ export function GovernanceInstanceDetailModal({
                   <span className="font-mono">{media}</span>
                 </Badge>
               ))}
+              {entry.raw.group && (
+                <Badge variant="default">分组: {entry.raw.group_label ?? entry.raw.group}</Badge>
+              )}
               {entry.raw.import_spec != null || entry.raw.export_spec != null ? (
                 <>
-                  {entry.raw.group && (
-                    <Badge variant="default">
-                      分组: {entry.raw.group_label ?? entry.raw.group}
-                    </Badge>
-                  )}
                   {(entry.raw.import_spec?.accept?.length ?? 0) > 0 && (
                     <Badge variant="outline">
                       导入文件:{" "}

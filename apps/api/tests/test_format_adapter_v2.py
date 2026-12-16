@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+from botocore.exceptions import ClientError
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
@@ -48,6 +49,7 @@ from app.modules.labeling.format_adapter_security import (
     FormatAdapterHttpError,
 )
 from app.modules.labeling.format_adapter_store_postgres import (
+    FormatAdapterStoreError,
     FormatAdapterStorePostgresData,
 )
 from app.schemas.mask_format import (
@@ -67,6 +69,7 @@ from app.services.exporting.packaging import build_export_zip
 from app.services.mask_formats.contracts import (
     ExportFileEntry,
     ExportMediaRef,
+    ExportRenderContext,
     FormatDescriptor,
     FormatImportPreviewResult,
     FormatProjectContext,
@@ -1591,3 +1594,496 @@ async def test_http_client_render_export_protocol_mismatch() -> None:
     ) as exc:
         await client.render_export("http://plugin.test", "token", req)
     assert exc.value.status_code == 502
+
+
+def test_review_fixes_manifest_spec_parity_reserved_group_and_version_validation() -> (
+    None
+):
+    v2_setup = parse_format_adapter_setup_response(_v2_setup_payload())
+    matching_manifest = FormatAdapterManifestV1.model_validate(_v2_manifest_payload())
+    validate_manifest_matches_setup(matching_manifest, v2_setup)
+
+    omitted_specs_manifest = FormatAdapterManifestV1.model_validate(
+        {
+            **_v2_manifest_payload(),
+            "extension": {
+                "format_id": "labelme-v2",
+                "adapter_version": "2.0.0",
+                "manifest_version": "1",
+                "media_types": ["image"],
+                "group": "labelme",
+                "group_label": "LabelMe",
+                "group_description": "LabelMe JSON 格式族",
+            },
+        }
+    )
+    validate_manifest_matches_setup(omitted_specs_manifest, v2_setup)
+
+    mismatched_import = FormatAdapterManifestV1.model_validate(
+        _v2_manifest_payload(
+            extension_override={
+                "import": {
+                    "accept": [".json", ".zip"],
+                    "options": copy.deepcopy(IMPORT_OPTIONS_SCHEMA),
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="manifest extension.import does not match"):
+        validate_manifest_matches_setup(mismatched_import, v2_setup)
+
+    mismatched_export = FormatAdapterManifestV1.model_validate(
+        _v2_manifest_payload(
+            extension_override={
+                "export": {
+                    "options": copy.deepcopy(EXPORT_OPTIONS_SCHEMA),
+                    "includes_media": False,
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="manifest extension.export does not match"):
+        validate_manifest_matches_setup(mismatched_export, v2_setup)
+
+    with pytest.raises(ValueError, match="built-in format group"):
+        validate_group_id("yolo")
+    with pytest.raises(ValidationError):
+        parse_format_adapter_setup_response(
+            {**_v2_setup_payload(), "group": "yolo", "group_label": "YOLO"}
+        )
+
+    for bad_version in ("   ", "1.0.0\n", "1.0\x00"):
+        with pytest.raises(ValidationError):
+            parse_format_adapter_setup_response(
+                {**_v1_setup_payload(), "adapter_version": bad_version}
+            )
+        with pytest.raises(ValidationError):
+            parse_format_adapter_setup_response(
+                {**_v1_setup_payload(), "manifest_version": bad_version}
+            )
+        with pytest.raises(ValidationError):
+            parse_format_adapter_setup_response(
+                {**_v2_setup_payload(), "adapter_version": bad_version}
+            )
+        with pytest.raises(ValidationError):
+            parse_format_adapter_setup_response(
+                {**_v2_setup_payload(), "manifest_version": bad_version}
+            )
+        with pytest.raises(ValidationError):
+            FormatAdapterManifestV1.model_validate(
+                _v2_manifest_payload(
+                    extension_override={"adapter_version": bad_version}
+                )
+            )
+        with pytest.raises(ValidationError):
+            FormatAdapterManifestV1.model_validate(
+                _v2_manifest_payload(
+                    extension_override={"manifest_version": bad_version}
+                )
+            )
+
+
+@pytest.mark.asyncio
+async def test_db_rejects_reserved_yolo_group_and_handles_jsonb_nulls(
+    db_session,
+) -> None:
+    store = FormatAdapterStorePostgresData(db_session)
+    base_payload = {
+        "format_id": "custom-v2",
+        "display_name": "Custom V2",
+        "description": None,
+        "homepage": None,
+        "source_tier": "third_party",
+        "mode": "direct",
+        "status": "active",
+        "endpoint_url": "http://custom.test",
+        "auth_token_ciphertext": "ciphertext",
+        "auth_token_sha256": SHA,
+        "protocol_version": FORMAT_ADAPTER_PROTOCOL_V2,
+        "adapter_version": "2.0.0",
+        "manifest_version": "1",
+        "media_types": ["image"],
+        "capabilities": ["export"],
+        "option_schema": None,
+        "group": "yolo",
+        "group_label": "YOLO",
+        "group_description": None,
+        "import_spec": None,
+        "export_spec": {"options": {}, "includes_media": False},
+        "manifest": None,
+    }
+    with pytest.raises(FormatAdapterStoreError) as exc:
+        async with db_session.begin_nested():
+            await store.register_plugin(base_payload)
+    assert exc.value.status_code == 422
+
+    registered = await store.register_plugin(
+        {**base_payload, "group": "custom", "group_label": "Custom"}
+    )
+    assert registered.option_schema == {}
+    assert registered.group == "custom"
+
+    updated = await store.transition_plugin(
+        {
+            "format_id": "custom-v2",
+            "expected_revision": 1,
+            "target_status": "disabled",
+            "group": "custom_two",
+            "group_label": "Custom Two",
+            "option_schema": None,
+            "media_types": None,
+            "capabilities": None,
+        }
+    )
+    assert updated.group == "custom_two"
+    assert updated.group_label == "Custom Two"
+    assert updated.media_types == ["image"]
+    assert updated.capabilities == ["export"]
+    assert updated.option_schema == {}
+
+
+@pytest.mark.asyncio
+async def test_v2_render_export_applies_non_false_defaults_and_prevalidates_before_writes(
+    monkeypatch,
+) -> None:
+    requests: list[dict[str, Any]] = []
+    b64 = base64.b64encode(b"{}").decode("ascii")
+    task_id = uuid.uuid4()
+
+    export_schema_with_defaults = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "include_images": {"type": "boolean", "default": True},
+            "layout_style": {
+                "type": "string",
+                "enum": ["flat", "nested"],
+                "default": "nested",
+            },
+        },
+    }
+    response_mode = "ok"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        requests.append(body)
+        if response_mode == "over_archive_budget":
+            return httpx.Response(
+                200,
+                json={
+                    "protocol_version": FORMAT_ADAPTER_PROTOCOL_V2,
+                    "files": [
+                        {"path": "a.json", "content_base64": b64},
+                        {"path": "b.json", "content_base64": b64},
+                    ],
+                    "media_layout": [{"task_id": str(task_id), "path": "images/a.jpg"}],
+                },
+            )
+        if response_mode == "media_conflict":
+            return httpx.Response(
+                200,
+                json={
+                    "protocol_version": FORMAT_ADAPTER_PROTOCOL_V2,
+                    "files": [{"path": "a.json", "content_base64": b64}],
+                    "media_layout": [{"task_id": str(task_id), "path": "data.yaml"}],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "protocol_version": FORMAT_ADAPTER_PROTOCOL_V2,
+                "files": [{"path": "a.json", "content_base64": b64}],
+                "media_layout": [],
+            },
+        )
+
+    adapter = RemoteFormatAdapter(
+        FormatDescriptor(
+            format_id="labelme-v2",
+            label="LabelMe JSON",
+            group="labelme",
+            group_label="LabelMe",
+            source_tier="official",
+            runtime="remote",
+            adapter_version="2.0.0",
+            manifest_version="1",
+            media_types=frozenset({"image"}),
+            export_capability=FormatExportCapability(
+                options=export_schema_with_defaults,
+                includes_media=True,
+            ),
+        ),
+        endpoint_url="http://labelme-v2.test",
+        auth_token="token-v2",
+        client=FormatAdapterHttpClient(
+            allow_insecure_http_hosts=["labelme-v2.test"],
+            dns_resolver=lambda _host: ["93.184.216.34"],
+            transport=httpx.MockTransport(handler),
+        ),
+        protocol_version=FORMAT_ADAPTER_PROTOCOL_V2,
+    )
+
+    copy_calls: list[ExportMediaRef] = []
+
+    class _TaskHost:
+        async def iter_image_tasks(self):
+            yield [
+                SimpleNamespace(
+                    task_id=task_id,
+                    file_path="images/a.jpg",
+                    width=100,
+                    height=100,
+                    annotations=(),
+                )
+            ]
+
+        async def check_cancel(self) -> None:
+            return None
+
+        async def copy_task_media(self, ref: ExportMediaRef, _sink) -> None:
+            copy_calls.append(ref)
+
+    ctx = ExportRenderContext(
+        project_id=uuid.uuid4(),
+        batch_id=None,
+        media_type="image",
+        classes=("car",),
+        include_attributes=True,
+        video_frame_mode="keyframes",
+        axis_frame="iso",
+        options={},
+        multi_target=False,
+    )
+
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf,
+            target="labelme-v2",
+            multi_target=False,
+            strict_collision=True,
+            reserved_zip_members=["data.yaml"],
+        )
+        await adapter.render_export(_TaskHost(), ctx, sink)
+        assert requests[-1]["options"] == {
+            "include_images": True,
+            "layout_style": "nested",
+        }
+        assert sink.written_members == {"a.json"}
+
+    response_mode = "media_conflict"
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf,
+            target="labelme-v2",
+            multi_target=False,
+            strict_collision=True,
+            reserved_zip_members=["data.yaml"],
+        )
+        with pytest.raises(ContentError) as conflict:
+            await adapter.render_export(_TaskHost(), ctx, sink)
+        assert conflict.value.code == "image_export_archive_path_conflict"
+        assert sink.written_members == set()
+        assert zf.namelist() == []
+        assert copy_calls == []
+
+    response_mode = "over_archive_budget"
+    monkeypatch.setattr(export_host_module.settings, "mask_format_max_archive_files", 3)
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf,
+            target="labelme-v2",
+            multi_target=False,
+            strict_collision=True,
+            reserved_zip_members=["data.yaml"],
+        )
+        with pytest.raises(ContentError) as budget_err:
+            await adapter.render_export(_TaskHost(), ctx, sink)
+        assert budget_err.value.code == "resource_budget_exceeded:max_archive_files"
+        assert sink.written_members == set()
+        assert zf.namelist() == []
+        assert copy_calls == []
+
+
+@pytest.mark.asyncio
+async def test_copy_task_media_checks_budget_before_reading_managed_and_reference_and_handles_errors(
+    monkeypatch,
+) -> None:
+    snap = _v2_snapshot(["labelme-v2"])
+    t0, t1 = snap["tasks"][0]["id"], snap["tasks"][1]["id"]
+    read_calls: list[str] = []
+    delivery = _managed_delivery(
+        snap, {t0: b"0123456789", t1: b"ab"}, monkeypatch, read_calls
+    )
+    host = SqlAlchemyExportHost(
+        delivery.service(None),
+        project_id=delivery.project_id,
+        batch_id=None,
+        include_attributes=True,
+        video_frame_mode="keyframes",
+        axis_frame="iso",
+        paths=delivery.media_paths,
+        image_media=delivery,
+    )
+
+    monkeypatch.setattr(export_host_module.settings, "mask_format_max_entry_bytes", 5)
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf, target="labelme-v2", multi_target=False, strict_collision=True
+        )
+        with pytest.raises(ContentError) as entry_err:
+            await host.copy_task_media(
+                ExportMediaRef(path="images/img_0.jpg", task_id=uuid.UUID(t0)), sink
+            )
+        assert entry_err.value.code == "resource_budget_exceeded:max_entry_bytes"
+    assert read_calls == []
+
+    monkeypatch.setattr(
+        export_host_module.settings, "mask_format_max_entry_bytes", 1024
+    )
+    monkeypatch.setattr(export_host_module.settings, "mask_format_temp_quota_bytes", 5)
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf, target="labelme-v2", multi_target=False, strict_collision=True
+        )
+        with pytest.raises(ContentError) as temp_err:
+            await host.copy_task_media(
+                ExportMediaRef(path="images/img_0.jpg", task_id=uuid.UUID(t0)), sink
+            )
+        assert temp_err.value.code == "resource_budget_exceeded:temp_quota_bytes"
+    assert read_calls == []
+
+    ref_snap = _v2_snapshot(["labelme-v2"], reference_indices={0})
+    rt0 = ref_snap["tasks"][0]["id"]
+    rt0_uuid = uuid.UUID(rt0)
+    ref_calls: list[uuid.UUID] = []
+
+    class _SpyReferenceMedia:
+        def __init__(self, *, fail_close: bool = False) -> None:
+            self.paths = {rt0_uuid: "ds/item/task/img_0.jpg"}
+            self.bindings = {rt0_uuid: {"reference": {"size": 12}}}
+            self._fail_close = fail_close
+
+        async def snapshot(self, task):
+            ref_calls.append(task.id)
+            fail_close = self._fail_close
+
+            class _Snap:
+                file = io.BytesIO(b"0123456789ab")
+                size = 12
+
+                def close(self) -> None:
+                    if fail_close:
+                        raise OSError("close failed")
+
+            return _Snap()
+
+    ref_delivery = Delivery(
+        SimpleNamespace(
+            input_snapshot=ref_snap,
+            expires_at=datetime(2030, 1, 1, tzinfo=UTC),
+        )
+    )
+    ref_host = SqlAlchemyExportHost(
+        ref_delivery.service(None),
+        project_id=ref_delivery.project_id,
+        batch_id=None,
+        include_attributes=True,
+        video_frame_mode="keyframes",
+        axis_frame="iso",
+        paths=ref_delivery.media_paths,
+        image_media=ref_delivery,
+        reference_media=_SpyReferenceMedia(),
+    )
+    monkeypatch.setattr(export_host_module.settings, "mask_format_max_entry_bytes", 5)
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf, target="labelme-v2", multi_target=False, strict_collision=True
+        )
+        with pytest.raises(ContentError) as ref_budget_err:
+            await ref_host.copy_task_media(
+                ExportMediaRef(path="images/img_0.jpg", task_id=rt0_uuid), sink
+            )
+        assert ref_budget_err.value.code == "resource_budget_exceeded:max_entry_bytes"
+    assert ref_calls == []
+
+    monkeypatch.setattr(
+        export_host_module.settings, "mask_format_max_entry_bytes", 1024 * 1024
+    )
+    monkeypatch.setattr(
+        export_host_module.settings,
+        "mask_format_temp_quota_bytes",
+        1024 * 1024 * 1024,
+    )
+    failing_ref_host = SqlAlchemyExportHost(
+        ref_delivery.service(None),
+        project_id=ref_delivery.project_id,
+        batch_id=None,
+        include_attributes=True,
+        video_frame_mode="keyframes",
+        axis_frame="iso",
+        paths=ref_delivery.media_paths,
+        image_media=ref_delivery,
+        reference_media=_SpyReferenceMedia(fail_close=True),
+    )
+
+    class _FailingWriteSink:
+        def validate_path(self, _path: str) -> None:
+            return None
+
+        def check_media_budget(
+            self, _size_bytes: int, *, extra_temp_bytes: int = 0
+        ) -> None:
+            del extra_temp_bytes
+            return None
+
+        def write_stream(self, *_args, **_kwargs) -> None:
+            raise RuntimeError("write boom")
+
+    with pytest.raises(BaseExceptionGroup) as group_err:
+        await failing_ref_host.copy_task_media(
+            ExportMediaRef(path="images/img_0.jpg", task_id=rt0_uuid),
+            _FailingWriteSink(),
+        )
+    assert len(group_err.value.exceptions) == 2
+
+    legacy_task_id = uuid.uuid4()
+
+    async def fake_require_unowned(_db, _key: str, _bucket: str) -> None:
+        return None
+
+    def failing_get_object(*, Bucket: str, Key: str):
+        del Bucket, Key
+        raise ClientError(
+            {"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject"
+        )
+
+    monkeypatch.setattr(
+        export_host_module, "require_unowned_legacy_original", fake_require_unowned
+    )
+    monkeypatch.setattr(
+        export_host_module.storage_service.client, "get_object", failing_get_object
+    )
+    legacy_host = SqlAlchemyExportHost(
+        SimpleNamespace(db=None),
+        project_id=uuid.uuid4(),
+        batch_id=None,
+        include_attributes=True,
+        video_frame_mode="keyframes",
+        axis_frame="iso",
+        paths={},
+    )
+    legacy_host._tasks_by_id[legacy_task_id] = SimpleNamespace(
+        id=legacy_task_id, file_path="legacy-ds/missing.jpg"
+    )
+    with zipfile.ZipFile(io.BytesIO(), "w") as zf:
+        sink = ZipExportSink(
+            zf, target="labelme-v2", multi_target=False, strict_collision=True
+        )
+        with pytest.raises(ContentError) as s3_err:
+            await legacy_host.copy_task_media(
+                ExportMediaRef(path="images/missing.jpg", task_id=legacy_task_id), sink
+            )
+        assert (s3_err.value.code, s3_err.value.status) == (
+            "image_export_original_unavailable",
+            503,
+        )

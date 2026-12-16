@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -16,6 +18,8 @@ from collections.abc import (
 from posixpath import splitext
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 from app.config import settings
 from app.db.models.annotation import Annotation
 from app.db.models.task import Task
@@ -28,7 +32,7 @@ from app.modules.labeling.format_adapter_security import (
     FormatAdapterKeyNotConfigured,
 )
 from app.services import raster_mask_storage, storage_access
-from app.services.content_snapshot import ContentError
+from app.services.content_snapshot import MAX_BYTES, ContentError
 from app.services.exporting.service import (
     ExportService,
     IMG_H,
@@ -217,6 +221,10 @@ class SqlAlchemyExportHost:
                 or task.id not in self._reference_media.paths
             ):
                 raise ValueError("reference_export_authority_missing")
+            sink.check_media_budget(
+                self._reference_media.bindings[task.id]["reference"]["size"],
+                extra_temp_bytes=MAX_BYTES,
+            )
             snapshot = await self._reference_media.snapshot(task)
             try:
                 sink.write_stream(
@@ -226,40 +234,59 @@ class SqlAlchemyExportHost:
                     extra_temp_bytes=snapshot.size,
                 )
             finally:
-                storage_access.close_registered(snapshot)
+                primary = sys.exception()
+                try:
+                    storage_access.close_registered(snapshot)
+                except BaseException as closing:
+                    if primary is None:
+                        raise
+                    raise BaseExceptionGroup(
+                        "Export archive and snapshot close failed",
+                        [primary, closing],
+                    ) from None
             return
         if self._image_media is not None:
+            size = self._image_media.media_size(ref.task_id)
+            sink.check_media_budget(size, extra_temp_bytes=size)
             await self._image_media.read_media(
                 ref.task_id,
-                lambda stream, size: sink.write_stream(
-                    ref.path, stream, size, extra_temp_bytes=size
+                lambda stream, read_size: sink.write_stream(
+                    ref.path, stream, read_size, extra_temp_bytes=read_size
                 ),
             )
             return
         await require_unowned_legacy_original(
             self._svc.db, task.file_path, storage_service.datasets_bucket
         )
-        max_bytes = settings.mask_format_max_entry_bytes
-        response = storage_service.client.get_object(
-            Bucket=storage_service.datasets_bucket, Key=task.file_path
-        )
-        body = response["Body"]
-        try:
-            content_length = response.get("ContentLength")
-            if isinstance(content_length, int) and content_length > max_bytes:
-                raise ContentError("resource_budget_exceeded:max_entry_bytes", 422)
-            with tempfile.TemporaryFile() as tmp:
-                written = 0
-                while chunk := body.read(256 * 1024):
-                    written += len(chunk)
-                    if written > max_bytes:
+
+        def _stream_legacy() -> None:
+            try:
+                response = storage_service.client.get_object(
+                    Bucket=storage_service.datasets_bucket, Key=task.file_path
+                )
+            except ClientError:
+                raise ContentError("image_export_original_unavailable", 503) from None
+            body = response["Body"]
+            with storage_access.closing_registered(body) as stream:
+                content_length = response.get("ContentLength")
+                if isinstance(content_length, int):
+                    sink.check_media_budget(
+                        content_length, extra_temp_bytes=content_length
+                    )
+                with storage_access.closing_registered(tempfile.TemporaryFile()) as tmp:
+                    written = 0
+                    try:
+                        while chunk := stream.read(256 * 1024):
+                            written += len(chunk)
+                            sink.check_media_budget(written, extra_temp_bytes=written)
+                            tmp.write(chunk)
+                    except ClientError:
                         raise ContentError(
-                            "resource_budget_exceeded:max_entry_bytes", 422
-                        )
-                    tmp.write(chunk)
-                sink.write_stream(ref.path, tmp, written, extra_temp_bytes=written)
-        finally:
-            body.close()
+                            "image_export_original_unavailable", 503
+                        ) from None
+                    sink.write_stream(ref.path, tmp, written, extra_temp_bytes=written)
+
+        await asyncio.to_thread(_stream_legacy)
 
     async def check_cancel(self) -> None:
         if self._check_cancel is not None:
@@ -386,6 +413,44 @@ class ZipExportSink:
         if self._strict_collision:
             self._check_strict_member(f"{self._prefix}{path}")
 
+    def validate_entries(self, paths: Sequence[str]) -> None:
+        if not self._strict_collision:
+            return
+        if (
+            len(self._zf.filelist) + self._pending_zip_count + len(paths)
+            > settings.mask_format_max_archive_files
+        ):
+            raise ContentError("resource_budget_exceeded:max_archive_files", 422)
+        seen_names = set(self._names)
+        seen_dirs = set(self._directories)
+        for path in paths:
+            member = f"{self._prefix}{path}"
+            key = member.casefold()
+            parents = _parents(key)
+            if (
+                key in seen_names
+                or key in seen_dirs
+                or not seen_names.isdisjoint(parents)
+            ):
+                raise ContentError("image_export_archive_path_conflict", 422)
+            seen_names.add(key)
+            seen_dirs.update(parents)
+
+    def check_media_budget(self, size_bytes: int, *, extra_temp_bytes: int = 0) -> None:
+        if hasattr(self._zf, "_check_entry") and hasattr(self._zf, "_check_temporary"):
+            try:
+                self._zf._check_entry(size_bytes)
+                self._zf._check_temporary(extra_temp_bytes)
+            except ValueError as exc:
+                if str(exc).startswith("resource_budget_exceeded:"):
+                    raise ContentError(str(exc), 422) from None
+                raise
+            return
+        if size_bytes > settings.mask_format_max_entry_bytes:
+            raise ContentError("resource_budget_exceeded:max_entry_bytes", 422)
+        if extra_temp_bytes > settings.mask_format_temp_quota_bytes:
+            raise ContentError("resource_budget_exceeded:temp_quota_bytes", 422)
+
     def write_file(self, entry: ExportFileEntry) -> None:
         member = f"{self._prefix}{entry.path}"
         if self._strict_collision:
@@ -412,9 +477,14 @@ class ZipExportSink:
             self._check_strict_member(member) if self._strict_collision else None
         )
         if hasattr(self._zf, "write_stream"):
-            self._zf.write_stream(
-                member, source, size_bytes, extra_temp_bytes=extra_temp_bytes
-            )
+            try:
+                self._zf.write_stream(
+                    member, source, size_bytes, extra_temp_bytes=extra_temp_bytes
+                )
+            except ValueError as exc:
+                if str(exc).startswith("resource_budget_exceeded:"):
+                    raise ContentError(str(exc), 422) from None
+                raise
         else:
             source.seek(0)
             copied = 0

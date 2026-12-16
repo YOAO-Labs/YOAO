@@ -625,8 +625,11 @@ async def build_export_zip(
         yolo_media_targets = [
             target
             for target in targets
-            if resolved_adapters[target].descriptor.group == "yolo"
-            or resolved_adapters[target].descriptor.format_id == "yolo"
+            if resolved_adapters[target].descriptor.runtime != "remote"
+            and (
+                resolved_adapters[target].descriptor.group == "yolo"
+                or resolved_adapters[target].descriptor.format_id == "yolo"
+            )
         ]
 
         file_count = 0

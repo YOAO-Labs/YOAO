@@ -402,11 +402,21 @@ class RemoteFormatAdapter:
                     task_payload["task_id"] = str(task.task_id)
                 tasks.append(task_payload)
         await host.check_cancel()
+        if (
+            self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
+            and self.descriptor.export_capability is not None
+        ):
+            wire_options = validate_option_values(
+                self.descriptor.export_capability.options,
+                dict(context.options),
+            )
+        else:
+            wire_options = dict(context.options)
         request = FormatAdapterExportRenderRequest(
             protocol_version=self._protocol_version,
             format_id=self.descriptor.format_id,
             media_type=context.media_type,
-            options=dict(context.options),
+            options=wire_options,
             classes=list(context.classes),
             tasks=tasks,
         )
@@ -421,10 +431,11 @@ class RemoteFormatAdapter:
                 raise ValueError(f"unknown media_layout task_id: {entry.task_id}")
             media_refs.append(ExportMediaRef(path=entry.path, task_id=task_uuid))
         files = [(entry.path, entry.decoded_bytes()) for entry in response.files]
+        sink.validate_entries(
+            [*(path for path, _ in files), *(ref.path for ref in media_refs)]
+        )
         for path, data in files:
             sink.write_file(ExportFileEntry(path=path, content=data, label_count=1))
-        for ref in media_refs:
-            sink.validate_path(ref.path)
         for ref in media_refs:
             await host.check_cancel()
             await host.copy_task_media(ref, sink)

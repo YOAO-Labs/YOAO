@@ -67,6 +67,7 @@ BUILTIN_FORMAT_IDS = frozenset(
         "voc",
     }
 )
+BUILTIN_FORMAT_GROUPS = frozenset({"yolo"})
 
 SOURCE_TIERS = ("official", "third_party")
 PLUGIN_STATUSES = ("prepared", "active", "disabled", "retired")
@@ -154,7 +155,27 @@ def validate_group_id(value: str | None) -> str | None:
         return None
     if type(value) is not str or not FORMAT_GROUP_PATTERN.fullmatch(value):
         raise ValueError("group must match ^[a-z][a-z0-9_-]{0,63}$")
+    if value in BUILTIN_FORMAT_GROUPS:
+        raise ValueError(f"group {value!r} collides with a built-in format group")
     return value
+
+
+def validate_adapter_version(value: str) -> str:
+    if type(value) is not str:
+        raise ValueError("adapter_version must be a string")
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 64 or _has_control_chars(value):
+        raise ValueError("adapter_version must be 1..64 printable characters")
+    return cleaned
+
+
+def validate_manifest_version(value: str) -> str:
+    if type(value) is not str:
+        raise ValueError("manifest_version must be a string")
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 32 or _has_control_chars(value):
+        raise ValueError("manifest_version must be 1..32 printable characters")
+    return cleaned
 
 
 def validate_group_label(value: str | None) -> str | None:
@@ -474,6 +495,16 @@ class FormatAdapterExtensionV1(BaseModel):
     def _validate_format_id(cls, value: str) -> str:
         return validate_format_id(value)
 
+    @field_validator("adapter_version")
+    @classmethod
+    def _validate_adapter_version(cls, value: str) -> str:
+        return validate_adapter_version(value)
+
+    @field_validator("manifest_version")
+    @classmethod
+    def _validate_manifest_version(cls, value: str) -> str:
+        return validate_manifest_version(value)
+
     @field_validator("media_types")
     @classmethod
     def _validate_media_types(cls, value: list[str]) -> list[str]:
@@ -547,6 +578,16 @@ class FormatAdapterExtensionV2(BaseModel):
     @classmethod
     def _validate_format_id(cls, value: str) -> str:
         return validate_format_id(value)
+
+    @field_validator("adapter_version")
+    @classmethod
+    def _validate_adapter_version(cls, value: str) -> str:
+        return validate_adapter_version(value)
+
+    @field_validator("manifest_version")
+    @classmethod
+    def _validate_manifest_version(cls, value: str) -> str:
+        return validate_manifest_version(value)
 
     @field_validator("media_types")
     @classmethod
@@ -727,6 +768,16 @@ class FormatAdapterSetupResponseV1(BaseModel):
     def _validate_format_id(cls, value: str) -> str:
         return validate_format_id(value)
 
+    @field_validator("adapter_version")
+    @classmethod
+    def _validate_adapter_version(cls, value: str) -> str:
+        return validate_adapter_version(value)
+
+    @field_validator("manifest_version")
+    @classmethod
+    def _validate_manifest_version(cls, value: str) -> str:
+        return validate_manifest_version(value)
+
     @field_validator("display_name")
     @classmethod
     def _validate_display_name(cls, value: str) -> str:
@@ -789,6 +840,16 @@ class FormatAdapterSetupResponseV2(BaseModel):
     @classmethod
     def _validate_format_id(cls, value: str) -> str:
         return validate_format_id(value)
+
+    @field_validator("adapter_version")
+    @classmethod
+    def _validate_adapter_version(cls, value: str) -> str:
+        return validate_adapter_version(value)
+
+    @field_validator("manifest_version")
+    @classmethod
+    def _validate_manifest_version(cls, value: str) -> str:
+        return validate_manifest_version(value)
 
     @field_validator("display_name")
     @classmethod
@@ -1152,6 +1213,16 @@ def validate_manifest_matches_setup(
                 raise ValueError(
                     "manifest extension.group_description does not match /setup"
                 )
+        if (
+            manifest.extension.import_spec is not None
+            and manifest.extension.import_spec != setup.import_spec
+        ):
+            raise ValueError("manifest extension.import does not match /setup")
+        if (
+            manifest.extension.export_spec is not None
+            and manifest.extension.export_spec != setup.export_spec
+        ):
+            raise ValueError("manifest extension.export does not match /setup")
 
 
 def format_adapter_public_projection_from_row(

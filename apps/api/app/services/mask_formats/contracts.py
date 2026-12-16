@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Protocol
@@ -300,6 +300,12 @@ class ExportArchiveSink(Protocol):
     def write_file(self, entry: ExportFileEntry) -> None: ...
 
     def validate_path(self, path: str) -> None: ...
+
+    def validate_entries(self, paths: Sequence[str]) -> None: ...
+
+    def check_media_budget(
+        self, size_bytes: int, *, extra_temp_bytes: int = 0
+    ) -> None: ...
 
     def write_stream(
         self,

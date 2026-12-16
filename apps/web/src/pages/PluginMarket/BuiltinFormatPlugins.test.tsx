@@ -553,4 +553,47 @@ describe("PluginMarketPage built-in formats", () => {
     expect(within(modal).getByText(/include_images/)).toBeInTheDocument();
     expect(within(modal).getByText(/导出:/)).toBeInTheDocument();
   });
+
+  it("renders group badge in governance detail modal even when import_spec and export_spec are null", async () => {
+    vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([
+      ...makeBuiltinAdminRecords(),
+      {
+        id: "00000000-0000-5000-8000-000000000098",
+        format_id: "labelme-minimal",
+        display_name: "LabelMe Minimal",
+        description: "Minimal v2 adapter",
+        homepage: null,
+        source_tier: "third_party",
+        mode: "direct",
+        status: "active",
+        revision: 1,
+        endpoint_url: "http://labelme-min.test",
+        protocol_version: "yoao-format-adapter/v2",
+        adapter_version: "2.0.0",
+        manifest_version: "1",
+        media_types: ["image"],
+        capabilities: ["export"],
+        option_schema: {},
+        group: "labelme",
+        group_label: "LabelMe",
+        group_description: null,
+        import_spec: null,
+        export_spec: null,
+        manifest: null,
+        required_by: [],
+        can_disable: true,
+        disable_blocker_reason: null,
+        created_at: "2026-12-15T00:00:00Z",
+        updated_at: "2026-12-15T00:00:00Z",
+        disabled_at: null,
+        retired_at: null,
+      },
+    ]);
+
+    renderMarket("/plugins?tab=governance&ext=format_adapter");
+
+    fireEvent.click(await screen.findByRole("button", { name: "详情：LabelMe Minimal" }));
+    const modal = await screen.findByRole("dialog");
+    expect(within(modal).getByText("分组: LabelMe")).toBeInTheDocument();
+  });
 });

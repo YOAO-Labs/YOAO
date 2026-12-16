@@ -1,6 +1,12 @@
 ALTER TABLE yoao_labeling_v1.format_adapter_plugins
     ADD COLUMN format_group text
-        CHECK (format_group IS NULL OR format_group ~ '^[a-z][a-z0-9_-]{0,63}$'),
+        CHECK (
+            format_group IS NULL
+            OR (
+                format_group ~ '^[a-z][a-z0-9_-]{0,63}$'
+                AND format_group NOT IN ('yolo')
+            )
+        ),
     ADD COLUMN group_label text
         CHECK (
             group_label IS NULL
@@ -121,7 +127,11 @@ BEGIN
         COALESCE(p_input->>'manifest_version', '1'),
         p_input->'media_types',
         p_input->'capabilities',
-        COALESCE(p_input->'option_schema', '{}'::jsonb),
+        CASE
+            WHEN p_input ? 'option_schema' AND pg_catalog.jsonb_typeof(p_input->'option_schema') <> 'null'
+            THEN p_input->'option_schema'
+            ELSE '{}'::jsonb
+        END,
         p_input->>'group',
         p_input->>'group_label',
         p_input->>'group_description',
@@ -194,11 +204,22 @@ BEGIN
         protocol_version = COALESCE(p_input->>'protocol_version', v_row.protocol_version),
         adapter_version = COALESCE(p_input->>'adapter_version', v_row.adapter_version),
         manifest_version = COALESCE(p_input->>'manifest_version', v_row.manifest_version),
-        media_types = COALESCE(p_input->'media_types', v_row.media_types),
-        capabilities = COALESCE(p_input->'capabilities', v_row.capabilities),
-        option_schema = COALESCE(p_input->'option_schema', v_row.option_schema),
+        media_types = CASE
+            WHEN p_input ? 'media_types' AND pg_catalog.jsonb_typeof(p_input->'media_types') <> 'null'
+            THEN p_input->'media_types'
+            ELSE v_row.media_types
+        END,
+        capabilities = CASE
+            WHEN p_input ? 'capabilities' AND pg_catalog.jsonb_typeof(p_input->'capabilities') <> 'null'
+            THEN p_input->'capabilities'
+            ELSE v_row.capabilities
+        END,
+        option_schema = CASE
+            WHEN p_input ? 'option_schema' AND pg_catalog.jsonb_typeof(p_input->'option_schema') <> 'null'
+            THEN p_input->'option_schema'
+            ELSE v_row.option_schema
+        END,
         format_group = CASE
-            WHEN p_input ? 'format_group' THEN p_input->>'format_group'
             WHEN p_input ? 'group' THEN p_input->>'group'
             ELSE v_row.format_group
         END,
