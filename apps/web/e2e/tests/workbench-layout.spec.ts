@@ -340,14 +340,20 @@ test("图片布局预设、面板隐藏和浮动保留画布及未发送讨论�
     .toBe(true);
   await page.waitForTimeout(650);
   expect(dragWrites).toHaveLength(1);
-  const beforeRejectedDrop = await savedSnapshot(page, "annotate:image");
+  const beforeCanvasDrop = await savedSnapshot(page, "annotate:image");
   await page.getByRole("tab", { name: "类别面板", exact: true }).dragTo(stage);
   await sameCanvas();
-  await page.waitForTimeout(650);
-  const afterRejectedDrop = await savedSnapshot(page, "annotate:image");
-  for (const id of ["canvas", "task-queue", "class-palette"] as const)
-    expect(groupFor(afterRejectedDrop!.layout.grid.root, id)).toBe(
-      groupFor(beforeRejectedDrop!.layout.grid.root, id),
+  await expect
+    .poll(async () =>
+      (await savedSnapshot(page, "annotate:image"))?.layout.floatingGroups?.some((group) =>
+        group.data?.views.includes("class-palette"),
+      ),
+    )
+    .toBe(true);
+  const afterCanvasDrop = await savedSnapshot(page, "annotate:image");
+  for (const id of ["canvas", "task-queue"] as const)
+    expect(groupFor(afterCanvasDrop!.layout.grid.root, id)).toBe(
+      groupFor(beforeCanvasDrop!.layout.grid.root, id),
     );
   expect(businessWrites).toEqual([]);
   await sameCanvas();
