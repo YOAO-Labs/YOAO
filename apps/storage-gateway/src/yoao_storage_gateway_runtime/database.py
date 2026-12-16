@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 import json
-from typing import Any, AsyncIterator, Callable, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 from uuid import UUID
 
 import asyncpg
@@ -335,21 +336,17 @@ class _NativeData:
         connection: asyncpg.Connection,
         max_reply_bytes: int,
         *,
-        pool: asyncpg.Pool | None = None,
+        independent_fetch: Callable[..., Awaitable[Any]] | None = None,
     ) -> None:
         self._connection = connection
         self._max_reply_bytes = max_reply_bytes
-        self._original_pool = pool
+        self._independent_fetch = independent_fetch or connection.fetchval
 
     def _parse_payload(self, raw: Any) -> object:
         return _parse_json_payload(raw, self._max_reply_bytes)
 
     async def _original_reply(self, statement: str, arguments: tuple[Any, ...]) -> Any:
-        if self._original_pool is None:
-            raw = await self._connection.fetchval(statement, *arguments)
-        else:
-            async with self._original_pool.acquire() as connection:
-                raw = await connection.fetchval(statement, *arguments)
+        raw = await self._independent_fetch(statement, *arguments)
         return self._parse_payload(raw)
 
     async def _original_ok(self, statement: str, arguments: tuple[Any, ...]) -> Any:
@@ -461,12 +458,6 @@ class _NativeData:
 class NativeConnectionProbeData(_NativeData):
     """Probe lease and finish bindings with an independently durable ledger."""
 
-    _pool = None
-
-    def __init__(self, connection, max_reply_bytes, *, pool=None):
-        super().__init__(connection, max_reply_bytes)
-        self._pool = pool
-
     async def begin_connection_probe(self, request):
         return await self._runtime(
             "begin_connection_probe", request, ConnectionProbeLease
@@ -505,11 +496,7 @@ class NativeConnectionProbeData(_NativeData):
             else:
                 values.append(value)
         statement = f"SELECT yoao_assets_v1.{name}({placeholders})"
-        if self._pool is None:
-            raw = await self._connection.fetchval(statement, *values)
-        else:
-            async with self._pool.acquire() as connection:
-                raw = await connection.fetchval(statement, *values)
+        raw = await self._independent_fetch(statement, *values)
         try:
             return decode_connection_probe_reply(self._parse_payload(raw), result_type)
         except ConnectionFailure:
@@ -1130,6 +1117,7 @@ class SourceDatabase:
     def __init__(self, pool: asyncpg.Pool, config: SourceConfig) -> None:
         self._pool = pool
         self._config = config
+        self._transaction_slots = asyncio.Semaphore(max(1, config.pool_max_size - 1))
 
     @classmethod
     async def connect(cls, config: SourceConfig) -> SourceDatabase:
@@ -1150,15 +1138,31 @@ class SourceDatabase:
             raise
         return database
 
-    @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[SourceDataPorts]:
+    async def _independent_fetch(self, statement: str, *arguments: Any) -> Any:
+        if self._config.pool_max_size == 1:
+            raise TimeoutError(
+                "Independent ledger writes require a pool of at least two"
+            )
         async with self._pool.acquire(
             timeout=self._config.pool_timeout_seconds
         ) as connection:
+            return await connection.fetchval(statement, *arguments)
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[SourceDataPorts]:
+        timeout = self._config.pool_timeout_seconds
+        async with AsyncExitStack() as stack:
+            async with asyncio.timeout(timeout):
+                await stack.enter_async_context(self._transaction_slots)
+                connection = await stack.enter_async_context(
+                    self._pool.acquire(timeout=timeout)
+                )
             async with connection.transaction():
                 yield SourceDataPorts(
                     uploads=NativeUploadData(
-                        connection, self._config.max_response_bytes, pool=self._pool
+                        connection,
+                        self._config.max_response_bytes,
+                        independent_fetch=self._independent_fetch,
                     ),
                     legacy_uploads=NativeLegacyUploadData(
                         connection, self._config.max_response_bytes
@@ -1167,10 +1171,14 @@ class SourceDatabase:
                         connection, self._config.max_response_bytes
                     ),
                     ingest=NativeIngestData(
-                        connection, self._config.max_response_bytes, pool=self._pool
+                        connection,
+                        self._config.max_response_bytes,
+                        independent_fetch=self._independent_fetch,
                     ),
                     connections=NativeConnectionsData(
-                        connection, self._config.max_response_bytes, pool=self._pool
+                        connection,
+                        self._config.max_response_bytes,
+                        independent_fetch=self._independent_fetch,
                     ),
                     connection_probes=NativeConnectionProbeData(
                         connection, self._config.max_response_bytes
