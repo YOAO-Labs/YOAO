@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Link, useSearchParams, Navigate } from "react-router-dom";
+import { useSearchParams, Navigate } from "react-router-dom";
 import { apiClient } from "@/api/client";
-import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
-import { Input } from "@/components/shadcn/ui/input";
-import { getPasswordRequirements, isPasswordStrong } from "@/utils/password";
+import { isPasswordStrong } from "@/utils/password";
+import { NewPasswordFields } from "./AuthFields";
+import { AuthButton, AuthError, AuthFooter, AuthHeading, AuthPrimaryLink } from "./AuthLayout";
+import styles from "./LoginPage.module.css";
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -18,11 +18,10 @@ export function ResetPasswordPage() {
 
   if (!token) return <Navigate to="/login" replace />;
 
-  const mismatch = confirm && password !== confirm;
-  const passwordValid = isPasswordStrong(password);
+  const passwordValid = password === confirm && isPasswordStrong(password);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password || !passwordValid || mismatch) return;
+    if (!passwordValid) return;
     setLoading(true);
     setError("");
     try {
@@ -36,101 +35,36 @@ export function ResetPasswordPage() {
     }
   };
 
+  if (done) {
+    return (
+      <>
+        <div role="status">
+          <AuthHeading title="重置成功" icon="checkCircle">
+            密码已重置，请使用新密码登录。
+          </AuthHeading>
+        </div>
+        <AuthPrimaryLink to="/login">前往登录</AuthPrimaryLink>
+      </>
+    );
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
-      <div className="w-[min(380px,100%)]">
-        <div className="mb-8 flex items-center justify-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
-            <Icon name="lock" size={16} />
-          </div>
-          <span className="text-heading font-semibold">重置密码</span>
-        </div>
-
-        <div className="px-8 py-7">
-          {done ? (
-            <div className="text-center">
-              <div className="mb-4 text-sm text-muted-foreground">
-                密码已重置，请使用新密码登录。
-              </div>
-              <Link
-                to="/login"
-                className="text-sm text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
-              >
-                前往登录
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit}>
-              <label
-                htmlFor="reset-password"
-                className="mb-1.5 block text-sm font-medium text-muted-foreground"
-              >
-                新密码
-              </label>
-              <Input
-                id="reset-password"
-                aria-describedby="reset-password-requirements"
-                type="password"
-                autoComplete="new-password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={8}
-                maxLength={128}
-              />
-              <p id="reset-password-requirements" className="mt-1.5 text-xs text-muted-foreground">
-                至少 8 位，需含大小写字母和数字
-              </p>
-              {password && (
-                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                  {getPasswordRequirements(password).map((rule) => (
-                    <span
-                      key={rule.key}
-                      className={rule.ok ? "text-status-success" : "text-status-danger"}
-                    >
-                      {rule.ok ? "✓" : "✗"} {rule.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <label
-                htmlFor="reset-confirm"
-                className="mb-1.5 mt-3.5 block text-sm font-medium text-muted-foreground"
-              >
-                确认密码
-              </label>
-              <Input
-                id="reset-confirm"
-                aria-invalid={!!mismatch}
-                aria-describedby={mismatch ? "reset-mismatch" : undefined}
-                type="password"
-                autoComplete="new-password"
-                placeholder="••••••••"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                required
-                maxLength={128}
-              />
-              {mismatch && (
-                <p id="reset-mismatch" className="mt-2 text-sm text-status-danger">
-                  两次密码不一致
-                </p>
-              )}
-              {error && <div className="mt-2 text-sm text-status-danger">{error}</div>}
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={loading || !passwordValid || !!mismatch}
-                className="mt-3.5 w-full"
-              >
-                {loading ? "提交中..." : "重置密码"}
-              </Button>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+    <>
+      <AuthHeading title="重置密码">为你的 YOAO 账号设置新密码。</AuthHeading>
+      {error && <AuthError>{error}</AuthError>}
+      <form onSubmit={handleSubmit} className={styles.form}>
+        <NewPasswordFields
+          prefix="reset"
+          password={password}
+          confirm={confirm}
+          onPasswordChange={setPassword}
+          onConfirmChange={setConfirm}
+        />
+        <AuthButton pending={loading} disabled={!passwordValid}>
+          {loading ? "重置中…" : "重置密码"}
+        </AuthButton>
+      </form>
+      <AuthFooter />
+    </>
   );
 }
