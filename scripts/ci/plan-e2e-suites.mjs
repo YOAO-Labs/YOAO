@@ -151,7 +151,6 @@ const shortLayout = chromiumSubset(
   ],
   [
     ...layoutPaths,
-    ...contextToolbarPaths,
     `${workbench}/shell/ViewportDisplayHeader.tsx`,
     `${workbench}/shell/viewportDisplayRegistry.ts`,
     `${workbench}/shell/workbenchDisplayControls.tsx`,

@@ -476,13 +476,12 @@ test("short dock layout follows shared layout code without scheduling long stres
     "apps/web/src/components/shadcn/ui/scroll-area.tsx",
   ]) {
     const selected = selectSuites("pull_request", [path]);
-    assert.deepEqual(selected.planned, ["smoke", "mask-toolbar-native", "layout-short"], path);
+    assert.deepEqual(selected.planned, ["smoke", "mask-toolbar-native"], path);
   }
   const overlayTiered = selectTieredE2E(["apps/web/src/lib/overlayScrollbars.ts"], {
     includeSmoke: true,
   });
   assert.ok(overlayTiered.suites.includes("mask-toolbar-native"));
-  assert.ok(overlayTiered.suites.includes("layout-short"));
   assert.deepEqual(
     selectSuites("pull_request", ["apps/web/e2e/tests/workbench-layout-matrix.spec.ts"]).planned,
     ["smoke", "layout-stress", "layout-short"],
