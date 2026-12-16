@@ -18,7 +18,7 @@
   position: relative;
   overflow: clip;
   display: grid;
-  grid-template-columns: 56% minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(40%, 420px, 44%);
   min-height: max(100dvh, 32vw);
   padding: var(--sc-pad-panel);
   background: var(--sc-background);
@@ -209,6 +209,7 @@
   position: relative;
   z-index: var(--sc-z-local-1);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: clamp(var(--sc-pad-page-x), 4vw, 48px);
 }
@@ -218,7 +219,8 @@
   isolation: isolate;
   width: 100%;
   min-width: 0;
-  max-width: 380px;
+  max-width: 352px;
+  overflow-wrap: anywhere;
 }
 
 .panelInner::before {
@@ -240,6 +242,16 @@
   text-wrap: balance;
 }
 
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sc-pad-page-x);
+}
+
+.form .submit {
+  margin-block-start: 8px;
+}
+
 .field,
 .submit {
   height: calc(var(--sc-ctrl-h-lg) + var(--sc-pad-box-y));
@@ -251,7 +263,7 @@
   transition: border-color var(--sc-duration-color) var(--sc-ease-color);
 }
 
-.field:focus:not(:focus-visible) {
+.field:focus:not(:focus-visible, [aria-invalid="true"]) {
   border-color: var(--sc-ring);
 }
 
@@ -278,7 +290,7 @@
 }
 
 @media (hover: hover) {
-  .field:hover {
+  .field:hover:not([aria-invalid="true"], :focus) {
     border-color: var(--sc-muted-foreground);
   }
 
@@ -293,6 +305,12 @@
 
   .stageDotBtn:not([data-active="true"]):hover .stageDot {
     background: var(--sc-muted-foreground);
+  }
+}
+
+@media (max-width: 639px) {
+  .form {
+    gap: var(--sc-pad-panel);
   }
 }
 
@@ -315,6 +333,12 @@
   }
 
   .panel {
+    align-items: start;
     padding: var(--sc-pad-empty-y) var(--sc-pad-panel);
+    padding-block-start: clamp(var(--sc-pad-empty-y), 5dvh, 56px);
+  }
+
+  .panelInner {
+    max-width: 380px;
   }
 }
