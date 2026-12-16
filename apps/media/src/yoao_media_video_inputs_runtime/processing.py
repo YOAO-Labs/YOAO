@@ -81,8 +81,22 @@ def _milliseconds(raw: str) -> int:
         raise c.VideoInputFailure("timebase_incomplete") from None
 
 
+def _is_imkh_video(path: Path) -> bool:
+    with path.open("rb") as source:
+        header = source.read(84)
+    return (
+        len(header) >= 84
+        and header[:4] == b"IMKH"
+        and header[80:84] == b"\x00\x00\x01\xba"
+    )
+
+
 def decoded_frame_entry(
-    line: bytes, frame_index: int, sampling: v.FrameSampling
+    line: bytes,
+    frame_index: int,
+    sampling: v.FrameSampling,
+    *,
+    pts_origin_ms: int | None = None,
 ) -> v.FrameTimeEntry | None:
     """Missing selected PTS fails; an unselected missing PTS never renumbers n."""
     try:
@@ -112,10 +126,13 @@ def decoded_frame_entry(
         )
         if raw_pts is None:
             raise c.VideoInputFailure("timebase_incomplete")
+        pts_ms = _milliseconds(raw_pts)
+        if pts_origin_ms is not None:
+            pts_ms -= pts_origin_ms
         return v.FrameTimeEntry(
             ordinal=frame_index // sampling.step + 1,
             frame_index=frame_index,
-            pts_ms=_milliseconds(raw_pts),
+            pts_ms=pts_ms,
             is_keyframe=fields["key_frame"] == "1",
         )
     except c.VideoInputFailure:
@@ -219,6 +236,7 @@ async def probe_retained_video(
     if not 0 < path.stat().st_size <= policy.max_source_bytes:
         raise c.VideoInputFailure("resource_limit")
     width, height, duration = await _metadata(path, policy)
+    rebase_pts = _is_imkh_video(path)
     process = await asyncio.create_subprocess_exec(
         "ffprobe",
         *_INPUT_OPTIONS,
@@ -243,10 +261,19 @@ async def probe_retained_video(
             with entries_path.open("xb") as output:
                 created = True
                 count, written = 0, 0
+                pts_origin_ms: int | None = None
                 while line := await process.stdout.readline():
                     if not line.strip():
                         continue
-                    entry = decoded_frame_entry(line, count, sampling)
+                    entry = decoded_frame_entry(
+                        line,
+                        count,
+                        sampling,
+                        pts_origin_ms=pts_origin_ms,
+                    )
+                    if rebase_pts and count == 0 and entry is not None:
+                        pts_origin_ms = entry.pts_ms
+                        entry = entry.model_copy(update={"pts_ms": 0})
                     count += 1
                     if count > v.SAFE_INTEGER:
                         raise c.VideoInputFailure("resource_limit")

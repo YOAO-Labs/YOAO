@@ -882,7 +882,7 @@ async def _run_segment(
                 except Exception:
                     source_pool_id = None
                 context = build_predict_context(
-                    prompt=None,
+                    prompt=stage0.get("prompt") or payload.get("prompt"),
                     output_mode="box",
                     params=stage0.get("params"),
                     model_id=stage0.get("model_id"),
