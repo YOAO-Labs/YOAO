@@ -16,7 +16,7 @@ import {
   type PluginDeployJobOut,
 } from "@/api/adminPluginDeployments";
 import { adminTrainerPluginsApi } from "@/api/adminTrainerPlugins";
-import { authApi, type CustomThemePluginPreference } from "@/api/auth";
+import { authApi, type CustomThemePluginPreference, type UserPreferences } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { notificationChannelsApi } from "@/api/notificationChannels";
 import { notificationsApi } from "@/api/notifications";
@@ -77,6 +77,7 @@ import {
 } from "./PluginDetailView";
 import { DirectInferenceConnectModal } from "./DirectInferenceConnectModal";
 import { FormatAdapterConnectModal } from "./FormatAdapterConnectModal";
+import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
 import { InferenceContainerDeployModal } from "./InferenceContainerDeployModal";
 import { NotificationChannelConnectModal } from "./NotificationChannelConnectModal";
 import { NotificationChannelDeployModal } from "./NotificationChannelDeployModal";
@@ -103,7 +104,6 @@ import {
   CUSTOM_URL_PLUGINS_QUERY_KEY,
   INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY,
   MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY,
-  PERSONAL_PLUGIN_PREFS_QUERY_KEY,
   PLUGIN_CATALOG_STATUS_QUERY_KEY,
   PLUGIN_MARKET_URL_DEFAULTS,
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
@@ -112,8 +112,10 @@ import {
   builtinFormatStatusToCatalogItem,
   formatSourceTierBadgeLabel,
   formatSourceTierFilterLabel,
+  mergePersonalPluginPreferences,
   normalizeInstalledPlugins,
   pluginMarketUrlCodec,
+  selectPersonalPluginPreferences,
   usePluginMarketActor,
   type BackendExtensionPoint,
   type CatalogCategoryFilter,
@@ -428,18 +430,13 @@ export function PluginMarketPage({
     }
   }, [trackedStartJobQ.data, trackedStartJob, queryClient]);
 
-  const personalPrefsKey = PERSONAL_PLUGIN_PREFS_QUERY_KEY(actor.userId);
+  const personalPrefsKey = userPreferencesQueryKey(actor.userId);
   const personalPrefsQ = useQuery({
     queryKey: personalPrefsKey,
-    queryFn: async (): Promise<PersonalPluginPreferencesState> => {
-      const prefs = await authApi.getPreferences();
-      return {
-        active_theme_plugin: prefs.ui?.active_theme_plugin ?? null,
-        installed_frontend_plugins: prefs.ui?.installed_frontend_plugins ?? [],
-        custom_url_plugins: prefs.ui?.custom_url_plugins ?? [],
-      };
-    },
-    staleTime: 60_000,
+    queryFn: () => authApi.getPreferences(),
+    select: selectPersonalPluginPreferences,
+    enabled: Boolean(actor.userId),
+    staleTime: 5 * 60_000,
   });
 
   const customUrlPluginsKey = CUSTOM_URL_PLUGINS_QUERY_KEY(actor.userId);
@@ -691,8 +688,10 @@ export function PluginMarketPage({
   };
 
   const persistPersonalPrefs = async (next: PersonalPluginPreferencesState, successMsg: string) => {
-    const previous = queryClient.getQueryData<PersonalPluginPreferencesState>(personalPrefsKey);
-    queryClient.setQueryData(personalPrefsKey, next);
+    const previous = queryClient.getQueryData<UserPreferences>(personalPrefsKey);
+    queryClient.setQueryData<UserPreferences>(personalPrefsKey, (prev) =>
+      mergePersonalPluginPreferences(prev, next),
+    );
     try {
       await authApi.updatePreferences({
         ui: {
@@ -705,6 +704,7 @@ export function PluginMarketPage({
       pushToast({ msg: successMsg, kind: "success" });
     } catch (err) {
       if (previous) queryClient.setQueryData(personalPrefsKey, previous);
+      else queryClient.removeQueries({ queryKey: personalPrefsKey, exact: true });
       const errMsg = err instanceof Error ? err.message : "偏好保存失败，请重试";
       pushToast({ msg: errMsg, kind: "error" });
     }
@@ -885,9 +885,10 @@ export function PluginMarketPage({
       let succeededThirdPartyCount = updatedThemes.length + updatedCatalogs.length;
 
       if (updatedThemes.length > 0) {
-        const currentPrefs =
-          queryClient.getQueryData<PersonalPluginPreferencesState>(personalPrefsKey) ??
-          personalPrefs;
+        const previousPrefs = queryClient.getQueryData<UserPreferences>(personalPrefsKey);
+        const currentPrefs = previousPrefs
+          ? selectPersonalPluginPreferences(previousPrefs)
+          : personalPrefs;
         const replacedOldIds = new Set(updatedThemes.map((entry) => entry.oldId));
         const newIds = new Set(updatedThemes.map((entry) => entry.pref.plugin_id));
         const remaining = (currentPrefs.custom_url_plugins ?? []).filter(
@@ -909,7 +910,9 @@ export function PluginMarketPage({
           installed_frontend_plugins: Array.from(nextInstalled),
           custom_url_plugins: [...updatedThemes.map((entry) => entry.pref), ...remaining],
         };
-        queryClient.setQueryData(personalPrefsKey, nextPrefs);
+        queryClient.setQueryData<UserPreferences>(personalPrefsKey, (prev) =>
+          mergePersonalPluginPreferences(prev, nextPrefs),
+        );
         try {
           await authApi.updatePreferences({
             ui: {
@@ -919,7 +922,8 @@ export function PluginMarketPage({
             },
           });
         } catch (err) {
-          queryClient.setQueryData(personalPrefsKey, currentPrefs);
+          if (previousPrefs) queryClient.setQueryData(personalPrefsKey, previousPrefs);
+          else queryClient.removeQueries({ queryKey: personalPrefsKey, exact: true });
           const reason = err instanceof Error ? err.message : "第三方主题偏好保存失败";
           for (const entry of updatedThemes) {
             failedThirdParty.push({ displayName: entry.displayName, reason });

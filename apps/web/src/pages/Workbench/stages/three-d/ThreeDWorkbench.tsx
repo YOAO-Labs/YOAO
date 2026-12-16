@@ -1599,7 +1599,7 @@ export function ThreeDWorkbench({
     boxes: sceneBoxes,
     measurementPaths: measurementScenePaths,
     selectedId,
-    selectedPsrEditable,
+    selectedPsrEditable: selectedPsrEditable && threeDTool === "select",
     pointcloudCamera,
     onWorkbenchLayoutChange,
     onViewModeChange: setPointCloudViewMode,

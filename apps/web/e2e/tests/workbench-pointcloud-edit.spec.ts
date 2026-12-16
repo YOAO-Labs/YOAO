@@ -1,4 +1,5 @@
 import { layoutCommand, openLayoutSettings } from "../helpers/workbench-layout";
+import { WORKSPACE_SCHEMA_VERSION } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import type { Locator, Page, Request } from "@playwright/test";
 import { test, expect } from "../fixtures/seed";
 
@@ -380,7 +381,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     await panel.getByRole("button", { name: "启动任务" }).click();
     await expect.poll(() => capturedBodies.length).toBe(2);
     expect(capturedBodies[1]?.conflict_policy).toBe("overwrite");
-    await expect(panel.getByText("覆盖全部")).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByText("覆盖全部", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(
       panel.getByText("成功 1 · 覆盖 2 · 跳过 0 · 锁定跳过 1 · 失败 0 · 过期 0"),
     ).toBeVisible();
@@ -1324,7 +1325,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const sensorFusionLayout = (await sensorFusionSave).postDataJSON().workbench.layout;
     expect(sensorFusionLayout).not.toHaveProperty("cameraPanels");
     expect(sensorFusionLayout).not.toHaveProperty("triViewFloat");
-    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(6);
+    expect(sensorFusionLayout.workspace.contexts["annotate:3d"].schemaVersion).toBe(
+      WORKSPACE_SCHEMA_VERSION,
+    );
     await expect(page.locator("[data-floating-camera-panel]").first()).toBeVisible();
 
     await layoutCommand(page, "框体精修");

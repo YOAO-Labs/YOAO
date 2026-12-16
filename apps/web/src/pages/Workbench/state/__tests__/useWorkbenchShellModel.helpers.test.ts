@@ -4,6 +4,7 @@ import {
   canAcquireWorkbenchTaskLock,
   annotationsForTask,
   classifyAccessLookupError,
+  resolveFloatingSelectionRect,
   resolveMaskEditorSize,
   resolvePinViewport,
   resolveSamCandidateClass,
@@ -220,5 +221,40 @@ describe("classifyAccessLookupError", () => {
     expect(classifyAccessLookupError(new TypeError("Failed to fetch"))).toBe("indeterminate");
     expect(classifyAccessLookupError(new ApiError(502, "bad gateway"))).toBe("indeterminate");
     expect(classifyAccessLookupError(undefined)).toBe("indeterminate");
+  });
+});
+
+describe("resolveFloatingSelectionRect", () => {
+  it("anchors default selection card inside the canvas clear of right-docked panels while preserving dragged x", () => {
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+    try {
+      expect(
+        resolveFloatingSelectionRect({ collapsed: false, x: null, y: null, w: null, h: null }, 436),
+      ).toEqual({
+        x: 656,
+        y: 88,
+        w: 340,
+        h: 440,
+      });
+      expect(
+        resolveFloatingSelectionRect({ collapsed: false, x: 320, y: 120, w: null, h: null }, 436),
+      ).toEqual({
+        x: 320,
+        y: 120,
+        w: 340,
+        h: 440,
+      });
+      expect(
+        resolveFloatingSelectionRect({ collapsed: false, x: null, y: null, w: null, h: null }),
+      ).toEqual({
+        x: 1060,
+        y: 88,
+        w: 340,
+        h: 440,
+      });
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: prevInnerWidth, configurable: true });
+    }
   });
 });

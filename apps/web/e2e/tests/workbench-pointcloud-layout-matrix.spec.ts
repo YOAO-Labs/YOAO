@@ -1,5 +1,6 @@
 import { panelCommand } from "../fixtures/workbench-panel-actions";
 import { layoutCommand } from "../helpers/workbench-layout";
+import { WORKSPACE_SCHEMA_VERSION } from "../../src/pages/Workbench/layout/workbenchLayoutSnapshot";
 import {
   expectRenderedGroups,
   registerWorkbenchLayoutMatrixTests,
@@ -156,7 +157,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
     const { state } = JSON.parse(localStorage.getItem("auth-storage")!);
     return JSON.parse(localStorage.getItem(`workbench.${state.user.id}.workspace.annotate:3d`)!);
   });
-  expect(local.schemaVersion).toBe(6);
+  expect(local.schemaVersion).toBe(WORKSPACE_SCHEMA_VERSION);
   expect(local.snapshot.cameraPresentation).toBe("docked");
   await expect.poll(() => savedContext(page, "annotate:3d")).toEqual(local);
   await page.reload();

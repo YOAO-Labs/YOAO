@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
+import { userPreferencesQueryKey } from "@/pages/Workbench/state/useUserPreferences";
 import { useAuthStore } from "@/stores/authStore";
 
 import { OFFICIAL_PLUGIN_CATALOG } from "./officialPluginCatalog";
 import {
-  PERSONAL_PLUGIN_PREFS_QUERY_KEY,
   PLUGIN_REMOTE_CATALOG_QUERY_KEY,
+  selectPersonalPluginPreferences,
   validateThemeContrast,
   type CustomThemeCatalogItem,
   type DeclarativeThemePayload,
@@ -159,17 +160,11 @@ export function ActiveThemePluginHost(): null {
   const token = useAuthStore((s) => s.token);
 
   const prefsQ = useQuery({
-    queryKey: PERSONAL_PLUGIN_PREFS_QUERY_KEY(userId),
-    queryFn: async (): Promise<PersonalPluginPreferencesState> => {
-      const prefs = await authApi.getPreferences();
-      return {
-        active_theme_plugin: prefs.ui?.active_theme_plugin ?? null,
-        installed_frontend_plugins: prefs.ui?.installed_frontend_plugins ?? [],
-        custom_url_plugins: prefs.ui?.custom_url_plugins ?? [],
-      };
-    },
+    queryKey: userPreferencesQueryKey(userId),
+    queryFn: () => authApi.getPreferences(),
+    select: selectPersonalPluginPreferences,
     enabled: Boolean(userId && token),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
 
   const activeId = prefsQ.data?.active_theme_plugin ?? null;

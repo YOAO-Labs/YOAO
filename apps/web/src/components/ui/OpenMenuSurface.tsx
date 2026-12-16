@@ -10,8 +10,14 @@ type Props = ComponentProps<typeof DropdownMenuContent> & {
   initialFocus?: "first" | "last";
 };
 
-function swallowPairedMouseDown() {
-  const swallow = (event: MouseEvent) => {
+function swallowOutsideCanvasPress(triggerEvent: Event) {
+  const onPointerDown = (event: Event) => {
+    if (event !== triggerEvent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.removeEventListener("pointerdown", onPointerDown, true);
+  };
+  const onMouseDown = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
     cleanup();
@@ -19,12 +25,17 @@ function swallowPairedMouseDown() {
   const timer = window.setTimeout(cleanup, 0);
   function cleanup() {
     window.clearTimeout(timer);
-    window.removeEventListener("mousedown", swallow, true);
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("mousedown", onMouseDown, true);
     window.removeEventListener("pointerup", cleanup, true);
   }
-  window.addEventListener("mousedown", swallow, true);
+  document.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("mousedown", onMouseDown, true);
   window.addEventListener("pointerup", cleanup, true);
 }
+
+const CANVAS_INTERACTIVE_SELECTOR =
+  'button, [role="button"], [role="radio"], [role="tab"], a[href], input, textarea, select';
 
 export function OpenMenuSurface({
   trigger,
@@ -71,28 +82,6 @@ export function OpenMenuSurface({
     (target ?? node).focus({ preventScroll: true });
   }, [initialFocus, isOpen]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onOutsideCanvasPointerDown = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (panel.current?.contains(target)) return;
-      if (anchor instanceof HTMLElement && anchor.contains(target)) return;
-      if (
-        target.closest("[data-workbench-canvas]") &&
-        !target.closest(
-          'button, [role="button"], [role="radio"], [role="tab"], a[href], input, textarea, select',
-        )
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        swallowPairedMouseDown();
-      }
-    };
-    document.addEventListener("pointerdown", onOutsideCanvasPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onOutsideCanvasPointerDown, true);
-  }, [anchor, isOpen]);
-
   return (
     <DropdownMenu
       open={isOpen}
@@ -113,6 +102,15 @@ export function OpenMenuSurface({
         ) {
           details.cancel();
           return;
+        }
+        if (
+          details.reason === "outside-press" &&
+          event instanceof Event &&
+          target instanceof Element &&
+          target.closest("[data-workbench-canvas]") &&
+          !target.closest(CANVAS_INTERACTIVE_SELECTOR)
+        ) {
+          swallowOutsideCanvasPress(event);
         }
         if (
           (details.reason === "escape-key" ||

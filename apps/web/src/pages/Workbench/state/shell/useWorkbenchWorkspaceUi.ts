@@ -181,8 +181,8 @@ export function useWorkbenchWorkspaceUi({
   const setWorkbenchLayout = s.setWorkbenchLayout;
   const floatingSelection = s.workbenchLayout.floatingSelection;
   const floatingSelectionPosition = useMemo(
-    () => resolveFloatingSelectionRect(floatingSelection),
-    [floatingSelection],
+    () => resolveFloatingSelectionRect(floatingSelection, workspaceState.rightDockInset),
+    [floatingSelection, workspaceState.rightDockInset],
   );
   const onSelectionPositionChange = useCallback(
     (patch: Partial<FloatingPanelRect>) => {

@@ -100,7 +100,7 @@ import {
 
 const DEFAULT_DECIMATE_THRESHOLD = 1_500_000;
 const WEBGPU_MIN_POINT_CAPACITY = 65_536;
-const TRIVIEW_CULL_THRESHOLD = 100_000;
+const TRIVIEW_CULL_THRESHOLD = 4_096;
 const POINT_CLOUD_TEST_PROBES_ENABLED = import.meta.env.DEV || import.meta.env.MODE === "e2e";
 
 function webGpuPointCapacity(pointCount: number): number {
