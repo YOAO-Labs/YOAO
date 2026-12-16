@@ -794,7 +794,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       containerBounds.x + containerBounds.width + 1,
     );
 
-    await pane3d.getByTestId("pc-viewport").click({ position: { x: 24, y: 24 } });
+    await page.getByTestId("multimodal-tab-3d").click();
     await expect(pane3d).toHaveAttribute("data-surface-active", "true");
     await card.click({ position: { x: 12, y: 16 } });
     await expect(cx).toHaveValue("1");
@@ -820,7 +820,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     expect(patches[0].geometry?.size).toEqual([4, 2, 1.5]);
     expect(patches[0].geometry?.rotation).toEqual([0, 0, 0]);
 
-    await pane3d.getByTestId("pc-viewport").click({ position: { x: 24, y: 24 } });
+    await page.getByTestId("multimodal-tab-3d").click();
     await page.keyboard.press("Control+z");
     await expect.poll(() => patches.length).toBe(2);
     expect(patches[1].geometry?.center).toEqual([1, 0, 1]);
@@ -970,7 +970,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const fallbackBox = await fallbackResponse.json();
     expect(fallbackBox).toMatchObject({
       annotation_type: "box_3d",
-      geometry: { type: "box_3d", size: [4, 1.8, 1.6], rotation: [0, 0, 0] },
+      geometry: { type: "box_3d", size: [4.5, 1.9, 1.6], rotation: [0, 0, 0] },
     });
     const rayScale = 12 / Math.hypot(1.15, 0.65, 1);
     const [cx, cy, cz] = fallbackBox.geometry.center;

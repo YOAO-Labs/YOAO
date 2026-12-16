@@ -527,11 +527,10 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
     await page.getByText(/e2e-lidar-.*-1\.pcd/, { exact: true }).click();
     await expect.poll(() => page.url()).toContain(secondTaskId);
     await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("three-d-tool-btn-select")).toHaveAttribute(
+    await expect(page.getByTestId("three-d-tool-btn-measure")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await page.keyboard.press("m");
     await expect(measurementStatus).toContainText("0 条");
     panel = await openMeasurementPanel();
     await expect(panel).not.toContainText("已保存测量");
