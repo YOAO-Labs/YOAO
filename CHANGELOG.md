@@ -40,6 +40,7 @@
 
 ### Added
 
+- 格式适配器插件新增 `yoao-format-adapter/v2` 协议支持（前向 Alembic 迁移 `bo0560`，与既有 `yoao-format-adapter/v1` 双版本兼容，见 `ADR-0218`）：`/setup` 支持声明 `group` / `group_label` / `group_description`、导入可接受文件类型 `import.accept` 及分方向 JSON Schema 选项（`import.options` 与 `export.options`）；`/export/render` 响应支持返回 `media_layout: [{task_id, path}]`，由平台宿主核验归档路径与字节/临时配额后安全嵌入对应原图至导出 ZIP；插件治理详情页同步展示 v2 分组、文件类型与分方向选项预览，官方 `LabelMe JSON` 插件同步升级至 `yoao-format-adapter/v2`（导入仅展示 `ignore_unsupported_shapes` 并过滤 `.json`，导出按 `LabelMe` 分组仅展示 `include_images` 选项）。
 - 优化通知渠道插件安装体验，新增受管容器一键部署、8 种纯个人免部署通知通道以及钉钉/企业微信官方插件：
   - 插件市场拆分组织运维与个人订阅心智：非超管隐藏通知渠道「部署与启动」标签页并直接进入「我的接收与订阅」，支持单页完成绑定、测试核验与一键开启 6 项常用业务提醒，并在卡片与详情页实时展示已订阅事件数（`enabled_event_count` / `total_event_count`）；超管接入弹窗前置检查 `NOTIFICATION_CHANNEL_ENCRYPTION_KEY` 并支持一键将私网主机加入白名单。
   - 新增受管通知渠道容器部署动作（`deploy_notification_channel_container`、`start_notification_channel_container`、`stop_notification_channel_container`、`retire_notification_channel_container`）及 `extension.config_schema` 契约；部署队列采用加密暂存并在 Runner 领取后立即擦除明文密钥，宿主机 Runner 以 `0400` 只读密钥文件与加固非特权容器拉起插件并自动完成 `/health` 探测与平台注册。
