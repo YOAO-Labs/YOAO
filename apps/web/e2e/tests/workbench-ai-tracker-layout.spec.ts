@@ -88,7 +88,7 @@ test("AI 范围预览仅随实际可见的追踪面板显示", async ({ page, se
   await page.getByRole("tab", { name: "视频追踪", exact: true }).click();
   await expect(propagationLane).toBeVisible();
   await page.getByTestId("video-tool-btn-select").click();
-  await stage.click({ position: { x: 20, y: 20 } });
+  await stage.click();
   await expect(propagationLane).toBeVisible();
   await panelCommand(page, "视频追踪", "隐藏面板");
   await expect(propagationLane).toHaveCount(0);
