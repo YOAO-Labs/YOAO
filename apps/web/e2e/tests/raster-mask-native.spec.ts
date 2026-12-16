@@ -284,8 +284,9 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     const token = await seed.accessToken(data.annotator_email);
 
     const row = page.getByTestId(`box-list-item-${fixture.annotation_id}`);
-    await expect(row).toContainText("3 \u7ec4\u4ef6", { timeout: 15_000 });
-    await expect(row).toContainText("1 \u5b54\u6d1e");
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-components", "3");
+    await expect(row).toHaveAttribute("data-mask-holes", "1");
     const [annotation] = (await listAnnotations(request, taskId, token)).filter(
       (item) => item.id === fixture.annotation_id,
     );
@@ -299,8 +300,9 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     expect(saved.ok()).toBeTruthy();
 
     await page.reload();
-    await expect(row).toContainText("3 \u7ec4\u4ef6", { timeout: 15_000 });
-    await expect(row).toContainText("1 \u5b54\u6d1e");
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-components", "3");
+    await expect(row).toHaveAttribute("data-mask-holes", "1");
   });
 
   test("3. failed save keeps the buffer and stroke history; retry commits once", async ({
@@ -356,7 +358,6 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
 
   test("4. late content from the previous task cannot flash back after rapid switching", async ({
     page,
-    request,
     seed,
   }) => {
     const data = await seed.owned();
@@ -376,24 +377,17 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
       toStatus: "pending",
       annotatorEmail: data.annotator_email,
     });
-    const token = await seed.accessToken(data.annotator_email);
-    const secondTask = await json<{ display_id: string }>(
-      await request.get(`${API_BASE}/api/v1/tasks/${secondTaskId}`, {
-        headers: authHeaders(token),
-      }),
-    );
 
     await page.route(`**/api/v1/annotations/${first.annotation_id}/mask-content`, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 900));
       await route.continue();
     });
     await openTask(page, seed, data, firstTaskId);
-    await page.getByText(secondTask.display_id, { exact: true }).click();
+    await page.getByTestId(`task-queue-item-${secondTaskId}`).click();
     await expect(page).toHaveURL(new RegExp(`task=${secondTaskId}`));
-    await expect(page.getByTestId(`box-list-item-${second.annotation_id}`)).toContainText(
-      "3 \u7ec4\u4ef6",
-      { timeout: 15_000 },
-    );
+    const secondRow = page.getByTestId(`box-list-item-${second.annotation_id}`);
+    await expect(secondRow).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(secondRow).toHaveAttribute("data-mask-components", "3");
     await page.waitForTimeout(1_000);
     await expect(page.getByTestId(`box-list-item-${first.annotation_id}`)).toHaveCount(0);
   });
@@ -518,7 +512,8 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await openTask(page, seed, data, taskId);
     const token = await seed.accessToken(data.annotator_email);
     const row = page.getByTestId(`box-list-item-${fixture.annotation_id}`);
-    await expect(row).toContainText("3 \u7ec4\u4ef6", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-components", "3");
     await row.click();
 
     await page.getByRole("button", { name: "\u8f6c\u4e3a\u77e2\u91cf\u51e0\u4f55" }).click();
@@ -575,11 +570,15 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     const { data, taskId, healthy, corrupt } = await seed.preparedRasterFault("diagnosis");
     await openTask(page, seed, data, taskId);
 
-    await expect(page.getByTestId(`box-list-item-${healthy.annotation_id}`)).toContainText("px", {
+    await expect(page.getByTestId(`box-list-item-${healthy.annotation_id}`)).toHaveAttribute(
+      "data-mask-status",
+      "ready",
+      { timeout: 15_000 },
+    );
+    const corruptRow = page.getByTestId(`box-list-item-${corrupt.annotation_id}`);
+    await expect(corruptRow).toHaveAttribute("data-mask-error-reason", CORRUPT_MASK_REASON, {
       timeout: 15_000,
     });
-    const corruptRow = page.getByTestId(`box-list-item-${corrupt.annotation_id}`);
-    await expect(corruptRow).toContainText(CORRUPT_MASK_REASON, { timeout: 15_000 });
     await corruptRow.click();
     await expect(
       page.getByRole("button", { name: "\u590d\u5236 Mask \u8bca\u65ad" }),
@@ -623,8 +622,10 @@ test.describe("raster mask native write matrix", { tag: "@mask-native" }, () => 
     await openTask(page, seed, data, taskId);
     const healthyRow = page.getByTestId(`box-list-item-${healthy.annotation_id}`);
     const corruptRow = page.getByTestId(`box-list-item-${corrupt.annotation_id}`);
-    await expect(healthyRow).toContainText("px", { timeout: 15_000 });
-    await expect(corruptRow).toContainText(CORRUPT_MASK_REASON, { timeout: 15_000 });
+    await expect(healthyRow).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(corruptRow).toHaveAttribute("data-mask-error-reason", CORRUPT_MASK_REASON, {
+      timeout: 15_000,
+    });
     expect(reads.get(healthy.annotation_id)).toBe(1);
     expect(reads.get(corrupt.annotation_id)).toBe(1);
 
@@ -750,7 +751,7 @@ test.describe("raster mask read-only and closed-gate matrix", { tag: "@mask-read
     });
 
     const row = page.getByTestId(`box-list-item-${fixture.annotation_id}`);
-    await expect(row).toContainText("px", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
     await row.click();
     await expect(page.getByRole("button", { name: "\u7f16\u8f91 Mask" })).toHaveCount(0);
     const upload = await request.post(`${API_BASE}/api/v1/tasks/${taskId}/mask-content`, {
