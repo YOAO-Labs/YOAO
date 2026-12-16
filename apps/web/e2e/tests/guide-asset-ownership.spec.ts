@@ -340,18 +340,25 @@ test.describe("guide image ownership in the browser", () => {
         const body = await response.text();
         expect(body).not.toMatch(/"(?:url|upload_url)"|X-Amz-|AWSAccessKeyId/i);
       }
-      const unlinked = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/v1/projects/${targetId}/guide-assets` &&
-          response.request().method() === "DELETE",
-      );
       await page
         .getByTestId("guide-asset-list")
-        .getByRole("listitem")
-        .filter({ hasText: name })
-        .getByRole("button", { name: "删除", exact: true })
+        .getByRole("button", { name: `删除图片 ${name}`, exact: true })
         .click();
-      expect((await unlinked).ok()).toBe(true);
+      const confirmation = page.getByRole("dialog", { name: "确认删除指引图片" });
+      await expect(confirmation).toContainText(name);
+      await expect(confirmation.getByRole("alert")).toContainText("正文中仍引用了此图片");
+      const [unlinked] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "DELETE" &&
+            url.pathname === `/api/v1/projects/${targetId}/guide-assets` &&
+            url.searchParams.get("key") === asset.key
+          );
+        }),
+        confirmation.getByRole("button", { name: "确认删除", exact: true }).click(),
+      ]);
+      expect(unlinked.ok()).toBe(true);
       const noReference = await request.get(`${targetURL}/guide-assets/content`, {
         headers: fixture.headers,
         params: { key: asset.key },

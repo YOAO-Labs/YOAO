@@ -30,6 +30,20 @@ function richText(editor: Locator) {
   return editor.locator('.mdxeditor-contenteditable-wrapper > [contenteditable="true"]').first();
 }
 
+async function dialogBounds(dialog: Locator) {
+  await expect(dialog).toBeVisible();
+  await expect
+    .poll(() =>
+      dialog.evaluate(
+        (element) =>
+          !element.hasAttribute("data-starting-style") &&
+          element.getAnimations().every((animation) => animation.playState === "finished"),
+      ),
+    )
+    .toBe(true);
+  return (await dialog.boundingBox())!;
+}
+
 test("empty Markdown prompts differ from authored text in both themes", async ({
   page,
   seed,
@@ -110,10 +124,8 @@ test("workbench guide opens from the topbar into a settings-sized reader and pre
   ).toBeLessThan(10);
   await settings.click();
   const settingsDialog = page.getByTestId("workbench-settings-dialog");
-  await expect
-    .poll(async () => (await settingsDialog.boundingBox())?.width ?? 0)
-    .toBeGreaterThanOrEqual(1118);
-  const settingsBounds = (await settingsDialog.boundingBox())!;
+  const settingsBounds = await dialogBounds(settingsDialog);
+  expect(settingsBounds.width).toBeGreaterThanOrEqual(1118);
   await settingsDialog.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(settingsDialog).toHaveCount(0);
   const dialog = page.getByRole("dialog", { name: "标注指引", exact: true });
@@ -130,10 +142,7 @@ test("workbench guide opens from the topbar into a settings-sized reader and pre
   await trigger.click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toBeFocused();
-  await expect
-    .poll(async () => (await dialog.boundingBox())?.width ?? 0)
-    .toBeGreaterThanOrEqual(settingsBounds.width - 1);
-  const bounds = (await dialog.boundingBox())!;
+  const bounds = await dialogBounds(dialog);
   expect(Math.abs(bounds.x - settingsBounds.x)).toBeLessThan(2);
   expect(Math.abs(bounds.y - settingsBounds.y)).toBeLessThan(2);
   expect(Math.abs(bounds.width - settingsBounds.width)).toBeLessThan(2);
@@ -201,10 +210,7 @@ test("workbench guide opens from the topbar into a settings-sized reader and pre
   await page.setViewportSize({ width: 900, height: 812 });
   await expect(trigger).toBeVisible();
   await trigger.click();
-  await expect
-    .poll(async () => (await dialog.boundingBox())?.width ?? 0)
-    .toBeGreaterThanOrEqual(835);
-  const narrow = (await dialog.boundingBox())!;
+  const narrow = await dialogBounds(dialog);
   expect(narrow.width).toBeGreaterThanOrEqual(835);
   expect(narrow.width).toBeLessThanOrEqual(837);
   await expect(dialog.getByRole("button", { name: "已确认阅读", exact: true })).toBeInViewport();

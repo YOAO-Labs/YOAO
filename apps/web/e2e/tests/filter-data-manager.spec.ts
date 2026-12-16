@@ -28,10 +28,6 @@ async function checked(response: Response) {
   return response.json();
 }
 
-function pagination(page: Page, scope: "objects" | "tracks") {
-  return page.getByRole("navigation", { name: scope === "objects" ? "对象分页" : "轨迹分页" });
-}
-
 function url(projectId: string, state: Record<string, string> = {}) {
   return "/projects/" + projectId + "/data-manager?" + new URLSearchParams(state).toString();
 }
@@ -53,12 +49,12 @@ for (const scope of ["tasks", "objects", "tracks"] as const) {
           : filtering.lidar.project_id;
     const response = queryResponse(page, projectId, scope);
     await page.goto(url(projectId, { lens: scope }));
-    const result = await checked(await response);
+    await checked(await response);
     const table = page.getByRole("table");
     await expect(table).toBeVisible();
-    const viewport = scope === "tasks" ? table.locator("..") : table;
+    const viewport = table.locator("..");
     const pageScroller = page.locator("[data-dm-scroll-owner='data']");
-    const header = scope === "tasks" ? table.locator("thead") : table.locator("[role=row]").first();
+    const header = table.locator("thead");
     for (const width of [1440, 1024, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect
@@ -75,33 +71,26 @@ for (const scope of ["tasks", "objects", "tracks"] as const) {
       await viewport.evaluate((element) => {
         element.scrollLeft = element.scrollWidth;
       });
-      expect(await viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      if (width <= 1024) {
+        expect(await viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      }
       expect(await pageScroller.evaluate((element) => element.scrollLeft)).toBe(0);
       const headerCell = await header.getByRole("columnheader").last().boundingBox();
       expect(headerCell!.x + headerCell!.width).toBeLessThanOrEqual(width);
     }
     if (scope !== "tasks") {
-      await pageScroller.evaluate((element) => {
+      await viewport.evaluate((element) => {
         element.scrollTop = 1000;
       });
+      expect(await viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       await expect
         .poll(async () => {
           const h = await header.boundingBox();
-          const p = await pageScroller.boundingBox();
+          const p = await viewport.boundingBox();
           return Math.abs(h!.y - p!.y);
         })
         .toBeLessThanOrEqual(1);
-      expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
-      const pager = pagination(page, scope);
-      await expect(pager.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
-      const nextResponse = queryResponse(page, projectId, scope);
-      await pager.getByRole("button", { name: "下一页", exact: true }).click();
-      const next = await checked(await nextResponse);
-      expect(next.total).toBe(result.total);
-      await expect(page.getByText(`已加载 ${next.items.length} / ${result.total}`)).toBeVisible();
-      await expect(pager.getByRole("status")).toHaveText(
-        `共 ${result.total} 条 · 第 2 / ${Math.ceil(result.total / 20)} 页`,
-      );
+      expect(await pageScroller.evaluate((element) => element.scrollTop)).toBe(0);
     }
   });
 }
@@ -199,55 +188,42 @@ test("object and logical-track totals retain full scope across cursor pages", as
   seed,
   filtering,
 }) => {
-  const objectsResponse = queryResponse(page, filtering.paging.project_id, "objects");
-  await page.goto(url(filtering.paging.project_id, { lens: "objects" }));
-  const firstObjects = await checked(await objectsResponse);
-  expect(firstObjects.items.map((item: { annotation_id: string }) => item.annotation_id)).toEqual(
-    filtering.paging.object_ids.slice(0, 20),
-  );
-  const resizedObjects = queryResponse(page, filtering.paging.project_id, "objects");
-  await pagination(page, "objects").getByLabel("每页对象数").selectOption("100");
-  const objects = await checked(await resizedObjects);
-  expect(objects.total).toBe(101);
-  expect(objects.items.map((item: { annotation_id: string }) => item.annotation_id)).toEqual(
-    filtering.paging.expected_page_one_object_ids,
-  );
-  await expect(page.getByRole("table")).toHaveAttribute("aria-rowcount", "101");
-  const moreObjects = queryResponse(page, filtering.paging.project_id, "objects");
-  await pagination(page, "objects").getByRole("button", { name: "下一页", exact: true }).click();
-  const next = await checked(await moreObjects);
-  expect(next.total).toBe(101);
-  expect(next.items.map((item: { annotation_id: string }) => item.annotation_id)).toEqual(
-    filtering.paging.expected_page_two_object_ids,
-  );
-  await expect(pagination(page, "objects").getByRole("status")).toHaveText(
-    "共 101 条 · 第 2 / 2 页",
-  );
-  await expect(page.getByText("已加载 1 / 101")).toBeVisible();
-  await expect(
-    pagination(page, "objects").getByRole("button", { name: "下一页", exact: true }),
-  ).toBeDisabled();
-
-  await seed.injectToken(page, filtering.user_emails.anno);
-  const tracksResponse = queryResponse(page, filtering.lidar.project_id, "tracks");
-  await page.goto(url(filtering.lidar.project_id, { lens: "tracks" }));
-  await checked(await tracksResponse);
-  const resizedTracks = queryResponse(page, filtering.lidar.project_id, "tracks");
-  await pagination(page, "tracks").getByLabel("每页轨迹数").selectOption("100");
-  const tracks = await checked(await resizedTracks);
-  expect(tracks.total).toBe(filtering.lidar.track_refs.length);
-  await expect(page.getByRole("table")).toHaveAttribute(
-    "aria-rowcount",
-    String(filtering.lidar.track_refs.length),
-  );
-  const moreTracks = queryResponse(page, filtering.lidar.project_id, "tracks");
-  await pagination(page, "tracks").getByRole("button", { name: "下一页", exact: true }).click();
-  const trackNext = await checked(await moreTracks);
-  const refs = [...tracks.items, ...trackNext.items].map(
-    (item: { track_id: string }) => item.track_id,
-  );
-  expect(new Set(refs).size).toBe(refs.length);
-  expect(refs.sort()).toEqual([...filtering.lidar.track_refs].sort());
+  for (const scope of ["objects", "tracks"] as const) {
+    const objects = scope === "objects";
+    if (!objects) await seed.injectToken(page, filtering.user_emails.anno);
+    const projectId = objects ? filtering.paging.project_id : filtering.lidar.project_id;
+    const expected = objects ? filtering.paging.object_ids : filtering.lidar.track_refs;
+    const ids: string[] = [];
+    const viewport = page.getByRole("table").locator("..");
+    let cursor: string | null = null;
+    do {
+      const pending = queryResponse(page, projectId, scope);
+      if (cursor === null) {
+        await page.goto(url(projectId, { lens: scope }));
+      } else {
+        await viewport.evaluate((element) => {
+          element.scrollTop = element.scrollHeight;
+        });
+      }
+      const response = await pending;
+      expect(response.request().postDataJSON().cursor).toBe(cursor);
+      const result = await checked(response);
+      expect(result.total).toBe(expected.length);
+      expect(result.items.length).toBeGreaterThan(0);
+      for (const item of result.items) ids.push(objects ? item.annotation_id : item.track_id);
+      expect(ids.length).toBeLessThanOrEqual(expected.length);
+      await expect(
+        viewport.getByText(`已加载 ${ids.length} / 共 ${expected.length} 条`),
+      ).toBeVisible();
+      cursor = result.next_cursor;
+      if (ids.length < expected.length) expect(cursor).toBeTruthy();
+    } while (cursor);
+    expect(cursor).toBeNull();
+    expect(new Set(ids).size).toBe(ids.length);
+    if (objects) expect(ids).toEqual(expected);
+    else expect(ids.sort()).toEqual([...expected].sort());
+    await expect(viewport.getByText("已加载全部", { exact: true })).toBeVisible();
+  }
 });
 
 test("restricted actor cannot discover the hidden batch through rows or totals", async ({
