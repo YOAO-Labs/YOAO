@@ -17,10 +17,12 @@ from __future__ import annotations
 import asyncio
 import builtins
 import hashlib
+import logging
 import os
 import re
 import secrets
 import struct
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -300,9 +302,7 @@ def _is_transaction_abort(exc: BaseException) -> bool:
 
 
 async def _try_fixture_delete(db, operation: str, params: dict | None = None) -> None:
-    import logging
-
-    log = logging.getLogger("anno-api.seed_cleanup")
+    log = logging.getLogger(_SEED_CLEANUP_LOGGER)
     jobs_fixture_delete = operation in (
         _JOBS_FIXTURE_PROJECT_DELETE_SQL,
         "SELECT yoao_jobs_v1.delete_fixture_media_backfills(CAST(:run AS uuid),CAST(:dataset AS uuid))",
@@ -391,41 +391,56 @@ async def _resolve_fixture_scope(db, owned):
     from app.api.v1._test_seed_attachments import FixtureScope
 
     if owned is not None and owned.run_id is not None:
-
-        async def resources(table: str, kind: str) -> tuple:
-            return tuple(
-                await db.scalars(
-                    text(
-                        f"SELECT item.id FROM {table} AS item "
-                        "JOIN yoao_fixture_v1.fixture_run_resources AS resource "
-                        "ON resource.resource_id=item.id "
-                        "WHERE resource.run_id=:run AND resource.kind=:kind "
-                        "AND resource.state <> 'retired' ORDER BY item.id"
-                    ),
-                    {"run": owned.run_id, "kind": kind},
-                )
-            )
-
-        projects = await resources("public.projects", "project")
-        users = await resources("public.users", "user")
-        datasets = await resources("public.datasets", "dataset")
-        tasks = tuple(
-            await db.scalars(
+        rows = (
+            await db.execute(
                 text(
-                    "SELECT id FROM public.tasks WHERE project_id=ANY(:ids) ORDER BY id"
+                    "WITH run_projects AS ("
+                    "  SELECT item.id FROM public.projects AS item "
+                    "  JOIN yoao_fixture_v1.fixture_run_resources AS resource "
+                    "    ON resource.resource_id = item.id "
+                    "  WHERE resource.run_id = :run AND resource.kind = 'project' "
+                    "    AND resource.state <> 'retired'"
+                    ") "
+                    "SELECT 'project' AS kind, id FROM run_projects "
+                    "UNION ALL "
+                    "SELECT 'user' AS kind, item.id FROM public.users AS item "
+                    "JOIN yoao_fixture_v1.fixture_run_resources AS resource "
+                    "  ON resource.resource_id = item.id "
+                    "WHERE resource.run_id = :run AND resource.kind = 'user' "
+                    "  AND resource.state <> 'retired' "
+                    "UNION ALL "
+                    "SELECT 'dataset' AS kind, item.id FROM public.datasets AS item "
+                    "JOIN yoao_fixture_v1.fixture_run_resources AS resource "
+                    "  ON resource.resource_id = item.id "
+                    "WHERE resource.run_id = :run AND resource.kind = 'dataset' "
+                    "  AND resource.state <> 'retired' "
+                    "UNION ALL "
+                    "SELECT 'task' AS kind, t.id FROM public.tasks AS t "
+                    "WHERE t.project_id IN (SELECT id FROM run_projects) "
+                    "UNION ALL "
+                    "SELECT 'annotation' AS kind, a.id FROM public.annotations AS a "
+                    "WHERE a.project_id IN (SELECT id FROM run_projects) "
+                    "ORDER BY kind, id"
                 ),
-                {"ids": list(projects)},
+                {"run": owned.run_id},
             )
+        ).all()
+        buckets: dict[str, list] = {
+            "project": [],
+            "user": [],
+            "annotation": [],
+            "task": [],
+            "dataset": [],
+        }
+        for kind, item_id in rows:
+            buckets[kind].append(item_id)
+        return FixtureScope(
+            tuple(buckets["project"]),
+            tuple(buckets["user"]),
+            tuple(buckets["annotation"]),
+            tuple(buckets["task"]),
+            tuple(buckets["dataset"]),
         )
-        annotations = tuple(
-            await db.scalars(
-                text(
-                    "SELECT id FROM public.annotations WHERE project_id=ANY(:ids) ORDER BY id"
-                ),
-                {"ids": list(projects)},
-            )
-        )
-        return FixtureScope(projects, users, annotations, tasks, datasets)
 
     if owned is None:
         project_selector = "name = 'E2E Demo Project' OR display_id LIKE 'P-E2E-%'"
@@ -462,24 +477,246 @@ async def _resolve_fixture_scope(db, owned):
     return FixtureScope(projects, users, annotations, tasks, datasets)
 
 
+FIXTURE_VIDEO_DRAIN_SECONDS = 5.0
+FIXTURE_VIDEO_DRAIN_INTERVAL = 0.05
+FIXTURE_VIDEO_PHYSICAL_CLEANUP_SECONDS = 300.0
+FIXTURE_VIDEO_SOURCE_PURPOSE = "video_derivative_original"
+
+
+@dataclass
+class _FixtureVideoWaitBudget:
+    """Bounded contention-wait budget (active operations + row locks only)."""
+
+    remaining: float = field(default_factory=lambda: FIXTURE_VIDEO_DRAIN_SECONDS)
+    budget_seconds: float = field(default_factory=lambda: FIXTURE_VIDEO_DRAIN_SECONDS)
+
+    @property
+    def budget_ms(self) -> int:
+        return int(self.budget_seconds * 1000)
+
+    @property
+    def remaining_ms(self) -> int:
+        return int(self.remaining * 1000)
+
+    def consume(self, seconds: float) -> None:
+        if seconds > 0:
+            self.remaining = max(0.0, self.remaining - seconds)
+
+
+@dataclass
+class _FixtureVideoDirectClient:
+    """Cleanup-scoped direct S3 transport owned under a batch StorageOperation permit."""
+
+    storage: Any
+    revision: int
+
+
 @dataclass
 class _FixtureVideoCleanup:
     scope: Any
     item_ids: tuple
     receipts: tuple
     revisions: dict = field(default_factory=dict)
-    deadline: float = 0.0
+    wait_budget_remaining: float = field(
+        default_factory=lambda: FIXTURE_VIDEO_DRAIN_SECONDS
+    )
+    physical_deadline: float = 0.0
+    started_at: float = 0.0
     exact: bool = False
 
 
-FIXTURE_VIDEO_DRAIN_SECONDS = 5.0
-FIXTURE_VIDEO_DRAIN_INTERVAL = 0.05
-FIXTURE_VIDEO_SOURCE_PURPOSE = "video_derivative_original"
+_SEED_CLEANUP_LOGGER = "anno-api.seed_cleanup"
+_FIXTURE_VIDEO_BUSY_REASONS = {
+    "55P03": "pg_lock_timeout",
+    "40P01": "pg_deadlock",
+    "40001": "pg_serialization_failure",
+}
+_PG_ACTIVITY_STATE_TOKENS = {
+    "active": "active",
+    "idle": "idle",
+    "idle in transaction": "idle_in_transaction",
+    "idle in transaction (aborted)": "idle_in_transaction_aborted",
+    "fastpath function call": "fastpath_function_call",
+    "disabled": "disabled",
+}
+_SAFE_DIAGNOSTIC_TOKEN = re.compile(r"[^A-Za-z0-9._:-]+")
+
+
+def _sanitize_diagnostic_token(value: Any, *, max_len: int = 32) -> str:
+    if not isinstance(value, str):
+        return "none"
+    cleaned = _SAFE_DIAGNOSTIC_TOKEN.sub("_", value.strip()).strip("_")
+    return cleaned[:max_len] if cleaned else "none"
+
+
+def _session_server_pid(db) -> int | None:
+    try:
+        sync_session = getattr(db, "sync_session", None)
+        tx = getattr(sync_session, "_transaction", None)
+        connections = getattr(tx, "_connections", None) or {}
+        for conn_tuple in connections.values():
+            conn = conn_tuple[0] if isinstance(conn_tuple, tuple) else conn_tuple
+            dbapi_conn = getattr(conn, "_dbapi_connection", None)
+            driver = getattr(dbapi_conn, "driver_connection", None) or getattr(
+                dbapi_conn, "_connection", None
+            )
+            getter = getattr(driver, "get_server_pid", None)
+            if callable(getter):
+                pid = getter()
+                if isinstance(pid, int) and pid > 0:
+                    return pid
+    except Exception:
+        return None
+    return None
+
+
+async def _collect_fixture_video_lock_waiters(
+    db, *, exclude_pid: int | None = None
+) -> dict[str, Any]:
+    from app.services import storage_access
+
+    fallback = {
+        "blocking_pid_count": "unavailable",
+        "blocking_states": "unavailable",
+        "blocking_wait_events": "unavailable",
+        "blocking_app_names": "unavailable",
+    }
+    if db is None:
+        return fallback
+    try:
+        engine = storage_access.engine(db)
+    except Exception:
+        return fallback
+    try:
+        exclude_clause = "AND a.pid <> :exclude_pid " if exclude_pid is not None else ""
+        params = {"exclude_pid": exclude_pid} if exclude_pid is not None else {}
+        async with engine.connect() as conn:
+            await conn.execute(text("SET TRANSACTION READ ONLY"))
+            await conn.execute(
+                text("SELECT set_config('statement_timeout', '500ms', true)")
+            )
+            await conn.execute(text("SELECT set_config('lock_timeout', '200ms', true)"))
+            rows = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT DISTINCT a.pid, a.state, a.wait_event_type, a.wait_event, a.application_name "
+                            "FROM pg_stat_activity AS a "
+                            "JOIN pg_locks AS l ON l.pid = a.pid "
+                            "WHERE a.datname = current_database() "
+                            "AND a.pid <> pg_backend_pid() "
+                            f"{exclude_clause}"
+                            "AND l.granted IS TRUE "
+                            "AND ("
+                            "  (l.locktype = 'relation' AND l.relation IN ("
+                            "    to_regclass('public.datasets'),"
+                            "    to_regclass('public.dataset_items'),"
+                            "    to_regclass('public.video_derivative_outputs')"
+                            "  ) AND l.mode <> 'AccessShareLock') "
+                            "  OR (l.locktype = 'transactionid' AND a.state IN ("
+                            "    'active', 'idle in transaction', 'idle in transaction (aborted)'"
+                            "  ))"
+                            ") "
+                            "ORDER BY a.pid LIMIT 16"
+                        ),
+                        params,
+                    )
+                )
+                .mappings()
+                .all()
+            )
+    except Exception:
+        return fallback
+
+    states = sorted(
+        {
+            _PG_ACTIVITY_STATE_TOKENS.get(row["state"], "other")
+            if row["state"] is not None
+            else "none"
+            for row in rows
+        }
+    )
+    wait_events = sorted(
+        {
+            _sanitize_diagnostic_token(
+                f"{row['wait_event_type']}:{row['wait_event']}"
+                if row["wait_event_type"] and row["wait_event"]
+                else row["wait_event"] or row["wait_event_type"],
+                max_len=48,
+            )
+            for row in rows
+        }
+    )
+    app_names = sorted(
+        {
+            _sanitize_diagnostic_token(row["application_name"], max_len=32)
+            for row in rows
+        }
+    )
+    return {
+        "blocking_pid_count": len(rows),
+        "blocking_states": ",".join(states) if states else "none",
+        "blocking_wait_events": ",".join(wait_events) if wait_events else "none",
+        "blocking_app_names": ",".join(app_names) if app_names else "none",
+    }
+
+
+def _log_fixture_video_cleanup_busy(
+    *,
+    phase: str,
+    reason: str,
+    sqlstate: str,
+    processed: str,
+    elapsed_ms: int,
+    budget_ms: int,
+    remaining_ms: int | None = None,
+    remaining_ms_at_lock: int | None = None,
+    lock_target: str | None = None,
+    blocking: dict[str, Any] | None = None,
+) -> None:
+    log = logging.getLogger(_SEED_CLEANUP_LOGGER)
+    fields: list[tuple[str, Any]] = [
+        ("phase", phase),
+        ("reason", reason),
+        ("sqlstate", sqlstate),
+        ("processed", processed),
+        ("elapsed_ms", elapsed_ms),
+        ("budget_ms", budget_ms),
+    ]
+    if remaining_ms is not None:
+        fields.append(("remaining_ms", remaining_ms))
+    if remaining_ms_at_lock is not None:
+        fields.append(("remaining_ms_at_lock", remaining_ms_at_lock))
+    if lock_target is not None:
+        fields.append(("lock_target", lock_target))
+    if blocking is not None:
+        fields.extend(
+            (
+                ("blocking_pid_count", blocking["blocking_pid_count"]),
+                ("blocking_states", blocking["blocking_states"]),
+                ("blocking_wait_events", blocking["blocking_wait_events"]),
+                ("blocking_app_names", blocking["blocking_app_names"]),
+            )
+        )
+    template = "fixture_video_cleanup_busy " + " ".join(
+        f"{key}=%s" for key, _ in fields
+    )
+    log.warning(template, *(value for _, value in fields), exc_info=False)
 
 
 def _fixture_video_source_locations(outputs):
     """Locations whose ``video_derivative_original`` read permits gate deletion."""
     return {UUID(output.original_ref["location_id"]) for output in outputs}
+
+
+def _fixture_video_busy_sqlstate(exc) -> tuple[str, str] | None:
+    if not isinstance(exc, DBAPIError):
+        return None
+    state = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    reason = _FIXTURE_VIDEO_BUSY_REASONS.get(state)
+    if reason is None:
+        return None
+    return state, reason
 
 
 def _fixture_video_busy(exc):
@@ -489,11 +726,51 @@ def _fixture_video_busy(exc):
     with ``FOR UPDATE``. That is known fixture work, so teardown reports a busy
     rejection instead of a driver error; an unrelated database fault still raises.
     """
-    if not isinstance(exc, DBAPIError):
+    if _fixture_video_busy_sqlstate(exc) is None:
         return None
-    state = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
-    if state not in {"55P03", "40P01", "40001"}:
+    return HTTPException(409, detail={"code": "e2e_seed_video_cleanup_busy"})
+
+
+async def _handle_fixture_video_busy(
+    exc,
+    *,
+    db=None,
+    phase: str = "unknown",
+    processed: str = "0/0",
+    started_at: float | None = None,
+    budget_ms: int | None = None,
+    remaining_ms_at_lock: int | None = None,
+    lock_target: str | None = None,
+):
+    info = _fixture_video_busy_sqlstate(exc)
+    if info is None:
         return None
+    sqlstate, reason = info
+    now = asyncio.get_running_loop().time()
+    effective_budget_ms = (
+        int(FIXTURE_VIDEO_DRAIN_SECONDS * 1000) if budget_ms is None else budget_ms
+    )
+    elapsed_ms = max(0, int((now - started_at) * 1000)) if started_at is not None else 0
+    blocking = (
+        await _collect_fixture_video_lock_waiters(
+            db, exclude_pid=_session_server_pid(db)
+        )
+        if sqlstate == "55P03"
+        else None
+    )
+    _log_fixture_video_cleanup_busy(
+        phase=phase,
+        reason=reason,
+        sqlstate=sqlstate,
+        processed=processed,
+        elapsed_ms=elapsed_ms,
+        budget_ms=effective_budget_ms,
+        remaining_ms_at_lock=(
+            remaining_ms_at_lock if remaining_ms_at_lock is not None else "unknown"
+        ),
+        lock_target=lock_target,
+        blocking=blocking,
+    )
     return HTTPException(409, detail={"code": "e2e_seed_video_cleanup_busy"})
 
 
@@ -528,28 +805,63 @@ async def _fixture_video_operations(db, *, locations, purposes, excluding=()):
 
 
 async def _drain_fixture_video_operations(
-    db, deadline, *, locations=(), purposes=(), excluding=()
+    db, budget: _FixtureVideoWaitBudget, *, locations=(), purposes=(), excluding=()
 ):
     """Wait (bounded) until only this collector's own permits remain.
 
-    Returns ``False`` when the caller's budget expired, so each caller keeps its
-    own fail-closed rejection instead of treating an unsettled owner as settled.
+    Consumes ``budget`` only while real active operations exist; zero-contention
+    probes leave ``budget`` untouched. Returns ``False`` when the wait budget is
+    exhausted, so each caller keeps its fail-closed rejection.
     """
+    live = await _fixture_video_operations(
+        db, locations=locations, purposes=purposes, excluding=excluding
+    )
+    if not live:
+        return True
+    wait_started = asyncio.get_running_loop().time()
     while True:
+        now = asyncio.get_running_loop().time()
+        budget.consume(now - wait_started)
+        wait_started = now
+        if budget.remaining <= 0:
+            return False
+        await asyncio.sleep(min(FIXTURE_VIDEO_DRAIN_INTERVAL, budget.remaining))
         live = await _fixture_video_operations(
             db, locations=locations, purposes=purposes, excluding=excluding
         )
         if not live:
+            budget.consume(asyncio.get_running_loop().time() - wait_started)
             return True
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            return False
-        await asyncio.sleep(min(FIXTURE_VIDEO_DRAIN_INTERVAL, remaining))
 
 
-async def _fixture_video_lock_deadline(db, deadline):
-    remaining = int((deadline - asyncio.get_running_loop().time()) * 1000)
+async def _fixture_video_lock_deadline(
+    db,
+    budget: _FixtureVideoWaitBudget,
+    *,
+    phase: str = "unknown",
+    processed: str = "0/0",
+    started_at: float | None = None,
+    lock_target: str = "unknown",
+    lock_state: dict[str, Any] | None = None,
+):
+    now = asyncio.get_running_loop().time()
+    remaining = budget.remaining_ms
+    if lock_state is not None:
+        lock_state["lock_target"] = lock_target
+        lock_state["remaining_ms_at_lock"] = remaining
     if remaining <= 0:
+        _log_fixture_video_cleanup_busy(
+            phase=phase,
+            reason="deadline_exhausted",
+            sqlstate="none",
+            processed=processed,
+            elapsed_ms=(
+                max(0, int((now - started_at) * 1000)) if started_at is not None else 0
+            ),
+            budget_ms=budget.budget_ms,
+            remaining_ms=remaining,
+            lock_target=lock_target,
+        )
         raise HTTPException(409, detail={"code": "e2e_seed_video_cleanup_busy"})
     await db.execute(
         text("SELECT set_config('lock_timeout', :timeout, true)"),
@@ -557,26 +869,44 @@ async def _fixture_video_lock_deadline(db, deadline):
     )
 
 
-async def _fixture_video_outputs(db, scope, *, lock=False, deadline=0):
+async def _fixture_video_outputs(
+    db,
+    scope,
+    *,
+    lock=False,
+    budget: _FixtureVideoWaitBudget | None = None,
+    phase: str = "unknown",
+    processed: str = "0/0",
+    started_at: float | None = None,
+    lock_state: dict[str, Any] | None = None,
+):
     from sqlalchemy import select
     from app.db.models.dataset import Dataset, DatasetItem
     from app.db.models.video_derivative import VideoDerivativeOutput
 
     if lock:
-        deadline = deadline or (
-            asyncio.get_running_loop().time() + FIXTURE_VIDEO_DRAIN_SECONDS
-        )
+        budget = budget or _FixtureVideoWaitBudget()
         previous_timeout = await db.scalar(
             text("SELECT current_setting('lock_timeout')")
         )
     if lock and scope.dataset_ids:
-        await _fixture_video_lock_deadline(db, deadline)
+        await _fixture_video_lock_deadline(
+            db,
+            budget,
+            phase=phase,
+            processed=processed,
+            started_at=started_at,
+            lock_target="datasets",
+            lock_state=lock_state,
+        )
+        lock_started = asyncio.get_running_loop().time()
         await db.execute(
             select(Dataset.id)
             .where(Dataset.id.in_(scope.dataset_ids))
             .order_by(Dataset.id)
             .with_for_update()
         )
+        budget.consume(asyncio.get_running_loop().time() - lock_started)
     item_ids = tuple(
         await db.scalars(
             select(DatasetItem.id)
@@ -588,25 +918,45 @@ async def _fixture_video_outputs(db, scope, *, lock=False, deadline=0):
         )
     )
     if lock and item_ids:
-        await _fixture_video_lock_deadline(db, deadline)
+        await _fixture_video_lock_deadline(
+            db,
+            budget,
+            phase=phase,
+            processed=processed,
+            started_at=started_at,
+            lock_target="dataset_items",
+            lock_state=lock_state,
+        )
+        lock_started = asyncio.get_running_loop().time()
         await db.execute(
             select(DatasetItem.id)
             .where(DatasetItem.id.in_(item_ids))
             .order_by(DatasetItem.id)
             .with_for_update()
         )
+        budget.consume(asyncio.get_running_loop().time() - lock_started)
     statement = (
         select(VideoDerivativeOutput)
         .where(VideoDerivativeOutput.dataset_item_id.in_(item_ids))
         .order_by(VideoDerivativeOutput.id)
     )
     if lock:
-        await _fixture_video_lock_deadline(db, deadline)
+        await _fixture_video_lock_deadline(
+            db,
+            budget,
+            phase=phase,
+            processed=processed,
+            started_at=started_at,
+            lock_target="video_derivative_outputs",
+            lock_state=lock_state,
+        )
         statement = statement.with_for_update()
+        lock_started = asyncio.get_running_loop().time()
     outputs = list(
         await db.scalars(statement.execution_options(populate_existing=True))
     )
     if lock:
+        budget.consume(asyncio.get_running_loop().time() - lock_started)
         await db.execute(
             text("SELECT set_config('lock_timeout', :timeout, true)"),
             {"timeout": previous_timeout},
@@ -678,21 +1028,40 @@ def _fixture_video_seed_claim(output):
 async def _prepare_fixture_native_video_cleanup(db, scope, runtime, run_id):
     from app.db.models.dataset import DatasetItem
 
-    deadline = asyncio.get_running_loop().time() + FIXTURE_VIDEO_DRAIN_SECONDS
+    started_at = asyncio.get_running_loop().time()
+    wait_budget = _FixtureVideoWaitBudget()
     _, pending = await _fixture_video_outputs(db, scope)
+    processed = f"0/{len(pending)}"
     if not await _drain_fixture_video_operations(
         db,
-        deadline,
+        wait_budget,
         locations=_fixture_video_source_locations(pending),
         purposes=_fixture_video_purposes(pending),
     ):
         raise HTTPException(409, detail={"code": "e2e_seed_video_operation_unsettled"})
+    lock_state: dict[str, Any] = {}
     try:
         item_ids, outputs = await _fixture_video_outputs(
-            db, scope, lock=True, deadline=deadline
+            db,
+            scope,
+            lock=True,
+            budget=wait_budget,
+            phase="prepare_native",
+            processed=processed,
+            started_at=started_at,
+            lock_state=lock_state,
         )
     except DBAPIError as exc:
-        busy = _fixture_video_busy(exc)
+        busy = await _handle_fixture_video_busy(
+            exc,
+            db=db,
+            phase="prepare_native",
+            processed=processed,
+            started_at=started_at,
+            budget_ms=wait_budget.budget_ms,
+            remaining_ms_at_lock=lock_state.get("remaining_ms_at_lock"),
+            lock_target=lock_state.get("lock_target"),
+        )
         if busy is None:
             raise
         raise busy from None
@@ -748,21 +1117,40 @@ async def _prepare_fixture_native_video_cleanup(db, scope, runtime, run_id):
 async def _prepare_fixture_video_cleanup(db, scope, *, seed_claims=None):
     from app.services import video_derivative_objects as objects
 
-    deadline = asyncio.get_running_loop().time() + FIXTURE_VIDEO_DRAIN_SECONDS
+    started_at = asyncio.get_running_loop().time()
+    wait_budget = _FixtureVideoWaitBudget()
     _, pending = await _fixture_video_outputs(db, scope)
+    processed = f"0/{len(pending)}"
     if not await _drain_fixture_video_operations(
         db,
-        deadline,
+        wait_budget,
         locations=_fixture_video_source_locations(pending),
         purposes=_fixture_video_purposes(pending),
     ):
         raise HTTPException(409, detail={"code": "e2e_seed_video_operation_unsettled"})
+    lock_state: dict[str, Any] = {}
     try:
         item_ids, outputs = await _fixture_video_outputs(
-            db, scope, lock=True, deadline=deadline
+            db,
+            scope,
+            lock=True,
+            budget=wait_budget,
+            phase="prepare",
+            processed=processed,
+            started_at=started_at,
+            lock_state=lock_state,
         )
     except DBAPIError as exc:
-        busy = _fixture_video_busy(exc)
+        busy = await _handle_fixture_video_busy(
+            exc,
+            db=db,
+            phase="prepare",
+            processed=processed,
+            started_at=started_at,
+            budget_ms=wait_budget.budget_ms,
+            remaining_ms_at_lock=lock_state.get("remaining_ms_at_lock"),
+            lock_target=lock_state.get("lock_target"),
+        )
         if busy is None:
             raise
         raise busy from None
@@ -788,7 +1176,7 @@ async def _prepare_fixture_video_cleanup(db, scope, *, seed_claims=None):
     await db.commit()
     if not await _drain_fixture_video_operations(
         db,
-        deadline,
+        wait_budget,
         locations=_fixture_video_source_locations(plan.receipts),
         purposes=_fixture_video_purposes(plan.receipts),
     ):
@@ -796,117 +1184,374 @@ async def _prepare_fixture_video_cleanup(db, scope, *, seed_claims=None):
     return plan
 
 
+def _check_fixture_video_physical_deadline(
+    plan: _FixtureVideoCleanup, *, processed: str
+) -> float:
+    now = asyncio.get_running_loop().time()
+    remaining = plan.physical_deadline - now
+    if remaining <= 0:
+        _log_fixture_video_cleanup_busy(
+            phase="delete_physical",
+            reason="physical_budget_exhausted",
+            sqlstate="none",
+            processed=processed,
+            elapsed_ms=(
+                max(0, int((now - plan.started_at) * 1000))
+                if plan.started_at > 0
+                else 0
+            ),
+            budget_ms=int(FIXTURE_VIDEO_PHYSICAL_CLEANUP_SECONDS * 1000),
+            remaining_ms=int(remaining * 1000),
+            lock_target="physical_delete",
+        )
+        raise HTTPException(409, detail={"code": "e2e_seed_video_cleanup_busy"})
+    return remaining
+
+
 async def _delete_fixture_video_objects(db, plan, resolve_scope):
-    from sqlalchemy import select
+    from sqlalchemy import and_, or_, select
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from app.db.models.storage_maintenance import StorageOperation
     from app.db.models.video_derivative import VideoDerivativeOutput
-    from app.services import storage_access, video_derivative_originals as originals
     from app.services import (
+        saved_media_io,
+        storage_access,
         video_derivative_objects as objects,
+        video_derivative_originals as originals,
         video_derivative_storage as physical,
     )
 
+    if not plan.receipts:
+        return
     factory = async_sessionmaker(storage_access.engine(db), expire_on_commit=False)
-    if plan.receipts and plan.deadline <= 0:
-        plan.deadline = asyncio.get_running_loop().time() + FIXTURE_VIDEO_DRAIN_SECONDS
-    for receipt in plan.receipts:
-        served = []
+    now = asyncio.get_running_loop().time()
+    if plan.started_at <= 0:
+        plan.started_at = now
+    if plan.physical_deadline <= 0:
+        plan.physical_deadline = now + FIXTURE_VIDEO_PHYSICAL_CLEANUP_SECONDS
+    wait_budget = _FixtureVideoWaitBudget(
+        remaining=plan.wait_budget_remaining,
+        budget_seconds=FIXTURE_VIDEO_DRAIN_SECONDS,
+    )
+    total = len(plan.receipts)
+    direct_clients: dict[tuple, _FixtureVideoDirectClient] = {}
+    registered_keys: set[tuple] = set()
+    meta_session = factory()
+    try:
+        async with AsyncExitStack() as pool_stack:
+            for index, receipt in enumerate(plan.receipts):
+                served = []
+                processed = f"{index}/{total}"
+                guard_calls = 0
+                guard_state: dict[str, Any] = {
+                    "phase": "delete_pre_guard",
+                    "lock_target": "video_derivative_output",
+                    "remaining_ms_at_lock": None,
+                }
+                original_location_id = UUID(receipt.original_ref["location_id"])
+                receipt_purpose = objects.purpose(receipt.id)
 
-        async def acquired(permit, served=served):
-            served.append(permit.id)
+                async def acquired(permit, served=served):
+                    served.append(permit.id)
 
-        async def guard(revision, receipt=receipt, served=served):
-            async with factory() as fresh:
-                if await resolve_scope(fresh) != plan.scope:
-                    raise HTTPException(
-                        409, detail={"code": "e2e_seed_video_scope_changed"}
-                    )
-                if not await _drain_fixture_video_operations(
-                    fresh,
-                    plan.deadline,
-                    locations={UUID(receipt.original_ref["location_id"])},
-                    purposes=(objects.purpose(receipt.id),),
-                    excluding=served,
+                async def guard(
+                    revision,
+                    receipt=receipt,
+                    served=served,
+                    processed=processed,
+                    guard_state=guard_state,
+                    original_location_id=original_location_id,
+                    receipt_purpose=receipt_purpose,
                 ):
-                    raise HTTPException(
-                        409, detail={"code": "e2e_seed_video_operation_unsettled"}
+                    nonlocal guard_calls
+                    guard_calls += 1
+                    phase = (
+                        "delete_pre_guard" if guard_calls == 1 else "delete_post_guard"
                     )
-                previous_timeout = await fresh.scalar(
-                    text("SELECT current_setting('lock_timeout')")
+                    guard_state["phase"] = phase
+                    async with factory() as fresh:
+                        if await resolve_scope(fresh) != plan.scope:
+                            raise HTTPException(
+                                409, detail={"code": "e2e_seed_video_scope_changed"}
+                            )
+                        if not await _drain_fixture_video_operations(
+                            fresh,
+                            wait_budget,
+                            locations={original_location_id},
+                            purposes=(receipt_purpose,),
+                            excluding=served,
+                        ):
+                            raise HTTPException(
+                                409,
+                                detail={"code": "e2e_seed_video_operation_unsettled"},
+                            )
+                        try:
+                            await _fixture_video_lock_deadline(
+                                fresh,
+                                wait_budget,
+                                phase=phase,
+                                processed=processed,
+                                started_at=plan.started_at,
+                                lock_target="video_derivative_output",
+                                lock_state=guard_state,
+                            )
+                            lock_started = asyncio.get_running_loop().time()
+                            current = await fresh.scalar(
+                                select(VideoDerivativeOutput)
+                                .where(VideoDerivativeOutput.id == receipt.id)
+                                .with_for_update()
+                                .execution_options(populate_existing=True)
+                            )
+                            wait_budget.consume(
+                                asyncio.get_running_loop().time() - lock_started
+                            )
+                        except DBAPIError as exc:
+                            busy = await _handle_fixture_video_busy(
+                                exc,
+                                db=fresh,
+                                phase=phase,
+                                processed=processed,
+                                started_at=plan.started_at,
+                                budget_ms=wait_budget.budget_ms,
+                                remaining_ms_at_lock=guard_state.get(
+                                    "remaining_ms_at_lock"
+                                ),
+                                lock_target=guard_state.get("lock_target"),
+                            )
+                            if busy is None:
+                                raise
+                            raise busy from None
+                        if (
+                            current is None
+                            or objects.snapshot(current) != receipt
+                            or current.state != "retiring"
+                        ):
+                            raise HTTPException(
+                                409, detail={"code": "e2e_seed_video_owner_changed"}
+                            )
+                        operations = (
+                            await fresh.execute(
+                                select(
+                                    StorageOperation.purpose,
+                                    StorageOperation.revision,
+                                ).where(
+                                    or_(
+                                        and_(
+                                            StorageOperation.location_id
+                                            == original_location_id,
+                                            StorageOperation.purpose
+                                            == FIXTURE_VIDEO_SOURCE_PURPOSE,
+                                        ),
+                                        StorageOperation.purpose == receipt_purpose,
+                                    )
+                                )
+                            )
+                        ).all()
+                        if any(
+                            op.purpose == FIXTURE_VIDEO_SOURCE_PURPOSE
+                            for op in operations
+                        ):
+                            raise HTTPException(
+                                409,
+                                detail={"code": "e2e_seed_video_operation_unsettled"},
+                            )
+                        own_operations = [
+                            op for op in operations if op.purpose == receipt_purpose
+                        ]
+                        if (
+                            len(own_operations) != 1
+                            or own_operations[0].revision != revision
+                        ):
+                            raise HTTPException(
+                                409,
+                                detail={"code": "e2e_seed_video_operation_unsettled"},
+                            )
+                        location = receipt.storage_ref["location_id"]
+                        if (
+                            location in plan.revisions
+                            and plan.revisions[location] != revision
+                        ):
+                            raise HTTPException(
+                                409, detail={"code": "storage_maintenance_changed"}
+                            )
+                        plan.revisions[location] = revision
+                        await fresh.commit()
+
+                owner = physical.resolve(receipt)
+                location_id = UUID(owner.ref["location_id"])
+                client_key = (
+                    owner.ref["location_id"],
+                    owner.ref["endpoint_url"],
+                    owner.bucket,
+                    owner.ref["schema"],
+                    owner.ref.get("key_prefix"),
+                    owner.ref.get("storage_identity"),
+                    owner.ref.get("binding_generation"),
+                    owner.ref.get("config_revision"),
                 )
-                await _fixture_video_lock_deadline(fresh, plan.deadline)
-                current = await fresh.scalar(
-                    select(VideoDerivativeOutput)
-                    .where(VideoDerivativeOutput.id == receipt.id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-                await fresh.execute(
-                    text("SELECT set_config('lock_timeout', :timeout, true)"),
-                    {"timeout": previous_timeout},
-                )
-                if (
-                    current is None
-                    or objects.snapshot(current) != receipt
-                    or current.state != "retiring"
-                ):
-                    raise HTTPException(
-                        409, detail={"code": "e2e_seed_video_owner_changed"}
-                    )
-                await _fixture_video_source_operations(fresh, [receipt])
-                operations = list(
-                    await fresh.scalars(
-                        select(StorageOperation).where(
-                            StorageOperation.purpose == objects.purpose(receipt.id)
+                try:
+                    if (
+                        client_key not in direct_clients
+                        and client_key not in registered_keys
+                    ):
+                        revision = await storage_access.check(meta_session, location_id)
+                        target = await physical.transport_target(meta_session, receipt)
+                        await meta_session.commit()
+                        if target is not None and saved_media_io.registered(target):
+                            registered_keys.add(client_key)
+                        else:
+                            location_key = owner.ref["location_id"]
+                            if (
+                                location_key in plan.revisions
+                                and plan.revisions[location_key] != revision
+                            ):
+                                raise HTTPException(
+                                    409,
+                                    detail={"code": "storage_maintenance_changed"},
+                                )
+                            batch_permit = await pool_stack.enter_async_context(
+                                await storage_access.acquire(
+                                    meta_session,
+                                    location_id,
+                                    f"video_derivative_cleanup_{uuid4().hex}",
+                                    expected_revision=revision,
+                                )
+                            )
+                            context = (
+                                physical.open_storage(single_attempt=True, owned=True)
+                                if target is None
+                                else physical.open_storage(
+                                    target=target,
+                                    output=receipt,
+                                    permit=batch_permit,
+                                    single_attempt=True,
+                                    owned=True,
+                                )
+                            )
+                            physical_remaining = _check_fixture_video_physical_deadline(
+                                plan, processed=processed
+                            )
+                            entered: list[bool] = []
+
+                            def open_owned(context=context, entered=entered):
+                                value = context.__enter__()
+                                entered.append(True)
+                                return value
+
+                            async def _close_direct_client(
+                                exc_type,
+                                exc,
+                                tb,
+                                context=context,
+                                entered=entered,
+                            ):
+                                if entered:
+                                    await originals.physical(
+                                        context.__exit__,
+                                        None,
+                                        None,
+                                        None,
+                                        timeout=originals.JOB_SECONDS,
+                                    )
+                                return False
+
+                            pool_stack.push_async_exit(_close_direct_client)
+                            storage = await originals.physical(
+                                open_owned,
+                                timeout=min(originals.JOB_SECONDS, physical_remaining),
+                            )
+                            direct_clients[client_key] = _FixtureVideoDirectClient(
+                                storage=storage,
+                                revision=batch_permit.revision,
+                            )
+
+                    if client_key in registered_keys:
+                        physical_remaining = _check_fixture_video_physical_deadline(
+                            plan, processed=processed
                         )
+                        async with objects.access(
+                            db,
+                            receipt,
+                            guard,
+                            on_acquired=acquired,
+                            **(
+                                {"single_attempt": True, "owned": True}
+                                if plan.exact
+                                else {}
+                            ),
+                        ) as storage:
+                            physical_remaining = _check_fixture_video_physical_deadline(
+                                plan, processed=processed
+                            )
+                            await originals.physical(
+                                physical.delete_output,
+                                storage,
+                                receipt,
+                                timeout=min(originals.JOB_SECONDS, physical_remaining),
+                            )
+                    else:
+                        pooled = direct_clients[client_key]
+                        async with await storage_access.acquire(
+                            meta_session,
+                            location_id,
+                            receipt_purpose,
+                            expected_revision=pooled.revision,
+                        ) as permit:
+                            await acquired(permit)
+                            await guard(permit.revision)
+                            physical_remaining = _check_fixture_video_physical_deadline(
+                                plan, processed=processed
+                            )
+                            await originals.physical(
+                                physical.delete_output,
+                                pooled.storage,
+                                receipt,
+                                timeout=min(originals.JOB_SECONDS, physical_remaining),
+                            )
+                            await guard(permit.revision)
+                except DBAPIError as exc:
+                    busy = await _handle_fixture_video_busy(
+                        exc,
+                        db=db,
+                        phase=guard_state["phase"],
+                        processed=processed,
+                        started_at=plan.started_at,
+                        budget_ms=wait_budget.budget_ms,
+                        remaining_ms_at_lock=guard_state.get("remaining_ms_at_lock"),
+                        lock_target=guard_state.get("lock_target"),
                     )
-                )
-                if len(operations) != 1 or operations[0].revision != revision:
-                    raise HTTPException(
-                        409, detail={"code": "e2e_seed_video_operation_unsettled"}
-                    )
-                location = receipt.storage_ref["location_id"]
-                if location in plan.revisions and plan.revisions[location] != revision:
-                    raise HTTPException(
-                        409, detail={"code": "storage_maintenance_changed"}
-                    )
-                plan.revisions[location] = revision
-                await fresh.commit()
-
-        try:
-            async with objects.access(
-                db,
-                receipt,
-                guard,
-                on_acquired=acquired,
-                **({"single_attempt": True, "owned": True} if plan.exact else {}),
-            ) as storage:
-                await originals.physical(
-                    physical.delete_output,
-                    storage,
-                    receipt,
-                    timeout=originals.JOB_SECONDS,
-                )
-        except DBAPIError as exc:
-            busy = _fixture_video_busy(exc)
-            if busy is None:
-                raise
-            raise busy from None
+                    if busy is None:
+                        raise
+                    raise busy from None
+    finally:
+        plan.wait_budget_remaining = wait_budget.remaining
+        await originals.drain(asyncio.create_task(meta_session.close()))
 
 
-async def _fixture_video_output_in_use(db, identifier):
-    from sqlalchemy import exists, select
+async def _fixture_video_active_operation_purposes(
+    db, *, locations=(), purposes=()
+) -> set[str]:
+    from sqlalchemy import and_, or_, select
     from app.db.models.storage_maintenance import StorageOperation
-    from app.services import video_derivative_objects as objects
 
-    return bool(
-        await db.scalar(
-            select(
-                exists().where(StorageOperation.purpose == objects.purpose(identifier))
+    predicates = []
+    if locations:
+        predicates.append(
+            and_(
+                StorageOperation.location_id.in_(tuple(locations)),
+                StorageOperation.purpose == FIXTURE_VIDEO_SOURCE_PURPOSE,
             )
         )
-    )
+    if purposes:
+        predicates.append(StorageOperation.purpose.in_(tuple(purposes)))
+    if not predicates:
+        return set()
+    with db.no_autoflush:
+        return set(
+            await db.scalars(
+                select(StorageOperation.purpose).where(or_(*predicates)).distinct()
+            )
+        )
 
 
 async def _finalize_fixture_video_cleanup(db, plan, resolve_scope):
@@ -917,18 +1562,43 @@ async def _finalize_fixture_video_cleanup(db, plan, resolve_scope):
 
     if await resolve_scope(db) != plan.scope:
         raise HTTPException(409, detail={"code": "e2e_seed_video_scope_changed"})
-    deadline = asyncio.get_running_loop().time() + FIXTURE_VIDEO_DRAIN_SECONDS
+    started_at = asyncio.get_running_loop().time()
+    wait_budget = _FixtureVideoWaitBudget()
     _, pending = await _fixture_video_outputs(db, plan.scope)
+    processed = f"{len(plan.receipts)}/{len(plan.receipts)}"
     if not await _drain_fixture_video_operations(
         db,
-        deadline,
+        wait_budget,
         locations=_fixture_video_source_locations(pending),
         purposes=_fixture_video_purposes(pending),
     ):
         raise HTTPException(409, detail={"code": "e2e_seed_video_operation_unsettled"})
-    item_ids, outputs = await _fixture_video_outputs(
-        db, plan.scope, lock=True, deadline=deadline
-    )
+    lock_state: dict[str, Any] = {}
+    try:
+        item_ids, outputs = await _fixture_video_outputs(
+            db,
+            plan.scope,
+            lock=True,
+            budget=wait_budget,
+            phase="finalize",
+            processed=processed,
+            started_at=started_at,
+            lock_state=lock_state,
+        )
+    except DBAPIError as exc:
+        busy = await _handle_fixture_video_busy(
+            exc,
+            db=db,
+            phase="finalize",
+            processed=processed,
+            started_at=started_at,
+            budget_ms=wait_budget.budget_ms,
+            remaining_ms_at_lock=lock_state.get("remaining_ms_at_lock"),
+            lock_target=lock_state.get("lock_target"),
+        )
+        if busy is None:
+            raise
+        raise busy from None
     expected = {receipt.id: receipt for receipt in plan.receipts}
     current = {output.id for output in outputs}
     if (
@@ -937,6 +1607,13 @@ async def _finalize_fixture_video_cleanup(db, plan, resolve_scope):
         or (plan.exact and current != set(expected))
     ):
         raise HTTPException(409, detail={"code": "e2e_seed_video_owner_changed"})
+    active_purposes = await _fixture_video_active_operation_purposes(
+        db,
+        locations=_fixture_video_source_locations(plan.receipts),
+        purposes=_fixture_video_purposes(outputs),
+    )
+    has_source_operation = FIXTURE_VIDEO_SOURCE_PURPOSE in active_purposes
+    in_use_purposes = active_purposes - {FIXTURE_VIDEO_SOURCE_PURPOSE}
     stale = []
     for output in outputs:
         if output.id in expected:
@@ -945,20 +1622,21 @@ async def _finalize_fixture_video_cleanup(db, plan, resolve_scope):
             output.state != "pending"
             or output.lease_token is not None
             or output.inventory is not None
-            or await _fixture_video_output_in_use(db, output.id)
+            or objects.purpose(output.id) in in_use_purposes
         ):
             raise HTTPException(409, detail={"code": "e2e_seed_video_owner_changed"})
         stale.append(output.id)
     identifiers = [*expected, *stale]
     await _fixture_video_foreign_refs(db, item_ids, identifiers)
-    await _fixture_video_source_operations(db, plan.receipts)
+    if has_source_operation:
+        raise HTTPException(409, detail={"code": "e2e_seed_video_operation_unsettled"})
     for output in outputs:
         if output.id in expected:
             changed = objects.snapshot(output) != expected[output.id]
         else:
             changed = False
             output.state = "retiring"
-        if changed or await _fixture_video_output_in_use(db, output.id):
+        if changed or objects.purpose(output.id) in in_use_purposes:
             raise HTTPException(
                 409, detail={"code": "e2e_seed_video_operation_unsettled"}
             )

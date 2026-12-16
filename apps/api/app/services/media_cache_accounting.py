@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 import logging
+import time
 
 from app.services import storage_access, storage_usage_accounting as accounting
 
@@ -199,19 +200,55 @@ def intent(recorder, key, receipt):
         yield attempt
     except BaseException as exc:
         if attempt is not None:
-            response = getattr(exc, "response", {})
-            if response.get("Error", {}).get("Code") in {"412", "PreconditionFailed"}:
+            response = getattr(exc, "response", None)
+            error = response.get("Error") if isinstance(response, dict) else None
+            metadata = (
+                response.get("ResponseMetadata") if isinstance(response, dict) else None
+            )
+            raw_code = error.get("Code") if isinstance(error, dict) else None
+            code = (
+                str(raw_code)
+                if type(raw_code) is int
+                else (raw_code if isinstance(raw_code, str) else None)
+            )
+            status = (
+                metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+            )
+            if code in {"412", "PreconditionFailed"} and (
+                status is None or (type(status) is int and status == 412)
+            ):
                 attempt.evidence.update(
                     physical_outcome="not_written", current_delta_bytes=0
                 )
         raise
 
 
-def put(recorder, client, key, receipt, *, submitting=None, **params):
-    with intent(recorder, key, receipt) as attempt:
-        if submitting is not None:
-            submitting()
-        response = client.put_object(**params)
-        if attempt is not None:
-            attempt.written(response)
-        return response, attempt
+def put(recorder, client, key, receipt, *, submitting=None, on_error=None, **params):
+    put_attempt = None
+    put_failed = False
+    duration_ms = 0
+    try:
+        with intent(recorder, key, receipt) as attempt:
+            put_attempt = attempt
+            if submitting is not None:
+                submitting()
+            started = time.monotonic()
+            try:
+                response = client.put_object(**params)
+            except BaseException:
+                duration_ms = max(0, round((time.monotonic() - started) * 1000))
+                put_failed = True
+                raise
+            if attempt is not None:
+                attempt.written(response)
+            return response, attempt
+    except BaseException as exc:
+        if put_failed and on_error is not None:
+            try:
+                on_error(put_attempt, exc, duration_ms)
+            except Exception:
+                try:
+                    log.warning("Media put error diagnostic callback failed")
+                except Exception:
+                    pass
+        raise

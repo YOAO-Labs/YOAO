@@ -193,20 +193,7 @@ class Target:
             raise error(self.purpose, "source_unavailable")
         if self._access is None and self._legacy_client is None:
             raise error(self.purpose, "binding_unproven")
-        if self._access is None and owned:
-            from app.services.storage import StorageService
-
-            try:
-                client = StorageService(
-                    client_config=self._legacy_client.meta.config
-                ).client
-            except BaseException as exc:
-                raise storage_access.mark_unsettled(exc)
-            try:
-                yield client
-            finally:
-                storage_access.close_registered(client)
-        elif self._access is None and single_attempt:
+        if self._access is None and single_attempt:
             from app.services.storage import StorageService
 
             config = Config(
@@ -216,6 +203,19 @@ class Target:
             )
             try:
                 client = StorageService(client_config=config).client
+            except BaseException as exc:
+                raise storage_access.mark_unsettled(exc)
+            try:
+                yield client
+            finally:
+                storage_access.close_registered(client)
+        elif self._access is None and owned:
+            from app.services.storage import StorageService
+
+            try:
+                client = StorageService(
+                    client_config=self._legacy_client.meta.config
+                ).client
             except BaseException as exc:
                 raise storage_access.mark_unsettled(exc)
             try:

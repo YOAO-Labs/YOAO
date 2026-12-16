@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +12,8 @@ import {
   shutdownFixtureTransport,
 } from "../../e2e/helpers/seed-owner-transport.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const currentFilePath = import.meta.url.startsWith("file:") ? fileURLToPath(import.meta.url) : null;
+const __dirname = currentFilePath ? dirname(currentFilePath) : process.cwd();
 const repoRoot = resolve(__dirname, "../../../..");
 const defaultOutDir = resolve(repoRoot, "test-results/video-bench");
 
@@ -236,7 +238,69 @@ function preciseFrameSummary(manifest) {
   ].join("\n");
 }
 
-async function runPreciseFrame(config, args, runId) {
+function sanitizeErrorText(value) {
+  const raw = value instanceof Error ? value.message : String(value);
+  return raw
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1***@")
+    .replace(/(Bearer\s+)\S+/gi, "$1[REDACTED]")
+    .replace(
+      /(\b(?:password|passwd|secret|token|access_key|secret_key|authorization)\b\s*[=:]\s*)[^\s,;'"&]+/gi,
+      "$1[REDACTED]",
+    );
+}
+
+export function formatErrorSummary(error, seen = new Set(), depth = 0) {
+  if (error === null || error === undefined) return String(error);
+  if (typeof error === "object") {
+    if (seen.has(error)) return "[Circular]";
+    seen.add(error);
+  }
+  const base =
+    error instanceof Error
+      ? error.name && error.name !== "Error"
+        ? `${error.name}: ${sanitizeErrorText(error.message)}`
+        : sanitizeErrorText(error.message)
+      : sanitizeErrorText(error);
+  const parts = [base];
+  if (error instanceof AggregateError && Array.isArray(error.errors) && depth < 5) {
+    const nested = error.errors
+      .map((item, index) => `[${index}] ${formatErrorSummary(item, seen, depth + 1)}`)
+      .join("; ");
+    if (nested) parts.push(`errors=[${nested}]`);
+  }
+  if (error instanceof Error && error.cause !== undefined && depth < 5) {
+    parts.push(`cause: ${formatErrorSummary(error.cause, seen, depth + 1)}`);
+  }
+  return parts.join(" | ");
+}
+
+export function reportStageError(stage, error, stderr = console.error) {
+  stderr(`video-bench [${stage}] failed: ${formatErrorSummary(error)}`);
+}
+
+export function reportFatalError(error, stderr = console.error) {
+  if (error instanceof AggregateError && Array.isArray(error.errors)) {
+    stderr(
+      `video-bench failed (${error.errors.length} errors): ${sanitizeErrorText(error.message)}`,
+    );
+    error.errors.forEach((item, index) => {
+      stderr(`  [${index}] ${formatErrorSummary(item)}`);
+    });
+    return;
+  }
+  stderr(`video-bench failed: ${formatErrorSummary(error)}`);
+}
+
+export async function runPreciseFrame(config, args, runId, deps = {}) {
+  const {
+    prepareSuite = prepareFixtureSuite,
+    seedTasks = seedPreciseFrameTasks,
+    runMeasurements = runPreciseFrameMeasurements,
+    sendSeedRequest = seedRequest,
+    shutdownTransport = shutdownFixtureTransport,
+    closeTransport = closeFixtureTransport,
+    stderr = console.error,
+  } = deps;
   const precise = config.preciseFrame;
   if (!precise) throw new Error("fixtures.json missing preciseFrame config");
   console.log(
@@ -259,33 +323,46 @@ async function runPreciseFrame(config, args, runId) {
   const scope = namespace ? { namespace, suite_id: randomUUID(), run_id: randomUUID() } : null;
   const errors = [];
   let measurement;
+  let stage = scope ? "prepare-suite" : "measure";
   try {
-    if (scope) await prepareFixtureSuite(scope.suite_id, "owned");
-    const measurementArgs = args.seed
-      ? { ...args, ...(await seedPreciseFrameTasks(precise, args, scope)) }
-      : args;
-    measurement = await runPreciseFrameMeasurements(precise, measurementArgs);
+    if (scope) {
+      stage = "prepare-suite";
+      await prepareSuite(scope.suite_id, "owned");
+    }
+    let measurementArgs = args;
+    if (args.seed) {
+      stage = "seed";
+      measurementArgs = { ...args, ...(await seedTasks(precise, args, scope)) };
+    }
+    stage = "measure";
+    measurement = await runMeasurements(precise, measurementArgs);
   } catch (error) {
     errors.push(error);
+    reportStageError(stage, error, stderr);
   } finally {
     if (namespace) {
       try {
-        await closeFixtureTransport();
+        await closeTransport();
       } catch (error) {
-        if (!errors.includes(error)) errors.push(error);
+        if (!errors.includes(error)) {
+          errors.push(error);
+          reportStageError("cleanup-transport-close", error, stderr);
+        }
       }
       try {
-        await seedRequest(args.baseUrl, "/api/v1/__test/seed/cleanup", {
+        await sendSeedRequest(args.baseUrl, "/api/v1/__test/seed/cleanup", {
           suite_id: scope.suite_id,
         });
-        await shutdownFixtureTransport(scope.suite_id);
+        await shutdownTransport(scope.suite_id);
       } catch (error) {
         errors.push(error);
+        reportStageError("cleanup", error, stderr);
       }
       try {
-        await closeFixtureTransport();
+        await closeTransport();
       } catch (error) {
         errors.push(error);
+        reportStageError("cleanup-transport-close", error, stderr);
       }
     }
   }
@@ -315,8 +392,8 @@ async function runPreciseFrame(config, args, runId) {
   }
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
+async function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
   const configPath = resolve(__dirname, "fixtures.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   const runId = new Date().toISOString().replace(/[:.]/g, "-");
@@ -376,7 +453,19 @@ async function main() {
   console.log(`wrote ${resolve(runDir, "manifest.json")}`);
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+export async function runCli(argv = process.argv.slice(2), { stderr = console.error } = {}) {
+  try {
+    await main(argv);
+  } catch (err) {
+    reportFatalError(err, stderr);
+    process.exitCode = 1;
+  }
+}
+
+const currentFile =
+  currentFilePath && existsSync(currentFilePath) ? realpathSync(currentFilePath) : null;
+const invokedFile =
+  process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : null;
+if (currentFile && invokedFile === currentFile) {
+  void runCli();
+}

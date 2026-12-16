@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import logging
 import os
 import re
 import secrets
@@ -652,7 +653,24 @@ def finish_authority(record):
         os.close(descriptor)
 
 
+def _configure_seed_cleanup_logging():
+    logger = logging.getLogger("anno-api.seed_cleanup")
+    logger.setLevel(logging.WARNING)
+    logger.propagate = False
+    if not any(
+        isinstance(handler, logging.StreamHandler) and handler.stream is sys.stderr
+        for handler in logger.handlers
+    ):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setLevel(logging.WARNING)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+        )
+        logger.addHandler(handler)
+
+
 async def serve_authority(ready_fd):
+    _configure_seed_cleanup_logging()
     if not (
         os.environ.get("AAP_PRIVATE_FIXTURE_RASTER_OWNER") or authority_native_mode()
     ):
@@ -1341,6 +1359,7 @@ async def serve_authority(ready_fd):
                                     backfill_image_router, prefix="/api/v1/__test"
                                 )
                                 state["app"], state["engine"] = app, engine
+                                _configure_seed_cleanup_logging()
                             import httpx
 
                             operation_failure = None
