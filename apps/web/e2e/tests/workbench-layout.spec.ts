@@ -48,7 +48,7 @@ const preciseSnapshot = (snapshot: WorkspaceSnapshot | undefined) =>
 async function rememberCanvas(page: Page, stageId: string) {
   const wrapper = panel(page, "canvas");
   const stage = page.getByTestId(stageId);
-  const media = stage.locator(".konvajs-content > canvas").first();
+  const media = stage.locator(".konvajs-content > canvas").last();
   await expect(media).toBeVisible({ timeout: 20_000 });
   const originalWrapper = await wrapper.elementHandle();
   const originalStage = await stage.elementHandle();
