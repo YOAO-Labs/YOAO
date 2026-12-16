@@ -585,3 +585,207 @@ it("uploads only the edited middle box and catches up with a full upload after a
   );
   gpu.pass.dispose();
 });
+
+it("uses the 64x64 compute spatial grid for cold picks, rebuilds only on scene changes, and honors invalidation and prepareViewport", async () => {
+  vi.stubGlobal("GPUBufferUsage", GPU_BUFFER_USAGE);
+  const packer = new IncrementalVectorScenePacker();
+  const dispatches: Array<{ entryPoint: string; wgs: number }> = [];
+  const copies: number[] = [];
+  let computeHitPickId = 0;
+  let mapCalls = 0;
+  const view = {} as GPUTextureView;
+
+  const createBuffer = (descriptor: GPUBufferDescriptor) =>
+    new TestBuffer(descriptor.size, () => {
+      mapCalls += 1;
+      return undefined;
+    });
+  const writeBuffer = (
+    target: TestBuffer,
+    offset: number,
+    data: ArrayBuffer | ArrayBufferView,
+    start = 0,
+    size?: number,
+  ) => {
+    const bytes =
+      data instanceof ArrayBuffer
+        ? new Uint8Array(data)
+        : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const length = size ?? bytes.length - start;
+    new Uint8Array(target.bytes).set(bytes.subarray(start, start + length), offset);
+  };
+
+  const device = {
+    createBuffer,
+    createTexture: () => ({ createView: () => view, destroy() {} }),
+    createShaderModule: () => ({}),
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createRenderPipeline: (descriptor: GPURenderPipelineDescriptor) => descriptor,
+    createComputePipeline: (descriptor: GPUComputePipelineDescriptor) => descriptor,
+    createBindGroup: (descriptor: GPUBindGroupDescriptor) => descriptor,
+    createCommandEncoder: () => ({
+      beginComputePass() {
+        let entryPoint = "";
+        return {
+          setPipeline(p: GPUComputePipelineDescriptor) {
+            entryPoint = p.compute.entryPoint ?? "";
+          },
+          setBindGroup() {},
+          dispatchWorkgroups(wgs: number) {
+            dispatches.push({ entryPoint, wgs });
+          },
+          end() {},
+        };
+      },
+      beginRenderPass() {
+        return {
+          setPipeline() {},
+          setBindGroup() {},
+          draw() {},
+          end() {},
+        };
+      },
+      copyBufferToBuffer(
+        _src: TestBuffer,
+        _so: number,
+        dst: TestBuffer,
+        dstOffset: number,
+        size: number,
+      ) {
+        copies.push(size);
+        new Uint32Array(dst.bytes, dstOffset, 1)[0] = computeHitPickId;
+      },
+      copyTextureToBuffer(_src: unknown, target: { buffer: TestBuffer }) {
+        new Uint32Array(target.buffer.bytes).fill(computeHitPickId);
+      },
+      finish: () => ({}),
+    }),
+    queue: { writeBuffer, submit: () => {} },
+  } as unknown as GPUDevice;
+
+  const runtime = new WorkbenchGpuRuntime({
+    coordinator: createWorkbenchMediaBudget({ deviceMemory: 8 }),
+  });
+  const session = {
+    root: tgpu.initFromDevice({ device }),
+    device,
+    generation: 1,
+    hasTimestampQuery: false,
+    adapterInfo: {
+      vendor: "",
+      architecture: "",
+      device: "",
+      description: "",
+      isFallbackAdapter: false,
+    },
+    preferredFormat: "rgba8unorm" as const,
+  };
+
+  const pass = new VectorMaskGpuPass(runtime, session);
+  const picker = new GpuR32UintPicker(runtime, session);
+  const packed1 = packer.packImageScene({ ...scene, visibleSortedUserBoxes: [box("first")] });
+  pass.syncScene({
+    masks: null,
+    vectors: packed1,
+    imageWidth: scene.imgW,
+    imageHeight: scene.imgH,
+  });
+  computeHitPickId = packed1.pickIdToAnnotationId.indexOf("first");
+
+  const firstHit = await picker.pickAtScreenPoint(pass, viewport, 640, 360);
+  expect(firstHit.annotationId).toBe("first");
+  expect(firstHit.source).toBe("r32uint-gpu");
+  expect(dispatches.map((d) => [d.entryPoint, d.wgs])).toEqual([
+    ["clearGridCounts", 1],
+    ["countGridCells", 1],
+    ["prefixSumGrid", 1],
+    ["scatterGridCells", 1],
+    ["pickPointGrid", 1],
+  ]);
+  expect(copies).toEqual([4]);
+
+  dispatches.length = 0;
+  picker.invalidateHoverCache();
+  const secondHit = await picker.pickAtScreenPoint(pass, { ...viewport, panX: 120 }, 700, 400);
+  expect(secondHit.annotationId).toBe("first");
+  expect(dispatches.map((d) => [d.entryPoint, d.wgs])).toEqual([["pickPointGrid", 1]]);
+
+  const mapsBeforeCancel = mapCalls;
+  const pendingCancel = picker.pickAtScreenPoint(pass, { ...viewport, panX: 150 }, 720, 420);
+  picker.invalidateHoverCache();
+  expect((await pendingCancel).annotationId).toBeNull();
+  expect(mapCalls).toBe(mapsBeforeCancel);
+
+  dispatches.length = 0;
+  const packed2 = packer.packImageScene({
+    ...scene,
+    visibleSortedUserBoxes: [box("first"), box("second", "blue", 0.4)],
+  });
+  pass.syncScene({
+    masks: null,
+    vectors: packed2,
+    imageWidth: scene.imgW,
+    imageHeight: scene.imgH,
+  });
+  computeHitPickId = packed2.pickIdToAnnotationId.indexOf("second");
+  const rebuiltHit = await picker.pickAtScreenPoint(pass, viewport, 800, 400);
+  expect(rebuiltHit.annotationId).toBe("second");
+  expect(dispatches.map((d) => d.entryPoint)).toEqual([
+    "clearGridCounts",
+    "countGridCells",
+    "prefixSumGrid",
+    "scatterGridCells",
+    "pickPointGrid",
+  ]);
+
+  dispatches.length = 0;
+  await picker.prepareViewport(pass, viewport);
+  const preparedHit = await picker.pickAtScreenPoint(pass, viewport, 800, 400);
+  expect(preparedHit.annotationId).toBe("second");
+  expect(dispatches).toHaveLength(0);
+
+  picker.dispose();
+  pass.dispose();
+  expect(runtime.getStatus(true).allocatedVramBytes).toBe(0);
+  runtime.dispose();
+});
+
+it("splits prepareColorOverlay and encodeColorOverlayIntoPass with exact viewport uniform layout", () => {
+  const gpu = gpuFixture();
+  const packer = new IncrementalVectorScenePacker();
+  gpu.pass.syncScene({
+    masks: null,
+    imageWidth: scene.imgW,
+    imageHeight: scene.imgH,
+    vectors: packer.packImageScene({ ...scene, visibleSortedUserBoxes: [box("merged")] }),
+  });
+
+  const enc = gpu.encoder();
+  expect(gpu.pass.prepareColorOverlay(viewport)).toBe(true);
+  const renderPass = enc.beginRenderPass({
+    colorAttachments: [{ view: gpu.view, loadOp: "clear", storeOp: "store" }],
+  });
+  gpu.pass.encodeColorOverlayIntoPass(renderPass, false);
+  renderPass.end();
+
+  expect(gpu.draws).toHaveLength(1);
+  const uniformBytes = getBoundData(gpu.draws[0], 0);
+  const f32 = new Float32Array(uniformBytes);
+  const u32 = new Uint32Array(uniformBytes);
+  expect(Array.from(f32.slice(0, 10))).toEqual([
+    Math.round(viewport.canvasWidth * viewport.dpr),
+    Math.round(viewport.canvasHeight * viewport.dpr),
+    viewport.panX * viewport.dpr,
+    viewport.panY * viewport.dpr,
+    Math.fround(viewport.scale * viewport.dpr),
+    viewport.dpr,
+    scene.imgW,
+    scene.imgH,
+    0,
+    0,
+  ]);
+  expect(u32[10]).toBe(0);
+  expect(u32[11]).toBeGreaterThanOrEqual(1);
+  gpu.pass.dispose();
+});

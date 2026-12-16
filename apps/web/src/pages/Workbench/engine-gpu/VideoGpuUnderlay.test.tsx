@@ -473,4 +473,48 @@ describe("GPU video presentation", () => {
     expect(view.getByTestId("workbench-video-gpu-underlay")).toBeVisible();
     expect(notifyPresented.mock.calls).toEqual([[presentation]]);
   });
+
+  it("sets retainFrame: false during active enhanced playback while keeping paused frames retained", async () => {
+    const base = props({ isPlaybackActive: true });
+    const enhanced = { ...base.mediaEnhance, gamma: 1.5 };
+    const input = { ...base, mediaEnhance: enhanced };
+    const view = render(<VideoGpuUnderlay {...input} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    expect(gpu.renderWebGpu).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        externalVideo: expect.objectContaining({ retainFrame: false }),
+      }),
+    );
+
+    gpu.renderWebGpu.mockClear();
+    const pausedVideo = input.videoEl!;
+    pausedVideo.currentTime = 1.0;
+    const pausedPresentation = {
+      requestId: 2,
+      frameIndex: 30,
+      source: "video-element" as const,
+      image: pausedVideo,
+      isCurrent: () => true,
+    };
+    view.rerender(
+      <VideoGpuUnderlay
+        {...input}
+        isPlaybackActive={false}
+        framePresentation={pausedPresentation}
+        getPausedNativeFrame={() => ({
+          frameIndex: 30,
+          mediaTime: 1.0,
+          video: pausedVideo,
+          ownerEpoch: 1,
+        })}
+      />,
+    );
+    expect(gpu.renderWebGpu).toHaveBeenCalled();
+    const calls = gpu.renderWebGpu.mock.calls;
+    const lastCall = calls[calls.length - 1]?.[0] as
+      | { externalVideo?: { retainFrame?: boolean } | null }
+      | undefined;
+    expect(lastCall?.externalVideo?.retainFrame).toBeUndefined();
+  });
 });

@@ -16,6 +16,8 @@ import {
 import { createWorkbenchMediaBudget } from "../stage/shared/workbenchMediaBudget";
 import {
   CLAHE_COMPUTE_AND_PRESENT_WGSL,
+  CLAHE_EXTERNAL_COMPUTE_AND_PRESENT_WGSL,
+  EXTERNAL_VIEWPORT_COMPOSITE_WGSL,
   RASTER_NORMALIZE_WGSL,
   TILE_COMPOSITE_WGSL,
   WebGpuClaheSurfaceRenderer,
@@ -372,6 +374,40 @@ describe("GpuTileAtlas slot caching, LRU eviction, and VRAM release", () => {
     expect(freed).toBe(512 * 512 * 4 * 4);
     expect(reportedVram).toBe(0);
 
+    atlas.dispose();
+  });
+
+  it("tracks atlas generation across uploads and evictions without re-uploading resident tiles", () => {
+    const env = createMockGpuEnvironment();
+    const atlas = new GpuTileAtlas({
+      device: env.mockDevice,
+      initialSlotSize: 256,
+      maxLayers: 4,
+    });
+    const img = document.createElement("canvas");
+    const tile = {
+      key: "z0:0:0",
+      image: img,
+      decodedWidth: 256,
+      decodedHeight: 256,
+      crop: { x: 0, y: 0, width: 256, height: 256 },
+      world: { x: 0, y: 0, width: 256, height: 256 },
+    };
+
+    expect(atlas.generation).toBe(0);
+    expect(atlas.ensureTileLayer("scene-a", tile)).toBe(0);
+    const afterFirstUpload = atlas.generation;
+    expect(afterFirstUpload).toBeGreaterThan(0);
+
+    atlas.beginFrame();
+    expect(atlas.ensureTileLayer("scene-a", tile)).toBe(0);
+    expect(atlas.generation).toBe(afterFirstUpload);
+    expect(env.mockDevice.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+
+    atlas.beginFrame();
+    atlas.evictToBytes(1);
+    expect(atlas.generation).toBeGreaterThan(afterFirstUpload);
+    expect(atlas.residentTileCount).toBe(0);
     atlas.dispose();
   });
 });
@@ -1610,5 +1646,322 @@ describe("PR-4 3D quantized octree LOD, frustum/SSE priority, and cuboidFitCompu
     void GpuCuboidFitCompute;
     runtime.dispose();
     coordinator.dispose();
+  });
+});
+
+describe("Direct external-video CLAHE and merged panning overlay pass", () => {
+  it("runs non-retained external-video CLAHE directly with 32x32 histogram workgroups and zero baseTex allocation", async () => {
+    expect(CLAHE_EXTERNAL_COMPUTE_AND_PRESENT_WGSL).toContain("texture_external");
+    expect(EXTERNAL_VIEWPORT_COMPOSITE_WGSL).toContain("texture_external");
+
+    class MockVideoFrame {
+      readonly close = vi.fn();
+    }
+    const prevVideoFrame = (globalThis as { VideoFrame?: unknown }).VideoFrame;
+    (globalThis as { VideoFrame?: unknown }).VideoFrame = MockVideoFrame;
+
+    const env = createMockGpuEnvironment();
+    const createdTextureLabels: string[] = [];
+    const computeDispatches: [number, number, number][] = [];
+    const renderPassCount = { count: 0 };
+    const createTexture = vi.fn((desc: GPUTextureDescriptor) => {
+      if (desc.label) createdTextureLabels.push(desc.label);
+      return {
+        usage: desc.usage,
+        createView: () => ({ label: desc.label }),
+        destroy: vi.fn(),
+      };
+    });
+    const device = {
+      ...env.mockDevice,
+      createTexture,
+      createBindGroup: vi.fn((desc: GPUBindGroupDescriptor) => desc),
+      importExternalTexture: vi.fn(() => ({ kind: "external-tex" })),
+      createBuffer: (desc: GPUBufferDescriptor) => ({
+        size: desc.size,
+        destroy: vi.fn(),
+        mapAsync: async () => undefined,
+        getMappedRange: () => new ArrayBuffer(desc.size),
+        unmap: vi.fn(),
+      }),
+      createSampler: vi.fn(() => ({})),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createComputePipeline: vi.fn(() => ({})),
+      createCommandEncoder: () => ({
+        beginComputePass: () => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          dispatchWorkgroups: (x: number, y = 1, z = 1) => computeDispatches.push([x, y, z]),
+          end: vi.fn(),
+        }),
+        beginRenderPass: () => {
+          renderPassCount.count += 1;
+          return { setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), end: vi.fn() };
+        },
+        copyTextureToBuffer: vi.fn(),
+        finish: vi.fn(() => ({})),
+      }),
+    } as unknown as GPUDevice;
+
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: async () => ({ ...env.mockAdapter, requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+    const session = await runtime.acquireSession();
+    if (!session) throw new Error("Expected a WebGPU test session");
+    const canvas = document.createElement("canvas");
+    const surfaceTexture = createTexture({ size: [1920, 1080], format: "rgba8unorm", usage: 0 });
+    vi.spyOn(canvas, "getContext").mockReturnValue({
+      configure: vi.fn(),
+      getCurrentTexture: () => surfaceTexture,
+    } as unknown as GPUCanvasContext);
+
+    const renderer = new WebGpuClaheSurfaceRenderer(runtime, session, canvas);
+    try {
+      const vramBefore = runtime.getStatus(true).allocatedVramBytes;
+      const vf = new MockVideoFrame();
+      const claheOn = {
+        brightness: 0,
+        contrast: 1,
+        gamma: 1,
+        invert: false,
+        clahe: { enabled: true, clipLimit: 2.5, tilesX: 8, tilesY: 8 },
+        rawCssFilter: "",
+      };
+
+      expect(
+        renderer.renderFrame({
+          sourceIdentity: "video-1080",
+          viewport: { canvasWidth: 1920, canvasHeight: 1080, dpr: 1, panX: 0, panY: 0, scale: 1 },
+          baseImage: null,
+          externalVideo: {
+            source: vf as unknown as VideoFrame,
+            width: 1920,
+            height: 1080,
+            frameToken: 1,
+            closeSourceAfterSubmit: true,
+          },
+          imageWidth: 1920,
+          imageHeight: 1080,
+          tiles: [],
+          smoothing: true,
+          enhanceParams: claheOn,
+        }),
+      ).toBe(true);
+
+      expect(vf.close).toHaveBeenCalledTimes(1);
+      expect(runtime.getStatus(true).allocatedVramBytes).toBe(vramBefore);
+      expect(createdTextureLabels).not.toContain("workbench-gpu-video-external-base");
+      expect(createdTextureLabels).not.toContain("workbench-gpu-viewport-rgba");
+      expect(computeDispatches).toEqual([
+        [Math.ceil(1920 / 32), Math.ceil(1080 / 32), 1],
+        [64, 1, 1],
+      ]);
+      expect(renderPassCount.count).toBe(1);
+      expect(await renderer.readbackLastFrameRgba()).toBeNull();
+
+      const liveVideoEl = { videoWidth: 3840, videoHeight: 2160 } as HTMLVideoElement;
+      expect(
+        renderer.renderFrame({
+          sourceIdentity: "video-4k-live",
+          viewport: { canvasWidth: 1280, canvasHeight: 720, dpr: 1, panX: 16, panY: 8, scale: 0.3 },
+          baseImage: null,
+          externalVideo: {
+            source: liveVideoEl,
+            width: 3840,
+            height: 2160,
+            frameToken: 2,
+            retainFrame: false,
+          },
+          imageWidth: 3840,
+          imageHeight: 2160,
+          tiles: [],
+          smoothing: true,
+          enhanceParams: claheOn,
+        }),
+      ).toBe(true);
+      expect(createdTextureLabels).not.toContain("workbench-gpu-video-external-base");
+      expect(createdTextureLabels).toContain("workbench-gpu-viewport-rgba");
+      expect(await renderer.readbackLastFrameRgba()).toMatchObject({ width: 1280, height: 720 });
+    } finally {
+      renderer.dispose();
+      runtime.dispose();
+      coordinator.dispose();
+      (globalThis as { VideoFrame?: unknown }).VideoFrame = prevVideoFrame;
+    }
+  });
+
+  it("merges vector overlay into the present render pass and skips redundant quad uploads while panning", async () => {
+    const env = createMockGpuEnvironment();
+    let renderPassOpens = 0;
+    const drawCounts: number[] = [];
+    const quadWrites: number[] = [];
+    const createBindGroup = vi.fn((desc: GPUBindGroupDescriptor) => desc);
+    const writeBuffer = vi.fn(
+      (buf: GPUBuffer, _offset: number, _data: unknown, _s?: number, size?: number) => {
+        if ((buf as { label?: string }).label === "quad") {
+          quadWrites.push(size ?? 0);
+        }
+      },
+    );
+    const device = {
+      ...env.mockDevice,
+      queue: { ...env.mockDevice.queue, writeBuffer },
+      createTexture: vi.fn((desc: GPUTextureDescriptor) => ({
+        usage: desc.usage,
+        createView: () => ({ desc }),
+        destroy: vi.fn(),
+      })),
+      createBindGroup,
+      createBuffer: (desc: GPUBufferDescriptor) => ({
+        size: desc.size,
+        label: desc.size >= 48 * 49 ? "quad" : undefined,
+        destroy: vi.fn(),
+        mapAsync: async () => undefined,
+        getMappedRange: () => new ArrayBuffer(desc.size),
+        unmap: vi.fn(),
+      }),
+      createSampler: vi.fn(() => ({})),
+      createShaderModule: vi.fn(() => ({})),
+      createBindGroupLayout: vi.fn(() => ({})),
+      createPipelineLayout: vi.fn(() => ({})),
+      createRenderPipeline: vi.fn(() => ({})),
+      createComputePipeline: vi.fn(() => ({})),
+      createRenderBundleEncoder: vi.fn(() => ({
+        setPipeline: vi.fn(),
+        setBindGroup: vi.fn(),
+        setVertexBuffer: vi.fn(),
+        draw: vi.fn(),
+        finish: vi.fn(() => ({})),
+      })),
+      createCommandEncoder: () => ({
+        beginComputePass: () => ({
+          setPipeline: vi.fn(),
+          setBindGroup: vi.fn(),
+          dispatchWorkgroups: vi.fn(),
+          end: vi.fn(),
+        }),
+        beginRenderPass: () => {
+          renderPassOpens += 1;
+          return {
+            setPipeline: vi.fn(),
+            setBindGroup: vi.fn(),
+            setVertexBuffer: vi.fn(),
+            executeBundles: vi.fn(),
+            draw: (v: number) => drawCounts.push(v),
+            end: vi.fn(),
+          };
+        },
+        finish: vi.fn(() => ({})),
+      }),
+    } as unknown as GPUDevice;
+
+    const coordinator = createWorkbenchMediaBudget({ deviceMemory: 8 });
+    const runtime = new WorkbenchGpuRuntime({
+      coordinator,
+      gpu: {
+        requestAdapter: async () => ({ ...env.mockAdapter, requestDevice: async () => device }),
+        getPreferredCanvasFormat: () => "rgba8unorm",
+      },
+    });
+    const session = await runtime.acquireSession();
+    if (!session) throw new Error("Expected a WebGPU test session");
+
+    const canvas = document.createElement("canvas");
+    const surfaceTexture = device.createTexture({
+      size: [640, 480],
+      format: "rgba8unorm",
+      usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT,
+    });
+    vi.spyOn(canvas, "getContext").mockReturnValue({
+      configure: vi.fn(),
+      getCurrentTexture: () => surfaceTexture,
+    } as unknown as GPUCanvasContext);
+
+    const renderer = new WebGpuClaheSurfaceRenderer(runtime, session, canvas);
+    const vecPass = new VectorMaskGpuPass(runtime, session);
+    const packer = new IncrementalVectorScenePacker();
+    const vectors = packer.packImageScene({
+      imgW: 512,
+      imgH: 512,
+      visual: DEFAULT_ANNOTATION_VISUAL,
+      fadedOpacity: 0.3,
+      objectColorState: { mode: "class", seed: 1 },
+      aiBoxes: [],
+      visibleSortedUserBoxes: [
+        { id: "b1", cls: "car", source: "manual", conf: 1, x: 0.1, y: 0.1, w: 0.3, h: 0.3 },
+      ],
+      excludedIds: new Set(),
+    });
+    vecPass.syncScene({ masks: null, vectors, imageWidth: 512, imageHeight: 512 });
+
+    const tileCanvas = document.createElement("canvas");
+    tileCanvas.width = tileCanvas.height = 512;
+    const tiles: GpuTileDrawEntry[] = [
+      {
+        key: "t0",
+        image: tileCanvas,
+        decodedWidth: 512,
+        decodedHeight: 512,
+        crop: { x: 0, y: 0, width: 512, height: 512 },
+        world: { x: 0, y: 0, width: 512, height: 512 },
+      },
+    ];
+    const baseReq = {
+      sourceIdentity: "pan-scene",
+      baseImage: null,
+      imageWidth: 512,
+      imageHeight: 512,
+      tiles,
+      smoothing: true,
+      enhanceParams: {
+        brightness: 0,
+        contrast: 1,
+        gamma: 1,
+        invert: false,
+        clahe: DEFAULT_CLAHE_PARAMS,
+        rawCssFilter: "",
+      },
+      vectorMaskOverlay: vecPass,
+    };
+
+    try {
+      quadWrites.length = 0;
+      expect(
+        renderer.renderFrame({
+          ...baseReq,
+          viewport: { canvasWidth: 640, canvasHeight: 480, dpr: 1, panX: 0, panY: 0, scale: 1 },
+        }),
+      ).toBe(true);
+      expect(renderPassOpens).toBe(2);
+      expect(drawCounts).toEqual([6, 3, 6]);
+      expect(quadWrites.length).toBe(1);
+
+      const bindGroupsAfterFirstFrame = createBindGroup.mock.calls.length;
+      renderPassOpens = 0;
+      quadWrites.length = 0;
+
+      expect(
+        renderer.renderFrame({
+          ...baseReq,
+          viewport: { canvasWidth: 640, canvasHeight: 480, dpr: 1, panX: 25, panY: -10, scale: 1 },
+        }),
+      ).toBe(true);
+      expect(renderPassOpens).toBe(2);
+      expect(quadWrites.length).toBe(0);
+      expect(createBindGroup.mock.calls.length).toBe(bindGroupsAfterFirstFrame);
+    } finally {
+      vecPass.dispose();
+      renderer.dispose();
+      runtime.dispose();
+      coordinator.dispose();
+    }
   });
 });

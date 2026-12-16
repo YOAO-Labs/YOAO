@@ -72,6 +72,9 @@ export class GpuR32UintPicker {
   } | null = null;
 
   private inFlight: Promise<GpuPickQueryResult> | null = null;
+  private inFlightKind: "map" | "point" | null = null;
+  private yieldChannel: MessageChannel | null = null;
+  private yieldResolve: (() => void) | null = null;
   private latestHoverResult: {
     cssX: number;
     cssY: number;
@@ -206,7 +209,7 @@ export class GpuR32UintPicker {
   }
 
   async prepareViewport(pass: VectorMaskGpuPass, viewport: GpuViewportTransform): Promise<void> {
-    if (this.disposed || this.inFlight || !pass.hasDrawablePrimitives()) return;
+    if (this.disposed || this.inFlightKind === "map" || !pass.hasDrawablePrimitives()) return;
     await this.queryViewport(pass, viewport, null);
   }
 
@@ -264,8 +267,12 @@ export class GpuR32UintPicker {
       return this.finishPick(pass, point, this.readMapId(viewport, point.cssX, point.cssY));
     }
 
-    const job = this.readbackPick(context, viewport, point);
+    const usePointCompute = point !== null && pass.supportsComputePick();
+    const job = usePointCompute
+      ? this.readbackComputePoint(context, viewport, point)
+      : this.readbackPick(context, viewport, point);
     this.inFlight = job;
+    this.inFlightKind = usePointCompute ? "point" : "map";
     try {
       return await job;
     } catch (error) {
@@ -273,6 +280,57 @@ export class GpuR32UintPicker {
       throw error;
     } finally {
       this.inFlight = null;
+      this.inFlightKind = null;
+    }
+  }
+
+  private yieldToGpuFlush(): Promise<void> {
+    if (typeof MessageChannel !== "function") return Promise.resolve();
+    if (!this.yieldChannel) {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        const resolve = this.yieldResolve;
+        this.yieldResolve = null;
+        resolve?.();
+      };
+      this.yieldChannel = channel;
+    }
+    return new Promise((resolve) => {
+      this.yieldResolve = resolve;
+      this.yieldChannel!.port2.postMessage(null);
+    });
+  }
+
+  private async readbackComputePoint(
+    context: PickContext,
+    viewport: GpuViewportTransform,
+    point: PickPoint,
+  ): Promise<GpuPickQueryResult> {
+    const { pass } = context;
+    const enc = this.device.createCommandEncoder();
+    const encoded = pass.encodeComputePointPickPass(
+      enc,
+      viewport,
+      point.cssX,
+      point.cssY,
+      this.readbackBuf1x1,
+    );
+    if (!encoded) {
+      return this.readbackPick(context, viewport, point);
+    }
+    this.device.queue.submit([enc.finish()]);
+    const yieldDeadline = performance.now() + 0.4;
+    for (let hops = 0; hops < 24 && performance.now() < yieldDeadline; hops += 1) {
+      await this.yieldToGpuFlush();
+      if (this.disposed || !this.isCurrent(context)) return NO_GPU_PICK;
+    }
+    await this.readbackBuf1x1.mapAsync(GPU_MAP_MODE.READ);
+    try {
+      if (this.disposed || !this.isCurrent(context)) return NO_GPU_PICK;
+      const rawPickId = new Uint32Array(this.readbackBuf1x1.getMappedRange(0, 4))[0] ?? 0;
+      return this.finishPick(pass, point, rawPickId);
+    } finally {
+      this.readbackBuf1x1.unmap();
     }
   }
 
@@ -435,6 +493,15 @@ export class GpuR32UintPicker {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.yieldChannel) {
+      this.yieldChannel.port1.onmessage = null;
+      this.yieldChannel.port1.close();
+      this.yieldChannel.port2.close();
+      this.yieldChannel = null;
+    }
+    const pendingYield = this.yieldResolve;
+    this.yieldResolve = null;
+    pendingYield?.();
     this.invalidateHoverCache();
     this.pickColorTex1x1.destroy();
     this.pickDepthTex1x1.destroy();

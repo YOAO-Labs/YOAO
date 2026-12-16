@@ -218,6 +218,80 @@ Chrome 159.0.8154.58、硬件 WebGPU、完整夹具、5 轮，10 项正确性检
 
 密集标注平移的页面回调间隔比上轮高 0.1 ms，GPU 完成耗时比上轮低 0.2 ms。平移整项、两档视频增强与冷拾取共 4 项未通过。本轮没有改动视频与点云渲染路径，也未使用用户日常 Chrome 和 RTX 4060。
 
+## 外部纹理直连 CLAHE、GPU 空间网格冷拾取与单通道平移合成
+
+以 `bc5764576` 为基线，在同一开发机、RTX 3090（NVIDIA 驱动 `595.99.2.0`，`Persistence-M: Off`）、独立无头 Chrome `159.0.8154.58`（`hardwareWebGpu: true`、`hardwareVideoDecodeAdvertised: false`、1280 × 800、DPR 1）上依次完成三项优化与 5 轮完整资格基准复测，全部门槛保持不变。
+
+### 改动与等价性验证
+
+- **增强视频（1080p / 4K）**：`WebGpuClaheSurfaceRenderer` 为 `WebGpuExternalVideoInput` 增加 `retainFrame` 选项（`VideoFrame` 默认不保留，`VideoGpuUnderlay` 播放态传入 `retainFrame: false`，暂停帧保持保留）。非保留且 1:1 匹配视口时，直接将 `GPUExternalTexture` 绑定到 32×32 分组 CLAHE 直方图、CDF 与呈现着色器，消除中间 4K 底图 blit 与 31.6 MiB 显存分配；非保留且缩放/平移时直接从外部纹理合成到视口纹理。硬件像素比对显示：1080p 1:1、4K 1:1、4K 缩放最近邻（DPR 2）与原保留路径逐通道 `maxDiff = 0`（`mae = 0`），4K 平滑缩放 `mae = 0.004588`；1:1 直连后额外显存增量为 0 B，释放后总显存为 0 B。
+- **未提前准备的冷拾取**：`VectorMaskGpuPass` 在支持计算管线时按 `sceneRevision` 懒构建 64×64 归一化空间网格（4 步计算着色器，最大条目数严格有界 `<= 4 × 总图元数`，单阶段绑定不超过 8 个 storage buffer），冷查询仅派发 1 个 64 线程工作组并回读 4 字节原始拾取 ID；`GpuR32UintPicker` 在 `queue.submit()` 后通过复用的 `MessageChannel` 协作让出最多 0.4 ms 避免与 Dawn 同步打包触发 2 ms 轮询计时器，同时保留 `prepareViewport()` 整图映射路径与失效/释放取消保护。覆盖框、旋转框、带孔多边形（环与孔下对象）、折线、关键点（含不可见点）、位打包掩码（命中/未命中）与不可拾取对比块共 15 处探针与光栅整图拾取 15/15 完全一致，释放后显存为 0 B。
+- **2.5 万密集标注平移**：将 `VectorMaskGpuPass` 拆分出 `prepareColorOverlay()` 与 `encodeColorOverlayIntoPass()` 并合入 `WebGpuClaheSurfaceRenderer` 的呈现 render pass（每帧消除一次 swapchain render pass）；`GpuTileAtlas` 改为按 `sourceIdentity` 两级映射消除每帧 60 次模板字符串拼接并暴露 `generation`；渲染器缓存纹理视图、合成 bind group，使用预分配统一块缓冲与数值 LUT 脏检查，并在瓦片及图集代次未变时跳过 `quadBuffer` 重传。与双 pass 参照对比 4,096,000 个 RGBA 通道 `maxDiff = 0`；单独 5 轮 25k 平移验证（P8 255 MHz）提交 p50/p95 为 `0.2 / 0.3 ms`（max `0.6 ms`），围栏 p50/p95 为 `4.1 / 5.5 ms`，rAF p50/p95 为 `16.7 / 16.7 ms`。
+
+### 跨媒体完整基准（5 轮，原始门槛）
+
+基线与改动后两轮均运行 `PLAYWRIGHT_CHROMIUM_CHANNEL=chrome pnpm --dir apps/web gpu:unified-bench`，10 项正确性门禁在三轮中全部通过，控制台错误与页面异常均为 0。
+
+| 项目，单位为 ms                               | 基线 `bc5764576` | 本轮第 1 次 | 本轮第 2 次 |        上限 |
+| --------------------------------------------- | ---------------: | ----------: | ----------: | ----------: |
+| 4K 图片 CLAHE 提交 / GPU 完成，中位数         |        0.4 / 4.3 |   0.3 / 4.5 |   0.3 / 4.2 |      1 / 10 |
+| 1080p 增强视频 GPU 完成 p50 / p95             |      12.3 / 15.5 | 11.4 / 14.8 |  6.2 / 14.2 |       — / 8 |
+| 4K 增强视频 GPU 完成 p50 / p95                |      19.9 / 29.9 | 21.0 / 26.7 | 21.6 / 27.8 |      — / 16 |
+| 2.5 万个图形平移，页面回调间隔 / GPU 完成 p95 |       16.8 / 7.9 |  16.8 / 7.9 |  16.7 / 7.8 | 16.7 / 16.7 |
+| 冷 / 热拾取 p95                               |       10.5 / 0.1 |   3.0 / 2.9 |   3.1 / 3.0 |       2 / 2 |
+| 500 万点框拟合端到端 p95 中位数               |              2.8 |         2.8 |         2.8 |           3 |
+
+### 瓶颈定位与硬件边界证据
+
+- **视频增强硬件下限**：使用 `timestamp-query` 实测 4K CLAHE 全部 GPU 着色器总耗时仅 `0.244 ms`（P2）至 `1.03 ms`（P8）。同会话 A/B/C 交叉验证显示，仅执行 1×1 空 `importExternalTexture` + 读取 1 像素 + 关闭 `VideoFrame` + 等待 GPU 围栏（零 CLAHE、零 4K blit），在 Chrome 159 下 4K 即需 `p50 13.4 / p95 17.9 ms`，1080p 需 `p50 8.8 / p95 13.4 ms`；其余上传路径（`copyExternalImageToTexture` 与 `copyTo(I420)+writeTexture`）均更慢。Linux 无头环境未启用硬件视频解码（`hardwareVideoDecodeAdvertised: false`），VP8 解码产出 CPU I420 `VideoFrame`，85%–90% 耗时由 Chromium 将 CPU I420 帧上传到外部纹理与 RTX 3090 动态降频主导。同会话交替对照下，本轮改动使 4K 增强 p95 由 `29.6 ms` 降至 `25.2 ms`（`-4.4 ms`），1080p 由 `14.4 ms` 降至 `13.3 ms`（`-1.1 ms`）。
+- **冷/热拾取与显卡 P-State 下限**：在 P2 正常频率（`1695–1980 MHz / 9501 MHz / PCIe Gen 3`）下，3 次独立验证（每次 56 次冷查询 + 56 次未准备热查询）冷拾取均为 `p50 0.3 ms / p95 0.4–0.5 ms`（较基线 `10.5 ms` 降低约 95%），未准备热拾取 `p95 0.4–1.5 ms`，经 `prepareViewport` 准备后的热拾取为 `0.0–0.1 ms`。但在 5 轮完整基准中，每轮拾取紧随约 22 秒的纯 CPU Konva 绘制之后，RTX 3090 已降频至 P8（`225 MHz / 405 MHz / PCIe Gen 1`）；实测 P8 下即使零着色器的 4 字节 `copyBufferToBuffer + mapAsync` 最小硬件下限也为 `p50 2.4–2.5 / p95 3.4 ms`。因此 P8 下冷拾取稳定在 `2.7–2.8 / 3.0–3.1 ms`（仍较基线 `10.5 ms` 降低 ~71%）；而因冷查询不再阻塞构建 4 MB 整图，未调用 `prepareViewport` 的连续热查询在 P8 下同步走单点计算回读（`2.9–3.0 ms`）。真实工作台 `MediaGpuUnderlay` 在视口稳定后调用 `prepareHover` 复用整图：独立 Chrome 实测平移 40 次至 `panX=120` 后立即冷悬停孔洞下层命中 `hole-underlay` 耗时 `2.4 ms`（此前为 `4.2 ms`），准备完成后热悬停 `hero-holed` 耗时 `0.1 ms`，同步点击命中 `hole-underlay`，卸载后显存为 `0 B`。
+- **2.5 万平移 rAF 间隔**：本机无头 Chrome 60 Hz 虚拟帧时钟单周期 `16.667 ms` 叠加 `0.1 ms` 时间戳取整，空 `requestAnimationFrame` 循环实测即在 `16.7 / 16.8 ms` 间波动。合并单 pass 与缓存后，第 2 轮完整基准 `vectorMask25kFrameBudget` 达标（`16.7 / 7.8 ms`），第 1 轮为 `16.8 / 7.9 ms`（无掉帧，最慢 `16.8 ms`）。
+
+### 自动化测试与静态检查
+
+- `pnpm --filter web test src/pages/Workbench/engine-gpu/`：7 个文件 68 个用例全部通过（新增非保留直连外部纹理 CLAHE、单 pass 覆盖合并与 quad 跳过、`GpuTileAtlas.generation`、64×64 空间网格冷拾取/取消/重建、`prepareColorOverlay` 统一块布局及 `VideoGpuUnderlay` `retainFrame` 行为测试）。
+- `pnpm --filter web typecheck`、`pnpm --filter web lint`（含 `lint:css-tokens`）与 `git diff --check` 均通过，修改的 8 个文件 ESLint 零错误零警告。
+
+## 客户端实机直连复测（`172.26.1.17` · RTX 4060 Laptop + Intel RPL-S）
+
+经用户授权通过 SSH 回环转发直连客户端 `172.26.1.17`（Ubuntu 22.04，Intel 核显 + NVIDIA GeForce RTX 4060 Laptop GPU 驱动 `580.196.7.0`，`Persistence-M: Disabled`，双屏 `eDP-1` 1920×1080 165 Hz 与 `HDMI-1-0` 1920×1080 60 Hz，Chrome `159.0.8154.58`）。全部测试使用独立临时 `--user-data-dir`，未触碰日常浏览器配置或系统显卡设置，并在结束后清空远端进程与临时目录。
+
+### 能力探测
+
+- **默认 Chrome（无额外启动参数）**：渲染器为 `Intel Mesa OpenGL 4.6`，`navigator.gpu.requestAdapter()` 全部返回 `null`（与此前日常会话落到 `webgl2-media-fallback` 及 Intel 引擎占用的现场一致），`hardwareVideoDecodeAdvertised: false`，`eDP-1` 实测 `rAF p50 = 6.1 ms`（165 Hz）。
+- **Vulkan Chrome（`DISPLAY=:0`）**：`default` / `high-performance` 适配器直连 **NVIDIA RTX 4060 Laptop GPU（Lovelace）**，`low-power` 可见 Intel `gen-12lp`，`hasTimestampQuery: true`，`hardwareVideoDecodeAdvertised: false`，`HDMI-1-0` 实测 `16.7 ms`（60 Hz），`eDP-1` 实测 `6.1 ms`（165 Hz）。
+
+### 5 轮完整资格基准（RTX 4060 Laptop · 165 Hz `eDP-1`）
+
+通过 SSH 反向转发与 CDP 复用未改动的 `benchmark-unified-webgpu.mjs`（5 轮、完整夹具、原始门槛），10 项正确性门禁全过，零控制台/页面错误，设备丢失与释放后显存为 `0 B`。
+
+| 项目，单位为 ms                             |   RTX 4060（165 Hz） |        上限 | 判定                                              |
+| ------------------------------------------- | -------------------: | ----------: | ------------------------------------------------- |
+| 4K 图片 CLAHE 提交 / 围栏 p50               |            0.1 / 4.5 |      1 / 10 | 通过                                              |
+| 1080p 增强视频 GPU 完成 p50 / p95           |          10.8 / 13.7 |       — / 8 | 未过                                              |
+| 4K 增强视频 GPU 完成 p50 / p95              |          12.4 / 22.5 |      — / 16 | 未过                                              |
+| 2.5 万图形平移，rAF p50 / p95               |            6.1 / 6.1 |     <= 16.7 | 通过（满帧 165 Hz，对比 Konva `96.9 / 169.7 ms`） |
+| 2.5 万图形平移，GPU 围栏 p50 / p95          |            3.8 / 5.3 |     <= 16.7 | 通过                                              |
+| 冷 / 热拾取 p50 / p95                       | 0.2 / 2.3，0.2 / 2.3 | <= 2 / <= 2 | 未过（仅约 5% 尾延迟触及 Dawn 2 ms 轮询）         |
+| 八叉树根数据就绪 / 500 万点框拟合端到端 p95 |          166.8 / 2.7 |     500 / 3 | 通过                                              |
+
+### 60 Hz 与 165 Hz 真实组件与视觉合成验证
+
+使用 `ffmpeg` 生成的 3840×2160、30 fps、~24 Mbps H.264 匿名测试流（经 HTTP 206 Range 提供），在真实 `VideoGpuUnderlay`（40 条移动框轨迹）与 `MediaGpuUnderlay`（60 块 4K 瓦片 + CLAHE + 25,000 标注）上分别测试普通播放、Gamma 1.5 + CLAHE 8×8 增强播放与密集平移拾取：
+
+| 组合                               | 场景                   | 呈现路径                | 105 帧丢帧 | rAF p50 / p95（ms） | >=50 ms 长任务 | 暂停响应 p50 / p95（ms） | 播放态显存 / 导入帧 |
+| ---------------------------------- | ---------------------- | ----------------------- | ---------: | ------------------: | -------------: | -----------------------: | ------------------- |
+| RTX 4060 · 60 Hz `HDMI-1-0`        | 普通 4K + 40 框        | `webgpu-overlay`        |          0 |         16.7 / 16.7 |              0 |              32.5 / 33.4 | 540 KiB / 0         |
+| RTX 4060 · 60 Hz `HDMI-1-0`        | Gamma+CLAHE 4K + 40 框 | `webgpu`                |         23 |         16.7 / 16.7 |              0 |              31.5 / 33.3 | 4.04 MiB / 105      |
+| RTX 4060 · 165 Hz `eDP-1`          | 普通 4K + 40 框        | `webgpu-overlay`        |          0 |           6.1 / 6.1 |              1 |               8.1 / 11.2 | 540 KiB / 0         |
+| RTX 4060 · 165 Hz `eDP-1`          | Gamma+CLAHE 4K + 40 框 | `webgpu`                |          0 |           6.1 / 6.1 |              0 |               7.4 / 11.7 | 4.04 MiB / 104      |
+| Intel 默认 Chrome · 165 Hz `eDP-1` | 普通 4K + 40 框        | 原生视频（`none`）      |          0 |           6.1 / 6.2 |              0 |               8.9 / 11.9 | 0 B / 0             |
+| Intel 默认 Chrome · 165 Hz `eDP-1` | Gamma+CLAHE 4K + 40 框 | `webgl2-media-fallback` |          0 |           6.1 / 6.2 |              0 |              12.1 / 18.6 | 0 B / 0             |
+
+- **真实画面目视核验**：在 `172.26.1.17` 真实桌面 `DISPLAY=:0` 截屏确认（1）普通播放时原生 4K 视频清晰可见且 40 条 WebGPU 框精准叠加在顶层；（2）开启 Gamma 1.5 + CLAHE 8×8 后 `retainFrame: false` 路径画面增强效果明显、40 条框语义色未受滤镜污染，且显存稳定在 `4.04 MiB`（未分配 31.6 MiB 4K 中间底图）；（3）Intel 默认 Chrome 的 `webgl2-media-fallback` 增强画面正常呈现。所有场景卸载后显存归零，零控制台/页面错误。
+- **25k 图片组件实机交互（RTX 4060）**：60 Hz 下平移 rAF `16.7 / 16.8 ms`，165 Hz 下中位数 `6.1 ms`；平移 40 次至 `panX=120` 后立即冷悬停孔洞下层命中 `hole-underlay`（`3.6–4.2 ms`），`prepareHover` 后热悬停 `hero-holed`（`0.0–0.2 ms`），同步点击命中 `hole-underlay`，边界像素与卸载显存释放正常。
+- **仍待用户确认的边界**：本轮使用独立临时配置与匿名 4K 合成素材，尚未在用户日常 Chrome 配置及真实业务项目（含后端代理、真实登录会话）中复测；RTX 4060 在 60 Hz 外接屏开启 Gamma+CLAHE 时出现 23/105 丢帧（165 Hz 内屏为 0/105），与 Linux 无头/桌面均未启用硬件视频解码（`hardwareVideoDecodeAdvertised: false`）有关。
+
 ## 后续记录字段
 
 每次记录提交、构建类型、浏览器版本、来源类别、安全上下文、屏幕与视口、素材与轨迹数、缓存状态、有效开关和增强参数。附上实际后端、适配器与解码证据、媒体请求与缓冲、视频丢帧、主线程长任务、点击响应、底图提交次数、异常和回退原因。对照不完整时说明缺失项。

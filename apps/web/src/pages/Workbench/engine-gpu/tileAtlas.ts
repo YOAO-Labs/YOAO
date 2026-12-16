@@ -2,7 +2,8 @@ import { GPU_TEXTURE_USAGE, type GpuTileDrawEntry } from "./schemas";
 
 interface AtlasSlot {
   layer: number;
-  fullKey: string | null;
+  sourceIdentity: string | null;
+  tileKey: string | null;
   sourceRef: CanvasImageSource | null;
   decodedWidth: number;
   decodedHeight: number;
@@ -36,7 +37,11 @@ export class GpuTileAtlas {
   private texture: GPUTexture | null = null;
   private view: GPUTextureView | null = null;
   private slots: AtlasSlot[] = [];
-  private readonly keyToLayer = new Map<string, number>();
+  private readonly sourceKeyToLayer = new Map<string, Map<string, number>>();
+  private cachedSourceId: string | null = null;
+  private cachedSourceMap: Map<string, number> | null = null;
+  private residentCount = 0;
+  private generationCounter = 0;
   private tick = 1;
 
   constructor(options: GpuTileAtlasOptions) {
@@ -64,7 +69,11 @@ export class GpuTileAtlas {
   }
 
   get residentTileCount(): number {
-    return this.keyToLayer.size;
+    return this.residentCount;
+  }
+
+  get generation(): number {
+    return this.generationCounter;
   }
 
   get allocatedBytes(): number {
@@ -108,15 +117,40 @@ export class GpuTileAtlas {
     this.view = this.texture.createView({ dimension: "2d-array" });
     this.slots = Array.from({ length: layers }, (_, layer) => ({
       layer,
-      fullKey: null,
+      sourceIdentity: null,
+      tileKey: null,
       sourceRef: null,
       decodedWidth: 0,
       decodedHeight: 0,
       lastUsedTick: 0,
     }));
-    this.keyToLayer.clear();
+    this.clearLookupMaps();
+    this.generationCounter += 1;
     this.onVramBytesChange?.(this.allocatedBytes);
     return this.texture;
+  }
+
+  private clearLookupMaps(): void {
+    this.sourceKeyToLayer.clear();
+    this.cachedSourceId = null;
+    this.cachedSourceMap = null;
+    this.residentCount = 0;
+  }
+
+  private getSourceMap(sourceIdentity: string, create: boolean): Map<string, number> | null {
+    if (this.cachedSourceId === sourceIdentity && this.cachedSourceMap) {
+      return this.cachedSourceMap;
+    }
+    let map = this.sourceKeyToLayer.get(sourceIdentity) ?? null;
+    if (!map && create) {
+      map = new Map<string, number>();
+      this.sourceKeyToLayer.set(sourceIdentity, map);
+    }
+    if (map) {
+      this.cachedSourceId = sourceIdentity;
+      this.cachedSourceMap = map;
+    }
+    return map;
   }
 
   getView(): GPUTextureView | null {
@@ -143,8 +177,8 @@ export class GpuTileAtlas {
     const h = Math.max(1, Math.floor(tile.decodedHeight));
     const tex = this.ensureTexture(w, h);
     if (!tex) return null;
-    const fullKey = `${sourceIdentity}::${tile.key}`;
-    const existingLayer = this.keyToLayer.get(fullKey);
+    const sourceMap = this.getSourceMap(sourceIdentity, false);
+    const existingLayer = sourceMap?.get(tile.key);
     if (existingLayer !== undefined) {
       const slot = this.slots[existingLayer];
       if (slot && slot.sourceRef === tile.image) {
@@ -159,13 +193,23 @@ export class GpuTileAtlas {
       for (const slot of this.slots) {
         if (slot.lastUsedTick === this.tick) continue;
         if (!victim || slot.lastUsedTick < victim.lastUsedTick) victim = slot;
-        if (slot.fullKey === null) break;
+        if (slot.tileKey === null) break;
       }
     }
     if (!victim) return null;
 
-    if (victim.fullKey !== null) {
-      this.keyToLayer.delete(victim.fullKey);
+    if (victim.sourceIdentity !== null && victim.tileKey !== null) {
+      const prevMap = this.sourceKeyToLayer.get(victim.sourceIdentity);
+      if (prevMap?.delete(victim.tileKey)) {
+        this.residentCount -= 1;
+        if (prevMap.size === 0) {
+          this.sourceKeyToLayer.delete(victim.sourceIdentity);
+          if (this.cachedSourceId === victim.sourceIdentity) {
+            this.cachedSourceId = null;
+            this.cachedSourceMap = null;
+          }
+        }
+      }
     }
 
     this.device.queue.copyExternalImageToTexture(
@@ -174,12 +218,16 @@ export class GpuTileAtlas {
       [w, h],
     );
 
-    victim.fullKey = fullKey;
+    victim.sourceIdentity = sourceIdentity;
+    victim.tileKey = tile.key;
     victim.sourceRef = tile.image;
     victim.decodedWidth = w;
     victim.decodedHeight = h;
     victim.lastUsedTick = this.tick;
-    this.keyToLayer.set(fullKey, victim.layer);
+    const targetMap = this.getSourceMap(sourceIdentity, true)!;
+    targetMap.set(tile.key, victim.layer);
+    this.residentCount += 1;
+    this.generationCounter += 1;
     return victim.layer;
   }
 
@@ -198,7 +246,8 @@ export class GpuTileAtlas {
     this.texture = null;
     this.view = null;
     this.slots = [];
-    this.keyToLayer.clear();
+    this.clearLookupMaps();
+    this.generationCounter += 1;
   }
 
   dispose(): void {

@@ -452,6 +452,7 @@ export function VideoGpuUnderlay({
                 height: vid.videoHeight || cur.imageHeight,
                 frameToken: `live:${cur.frameIndex}`,
                 closeSourceAfterSubmit: false,
+                retainFrame: false,
               },
               imageWidth: cur.imageWidth,
               imageHeight: cur.imageHeight,
