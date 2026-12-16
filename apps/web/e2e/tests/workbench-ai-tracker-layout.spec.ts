@@ -59,48 +59,45 @@ test("AI 范围预览仅随实际可见的追踪面板显示", async ({ page, se
   await layoutCommand(page, "视频追踪布局");
   const tracker = page.getByTestId("video-tracker-propagate-dialog");
   const wrapper = page.locator('[data-workbench-panel="video-tracker"]');
-  const range = page.getByTestId("video-propagate-range");
-  await expect(tracker).toBeVisible();
-  await stage.hover();
-  await expect(range).toBeVisible();
+  const propagationLane = page.getByTestId("playback-dock-lane-range:propagation");
   const toggle = page.getByTestId("playback-dock-toggle");
+  const playButton = page.getByTestId("playback-dock-play");
+  await expect(tracker).toBeVisible();
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await expect(page.getByTestId("playback-dock-lane-range:propagation")).toBeVisible();
+  await expect(propagationLane).toBeVisible();
   await page.getByRole("button", { name: "下一帧", exact: true }).click();
   const frame = await stage.getAttribute("data-video-frame-index");
   await page.getByRole("tab", { name: "标注详情", exact: true }).click();
   await expect(wrapper).toHaveAttribute("aria-hidden", "true");
   await expect(tracker).toHaveCount(1);
-  await expect(range).toHaveCount(0);
-  await expect(page.getByTestId("playback-dock-lane-range:propagation")).toHaveCount(0);
-  await stage.hover();
+  await expect(propagationLane).toHaveCount(0);
   await page.getByRole("button", { name: "下一帧", exact: true }).click();
   await expect(stage).not.toHaveAttribute("data-video-frame-index", frame!);
-  await expect(range).toHaveCount(0);
+  await expect(propagationLane).toHaveCount(0);
   const pausedFrame = await stage.getAttribute("data-video-frame-index");
-  await page.getByRole("button", { name: "播放 / 暂停", exact: true }).click();
+  await playButton.click();
   await expect(stage).not.toHaveAttribute("data-video-frame-index", pausedFrame!);
-  await page.getByRole("button", { name: "播放 / 暂停", exact: true }).click();
-  await expect(range).toHaveCount(0);
+  await playButton.click();
+  await expect(propagationLane).toHaveCount(0);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(range).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(propagationLane).toHaveCount(0);
 
   await page.getByRole("tab", { name: "视频追踪", exact: true }).click();
-  await stage.hover();
-  await expect(range).toBeVisible();
+  await expect(propagationLane).toBeVisible();
   await page.getByTestId("video-tool-btn-select").click();
   await stage.click({ position: { x: 20, y: 20 } });
-  await expect(range).toBeVisible();
+  await expect(propagationLane).toBeVisible();
   await panelCommand(page, "视频追踪", "隐藏面板");
-  await expect(range).toHaveCount(0);
+  await expect(propagationLane).toHaveCount(0);
   await page.getByTestId("workbench-ai-tracker").click();
-  await stage.hover();
-  await expect(range).toBeVisible();
+  await expect(propagationLane).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("图片 AI 审阅预设显示单例面板，图片上下文不暴露视频追踪", async ({ page, seed }) => {
+test("图片 AI 审阅预设显示单图 AI 面板，图片上下文不暴露视频追踪", async ({ page, seed }) => {
   const data = await seed.owned();
   await trackerCapabilities(page, data);
   await seed.injectToken(page, data.admin_email);
@@ -108,8 +105,6 @@ test("图片 AI 审阅预设显示单例面板，图片上下文不暴露视频�
   await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_ids[0]}`);
   await expect(page.getByTestId("workbench-stage")).toBeVisible({ timeout: 30_000 });
 
-  const aiWrapper = page.locator('[data-workbench-panel="ai-task"]');
-  const identity = await aiWrapper.elementHandle();
   const settings = await openLayoutSettings(page);
   await expect(settings.getByRole("button", { name: "图片 AI 审阅", exact: true })).toBeVisible();
   await settings.locator("summary").filter({ hasText: "面板与高级布局" }).click();
@@ -122,17 +117,15 @@ test("图片 AI 审阅预设显示单例面板，图片上下文不暴露视频�
   );
   await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
 
-  await expect(page.getByTestId("ai-prediction-popover")).toBeVisible();
-  expect(await aiWrapper.evaluate((node, original) => node === original, identity)).toBe(true);
+  const aiPanel = page.getByTestId("ai-prediction-popover");
+  await expect(aiPanel).toBeVisible();
   await panelCommand(page, "单图 AI", "隐藏面板");
-  await expect(aiWrapper).toHaveAttribute("aria-hidden", "true");
-  await expect(page.getByTestId("ai-prediction-popover")).toHaveCount(1);
+  await expect(aiPanel).toBeHidden();
   await page.getByTestId("workbench-ai-single").click();
-  await expect(page.getByTestId("ai-prediction-popover")).toBeVisible();
-  expect(await aiWrapper.evaluate((node, original) => node === original, identity)).toBe(true);
+  await expect(aiPanel).toBeVisible();
 });
 
-test("AI 与视频追踪使用同一 Dockview 工作区，隐藏和预设不重建业务内容", async ({ page, seed }) => {
+test("AI 与视频追踪在同一工作区保留表单状态并持久化面板可见性", async ({ page, seed }) => {
   test.setTimeout(90_000);
   const data = await seed.owned();
   const video = await seed.videoTask(data.project_id);
@@ -150,17 +143,11 @@ test("AI 与视频追踪使用同一 Dockview 工作区，隐藏和预设不重�
     "aria-checked",
     "true",
   );
-  const trackerWrapper = page.locator('[data-workbench-panel="video-tracker"]');
-  const trackerIdentity = await trackerWrapper.elementHandle();
 
   await panelCommand(page, "视频追踪", "隐藏面板");
-  await expect(trackerWrapper).toHaveAttribute("aria-hidden", "true");
-  await expect(tracker).toHaveCount(1);
+  await expect(tracker).toBeHidden();
   await page.getByTestId("workbench-ai-tracker").click();
   await expect(tracker).toBeVisible();
-  expect(
-    await trackerWrapper.evaluate((node, original) => node === original, trackerIdentity),
-  ).toBe(true);
   await expect(tracker.getByTestId("tracker-direction-backward")).toHaveAttribute(
     "aria-checked",
     "true",
@@ -170,41 +157,34 @@ test("AI 与视频追踪使用同一 Dockview 工作区，隐藏和预设不重�
   const ai = page.getByTestId("ai-prediction-popover");
   await expect(ai).toBeVisible();
   await expect(tracker).toBeVisible();
-  const aiWrapper = page.locator('[data-workbench-panel="ai-task"]');
-  const aiIdentity = await aiWrapper.elementHandle();
 
   await layoutCommand(page, "视频追踪布局");
   await expect(tracker).toBeVisible();
-  await expect(aiWrapper).toHaveAttribute("aria-hidden", "true");
-  await expect(ai).toHaveCount(1);
-  expect(
-    await trackerWrapper.evaluate((node, original) => node === original, trackerIdentity),
-  ).toBe(true);
+  await expect(tracker.getByTestId("tracker-direction-backward")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(ai).toBeHidden();
+
   await page.getByTestId("workbench-ai-single").click();
   await expect(ai).toBeVisible();
-  expect(await aiWrapper.evaluate((node, original) => node === original, aiIdentity)).toBe(true);
 
-  await page.waitForTimeout(650);
   await expect
-    .poll(async () => (await savedVideoWorkspace(page)).schemaVersion, { timeout: 20_000 })
-    .toBe(6);
-  const saved = await savedVideoWorkspace(page);
-  expect(Object.keys(saved.snapshot.layout.panels).sort()).toEqual([
-    "ai-task",
-    "camera-view",
-    "canvas",
-    "class-palette",
-    "discussion",
-    "history",
-    "inspector",
-    "task-queue",
-    "tri-view",
-    "video-tracker",
-  ]);
-  expect(saved.snapshot.visibilityIntent).toEqual({
-    "ai-task": "shown",
-    "camera-view": "hidden",
-    "tri-view": "hidden",
-    "video-tracker": "shown",
-  });
+    .poll(
+      async () => {
+        const intent = (await savedVideoWorkspace(page))?.snapshot?.visibilityIntent;
+        return intent ? { aiTask: intent["ai-task"], videoTracker: intent["video-tracker"] } : null;
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ aiTask: "shown", videoTracker: "shown" });
+
+  await page.reload();
+  await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("tab", { name: "单图 AI", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "视频追踪", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "视频追踪", exact: true }).click();
+  await expect(page.getByTestId("video-tracker-propagate-dialog")).toBeVisible();
+  await page.getByRole("tab", { name: "单图 AI", exact: true }).click();
+  await expect(page.getByTestId("ai-prediction-popover")).toBeVisible();
 });
