@@ -271,6 +271,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
     const playbackIdentityPath = manifest ? manifest.original_identity_path : originalIdentityPath;
     const original = useOriginalVideoPlayback({
       resource: taskId ? { kind: "task", taskId } : null,
+      playback: manifest?.task_id === taskId ? manifest.playback : null,
       identityPath:
         originalIdentityPath === null || (error && !manifest) ? null : playbackIdentityPath,
       video,

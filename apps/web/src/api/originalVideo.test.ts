@@ -115,6 +115,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("binds compatible playback to the generation and checks the copy separately from the original", async () => {
+  const playback = {
+    generation_id: "66666666-6666-6666-6666-666666666666",
+    sha256: "b".repeat(64),
+    size_bytes: 17,
+  };
+  fetchMock
+    .mockResolvedValueOnce(prepared())
+    .mockResolvedValueOnce(
+      head(200, {
+        "Content-Length": "17",
+        "X-Content-SHA256": playback.sha256,
+        ETag: `"sha256:${playback.sha256}"`,
+      }),
+    )
+    .mockResolvedValueOnce(head());
+  const lease = await prepareOriginalVideo(resource, { identity: identity(), playback });
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+    content_id: contentId,
+    sha256: digest,
+    playback_generation_id: playback.generation_id,
+  });
+  expect(lease.identity).toEqual(identity());
+  expect(await probeOriginalVideo(lease)).toBe("valid");
+  await expect(probeOriginalVideo(lease)).rejects.toMatchObject({ status: 409 });
+  await lease.release();
+});
+
 it("describes then prepares with current credentials; native HEAD has only the path-scoped cookie", async () => {
   fetchMock
     .mockResolvedValueOnce(json(identity()))

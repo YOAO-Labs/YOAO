@@ -15002,6 +15002,17 @@
             "title": "Dataset Id",
             "type": "string"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -38399,6 +38410,18 @@
             "format": "uuid",
             "title": "Content Id",
             "type": "string"
+          },
+          "playback_generation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playback Generation Id"
           },
           "session_id": {
             "format": "uuid",
@@ -64633,6 +64656,16 @@
             ],
             "title": "Original Identity Path"
           },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoPlaybackIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "poster_url": {
             "anyOf": [
               {
@@ -75656,6 +75689,30 @@
           }
         },
         "title": "VideoModesConfig",
+        "type": "object"
+      },
+      "VideoPlaybackIdentity": {
+        "properties": {
+          "generation_id": {
+            "format": "uuid",
+            "title": "Generation Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation_id",
+          "sha256",
+          "size_bytes"
+        ],
+        "title": "VideoPlaybackIdentity",
         "type": "object"
       },
       "VideoPolygonGeometry": {
@@ -91383,6 +91440,65 @@
           }
         ],
         "summary": "Backfill Media Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/backfill-media/{job_id}": {
+      "get": {
+        "description": "Only the submitting manager may read this receipt, never the job's delegations.",
+        "operationId": "get_media_backfill_status_api_v1_datasets__dataset_id__backfill_media__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetImageBackfillResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Media Backfill Status",
         "tags": [
           "datasets"
         ]

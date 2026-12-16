@@ -260,10 +260,10 @@ async def _generate_thumbnail(item_id: str) -> None:
             raise
 
 
-async def _generate_video_metadata(item_id: str, *, delegation=None) -> None:
+async def _generate_video_metadata(item_id: str, *, delegation=None) -> str | None:
     from app.workers.media_derivatives import run_legacy
 
-    await run_legacy("metadata", item_id, delegation=delegation)
+    return await run_legacy("metadata", item_id, delegation=delegation)
 
 
 async def _backfill_media(
@@ -345,15 +345,19 @@ async def _backfill_media(
                 ) from None
             raise
 
+    first_error = None
     for item_id, file_type in items:
         if file_type == "image":
             await _generate_thumbnail(item_id)
         elif file_type == "video":
-            await _generate_video_metadata(
+            error = await _generate_video_metadata(
                 item_id, delegation=(video_delegations or {}).get(item_id)
             )
+            first_error = first_error or error
         if on_item_processed is not None:
             await on_item_processed()
+    if first_error:
+        raise RuntimeError(first_error)
 
 
 MEDIA_BACKFILL_LEASE_SECONDS = 300

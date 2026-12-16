@@ -30,6 +30,7 @@ import {
   useUpdateDataset,
 } from "@/hooks/useDatasets";
 import { DatasetItemFilters } from "./DatasetItemFilters";
+import { mediaBackfillPending, mediaFailureHint, mediaInfo } from "./datasetMedia";
 import { DatasetQualityPanel } from "./DatasetQualityPanel";
 import { DatasetProjectStatistics } from "./DatasetProjectStatistics";
 import { datasetDataManagerPath } from "../Projects/data-manager/datasetScope";
@@ -110,23 +111,6 @@ function ErrorState({ error, retry }: { error: unknown; retry: () => void }) {
       </Button>
     </div>
   );
-}
-function mediaInfo(item: DatasetItemResponse) {
-  if (item.file_type === "image")
-    return item.width && item.height ? `${item.width}×${item.height}` : "尺寸待回填";
-  const video = item.metadata.video as Record<string, unknown> | undefined;
-  if (item.file_type !== "video") return "—";
-  if (video?.probe_error) return `解析失败：${video.probe_error}`;
-  return video
-    ? [
-        video.width && video.height ? `${video.width}×${video.height}` : "",
-        video.fps ? `${video.fps}fps` : "",
-        video.frame_count ? `${video.frame_count}帧` : "",
-        video.codec,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "元数据生成中";
 }
 function Availability({ item }: { item: DatasetItemResponse }) {
   return (
@@ -295,6 +279,26 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
   const scan = useScanDatasetItems(ds.id);
   const dimensions = useBackfillDimensions(ds.id);
   const media = useBackfillMedia(ds.id);
+  const mediaJob = useQuery({
+    queryKey: ["dataset-media-backfill", ds.id, media.data?.job_id, revision],
+    enabled: !!media.data && mediaBackfillPending(media.data.status),
+    initialData: media.data,
+    queryFn: async ({ signal }) => {
+      if (!media.data || !currentOwner()) throw new DOMException("请求已失效", "AbortError");
+      return datasetsApi.mediaBackfillStatus(ds.id, media.data.job_id, { signal });
+    },
+    refetchInterval: ({ state }) =>
+      state.status !== "error" && mediaBackfillPending(state.data?.status) ? 1500 : false,
+    retry: false,
+  });
+  const jobStatus = mediaJob.data?.status;
+  const mediaSettled = !!jobStatus && !mediaBackfillPending(jobStatus);
+  const mediaBusy = media.isPending || (!!media.data && !mediaSettled);
+  useEffect(() => {
+    if (!mediaSettled) return;
+    void client.invalidateQueries({ queryKey: ["dataset-items", ds.id] });
+    void client.invalidateQueries({ queryKey: ["dataset-item", ds.id] });
+  }, [client, ds.id, mediaSettled, media.data?.job_id]);
   const update = useUpdateDataset();
   const [unlinkProject, setUnlinkProject] = useState<DatasetWorkbenchProject | null>(null);
   const [linkJob, setLinkJob] = useState<{ jobId: string; projectId: string } | null>(null);
@@ -600,16 +604,44 @@ function DatasetDetailContent({ ds, originLink }: { ds: DatasetResponse; originL
               {ds.data_type === "video" && (
                 <Button
                   size="sm"
-                  disabled={media.isPending}
+                  disabled={mediaBusy}
                   onClick={() =>
                     media.mutate(undefined, {
-                      onSuccess: () => success("已提交视频元数据补生成任务"),
+                      onSuccess: () => setActionError(""),
                       onError: failure,
                     })
                   }
                 >
-                  补生成元数据
+                  {media.isPending ? "正在提交…" : "补生成元数据"}
                 </Button>
+              )}
+              {media.data && (
+                <div className="flex items-center gap-2 text-sm">
+                  {mediaJob.isError ? (
+                    <>
+                      <span role="alert" className="text-status-danger">
+                        无法获取补生成任务状态
+                      </span>
+                      <Button size="sm" onClick={() => void mediaJob.refetch()}>
+                        重新查询
+                      </Button>
+                    </>
+                  ) : jobStatus === "failed" ? (
+                    <span role="alert" className="text-status-danger">
+                      补生成失败，{mediaFailureHint(mediaJob.data?.error_code)}
+                    </span>
+                  ) : (
+                    <span role="status" className="text-muted-foreground">
+                      {jobStatus === "ready"
+                        ? "补生成任务已完成"
+                        : jobStatus === "canceled"
+                          ? "补生成已取消"
+                          : jobStatus === "running"
+                            ? "正在处理视频"
+                            : "等待任务执行"}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           )}

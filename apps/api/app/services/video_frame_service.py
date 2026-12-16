@@ -650,6 +650,7 @@ async def _legacy_manifest_from_physical(db, ctx):
         task_id=ctx.task_id,
         dataset_item_id=ctx.item.id,
         metadata_generation_id=ctx.generation.id,
+        playback=derivatives.playback_identity(ctx.generation),
         original_identity_path=f"/api/v1/files/tasks/{ctx.task_id}/original-identity",
         poster_url=poster,
         metadata=ctx.metadata,

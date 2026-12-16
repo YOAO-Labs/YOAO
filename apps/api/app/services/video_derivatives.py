@@ -678,7 +678,9 @@ async def publish(db, output, authority, token, result, inventory, gate_revision
     return current
 
 
-async def verified(db, output, authority, *, relative=None, bytes_limit=None):
+async def verified(
+    db, output, authority, *, relative=None, bytes_limit=None, sink=None
+):
     """Return only completely verified saved-owner data after fresh authority.
 
     The route/service releases its initial metadata transaction before calling.
@@ -716,7 +718,11 @@ async def verified(db, output, authority, *, relative=None, bytes_limit=None):
             reject("video_derivative_result_invalid")
         if relative is not None:
             key = owner.key(relative)
-            if bytes_limit is None:
+            if sink is not None:
+                await originals.physical(
+                    physical.verify_file, storage, receipt, key, sink=sink
+                )
+            elif bytes_limit is None:
                 await originals.physical(physical.verify_file, storage, receipt, key)
                 value = await originals.physical(
                     physical.signed_url, storage, receipt, key
@@ -743,6 +749,18 @@ async def ready_output(db, slot, authority, *, expected_output_id=None):
     await check(db, output, authority)
     validate_result(output, output.result, output.inventory)
     return output
+
+
+def playback_identity(output):
+    video = output.result["video"]
+    if video.get("container") != "imkh" or not video.get("playback_path"):
+        return None
+    receipt = identity(output, "playback.mp4")
+    return {
+        "generation_id": output.id,
+        "sha256": receipt["sha256"],
+        "size_bytes": receipt["byte_size"],
+    }
 
 
 def identity(output, relative):

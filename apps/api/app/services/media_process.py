@@ -58,6 +58,10 @@ def decoder_input(stage) -> tuple[Path, tuple[int, ...]]:
     return Path(f"/proc/self/fd/{fd}"), (fd,)
 
 
+def is_imkh_video(fd: int) -> bool:
+    return os.pread(fd, 4, 0) == b"IMKH" and os.pread(fd, 4, 80) == b"\x00\x00\x01\xba"
+
+
 def _demuxer(fd):
     header = os.pread(fd, 16, 0)
     if header[4:8] in _MOV_ATOMS:
@@ -70,6 +74,8 @@ def _demuxer(fd):
         return "asf"
     if header.startswith(b"FLV"):
         return "flv"
+    if is_imkh_video(fd):
+        return "mpeg"
     _invalid("video_decoder_format_unsupported")
 
 
@@ -100,7 +106,7 @@ def _decoder_args(args, pass_fds):
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
-        _FORMATS,
+        "mpeg" if demuxer == "mpeg" else _FORMATS,
         "-f",
         demuxer,
     ]

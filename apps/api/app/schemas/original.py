@@ -24,6 +24,7 @@ class OriginalPlaybackPrepare(BaseModel):
     content_id: UUID
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     session_id: UUID
+    playback_generation_id: UUID | None = None
 
 
 class OriginalPlaybackRelease(BaseModel):

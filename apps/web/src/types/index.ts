@@ -127,6 +127,7 @@ export interface VideoMetadata {
 
 export interface TaskVideoManifestResponse {
   metadata_generation_id?: string | null;
+  playback?: import("@/api/generated").VideoPlaybackIdentity | null;
   task_id: string;
   dataset_item_id?: string | null;
   original_identity_path?: string | null;

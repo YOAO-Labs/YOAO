@@ -1039,6 +1039,12 @@ _MEDIA_BACKFILL_STATUS = {
     "failed": "failed",
     "cancelled": "canceled",
 }
+_MEDIA_BACKFILL_ERRORS = {
+    "location_unavailable",
+    "source_changed",
+    "content_binding_changed",
+    "video_decoder_format_unsupported",
+}
 
 
 def _media_backfill_response(job) -> DatasetImageBackfillResponse:
@@ -1047,6 +1053,13 @@ def _media_backfill_response(job) -> DatasetImageBackfillResponse:
     status = _MEDIA_BACKFILL_STATUS.get(job.status)
     if purpose not in {"dimensions", "thumbnail"} or status is None:
         raise HTTPException(status_code=502, detail="Invalid media backfill receipt")
+    error_code = None
+    if status == "failed":
+        error_code = (
+            job.error_message
+            if job.error_message in _MEDIA_BACKFILL_ERRORS
+            else "media_backfill_failed"
+        )
     try:
         return DatasetImageBackfillResponse(
             dataset_id=uuid.UUID(payload["dataset_id"]),
@@ -1055,11 +1068,40 @@ def _media_backfill_response(job) -> DatasetImageBackfillResponse:
             purpose=purpose,
             status=status,
             accepted_before=datetime.fromisoformat(payload["accepted_before"]),
+            error_code=error_code,
         )
     except (KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=502, detail="Invalid media backfill receipt"
         ) from None
+
+
+@router.get(
+    "/{dataset_id}/backfill-media/{job_id}",
+    response_model=DatasetImageBackfillResponse,
+    dependencies=[Depends(require_scopes("datasets:read"))],
+)
+async def get_media_backfill_status(
+    dataset_id: uuid.UUID,
+    job_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: IdentityActorFacts = Depends(require_roles(*_MANAGERS)),
+):
+    """Only the submitting manager may read this receipt, never the job's delegations."""
+    from app.db.models.async_job import AsyncJobKind
+    from app.services.dataset_source_access import assert_dataset_manage
+    from app.services.jobs_lifecycle_data import get_job
+
+    await assert_dataset_manage(db, dataset_id, current_user)
+    job = await get_job(db, job_id)
+    if (
+        job is None
+        or job.kind != AsyncJobKind.MEDIA_BACKFILL.value
+        or job.user_id != current_user.id
+        or (job.payload or {}).get("dataset_id") != str(dataset_id)
+    ):
+        raise HTTPException(404, "Media backfill not found")
+    return _media_backfill_response(job)
 
 
 async def _schedule_media_backfill(
