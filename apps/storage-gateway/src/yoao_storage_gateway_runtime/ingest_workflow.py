@@ -74,6 +74,7 @@ from .image_admission import ImageAdmissionPort
 logger = logging.getLogger("yoao_storage_gateway_runtime.ingest_workflow")
 
 _READ_BYTES = 8 * 1024 * 1024
+_ZIP_MEMBER_CONCURRENCY = 3
 _ERROR_MESSAGES = {
     "invalid_source_object": "Invalid source object path",
     "archive_entry_read_failed": "Archive entry could not be read",
@@ -159,137 +160,13 @@ class IngestWorkflow:
                 plan = await self._data.prepare_batch(command, batch_id, proposals)
                 _validate_plan(command, batch_id, proposals, plan, cursor, progress)
 
-                completions: list[IngestEntryCompletion] = []
-                image_facts: dict[UUID, IngestStorageFacts] = {}
-                for archive_entry, proposal, planned in zip(
-                    archive_batch, proposals, plan.entries, strict=True
-                ):
+                for proposal, planned in zip(proposals, plan.entries, strict=True):
                     if planned.status in {"pending", "added"}:
                         _validate_zip_target(command, proposal, planned)
-                    if planned.status == "error":
-                        assert planned.error_code is not None
-                        expected_errors.append(
-                            (_safe_label(proposal.source_name), planned.error_code)
-                        )
-                        continue
-                    if planned.status != "pending":
-                        continue
-                    target: ManagedOriginalMaterial | None = None
-                    operation = None
-                    written_receipt = None
 
-                    async def record_written(receipt):
-                        nonlocal written_receipt
-                        written_receipt = receipt.evidence()
-                        await self._data.original_written(
-                            target.creation_id, written_receipt
-                        )
-
-                    try:
-                        target = await self._data.allocate(
-                            _ingest_original_request(command, planned, batch_id)
-                        )
-                        operation = await self._data.open_operation(target.creation_id)
-                        if operation.mode == "read":
-                            facts = await self._storage.verify_managed(
-                                target,
-                                sha256=target.sha256,
-                                size_bytes=target.size_bytes,
-                                image=proposal.file_type == "image",
-                            )
-                            _validate_published_facts(proposal, facts)
-                            await self._close_read_operation(target, operation)
-                        else:
-                            with archive.open(archive_entry.normalized_path) as member:
-                                facts, proof = await self._storage.publish(
-                                    member,
-                                    target,
-                                    content_type=planned.content_type,
-                                    expected_size=proposal.file_size,
-                                    expected_hash=proposal.content_hash,
-                                    image=proposal.file_type == "image",
-                                    on_prepared=lambda prepared: (
-                                        self._data.original_prepared(
-                                            target.creation_id, prepared.evidence()
-                                        )
-                                    ),
-                                    on_writing=lambda: self._data.original_writing(
-                                        target.creation_id
-                                    ),
-                                    on_written=record_written,
-                                )
-                            _validate_published_facts(proposal, facts)
-                            await self._finish_original(target, proof)
-                    except ManagedOriginalFailure as exc:
-                        if (
-                            written_receipt is not None
-                            or getattr(exc, "physical_receipt", None) is not None
-                        ):
-                            await self._fail_original(
-                                target,
-                                "write",
-                                "storage_write_failed",
-                                exc,
-                                operation=operation,
-                                receipt=written_receipt,
-                            )
-                        completions.append(
-                            _failed_completion(planned, "storage_write_failed")
-                        )
-                        expected_errors.append(
-                            (_safe_label(proposal.source_name), "storage_write_failed")
-                        )
-                        logger.info(
-                            "Ingest original refused operation=%s code=%s",
-                            command.operation_id,
-                            exc.code,
-                        )
-                    except IngestEntryFailure as exc:
-                        await self._fail_original(
-                            target,
-                            "write",
-                            exc.code,
-                            exc,
-                            operation=operation,
-                            receipt=written_receipt,
-                        )
-                        completions.append(_failed_completion(planned, exc.code))
-                        expected_errors.append(
-                            (_safe_label(proposal.source_name), exc.code)
-                        )
-                    except asyncio.CancelledError as exc:
-                        await self._fail_original(
-                            target,
-                            "write",
-                            "storage_write_failed",
-                            exc,
-                            operation=operation,
-                            receipt=written_receipt,
-                        )
-                        raise
-                    except Exception as exc:  # noqa: BLE001 - ZIP reader failures are per-entry.
-                        await self._fail_original(
-                            target,
-                            "write",
-                            "archive_entry_read_failed",
-                            exc,
-                            operation=operation,
-                            receipt=written_receipt,
-                        )
-                        completions.append(
-                            _failed_completion(planned, "archive_entry_read_failed")
-                        )
-                        expected_errors.append(
-                            (
-                                _safe_label(proposal.source_name),
-                                "archive_entry_read_failed",
-                            )
-                        )
-                    else:
-                        completions.append(_ready_completion(planned, facts))
-                        if proposal.file_type == "image":
-                            image_facts[planned.entry_id] = facts
-
+                completions, image_facts = await self._publish_zip_batch(
+                    command, archive, plan, expected_errors
+                )
                 staged = await self._data.stage_batch(command, batch_id, completions)
                 require_ingest_scope(command, staged)
                 if staged.batch_id != batch_id or staged.progress != plan.progress:
@@ -335,6 +212,149 @@ class IngestWorkflow:
             return receipt
         finally:
             archive.close()
+
+    async def _publish_zip_batch(
+        self,
+        command: IngestCommand,
+        archive: SafeZipArchive,
+        plan: IngestBatchPlan,
+        expected_errors: list[tuple[str, str]],
+    ) -> tuple[list[IngestEntryCompletion], dict[UUID, IngestStorageFacts]]:
+        data_lock = asyncio.Lock()
+        pending = [entry for entry in plan.entries if entry.status == "pending"]
+        queue = iter(pending)
+        results: dict[
+            UUID, tuple[IngestEntryCompletion, IngestStorageFacts | None]
+        ] = {}
+
+        async def worker():
+            for entry in queue:
+                results[entry.entry_id] = await self._publish_zip_member(
+                    command, archive, plan.batch_id, entry, data_lock
+                )
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                workers = [
+                    group.create_task(worker())
+                    for _ in range(min(len(pending), _ZIP_MEMBER_CONCURRENCY))
+                ]
+        except ExceptionGroup as errors:
+            if len(errors.exceptions) == 1:
+                raise errors.exceptions[0] from None
+            raise
+        for task in workers:
+            task.result()
+
+        completions = []
+        image_facts = {}
+        for entry in plan.entries:
+            error = entry.error_code
+            if entry.status == "pending":
+                completion, facts = results[entry.entry_id]
+                completions.append(completion)
+                error = completion.error_code
+                if facts is not None and entry.file_type == "image":
+                    image_facts[entry.entry_id] = facts
+            if error is not None:
+                expected_errors.append((_safe_label(entry.source_name), error))
+        return completions, image_facts
+
+    async def _publish_zip_member(
+        self,
+        command: IngestCommand,
+        archive: SafeZipArchive,
+        batch_id: UUID,
+        entry: IngestPlannedEntry,
+        data_lock: asyncio.Lock,
+    ) -> tuple[IngestEntryCompletion, IngestStorageFacts | None]:
+        target: ManagedOriginalMaterial | None = None
+        operation = None
+        written_receipt = None
+
+        async def record_prepared(prepared):
+            async with data_lock:
+                await self._data.original_prepared(
+                    target.creation_id, prepared.evidence()
+                )
+
+        async def record_writing():
+            async with data_lock:
+                await self._data.original_writing(target.creation_id)
+
+        async def record_written(receipt):
+            nonlocal written_receipt
+            written_receipt = receipt.evidence()
+            async with data_lock:
+                await self._data.original_written(target.creation_id, written_receipt)
+
+        try:
+            async with data_lock:
+                target = await self._data.allocate(
+                    _ingest_original_request(command, entry, batch_id)
+                )
+                operation = await self._data.open_operation(target.creation_id)
+            if operation.mode == "read":
+                facts = await self._storage.verify_managed(
+                    target,
+                    sha256=target.sha256,
+                    size_bytes=target.size_bytes,
+                    image=entry.file_type == "image",
+                )
+                _validate_published_facts(entry, facts)
+                async with data_lock:
+                    await self._close_read_operation(target, operation)
+            else:
+                with archive.open(entry.relpath) as member:
+                    facts, proof = await self._storage.publish(
+                        member,
+                        target,
+                        content_type=entry.content_type,
+                        expected_size=entry.file_size,
+                        expected_hash=entry.content_hash,
+                        image=entry.file_type == "image",
+                        on_prepared=record_prepared,
+                        on_writing=record_writing,
+                        on_written=record_written,
+                    )
+                _validate_published_facts(entry, facts)
+                async with data_lock:
+                    await self._finish_original(target, proof)
+        except (Exception, asyncio.CancelledError) as exc:
+            if isinstance(exc, ManagedOriginalFailure):
+                logger.info(
+                    "Ingest original refused operation=%s code=%s",
+                    command.operation_id,
+                    exc.code,
+                )
+                if (
+                    written_receipt is None
+                    and getattr(exc, "physical_receipt", None) is None
+                ):
+                    return _failed_completion(entry, "storage_write_failed"), None
+
+            if isinstance(exc, IngestEntryFailure):
+                code = exc.code
+            elif isinstance(
+                exc, (ManagedOriginalFailure, asyncio.CancelledError, IngestFailure)
+            ):
+                code = "storage_write_failed"
+            else:
+                code = "archive_entry_read_failed"
+            async with data_lock:
+                await self._fail_original(
+                    target,
+                    "write",
+                    code,
+                    exc,
+                    operation=operation,
+                    receipt=written_receipt,
+                )
+            if isinstance(exc, (asyncio.CancelledError, IngestFailure)):
+                raise
+            return _failed_completion(entry, code), None
+
+        return _ready_completion(entry, facts), facts
 
     async def scan(self, command: IngestCommand) -> IngestReceipt:
         descriptor = IngestDescriptor(
