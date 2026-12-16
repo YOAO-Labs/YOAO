@@ -236,6 +236,16 @@ export interface PointCloudSceneOptions {
 }
 
 const AXIS_GIZMO_CAMERA_DISTANCE = 6.2;
+const NOMINAL_FRAME_MS = 1000 / 60;
+const MAX_DAMPING_DT_MS = 1000;
+
+export function resolveFrameDampingFactor(configuredDamping: number, elapsedMs: number): number {
+  if (!Number.isFinite(configuredDamping)) return 0;
+  const clamped = Math.max(0, Math.min(1, configuredDamping));
+  if (clamped <= 0 || clamped >= 1 || !Number.isFinite(elapsedMs)) return clamped;
+  const clampedMs = Math.max(4, Math.min(MAX_DAMPING_DT_MS, elapsedMs));
+  return 1 - Math.pow(1 - clamped, clampedMs / NOMINAL_FRAME_MS);
+}
 
 export class PointCloudScene {
   private renderer: PointCloudRenderer;
@@ -270,6 +280,8 @@ export class PointCloudScene {
   private readonly pointBudgetController = new AutoPointBudgetController();
   private readonly gpuBudget = getWorkbenchGpuRuntime().registerBuffers("point-cloud");
   private orbitInteracting = false;
+  private configuredCameraDamping = 0.1;
+  private lastControlsUpdateMs: number | null = null;
   private lodRestoreTimer: number | null = null;
   private renderScheduler!: PointCloudRenderScheduler;
   private readonly triViewPass: PointCloudTriViewPass;
@@ -600,6 +612,7 @@ export class PointCloudScene {
   setPaused(paused: boolean): void {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
+    this.lastControlsUpdateMs = null;
     this.controls.enabled = !paused && !this.transformDragging;
     this.renderScheduler.setPaused(paused);
     if (!paused) {
@@ -689,7 +702,18 @@ export class PointCloudScene {
   private renderFrame = (dirtyMask: number): boolean => {
     if (this.disposed || this.paused) return false;
     const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
+    const elapsedMs =
+      this.lastControlsUpdateMs !== null && frameStartMs > this.lastControlsUpdateMs
+        ? frameStartMs - this.lastControlsUpdateMs
+        : NOMINAL_FRAME_MS;
+    if (this.controls.enableDamping) {
+      this.controls.dampingFactor = resolveFrameDampingFactor(
+        this.configuredCameraDamping,
+        elapsedMs,
+      );
+    }
     const controlsChanged = this.controls.update();
+    this.lastControlsUpdateMs = controlsChanged || this.orbitInteracting ? frameStartMs : null;
     const { renderMain, renderTri, mainDirty, triDirty } = resolvePointCloudRenderPlan(
       dirtyMask,
       controlsChanged,
@@ -2538,6 +2562,7 @@ export class PointCloudScene {
   }
 
   setCameraDamping(dampingFactor: number) {
+    this.configuredCameraDamping = dampingFactor;
     this.controls.dampingFactor = dampingFactor;
   }
 
@@ -2597,6 +2622,8 @@ export class PointCloudScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.controls.enableDamping = dampingEnabled;
+    this.controls.dampingFactor = this.configuredCameraDamping;
+    this.lastControlsUpdateMs = null;
     this.onViewChange = viewChangeHandler;
     this.onViewChange?.(this.getViewState());
     this.invalidateMain("apply-view-state");

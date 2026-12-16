@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 
-import { PointCloudScene } from "./PointCloudScene";
+import { PointCloudScene, resolveFrameDampingFactor } from "./PointCloudScene";
 
 describe("PointCloudScene main interaction coordinates", () => {
   it("uses the main panel for ray picking, rectangle and polygon selection on a shared surface", () => {
@@ -135,5 +135,23 @@ describe("PointCloudScene main interaction coordinates", () => {
     expect(withFloatingTri.scissors).toHaveLength(2);
     scene.resize();
     expect(invalidateAll).toHaveBeenCalledTimes(3);
+  });
+
+  it("normalizes camera damping factor by elapsed frame duration so low-FPS viewports settle promptly", () => {
+    const base = 0.1;
+    expect(resolveFrameDampingFactor(base, 1000 / 60)).toBeCloseTo(base, 6);
+
+    const step30 = resolveFrameDampingFactor(base, 30);
+    const step60 = resolveFrameDampingFactor(base, 60);
+    expect(Math.pow(1 - step30, 2)).toBeCloseTo(1 - step60, 6);
+
+    expect(resolveFrameDampingFactor(base, 1000 / 120)).toBeLessThan(base);
+    expect(resolveFrameDampingFactor(base, 500)).toBeGreaterThan(0.95);
+    expect(resolveFrameDampingFactor(base, 2000)).toBeCloseTo(
+      resolveFrameDampingFactor(base, 1000),
+      6,
+    );
+    expect(resolveFrameDampingFactor(0, 500)).toBe(0);
+    expect(resolveFrameDampingFactor(1, 16)).toBe(1);
   });
 });
