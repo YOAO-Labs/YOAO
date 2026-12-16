@@ -55,6 +55,27 @@ export function OpenMenuSurface({
     (target ?? node).focus({ preventScroll: true });
   }, [initialFocus, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onOutsideCanvasPointerDown = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (panel.current?.contains(target)) return;
+      if (anchor instanceof HTMLElement && anchor.contains(target)) return;
+      if (
+        target.closest("[data-workbench-canvas]") &&
+        !target.closest(
+          'button, [role="button"], [role="radio"], [role="tab"], a[href], input, textarea, select',
+        )
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    document.addEventListener("pointerdown", onOutsideCanvasPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onOutsideCanvasPointerDown, true);
+  }, [anchor, isOpen]);
+
   return (
     <DropdownMenu
       open={isOpen}
