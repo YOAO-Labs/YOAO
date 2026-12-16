@@ -1681,7 +1681,7 @@ export function ThreeDWorkbench({
   ]);
 
   const measurementDraftSummary = useMemo(
-    () => summarizeMeasurement(measurementDraft),
+    () => (measurementDraft.length > 0 ? summarizeMeasurement(measurementDraft) : null),
     [measurementDraft],
   );
   const completeMeasurement = useCallback(() => {

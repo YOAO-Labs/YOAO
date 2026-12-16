@@ -678,9 +678,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
 
     const handleBounds = await selectionPanelHandle.boundingBox();
     if (!handleBounds) throw new Error("3D 选中信息栏拖柄 boundingBox 不可用");
-    await page.mouse.move(handleBounds.x + 24, handleBounds.y + handleBounds.height / 2);
+    await page.mouse.move(handleBounds.x + 48, handleBounds.y + handleBounds.height / 2);
     await page.mouse.down();
-    await page.mouse.move(handleBounds.x + 48, handleBounds.y + handleBounds.height / 2 + 16, {
+    await page.mouse.move(handleBounds.x + 24, handleBounds.y + handleBounds.height / 2 + 16, {
       steps: 4,
     });
     await page.mouse.up();
@@ -697,7 +697,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
           petDy: petAfter ? Math.round(petAfter.y - petBefore.y) : 0,
         };
       })
-      .toEqual({ panelDx: 24, panelDy: 16, petDx: 24, petDy: 16 });
+      .toEqual({ panelDx: -24, panelDy: 16, petDx: -24, petDy: 16 });
 
     const sprite = pet.locator("[data-pet-skin]");
     const spriteBeforeCollapse = await sprite.boundingBox();
@@ -1013,7 +1013,7 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
     const cameraStage = page.getByTestId("camera-2d-stage");
     await expect(cameraStage).toBeVisible({ timeout: 10_000 });
     await cameraStage.getByTestId("viewport-display-pin-trigger").click();
-    const calibrationButton = page.getByRole("button", { name: "标定参数" });
+    const calibrationButton = page.getByRole("button", { name: "标定参数", exact: true });
     await expect(calibrationButton).toHaveText("调整 · R1");
     await calibrationButton.click();
 

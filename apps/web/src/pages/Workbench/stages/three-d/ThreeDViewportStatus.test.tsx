@@ -194,7 +194,23 @@ describe("ThreeDToolBar concise creation & measure status", () => {
   });
 
   it("exposes measurement-status directly on the measure capsule", () => {
-    render(<ThreeDToolBar {...baseToolBarProps} tool="measure" />);
+    const { rerender } = render(<ThreeDToolBar {...baseToolBarProps} tool="measure" />);
     expect(screen.getByTestId("measurement-status")).toHaveTextContent("测量");
+    expect(screen.getByTestId("measurement-status")).toHaveTextContent("0 条");
+
+    rerender(
+      <ThreeDToolBar
+        {...baseToolBarProps}
+        tool="measure"
+        measurementDraftCount={2}
+        measurementDraftSummary={{
+          segmentCount: 1,
+          distance3d: 13,
+          horizontalDistance: 5,
+          elevationChange: 12,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("measurement-status")).toHaveTextContent("13.00 m · 2 点");
   });
 });

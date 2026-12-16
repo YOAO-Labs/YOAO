@@ -718,6 +718,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     const blocked = () => latest.current.owner.readOnly || latest.current.compact;
     const setOverlayPassthrough = (active: boolean) => {
       host.current?.classList.toggle(styles.dragPassthrough, active);
+      document.documentElement.toggleAttribute("data-workbench-panel-dragging", active);
     };
     const armOverlayPassthrough = (nativeEvent: DragEvent | PointerEvent) => {
       if (!(nativeEvent instanceof DragEvent) || nativeEvent.shiftKey) return;
