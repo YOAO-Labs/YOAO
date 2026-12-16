@@ -21,7 +21,7 @@ import {
   type NotificationChannelConfigField,
   type NotificationChannelContainerDeployPrefill,
 } from "./PluginDeployJobViews";
-import type { PluginSourceTier } from "./pluginMarketTypes";
+import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 import { OCI_DIGEST_RE } from "./pluginRegisterFormHelpers";
 
 const CHANNEL_ID_RE = /^[a-z0-9][a-z0-9_-]{1,62}$/;
@@ -237,7 +237,7 @@ export function NotificationChannelDeployModal({
   const [image, setImage] = useState("");
   const [hostPort, setHostPort] = useState("");
   const [rateLimit, setRateLimit] = useState("60");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("official");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("official");
   const [autoAllowlistHost, setAutoAllowlistHost] = useState(true);
   const [configValues, setConfigValues] = useState<Record<string, string>>({});
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});

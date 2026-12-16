@@ -6,32 +6,104 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.modules.labeling.format_adapter_contract import validate_option_schema
 from app.schemas.export import VideoExportScopeRequest
 
 
 MaskFormatDirection = Literal["import", "export"]
 MaskFormatLossClass = Literal["lossless", "lossy", "unsupported"]
+FormatMediaType = Literal["image", "video", "lidar"]
+FormatSourceTier = Literal["builtin", "official", "third_party"]
+FormatRuntime = Literal["in_process", "remote"]
+FormatImportTarget = Literal["annotations", "predictions"]
+FormatImportHostPanel = Literal["prediction_default_image_size"]
+FormatHostPanel = Literal["video_frame_mode", "lidar_camera_role", "lidar_preflight"]
+FormatExportDelivery = Literal["async_zip", "sync_download"]
 
 
-class MaskFormatCapability(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class FormatImportCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
-    supported: bool
-    verified: bool = False
-    enabled_for_ui: bool = False
+    targets: list[FormatImportTarget] = Field(min_length=1)
+    accept: list[str] = Field(default_factory=list)
+    options: dict[str, Any] = Field(default_factory=dict)
+    host_panels: list[FormatImportHostPanel] = Field(default_factory=list)
+
+    @field_validator("targets")
+    @classmethod
+    def _validate_unique_targets(
+        cls, value: list[FormatImportTarget]
+    ) -> list[FormatImportTarget]:
+        if len(set(value)) != len(value):
+            raise ValueError("import targets must be unique")
+        return value
+
+    @field_validator("accept")
+    @classmethod
+    def _validate_accept(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value):
+            raise ValueError("import accept entries must be non-empty")
+        if len(set(value)) != len(value):
+            raise ValueError("import accept entries must be unique")
+        return value
+
+    @field_validator("options")
+    @classmethod
+    def _validate_options(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_option_schema(value)
+
+    @field_validator("host_panels")
+    @classmethod
+    def _validate_host_panels(
+        cls, value: list[FormatImportHostPanel]
+    ) -> list[FormatImportHostPanel]:
+        if len(set(value)) != len(value):
+            raise ValueError("import host_panels must be unique")
+        return value
 
 
-class MaskFormatDescriptorOut(BaseModel):
+class FormatExportCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    options: dict[str, Any] = Field(default_factory=dict)
+    includes_media: bool = False
+    delivery: FormatExportDelivery = "async_zip"
+    host_panels: list[FormatHostPanel] = Field(default_factory=list)
+    supports_task_selection: bool = True
+    ui_visible: bool = True
+
+    @field_validator("options")
+    @classmethod
+    def _validate_options(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_option_schema(value)
+
+    @field_validator("host_panels")
+    @classmethod
+    def _validate_host_panels(
+        cls, value: list[FormatHostPanel]
+    ) -> list[FormatHostPanel]:
+        if len(set(value)) != len(value):
+            raise ValueError("export host_panels must be unique")
+        return value
+
+
+class FormatDescriptorOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format_id: str
     label: str
+    description: str | None = None
+    group: str | None = None
+    group_label: str | None = None
+    group_description: str | None = None
+    source_tier: FormatSourceTier
+    runtime: FormatRuntime
     adapter_version: str
     manifest_version: str
-    media_types: list[str]
-    import_capability: MaskFormatCapability
-    export_capability: MaskFormatCapability
-    option_schema: dict[str, Any] = Field(default_factory=dict)
+    media_types: list[FormatMediaType]
+    import_capability: FormatImportCapability | None = None
+    export_capability: FormatExportCapability | None = None
+    required_by: list[str] = Field(default_factory=list)
 
 
 class MaskFormatCode(BaseModel):
@@ -95,6 +167,7 @@ class MaskFormatExportPreflightRequest(BaseModel):
     axis_frame: Literal["iso", "source"] = "iso"
     scope: VideoExportScopeRequest | None = None
     options: dict[str, Any] = Field(default_factory=dict)
+    format_options: dict[str, dict[str, Any]] | None = None
 
 
 class MaskFormatExportPreflightResponse(BaseModel):

@@ -15635,6 +15635,102 @@
       }
     },
     {
+      "name": "GET /api/v1/projects/{project_id}/formats",
+      "method": "GET",
+      "path": "/api/v1/projects/{project_id}/formats",
+      "operation_id": "list_project_formats_api_v1_projects__project_id__formats_get",
+      "summary": "List Project Formats",
+      "description": null,
+      "tags": [
+        "mask-formats"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "mask_formats.list"
+      ],
+      "cli_aliases": [
+        "mask-formats.list"
+      ],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "direction",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Direction",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "import",
+                  "export"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "name": "target",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Target",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "annotations",
+                  "predictions"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response List Project Formats Api V1 Projects  Project Id  Formats Get",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FormatDescriptorOut"
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "GET /api/v1/projects/{project_id}/guide-assets/content",
       "method": "GET",
       "path": "/api/v1/projects/{project_id}/guide-assets/content",
@@ -15915,62 +16011,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LearningTriggerPage"
-              }
-            }
-          }
-        },
-        "422": {
-          "description": "Validation Error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HTTPValidationError"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "GET /api/v1/projects/{project_id}/mask-formats",
-      "method": "GET",
-      "path": "/api/v1/projects/{project_id}/mask-formats",
-      "operation_id": "list_mask_formats_api_v1_projects__project_id__mask_formats_get",
-      "summary": "List Mask Formats",
-      "description": null,
-      "tags": [
-        "mask-formats"
-      ],
-      "status": "covered",
-      "sdk_methods": [
-        "mask_formats.list"
-      ],
-      "cli_aliases": [
-        "mask-formats.list"
-      ],
-      "parameters": [
-        {
-          "name": "project_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "title": "Project Id",
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      ],
-      "responses": {
-        "200": {
-          "description": "Successful Response",
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Response List Mask Formats Api V1 Projects  Project Id  Mask Formats Get",
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/MaskFormatDescriptorOut"
-                }
               }
             }
           }
@@ -47147,7 +47187,7 @@
             "title": "Format",
             "type": "string",
             "default": "native_json",
-            "pattern": "^(native_json|coco|yolo)$"
+            "pattern": "^[a-z][a-z0-9_-]{1,63}$"
           }
         },
         {
@@ -66971,16 +67011,30 @@
           "annotation": "IdLike",
           "required": true,
           "default": null
+        },
+        {
+          "name": "direction",
+          "kind": "keyword_only",
+          "annotation": "MaskFormatDirection | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target",
+          "kind": "keyword_only",
+          "annotation": "FormatImportTarget | None",
+          "required": false,
+          "default": null
         }
       ],
-      "return_type": "list[MaskFormatDescriptor]",
+      "return_type": "list[FormatDescriptor]",
       "python_only": false,
       "constructed_models": [],
       "direct_api_operations": [
-        "GET /api/v1/projects/{project_id}/mask-formats"
+        "GET /api/v1/projects/{project_id}/formats"
       ],
       "api_operations": [
-        "GET /api/v1/projects/{project_id}/mask-formats"
+        "GET /api/v1/projects/{project_id}/formats"
       ],
       "calls": [],
       "external_http": false,
@@ -97572,6 +97626,28 @@
           "default": null,
           "type": "str",
           "description": "Project UUID"
+        },
+        {
+          "name": "direction",
+          "kind": "option",
+          "options": [
+            "--direction"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Filter by direction: import or export"
+        },
+        {
+          "name": "target",
+          "kind": "option",
+          "options": [
+            "--target"
+          ],
+          "required": false,
+          "default": null,
+          "type": "str | None",
+          "description": "Filter import target: annotations or predictions"
         },
         {
           "name": "json_output",

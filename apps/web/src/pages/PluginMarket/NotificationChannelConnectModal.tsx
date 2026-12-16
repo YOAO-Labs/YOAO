@@ -10,9 +10,9 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 
 import type {
+  ExternalPluginSourceTier,
   NotificationChannelRegistrationPayload,
   PlatformRegisterPrefill,
-  PluginSourceTier,
 } from "./pluginMarketTypes";
 import {
   REGISTER_FIELD_ERROR_CLASS,
@@ -78,7 +78,7 @@ export function NotificationChannelConnectModal({
   const [displayName, setDisplayName] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
   const [authToken, setAuthToken] = useState("");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [rateLimit, setRateLimit] = useState("60");
   const [activateImmediately, setActivateImmediately] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);

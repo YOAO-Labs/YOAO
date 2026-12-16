@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.workspace.configuration_policy import lookup_classes_for_tool_unit
+from yoao_workspace_contract import derive_classes_list
 
+from app.services import raster_mask_storage
 from app.services.annotations_import import import_native_json_annotations
 from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
 from app.services.exporting.video_scope import (
@@ -42,6 +45,7 @@ def project_context_from_project(project: Any) -> FormatProjectContext:
         allowed_region_classes=frozenset(
             lookup_classes_for_tool_unit(tool_bindings, "region")
         ),
+        project_classes=tuple(derive_classes_list(tool_bindings)),
     )
 
 
@@ -58,6 +62,41 @@ class SqlAlchemyFormatHost:
             task_id=task.id,
             display_id=task.display_id,
             file_path=task.file_path,
+            file_type=task.file_type,
+        )
+
+    async def resolve_task_by_stem(
+        self, file_path: str
+    ) -> tuple[ResolvedTaskInfo | None, str | None]:
+        task, reason = await resolve_task_by_file_stem(
+            self._db, self._project.project_id, file_path
+        )
+        if task is None:
+            return None, reason
+        width: int | None = None
+        height: int | None = None
+        if task.dataset_item_id is not None:
+            summary = await AssetsTaskMediaSummaryReader(
+                self._db
+            ).current_image_summary(task.dataset_item_id)
+            if (
+                summary is not None
+                and summary[0]
+                and summary[1]
+                and summary[0] > 0
+                and summary[1] > 0
+            ):
+                width, height = int(summary[0]), int(summary[1])
+        return (
+            ResolvedTaskInfo(
+                task_id=task.id,
+                display_id=task.display_id,
+                file_path=task.file_path,
+                width=width,
+                height=height,
+                file_type=task.file_type,
+            ),
+            None,
         )
 
     async def resolve_image_task(
@@ -88,6 +127,7 @@ class SqlAlchemyFormatHost:
             file_path=task.file_path,
             width=width,
             height=height,
+            file_type=task.file_type,
         )
 
     async def resolve_video_task(self, sequence: str) -> ResolvedTaskInfo | None:
@@ -124,7 +164,34 @@ class SqlAlchemyFormatHost:
             width=width,
             height=height,
             frame_count=frame_count,
+            file_type=task.file_type,
         )
+
+    async def resolve_video_frame_count(self, task_id: uuid.UUID) -> int | None:
+        row = (
+            await self._db.execute(
+                select(task_row.dataset_item_id, task_row.file_type).where(
+                    task_row.id == task_id,
+                    task_row.project_id == self._project.project_id,
+                )
+            )
+        ).one_or_none()
+        if row is None or row.file_type != "video" or row.dataset_item_id is None:
+            return None
+        summary = await AssetsTaskMediaSummaryReader(self._db).current_video_summary(
+            row.dataset_item_id
+        )
+        if summary is None:
+            return None
+        _, _, video = summary
+        raw = video.get("frame_count") if isinstance(video, dict) else None
+        if isinstance(raw, bool):
+            return None
+        try:
+            frame_count = int(raw)
+        except (TypeError, ValueError):
+            return None
+        return frame_count if frame_count > 0 else None
 
     async def list_export_task_geometries(
         self, *, scope: dict[str, Any]
@@ -244,6 +311,9 @@ class SqlAlchemyFormatHost:
         return await self._list_export_masks(
             task_ids=task_ids, geometry_type="video_track_mask"
         )
+
+    async def load_coco_rle(self, reference: Mapping[str, Any]) -> dict[str, Any]:
+        return await raster_mask_storage.load_coco_rle(dict(reference))
 
     async def preview_native_json(
         self, payload_bytes: bytes, *, overwrite: bool

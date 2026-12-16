@@ -1162,7 +1162,7 @@ async def preflight_batch_lidar_export(
     from app.services.exporting.packaging import clean_export_targets
 
     try:
-        targets = clean_export_targets(body.targets, project.data_type)
+        targets = await clean_export_targets(db, body.targets, project.data_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     from app.services.exporting.lidar_preflight import preflight_lidar_export
@@ -1214,12 +1214,23 @@ async def export_batch(
     ),
 ):
     from app.services.audit import AuditService, AuditAction, export_detail
+    from app.services.exporting.format_options import resolve_export_format_options
     from app.services.exporting.packaging import clean_export_targets
 
     try:
-        targets = clean_export_targets(targets, project.data_type)
+        targets = await clean_export_targets(db, targets, project.data_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        resolved_format_options = await resolve_export_format_options(
+            db,
+            media_type=project.data_type,
+            targets=targets,
+            format_options=body.format_options if body else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     svc_batch = BatchService(db)
     batch = await svc_batch.get(batch_id)
@@ -1322,6 +1333,11 @@ async def export_batch(
         "mots_frame_base": mots_frame_base,
         **({"video_export_scope": video_scope_payload} if video_scope_payload else {}),
         **({"lidar": lidar_options_payload} if lidar_options_payload else {}),
+        **(
+            {"format_options": resolved_format_options}
+            if resolved_format_options
+            else {}
+        ),
     }
     from app.services.content_snapshot import ContentError
     from app.services.exporting.media_jobs import create_export_job

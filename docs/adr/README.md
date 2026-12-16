@@ -276,3 +276,4 @@
 - [0205](0205-reviewed-source-selection-changes.md) — 扫描选择规则通过影响预览变更，保留旧业务读取
 - [0206](0206-scoped-native-video-stages.md) — 原生视频通过路径 Cookie 读取有界完整核验暂存
 - [0217](0217-notification-channel-managed-deploy-and-personal-channels.md) — 通知渠道受管容器一键部署与内置个人免部署通道
+- [0218](0218-format-adapter-unified-registry-and-v2-protocol.md) — 格式适配器统一注册表、内置格式治理与 v2 线协议

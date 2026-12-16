@@ -1,5 +1,15 @@
 import { apiClient } from "./client";
+import type {
+  FormatDescriptorOut,
+  FormatExportCapability,
+  FormatImportCapability,
+} from "./generated/types.gen";
 import type { ExportOptions, ExportTarget } from "./projects";
+
+export type FormatDescriptor = FormatDescriptorOut;
+export type { FormatExportCapability, FormatImportCapability };
+export type FormatDirection = "import" | "export";
+export type FormatImportTarget = "annotations" | "predictions";
 
 export type MaskFormatLossClass = "lossless" | "lossy" | "unsupported";
 
@@ -60,23 +70,6 @@ export interface MaskFormatExportPreflight {
   preflight_digest: string;
 }
 
-export interface MaskFormatCapability {
-  supported: boolean;
-  verified: boolean;
-  enabled_for_ui: boolean;
-}
-
-export interface MaskFormatDescriptor {
-  format_id: string;
-  label: string;
-  adapter_version: string;
-  manifest_version: string;
-  media_types: string[];
-  import_capability: MaskFormatCapability;
-  export_capability: MaskFormatCapability;
-  option_schema: Record<string, unknown>;
-}
-
 export interface MaskFormatUploadInit {
   object_key: string;
   upload_url: string;
@@ -100,8 +93,21 @@ export interface MaskFormatImportBatch {
 }
 
 export const maskFormatsApi = {
-  list: (projectId: string) =>
-    apiClient.get<MaskFormatDescriptor[]>(`/projects/${projectId}/mask-formats`),
+  list: (
+    projectId: string,
+    params?: {
+      direction?: FormatDirection;
+      target?: FormatImportTarget;
+    },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.direction) query.set("direction", params.direction);
+    if (params?.target) query.set("target", params.target);
+    const search = query.toString();
+    return apiClient.get<FormatDescriptor[]>(
+      `/projects/${projectId}/formats${search ? `?${search}` : ""}`,
+    );
+  },
   initImportUpload: (projectId: string, file: File) =>
     apiClient.post<MaskFormatUploadInit>(
       `/projects/${projectId}/mask-formats/imports:upload-init`,
@@ -130,8 +136,10 @@ export const maskFormatsApi = {
       plan_digest: planDigest,
       confirm_lossy: confirmLossy,
     }),
-  preflightExport: (projectId: string, targets: ExportTarget[], opts?: ExportOptions) =>
-    apiClient.post<MaskFormatExportPreflight>(
+  preflightExport: (projectId: string, targets: ExportTarget[], opts?: ExportOptions) => {
+    const hasFormatOptions =
+      opts?.formatOptions != null && Object.keys(opts.formatOptions).length > 0;
+    return apiClient.post<MaskFormatExportPreflight>(
       `/projects/${projectId}/mask-formats/exports:preflight`,
       {
         targets,
@@ -139,6 +147,7 @@ export const maskFormatsApi = {
         video_frame_mode: opts?.videoFrameMode ?? "keyframes",
         axis_frame: "iso",
         ...(opts?.scope ? { scope: opts.scope } : {}),
+        ...(hasFormatOptions ? { format_options: opts.formatOptions } : {}),
         options: {
           ...(opts?.indexedOverlapPolicy
             ? { indexed_overlap_policy: opts.indexedOverlapPolicy }
@@ -147,5 +156,6 @@ export const maskFormatsApi = {
           ...(opts?.motsFrameBase !== undefined ? { mots_frame_base: opts.motsFrameBase } : {}),
         },
       },
-    ),
+    );
+  },
 };

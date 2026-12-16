@@ -53,13 +53,15 @@ export function ProjectActionsMenu({
     if (!canManage || formatRegistryState !== "idle") return;
     setFormatRegistryState("loading");
     try {
-      const formats = await maskFormatsApi.list(project.id);
+      const formats = await maskFormatsApi.list(project.id, {
+        direction: "import",
+        target: "annotations",
+      });
       setFormatRegistryState(
         formats.some(
           (format) =>
-            format.import_capability.supported &&
-            format.import_capability.verified &&
-            format.import_capability.enabled_for_ui,
+            format.import_capability != null &&
+            format.import_capability.targets.includes("annotations"),
         )
           ? "available"
           : "unavailable",

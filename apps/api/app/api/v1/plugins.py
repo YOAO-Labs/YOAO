@@ -28,6 +28,8 @@ from app.modules.notifications.channel_store_postgres import (
 from app.services.audit import AuditAction, AuditService
 from app.services.identity_contracts import IdentityActorFacts
 from app.services.inference_topology_data import InferenceTopologyData
+from app.services.mask_formats.catalog import registry as format_registry
+from app.services.mask_formats.dynamic_registry import builtin_format_record
 from app.services.plugin_catalog_sync import (
     PluginCatalogSyncError,
     RemotePluginCatalogResponse,
@@ -64,7 +66,7 @@ class PublicPluginCatalogStatusItem(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
-    source_tier: Literal["official", "third_party"] = "third_party"
+    source_tier: Literal["builtin", "official", "third_party"] = "third_party"
     status: Literal[
         "prepared",
         "registered",
@@ -75,6 +77,10 @@ class PublicPluginCatalogStatusItem(BaseModel):
         "retired",
     ]
     capabilities: list[str] = Field(default_factory=list)
+    media_types: list[str] = Field(default_factory=list)
+    required_by: list[str] = Field(default_factory=list)
+    can_disable: bool = True
+    disable_blocker_reason: str | None = None
 
 
 class ManageablePluginInstanceOut(BaseModel):
@@ -87,8 +93,8 @@ class ManageablePluginInstanceOut(BaseModel):
     display_name: str
     description: str | None = None
     homepage: str | None = None
-    source_tier: Literal["official", "third_party"] = "third_party"
-    execution_mode: Literal["direct", "container", "local_process"]
+    source_tier: Literal["builtin", "official", "third_party"] = "third_party"
+    execution_mode: Literal["direct", "container", "local_process", "builtin"]
     status: Literal[
         "prepared",
         "registered",
@@ -103,12 +109,15 @@ class ManageablePluginInstanceOut(BaseModel):
     start_blocker_reason: str | None = None
     requires_host_runner: bool = False
     runner_available: bool = False
+    required_by: list[str] = Field(default_factory=list)
+    can_disable: bool = True
+    disable_blocker_reason: str | None = None
 
 
 class PluginInstanceStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_revision: StrictInt = Field(ge=1)
+    expected_revision: StrictInt = Field(ge=1, le=2_147_483_647)
 
 
 class PluginInstanceStartResponse(BaseModel):
@@ -366,9 +375,33 @@ async def get_plugin_catalog_status(
         log.warning("Failed to read trainer plugin catalog status", exc_info=True)
 
     try:
-        adapters = await FormatAdapterStorePostgresData(db).list_plugins(
-            include_retired=False
-        )
+        fmt_store = FormatAdapterStorePostgresData(db)
+        builtin_states = {
+            state.format_id: state for state in await fmt_store.list_builtin_states()
+        }
+        for builtin_adapter in format_registry.list():
+            record = builtin_format_record(
+                builtin_adapter.descriptor,
+                builtin_states.get(builtin_adapter.descriptor.format_id),
+            )
+            items.append(
+                PublicPluginCatalogStatusItem(
+                    extension_point="format_adapter",
+                    plugin_id=record.format_id,
+                    version=record.adapter_version,
+                    display_name=record.display_name,
+                    description=record.description,
+                    homepage=record.homepage,
+                    source_tier=record.source_tier,
+                    status=record.status,
+                    capabilities=list(record.capabilities),
+                    media_types=list(record.media_types),
+                    required_by=list(record.required_by),
+                    can_disable=record.can_disable,
+                    disable_blocker_reason=record.disable_blocker_reason,
+                )
+            )
+        adapters = await fmt_store.list_plugins(include_retired=False)
         for adapter in adapters:
             items.append(
                 PublicPluginCatalogStatusItem(
@@ -381,6 +414,12 @@ async def get_plugin_catalog_status(
                     source_tier=adapter.source_tier,
                     status=adapter.status,
                     capabilities=list(adapter.capabilities),
+                    media_types=list(getattr(adapter, "media_types", [])),
+                    required_by=list(getattr(adapter, "required_by", [])),
+                    can_disable=bool(getattr(adapter, "can_disable", True)),
+                    disable_blocker_reason=getattr(
+                        adapter, "disable_blocker_reason", None
+                    ),
                 )
             )
     except Exception:
@@ -534,9 +573,39 @@ async def list_manageable_plugin_instances(
         log.warning("Failed to list manageable trainer plugins", exc_info=True)
 
     try:
-        adapters = await FormatAdapterStorePostgresData(db).list_plugins(
-            include_retired=False
-        )
+        fmt_store = FormatAdapterStorePostgresData(db)
+        builtin_states = {
+            state.format_id: state for state in await fmt_store.list_builtin_states()
+        }
+        for builtin_adapter in format_registry.list():
+            record = builtin_format_record(
+                builtin_adapter.descriptor,
+                builtin_states.get(builtin_adapter.descriptor.format_id),
+            )
+            items.append(
+                ManageablePluginInstanceOut(
+                    extension_point="format_adapter",
+                    instance_id=record.format_id,
+                    plugin_id=record.format_id,
+                    version=record.adapter_version,
+                    display_name=record.display_name,
+                    description=record.description,
+                    homepage=None,
+                    source_tier="builtin",
+                    execution_mode="builtin",
+                    status=record.status,
+                    revision=record.revision,
+                    capabilities=list(record.capabilities),
+                    can_start=record.status == "disabled",
+                    start_blocker_reason=None,
+                    requires_host_runner=False,
+                    runner_available=False,
+                    required_by=list(record.required_by),
+                    can_disable=record.can_disable,
+                    disable_blocker_reason=record.disable_blocker_reason,
+                )
+            )
+        adapters = await fmt_store.list_plugins(include_retired=False)
         for adapter in adapters:
             if adapter.status == "retired":
                 continue
@@ -561,6 +630,11 @@ async def list_manageable_plugin_instances(
                     start_blocker_reason=None,
                     requires_host_runner=False,
                     runner_available=False,
+                    required_by=list(getattr(adapter, "required_by", [])),
+                    can_disable=bool(getattr(adapter, "can_disable", True)),
+                    disable_blocker_reason=getattr(
+                        adapter, "disable_blocker_reason", None
+                    ),
                 )
             )
     except Exception:
@@ -793,6 +867,61 @@ async def start_manageable_plugin_instance(
 
     if extension_point == "format_adapter":
         store = FormatAdapterStorePostgresData(db)
+        try:
+            builtin_adapter = format_registry.get(instance_id)
+        except ValueError:
+            builtin_adapter = None
+        if builtin_adapter is not None:
+            existing_state = await store.get_builtin_state(instance_id)
+            current_status = existing_state.status if existing_state else "active"
+            if current_status == "active":
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error_code": "plugin_instance_already_active",
+                        "message": "内置格式已处于启用状态。",
+                    },
+                )
+            try:
+                state = await store.transition_builtin_state(
+                    {
+                        "format_id": instance_id,
+                        "expected_revision": body.expected_revision,
+                        "target_status": "active",
+                    }
+                )
+            except FormatAdapterStoreError as exc:
+                raise HTTPException(
+                    status_code=exc.status_code, detail=exc.reason
+                ) from None
+
+            await AuditService.log(
+                db,
+                actor=actor,
+                action=AuditAction.PLUGIN_INSTANCE_STARTED,
+                target_type="format_adapter_plugin",
+                target_id=instance_id,
+                request=request,
+                status_code=200,
+                detail={
+                    "extension_point": "format_adapter",
+                    "instance_id": instance_id,
+                    "source_tier": "builtin",
+                    "actor_role": actor.role,
+                    "from_status": current_status,
+                    "to_status": state.status,
+                    "revision": state.revision,
+                },
+            )
+            await db.commit()
+            return PluginInstanceStartResponse(
+                extension_point="format_adapter",
+                instance_id=instance_id,
+                status="active",
+                revision=state.revision,
+                message="内置格式已重新启用。",
+            )
+
         existing_fmt = await store.get_plugin(instance_id)
         if existing_fmt is None:
             raise HTTPException(

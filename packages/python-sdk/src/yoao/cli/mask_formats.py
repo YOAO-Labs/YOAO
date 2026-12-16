@@ -17,6 +17,8 @@ from yoao.cli._output import (
     read_json_body,
 )
 from yoao.mask_format_models import (
+    FormatImportTarget,
+    MaskFormatDirection,
     MaskFormatExportPreflightRequest,
     MaskFormatImportExecuteRequest,
     MaskFormatImportPreflightRequest,
@@ -40,20 +42,40 @@ def _file_sha256(path: Path) -> str:
 @app.command("list")
 def list_formats(
     project_id: str = typer.Argument(..., help="Project UUID"),
+    direction: str | None = typer.Option(
+        None, "--direction", help="Filter by direction: import or export"
+    ),
+    target: str | None = typer.Option(
+        None, "--target", help="Filter import target: annotations or predictions"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
 ) -> None:
     """List formats available for a project's media type."""
+    parsed_direction: MaskFormatDirection | None = None
+    if direction is not None:
+        if direction not in ("import", "export"):
+            raise typer.BadParameter("direction must be 'import' or 'export'")
+        parsed_direction = direction
+    parsed_target: FormatImportTarget | None = None
+    if target is not None:
+        if target not in ("annotations", "predictions"):
+            raise typer.BadParameter("target must be 'annotations' or 'predictions'")
+        parsed_target = target
     with cli_errors(json_output):
         with get_client(json_output) as client:
-            formats = client.mask_formats.list(project_id)
+            formats = client.mask_formats.list(
+                project_id,
+                direction=parsed_direction,
+                target=parsed_target,
+            )
     if json_output:
         print_json([item.model_dump(mode="json", by_alias=True) for item in formats])
     else:
         for item in formats:
             console.print(
                 f"{item.format_id}\t{item.label}\t"
-                f"import={item.import_capability.supported}\t"
-                f"export={item.export_capability.supported}"
+                f"import={item.import_capability is not None}\t"
+                f"export={item.export_capability is not None}"
             )
 
 

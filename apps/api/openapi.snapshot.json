@@ -13727,6 +13727,21 @@
             "title": "Axis Frame",
             "type": "string"
           },
+          "format_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format Options"
+          },
           "include_attributes": {
             "default": true,
             "title": "Include Attributes",
@@ -21205,6 +21220,21 @@
       "ExportRequestBody": {
         "additionalProperties": false,
         "properties": {
+          "format_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format Options"
+          },
           "lidar": {
             "anyOf": [
               {
@@ -22093,6 +22123,11 @@
             "title": "Adapter Version",
             "type": "string"
           },
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -22116,6 +22151,17 @@
             ],
             "title": "Description"
           },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
+          },
           "disabled_at": {
             "anyOf": [
               {
@@ -22136,9 +22182,54 @@
             "title": "Endpoint Url",
             "type": "string"
           },
+          "export_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Spec"
+          },
           "format_id": {
             "title": "Format Id",
             "type": "string"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Description"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
           },
           "homepage": {
             "anyOf": [
@@ -22155,6 +22246,18 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "import_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Spec"
           },
           "manifest": {
             "anyOf": [
@@ -22182,7 +22285,8 @@
           "mode": {
             "enum": [
               "direct",
-              "managed"
+              "managed",
+              "builtin"
             ],
             "title": "Mode",
             "type": "string"
@@ -22195,6 +22299,13 @@
           "protocol_version": {
             "title": "Protocol Version",
             "type": "string"
+          },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
           },
           "retired_at": {
             "anyOf": [
@@ -22213,7 +22324,9 @@
             "type": "integer"
           },
           "source_tier": {
+            "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -22240,7 +22353,6 @@
           "id",
           "format_id",
           "display_name",
-          "source_tier",
           "mode",
           "status",
           "revision",
@@ -22335,6 +22447,228 @@
           "setup_ok"
         ],
         "title": "FormatAdapterProbeResponse",
+        "type": "object"
+      },
+      "FormatDescriptorOut": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_version": {
+            "title": "Adapter Version",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "export_capability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormatExportCapability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "format_id": {
+            "title": "Format Id",
+            "type": "string"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Description"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "import_capability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormatImportCapability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "manifest_version": {
+            "title": "Manifest Version",
+            "type": "string"
+          },
+          "media_types": {
+            "items": {
+              "enum": [
+                "image",
+                "video",
+                "lidar"
+              ],
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
+          },
+          "runtime": {
+            "enum": [
+              "in_process",
+              "remote"
+            ],
+            "title": "Runtime",
+            "type": "string"
+          },
+          "source_tier": {
+            "enum": [
+              "builtin",
+              "official",
+              "third_party"
+            ],
+            "title": "Source Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format_id",
+          "label",
+          "source_tier",
+          "runtime",
+          "adapter_version",
+          "manifest_version",
+          "media_types"
+        ],
+        "title": "FormatDescriptorOut",
+        "type": "object"
+      },
+      "FormatExportCapability": {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "default": "async_zip",
+            "enum": [
+              "async_zip",
+              "sync_download"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "host_panels": {
+            "items": {
+              "enum": [
+                "video_frame_mode",
+                "lidar_camera_role",
+                "lidar_preflight"
+              ],
+              "type": "string"
+            },
+            "title": "Host Panels",
+            "type": "array"
+          },
+          "includes_media": {
+            "default": false,
+            "title": "Includes Media",
+            "type": "boolean"
+          },
+          "options": {
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
+          },
+          "supports_task_selection": {
+            "default": true,
+            "title": "Supports Task Selection",
+            "type": "boolean"
+          },
+          "ui_visible": {
+            "default": true,
+            "title": "Ui Visible",
+            "type": "boolean"
+          }
+        },
+        "title": "FormatExportCapability",
+        "type": "object"
+      },
+      "FormatImportCapability": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Accept",
+            "type": "array"
+          },
+          "host_panels": {
+            "items": {
+              "const": "prediction_default_image_size",
+              "type": "string"
+            },
+            "title": "Host Panels",
+            "type": "array"
+          },
+          "options": {
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
+          },
+          "targets": {
+            "items": {
+              "enum": [
+                "annotations",
+                "predictions"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "FormatImportCapability",
         "type": "object"
       },
       "FramePose": {
@@ -28897,6 +29231,11 @@
       "ManageablePluginInstanceOut": {
         "description": "Desensitized runtime instance projection for project_admin and super_admin.",
         "properties": {
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "can_start": {
             "title": "Can Start",
             "type": "boolean"
@@ -28919,6 +29258,17 @@
             ],
             "title": "Description"
           },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -28927,7 +29277,8 @@
             "enum": [
               "direct",
               "container",
-              "local_process"
+              "local_process",
+              "builtin"
             ],
             "title": "Execution Mode",
             "type": "string"
@@ -28961,6 +29312,13 @@
             "title": "Plugin Id",
             "type": "string"
           },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
+          },
           "requires_host_runner": {
             "default": false,
             "title": "Requires Host Runner",
@@ -28978,6 +29336,7 @@
           "source_tier": {
             "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -31858,30 +32217,6 @@
         "title": "MaskFeedbackCompareLocator",
         "type": "object"
       },
-      "MaskFormatCapability": {
-        "additionalProperties": false,
-        "properties": {
-          "enabled_for_ui": {
-            "default": false,
-            "title": "Enabled For Ui",
-            "type": "boolean"
-          },
-          "supported": {
-            "title": "Supported",
-            "type": "boolean"
-          },
-          "verified": {
-            "default": false,
-            "title": "Verified",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "supported"
-        ],
-        "title": "MaskFormatCapability",
-        "type": "object"
-      },
       "MaskFormatCode": {
         "additionalProperties": false,
         "properties": {
@@ -31906,56 +32241,6 @@
         "title": "MaskFormatCode",
         "type": "object"
       },
-      "MaskFormatDescriptorOut": {
-        "additionalProperties": false,
-        "properties": {
-          "adapter_version": {
-            "title": "Adapter Version",
-            "type": "string"
-          },
-          "export_capability": {
-            "$ref": "#/components/schemas/MaskFormatCapability"
-          },
-          "format_id": {
-            "title": "Format Id",
-            "type": "string"
-          },
-          "import_capability": {
-            "$ref": "#/components/schemas/MaskFormatCapability"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "manifest_version": {
-            "title": "Manifest Version",
-            "type": "string"
-          },
-          "media_types": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Media Types",
-            "type": "array"
-          },
-          "option_schema": {
-            "additionalProperties": true,
-            "title": "Option Schema",
-            "type": "object"
-          }
-        },
-        "required": [
-          "format_id",
-          "label",
-          "adapter_version",
-          "manifest_version",
-          "media_types",
-          "import_capability",
-          "export_capability"
-        ],
-        "title": "MaskFormatDescriptorOut",
-        "type": "object"
-      },
       "MaskFormatExportPreflightRequest": {
         "additionalProperties": false,
         "properties": {
@@ -31967,6 +32252,21 @@
             ],
             "title": "Axis Frame",
             "type": "string"
+          },
+          "format_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format Options"
           },
           "include_attributes": {
             "default": true,
@@ -41071,6 +41371,7 @@
         "additionalProperties": false,
         "properties": {
           "expected_revision": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
@@ -49444,6 +49745,11 @@
       "PublicPluginCatalogStatusItem": {
         "description": "Desensitized platform plugin availability item safe for all authenticated roles.",
         "properties": {
+          "can_disable": {
+            "default": true,
+            "title": "Can Disable",
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -49461,6 +49767,17 @@
               }
             ],
             "title": "Description"
+          },
+          "disable_blocker_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disable Blocker Reason"
           },
           "display_name": {
             "title": "Display Name",
@@ -49487,13 +49804,28 @@
             ],
             "title": "Homepage"
           },
+          "media_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Types",
+            "type": "array"
+          },
           "plugin_id": {
             "title": "Plugin Id",
             "type": "string"
           },
+          "required_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required By",
+            "type": "array"
+          },
           "source_tier": {
             "default": "third_party",
             "enum": [
+              "builtin",
               "official",
               "third_party"
             ],
@@ -72399,6 +72731,7 @@
         "additionalProperties": false,
         "properties": {
           "expected_revision": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
@@ -104817,6 +105150,98 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/formats": {
+      "get": {
+        "operationId": "list_project_formats_api_v1_projects__project_id__formats_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "import",
+                    "export"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Direction"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "annotations",
+                    "predictions"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FormatDescriptorOut"
+                  },
+                  "title": "Response List Project Formats Api V1 Projects  Project Id  Formats Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Project Formats",
+        "tags": [
+          "mask-formats"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/guide-assets": {
       "delete": {
         "operationId": "guide_asset_delete_api_v1_projects__project_id__guide_assets_delete",
@@ -105611,58 +106036,6 @@
         "summary": "List Triggers",
         "tags": [
           "learning-policies"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/mask-formats": {
-      "get": {
-        "operationId": "list_mask_formats_api_v1_projects__project_id__mask_formats_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/MaskFormatDescriptorOut"
-                  },
-                  "title": "Response List Mask Formats Api V1 Projects  Project Id  Mask Formats Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Mask Formats",
-        "tags": [
-          "mask-formats"
         ]
       }
     },
@@ -110134,7 +110507,7 @@
             "required": false,
             "schema": {
               "default": "native_json",
-              "pattern": "^(native_json|coco|yolo)$",
+              "pattern": "^[a-z][a-z0-9_-]{1,63}$",
               "title": "Format",
               "type": "string"
             }

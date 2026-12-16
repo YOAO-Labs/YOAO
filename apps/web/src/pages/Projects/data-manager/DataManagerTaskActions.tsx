@@ -1,9 +1,10 @@
 import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { ExportOptions, ExportTarget } from "@/api/projects";
+import { maskFormatsApi, type FormatDescriptor } from "@/api/maskFormats";
 import type {
   DataManagerActionRequestOptions,
   DataManagerTaskAssignmentResponse,
@@ -22,42 +23,19 @@ import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
 import { PreannotateConfigForm } from "@/pages/AIPreAnnotate/components/PreannotateConfigForm";
 import { usePreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
+import {
+  SchemaForm,
+  deriveDefaults,
+  hasSchemaProperties,
+  missingRequiredFields,
+  toJsonSchemaObject,
+} from "@/pages/Workbench/components/SchemaForm";
 
 const KEEP = "__keep__";
 const CLEAR = "__clear__";
 type AssignmentChoice = typeof KEEP | typeof CLEAR | string;
 
 const MAX_TASK_IDS = 200;
-
-const IMAGE_EXPORT_TARGETS: Array<{ id: ExportTarget; label: string }> = [
-  { id: "coco", label: "COCO" },
-  { id: "yolo-det", label: "YOLO 检测" },
-  { id: "yolo-obb", label: "YOLO 旋转框" },
-  { id: "yolo-seg", label: "YOLO 分割" },
-  { id: "native_json", label: "原生 JSON" },
-];
-
-const VIDEO_EXPORT_TARGETS: Array<{ id: ExportTarget; label: string }> = [
-  { id: "video_json", label: "Video JSON" },
-  { id: "mot", label: "MOT" },
-  { id: "yolo-frames-det", label: "YOLO 逐帧检测" },
-  { id: "yolo-frames-seg", label: "YOLO 逐帧分割" },
-  { id: "coco-frames-seg", label: "COCO 逐帧分割" },
-  { id: "davis", label: "DAVIS" },
-  { id: "youtube-vos", label: "YouTube-VOS" },
-  { id: "mots", label: "MOTS" },
-  { id: "native_json", label: "原生 JSON" },
-];
-
-const LIDAR_EXPORT_TARGETS: Array<{ id: ExportTarget; label: string }> = [
-  { id: "native_json", label: "原生 JSON" },
-];
-
-function exportTargetsForDataType(dataType: string | null | undefined) {
-  if (dataType === "video") return VIDEO_EXPORT_TARGETS;
-  if (dataType === "lidar" || dataType === "point_cloud") return LIDAR_EXPORT_TARGETS;
-  return IMAGE_EXPORT_TARGETS;
-}
 
 function newActionKey(prefix: string) {
   const random =
@@ -115,6 +93,8 @@ function toExportPayload(
   taskIds: string[],
   options: DataManagerTaskExportOptions,
 ): DataManagerTaskExportPayload {
+  const hasFormatOptions =
+    options.formatOptions != null && Object.keys(options.formatOptions).length > 0;
   return {
     task_ids: taskIds,
     targets: options.targets,
@@ -128,6 +108,7 @@ function toExportPayload(
     ...(options.videoOverlapPolicy ? { video_overlap_policy: options.videoOverlapPolicy } : {}),
     ...(options.motsFrameBase === undefined ? {} : { mots_frame_base: options.motsFrameBase }),
     ...(options.lidar ? { lidar: { kitti_camera_role: options.lidar.kittiCameraRole } } : {}),
+    ...(hasFormatOptions ? { format_options: options.formatOptions } : {}),
   };
 }
 
@@ -260,7 +241,7 @@ export function useDataManagerTaskActions({
   taskIds,
   onCompleted,
   preannotation,
-  exportOptions = { targets: ["coco"] },
+  exportOptions,
   canManage = true,
   canExport = true,
   enabled = true,
@@ -274,11 +255,37 @@ export function useDataManagerTaskActions({
   const { data: members = [], isLoading: membersLoading } = useProjectMembers(
     enabled ? projectId : "",
   );
+  const exportFormatsQ = useQuery({
+    queryKey: ["projects", projectId, "formats", "export"],
+    queryFn: () => maskFormatsApi.list(projectId, { direction: "export" }),
+    enabled: enabled && Boolean(projectId),
+  });
+  const availableExportFormats = useMemo(
+    () =>
+      (exportFormatsQ.data ?? []).filter(
+        (format) =>
+          format.export_capability != null &&
+          format.export_capability.ui_visible !== false &&
+          format.export_capability.supports_task_selection !== false,
+      ),
+    [exportFormatsQ.data],
+  );
+  const availableExportFormatById = useMemo(
+    () => new Map(availableExportFormats.map((format) => [format.format_id, format])),
+    [availableExportFormats],
+  );
+  const availableFormatIdsKey = useMemo(
+    () => availableExportFormats.map((format) => format.format_id).join(","),
+    [availableExportFormats],
+  );
   const [selectedBackendId, setSelectedBackendId] = useState<string | null>(null);
   const [assignmentOpen, setAssignmentOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [preannotateOpen, setPreannotateOpen] = useState(false);
-  const [selectedExportTargets, setSelectedExportTargets] = useState<ExportTarget[]>(["coco"]);
+  const [selectedExportTargets, setSelectedExportTargets] = useState<ExportTarget[]>([]);
+  const [exportFormatOptionsById, setExportFormatOptionsById] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
   const [annotatorChoice, setAnnotatorChoice] = useState<AssignmentChoice>(KEEP);
   const [reviewerChoice, setReviewerChoice] = useState<AssignmentChoice>(KEEP);
   const [assignmentPreview, setAssignmentPreview] =
@@ -296,7 +303,6 @@ export function useDataManagerTaskActions({
   const exportJobId = exportJob?.id ?? null;
   const preannotateJobId = preannotateJob?.id ?? null;
   const dataType = projectQ.data?.data_type ?? "image";
-  const availableExportTargets = useMemo(() => exportTargetsForDataType(dataType), [dataType]);
   const backends = useMemo(
     () => (backendsQ.data ?? []).map((backend) => ({ id: backend.id, name: backend.name })),
     [backendsQ.data],
@@ -305,6 +311,69 @@ export function useDataManagerTaskActions({
   useEffect(() => {
     setSelectedBackendId(projectQ.data?.ml_backend_id ?? firstBackendId);
   }, [firstBackendId, ownerScope, projectQ.data?.ml_backend_id]);
+
+  const exportOptionsRef = useRef(exportOptions);
+  exportOptionsRef.current = exportOptions;
+  const availableFormatsRef = useRef(availableExportFormats);
+  availableFormatsRef.current = availableExportFormats;
+
+  useEffect(() => {
+    const formats = availableFormatsRef.current;
+    const allowed = new Set(formats.map((format) => format.format_id));
+    const initialExportOpts = exportOptionsRef.current;
+    setSelectedExportTargets((current) => {
+      const preserved = current.filter((target) => allowed.has(target));
+      if (preserved.length > 0) {
+        return preserved.length === current.length ? current : preserved;
+      }
+      const preferred = (initialExportOpts?.targets ?? []).filter((target) => allowed.has(target));
+      if (preferred.length > 0) return preferred;
+      return formats[0] ? [formats[0].format_id] : [];
+    });
+    setExportFormatOptionsById((prev) => {
+      const next: Record<string, Record<string, unknown>> = {};
+      for (const format of formats) {
+        next[format.format_id] =
+          prev[format.format_id] ??
+          initialExportOpts?.formatOptions?.[format.format_id] ??
+          deriveDefaults(toJsonSchemaObject(format.export_capability?.options));
+      }
+      return next;
+    });
+  }, [availableFormatIdsKey, ownerScope]);
+
+  const selectedExportFormatsWithOptions = useMemo(
+    () =>
+      selectedExportTargets
+        .map((id) => availableExportFormatById.get(id))
+        .filter((format): format is FormatDescriptor => format !== undefined)
+        .map((format) => ({
+          format,
+          schema: toJsonSchemaObject(format.export_capability?.options),
+        }))
+        .filter((item) => hasSchemaProperties(item.schema)),
+    [availableExportFormatById, selectedExportTargets],
+  );
+
+  const hasMissingExportOptions = useMemo(
+    () =>
+      selectedExportFormatsWithOptions.some(({ format, schema }) => {
+        const values = exportFormatOptionsById[format.format_id] ?? deriveDefaults(schema);
+        return missingRequiredFields(schema, values).length > 0;
+      }),
+    [exportFormatOptionsById, selectedExportFormatsWithOptions],
+  );
+
+  const collectedExportFormatOptions = useMemo(() => {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const { format, schema } of selectedExportFormatsWithOptions) {
+      const values = exportFormatOptionsById[format.format_id] ?? deriveDefaults(schema);
+      if (Object.keys(values).length > 0) {
+        out[format.format_id] = values;
+      }
+    }
+    return out;
+  }, [exportFormatOptionsById, selectedExportFormatsWithOptions]);
 
   const exportJobQ = useAsyncJob(enabled ? exportJobId : null, enabled);
   const preannotateJobQ = useAsyncJob(enabled ? preannotateJobId : null, enabled);
@@ -354,7 +423,8 @@ export function useDataManagerTaskActions({
     setAssignmentOpen(false);
     setExportOpen(false);
     setPreannotateOpen(false);
-    setSelectedExportTargets(["coco"]);
+    setSelectedExportTargets([]);
+    setExportFormatOptionsById({});
     setAnnotatorChoice(KEEP);
     setReviewerChoice(KEEP);
     setAssignmentPreview(null);
@@ -427,9 +497,24 @@ export function useDataManagerTaskActions({
   };
 
   const openExport = () => {
-    const allowed = new Set(availableExportTargets.map((option) => option.id));
-    const initial = exportOptions.targets.filter((target) => allowed.has(target));
-    setSelectedExportTargets(initial.length ? initial : [availableExportTargets[0].id]);
+    const allowed = new Set(availableExportFormats.map((format) => format.format_id));
+    const initial = (exportOptions?.targets ?? []).filter((target) => allowed.has(target));
+    setSelectedExportTargets(
+      initial.length
+        ? initial
+        : availableExportFormats[0]
+          ? [availableExportFormats[0].format_id]
+          : [],
+    );
+    setExportFormatOptionsById(
+      Object.fromEntries(
+        availableExportFormats.map((format) => [
+          format.format_id,
+          exportOptions?.formatOptions?.[format.format_id] ??
+            deriveDefaults(toJsonSchemaObject(format.export_capability?.options)),
+        ]),
+      ),
+    );
     setActionError(null);
     setExportOpen(true);
   };
@@ -445,6 +530,11 @@ export function useDataManagerTaskActions({
         ? current.filter((target) => target !== targetId)
         : [...current, targetId],
     );
+    exportKeyRef.current = null;
+  };
+
+  const setExportFormatOptions = (formatId: ExportTarget, next: Record<string, unknown>) => {
+    setExportFormatOptionsById((prev) => ({ ...prev, [formatId]: next }));
     exportKeyRef.current = null;
   };
 
@@ -548,13 +638,17 @@ export function useDataManagerTaskActions({
   };
 
   const runExport = async (capturedPayload?: DataManagerTaskExportPayload) => {
-    if (!capturedPayload && !selectedExportTargets.length) return;
+    if (!capturedPayload && (!selectedExportTargets.length || hasMissingExportOptions)) return;
     const requestScope = scopeRef.current;
     setBusy("export");
     setActionError(null);
     const options: DataManagerTaskExportOptions = {
       ...exportOptions,
       targets: selectedExportTargets,
+      formatOptions:
+        Object.keys(collectedExportFormatOptions).length > 0
+          ? collectedExportFormatOptions
+          : undefined,
     };
     const payload = structuredClone(capturedPayload ?? toExportPayload(ids, options));
     const actionOptions: DataManagerActionRequestOptions = {
@@ -609,9 +703,15 @@ export function useDataManagerTaskActions({
     reviewers,
     memberById,
     membersLoading,
-    availableExportTargets,
+    availableExportFormats,
+    exportFormatsLoading: exportFormatsQ.isLoading,
+    exportFormatsError: exportFormatsQ.isError,
     selectedExportTargets,
+    selectedExportFormatsWithOptions,
+    exportFormatOptionsById,
+    hasMissingExportOptions,
     toggleExportTarget,
+    setExportFormatOptions,
     backends,
     selectedBackendId,
     setSelectedBackendId,
@@ -928,28 +1028,63 @@ export function DataManagerTaskActionModals({
             选择导出格式。导出作业只读取这 {controller.selectedCount}{" "}
             个任务，完成后可在任务铃中下载。
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {controller.availableExportTargets.map((option) => (
-              <label
-                key={option.id}
-                className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  checked={controller.selectedExportTargets.includes(option.id)}
-                  onChange={() => controller.toggleExportTarget(option.id)}
-                />
-                {option.label}
-              </label>
-            ))}
-          </div>
+          {controller.exportFormatsLoading && (
+            <div className="text-xs text-muted-foreground">正在加载导出格式…</div>
+          )}
+          {controller.exportFormatsError && (
+            <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
+          )}
+          {!controller.exportFormatsLoading && !controller.exportFormatsError && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {controller.availableExportFormats.map((format) => (
+                <label
+                  key={format.format_id}
+                  className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={controller.selectedExportTargets.includes(format.format_id)}
+                    onChange={() => controller.toggleExportTarget(format.format_id)}
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-sm font-medium text-foreground">{format.label}</span>
+                    {format.description && (
+                      <span className="text-xs text-muted-foreground">{format.description}</span>
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          {controller.selectedExportFormatsWithOptions.map(({ format, schema }) => (
+            <section
+              key={format.format_id}
+              data-testid={`dm-export-format-options-${format.format_id}`}
+              className="flex flex-col gap-2 border-t border-border pt-3"
+            >
+              <div className="text-xs font-semibold text-foreground">{format.label} 选项</div>
+              <SchemaForm
+                schema={schema}
+                value={
+                  controller.exportFormatOptionsById[format.format_id] ?? deriveDefaults(schema)
+                }
+                onChange={(next) => controller.setExportFormatOptions(format.format_id, next)}
+                disabled={controller.busy !== null}
+              />
+            </section>
+          ))}
           <div className="flex justify-end gap-2">
             <Button onClick={controller.closeExport} disabled={controller.busy !== null}>
               取消
             </Button>
             <Button
               variant="primary"
-              disabled={!controller.selectedExportTargets.length || controller.busy !== null}
+              disabled={
+                !controller.selectedExportTargets.length ||
+                controller.hasMissingExportOptions ||
+                controller.busy !== null
+              }
               onClick={() => void controller.runExport()}
             >
               {controller.busy === "export" ? "创建导出…" : "创建导出作业"}

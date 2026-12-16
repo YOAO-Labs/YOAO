@@ -46,13 +46,14 @@ export const STATUS_BADGE_META: Record<
 };
 
 export const RUNTIME_KIND_LABELS: Record<
-  "direct" | "container" | "local_process" | "builtin_personal",
+  "direct" | "container" | "local_process" | "builtin_personal" | "builtin",
   string
 > = {
   direct: "HTTP 直连",
   container: "受管容器",
   local_process: "本地隔离进程",
   builtin_personal: "个人免部署",
+  builtin: "进程内内置",
 };
 
 export function NotificationChannelBindModal({
@@ -174,9 +175,14 @@ export function GovernanceConfirmDialog({
         ? `确认取消预留「${target?.displayName ?? ""}」`
         : `确认永久退役「${target?.displayName ?? ""}」`;
 
+  const isBuiltinFormat =
+    target?.extensionPoint === "format_adapter" && target.runtimeKind === "builtin";
+
   const description =
     kind === "disable"
-      ? "停用将立即阻止新的推理路由、训练作业、格式解析或外部消息投递准入；所有已落库的历史标注、快照与审计记录保持完整可读。"
+      ? isBuiltinFormat
+        ? "停用后该内置格式将立即从项目导入向导、预测导入与导出格式列表中隐藏，且拒绝新的导入导出请求；所有已落库的历史标注保持完整可读，随时可重新启用。"
+        : "停用将立即阻止新的推理路由、训练作业、格式解析或外部消息投递准入；所有已落库的历史标注、快照与审计记录保持完整可读。"
       : kind === "cancel_prepared"
         ? "取消预留将释放当前未激活的安装占位记录，并不可逆地清除预存凭据。"
         : requiresQuiesceStep

@@ -27,7 +27,11 @@ from app.services.labeling_core_read_relations import (
     task_dataset_item_link_row as TaskDatasetItemLink,
     task_row as Task,
 )
-from app.services.exporting.image_media_paths import TARGETS, logical_sources
+from app.services.exporting.image_media_paths import (
+    TARGETS,
+    is_target,
+    logical_sources,
+)
 from app.services.raster_mask_storage import collect_mask_references
 from app.services.reference_keys import is_reference
 from app.services.task_scope import ids_clause
@@ -106,8 +110,34 @@ def uses_contract(project, targets):
     return (
         project.data_type == "image"
         and bool(targets)
-        and all(isinstance(target, str) and target in TARGETS for target in targets)
+        and all(is_target(target) for target in targets)
     )
+
+
+async def _format_adapters(db, targets):
+    """Bind each plugin target to the active adapter versions seen at freeze time."""
+    from app.services.mask_formats.dynamic_registry import list_format_descriptors
+
+    plugins = [target for target in targets if target not in TARGETS]
+    if not plugins:
+        return None
+    descriptors = {
+        descriptor.format_id: descriptor
+        for descriptor in await list_format_descriptors(
+            db, media_type="image", direction="export"
+        )
+    }
+    result = {}
+    for format_id in plugins:
+        descriptor = descriptors.get(format_id)
+        if descriptor is None or descriptor.export_capability is None:
+            reject("image_export_format_adapter_unavailable")
+        result[format_id] = {
+            "format_id": format_id,
+            "adapter_version": descriptor.adapter_version,
+            "manifest_version": descriptor.manifest_version,
+        }
+    return result
 
 
 def _selection(task_ids):
@@ -271,6 +301,7 @@ async def _collect(db, project_id, batch_id, targets, options, *, task_ids, lock
     project = projects[0] if projects else None
     if project is None or not uses_contract(project, targets):
         reject("image_export_contract_missing", 422)
+    format_adapters = await _format_adapters(db, targets)
     predicate = Task.project_id == project_id
     if batch_id is not None:
         predicate &= Task.batch_id == batch_id
@@ -569,6 +600,8 @@ async def _collect(db, project_id, batch_id, targets, options, *, task_ids, lock
         },
         "bytes": {"originals": total_bytes, "portable_masks": expansion},
     }
+    if format_adapters is not None:
+        frozen["format_adapters"] = format_adapters
     digest(frozen)
     frozen = await db.scalar(
         select(cast(bindparam("frozen_image_inputs", frozen, type_=JSONB), JSONB))
@@ -599,6 +632,8 @@ async def check(db, snapshot, *, lock=False):
         raise
     except (KeyError, TypeError, ValueError, AttributeError):
         reject("image_export_contract_missing")
+    if current.snapshot.get("format_adapters") != snapshot.get("format_adapters"):
+        reject("image_export_format_adapter_changed")
     if current.digest != digest(snapshot):
         reject()
     return current

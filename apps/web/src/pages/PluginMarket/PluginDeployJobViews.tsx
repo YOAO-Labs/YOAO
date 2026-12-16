@@ -35,14 +35,14 @@ import { useToastStore } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 
 import { DeploymentProcessDeck } from "./DeploymentProcessDeck";
-import type { PluginSourceTier } from "./pluginMarketTypes";
+import type { ExternalPluginSourceTier } from "./pluginMarketTypes";
 
 export interface InferenceContainerDeployPrefill {
   catalogId?: string;
   name?: string;
   displayName?: string;
   image?: string;
-  sourceTier?: PluginSourceTier;
+  sourceTier?: ExternalPluginSourceTier;
   deployment?: string;
   hostPort?: number;
   cpus?: number;
@@ -56,7 +56,7 @@ export interface TrainerContainerOnboardPrefill {
   catalogId?: string;
   displayName?: string;
   image?: string;
-  sourceTier?: PluginSourceTier;
+  sourceTier?: ExternalPluginSourceTier;
   deployment?: string;
   autoEnable?: boolean;
   isRetry?: boolean;
@@ -100,7 +100,7 @@ export interface NotificationChannelContainerDeployPrefill {
   description?: string;
   homepage?: string;
   image?: string;
-  sourceTier?: PluginSourceTier;
+  sourceTier?: ExternalPluginSourceTier;
   deployment?: string;
   hostPort?: number;
   rateLimitPerMinute?: number;

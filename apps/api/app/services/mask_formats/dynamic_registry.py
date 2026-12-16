@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, cast
+import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.labeling.format_adapter_contract import (
+    BuiltinFormatState,
+    FORMAT_ADAPTER_PROTOCOL_V2,
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
+    builtin_format_disable_blocker_reason,
 )
 from app.modules.labeling.format_adapter_security import (
     FormatAdapterHttpClient,
@@ -18,11 +24,18 @@ from app.modules.labeling.format_adapter_store_postgres import (
 )
 
 from app.config import settings
-from app.schemas.mask_format import MaskFormatCapability
+from app.schemas.mask_format import (
+    FormatExportCapability,
+    FormatImportCapability,
+    FormatImportTarget,
+    FormatMediaType,
+    FormatSourceTier,
+    MaskFormatDirection,
+)
 from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import (
+    FormatDescriptor,
     MaskFormatAdapter,
-    MaskFormatDescriptor,
 )
 from app.services.mask_formats.remote_adapter import RemoteFormatAdapter
 
@@ -60,59 +73,289 @@ def build_format_adapter_http_client(
 
 def descriptor_from_plugin(
     plugin: FormatAdapterPluginRecord | FormatAdapterPluginSecret,
-) -> MaskFormatDescriptor:
+    *,
+    allow_export: bool = True,
+) -> FormatDescriptor:
     caps = set(plugin.capabilities)
-    return MaskFormatDescriptor(
+    source_tier: FormatSourceTier = (
+        plugin.source_tier
+        if isinstance(plugin, FormatAdapterPluginRecord)
+        else "third_party"
+    )
+    description = (
+        plugin.description if isinstance(plugin, FormatAdapterPluginRecord) else None
+    )
+    media_types = frozenset(cast(Sequence[FormatMediaType], plugin.media_types))
+    if plugin.protocol_version == FORMAT_ADAPTER_PROTOCOL_V2:
+        import_spec = plugin.import_spec or {}
+        export_spec = plugin.export_spec or {}
+        group = plugin.group
+        group_label = (plugin.group_label or plugin.group) if group else None
+        group_description = plugin.group_description if group else None
+        import_capability = (
+            FormatImportCapability(
+                targets=["annotations"],
+                accept=list(import_spec.get("accept") or []),
+                options=dict(import_spec.get("options") or {}),
+            )
+            if "import" in caps
+            else None
+        )
+        export_capability = (
+            FormatExportCapability(
+                options=dict(export_spec.get("options") or {}),
+                includes_media=bool(export_spec.get("includes_media", False)),
+            )
+            if allow_export and "export" in caps
+            else None
+        )
+    else:
+        options = dict(plugin.option_schema or {})
+        group = None
+        group_label = None
+        group_description = None
+        import_capability = (
+            FormatImportCapability(
+                targets=["annotations"],
+                accept=[],
+                options=dict(options),
+            )
+            if "import" in caps
+            else None
+        )
+        export_capability = (
+            FormatExportCapability(
+                options=dict(options),
+            )
+            if allow_export and "export" in caps
+            else None
+        )
+    return FormatDescriptor(
         format_id=plugin.format_id,
         label=plugin.display_name,
+        description=description,
+        group=group,
+        group_label=group_label,
+        group_description=group_description,
+        source_tier=source_tier,
+        runtime="remote",
         adapter_version=plugin.adapter_version,
         manifest_version=plugin.manifest_version,
-        media_types=frozenset(plugin.media_types),
-        import_capability=MaskFormatCapability(
-            supported="import" in caps,
-            verified=True,
-            enabled_for_ui="import" in caps,
-        ),
-        export_capability=MaskFormatCapability(
-            supported="export" in caps,
-            verified=True,
-            enabled_for_ui="export" in caps,
-        ),
-        option_schema=dict(plugin.option_schema or {}),
+        media_types=media_types,
+        import_capability=import_capability,
+        export_capability=export_capability,
     )
+
+
+_BUILTIN_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _builtin_option_schema(descriptor: FormatDescriptor) -> dict[str, Any]:
+    merged_properties: dict[str, Any] = {}
+    merged_required: list[str] = []
+    for capability in (descriptor.import_capability, descriptor.export_capability):
+        if capability is None or not capability.options:
+            continue
+        props = capability.options.get("properties")
+        if isinstance(props, dict):
+            for key, spec in props.items():
+                if key not in merged_properties:
+                    merged_properties[key] = dict(spec)
+        req = capability.options.get("required")
+        if isinstance(req, list):
+            for key in req:
+                if key not in merged_required:
+                    merged_required.append(key)
+    if not merged_properties:
+        return {}
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": merged_properties,
+    }
+    if merged_required:
+        schema["required"] = merged_required
+    return schema
+
+
+def builtin_format_record(
+    descriptor: FormatDescriptor,
+    state: BuiltinFormatState | None,
+) -> FormatAdapterPluginRecord:
+    required_by = sorted(descriptor.required_by)
+    capabilities = [
+        *(["import"] if descriptor.import_capability is not None else []),
+        *(["export"] if descriptor.export_capability is not None else []),
+    ]
+    updated_at = state.updated_at if state is not None else _BUILTIN_EPOCH
+    return FormatAdapterPluginRecord(
+        id=uuid.uuid5(
+            uuid.NAMESPACE_URL, f"yoao:builtin-format:{descriptor.format_id}"
+        ),
+        format_id=descriptor.format_id,
+        display_name=descriptor.label,
+        description=descriptor.description,
+        homepage=None,
+        source_tier="builtin",
+        mode="builtin",
+        status=state.status if state is not None else "active",
+        revision=state.revision if state is not None else 1,
+        endpoint_url="",
+        protocol_version="yoao-format-adapter/builtin",
+        adapter_version=descriptor.adapter_version,
+        manifest_version=descriptor.manifest_version,
+        media_types=sorted(descriptor.media_types),
+        capabilities=capabilities,
+        option_schema=_builtin_option_schema(descriptor),
+        manifest=None,
+        required_by=required_by,
+        can_disable=not bool(required_by),
+        disable_blocker_reason=builtin_format_disable_blocker_reason(required_by),
+        created_at=_BUILTIN_EPOCH,
+        updated_at=updated_at,
+        disabled_at=state.disabled_at if state is not None else None,
+        retired_at=None,
+    )
+
+
+async def list_disabled_builtin_format_ids(db: AsyncSession) -> frozenset[str]:
+    states = await FormatAdapterStorePostgresData(db).list_builtin_states()
+    return frozenset(state.format_id for state in states if state.status == "disabled")
+
+
+async def is_builtin_format_disabled(db: AsyncSession, format_id: str) -> bool:
+    state = await FormatAdapterStorePostgresData(db).get_builtin_state(format_id)
+    return state is not None and state.status == "disabled"
+
+
+async def list_builtin_format_records(
+    db: AsyncSession,
+    *,
+    store: FormatAdapterStorePostgresData | None = None,
+) -> list[FormatAdapterPluginRecord]:
+    resolved_store = store or FormatAdapterStorePostgresData(db)
+    states = {
+        state.format_id: state for state in await resolved_store.list_builtin_states()
+    }
+    return [
+        builtin_format_record(
+            adapter.descriptor, states.get(adapter.descriptor.format_id)
+        )
+        for adapter in registry.list()
+    ]
+
+
+def _matches_filters(
+    descriptor: FormatDescriptor,
+    *,
+    direction: MaskFormatDirection | None = None,
+    target: FormatImportTarget | None = None,
+) -> bool:
+    if direction == "export":
+        return descriptor.export_capability is not None
+    if direction == "import" or target is not None:
+        return descriptor.import_capability is not None and (
+            target is None or target in descriptor.import_capability.targets
+        )
+    return True
 
 
 async def list_format_descriptors(
     db: AsyncSession,
     *,
     media_type: str | None = None,
-) -> list[MaskFormatDescriptor]:
-    descriptors: dict[str, MaskFormatDescriptor] = {
-        adapter.descriptor.format_id: adapter.descriptor
-        for adapter in registry.list(media_type=media_type)
-    }
+    direction: MaskFormatDirection | None = None,
+    target: FormatImportTarget | None = None,
+) -> list[FormatDescriptor]:
+    if direction == "export" and target is not None:
+        raise ValueError("target filter only applies to import formats")
+    disabled_builtin_ids = await list_disabled_builtin_format_ids(db)
+    builtins = [
+        adapter.descriptor
+        for adapter in registry.list(
+            media_type=media_type,
+            direction=direction,
+            target=target,
+        )
+        if adapter.descriptor.format_id not in disabled_builtin_ids
+    ]
+    builtin_ids = {adapter.descriptor.format_id for adapter in registry.list()}
+    seen = {descriptor.format_id for descriptor in builtins}
     plugins = await FormatAdapterStorePostgresData(db).list_plugins(
         include_retired=False
     )
+    plugin_descriptors: list[FormatDescriptor] = []
     for plugin in plugins:
         if plugin.status != "active":
             continue
         if media_type is not None and media_type not in plugin.media_types:
             continue
-        if plugin.format_id not in descriptors:
-            descriptors[plugin.format_id] = descriptor_from_plugin(plugin)
-    return [descriptors[key] for key in sorted(descriptors)]
+        if plugin.format_id in builtin_ids or plugin.format_id in seen:
+            continue
+        allow_export = (
+            media_type == "image"
+            if media_type is not None
+            else "image" in plugin.media_types
+        )
+        has_import = "import" in plugin.capabilities
+        has_export = allow_export and "export" in plugin.capabilities
+        if not has_import and not has_export:
+            continue
+        descriptor = descriptor_from_plugin(plugin, allow_export=allow_export)
+        if not _matches_filters(descriptor, direction=direction, target=target):
+            continue
+        seen.add(descriptor.format_id)
+        plugin_descriptors.append(descriptor)
+    plugin_descriptors.sort(key=lambda descriptor: descriptor.format_id)
+    return [*builtins, *plugin_descriptors]
+
+
+async def is_active_export_plugin(
+    db: AsyncSession,
+    format_id: str,
+    *,
+    media_type: str | None = None,
+) -> bool:
+    plugin = await FormatAdapterStorePostgresData(db).get_plugin(format_id)
+    if plugin is None or plugin.status != "active":
+        return False
+    if "export" not in plugin.capabilities:
+        return False
+    return media_type is None or media_type in plugin.media_types
 
 
 async def resolve_format_adapter(
     db: AsyncSession,
     format_id: str,
+    *,
+    target: FormatImportTarget | None = None,
 ) -> MaskFormatAdapter:
     try:
-        return registry.get(format_id)
+        adapter = registry.get(format_id)
     except ValueError:
-        pass
-    secret = await FormatAdapterStorePostgresData(db).open_secret(format_id)
+        adapter = None
+    if adapter is not None:
+        if await is_builtin_format_disabled(db, format_id):
+            raise ValueError(f"format adapter disabled: {format_id}")
+        if target is not None and (
+            adapter.descriptor.import_capability is None
+            or target not in adapter.descriptor.import_capability.targets
+        ):
+            raise ValueError(f"format_import_target_unsupported:{format_id}:{target}")
+        return adapter
+
+    store = FormatAdapterStorePostgresData(db)
+    plugin = await store.get_plugin(format_id)
+    if plugin is None or plugin.status != "active":
+        raise ValueError(f"unsupported format adapter: {format_id}")
+    descriptor = descriptor_from_plugin(plugin)
+    if target is not None and (
+        descriptor.import_capability is None
+        or target not in descriptor.import_capability.targets
+    ):
+        raise ValueError(f"format_import_target_unsupported:{format_id}:{target}")
+
+    secret = await store.open_secret(format_id)
     if secret is None or secret.status != "active":
         raise ValueError(f"unsupported format adapter: {format_id}")
     if not secret.auth_token_ciphertext:
@@ -132,4 +375,5 @@ async def resolve_format_adapter(
             host_allowlist=host_allowlist,
             allow_insecure_http_hosts=insecure_hosts,
         ),
+        protocol_version=secret.protocol_version,
     )

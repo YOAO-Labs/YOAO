@@ -15,8 +15,8 @@ import { cn } from "@/lib/utils";
 
 import type {
   DirectInferenceRegistrationPayload,
+  ExternalPluginSourceTier,
   PlatformRegisterPrefill,
-  PluginSourceTier,
 } from "./pluginMarketTypes";
 import {
   REGISTER_FIELD_ERROR_CLASS,
@@ -62,7 +62,7 @@ export function DirectInferenceConnectModal({
   const [displayName, setDisplayName] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
   const [authToken, setAuthToken] = useState("");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [description, setDescription] = useState("");
   const [homepage, setHomepage] = useState("");

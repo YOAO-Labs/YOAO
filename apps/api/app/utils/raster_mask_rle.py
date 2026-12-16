@@ -7,8 +7,14 @@ shared golden fixtures assert identical behavior across runtimes.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+RLE_OBJECT_PREFIX = "raster-masks/sha256"
+COCO_RLE_REF_ENCODING = "coco_rle_ref"
+MAX_RLE_OBJECT_BYTES = 4 * 1024 * 1024
 
 MAX_IMAGE_MASK_DIMENSION = 8192
 MAX_IMAGE_MASK_PIXELS = 67_108_864
@@ -150,4 +156,35 @@ def coco_rle_bbox_norm(rle: Mapping[str, Any]) -> dict[str, float]:
         "y": top / height,
         "w": (right - left) / width,
         "h": (bottom - top) / height,
+    }
+
+
+def canonical_rle_bytes(rle: Mapping[str, Any]) -> bytes:
+    height, width, counts = validate_coco_rle(rle)
+    payload = {
+        "encoding": "coco_rle",
+        "size": [height, width],
+        "counts": counts,
+    }
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(data) > MAX_RLE_OBJECT_BYTES:
+        raise ValueError("mask RLE canonical JSON must be <= 4 MiB")
+    return data
+
+
+def rle_object_key(digest: str) -> str:
+    return f"{RLE_OBJECT_PREFIX}/{digest[:2]}/{digest[2:4]}/{digest}.json"
+
+
+def build_rle_reference(rle: Mapping[str, Any]) -> dict[str, Any]:
+    data = canonical_rle_bytes(rle)
+    digest = hashlib.sha256(data).hexdigest()
+    height, width, counts = validate_coco_rle(rle)
+    return {
+        "encoding": COCO_RLE_REF_ENCODING,
+        "size": [height, width],
+        "object_key": rle_object_key(digest),
+        "sha256": digest,
+        "runs": len(counts),
+        "bytes": len(data),
     }

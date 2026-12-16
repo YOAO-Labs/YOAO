@@ -1,67 +1,52 @@
 """将外部预测导入为待审候选，来源记为 external_import。
 
-原生 JSON 读取 predictions[]；同一文件中的 annotations[] 属于标注导入，
-不计为跳过的预测。COCO Detection 按图片文件名匹配任务，YOLO 读取标签 ZIP。
-三种格式均支持只校验不写入的预览。
+原生 JSON、COCO 与 YOLO 等格式均通过统一格式注册表解析为标准批次，再由宿主
+执行掩码校验、对象落库、权限校验与预测写入。所有格式均支持只校验不写入的预览。
 """
 
 from __future__ import annotations
 
-import ast
-import io
-import json
+import hashlib
 import math
+import tempfile
 import uuid
-import zipfile
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.project_access import get_workspace_project
-from app.schemas.native_json import (
-    ImportErrorEntry,
-    ImportResult,
-    PredictionEntry,
-    read_native_json_upload,
-)
+from app.modules.labeling.format_adapter_contract import validate_option_values
 from app.schemas._jsonb_types import Geometry
-from app.services.prediction import PredictionService, derive_tool_unit_from_result
-from app.services.labeling_prediction_records import purge_imported_prediction_records
+from app.schemas.native_json import ImportErrorEntry, ImportResult
+from app.services.labeling_core_read_relations import (
+    get_core_row,
+    prediction_row,
+    task_row,
+)
 from app.services.labeling_prediction_contract import (
     ApplyPredictionResultPort,
     ApplyPredictionResultRequest,
 )
+from app.services.labeling_prediction_records import purge_imported_prediction_records
 from app.services.labeling_write_scope import capture_labeling_write_scope
-from app.services.mask_formats.image_codecs import normalize_coco_segmentation_rle
-from yoao_workspace_contract import derive_classes_list
-from app.services.task_matcher import (
-    normalize_file_stem_path,
-    resolve_task,
-    resolve_task_by_file_stem,
-)
+from app.services.mask_formats.adapters import VIDEO_PREDICTION_UNITS
+from app.services.mask_formats.contracts import ParsedImportShape, StagedObject
+from app.services.mask_formats.dynamic_registry import resolve_format_adapter
+from app.services.mask_formats.runtime import format_host
+from app.services.prediction import PredictionService, derive_tool_unit_from_result
+from app.services.project_access import get_workspace_project
 from app.services.raster_mask_storage import (
     assert_raster_mask_write_enabled,
-    build_rle_reference,
     resolve_mask_reference_objects,
-    store_coco_rle,
-    store_generated_mask_content,
     store_mask_reference_objects,
 )
 from app.services.raster_mask_validation import validate_mask_geometry_for_task
-from app.services.labeling_core_read_relations import prediction_row
-from app.services.labeling_scene import read_spatial_item_facts
 from app.utils.raster_mask_rle import coco_rle_area
 
 _GEOMETRY_ADAPTER = TypeAdapter(Geometry)
-_VIDEO_PREDICTION_UNITS = {
-    "video_bbox": "bbox",
-    "video_track_bbox": "bbox",
-    "video_track_polygon": "region",
-    "video_track_polyline": "polyline",
-    "video_track_mask": "region",
-}
 
 
 def internal_geometry_to_ls_shape(
@@ -241,13 +226,13 @@ def internal_geometry_to_ls_shape(
             "attributes": {},
         }
 
-    if kind in _VIDEO_PREDICTION_UNITS:
+    if kind in VIDEO_PREDICTION_UNITS:
         return {
             "type": kind,
             "class_name": class_name,
             "geometry": geometry,
             "confidence": score,
-            "tool_unit_id": _VIDEO_PREDICTION_UNITS[kind],
+            "tool_unit_id": VIDEO_PREDICTION_UNITS[kind],
             "attributes": {},
         }
 
@@ -345,491 +330,98 @@ async def _hold_import_authority(
         raise HTTPException(status_code=403, detail="项目管理权限已变化")
 
 
-async def import_native_json(
+def _safe_stage_filename(filename: str) -> str:
+    candidate = Path(filename or "file").name
+    if not candidate or candidate in {".", ".."} or "\x00" in candidate:
+        return "file"
+    return candidate
+
+
+async def import_predictions(
     db: AsyncSession,
     project_id: uuid.UUID,
     file_bytes: bytes,
     *,
+    format_id: str,
+    filename: str = "file",
     actor_id: uuid.UUID | None,
     job_id: uuid.UUID | None,
+    options: Mapping[str, Any] | None = None,
     model_version_fallback: str | None = None,
     overwrite_existing: bool = False,
     dry_run: bool = False,
     purged_tasks: set[uuid.UUID] | None = None,
 ) -> ImportResult:
-    envelope = read_native_json_upload(file_bytes)
+    """Resolve format adapter from the unified registry and persist prediction candidates."""
+    project = await get_workspace_project(db, project_id=project_id)
+    if project is None:
+        raise ValueError("project not found")
+    adapter = await resolve_format_adapter(db, format_id, target="predictions")
+    capability = adapter.descriptor.import_capability
+    media_type = project.data_type or "image"
+    if (
+        capability is None
+        or "predictions" not in capability.targets
+        or media_type not in adapter.descriptor.media_types
+    ):
+        raise ValueError(
+            f"format {format_id!r} does not support prediction import for {media_type} projects"
+        )
+
+    raw_options = dict(options or {})
+    image_size_hint = raw_options.pop("image_size_hint", None)
+    if (
+        image_size_hint is not None
+        and "prediction_default_image_size" not in capability.host_panels
+    ):
+        raise ValueError(f"format {format_id!r} does not accept image_size_hint")
+    validated_options = validate_option_values(capability.options, raw_options)
+    adapter_options: dict[str, Any] = dict(validated_options)
+    if image_size_hint is not None:
+        adapter_options["image_size_hint"] = image_size_hint
+
     if not dry_run:
         await _hold_import_authority(db, actor_id=actor_id, project_id=project_id)
 
+    safe_name = _safe_stage_filename(filename)
+    sha256 = hashlib.sha256(file_bytes).hexdigest()
+    host, project_ctx = format_host(db, project)
+    with tempfile.TemporaryDirectory(prefix="prediction-import-") as temp_dir:
+        local_path = Path(temp_dir) / safe_name
+        local_path.write_bytes(file_bytes)
+        staged = StagedObject(
+            object_key=f"prediction-import/{project_id}/{sha256}/{safe_name}",
+            sha256=sha256,
+            local_path=str(local_path),
+            size_bytes=len(file_bytes),
+        )
+        batch = await adapter.parse_import(
+            host,
+            project=project_ctx,
+            staged=staged,
+            options=adapter_options,
+            target="predictions",
+        )
+
     result = ImportResult(dry_run=dry_run)
+    result.errors.extend(
+        ImportErrorEntry(task_match=dict(err.task_match), reason=err.reason)
+        for err in batch.errors
+    )
+    result.skipped += batch.skipped
+
     svc: ApplyPredictionResultPort = PredictionService(db)
     stored_mask_keys: set[str] = set()
-    project = await get_workspace_project(db, project_id=project_id)
-
+    task_cache: dict[uuid.UUID, Any] = {}
     purged_tasks = purged_tasks if purged_tasks is not None else set()
 
-    for block in envelope.tasks:
-        match_dict = block.task_match.model_dump(exclude_none=True)
-        if "file_path" not in match_dict and block.file_path:
-            match_dict["file_path"] = block.file_path
-
-        if not block.predictions:
-            continue
-
-        task = await resolve_task(db, project_id, match_dict)
-        if task is None:
-            for _ in block.predictions:
-                result.errors.append(
-                    ImportErrorEntry(
-                        task_match=match_dict,
-                        reason="task not found in project",
-                    )
-                )
-                result.skipped += 1
-            continue
-
-        for entry in block.predictions:
-            mask_geometries: list[dict[str, Any]] = []
-            prepared_shapes: list[dict[str, Any]] = []
-            preparation_errors: list[str] = []
-            frame_count: int | None = None
-            for raw_shape in _entry_shape_sources(entry):
-                if not isinstance(raw_shape, dict):
-                    prepared_shapes.append(raw_shape)
-                    continue
-                geometry = _shape_geometry(raw_shape)
-                kind = geometry.get("type")
-                if kind not in _VIDEO_PREDICTION_UNITS:
-                    prepared_shapes.append(raw_shape)
-                    continue
-                try:
-                    if block.media_type != "video":
-                        raise ValueError(
-                            "video prediction requires task block media_type=video"
-                        )
-                    if frame_count is None:
-                        frame_count = await _source_video_frame_count(db, task)
-                    normalized = _normalize_video_prediction_geometry(
-                        geometry, frame_count=frame_count
-                    )
-                    prepared_shapes.append({**raw_shape, "geometry": normalized})
-                except (ValidationError, ValueError) as exc:
-                    preparation_errors.append(f"invalid geometry: {exc}")
-
-            try:
-                for raw_shape in prepared_shapes:
-                    geometry = _shape_geometry(raw_shape)
-                    if geometry.get("type") not in {
-                        "raster_mask",
-                        "video_track_mask",
-                    }:
-                        continue
-                    validated = _GEOMETRY_ADAPTER.validate_python(geometry)
-                    normalized = validated.model_dump(
-                        mode="json", by_alias=True, exclude_unset=True
-                    )
-                    await validate_mask_geometry_for_task(db, task, normalized)
-                    mask_geometries.append(normalized)
-                resolved_masks = resolve_mask_reference_objects(
-                    mask_geometries, envelope.mask_objects
-                )
-                if any(coco_rle_area(rle) == 0 for _, rle in resolved_masks):
-                    raise ValueError("raster mask must contain foreground pixels")
-                if mask_geometries:
-                    assert_raster_mask_write_enabled(project)
-            except (ValidationError, ValueError) as exc:
-                result.errors.append(
-                    ImportErrorEntry(
-                        task_match=match_dict,
-                        reason=f"invalid geometry: {exc}",
-                    )
-                )
-                result.skipped += 1
-                continue
-
-            ls_shapes, errors = _entry_to_ls_shapes(entry, prepared_shapes)
-            errors = [*preparation_errors, *errors]
-            units = {derive_tool_unit_from_result([shape]) for shape in ls_shapes}
-            if len(units) > 1:
-                ls_shapes = []
-                errors.append("prediction entry shapes must use one tool unit")
-            for reason in errors:
-                result.errors.append(
-                    ImportErrorEntry(task_match=match_dict, reason=reason)
-                )
-                result.skipped += 1
-
-            if not ls_shapes:
-                if not errors:
-                    result.errors.append(
-                        ImportErrorEntry(
-                            task_match=match_dict,
-                            reason="prediction entry has no shapes",
-                        )
-                    )
-                    result.skipped += 1
-                continue
-
-            if dry_run:
-                result.imported += 1
-                continue
-
-            if overwrite_existing and task.id not in purged_tasks:
-                await _purge_predictions(
-                    db,
-                    project_id=project_id,
-                    task_ids=[task.id],
-                    source_scope="external_import",
-                )
-                purged_tasks.add(task.id)
-
-            if resolved_masks:
-                unstored = [
-                    item
-                    for item in resolved_masks
-                    if str(item[0]["object_key"]) not in stored_mask_keys
-                ]
-                await store_mask_reference_objects(
-                    db,
-                    mask_geometries,
-                    unstored,
-                    task_id=task.id,
-                )
-                stored_mask_keys.update(
-                    str(reference["object_key"]) for reference, _ in unstored
-                )
-
-            await svc.apply_prediction_result(
-                ApplyPredictionResultRequest(
-                    task_id=task.id,
-                    project_id=project_id,
-                    ml_backend_id=None,
-                    result=ls_shapes,
-                    score=entry.score if entry.score is not None else entry.confidence,
-                    model_version=entry.model_version or model_version_fallback,
-                    source="external_import",
-                    write_scope=capture_labeling_write_scope(
-                        task,
-                        actor_id=actor_id,
-                        actor_known=actor_id is not None,
-                        operation="prediction_import",
-                        execution_scope=None,
-                        execution_scope_known=True,
-                        job_id=job_id,
-                        job_id_known=True,
-                    ),
-                ),
+    for record in batch.records:
+        match_dict = dict(record.task_match)
+        if record.task_id not in task_cache:
+            task_cache[record.task_id] = await get_core_row(
+                db, task_row, record.task_id
             )
-            result.imported += 1
-
-    return result
-
-
-def _entry_shape_sources(entry: PredictionEntry) -> list[dict[str, Any]]:
-    if entry.shapes is not None:
-        return entry.shapes
-    if isinstance(entry.geometry, dict):
-        return [entry.geometry]
-    return []
-
-
-def _shape_geometry(shape: dict[str, Any]) -> dict[str, Any]:
-    raw_geometry = shape.get("geometry")
-    if isinstance(raw_geometry, dict):
-        return raw_geometry
-    return shape
-
-
-def _shape_class_name(shape: dict[str, Any], entry: PredictionEntry) -> str | None:
-    raw = shape.get("class_name")
-    if isinstance(raw, str) and raw:
-        return raw
-    return entry.class_name
-
-
-def _shape_confidence(shape: dict[str, Any], entry: PredictionEntry) -> float | None:
-    raw = shape.get("confidence")
-    if raw is None:
-        return entry.confidence
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return entry.confidence
-
-
-def _entry_to_ls_shapes(
-    entry: PredictionEntry,
-    shapes: list[dict[str, Any]] | None = None,
-) -> tuple[list[dict[str, Any]], list[str]]:
-    ls_shapes: list[dict[str, Any]] = []
-    errors: list[str] = []
-
-    for raw_shape in shapes if shapes is not None else _entry_shape_sources(entry):
-        if not isinstance(raw_shape, dict):
-            errors.append("unsupported geometry kind: None")
-            continue
-
-        class_name = _shape_class_name(raw_shape, entry)
-        if not class_name:
-            errors.append("missing class_name")
-            continue
-
-        geometry = _shape_geometry(raw_shape)
-        ls_shape = internal_geometry_to_ls_shape(
-            geometry,
-            class_name,
-            _shape_confidence(raw_shape, entry),
-        )
-        if ls_shape is None:
-            kind = geometry.get("type") if isinstance(geometry, dict) else None
-            errors.append(f"unsupported geometry kind: {kind!r}")
-            continue
-
-        ls_shapes.append(ls_shape)
-
-    return ls_shapes, errors
-
-
-async def _source_video_frame_count(db: AsyncSession, task: Any) -> int:
-    if task.file_type != "video" or task.dataset_item_id is None:
-        raise ValueError("video prediction requires a video task and dataset item")
-    from app.services.assets_media_summary import AssetsTaskMediaSummaryReader
-
-    summary = await AssetsTaskMediaSummaryReader(db).current_video_summary(
-        task.dataset_item_id
-    )
-    if summary is None:
-        raise ValueError("video prediction requires a video task and dataset item")
-    _, _, video = summary
-    raw = video.get("frame_count") if isinstance(video, dict) else None
-    if isinstance(raw, bool):
-        raw = None
-    try:
-        frame_count = int(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("source video frame_count is required") from exc
-    if frame_count <= 0:
-        raise ValueError("source video frame_count is required")
-    return frame_count
-
-
-def _normalize_video_prediction_geometry(
-    geometry: dict[str, Any], *, frame_count: int
-) -> dict[str, Any]:
-    validated = _GEOMETRY_ADAPTER.validate_python(geometry)
-    normalized = validated.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    kind = normalized.get("type")
-    if kind not in _VIDEO_PREDICTION_UNITS:
-        raise ValueError(f"unsupported video geometry kind: {kind!r}")
-
-    if kind == "video_bbox":
-        frames = [int(normalized["frame_index"])]
-    else:
-        keyframes = list(normalized.get("keyframes") or [])
-        frames = [int(keyframe["frame_index"]) for keyframe in keyframes]
-        if frames != sorted(frames) or len(frames) != len(set(frames)):
-            raise ValueError(
-                "video track keyframes must be strictly increasing and unique"
-            )
-        for keyframe in keyframes:
-            keyframe["source"] = "prediction"
-        for outside in normalized.get("outside") or []:
-            start = int(outside["from"])
-            end = int(outside["to"])
-            if start > end:
-                raise ValueError("outside range must satisfy from <= to")
-            if end >= frame_count:
-                raise ValueError(
-                    f"outside range must be within source frame_count {frame_count}"
-                )
-            outside["source"] = "prediction"
-
-    if any(frame >= frame_count for frame in frames):
-        raise ValueError(f"frame_index must be < source frame_count {frame_count}")
-    return normalized
-
-
-def _coco_bbox_geometry(
-    bbox: Any,
-    *,
-    image_width: float,
-    image_height: float,
-) -> dict[str, Any]:
-    if not isinstance(bbox, list) or len(bbox) != 4:
-        raise ValueError("bbox must be [x, y, width, height]")
-    try:
-        x, y, width, height = (float(value) for value in bbox)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("bbox values must be numbers") from exc
-    if not all(math.isfinite(value) for value in (x, y, width, height)):
-        raise ValueError("bbox values must be finite")
-    if width < 0 or height < 0:
-        raise ValueError("bbox width / height must be non-negative")
-    return {
-        "type": "bbox",
-        "x": x / image_width,
-        "y": y / image_height,
-        "w": width / image_width,
-        "h": height / image_height,
-    }
-
-
-def _coco_polygon_geometry(
-    segmentation: Any,
-    *,
-    image_width: float,
-    image_height: float,
-) -> dict[str, Any]:
-    if not isinstance(segmentation, list) or not segmentation:
-        raise ValueError("polygon segmentation must contain at least one ring")
-    polygons: list[dict[str, Any]] = []
-    for ring in segmentation:
-        if not isinstance(ring, list) or len(ring) < 6 or len(ring) % 2:
-            raise ValueError("polygon ring must contain at least three x/y pairs")
-        try:
-            values = [float(value) for value in ring]
-        except (TypeError, ValueError) as exc:
-            raise ValueError("polygon coordinates must be numbers") from exc
-        if not all(math.isfinite(value) for value in values):
-            raise ValueError("polygon coordinates must be finite")
-        polygons.append(
-            {
-                "type": "polygon",
-                "points": [
-                    [values[index] / image_width, values[index + 1] / image_height]
-                    for index in range(0, len(values), 2)
-                ],
-            }
-        )
-    if len(polygons) == 1:
-        return polygons[0]
-    return {"type": "multi_polygon", "polygons": polygons}
-
-
-def _coco_uncompressed_rle(
-    segmentation: Any,
-    *,
-    image_width: float,
-    image_height: float,
-) -> dict[str, Any]:
-    if not isinstance(segmentation, dict):
-        raise ValueError("RLE segmentation must be an object")
-    if not image_width.is_integer() or not image_height.is_integer():
-        raise ValueError("COCO image width / height must be integers")
-    return normalize_coco_segmentation_rle(
-        segmentation,
-        expected_width=int(image_width),
-        expected_height=int(image_height),
-    )
-
-
-async def import_coco(
-    db: AsyncSession,
-    project_id: uuid.UUID,
-    file_bytes: bytes,
-    *,
-    actor_id: uuid.UUID | None,
-    job_id: uuid.UUID | None,
-    model_version_fallback: str | None = None,
-    overwrite_existing: bool = False,
-    dry_run: bool = False,
-    image_size_hint: tuple[int, int] | None = None,
-    purged_tasks: set[uuid.UUID] | None = None,
-) -> ImportResult:
-    """COCO detection / polygon / compressed or uncompressed RLE importer.
-
-    bbox 保持历史行为；polygon-only annotation 转内部 polygon；uncompressed RLE
-    写入内容寻址对象后，以 raster_mask 内部 prediction shape 保存。
-
-    匹配: 用 image.file_name 当 task.file_path (调用方应保证 dataset 命名一致).
-    """
-
-    try:
-        raw = json.loads(file_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"COCO JSON 文件无法解析: {exc}") from exc
-
-    if not isinstance(raw, dict):
-        raise ValueError("COCO JSON 顶层必须是 object")
-    if not dry_run:
-        await _hold_import_authority(db, actor_id=actor_id, project_id=project_id)
-
-    images_raw = raw.get("images") or []
-    annotations_raw = raw.get("annotations") or []
-    categories_raw = raw.get("categories") or []
-
-    cat_map: dict[int, str] = {}
-    for cat in categories_raw:
-        if not isinstance(cat, dict):
-            continue
-        cat_id = cat.get("id")
-        cat_name = cat.get("name")
-        if isinstance(cat_id, int) and isinstance(cat_name, str):
-            cat_map[cat_id] = cat_name
-
-    image_map: dict[int, dict[str, Any]] = {}
-    for img in images_raw:
-        if not isinstance(img, dict):
-            continue
-        img_id = img.get("id")
-        if isinstance(img_id, int):
-            image_map[img_id] = img
-
-    result = ImportResult(dry_run=dry_run)
-    svc: ApplyPredictionResultPort = PredictionService(db)
-    project = await get_workspace_project(db, project_id=project_id)
-    purged_tasks = purged_tasks if purged_tasks is not None else set()
-    stored_rle_references: dict[str, dict[str, Any]] = {}
-
-    for ann in annotations_raw:
-        if not isinstance(ann, dict):
-            continue
-        img_id = ann.get("image_id")
-        bbox = ann.get("bbox")
-        segmentation = ann.get("segmentation")
-        cat_id = ann.get("category_id")
-
-        img = image_map.get(img_id) if isinstance(img_id, int) else None
-        if img is None:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match={"coco_image_id": img_id},
-                    reason="invalid COCO annotation: image not found",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        file_name = img.get("file_name") or ""
-        img_w = float(
-            img.get("width") or (image_size_hint[0] if image_size_hint else 0)
-        )
-        img_h = float(
-            img.get("height") or (image_size_hint[1] if image_size_hint else 0)
-        )
-        if img_w <= 0 or img_h <= 0:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match={"file_path": file_name},
-                    reason="coco image missing width/height; image_size_hint not provided",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        class_name = cat_map.get(cat_id) if isinstance(cat_id, int) else None
-        if not class_name:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match={"file_path": file_name},
-                    reason=f"unknown category_id: {cat_id!r}",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        match_dict = {"file_path": file_name}
-        task = await resolve_task(db, project_id, match_dict)
+        task = task_cache[record.task_id]
         if task is None:
             result.errors.append(
                 ImportErrorEntry(
@@ -840,57 +432,62 @@ async def import_coco(
             result.skipped += 1
             continue
 
-        score = ann.get("score")
-        confidence = float(score) if isinstance(score, (int, float)) else 1.0
-
-        rle: dict[str, Any] | None = None
+        mask_geometries: list[dict[str, Any]] = []
+        normalized_shapes: list[tuple[ParsedImportShape, dict[str, Any]]] = []
+        resolved_masks: list[tuple[dict[str, Any], dict[str, Any]]] = []
         try:
-            if isinstance(segmentation, dict):
-                rle = _coco_uncompressed_rle(
-                    segmentation,
-                    image_width=img_w,
-                    image_height=img_h,
+            for shape in record.shapes:
+                geometry = dict(shape.geometry)
+                if geometry.get("type") in {"raster_mask", "video_track_mask"}:
+                    validated = _GEOMETRY_ADAPTER.validate_python(geometry)
+                    normalized = validated.model_dump(
+                        mode="json", by_alias=True, exclude_unset=True
+                    )
+                    await validate_mask_geometry_for_task(db, task, normalized)
+                    mask_geometries.append(normalized)
+                    normalized_shapes.append((shape, normalized))
+                else:
+                    normalized_shapes.append((shape, geometry))
+            if mask_geometries:
+                resolved_masks = resolve_mask_reference_objects(
+                    mask_geometries,
+                    {key: dict(val) for key, val in record.mask_objects.items()},
                 )
-                if coco_rle_area(rle) == 0:
+                if any(coco_rle_area(rle) == 0 for _, rle in resolved_masks):
                     raise ValueError("raster mask must contain foreground pixels")
                 assert_raster_mask_write_enabled(project)
-                geometry = {
-                    "type": "raster_mask",
-                    "mask": build_rle_reference(rle),
-                }
-            elif isinstance(segmentation, list):
-                geometry = _coco_polygon_geometry(
-                    segmentation,
-                    image_width=img_w,
-                    image_height=img_h,
-                )
-            elif isinstance(bbox, list):
-                geometry = _coco_bbox_geometry(
-                    bbox,
-                    image_width=img_w,
-                    image_height=img_h,
-                )
-            else:
-                raise ValueError("annotation requires bbox or segmentation")
-        except ValueError as exc:
+        except (ValidationError, ValueError) as exc:
             result.errors.append(
                 ImportErrorEntry(
                     task_match=match_dict,
-                    reason=f"invalid COCO annotation: {exc}",
+                    reason=f"invalid geometry: {exc}",
                 )
             )
             result.skipped += 1
             continue
 
-        ls_shape = internal_geometry_to_ls_shape(geometry, class_name, confidence)
-        if ls_shape is None:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match=match_dict,
-                    reason="failed to build prediction shape from COCO annotation",
-                )
+        ls_shapes: list[dict[str, Any]] = []
+        shape_errors: list[str] = []
+        for shape, geometry in normalized_shapes:
+            ls_shape = internal_geometry_to_ls_shape(
+                geometry, shape.class_name, shape.confidence
             )
+            if ls_shape is None:
+                kind = geometry.get("type")
+                shape_errors.append(f"unsupported geometry kind: {kind!r}")
+                continue
+            ls_shapes.append(ls_shape)
+
+        units = {derive_tool_unit_from_result([shape]) for shape in ls_shapes}
+        if len(units) > 1:
+            ls_shapes = []
+            shape_errors.append("prediction entry shapes must use one tool unit")
+
+        for reason in shape_errors:
+            result.errors.append(ImportErrorEntry(task_match=match_dict, reason=reason))
             result.skipped += 1
+
+        if not ls_shapes:
             continue
 
         if dry_run:
@@ -906,181 +503,21 @@ async def import_coco(
             )
             purged_tasks.add(task.id)
 
-        if rle is not None:
-            object_key = str(geometry["mask"]["object_key"])
-            stored = stored_rle_references.get(object_key)
-            if stored is None:
-                stored = await store_generated_mask_content(
-                    db, rle, writer=store_coco_rle
-                )
-                if stored["object_key"] != object_key:
-                    raise ValueError("stored COCO RLE does not match content reference")
-                stored_rle_references[object_key] = stored
-            ls_shape["geometry"] = {"type": "raster_mask", "mask": stored}
-
-        await svc.apply_prediction_result(
-            ApplyPredictionResultRequest(
-                task_id=task.id,
-                project_id=project_id,
-                ml_backend_id=None,
-                result=[ls_shape],
-                score=confidence,
-                model_version=model_version_fallback,
-                source="external_import",
-                write_scope=capture_labeling_write_scope(
-                    task,
-                    actor_id=actor_id,
-                    actor_known=actor_id is not None,
-                    operation="prediction_import",
-                    execution_scope=None,
-                    execution_scope_known=True,
-                    job_id=job_id,
-                    job_id_known=True,
-                ),
-            ),
-        )
-        result.imported += 1
-
-    return result
-
-
-YOLO_VARIANTS = {"det", "obb", "seg"}
-
-
-async def import_yolo(
-    db: AsyncSession,
-    project_id: uuid.UUID,
-    file_bytes: bytes,
-    *,
-    actor_id: uuid.UUID | None,
-    job_id: uuid.UUID | None,
-    yolo_variant: str = "det",
-    model_version_fallback: str | None = None,
-    overwrite_existing: bool = False,
-    dry_run: bool = False,
-    purged_tasks: set[uuid.UUID] | None = None,
-) -> ImportResult:
-    """YOLO label zip importer.
-
-    One non-empty label file becomes one platform Prediction row containing all
-    valid shapes from that file.  Empty label files are treated as no-op, which
-    keeps platform-exported YOLO packages round-trippable.
-    """
-
-    if yolo_variant not in YOLO_VARIANTS:
-        raise ValueError("yolo_variant must be one of: det, obb, seg")
-
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(file_bytes))
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise ValueError(f"YOLO zip 文件无法解析: {exc}") from exc
-
-    project = await get_workspace_project(db, project_id=project_id)
-    project_classes = derive_classes_list(project.tool_bindings if project else None)
-    class_names = _read_yolo_class_names(zf) or project_classes
-    if not class_names:
-        raise ValueError(
-            "YOLO zip 缺少 classes.txt/data.yaml, 且项目没有可回退的类别顺序"
-        )
-    if not dry_run:
-        await _hold_import_authority(db, actor_id=actor_id, project_id=project_id)
-
-    project_class_set = set(project_classes)
-    result = ImportResult(dry_run=dry_run)
-    svc: ApplyPredictionResultPort = PredictionService(db)
-    purged_tasks = purged_tasks if purged_tasks is not None else set()
-
-    for label_name in _iter_yolo_label_files(zf):
-        match_dict = {"file_stem": normalize_file_stem_path(label_name)}
-        try:
-            text = zf.read(label_name).decode("utf-8-sig")
-        except UnicodeDecodeError:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match=match_dict,
-                    reason="label file is not valid utf-8",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        lines = [
-            (i, line.strip())
-            for i, line in enumerate(text.splitlines(), start=1)
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        if not lines:
-            continue
-
-        task, match_error = await resolve_task_by_file_stem(db, project_id, label_name)
-        if task is None:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match=match_dict,
-                    reason=match_error or "task not found in project",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        image_size = await _task_image_size(db, task)
-        if yolo_variant == "obb" and image_size is None:
-            result.errors.append(
-                ImportErrorEntry(
-                    task_match=match_dict,
-                    reason="dataset item width/height required for YOLO OBB",
-                )
-            )
-            result.skipped += 1
-            continue
-
-        if overwrite_existing and not dry_run and task.id not in purged_tasks:
-            await _purge_predictions(
+        if resolved_masks:
+            unstored = [
+                item
+                for item in resolved_masks
+                if str(item[0]["object_key"]) not in stored_mask_keys
+            ]
+            await store_mask_reference_objects(
                 db,
-                project_id=project_id,
-                task_ids=[task.id],
-                source_scope="external_import",
+                mask_geometries,
+                unstored,
+                task_id=task.id,
             )
-            purged_tasks.add(task.id)
-
-        ls_shapes: list[dict[str, Any]] = []
-        for line_no, line in lines:
-            parsed, error = _parse_yolo_line(
-                line,
-                yolo_variant,
-                class_names,
-                project_class_set,
-                image_size=image_size,
+            stored_mask_keys.update(
+                str(reference["object_key"]) for reference, _ in unstored
             )
-            if error:
-                result.errors.append(
-                    ImportErrorEntry(
-                        task_match=match_dict,
-                        reason=f"{label_name}:{line_no}: {error}",
-                    )
-                )
-                result.skipped += 1
-                continue
-            assert parsed is not None
-            geometry, class_name = parsed
-            ls_shape = internal_geometry_to_ls_shape(geometry, class_name, 1.0)
-            if ls_shape is None:
-                result.errors.append(
-                    ImportErrorEntry(
-                        task_match=match_dict,
-                        reason=f"{label_name}:{line_no}: failed to build ls shape",
-                    )
-                )
-                result.skipped += 1
-                continue
-            ls_shapes.append(ls_shape)
-
-        if not ls_shapes:
-            continue
-
-        if dry_run:
-            result.imported += 1
-            continue
 
         await svc.apply_prediction_result(
             ApplyPredictionResultRequest(
@@ -1088,8 +525,8 @@ async def import_yolo(
                 project_id=project_id,
                 ml_backend_id=None,
                 result=ls_shapes,
-                score=1.0,
-                model_version=model_version_fallback,
+                score=record.score,
+                model_version=record.model_version or model_version_fallback,
                 source="external_import",
                 write_scope=capture_labeling_write_scope(
                     task,
@@ -1106,236 +543,3 @@ async def import_yolo(
         result.imported += 1
 
     return result
-
-
-def _iter_yolo_label_files(zf: zipfile.ZipFile) -> list[str]:
-    names: list[str] = []
-    for info in zf.infolist():
-        if info.is_dir():
-            continue
-        name = info.filename.replace("\\", "/")
-        leaf = name.rsplit("/", 1)[-1].lower()
-        if leaf == "classes.txt" or leaf.endswith(".attrs.json"):
-            continue
-        if leaf.startswith(".") or name.startswith("__MACOSX/"):
-            continue
-        if leaf.endswith(".txt"):
-            names.append(info.filename)
-    return sorted(names)
-
-
-def _read_yolo_class_names(zf: zipfile.ZipFile) -> list[str]:
-    classes_files = sorted(
-        n
-        for n in zf.namelist()
-        if n.replace("\\", "/").rsplit("/", 1)[-1] == "classes.txt"
-    )
-    for name in classes_files:
-        try:
-            names = [
-                line.strip()
-                for line in zf.read(name).decode("utf-8-sig").splitlines()
-                if line.strip() and not line.lstrip().startswith("#")
-            ]
-        except UnicodeDecodeError:
-            continue
-        if names:
-            return names
-
-    yaml_files = sorted(
-        n
-        for n in zf.namelist()
-        if n.replace("\\", "/").rsplit("/", 1)[-1] in {"data.yaml", "data.yml"}
-    )
-    for name in yaml_files:
-        try:
-            names = _parse_yolo_yaml_names(zf.read(name).decode("utf-8-sig"))
-        except UnicodeDecodeError:
-            continue
-        if names:
-            return names
-    return []
-
-
-def _parse_yolo_yaml_names(text: str) -> list[str]:
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped.startswith("names:"):
-            continue
-        tail = stripped[len("names:") :].strip()
-        if tail:
-            parsed = _parse_inline_names(tail)
-            if parsed:
-                return parsed
-        out: list[tuple[int, str] | str] = []
-        for child in lines[i + 1 :]:
-            if not child.startswith((" ", "\t")):
-                break
-            item = child.strip()
-            if not item or item.startswith("#"):
-                continue
-            if item.startswith("- "):
-                out.append(item[2:].strip().strip("'\""))
-                continue
-            if ":" in item:
-                key, value = item.split(":", 1)
-                try:
-                    out.append((int(key.strip()), value.strip().strip("'\"")))
-                except ValueError:
-                    continue
-        if out and isinstance(out[0], tuple):
-            pairs = [p for p in out if isinstance(p, tuple)]
-            return [name for _, name in sorted(pairs, key=lambda p: p[0]) if name]
-        return [name for name in out if isinstance(name, str) and name]
-    return []
-
-
-def _parse_inline_names(raw: str) -> list[str]:
-    try:
-        value = ast.literal_eval(raw)
-    except (ValueError, SyntaxError):
-        value = None
-    if isinstance(value, list):
-        return [str(v).strip() for v in value if str(v).strip()]
-    if isinstance(value, dict):
-        pairs: list[tuple[int, str]] = []
-        for k, v in value.items():
-            try:
-                pairs.append((int(k), str(v).strip()))
-            except (TypeError, ValueError):
-                continue
-        return [name for _, name in sorted(pairs, key=lambda p: p[0]) if name]
-    if raw.startswith("[") and raw.endswith("]"):
-        return [p.strip().strip("'\"") for p in raw[1:-1].split(",") if p.strip()]
-    if raw.startswith("{") and raw.endswith("}"):
-        pairs: list[tuple[int, str]] = []
-        for item in raw[1:-1].split(","):
-            if ":" not in item:
-                continue
-            key, value = item.split(":", 1)
-            try:
-                pairs.append((int(key.strip()), value.strip().strip("'\"")))
-            except ValueError:
-                continue
-        return [name for _, name in sorted(pairs, key=lambda p: p[0]) if name]
-    return []
-
-
-async def _task_image_size(
-    db: AsyncSession,
-    task: Any,
-) -> tuple[int, int] | None:
-    if not getattr(task, "dataset_item_id", None):
-        return None
-    items, _ = await read_spatial_item_facts(db, [task.dataset_item_id])
-    item = items.get(task.dataset_item_id)
-    if not item or not item.width or not item.height:
-        return None
-    if item.width <= 0 or item.height <= 0:
-        return None
-    return int(item.width), int(item.height)
-
-
-def _parse_yolo_line(
-    line: str,
-    variant: str,
-    class_names: list[str],
-    project_class_set: set[str],
-    *,
-    image_size: tuple[int, int] | None,
-) -> tuple[tuple[dict[str, Any], str] | None, str | None]:
-    parts = line.split()
-    try:
-        class_idx = int(parts[0])
-    except (IndexError, ValueError):
-        return None, "invalid class index"
-    if class_idx < 0 or class_idx >= len(class_names):
-        return None, f"class index out of range: {class_idx}"
-    class_name = class_names[class_idx]
-    if project_class_set and class_name not in project_class_set:
-        return None, f"class not found in project: {class_name}"
-
-    try:
-        values = [float(p) for p in parts[1:]]
-    except ValueError:
-        return None, "coordinates must be numeric"
-    if any(not math.isfinite(v) for v in values):
-        return None, "coordinates must be finite"
-
-    if variant == "det":
-        if len(values) != 4:
-            return None, "YOLO det row must be: cls cx cy w h"
-        cx, cy, w, h = values
-        if not _all_unit_interval(values) or w <= 0 or h <= 0:
-            return None, "YOLO det coordinates must be normalized and positive"
-        x = cx - w / 2
-        y = cy - h / 2
-        if x < 0 or y < 0 or x + w > 1 or y + h > 1:
-            return None, "YOLO det bbox falls outside image bounds"
-        return ({"type": "bbox", "x": x, "y": y, "w": w, "h": h}, class_name), None
-
-    if variant == "seg":
-        if len(values) < 6 or len(values) % 2 != 0:
-            return None, "YOLO seg row must contain at least 3 points"
-        if not _all_unit_interval(values):
-            return None, "YOLO seg coordinates must be normalized"
-        points = [[values[i], values[i + 1]] for i in range(0, len(values), 2)]
-        return ({"type": "polygon", "points": points}, class_name), None
-
-    if len(values) != 8:
-        return None, "YOLO obb row must be: cls x1 y1 ... x4 y4"
-    if not _all_unit_interval(values):
-        return None, "YOLO obb coordinates must be normalized"
-    if image_size is None:
-        return None, "dataset item width/height required for YOLO OBB"
-    geometry = _yolo_obb_to_geometry(values, image_size)
-    return (geometry, class_name), None
-
-
-def _all_unit_interval(values: list[float]) -> bool:
-    return all(0 <= v <= 1 for v in values)
-
-
-def _yolo_obb_to_geometry(
-    values: list[float],
-    image_size: tuple[int, int],
-) -> dict[str, Any]:
-    img_w, img_h = image_size
-    points = [[values[i], values[i + 1]] for i in range(0, len(values), 2)]
-    px = [(x * img_w, y * img_h) for x, y in points]
-    edges = [
-        (px[(i + 1) % 4][0] - px[i][0], px[(i + 1) % 4][1] - px[i][1]) for i in range(4)
-    ]
-    lengths = [math.hypot(dx, dy) for dx, dy in edges]
-
-    def close(a: float, b: float) -> bool:
-        return math.isclose(a, b, rel_tol=0.03, abs_tol=1e-6)
-
-    def orthogonal(a: tuple[float, float], b: tuple[float, float]) -> bool:
-        denom = max(math.hypot(*a) * math.hypot(*b), 1e-9)
-        return abs(a[0] * b[0] + a[1] * b[1]) / denom < 0.03
-
-    is_rectangle = (
-        min(lengths) > 0
-        and close(lengths[0], lengths[2])
-        and close(lengths[1], lengths[3])
-        and orthogonal(edges[0], edges[1])
-        and orthogonal(edges[1], edges[2])
-    )
-    if not is_rectangle:
-        return {"type": "polygon", "points": points}
-
-    cx = sum(x for x, _ in px) / 4 / img_w
-    cy = sum(y for _, y in px) / 4 / img_h
-    width = lengths[0] / img_w
-    height = lengths[1] / img_h
-    angle = math.degrees(math.atan2(edges[0][1], edges[0][0])) % 360
-    return {
-        "type": "rotated_bbox",
-        "cx": cx,
-        "cy": cy,
-        "w": width,
-        "h": height,
-        "angle": angle,
-    }
