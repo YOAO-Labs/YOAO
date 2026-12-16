@@ -122,6 +122,7 @@ export interface Camera2DStageProps {
   onAlign3DView?: () => void;
   onOpenCalibration?: () => void;
   onSeedBox?: (rect: SeedRect, calibration: SensorCalibration) => void;
+  seedBoxSaving?: boolean;
   onOpenProjectToolSettings?: () => void;
   selected2DIds: string[];
   onSelect2DIds: (ids: string[]) => void;
@@ -207,6 +208,7 @@ function Camera2DStageImpl({
   onAlign3DView,
   onOpenCalibration,
   onSeedBox,
+  seedBoxSaving = false,
   onOpenProjectToolSettings,
   selected2DIds,
   onSelect2DIds,
@@ -986,6 +988,12 @@ function Camera2DStageImpl({
           setSeedDrag(null);
           return;
         }
+        if (lower === "v" && seedMode) {
+          event.preventDefault();
+          setSeedMode(false);
+          setSeedDrag(null);
+          return;
+        }
 
         if ((key === "Delete" || key === "Backspace") && selectedId && !readOnly) {
           event.preventDefault();
@@ -1090,7 +1098,7 @@ function Camera2DStageImpl({
 
   const handleSeedPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!seedMode || !canSeed3D || event.button !== 0) return;
+      if (!seedMode || !canSeed3D || seedBoxSaving || event.button !== 0) return;
       const pt = toNaturalPixel(event.clientX, event.clientY);
       if (!pt) return;
       event.preventDefault();
@@ -1104,7 +1112,7 @@ function Camera2DStageImpl({
         cy: pt.y,
       });
     },
-    [canSeed3D, seedMode, toNaturalPixel],
+    [canSeed3D, seedBoxSaving, seedMode, toNaturalPixel],
   );
 
   const handleSeedPointerMove = useCallback(
@@ -1130,14 +1138,14 @@ function Camera2DStageImpl({
       if (
         camera.calibration &&
         onSeedBox &&
+        !seedBoxSaving &&
         rect.x1 - rect.x0 >= MIN_SEED_DRAG_PX &&
         rect.y1 - rect.y0 >= MIN_SEED_DRAG_PX
       ) {
         onSeedBox(rect, camera.calibration);
-        setSeedMode(false);
       }
     },
-    [camera.calibration, onSeedBox, seedDrag, toNaturalPixel],
+    [camera.calibration, onSeedBox, seedBoxSaving, seedDrag, toNaturalPixel],
   );
 
   const pendingAnchor = useMemo(() => {
@@ -1688,14 +1696,21 @@ function Camera2DStageImpl({
         {seedMode && canSeed3D && (
           <div
             data-testid="camera-2d-seed3d-overlay"
+            aria-disabled={seedBoxSaving ? "true" : undefined}
             onPointerDown={handleSeedPointerDown}
             onPointerMove={handleSeedPointerMove}
             onPointerUp={handleSeedPointerUp}
             onPointerCancel={() => setSeedDrag(null)}
-            className="absolute inset-0 z-local-2 cursor-crosshair touch-none"
+            className={
+              seedBoxSaving
+                ? "absolute inset-0 z-local-2 cursor-wait touch-none"
+                : "absolute inset-0 z-local-2 cursor-crosshair touch-none"
+            }
           >
             <div className="pointer-events-none absolute left-3 top-3 rounded-sm border border-border bg-card/90 px-2 py-1 text-xs leading-none text-foreground">
-              拖拽 2D 框以反投影生成 3D 立体框 · Esc 退出
+              {seedBoxSaving
+                ? "正在保存 3D 框…"
+                : "拖拽 2D 框以反投影生成 3D 立体框 · Esc / V 退出"}
             </div>
           </div>
         )}

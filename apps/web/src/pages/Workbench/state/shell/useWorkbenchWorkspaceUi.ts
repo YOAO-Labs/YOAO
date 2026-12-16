@@ -39,6 +39,7 @@ export interface UseWorkbenchWorkspaceUiParams {
   propagateDialog: unknown;
   openPropagateDialog: (source: null) => void;
   workspaceCommands: RefObject<WorkbenchWorkspaceCommands | null>;
+  rightOverlayInset?: number;
 }
 
 export function useWorkbenchWorkspaceUi({
@@ -61,6 +62,7 @@ export function useWorkbenchWorkspaceUi({
   propagateDialog,
   openPropagateDialog,
   workspaceCommands,
+  rightOverlayInset,
 }: UseWorkbenchWorkspaceUiParams) {
   const selectedAiBox = useMemo(() => {
     if (!s.selectedId?.startsWith("pred-") || diffMode === "final") return null;
@@ -180,9 +182,11 @@ export function useWorkbenchWorkspaceUi({
 
   const setWorkbenchLayout = s.setWorkbenchLayout;
   const floatingSelection = s.workbenchLayout.floatingSelection;
+  const effectiveRightInset =
+    (workspaceState.rightDockInset ?? 0) + (rightOverlayInset ?? 0) || undefined;
   const floatingSelectionPosition = useMemo(
-    () => resolveFloatingSelectionRect(floatingSelection, workspaceState.rightDockInset),
-    [floatingSelection, workspaceState.rightDockInset],
+    () => resolveFloatingSelectionRect(floatingSelection, effectiveRightInset),
+    [floatingSelection, effectiveRightInset],
   );
   const onSelectionPositionChange = useCallback(
     (patch: Partial<FloatingPanelRect>) => {

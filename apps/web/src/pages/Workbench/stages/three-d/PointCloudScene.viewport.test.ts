@@ -54,4 +54,86 @@ describe("PointCloudScene main interaction coordinates", () => {
     ).toEqual([0]);
     geometry.dispose();
   });
+
+  it("renders main viewport in one pass behind opaque floating panels and skips no-op resize invalidations", () => {
+    const scene = Object.create(PointCloudScene.prototype) as unknown as {
+      resize: () => void;
+      resolveMainScissors: (
+        mainRect: { left: number; top: number; width: number; height: number },
+        canvasRect: { left: number; top: number; width: number; height: number },
+      ) => { scissors: Array<{ x: number; y: number; width: number; height: number }> };
+    };
+    let visibleRegions = [
+      { left: 288, top: 28, width: 1000, height: 100 },
+      { left: 288, top: 128, width: 700, height: 400 },
+      { left: 288, top: 528, width: 1000, height: 500 },
+    ];
+    let triOccluding: Array<{ left: number; top: number; width: number; height: number }> = [];
+    const invalidateAll = vi.fn();
+    const setSize = vi.fn();
+    Object.assign(scene, {
+      container: {
+        clientWidth: 1000,
+        clientHeight: 1000,
+        getBoundingClientRect: () => ({ left: 288, top: 28, width: 1000, height: 1000 }),
+      },
+      renderSurface: {
+        clientWidth: 1600,
+        clientHeight: 1052,
+      },
+      surfaceWidth: 1600,
+      surfaceHeight: 1052,
+      lastLayoutRenderKey: "",
+      rendererStatus: { actualBackend: "webgl2-fallback" },
+      renderer: {
+        setSize,
+        domElement: {
+          style: { removeProperty: vi.fn() },
+          getBoundingClientRect: () => ({ left: 0, top: 28, width: 1600, height: 1052 }),
+        },
+      },
+      triViewElevated: false,
+      triViewLayout: null,
+      triViewPass: {
+        getOccludingRegions: () => triOccluding,
+      },
+      getVisibleRegions: () => visibleRegions,
+      syncCameraProjectionAspect: vi.fn(),
+      invalidateAll,
+    });
+
+    const first = scene.resolveMainScissors(
+      { left: 288, top: 28, width: 1000, height: 1000 },
+      { left: 0, top: 28, width: 1600, height: 1052 },
+    );
+    expect(first.scissors).toEqual([{ x: 288, y: 0, width: 1000, height: 1000 }]);
+
+    scene.resize();
+    expect(invalidateAll).toHaveBeenCalledTimes(1);
+
+    visibleRegions = [
+      { left: 288, top: 28, width: 1000, height: 140 },
+      { left: 288, top: 168, width: 650, height: 400 },
+      { left: 288, top: 568, width: 1000, height: 460 },
+    ];
+    scene.resize();
+    expect(invalidateAll).toHaveBeenCalledTimes(1);
+
+    visibleRegions = [];
+    scene.resize();
+    expect(invalidateAll).toHaveBeenCalledTimes(2);
+
+    visibleRegions = [
+      { left: 288, top: 28, width: 600, height: 1000 },
+      { left: 888, top: 428, width: 400, height: 600 },
+    ];
+    triOccluding = [{ left: 888, top: 28, width: 400, height: 400 }];
+    const withFloatingTri = scene.resolveMainScissors(
+      { left: 288, top: 28, width: 1000, height: 1000 },
+      { left: 0, top: 28, width: 1600, height: 1052 },
+    );
+    expect(withFloatingTri.scissors).toHaveLength(2);
+    scene.resize();
+    expect(invalidateAll).toHaveBeenCalledTimes(3);
+  });
 });

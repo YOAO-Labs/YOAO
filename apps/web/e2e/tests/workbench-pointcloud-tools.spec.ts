@@ -422,8 +422,21 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
       "aria-pressed",
       "true",
     );
-    await expect(page.getByTestId("measurement-status")).toContainText("测量");
-    await expect(page.getByTestId("measurement-panel")).toBeVisible();
+    const measurementStatus = page.getByTestId("measurement-status");
+    await expect(measurementStatus).toContainText("测量");
+    await expect(measurementStatus).toContainText("0 条");
+
+    const openMeasurementPanel = async () => {
+      const panel = page.getByTestId("measurement-panel");
+      if (await panel.isVisible()) return panel;
+      const trigger = page.getByTestId("threed-measure-settings-trigger");
+      if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+        await trigger.click();
+      }
+      await page.getByRole("button", { name: "更多 3D 测量 工具" }).click();
+      await expect(panel).toBeVisible();
+      return panel;
+    };
 
     const hits = await page.getByTestId("pc-viewport").evaluate((element) => {
       const scene = (
@@ -476,31 +489,40 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
 
     await page.mouse.click(hits[0].x, hits[0].y);
     await page.mouse.click(hits[1].x, hits[1].y);
-    const draft = page.getByTestId("measurement-draft");
-    await expect(draft).toContainText("2 个锚点");
-    await expect(draft).toContainText("三维总长");
-    await expect(draft).toContainText(/\d+\.\d{2} m/);
+    await expect(measurementStatus).toContainText(/\d+\.\d{2} m · 2 点/);
+    let panel = await openMeasurementPanel();
+    await expect(panel).toContainText("当前草稿 2/64 点");
+    await expect(panel).toContainText("三维总长");
+    await expect(panel).toContainText(/\d+\.\d{2} m/);
 
-    await page.getByRole("button", { name: "完成当前" }).focus();
+    await panel.getByRole("button", { name: "完成当前" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator('[data-testid^="measurement-item-"]')).toHaveCount(1);
-    const measurement = page.locator('[data-testid^="measurement-item-"]').first();
-    await expect(measurement).toContainText("测量 1 · 1 段");
-    await expect(draft).toContainText("0 个锚点");
+    await expect(panel).toContainText("已保存测量（1）");
+    await expect(panel).toContainText("#1");
+    await expect(panel).toContainText("当前草稿 0/64 点");
+    await expect(measurementStatus).toContainText("1 条");
     expect(annotationMutationCount, "测量完成不得写 Annotation API").toBe(0);
 
-    await page.getByRole("button", { name: "隐藏测量 1" }).click();
-    await expect(page.getByRole("button", { name: "显示测量 1" })).toBeVisible();
-    await page.getByRole("button", { name: "显示测量 1" }).click();
-    await expect(page.getByRole("button", { name: "隐藏测量 1" })).toBeVisible();
-    await page.getByRole("button", { name: "删除测量 1" }).click();
-    await expect(page.locator('[data-testid^="measurement-item-"]')).toHaveCount(0);
+    await panel.getByRole("button", { name: "隐藏测量", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "显示测量", exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "显示测量", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "隐藏测量", exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "删除测量", exact: true }).click();
+    await expect(panel).not.toContainText("已保存测量");
+    await expect(measurementStatus).toContainText("0 条");
     expect(annotationMutationCount, "测量显隐与删除不得写 Annotation API").toBe(0);
 
+    await panel.getByRole("button", { name: "收起 3D 测量设置" }).click();
+    await expect(panel).toBeHidden();
     await page.mouse.click(hits[0].x, hits[0].y);
     await page.mouse.click(hits[1].x, hits[1].y);
-    await page.getByRole("button", { name: "完成当前" }).click();
-    await expect(page.locator('[data-testid^="measurement-item-"]')).toHaveCount(1);
+    await expect(measurementStatus).toContainText(/\d+\.\d{2} m · 2 点/);
+    panel = await openMeasurementPanel();
+    await panel.getByRole("button", { name: "完成当前" }).click();
+    await expect(panel).toContainText("已保存测量（1）");
+    await expect(measurementStatus).toContainText("1 条");
+    await panel.getByRole("button", { name: "收起 3D 测量设置" }).click();
+    await expect(panel).toBeHidden();
 
     await page.getByText(/e2e-lidar-.*-1\.pcd/, { exact: true }).click();
     await expect.poll(() => page.url()).toContain(secondTaskId);
@@ -510,15 +532,20 @@ test.describe("workbench pointcloud tools (键盘 handler 守护)", () => {
       "true",
     );
     await page.keyboard.press("m");
-    await expect(page.locator('[data-testid^="measurement-item-"]')).toHaveCount(0);
-    await expect(page.getByTestId("measurement-draft")).toContainText("0 个锚点");
+    await expect(measurementStatus).toContainText("0 条");
+    panel = await openMeasurementPanel();
+    await expect(panel).not.toContainText("已保存测量");
+    await expect(panel).toContainText("当前草稿 0/64 点");
     expect(annotationMutationCount, "切任务清理测量不得写 Annotation API").toBe(0);
 
+    await panel.getByRole("button", { name: "收起 3D 测量设置" }).click();
+    await expect(panel).toBeHidden();
     await page.keyboard.press("v");
     await expect(page.getByTestId("three-d-tool-btn-select")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    await expect(page.getByTestId("measurement-status")).toHaveCount(0);
     await expect(page.getByTestId("measurement-panel")).toHaveCount(0);
   });
 });

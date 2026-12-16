@@ -79,10 +79,11 @@ export async function renderedGroups(page: Page) {
     .evaluateAll((elements) =>
       elements
         .flatMap((element) => {
+          if (element.closest("[data-multimodal-canvas-dock]")) return [];
           const rect = element.getBoundingClientRect();
           const tabs = Array.from(
             element.querySelectorAll<HTMLElement>(".dv-tab[data-tab-panel-id]"),
-          );
+          ).filter((tab) => !tab.closest("[data-multimodal-canvas-dock]"));
           if (!rect.width || !rect.height || !tabs.length) return [];
           return [
             {
@@ -261,9 +262,7 @@ export function registerWorkbenchLayoutMatrixTests(kinds: readonly LayoutMatrixK
             await restoredCanvas();
             await expect(page.getByRole("button", { name: "布局", exact: true })).toBeVisible();
             await expect(workspace(page)).toHaveAttribute("data-compact", "false");
-            await expect(
-              page.getByText("保存的布局无法恢复，请从布局菜单重置。", { exact: true }),
-            ).toHaveCount(0);
+            await expect(page.getByText("保存的布局无法恢复。", { exact: true })).toHaveCount(0);
             await expectRenderedGroups(page, desktopGroups);
             expect(await savedContext(page, context)).toEqual(saved);
           },

@@ -62,10 +62,12 @@ import {
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
+  intersectClientRects,
   setClientCameraViewport,
   PointCloudTriViewPass,
   type ClientRectSnapshot,
   type PointCloudVisibleRegions,
+  type RendererViewportRect,
   type TriViewClientLayout,
 } from "./PointCloudTriViewPass";
 import {
@@ -283,6 +285,7 @@ export class PointCloudScene {
   private getVisibleRegions?: PointCloudVisibleRegions;
   private surfaceWidth = 0;
   private surfaceHeight = 0;
+  private lastLayoutRenderKey = "";
 
   private boxLayer = new THREE.Group();
   private boxGroups = new Map<string, THREE.Group>();
@@ -643,6 +646,46 @@ export class PointCloudScene {
     this.renderScheduler.invalidate(POINT_CLOUD_RENDER_ALL);
   }
 
+  private resolveMainScissors(
+    mainRect: ClientRectSnapshot,
+    canvasRect: ClientRectSnapshot,
+  ): { scissors: RendererViewportRect[]; effectiveRegions: readonly ClientRectSnapshot[] } {
+    const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
+    if (mainRegions.length === 0) return { scissors: [], effectiveRegions: [] };
+    const triOccluding = this.triViewPass?.getOccludingRegions?.() ?? [];
+    const hasTriOverlap = triOccluding.some(
+      (region) => intersectClientRects(mainRect, region) !== null,
+    );
+    const effectiveRegions = hasTriOverlap ? mainRegions : [mainRect];
+    const scissors = clientRectToRendererScissors(
+      mainRect,
+      canvasRect,
+      this.rendererStatus.actualBackend,
+      effectiveRegions,
+    );
+    return { scissors, effectiveRegions };
+  }
+
+  private computeLayoutRenderKey(): string {
+    const canvasRect = this.renderer.domElement.getBoundingClientRect();
+    const mainRect = this.container.getBoundingClientRect();
+    const { scissors } = this.resolveMainScissors(mainRect, canvasRect);
+    const scissorKey = scissors
+      .map((item) => `${item.x},${item.y},${item.width},${item.height}`)
+      .join(";");
+    return [
+      Math.round(canvasRect.left),
+      Math.round(canvasRect.top),
+      Math.round(canvasRect.width),
+      Math.round(canvasRect.height),
+      Math.round(mainRect.left),
+      Math.round(mainRect.top),
+      Math.round(mainRect.width),
+      Math.round(mainRect.height),
+      scissorKey,
+    ].join("|");
+  }
+
   private renderFrame = (dirtyMask: number): boolean => {
     if (this.disposed || this.paused) return false;
     const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
@@ -653,7 +696,6 @@ export class PointCloudScene {
     );
     const canvasRect = this.renderer.domElement.getBoundingClientRect();
     const mainRect = this.container.getBoundingClientRect();
-    const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
     let mainPasses = 0;
     let triPasses = 0;
     const previousAutoClear = this.renderer.autoClear;
@@ -664,12 +706,7 @@ export class PointCloudScene {
       this.renderer.clear(true, true, true);
       if (renderMain) {
         if (mainDirty) this.updateTransformSize();
-        const scissors = clientRectToRendererScissors(
-          mainRect,
-          canvasRect,
-          this.rendererStatus.actualBackend,
-          mainRegions,
-        );
+        const { scissors, effectiveRegions } = this.resolveMainScissors(mainRect, canvasRect);
         if (scissors.length > 0) {
           this.syncCameraProjectionAspect(mainRect.width, mainRect.height);
           const pointSize =
@@ -706,7 +743,7 @@ export class PointCloudScene {
               mainPasses += 1;
             }
             this.camera.clearViewOffset();
-            this.renderAxisGizmo(mainRect, canvasRect, mainRegions);
+            this.renderAxisGizmo(mainRect, canvasRect, effectiveRegions);
           }
         }
       }
@@ -2700,6 +2737,7 @@ export class PointCloudScene {
     const next = surface ?? this.container;
     if (this.renderSurface === next) return;
     this.renderSurface = next;
+    this.lastLayoutRenderKey = "";
     next.appendChild(this.renderer.domElement);
     this.resize();
   }
@@ -2711,12 +2749,17 @@ export class PointCloudScene {
     }
     const width = this.renderSurface.clientWidth;
     const height = this.renderSurface.clientHeight;
+    let surfaceChanged = false;
     if (width > 0 && height > 0 && (width !== this.surfaceWidth || height !== this.surfaceHeight)) {
       this.surfaceWidth = width;
       this.surfaceHeight = height;
       this.renderer.setSize(width, height);
+      surfaceChanged = true;
     }
     this.syncTriViewCanvasLayer();
+    const nextLayoutKey = this.computeLayoutRenderKey();
+    if (!surfaceChanged && nextLayoutKey === this.lastLayoutRenderKey) return;
+    this.lastLayoutRenderKey = nextLayoutKey;
     this.invalidateAll("resize");
   }
 

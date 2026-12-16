@@ -246,6 +246,17 @@ describe("resolveFloatingSelectionRect", () => {
         h: 440,
       });
       expect(
+        resolveFloatingSelectionRect(
+          { collapsed: false, x: null, y: null, w: null, h: null },
+          436 + 360,
+        ),
+      ).toEqual({
+        x: 296,
+        y: 88,
+        w: 340,
+        h: 440,
+      });
+      expect(
         resolveFloatingSelectionRect({ collapsed: false, x: null, y: null, w: null, h: null }),
       ).toEqual({
         x: 1060,

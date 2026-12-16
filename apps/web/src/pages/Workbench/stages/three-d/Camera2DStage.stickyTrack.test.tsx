@@ -279,4 +279,99 @@ describe("Camera2DStage sticky 2D camera track", () => {
     expect(header).toContainElement(screen.getByTestId("viewport-display-pin-trigger"));
     expect(screen.getByRole("button", { name: "适应视口" })).toBeInTheDocument();
   });
+
+  it("keeps 3D seed mode continuous across drags, blocks duplicate drags while saving, and exits on V", () => {
+    const onSeedBox = vi.fn();
+    const calibratedCamera: PointCloudCameraOut = {
+      ...CAMERA,
+      calibration: {
+        intrinsic: [500, 0, 640, 0, 500, 360, 0, 0, 1],
+        extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      },
+    };
+    const { rerender } = renderStage({
+      camera: calibratedCamera,
+      boxPlaceClass: "car",
+      onSeedBox,
+      seedBoxSaving: false,
+    });
+
+    const toggle = screen.getByTestId("camera-2d-toggle-seed3d");
+    fireEvent.click(toggle);
+    const overlay = screen.getByTestId("camera-2d-seed3d-overlay");
+    overlay.setPointerCapture = vi.fn();
+    vi.spyOn(overlay.parentElement!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1280,
+      height: 720,
+      right: 1280,
+      bottom: 720,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    });
+
+    const dispatchPointer = (
+      target: Element,
+      type: "pointerdown" | "pointermove" | "pointerup",
+      coords: { clientX: number; clientY: number },
+    ) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: coords.clientX,
+        clientY: coords.clientY,
+      });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      fireEvent(target, event);
+    };
+
+    dispatchPointer(overlay, "pointerdown", { clientX: 100, clientY: 100 });
+    dispatchPointer(overlay, "pointermove", { clientX: 200, clientY: 180 });
+    dispatchPointer(overlay, "pointerup", { clientX: 200, clientY: 180 });
+    expect(onSeedBox).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("camera-2d-seed3d-overlay")).toBeInTheDocument();
+
+    rerender(
+      <Camera2DStage
+        active
+        keyboardEnabled
+        taskId="task-frame-2"
+        projectId="proj-1"
+        camera={calibratedCamera}
+        tool="box"
+        activeClass="car"
+        onSetActiveClass={vi.fn()}
+        toolBindings={TOOL_BINDINGS}
+        cameraAnnotations={[]}
+        sceneBoxes={[]}
+        highlighted3DBoxIds={new Set()}
+        pointPositions={null}
+        camera2DTemporalScope="track"
+        inScene
+        readOnly={false}
+        spacePan={false}
+        fitTick={0}
+        recentClasses={[]}
+        onRecordRecentClass={vi.fn()}
+        boxPlaceClass="car"
+        onSeedBox={onSeedBox}
+        seedBoxSaving
+        selected2DIds={[]}
+        onSelect2DIds={vi.fn()}
+      />,
+    );
+
+    const savingOverlay = screen.getByTestId("camera-2d-seed3d-overlay");
+    expect(savingOverlay).toHaveAttribute("aria-disabled", "true");
+    dispatchPointer(savingOverlay, "pointerdown", { clientX: 120, clientY: 120 });
+    dispatchPointer(savingOverlay, "pointermove", { clientX: 220, clientY: 200 });
+    dispatchPointer(savingOverlay, "pointerup", { clientX: 220, clientY: 200 });
+    expect(onSeedBox).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "v" });
+    expect(screen.queryByTestId("camera-2d-seed3d-overlay")).toBeNull();
+  });
 });

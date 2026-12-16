@@ -4228,11 +4228,13 @@ export function ThreeDWorkbench({
 
   useEffect(() => {
     if (!onSelectionCardChange || playbackActive) return;
+    const rightOverlayInset = qualityPanelOpen ? QUALITY_PANEL_WIDTH : undefined;
     if (multiBoxSelected) {
       const selectedBoxIdSet = new Set(selectedBoxIds);
       const selectedBoxAnns = (annotations ?? []).filter((ann) => selectedBoxIdSet.has(ann.id));
       onSelectionCardChange({
         kind: "multi-box",
+        rightOverlayInset,
         readOnly,
         selectedBoxIds,
         allLocked: selectedBoxAnns.length > 0 && selectedBoxAnns.every((ann) => ann.is_locked),
@@ -4244,6 +4246,7 @@ export function ThreeDWorkbench({
     if (selectedBoxForCard && selectedBoxForm && selectedAnn) {
       onSelectionCardChange({
         kind: "box_3d",
+        rightOverlayInset,
         readOnly,
         box: selectedBoxForCard,
         annotation: selectedAnn,
@@ -4271,6 +4274,7 @@ export function ThreeDWorkbench({
     if (selectedPointMaskForCard && selectedAnn) {
       onSelectionCardChange({
         kind: "point_mask_3d",
+        rightOverlayInset,
         readOnly,
         pointMask: selectedPointMaskForCard,
         annotation: selectedAnn,
@@ -4291,6 +4295,7 @@ export function ThreeDWorkbench({
       const ann = selectedCameraAnn;
       onSelectionCardChange({
         kind: "camera_2d",
+        rightOverlayInset,
         readOnly,
         annotation: ann,
         cameraRole: role,
@@ -4342,6 +4347,7 @@ export function ThreeDWorkbench({
     multiBoxSelected,
     onSelectionCardChange,
     playbackActive,
+    qualityPanelOpen,
     readOnly,
     selectedAnn,
     selectedBox,
@@ -4911,6 +4917,7 @@ export function ThreeDWorkbench({
                 : undefined
             }
             onSeedBox={handleSeedBox}
+            seedBoxSaving={boxCreationSaving}
             onOpenProjectToolSettings={onOpenProjectToolSettings}
             selected2DIds={selectedIds}
             onSelect2DIds={handleCamera2DSelectIds}
@@ -4930,6 +4937,7 @@ export function ThreeDWorkbench({
       activeCameraStickyTrack,
       activeClass,
       activeStickyTrack,
+      boxCreationSaving,
       boxPlaceClass,
       camera2DHistory.push,
       camera2DPointPositions,

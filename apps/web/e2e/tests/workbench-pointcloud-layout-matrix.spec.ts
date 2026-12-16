@@ -50,9 +50,7 @@ test("3D 自由布局保留共享 renderer，三视图移出画布与相机整�
     .toBeGreaterThan(0);
   await sameCanvas();
 
-  await page
-    .getByRole("tab", { name: "三视图精修", exact: true })
-    .dragTo(page.getByRole("tab", { name: "标注详情", exact: true }));
+  await panelCommand(page, "三视图精修", "与标注详情合并为标签");
   await expect
     .poll(async () =>
       (await renderedGroups(page)).some(
