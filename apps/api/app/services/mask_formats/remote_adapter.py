@@ -8,11 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from app.modules.labeling.format_adapter_contract import (
-    FORMAT_ADAPTER_PROTOCOL,
+    FORMAT_ADAPTER_PROTOCOL_V1,
+    FORMAT_ADAPTER_PROTOCOL_V2,
     FormatAdapterExportRenderRequest,
     FormatAdapterImportParseRequest,
     FormatAdapterParsedItem,
     MAX_IMPORT_PAYLOAD_BYTES,
+    validate_option_values,
 )
 from app.modules.labeling.format_adapter_security import FormatAdapterHttpClient
 
@@ -28,6 +30,7 @@ from app.services.mask_formats.adapters import (
 from app.services.mask_formats.contracts import (
     ExportArchiveSink,
     ExportFileEntry,
+    ExportMediaRef,
     ExportRenderContext,
     FormatDescriptor,
     FormatExportHost,
@@ -96,11 +99,13 @@ class RemoteFormatAdapter:
         endpoint_url: str,
         auth_token: str,
         client: FormatAdapterHttpClient,
+        protocol_version: str = FORMAT_ADAPTER_PROTOCOL_V1,
     ) -> None:
         self.descriptor = descriptor
         self._endpoint_url = endpoint_url
         self._auth_token = auth_token
         self._client = client
+        self._protocol_version = protocol_version
 
     async def _parse(
         self,
@@ -115,14 +120,27 @@ class RemoteFormatAdapter:
         raw = Path(staged.local_path).read_bytes()
         if len(raw) > MAX_IMPORT_PAYLOAD_BYTES:
             raise ValueError("resource_budget_exceeded:max_external_import_bytes")
+        if (
+            self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
+            and self.descriptor.import_capability is not None
+        ):
+            plugin_options = {
+                key: value for key, value in options.items() if key != "overwrite"
+            }
+            wire_options = validate_option_values(
+                self.descriptor.import_capability.options,
+                plugin_options,
+            )
+        else:
+            wire_options = options
         request = FormatAdapterImportParseRequest(
-            protocol_version=FORMAT_ADAPTER_PROTOCOL,
+            protocol_version=self._protocol_version,
             format_id=self.descriptor.format_id,
             media_type=project.data_type or "image",
             staged_sha256=staged.sha256,
             content_base64=base64.b64encode(raw).decode("ascii"),
             mapping=mapping,
-            options=options,
+            options=wire_options,
         )
         response = await self._client.parse_import(
             self._endpoint_url, self._auth_token, request
@@ -350,9 +368,12 @@ class RemoteFormatAdapter:
         sink: ExportArchiveSink,
     ) -> None:
         tasks: list[dict[str, Any]] = []
+        sent_task_ids: set[uuid.UUID] = set()
         skipped = 0
+        is_v2 = self._protocol_version == FORMAT_ADAPTER_PROTOCOL_V2
         async for chunk in host.iter_image_tasks():
             for task in chunk:
+                sent_task_ids.add(task.task_id)
                 rows: list[dict[str, Any]] = []
                 for annotation in task.annotations:
                     geometry = annotation.geometry or {}
@@ -371,17 +392,18 @@ class RemoteFormatAdapter:
                     if context.include_attributes:
                         row["attributes"] = dict(annotation.attributes or {})
                     rows.append(row)
-                tasks.append(
-                    {
-                        "file_path": task.file_path,
-                        "width": task.width,
-                        "height": task.height,
-                        "annotations": rows,
-                    }
-                )
+                task_payload: dict[str, Any] = {
+                    "file_path": task.file_path,
+                    "width": task.width,
+                    "height": task.height,
+                    "annotations": rows,
+                }
+                if is_v2:
+                    task_payload["task_id"] = str(task.task_id)
+                tasks.append(task_payload)
         await host.check_cancel()
         request = FormatAdapterExportRenderRequest(
-            protocol_version=FORMAT_ADAPTER_PROTOCOL,
+            protocol_version=self._protocol_version,
             format_id=self.descriptor.format_id,
             media_type=context.media_type,
             options=dict(context.options),
@@ -391,10 +413,25 @@ class RemoteFormatAdapter:
         response = await self._client.render_export(
             self._endpoint_url, self._auth_token, request
         )
+        media_layout = list(getattr(response, "media_layout", ()))
+        media_refs: list[ExportMediaRef] = []
+        for entry in media_layout:
+            task_uuid = uuid.UUID(entry.task_id)
+            if task_uuid not in sent_task_ids:
+                raise ValueError(f"unknown media_layout task_id: {entry.task_id}")
+            media_refs.append(ExportMediaRef(path=entry.path, task_id=task_uuid))
         files = [(entry.path, entry.decoded_bytes()) for entry in response.files]
-        sink.record_format_metadata({"skipped_mask_annotations": skipped})
         for path, data in files:
             sink.write_file(ExportFileEntry(path=path, content=data, label_count=1))
+        for ref in media_refs:
+            sink.validate_path(ref.path)
+        for ref in media_refs:
+            await host.check_cancel()
+            await host.copy_task_media(ref, sink)
+        meta: dict[str, Any] = {"skipped_mask_annotations": skipped}
+        if media_refs:
+            meta["embedded_media_files"] = len(media_refs)
+        sink.record_format_metadata(meta)
 
     async def preflight_export(
         self,

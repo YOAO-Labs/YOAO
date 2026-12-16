@@ -1,5 +1,7 @@
 """Copy managed images once while retaining every frozen Task binding."""
 
+from collections.abc import Callable
+from typing import Any
 import uuid
 
 from app.services import export_media_bundles as bundles
@@ -23,7 +25,7 @@ def _reject(code="image_export_delivery_changed", status=409):
 
 
 class Delivery(FrozenImage):
-    def __init__(self, snapshot):
+    def __init__(self, snapshot, *, db=None, guard=None):
         super().__init__(snapshot.input_snapshot)
         self.expires_at = snapshot.expires_at
         self.paths = paths(snapshot.input_snapshot)
@@ -32,7 +34,11 @@ class Delivery(FrozenImage):
             identifier: "images/" + relative
             for identifier, relative in self.paths.items()
         }
+        self._db = db
+        self._bundle = snapshot
+        self._guard = guard
         self._receipts = {}
+        self._relatives: dict[uuid.UUID, str] = {}
 
     def entry(self, task_id):
         try:
@@ -49,6 +55,29 @@ class Delivery(FrozenImage):
             "size_bytes": receipt.size,
         }
 
+    async def read_media(
+        self, task_id: uuid.UUID, read_fn: Callable[[Any, int], Any]
+    ) -> Any:
+        try:
+            identifier = uuid.UUID(str(task_id))
+        except (TypeError, ValueError, AttributeError):
+            _reject("image_export_delivery_scope_unknown", 422)
+        if (
+            identifier not in self._receipts
+            or identifier not in self._relatives
+            or self._db is None
+            or self._guard is None
+        ):
+            _reject("image_export_delivery_scope_unknown", 422)
+        receipt = self._receipts[identifier]
+        return await transfer.read_copy(
+            self._db,
+            self._bundle,
+            relative=self._relatives[identifier],
+            guard=self._guard,
+            read=lambda file: read_fn(file, receipt.size),
+        )
+
     def service(self, db, *, media_paths=None):
         if media_paths is not None and media_paths != self.media_paths:
             _reject()
@@ -61,7 +90,7 @@ async def prepare(db, receipt, *, guard) -> Delivery:
     data = receipt.input_snapshot
     objects = bundles.source_objects(receipt, logical_sources(data))
     owner = physical.resolve(receipt)
-    delivery = Delivery(receipt)
+    delivery = Delivery(receipt, db=db, guard=guard)
     tasks = {task.id for task in delivery.tasks}
     seen, sources, references, relatives = set(), {}, {}, {}
     for binding in data["media"]:
@@ -112,5 +141,7 @@ async def prepare(db, receipt, *, guard) -> Delivery:
         ):
             _reject()
         for binding in bindings:
-            delivery._receipts[uuid.UUID(binding["task_id"])] = copied
+            task_uuid = uuid.UUID(binding["task_id"])
+            delivery._receipts[task_uuid] = copied
+            delivery._relatives[task_uuid] = relatives[key]
     return delivery

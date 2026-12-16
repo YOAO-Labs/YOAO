@@ -347,4 +347,67 @@ describe("MaskFormatImportWizard descriptor-driven UI", () => {
       ignore_unsupported_shapes: true,
     });
   });
+
+  it("renders only import options and accept attribute for a v2 format descriptor", async () => {
+    listFormats.mockResolvedValueOnce([
+      {
+        format_id: "labelme-json",
+        label: "LabelMe JSON",
+        description: "LabelMe v2 directional format adapter.",
+        group: "labelme",
+        group_label: "LabelMe",
+        group_description: "LabelMe 格式族",
+        source_tier: "official",
+        runtime: "remote",
+        adapter_version: "2.0.0",
+        manifest_version: "1",
+        media_types: ["image"],
+        import_capability: {
+          targets: ["annotations"],
+          accept: [".json"],
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              ignore_unsupported_shapes: {
+                type: "boolean",
+                title: "忽略不支持形状",
+                default: false,
+              },
+            },
+          },
+          host_panels: [],
+        },
+        export_capability: {
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              include_images: {
+                type: "boolean",
+                title: "包含原始图像",
+                default: false,
+              },
+            },
+          },
+          includes_media: true,
+          delivery: "async_zip",
+          host_panels: [],
+          supports_task_selection: true,
+          ui_visible: true,
+        },
+        required_by: [],
+      },
+    ]);
+
+    render(<MaskFormatImportWizard open projectId="p1" onClose={() => {}} />);
+
+    const formatSelect = await screen.findByLabelText("格式");
+    await waitFor(() => expect(formatSelect).toHaveValue("labelme-json"));
+    expect(screen.getByLabelText("文件")).toHaveAttribute("accept", ".json");
+
+    const optionsSection = screen.getByTestId("mask-import-format-options");
+    expect(within(optionsSection).getByLabelText("忽略不支持形状")).toBeInTheDocument();
+    expect(within(optionsSection).queryByLabelText("包含原始图像")).toBeNull();
+  });
 });

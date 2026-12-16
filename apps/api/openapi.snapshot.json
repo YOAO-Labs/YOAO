@@ -22088,9 +22088,54 @@
             "title": "Endpoint Url",
             "type": "string"
           },
+          "export_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Spec"
+          },
           "format_id": {
             "title": "Format Id",
             "type": "string"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Description"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
           },
           "homepage": {
             "anyOf": [
@@ -22107,6 +22152,18 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "import_spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Spec"
           },
           "manifest": {
             "anyOf": [

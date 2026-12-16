@@ -362,4 +362,90 @@ describe("ExportModal descriptor-driven formats", () => {
       }),
     );
   });
+
+  it("groups a v2 plugin under its group label and submits only export options", async () => {
+    const user = userEvent.setup();
+    listFormats.mockResolvedValueOnce([
+      {
+        format_id: "labelme-json",
+        label: "LabelMe JSON",
+        description: "LabelMe v2 格式适配器。",
+        group: "labelme",
+        group_label: "LabelMe",
+        group_description: "LabelMe JSON 格式族",
+        source_tier: "official",
+        runtime: "remote",
+        adapter_version: "2.0.0",
+        manifest_version: "1",
+        media_types: ["image"],
+        import_capability: {
+          targets: ["annotations"],
+          accept: [".json"],
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              ignore_unsupported_shapes: {
+                type: "boolean",
+                title: "忽略不支持形状",
+                default: false,
+              },
+            },
+          },
+          host_panels: [],
+        },
+        export_capability: {
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              include_images: {
+                type: "boolean",
+                title: "包含原始图像",
+                default: false,
+              },
+            },
+          },
+          includes_media: true,
+          delivery: "async_zip",
+          host_panels: [],
+          supports_task_selection: true,
+          ui_visible: true,
+        },
+        required_by: [],
+      },
+    ]);
+
+    renderModal("image");
+
+    const groupTrigger = await screen.findByRole("button", { name: /LabelMe/ });
+    await user.click(groupTrigger);
+
+    const checkbox = await screen.findByRole("checkbox", { name: /LabelMe JSON/ });
+    expect(checkbox).toBeChecked();
+
+    const pluginSection = screen.getByTestId("export-format-options-labelme-json");
+    const includeImagesToggle = within(pluginSection).getByLabelText("包含原始图像");
+    expect(includeImagesToggle).not.toBeChecked();
+    expect(within(pluginSection).queryByLabelText("忽略不支持形状")).toBeNull();
+
+    await user.click(includeImagesToggle);
+    await user.click(screen.getByRole("button", { name: "开始导出" }));
+
+    await waitFor(() => expect(exportProject).toHaveBeenCalledTimes(1));
+    expect(preflightExport).toHaveBeenCalledWith(
+      "p1",
+      ["labelme-json"],
+      expect.objectContaining({
+        formatOptions: { "labelme-json": { include_images: true } },
+      }),
+    );
+    expect(exportProject).toHaveBeenCalledWith(
+      "p1",
+      ["labelme-json"],
+      expect.objectContaining({
+        formatOptions: { "labelme-json": { include_images: true } },
+      }),
+    );
+  });
 });

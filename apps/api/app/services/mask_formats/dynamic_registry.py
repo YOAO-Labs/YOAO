@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.labeling.format_adapter_contract import (
     BuiltinFormatState,
+    FORMAT_ADAPTER_PROTOCOL_V2,
     FormatAdapterPluginRecord,
     FormatAdapterPluginSecret,
     builtin_format_disable_blocker_reason,
@@ -76,7 +77,6 @@ def descriptor_from_plugin(
     allow_export: bool = True,
 ) -> FormatDescriptor:
     caps = set(plugin.capabilities)
-    options = dict(plugin.option_schema or {})
     source_tier: FormatSourceTier = (
         plugin.source_tier
         if isinstance(plugin, FormatAdapterPluginRecord)
@@ -86,16 +86,35 @@ def descriptor_from_plugin(
         plugin.description if isinstance(plugin, FormatAdapterPluginRecord) else None
     )
     media_types = frozenset(cast(Sequence[FormatMediaType], plugin.media_types))
-    return FormatDescriptor(
-        format_id=plugin.format_id,
-        label=plugin.display_name,
-        description=description,
-        source_tier=source_tier,
-        runtime="remote",
-        adapter_version=plugin.adapter_version,
-        manifest_version=plugin.manifest_version,
-        media_types=media_types,
-        import_capability=(
+    if plugin.protocol_version == FORMAT_ADAPTER_PROTOCOL_V2:
+        import_spec = plugin.import_spec or {}
+        export_spec = plugin.export_spec or {}
+        group = plugin.group
+        group_label = (plugin.group_label or plugin.group) if group else None
+        group_description = plugin.group_description if group else None
+        import_capability = (
+            FormatImportCapability(
+                targets=["annotations"],
+                accept=list(import_spec.get("accept") or []),
+                options=dict(import_spec.get("options") or {}),
+            )
+            if "import" in caps
+            else None
+        )
+        export_capability = (
+            FormatExportCapability(
+                options=dict(export_spec.get("options") or {}),
+                includes_media=bool(export_spec.get("includes_media", False)),
+            )
+            if allow_export and "export" in caps
+            else None
+        )
+    else:
+        options = dict(plugin.option_schema or {})
+        group = None
+        group_label = None
+        group_description = None
+        import_capability = (
             FormatImportCapability(
                 targets=["annotations"],
                 accept=[],
@@ -103,14 +122,28 @@ def descriptor_from_plugin(
             )
             if "import" in caps
             else None
-        ),
-        export_capability=(
+        )
+        export_capability = (
             FormatExportCapability(
                 options=dict(options),
             )
             if allow_export and "export" in caps
             else None
-        ),
+        )
+    return FormatDescriptor(
+        format_id=plugin.format_id,
+        label=plugin.display_name,
+        description=description,
+        group=group,
+        group_label=group_label,
+        group_description=group_description,
+        source_tier=source_tier,
+        runtime="remote",
+        adapter_version=plugin.adapter_version,
+        manifest_version=plugin.manifest_version,
+        media_types=media_types,
+        import_capability=import_capability,
+        export_capability=export_capability,
     )
 
 
@@ -342,4 +375,5 @@ async def resolve_format_adapter(
             host_allowlist=host_allowlist,
             allow_insecure_http_hosts=insecure_hosts,
         ),
+        protocol_version=secret.protocol_version,
     )

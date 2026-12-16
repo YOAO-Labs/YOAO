@@ -277,6 +277,12 @@ class ExportFileEntry:
 
 
 @dataclass(frozen=True)
+class ExportMediaRef:
+    path: str
+    task_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class ExportRenderContext:
     project_id: uuid.UUID
     batch_id: uuid.UUID | None
@@ -293,6 +299,18 @@ class ExportRenderContext:
 class ExportArchiveSink(Protocol):
     def write_file(self, entry: ExportFileEntry) -> None: ...
 
+    def validate_path(self, path: str) -> None: ...
+
+    def write_stream(
+        self,
+        path: str,
+        source: Any,
+        size_bytes: int,
+        *,
+        extra_temp_bytes: int = 0,
+        label_count: int = 0,
+    ) -> None: ...
+
     def record_format_metadata(self, metadata: Mapping[str, Any]) -> None: ...
 
 
@@ -306,6 +324,10 @@ class FormatExportHost(Protocol):
     async def render_coco_json(self) -> bytes: ...
 
     async def render_native_json(self) -> bytes: ...
+
+    async def copy_task_media(
+        self, ref: ExportMediaRef, sink: ExportArchiveSink
+    ) -> None: ...
 
     async def check_cancel(self) -> None: ...
 

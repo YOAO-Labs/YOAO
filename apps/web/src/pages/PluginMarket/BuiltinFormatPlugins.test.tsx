@@ -479,4 +479,78 @@ describe("PluginMarketPage built-in formats", () => {
       expect(startSpy).toHaveBeenCalledWith("format_adapter", "voc", 2);
     });
   });
+
+  it("renders directional import/export badges for a v2 format adapter in governance detail modal", async () => {
+    vi.spyOn(adminFormatAdaptersApi, "list").mockResolvedValue([
+      ...makeBuiltinAdminRecords(),
+      {
+        id: "00000000-0000-5000-8000-000000000099",
+        format_id: "labelme-json",
+        display_name: "LabelMe JSON",
+        description: "LabelMe v2 adapter",
+        homepage: "https://example.com/labelme",
+        source_tier: "official",
+        mode: "direct",
+        status: "active",
+        revision: 1,
+        endpoint_url: "http://labelme.test",
+        protocol_version: "yoao-format-adapter/v2",
+        adapter_version: "2.0.0",
+        manifest_version: "1",
+        media_types: ["image"],
+        capabilities: ["import", "export"],
+        option_schema: {},
+        group: "labelme",
+        group_label: "LabelMe",
+        group_description: "LabelMe JSON 格式族",
+        import_spec: {
+          accept: [".json"],
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              ignore_unsupported_shapes: {
+                type: "boolean",
+                title: "忽略不支持形状",
+                default: false,
+              },
+            },
+          },
+        },
+        export_spec: {
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              include_images: {
+                type: "boolean",
+                title: "包含原始图像",
+                default: false,
+              },
+            },
+          },
+          includes_media: true,
+        },
+        manifest: null,
+        required_by: [],
+        can_disable: true,
+        disable_blocker_reason: null,
+        created_at: "2026-12-15T00:00:00Z",
+        updated_at: "2026-12-15T00:00:00Z",
+        disabled_at: null,
+        retired_at: null,
+      },
+    ]);
+
+    renderMarket("/plugins?tab=governance&ext=format_adapter");
+
+    fireEvent.click(await screen.findByRole("button", { name: "详情：LabelMe JSON" }));
+    const modal = await screen.findByRole("dialog");
+    expect(within(modal).getByText("分组: LabelMe")).toBeInTheDocument();
+    expect(within(modal).getByText(".json")).toBeInTheDocument();
+    expect(within(modal).getByText(/ignore_unsupported_shapes/)).toBeInTheDocument();
+    expect(within(modal).getByText(/导入:/)).toBeInTheDocument();
+    expect(within(modal).getByText(/include_images/)).toBeInTheDocument();
+    expect(within(modal).getByText(/导出:/)).toBeInTheDocument();
+  });
 });

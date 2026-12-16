@@ -17,15 +17,18 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.modules.labeling.format_adapter_contract import (
     FormatAdapterExportRenderRequest,
     FormatAdapterExportRenderResponse,
+    FormatAdapterExportRenderResponseV2,
     FormatAdapterImportParseRequest,
     FormatAdapterImportParseResponse,
-    FormatAdapterSetupResponse,
+    FormatAdapterSetupResponseAny,
     MAX_EXPORT_PAYLOAD_BYTES,
     MAX_EXPORT_RESPONSE_BYTES,
     MAX_HEALTH_RESPONSE_BYTES,
     MAX_IMPORT_PAYLOAD_BYTES,
     MAX_IMPORT_RESPONSE_BYTES,
     MAX_SETUP_RESPONSE_BYTES,
+    parse_format_adapter_export_render_response,
+    parse_format_adapter_setup_response,
 )
 
 _DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -420,7 +423,7 @@ class FormatAdapterHttpClient:
 
     async def fetch_setup(
         self, endpoint_url: str, auth_token: str
-    ) -> FormatAdapterSetupResponse:
+    ) -> FormatAdapterSetupResponseAny:
         url, headers, extensions = self._resolve(endpoint_url, "/setup")
         headers["Authorization"] = f"Bearer {auth_token}"
         try:
@@ -448,7 +451,7 @@ class FormatAdapterHttpClient:
             )
         try:
             payload = json.loads(body.decode("utf-8"))
-            return FormatAdapterSetupResponse.model_validate(payload)
+            return parse_format_adapter_setup_response(payload)
         except Exception as exc:
             raise FormatAdapterHttpError(
                 f"format adapter /setup returned invalid payload: {exc}",
@@ -506,19 +509,25 @@ class FormatAdapterHttpClient:
             )
         try:
             payload = json.loads(body.decode("utf-8"))
-            return FormatAdapterImportParseResponse.model_validate(payload)
+            parsed = FormatAdapterImportParseResponse.model_validate(payload)
         except Exception as exc:
             raise FormatAdapterHttpError(
                 f"format adapter /import/parse returned invalid payload: {exc}",
                 status_code=502,
             ) from exc
+        if parsed.protocol_version != request.protocol_version:
+            raise FormatAdapterHttpError(
+                "format adapter /import/parse protocol_version mismatch",
+                status_code=502,
+            )
+        return parsed
 
     async def render_export(
         self,
         endpoint_url: str,
         auth_token: str,
         request: FormatAdapterExportRenderRequest,
-    ) -> FormatAdapterExportRenderResponse:
+    ) -> FormatAdapterExportRenderResponse | FormatAdapterExportRenderResponseV2:
         encoded = request.model_dump_json().encode("utf-8")
         if len(encoded) > MAX_EXPORT_PAYLOAD_BYTES:
             raise ValueError(
@@ -553,9 +562,15 @@ class FormatAdapterHttpClient:
             )
         try:
             payload = json.loads(body.decode("utf-8"))
-            return FormatAdapterExportRenderResponse.model_validate(payload)
+            parsed = parse_format_adapter_export_render_response(payload)
         except Exception as exc:
             raise FormatAdapterHttpError(
                 f"format adapter /export/render returned invalid payload: {exc}",
                 status_code=502,
             ) from exc
+        if parsed.protocol_version != request.protocol_version:
+            raise FormatAdapterHttpError(
+                "format adapter /export/render protocol_version mismatch",
+                status_code=502,
+            )
+        return parsed

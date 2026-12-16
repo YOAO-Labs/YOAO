@@ -87,12 +87,12 @@ _NUMERIC_HOST_RE = re.compile(
 )
 _SHELL_EXECUTABLES = frozenset({"sh", "bash", "dash", "ash", "zsh", "ksh", "fish"})
 
-_PROTOCOL_BY_POINT: dict[str, str] = {
-    "inference": "yoao-inference/v2",
-    "trainer": "yoao-trainer/v1",
-    "notification_channel": "yoao-notification-channel/v1",
-    "format_adapter": "yoao-format-adapter/v1",
-    "theme": "yoao-theme/v1",
+_PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
+    "inference": ("yoao-inference/v2",),
+    "trainer": ("yoao-trainer/v1",),
+    "notification_channel": ("yoao-notification-channel/v1",),
+    "format_adapter": ("yoao-format-adapter/v1", "yoao-format-adapter/v2"),
+    "theme": ("yoao-theme/v1",),
 }
 
 _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
@@ -397,7 +397,7 @@ def validate_extension_manifest_v1(
         raise ValueError(f"manifest_schema must be {EXTENSION_MANIFEST_SCHEMA}")
 
     point = parsed.get("extension_point")
-    if point not in _PROTOCOL_BY_POINT:
+    if point not in _PROTOCOLS_BY_POINT:
         raise ValueError(f"unsupported extension_point: {point!r}")
 
     plugin_id = parsed.get("plugin_id")
@@ -442,9 +442,11 @@ def validate_extension_manifest_v1(
             raise ValueError("homepage must be a public https:// URL")
 
     protocol_version = parsed.get("protocol_version")
-    if protocol_version != _PROTOCOL_BY_POINT[point]:
+    allowed_protocols = _PROTOCOLS_BY_POINT[point]
+    if protocol_version not in allowed_protocols:
+        expected = " or ".join(allowed_protocols)
         raise ValueError(
-            f"extension_point {point} requires protocol_version {_PROTOCOL_BY_POINT[point]}"
+            f"extension_point {point} requires protocol_version {expected}"
         )
 
     artifact = parsed.get("artifact")

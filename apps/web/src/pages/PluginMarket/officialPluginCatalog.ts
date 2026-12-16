@@ -636,12 +636,12 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     category: "format_adapter",
     scopeTier: "project",
     displayName: "LabelMe JSON",
-    version: "1.0.0",
+    version: "2.0.0",
     publisher: "YOAO Official",
     license: "MIT",
     sourceTier: "official",
     summary:
-      "零依赖 Node.js LabelMe JSON 格式适配器插件（yoao-format-adapter/v1），支持矩形框与多边形标注的离线导入预检与导出渲染。",
+      "零依赖 Node.js LabelMe JSON 格式适配器插件（yoao-format-adapter/v2），支持方向化导入/导出参数、矩形框与多边形离线预检，以及导出时按需内嵌原图。",
     capabilities: ["图像矩形与多边形", "导入预检与导出", "零外部出网沙箱"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/format-adapter/labelme-json",

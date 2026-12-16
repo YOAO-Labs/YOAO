@@ -146,6 +146,17 @@ export interface FormatAdapterPluginRecord {
   media_types: readonly ("image" | "video" | "lidar")[];
   capabilities: readonly ("import" | "export")[];
   option_schema: FormatAdapterOptionSchema;
+  group?: string | null;
+  group_label?: string | null;
+  group_description?: string | null;
+  import_spec?: {
+    accept?: readonly string[];
+    options?: FormatAdapterOptionSchema;
+  } | null;
+  export_spec?: {
+    options?: FormatAdapterOptionSchema;
+    includes_media?: boolean;
+  } | null;
   artifact: string | null;
   required_by?: readonly string[];
   can_disable?: boolean;
@@ -733,7 +744,11 @@ export function normalizeInstalledPlugins(input: {
     const requiredBy = fmt.required_by ?? [];
     const canDisable = fmt.can_disable ?? requiredBy.length === 0;
     const disableBlockerReason = fmt.disable_blocker_reason ?? null;
-    const optionCount = Object.keys(fmt.option_schema.properties ?? {}).length;
+    const optionCount =
+      fmt.import_spec || fmt.export_spec
+        ? Object.keys(fmt.import_spec?.options?.properties ?? {}).length +
+          Object.keys(fmt.export_spec?.options?.properties ?? {}).length
+        : Object.keys(fmt.option_schema.properties ?? {}).length;
     entries.push({
       uid: `format_adapter:${fmt.format_id}`,
       extensionPoint: "format_adapter",

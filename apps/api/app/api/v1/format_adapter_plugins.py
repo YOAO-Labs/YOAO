@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.labeling.format_adapter_contract import (
     FormatAdapterManifestV1,
     FormatAdapterPluginRecord,
+    FormatAdapterSetupResponseV2,
     builtin_format_disable_blocker_reason,
+    merge_option_schemas,
     validate_description,
     validate_display_name,
     validate_format_id,
@@ -232,6 +234,40 @@ async def register_format_adapter_plugin(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
+    if isinstance(setup, FormatAdapterSetupResponseV2):
+        import_spec = (
+            setup.import_spec.model_dump(mode="json")
+            if setup.import_spec is not None
+            else (
+                {"accept": [], "options": {}}
+                if "import" in setup.capabilities
+                else None
+            )
+        )
+        export_spec = (
+            setup.export_spec.model_dump(mode="json")
+            if setup.export_spec is not None
+            else (
+                {"options": {}, "includes_media": False}
+                if "export" in setup.capabilities
+                else None
+            )
+        )
+        option_schema = merge_option_schemas(
+            (import_spec or {}).get("options"),
+            (export_spec or {}).get("options"),
+        )
+        group = setup.group
+        group_label = setup.group_label
+        group_description = setup.group_description
+    else:
+        import_spec = None
+        export_spec = None
+        option_schema = setup.option_schema
+        group = None
+        group_label = None
+        group_description = None
+
     try:
         record = await FormatAdapterStorePostgresData(db).register_plugin(
             {
@@ -250,8 +286,13 @@ async def register_format_adapter_plugin(
                 "manifest_version": setup.manifest_version,
                 "media_types": setup.media_types,
                 "capabilities": setup.capabilities,
-                "option_schema": setup.option_schema,
-                "manifest": parsed_manifest.model_dump(mode="json")
+                "option_schema": option_schema,
+                "group": group,
+                "group_label": group_label,
+                "group_description": group_description,
+                "import_spec": import_spec,
+                "export_spec": export_spec,
+                "manifest": parsed_manifest.model_dump(mode="json", by_alias=True)
                 if parsed_manifest is not None
                 else None,
             }

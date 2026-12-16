@@ -854,11 +854,43 @@ export function GovernanceInstanceDetailModal({
                   <span className="font-mono">{media}</span>
                 </Badge>
               ))}
-              {Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (
-                <Badge key={propKey} variant="outline">
-                  <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
-                </Badge>
-              ))}
+              {entry.raw.import_spec != null || entry.raw.export_spec != null ? (
+                <>
+                  {entry.raw.group && (
+                    <Badge variant="default">
+                      分组: {entry.raw.group_label ?? entry.raw.group}
+                    </Badge>
+                  )}
+                  {(entry.raw.import_spec?.accept?.length ?? 0) > 0 && (
+                    <Badge variant="outline">
+                      导入文件:{" "}
+                      <span className="font-mono">{entry.raw.import_spec?.accept?.join(", ")}</span>
+                    </Badge>
+                  )}
+                  {Object.entries(entry.raw.import_spec?.options?.properties ?? {}).map(
+                    ([propKey, spec]) => (
+                      <Badge key={`import:${propKey}`} variant="outline">
+                        导入: <span className="font-mono">{propKey}</span> ·{" "}
+                        {spec.title ?? spec.type}
+                      </Badge>
+                    ),
+                  )}
+                  {Object.entries(entry.raw.export_spec?.options?.properties ?? {}).map(
+                    ([propKey, spec]) => (
+                      <Badge key={`export:${propKey}`} variant="outline">
+                        导出: <span className="font-mono">{propKey}</span> ·{" "}
+                        {spec.title ?? spec.type}
+                      </Badge>
+                    ),
+                  )}
+                </>
+              ) : (
+                Object.entries(entry.raw.option_schema.properties ?? {}).map(([propKey, spec]) => (
+                  <Badge key={propKey} variant="outline">
+                    <span className="font-mono">{propKey}</span> · {spec.title ?? spec.type}
+                  </Badge>
+                ))
+              )}
             </div>
           </section>
         )}

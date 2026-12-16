@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import uuid
 import zipfile
 from collections.abc import (
@@ -26,7 +27,7 @@ from app.modules.labeling.format_adapter_security import (
     FormatAdapterHttpError,
     FormatAdapterKeyNotConfigured,
 )
-from app.services import raster_mask_storage
+from app.services import raster_mask_storage, storage_access
 from app.services.content_snapshot import ContentError
 from app.services.exporting.service import (
     ExportService,
@@ -40,11 +41,14 @@ from app.services.mask_formats.contracts import (
     ExportArchiveSink,
     ExportFileEntry,
     ExportImageTask,
+    ExportMediaRef,
     ExportRenderContext,
     FormatExportHost,
     MaskFormatAdapter,
 )
 from app.services.raster_mask_references import collect_mask_references
+from app.services.reference_keys import is_reference
+from app.services.storage import require_unowned_legacy_original, storage_service
 
 _REMOTE_UNAVAILABLE = (
     FormatAdapterCryptoError,
@@ -106,6 +110,11 @@ class SqlAlchemyExportHost:
         self._cache_dataset_items = cache_dataset_items
         self._dataset_items_cache: dict[uuid.UUID, SpatialItem] = {}
         self._total_tasks: int | None = None
+        self._tasks_by_id: dict[uuid.UUID, Task] = (
+            {task.id: task for task in image_media.tasks}
+            if image_media is not None and hasattr(image_media, "tasks")
+            else {}
+        )
 
     def record_manifest_chunk(
         self,
@@ -131,6 +140,7 @@ class SqlAlchemyExportHost:
         ):
             chunk: list[ExportImageTask] = []
             for task in tasks:
+                self._tasks_by_id[task.id] = task
                 item = self._svc.item_for_task(task, dataset_items)
                 dimensions_known = bool(item and item.width and item.height)
                 width = int(item.width) if item and item.width else IMG_W
@@ -193,6 +203,64 @@ class SqlAlchemyExportHost:
         )
         return content.encode("utf-8")
 
+    async def copy_task_media(
+        self, ref: ExportMediaRef, sink: ExportArchiveSink
+    ) -> None:
+        sink.validate_path(ref.path)
+        await self.check_cancel()
+        task = self._tasks_by_id.get(ref.task_id)
+        if task is None:
+            raise ContentError("image_export_delivery_scope_unknown", 422)
+        if is_reference(task.file_path):
+            if (
+                self._reference_media is None
+                or task.id not in self._reference_media.paths
+            ):
+                raise ValueError("reference_export_authority_missing")
+            snapshot = await self._reference_media.snapshot(task)
+            try:
+                sink.write_stream(
+                    ref.path,
+                    snapshot.file,
+                    snapshot.size,
+                    extra_temp_bytes=snapshot.size,
+                )
+            finally:
+                storage_access.close_registered(snapshot)
+            return
+        if self._image_media is not None:
+            await self._image_media.read_media(
+                ref.task_id,
+                lambda stream, size: sink.write_stream(
+                    ref.path, stream, size, extra_temp_bytes=size
+                ),
+            )
+            return
+        await require_unowned_legacy_original(
+            self._svc.db, task.file_path, storage_service.datasets_bucket
+        )
+        max_bytes = settings.mask_format_max_entry_bytes
+        response = storage_service.client.get_object(
+            Bucket=storage_service.datasets_bucket, Key=task.file_path
+        )
+        body = response["Body"]
+        try:
+            content_length = response.get("ContentLength")
+            if isinstance(content_length, int) and content_length > max_bytes:
+                raise ContentError("resource_budget_exceeded:max_entry_bytes", 422)
+            with tempfile.TemporaryFile() as tmp:
+                written = 0
+                while chunk := body.read(256 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ContentError(
+                            "resource_budget_exceeded:max_entry_bytes", 422
+                        )
+                    tmp.write(chunk)
+                sink.write_stream(ref.path, tmp, written, extra_temp_bytes=written)
+        finally:
+            body.close()
+
     async def check_cancel(self) -> None:
         if self._check_cancel is not None:
             await self._check_cancel()
@@ -246,6 +314,12 @@ class InMemoryImageExportHost:
     async def render_native_json(self) -> bytes:
         raise NotImplementedError("in-memory host does not render native JSON")
 
+    async def copy_task_media(
+        self, ref: ExportMediaRef, sink: ExportArchiveSink
+    ) -> None:
+        del ref, sink
+        raise NotImplementedError("in-memory host does not copy task media")
+
     async def check_cancel(self) -> None:
         if self._check_cancel is not None:
             await self._check_cancel()
@@ -292,28 +366,73 @@ class ZipExportSink:
             self._names = set()
             self._directories = set()
 
+    def _check_strict_member(self, member: str) -> tuple[str, set[str]]:
+        if (
+            len(self._zf.filelist) + self._pending_zip_count + 1
+            > settings.mask_format_max_archive_files
+        ):
+            raise ContentError("resource_budget_exceeded:max_archive_files", 422)
+        key = member.casefold()
+        parents = _parents(key)
+        if (
+            key in self._names
+            or key in self._directories
+            or not self._names.isdisjoint(parents)
+        ):
+            raise ContentError("image_export_archive_path_conflict", 422)
+        return key, parents
+
+    def validate_path(self, path: str) -> None:
+        if self._strict_collision:
+            self._check_strict_member(f"{self._prefix}{path}")
+
     def write_file(self, entry: ExportFileEntry) -> None:
         member = f"{self._prefix}{entry.path}"
         if self._strict_collision:
-            if (
-                len(self._zf.filelist) + self._pending_zip_count + 1
-                > settings.mask_format_max_archive_files
-            ):
-                raise ContentError("resource_budget_exceeded:max_archive_files", 422)
-            key = member.casefold()
-            parents = _parents(key)
-            if (
-                key in self._names
-                or key in self._directories
-                or not self._names.isdisjoint(parents)
-            ):
-                raise ContentError("image_export_archive_path_conflict", 422)
+            key, parents = self._check_strict_member(member)
             self._zf.writestr(member, entry.content)
             self._names.add(key)
             self._directories.update(parents)
         else:
             self._zf.writestr(member, entry.content)
         self.file_count += entry.label_count
+        self.written_members.add(member)
+
+    def write_stream(
+        self,
+        path: str,
+        source: Any,
+        size_bytes: int,
+        *,
+        extra_temp_bytes: int = 0,
+        label_count: int = 0,
+    ) -> None:
+        member = f"{self._prefix}{path}"
+        strict_entry = (
+            self._check_strict_member(member) if self._strict_collision else None
+        )
+        if hasattr(self._zf, "write_stream"):
+            self._zf.write_stream(
+                member, source, size_bytes, extra_temp_bytes=extra_temp_bytes
+            )
+        else:
+            source.seek(0)
+            copied = 0
+            with self._zf.open(member, "w", force_zip64=True) as destination:
+                while chunk := source.read(256 * 1024):
+                    copied += len(chunk)
+                    if copied > size_bytes:
+                        raise ContentError(
+                            "resource_budget_exceeded:max_entry_bytes", 422
+                        )
+                    destination.write(chunk)
+            if copied != size_bytes:
+                raise ValueError("export_snapshot_size_mismatch")
+        if strict_entry is not None:
+            key, parents = strict_entry
+            self._names.add(key)
+            self._directories.update(parents)
+        self.file_count += label_count
         self.written_members.add(member)
 
     def record_format_metadata(self, metadata: Mapping[str, Any]) -> None:
