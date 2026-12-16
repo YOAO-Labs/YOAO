@@ -11,6 +11,7 @@ import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { Toaster } from "@/components/shadcn/ui/sonner";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { useDecisionDialogStore } from "@/components/ui/decisionDialog";
+import { AuthLayout } from "@/pages/Login/AuthLayout";
 import { LoginPage } from "@/pages/Login/LoginPage";
 import { ForgotPasswordPage } from "@/pages/Login/ForgotPasswordPage";
 import { ResetPasswordPage } from "@/pages/Login/ResetPasswordPage";
@@ -427,11 +428,13 @@ export function App() {
       <WhatsNewDialog />
       <ActiveThemePluginHost />
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        <Route element={<AuthLayout />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+        </Route>
         {ReviewQueueStatesPage && (
           <Route
             path="/states/review-queue"

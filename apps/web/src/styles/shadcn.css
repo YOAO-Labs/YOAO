@@ -578,6 +578,7 @@
   --sc-status-danger-soft: color-mix(in oklab, var(--color-rose-500) 10%, transparent);
   --sc-status-caution: var(--color-amber-400);
   --sc-status-caution-soft: color-mix(in oklab, var(--color-amber-500) 10%, transparent);
+  --sc-status-positive: var(--sc-positive);
   --sc-status-positive-soft: color-mix(in srgb, var(--sc-positive) 14%, var(--sc-card));
   --sc-status-info: var(--color-violet-400);
   --sc-status-info-soft: color-mix(in oklab, var(--color-violet-500) 10%, transparent);
