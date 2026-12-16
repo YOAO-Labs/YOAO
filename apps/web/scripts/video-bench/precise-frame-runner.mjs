@@ -3,8 +3,8 @@ import { browserEnvironment } from "../../e2e/helpers/browser-environment.mjs";
 
 const STAGE_SELECTOR = '[data-testid="video-konva-stage"]';
 const VIDEO_SELECTOR = '[data-testid="video-konva-source"]';
-const SLIDER_SELECTOR = 'input[aria-label="视频帧时间轴"]';
-const PLAY_SELECTOR = 'button[aria-label="播放 / 暂停"]';
+const SLIDER_SELECTOR = '[data-testid="playback-dock-scrubber"] input[type="range"]';
+const PLAY_SELECTOR = '[data-testid="playback-dock-play"]';
 const WEBCODECS_PLAYER_URL = "WebCodecs::VideoDecoder";
 
 function percentile(values, quantile) {
