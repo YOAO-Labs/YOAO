@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 
 export interface JsonSchemaField {
   type?: "number" | "integer" | "boolean" | "string";
@@ -7,7 +7,9 @@ export interface JsonSchemaField {
   default?: unknown;
   minimum?: number;
   maximum?: number;
-  enum?: string[];
+  minLength?: number;
+  maxLength?: number;
+  enum?: Array<string | number>;
   "x-platform-role"?:
     | "confidence"
     | "iou"
@@ -21,11 +23,32 @@ export interface JsonSchemaField {
 export interface JsonSchemaObject {
   type?: string;
   properties?: Record<string, unknown>;
+  required?: string[];
 }
 
 function asField(v: unknown): JsonSchemaField {
   if (v && typeof v === "object") return v as JsonSchemaField;
   return {};
+}
+
+export function toJsonSchemaObject(
+  raw: Record<string, unknown> | null | undefined,
+): JsonSchemaObject | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rawProps = raw.properties;
+  const properties =
+    rawProps && typeof rawProps === "object" && !Array.isArray(rawProps)
+      ? (rawProps as Record<string, unknown>)
+      : undefined;
+  const rawRequired = raw.required;
+  const required = Array.isArray(rawRequired)
+    ? rawRequired.filter((item): item is string => typeof item === "string")
+    : undefined;
+  return {
+    type: typeof raw.type === "string" ? raw.type : undefined,
+    properties,
+    required,
+  };
 }
 
 export const VARIANT_FIELD_KEYS = ["sam_variant", "dino_variant", "model_variant"] as const;
@@ -56,14 +79,56 @@ export interface SchemaFormProps {
   disabled?: boolean;
 }
 
+export function hasSchemaProperties(schema: JsonSchemaObject | undefined): boolean {
+  if (!schema?.properties) return false;
+  return Object.entries(schema.properties).some(([key, raw]) => !isVariantField(key, asField(raw)));
+}
+
+export function missingRequiredFields(
+  schema: JsonSchemaObject | undefined,
+  value: Record<string, unknown>,
+): string[] {
+  if (!schema?.properties || !Array.isArray(schema.required) || schema.required.length === 0) {
+    return [];
+  }
+  const missing: string[] = [];
+  for (const key of schema.required) {
+    const raw = schema.properties[key];
+    if (!raw) continue;
+    const field = asField(raw);
+    if (isVariantField(key, field) || field.readOnly) continue;
+    const current = value[key];
+    if (current === undefined || current === null) {
+      missing.push(key);
+      continue;
+    }
+    if (field.type === "string" && String(current).trim() === "") {
+      missing.push(key);
+      continue;
+    }
+    if (
+      (field.type === "integer" || field.type === "number") &&
+      (typeof current !== "number" || Number.isNaN(current))
+    ) {
+      missing.push(key);
+    }
+  }
+  return missing;
+}
+
 export function deriveDefaults(schema: JsonSchemaObject | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!schema?.properties) return out;
+  const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
   for (const [key, raw] of Object.entries(schema.properties)) {
     const field = asField(raw);
     if (isVariantField(key, field)) continue;
     if (field.readOnly) continue;
-    if (field.default !== undefined) out[key] = field.default;
+    if (field.default !== undefined) {
+      out[key] = field.default;
+    } else if (field.type === "boolean" && requiredSet.has(key)) {
+      out[key] = false;
+    }
   }
   return out;
 }
@@ -78,6 +143,10 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
         : [],
     [schema],
   );
+  const requiredSet = useMemo(
+    () => new Set(Array.isArray(schema?.required) ? schema.required : []),
+    [schema],
+  );
   if (entries.length === 0) {
     return (
       <div
@@ -89,6 +158,12 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
     );
   }
   const setField = (key: string, next: unknown) => {
+    if (next === undefined) {
+      const rest = { ...value };
+      delete rest[key];
+      onChange(rest);
+      return;
+    }
     onChange({ ...value, [key]: next });
   };
   return (
@@ -102,6 +177,7 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
           name={key}
           field={asField(raw)}
           value={value[key]}
+          required={requiredSet.has(key)}
           disabled={disabled}
           onChange={(v) => setField(key, v)}
         />
@@ -114,15 +190,27 @@ interface SchemaFieldProps {
   name: string;
   field: JsonSchemaField;
   value: unknown;
+  required: boolean;
   disabled: boolean;
   onChange: (next: unknown) => void;
 }
 
-function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProps) {
+const CONTROL_CLASS =
+  "h-(--sc-ctrl-h-sm) appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs leading-none px-(--sc-ctrl-px-sm) workbench:min-w-0 workbench:text-sm";
+const LABEL_CLASS =
+  "text-xs font-medium text-foreground workbench:font-normal workbench:text-muted-foreground workbench:text-sm";
+
+function SchemaField({ name, field, value, required, disabled, onChange }: SchemaFieldProps) {
+  const baseId = useId();
+  const inputId = `${baseId}-${name}`;
+  const descId = field.description ? `${inputId}-desc` : undefined;
   const title = fieldTitle(name, field);
   const ro = disabled || field.readOnly === true;
   const desc = field.description ? (
-    <span className="text-2xs leading-[1.4] text-muted-foreground workbench:text-xs workbench:leading-[var(--sc-leading-xs)]">
+    <span
+      id={descId}
+      className="text-xs leading-relaxed text-muted-foreground workbench:leading-[var(--sc-leading-xs)]"
+    >
       {field.description}
     </span>
   ) : null;
@@ -132,35 +220,62 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <label
+          htmlFor={inputId}
           className={`flex items-center gap-1.5 cursor-pointer ${ro ? "cursor-not-allowed" : ""}`}
         >
           <input
+            id={inputId}
             type="checkbox"
             checked={v}
             disabled={ro}
+            aria-describedby={descId}
             onChange={(e) => onChange(e.target.checked)}
           />
-          <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
+          <span className={LABEL_CLASS}>{title}</span>
         </label>
         {desc}
       </div>
     );
   }
 
-  if (field.type === "string" && Array.isArray(field.enum) && field.enum.length > 0) {
-    const v = typeof value === "string" ? value : String(field.default ?? field.enum[0]);
+  if (
+    (field.type === "string" || field.type === "integer") &&
+    Array.isArray(field.enum) &&
+    field.enum.length > 0
+  ) {
+    const isInt = field.type === "integer";
+    const resolved =
+      value !== undefined && value !== null
+        ? value
+        : field.default !== undefined
+          ? field.default
+          : undefined;
+    const stringValue = resolved === undefined ? "" : String(resolved);
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-        <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
+        <label htmlFor={inputId} className={LABEL_CLASS}>
+          {title}
+        </label>
         <select
-          value={v}
+          id={inputId}
+          value={stringValue}
           disabled={ro}
-          onChange={(e) => onChange(e.target.value)}
-          className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs px-1.5 py-1 workbench:min-w-0 workbench:text-sm"
+          required={required}
+          aria-describedby={descId}
+          onChange={(e) => {
+            const raw = e.target.value;
+            if (raw === "") {
+              onChange(undefined);
+              return;
+            }
+            onChange(isInt ? Number(raw) : raw);
+          }}
+          className={CONTROL_CLASS}
         >
+          {stringValue === "" && <option value="" disabled hidden />}
           {field.enum.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
+            <option key={String(opt)} value={String(opt)}>
+              {String(opt)}
             </option>
           ))}
         </select>
@@ -171,46 +286,58 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
 
   if (field.type === "number" || field.type === "integer") {
     const isInt = field.type === "integer";
-    const def = typeof field.default === "number" ? field.default : 0;
+    const def = typeof field.default === "number" ? field.default : undefined;
     const v = typeof value === "number" ? value : def;
     const min = field.minimum;
     const max = field.maximum;
     const step = isInt ? 1 : max != null && min != null ? (max - min) / 100 : 0.01;
-    const hasRange = min != null && max != null;
+    const hasRange = min != null && max != null && def !== undefined;
     return (
       <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between">
-          <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
+          <label htmlFor={inputId} className={LABEL_CLASS}>
+            {title}
+          </label>
           <span className="tabular-nums text-foreground text-xs workbench:text-sm">
-            {isInt ? v : Number(v).toFixed(2)}
+            {v === undefined ? "—" : isInt ? v : Number(v).toFixed(2)}
           </span>
         </div>
-        {hasRange && (
+        {hasRange && v !== undefined && (
           <input
+            id={inputId}
             type="range"
             min={min}
             max={max}
             step={step}
             value={v}
             disabled={ro}
+            aria-describedby={descId}
             onChange={(e) =>
               onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value))
             }
             className="w-full"
           />
         )}
-        {!hasRange && (
+        {(!hasRange || v === undefined) && (
           <input
+            id={inputId}
             type="number"
             min={min}
             max={max}
             step={step}
-            value={v}
+            value={v ?? ""}
             disabled={ro}
-            onChange={(e) =>
-              onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value))
-            }
-            className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs workbench:text-sm px-1.5 py-1"
+            required={required}
+            aria-describedby={descId}
+            onChange={(e) => {
+              if (e.target.value === "") {
+                onChange(undefined);
+                return;
+              }
+              const parsed = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
+              onChange(Number.isNaN(parsed) ? undefined : parsed);
+            }}
+            className={CONTROL_CLASS}
           />
         )}
         {desc}
@@ -221,13 +348,18 @@ function SchemaField({ name, field, value, disabled, onChange }: SchemaFieldProp
   const v = typeof value === "string" ? value : String(field.default ?? "");
   return (
     <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-      <span className="text-muted-foreground text-xs workbench:text-sm">{title}</span>
+      <label htmlFor={inputId} className={LABEL_CLASS}>
+        {title}
+      </label>
       <input
+        id={inputId}
         type="text"
         value={v}
         disabled={ro}
+        required={required}
+        aria-describedby={descId}
         onChange={(e) => onChange(e.target.value)}
-        className="appearance-none border border-border rounded-[var(--radius-sm)] bg-card text-foreground text-xs workbench:text-sm px-1.5 py-1"
+        className={CONTROL_CLASS}
       />
       {desc}
     </div>

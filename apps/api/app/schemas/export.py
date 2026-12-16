@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -87,3 +87,4 @@ class ExportRequestBody(BaseModel):
 
     scope: VideoExportScopeRequest | None = None
     lidar: LidarExportOptions | None = None
+    format_options: dict[str, dict[str, Any]] | None = None

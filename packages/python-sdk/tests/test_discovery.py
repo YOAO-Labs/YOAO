@@ -158,6 +158,7 @@ def test_describe_aggregates_multi_route_sdk_methods_and_helpers():
     assert upload["kind"] == "sdk_method"
     assert {item["name"] for item in upload["api_operations"]} == {
         "POST /api/v1/datasets/{dataset_id}/items/upload-init",
+        "POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}",
         "POST /api/v1/datasets/{dataset_id}/items/upload-complete/{item_id}",
     }
 

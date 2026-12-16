@@ -304,6 +304,9 @@ BEGIN
         'yoao_inference_health_observation_v1.verify_health_observation(text,uuid,uuid,text)',
         'yoao_labeling_v1.create_uploading_task(uuid,uuid,text,text,text,uuid)',
         'yoao_labeling_v1.list_format_adapter_plugins(boolean)',
+        'yoao_labeling_v1.list_builtin_format_states()',
+        'yoao_labeling_v1.get_builtin_format_state(text)',
+        'yoao_labeling_v1.transition_builtin_format_state(jsonb)',
         'public.prepare_image_export_scope(uuid,uuid,uuid,uuid,uuid[])',
         'public.image_export_scope_matches(uuid,uuid)'
     ] LOOP

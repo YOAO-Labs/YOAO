@@ -54,6 +54,8 @@ export function ContextToolbar({
   const [panelState, setPanelState] = useState<"untouched" | "open" | "closed">("untouched");
   const open = panelState === "open";
   const [quickOpen, setQuickOpen] = useState(false);
+  const quickOpenRef = useRef(false);
+  const quickOpenedByAutoRef = useRef(false);
   const summaryRef = useRef<HTMLButtonElement>(null);
   const summaryContentRef = useRef<HTMLSpanElement>(null);
   const [compactWidth, setCompactWidth] = useState<number>();
@@ -89,10 +91,14 @@ export function ContextToolbar({
 
   useEffect(() => {
     if (railActiveQuickId !== id && quickOpen && rail !== null) {
+      quickOpenRef.current = false;
+      quickOpenedByAutoRef.current = false;
       setQuickOpen(false);
     }
     if (railActivePanelId !== null && railActivePanelId !== id && open) {
       setPanelState("closed");
+      quickOpenRef.current = false;
+      quickOpenedByAutoRef.current = false;
       setQuickOpen(false);
     }
   }, [rail, railActiveQuickId, railActivePanelId, id, quickOpen, open]);
@@ -105,7 +111,13 @@ export function ContextToolbar({
   }, [railSetQuick, railSetPanel, id]);
 
   const setQuick = useCallback(
-    (next: boolean) => {
+    (next: boolean, source: "auto" | "explicit" = "explicit") => {
+      if (!next || source === "explicit") {
+        quickOpenedByAutoRef.current = false;
+      } else if (!quickOpenRef.current) {
+        quickOpenedByAutoRef.current = true;
+      }
+      quickOpenRef.current = next;
       setQuickOpen(next);
       railSetQuick?.((cur) => (next ? id : cur === id ? null : cur));
     },
@@ -234,7 +246,7 @@ export function ContextToolbar({
         }}
         onPointerEnter={(event) => {
           if (event.pointerType === "mouse" && event.buttons === 0 && !canvasPointerActive) {
-            setQuick(true);
+            setQuick(true, "auto");
           }
         }}
         onPointerLeave={(event) => {
@@ -248,7 +260,7 @@ export function ContextToolbar({
           setQuick(false);
           blurInsideCapsule();
         }}
-        onFocusCapture={() => setQuick(true)}
+        onFocusCapture={() => setQuick(true, "auto")}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setQuick(false);
         }}
@@ -267,8 +279,12 @@ export function ContextToolbar({
               title={summaryTitle}
               className="flex h-full w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-full px-3 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               onClick={(event) => {
-                const next = !quickOpen;
-                setQuick(next);
+                if (event.detail > 0 && quickOpenRef.current && quickOpenedByAutoRef.current) {
+                  setQuick(true, "explicit");
+                  return;
+                }
+                const next = !quickOpenRef.current;
+                setQuick(next, "explicit");
                 if (!next && event.detail > 0) {
                   event.currentTarget.blur();
                 }

@@ -2,18 +2,27 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { FileInput, FileInputDropzone, FileInputTrigger } from "@ui-sdk/react/file-input";
 import { CopyableError } from "@/components/ui/CopyableError";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { clsx } from "clsx";
 
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToastStore } from "@/components/ui/Toast";
+import { maskFormatsApi } from "@/api/maskFormats";
 import {
   predictionsApi,
   type PredictionImportFormat,
+  type PredictionImportOptions,
   type PredictionImportResult,
-  type YoloImportVariant,
 } from "@/api/predictions";
+import {
+  SchemaForm,
+  deriveDefaults,
+  hasSchemaProperties,
+  missingRequiredFields,
+  toJsonSchemaObject,
+} from "@/pages/Workbench/components/SchemaForm";
 
 import styles from "./PredictionImportWizard.module.css";
 
@@ -73,8 +82,8 @@ export function PredictionImportWizard({
 
   const [step, setStep] = useState<WizardStep>("select");
   const [target, setTarget] = useState<ImportTarget>(initialTarget);
-  const [format, setFormat] = useState<PredictionImportFormat>("native_json");
-  const [yoloVariant, setYoloVariant] = useState<YoloImportVariant>("det");
+  const [format, setFormat] = useState<PredictionImportFormat>("");
+  const [formatOptions, setFormatOptions] = useState<Record<string, unknown>>({});
   const [files, setFiles] = useState<File[]>([]);
   const [modelVersion, setModelVersion] = useState("");
   const [overwriteExisting, setOverwriteExisting] = useState(initialTarget === "predictions");
@@ -84,12 +93,18 @@ export function PredictionImportWizard({
   const [preview, setPreview] = useState<PredictionImportResult | null>(null);
   const [fileResults, setFileResults] = useState<FileImportPreview[]>([]);
   const submittingRef = useRef(false);
+  const sessionGenRef = useRef(0);
+  const seededFormatRef = useRef<string | null>(null);
 
-  const reset = () => {
+  const reset = useCallback(() => {
+    sessionGenRef.current += 1;
+    submittingRef.current = false;
+    setSubmitting(false);
     setStep("select");
     setTarget(initialTarget);
-    setFormat("native_json");
-    setYoloVariant("det");
+    setFormat("");
+    setFormatOptions({});
+    seededFormatRef.current = null;
     setFiles([]);
     setModelVersion("");
     setOverwriteExisting(initialTarget === "predictions");
@@ -97,7 +112,81 @@ export function PredictionImportWizard({
     setImageHeight("");
     setPreview(null);
     setFileResults([]);
-  };
+  }, [initialTarget]);
+
+  useEffect(() => {
+    reset();
+  }, [open, projectId, reset]);
+
+  const formatsQuery = useQuery({
+    queryKey: ["projects", projectId, "formats", "import", "predictions"],
+    queryFn: () => maskFormatsApi.list(projectId, { direction: "import", target: "predictions" }),
+    enabled: open && target === "predictions",
+  });
+
+  const predictionFormats = useMemo(
+    () =>
+      (formatsQuery.data ?? []).filter(
+        (item) =>
+          item.import_capability != null && item.import_capability.targets.includes("predictions"),
+      ),
+    [formatsQuery.data],
+  );
+
+  useEffect(() => {
+    if (
+      !open ||
+      target !== "predictions" ||
+      formatsQuery.isLoading ||
+      predictionFormats.length === 0
+    ) {
+      setFormat("");
+      return;
+    }
+    setFormat((current) =>
+      predictionFormats.some((item) => item.format_id === current)
+        ? current
+        : predictionFormats[0].format_id,
+    );
+  }, [formatsQuery.isLoading, open, predictionFormats, target]);
+
+  const selectedFormat = useMemo(
+    () => predictionFormats.find((item) => item.format_id === format),
+    [format, predictionFormats],
+  );
+  const optionSchema = useMemo(
+    () => toJsonSchemaObject(selectedFormat?.import_capability?.options),
+    [selectedFormat],
+  );
+  const showOptions = target === "predictions" && hasSchemaProperties(optionSchema);
+  const missingRequired = useMemo(
+    () => (target === "predictions" ? missingRequiredFields(optionSchema, formatOptions) : []),
+    [formatOptions, optionSchema, target],
+  );
+  const showDefaultImageSize =
+    target === "predictions" &&
+    (selectedFormat?.import_capability?.host_panels ?? []).includes(
+      "prediction_default_image_size",
+    );
+
+  useEffect(() => {
+    if (!open || target !== "predictions" || !selectedFormat) {
+      seededFormatRef.current = null;
+      return;
+    }
+    if (seededFormatRef.current === selectedFormat.format_id) return;
+    seededFormatRef.current = selectedFormat.format_id;
+    setFormatOptions(deriveDefaults(optionSchema));
+  }, [open, optionSchema, selectedFormat, target]);
+
+  const acceptList = useMemo(
+    () =>
+      target === "annotations" ? [".json"] : (selectedFormat?.import_capability?.accept ?? []),
+    [selectedFormat, target],
+  );
+  const acceptAttr = acceptList.length > 0 ? acceptList.join(",") : undefined;
+  const allowMultiple = !(acceptList.length === 1 && acceptList[0] === ".zip");
+  const acceptLabel = acceptList.length > 0 ? acceptList.join(" / ") : "支持的文件";
 
   const close = () => {
     if (submitting) return;
@@ -107,52 +196,57 @@ export function PredictionImportWizard({
 
   const handleFiles = (nextFiles: FileList | File[] | null) => {
     const selected = Array.from(nextFiles ?? []);
-    const normalized = format === "yolo" ? selected.slice(0, 1) : selected;
+    const normalized = allowMultiple ? selected : selected.slice(0, 1);
     setFiles(normalized);
-    if (format === "yolo") {
-      if (normalized.some((f) => !f.name.toLowerCase().endsWith(".zip"))) {
-        pushToast({ msg: "请选择 YOLO zip 文件", kind: "warning" });
-      }
-      return;
-    }
-    if (normalized.some((f) => !f.name.toLowerCase().endsWith(".json"))) {
-      pushToast({ msg: "请选择 JSON 文件", kind: "warning" });
+    const extensions = acceptList
+      .filter((entry) => entry.startsWith("."))
+      .map((entry) => entry.toLowerCase());
+    if (
+      extensions.length > 0 &&
+      normalized.some((f) => !extensions.some((ext) => f.name.toLowerCase().endsWith(ext)))
+    ) {
+      pushToast({ msg: `请选择 ${extensions.join(" / ")} 文件`, kind: "warning" });
     }
   };
 
-  const importOptions = () => {
-    const base = {
+  const importOptions = (): PredictionImportOptions | null => {
+    const base: PredictionImportOptions = {
       modelVersion: modelVersion || undefined,
       overwriteExisting,
     };
     if (target !== "predictions") return base;
-    if (format === "yolo") return { ...base, yoloVariant };
-    if (format !== "coco") return base;
+    const withFormatOptions: PredictionImportOptions = {
+      ...base,
+      ...(showOptions && Object.keys(formatOptions).length > 0 ? { formatOptions } : {}),
+    };
+    if (!showDefaultImageSize) return withFormatOptions;
 
     const widthText = imageWidth.trim();
     const heightText = imageHeight.trim();
-    if (!widthText && !heightText) return base;
+    if (!widthText && !heightText) return withFormatOptions;
     if (!widthText || !heightText) {
-      pushToast({ msg: "请同时填写 COCO 默认宽度和高度", kind: "warning" });
+      pushToast({ msg: "请同时填写默认宽度和高度", kind: "warning" });
       return null;
     }
 
     const width = Number(widthText);
     const height = Number(heightText);
     if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-      pushToast({ msg: "COCO 默认宽高必须是正整数", kind: "warning" });
+      pushToast({ msg: "默认宽高必须是正整数", kind: "warning" });
       return null;
     }
-    return { ...base, imageWidth: width, imageHeight: height };
+    return { ...withFormatOptions, imageWidth: width, imageHeight: height };
   };
 
   const runImportBatch = async (
     dryRun: boolean,
+    gen: number,
   ): Promise<{ result: PredictionImportResult; failedFiles: number } | null> => {
     const options = importOptions();
     if (!options) return null;
 
     if (target === "predictions") {
+      if (!format) return null;
       const result = await predictionsApi.import(
         projectId,
         format,
@@ -160,6 +254,7 @@ export function PredictionImportWizard({
         options,
         dryRun,
       );
+      if (sessionGenRef.current !== gen) return null;
       setFileResults([]);
       setPreview(result);
       return { result, failedFiles: 0 };
@@ -188,6 +283,7 @@ export function PredictionImportWizard({
       }
     }
 
+    if (sessionGenRef.current !== gen) return null;
     if (failedFiles === files.length && firstError !== undefined) {
       throw firstError;
     }
@@ -204,28 +300,36 @@ export function PredictionImportWizard({
       pushToast({ msg: "请先选择文件", kind: "warning" });
       return;
     }
+    if (target === "predictions" && (!format || missingRequired.length > 0)) return;
+    const gen = sessionGenRef.current;
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const batch = await runImportBatch(true);
+      const batch = await runImportBatch(true, gen);
+      if (sessionGenRef.current !== gen) return;
       if (batch) setStep("preview");
     } catch (err) {
+      if (sessionGenRef.current !== gen) return;
       pushToast({
         msg: err instanceof Error ? err.message : "解析失败",
         kind: "error",
       });
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      if (sessionGenRef.current === gen) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
   const doConfirm = async () => {
     if (submittingRef.current || files.length === 0) return;
+    const gen = sessionGenRef.current;
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const batch = await runImportBatch(false);
+      const batch = await runImportBatch(false, gen);
+      if (sessionGenRef.current !== gen) return;
       if (batch) {
         const { result: res, failedFiles } = batch;
         setStep("done");
@@ -239,13 +343,16 @@ export function PredictionImportWizard({
         onComplete?.(res);
       }
     } catch (err) {
+      if (sessionGenRef.current !== gen) return;
       pushToast({
         msg: err instanceof Error ? err.message : "导入失败",
         kind: "error",
       });
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      if (sessionGenRef.current === gen) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -270,38 +377,47 @@ export function PredictionImportWizard({
                   id="pi-format"
                   className={styles.input}
                   value={format}
+                  disabled={formatsQuery.isLoading || predictionFormats.length === 0}
+                  aria-describedby={selectedFormat?.description ? "pi-format-desc" : undefined}
                   onChange={(e) => {
-                    setFormat(e.target.value as PredictionImportFormat);
+                    setFormat(e.target.value);
                     setFiles([]);
                     setImageWidth("");
                     setImageHeight("");
                   }}
                 >
-                  <option value="native_json">原生 JSON</option>
-                  <option value="coco">COCO Detection</option>
-                  <option value="yolo">YOLO (zip)</option>
+                  {format === "" && <option value="" disabled hidden />}
+                  {predictionFormats.map((item) => (
+                    <option key={item.format_id} value={item.format_id}>
+                      {item.label}
+                    </option>
+                  ))}
                 </select>
+                {formatsQuery.isError && (
+                  <p className="text-xs leading-relaxed text-status-danger">
+                    无法加载预测导入格式，请稍后重试。
+                  </p>
+                )}
+                {selectedFormat?.description && (
+                  <p id="pi-format-desc" className="text-xs leading-relaxed text-muted-foreground">
+                    {selectedFormat.description}
+                  </p>
+                )}
               </div>
             )}
 
-            {target === "predictions" && format === "yolo" && (
-              <div className={styles.formRow}>
-                <label htmlFor="pi-yolo-variant" className={styles.formLabel}>
-                  YOLO 变体
-                </label>
-                <select
-                  id="pi-yolo-variant"
-                  className={styles.input}
-                  value={yoloVariant}
-                  onChange={(e) => {
-                    setYoloVariant(e.target.value as YoloImportVariant);
-                  }}
-                >
-                  <option value="det">检测 det</option>
-                  <option value="obb">旋转框 obb</option>
-                  <option value="seg">分割 seg</option>
-                </select>
-              </div>
+            {showOptions && (
+              <section
+                data-testid="prediction-import-format-options"
+                className="flex flex-col gap-2 border-t border-border pt-3"
+              >
+                <SchemaForm
+                  schema={optionSchema}
+                  value={formatOptions}
+                  onChange={setFormatOptions}
+                  disabled={submitting}
+                />
+              </section>
             )}
 
             <div className={styles.formRow}>
@@ -311,12 +427,12 @@ export function PredictionImportWizard({
                 onValueChange={(next) => handleFiles(next)}
                 onReject={() =>
                   pushToast({
-                    msg: format === "yolo" ? "请选择 YOLO zip 文件" : "请选择 JSON 文件",
+                    msg: `请选择 ${acceptLabel} 文件`,
                     kind: "warning",
                   })
                 }
-                accept={format === "yolo" ? "application/zip,.zip" : "application/json,.json"}
-                multiple={format !== "yolo"}
+                accept={acceptAttr}
+                multiple={allowMultiple}
               >
                 <FileInputDropzone className={styles.fileDrop}>
                   {files.length > 0 ? (
@@ -326,21 +442,21 @@ export function PredictionImportWizard({
                     </>
                   ) : (
                     <div>
-                      {format === "yolo"
-                        ? "拖入 YOLO zip 文件或点击选择"
-                        : "拖入 JSON 文件或点击选择，可多选"}
+                      {allowMultiple
+                        ? `拖入 ${acceptLabel} 文件或点击选择，可多选`
+                        : `拖入 ${acceptLabel} 文件或点击选择`}
                     </div>
                   )}
-                  <FileInputTrigger className="mt-2 inline-flex cursor-pointer items-center rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-accent">
+                  <FileInputTrigger className="mt-2 inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center rounded-md border border-border bg-card px-(--sc-ctrl-px-sm) text-xs font-medium leading-none text-foreground hover:bg-accent">
                     {files.length > 0 ? "重新选择文件" : "选择文件"}
                   </FileInputTrigger>
                 </FileInputDropzone>
               </FileInput>
             </div>
 
-            {format === "coco" && (
-              <div className={styles.formRow}>
-                <label className={styles.formLabel}>COCO 默认尺寸 (可选)</label>
+            {showDefaultImageSize && (
+              <div className={styles.formRow} data-testid="prediction-default-image-size">
+                <label className={styles.formLabel}>默认图像尺寸（可选）</label>
                 <div className={styles.inlineFields}>
                   <input
                     className={styles.input}
@@ -380,8 +496,7 @@ export function PredictionImportWizard({
                   placeholder="例如 ext-yolov8-v1"
                 />
                 <p id="pi-mv-hint" className="text-xs leading-relaxed text-muted-foreground">
-                  原生 JSON 中每条预测自带的模型版本优先；未填写时使用这里的版本。COCO 和 YOLO
-                  使用这里的版本。
+                  当导入文件未自带模型版本时使用此处填写的版本。
                 </p>
               </div>
             )}
@@ -410,7 +525,11 @@ export function PredictionImportWizard({
               <Button
                 variant="primary"
                 onClick={doDryRun}
-                disabled={files.length === 0 || submitting}
+                disabled={
+                  files.length === 0 ||
+                  submitting ||
+                  (target === "predictions" && (!format || missingRequired.length > 0))
+                }
               >
                 {submitting ? "解析中..." : "预览"}
               </Button>

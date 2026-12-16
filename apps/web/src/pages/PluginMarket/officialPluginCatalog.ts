@@ -5,6 +5,10 @@ import wechatPushIconUrl from "@/assets/plugin-icons/wechat-push.svg";
 
 import type { StaticCatalogPluginManifest } from "./pluginMarketTypes";
 
+const feishuIconUrl = "/plugin-icons/feishu-dm.png";
+const dingtalkIconUrl = "/plugin-icons/dingtalk-dm.svg";
+const wecomIconUrl = "/plugin-icons/wecom-dm.svg";
+
 export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
   {
     catalogId: "yoao.theme.github",
@@ -333,7 +337,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     capabilities: ["组织托管网关", "个人账号自主绑定", "测试消息核验", "按事件独立开关"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/feishu-dm",
-    brandIconSrc: "/plugin-icons/feishu-dm.png",
+    brandIconSrc: feishuIconUrl,
     backendBinding: {
       extensionPoint: "notification_channel",
       matchPluginIds: ["feishu_dm", "yoao-feishu-dm"],
@@ -355,7 +359,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     capabilities: ["组织托管网关", "钉钉机器人单聊", "测试消息核验", "按事件独立开关"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/dingtalk-dm",
-    brandIconSrc: "/plugin-icons/dingtalk-dm.svg",
+    brandIconSrc: dingtalkIconUrl,
     customReadmeLocales: {
       zhCn: "# 钉钉企业通知\n\n面向组织团队的钉钉企业内部应用机器人通知渠道插件。\n\n## 核心能力\n\n- 通过钉钉官方企业机器人单聊 API 直接向成员发送带任务跳转按钮的 ActionCard。\n- 支持 `delivery_id` 幂等去重与 `verify-address` 个人账号可达性验证。\n- 组织管理员只需部署一次网关，全体成员即可按个人偏好自主绑定与开关提醒。",
       en: "# DingTalk Enterprise DM\n\nOrganization-hosted DingTalk enterprise bot notification plugin.\n\n## Capabilities\n\n- Delivers interactive ActionCards with deep links directly via official DingTalk bot APIs.\n- Supports `delivery_id` deduplication and `verify-address` verification.\n- Deployed once by a super admin; every member binds their own DingTalk UserId independently.",
@@ -385,7 +389,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     capabilities: ["组织托管网关", "支持个人微信接收", "测试消息核验", "按事件独立开关"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/notification-channel/wecom-dm",
-    brandIconSrc: "/plugin-icons/wecom-dm.svg",
+    brandIconSrc: wecomIconUrl,
     customReadmeLocales: {
       zhCn: "# 企业微信应用通知（支持个人微信）\n\n面向组织团队的企业微信自建应用通知渠道插件，兼顾企业微信与个人微信合规接收。\n\n## 核心能力\n\n- 调用企业微信官方 `message/send` 推送标准 `textcard` 卡片消息并启用官方防重。\n- 成员在企业微信开启「微信插件」并扫码关注后，所有提醒将合规直达个人微信消息列表。\n- 组织管理员部署一次后，全体成员在「我的接收与订阅」绑定个人 `userid` 即可接收。",
       en: "# WeCom Enterprise App (Personal WeChat Ready)\n\nOrganization-hosted WeCom custom app notification channel with compliant personal WeChat delivery.\n\n## Capabilities\n\n- Sends standard `textcard` notifications via the official WeCom `message/send` API with duplicate protection.\n- When members enable WeCom's official WeChat Plugin, notifications arrive natively inside personal WeChat.\n- Deployed once by a super admin; each member binds their WeCom `userid` independently.",
@@ -413,7 +417,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     summary:
       "纯个人零部署通道：粘贴你自己的飞书群自定义机器人 Webhook 地址与签名密钥即可接收提醒，无需运行任何独立容器。",
     capabilities: ["个人免部署", "仅公网 HTTPS", "支持签名校验", "即填即用"],
-    brandIconSrc: "/plugin-icons/feishu-dm.png",
+    brandIconSrc: feishuIconUrl,
     customReadmeLocales: {
       zhCn: "# 飞书机器人 Webhook（个人免部署）\n\n平台内置的个人免部署通知通道，无需搭建企业自建应用或运行独立容器。\n\n## 安全与能力\n\n- 仅允许填写 `https://open.feishu.cn/open-apis/bot/v2/hook/...` 官方地址。\n- 支持飞书自定义机器人 HMAC-SHA256 签名校验。\n- 个人凭据经后端加密保存，按个人账号隔离投递与限流。",
       en: "# Feishu Bot Webhook (Zero-Deploy Personal)\n\nBuilt-in zero-deploy personal notification channel with no container required.\n\n## Security & Capabilities\n\n- Accepts only official `https://open.feishu.cn/open-apis/bot/v2/hook/...` endpoints.\n- Supports optional HMAC-SHA256 signing secrets.\n- Encrypted per user at rest with per-user rate limiting.",
@@ -441,7 +445,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     summary:
       "纯个人零部署通道：粘贴个人钉钉群自定义机器人 Webhook 与 SEC 加签密钥即可接收通知卡片，无需企业开发者权限。",
     capabilities: ["个人免部署", "仅公网 HTTPS", "支持 SEC 加签", "即填即用"],
-    brandIconSrc: "/plugin-icons/dingtalk-dm.svg",
+    brandIconSrc: dingtalkIconUrl,
     customReadmeLocales: {
       zhCn: "# 钉钉机器人 Webhook（个人免部署）\n\n平台内置的个人免部署钉钉群机器人通道，适合个人快速接收任务与评审提醒。\n\n## 安全与能力\n\n- 仅允许 `https://oapi.dingtalk.com/robot/send?access_token=...` 官方地址。\n- 原生支持钉钉机器人「加签（SEC）」安全校验与 ActionCard 跳转卡片。\n- 个人凭据加密存储，仅本人可见、仅推送本人有权限查看的事件。",
       en: "# DingTalk Bot Webhook (Zero-Deploy Personal)\n\nBuilt-in zero-deploy personal channel for DingTalk custom group bots.\n\n## Security & Capabilities\n\n- Accepts only official `https://oapi.dingtalk.com/robot/send?access_token=...` endpoints.\n- Supports DingTalk SEC HMAC signing and clickable ActionCards.\n- Encrypted per user at rest with per-user pacing.",
@@ -469,7 +473,7 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     summary:
       "纯个人零部署通道：粘贴企业微信群机器人 Webhook 地址即可推送 Markdown 提醒，无需企业微信后台或独立容器。",
     capabilities: ["个人免部署", "仅公网 HTTPS", "Markdown 提醒", "即填即用"],
-    brandIconSrc: "/plugin-icons/wecom-dm.svg",
+    brandIconSrc: wecomIconUrl,
     customReadmeLocales: {
       zhCn: "# 企业微信群机器人（个人免部署）\n\n平台内置的个人免部署企业微信群机器人通道，零部署开箱即用。\n\n## 安全与能力\n\n- 仅允许 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` 官方地址。\n- 自动将 YOAO 任务、评审与导出事件排版为清晰 Markdown 消息。\n- 个人 Webhook 密钥加密存储，不向管理员或其他成员暴露。",
       en: "# WeCom Group Bot Webhook (Zero-Deploy Personal)\n\nBuilt-in zero-deploy WeCom group bot notification channel.\n\n## Security & Capabilities\n\n- Accepts only official `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` URLs.\n- Formats YOAO task, review, and export events into clean Markdown messages.\n- Encrypted per user at rest and isolated per account.",
@@ -632,12 +636,12 @@ export const OFFICIAL_PLUGIN_CATALOG: readonly StaticCatalogPluginManifest[] = [
     category: "format_adapter",
     scopeTier: "project",
     displayName: "LabelMe JSON",
-    version: "1.0.0",
+    version: "2.0.0",
     publisher: "YOAO Official",
     license: "MIT",
     sourceTier: "official",
     summary:
-      "零依赖 Node.js LabelMe JSON 格式适配器插件（yoao-format-adapter/v1），支持矩形框与多边形标注的离线导入预检与导出渲染。",
+      "零依赖 Node.js LabelMe JSON 格式适配器插件（yoao-format-adapter/v2），支持方向化导入/导出参数、矩形框与多边形离线预检，以及导出时按需内嵌原图。",
     capabilities: ["图像矩形与多边形", "导入预检与导出", "零外部出网沙箱"],
     homepage:
       "https://github.com/YOAO-Labs/YOAO-Plugins/tree/main/plugins/format-adapter/labelme-json",

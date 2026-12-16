@@ -25,7 +25,7 @@ import {
   RUNTIME_KIND_LABELS,
   STATUS_BADGE_META,
 } from "./PluginMarketModals";
-import type { GovernanceExtensionFilter } from "./pluginMarketTypes";
+import { formatSourceTierBadgeLabel, type GovernanceExtensionFilter } from "./pluginMarketTypes";
 
 export interface TrackedStartJobBanner {
   jobId: string;
@@ -222,11 +222,14 @@ export function ProjectAdminInstancesTab({
               const statusMeta = STATUS_BADGE_META[item.status];
               const isActive = item.status === "active" || item.status === "enabled";
               const isStarting = startingKey === key;
-              const switchTitle = isActive
-                ? "停用平台插件仅限超级管理员"
-                : item.can_start
-                  ? `开启：${item.display_name}`
-                  : (item.start_blocker_reason ?? "等待超级管理员完成部署与核验");
+              const isRequiredProtected = isActive && item.can_disable === false;
+              const switchTitle = isRequiredProtected
+                ? (item.disable_blocker_reason ?? "平台能力依赖此格式，不可停用")
+                : isActive
+                  ? "停用平台插件仅限超级管理员"
+                  : item.can_start
+                    ? `开启：${item.display_name}`
+                    : (item.start_blocker_reason ?? "等待超级管理员完成部署与核验");
 
               return (
                 <TableRow key={key}>
@@ -250,7 +253,7 @@ export function ProjectAdminInstancesTab({
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant={item.source_tier === "official" ? "accent" : "outline"}>
-                        {item.source_tier === "official" ? "官方" : "第三方"}
+                        {formatSourceTierBadgeLabel(item.source_tier)}
                       </Badge>
                       <Badge variant="default">{RUNTIME_KIND_LABELS[item.execution_mode]}</Badge>
                     </div>
@@ -278,6 +281,11 @@ export function ProjectAdminInstancesTab({
                           {item.start_blocker_reason}
                         </span>
                       )}
+                      {isRequiredProtected && item.disable_blocker_reason && (
+                        <span className="text-xs text-muted-foreground">
+                          {item.disable_blocker_reason}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
 
@@ -286,11 +294,13 @@ export function ProjectAdminInstancesTab({
                       <span className="text-xs text-muted-foreground">
                         {isStarting
                           ? "启动中"
-                          : isActive
-                            ? "已开启"
-                            : item.can_start
-                              ? "已关闭"
-                              : "不可开启"}
+                          : isRequiredProtected
+                            ? "不可停用"
+                            : isActive
+                              ? "已开启"
+                              : item.can_start
+                                ? "已关闭"
+                                : "不可开启"}
                       </span>
                       <Switch
                         size="sm"

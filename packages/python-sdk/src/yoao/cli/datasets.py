@@ -12,6 +12,7 @@ import typer
 from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
 from rich.table import Table
 
+from yoao._dataset_uploads import MAX_CONCURRENCY
 from yoao.dataset_operation_models import DatasetImportFromConnectionRequest
 from yoao.cli._output import (
     cli_errors,
@@ -471,6 +472,19 @@ def upload(
     dataset_id: str = typer.Argument(..., help="数据集 ID"),
     path: Path = typer.Argument(..., exists=True, help="文件 / 目录 / ZIP 包路径"),
     zip_: bool = typer.Option(False, "--zip", help="按 ZIP 整包上传 (后端解压入库)"),
+    concurrency: int = typer.Option(
+        3,
+        "--concurrency",
+        min=1,
+        max=MAX_CONCURRENCY,
+        help="文件和分片共享的并发传输数",
+    ),
+    checkpoint_dir: Path | None = typer.Option(
+        None,
+        "--checkpoint-dir",
+        file_okay=False,
+        help="保存大文件断点，重新上传未完成的文件可续传",
+    ),
     idempotency_key: str | None = typer.Option(
         None,
         "--idempotency-key",
@@ -478,7 +492,15 @@ def upload(
     ),
     json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
 ) -> None:
-    """上传文件到数据集: 目录逐文件上传, --zip 则整包上传。"""
+    """并行传输文件到数据集，--zip 则整包上传。"""
+    if zip_ and (checkpoint_dir is not None or concurrency != 3):
+        raise typer.BadParameter("--zip 不支持分片续传或自定义并发数")
+    if (
+        checkpoint_dir is not None
+        and path.is_dir()
+        and checkpoint_dir.resolve().is_relative_to(path.resolve())
+    ):
+        raise typer.BadParameter("请将断点目录放在上传目录外，避免上传断点文件")
     if idempotency_key is not None:
         try:
             idempotency_key = str(UUID(idempotency_key))
@@ -522,7 +544,12 @@ def upload(
     with cli_errors(json_output):
         with get_client(json_output) as client:
             if json_output:
-                items = client.datasets.upload_files(dataset_id, files)
+                items = client.datasets.upload_files(
+                    dataset_id,
+                    files,
+                    concurrency=concurrency,
+                    checkpoint_dir=checkpoint_dir,
+                )
             else:
                 with Progress(
                     TextColumn("[progress.description]{task.description}"),
@@ -535,6 +562,8 @@ def upload(
                     items = client.datasets.upload_files(
                         dataset_id,
                         files,
+                        concurrency=concurrency,
+                        checkpoint_dir=checkpoint_dir,
                         on_progress=lambda done, total, name: progress.update(
                             task, completed=done, description=f"上传 {name}"
                         ),

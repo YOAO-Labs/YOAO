@@ -331,6 +331,7 @@ export function mergeRemoteAndStaticCatalog(
   }
 
   const consumedRemoteIds = new Set<string>();
+  const channelIconsByLocalUrl = new Map<string, string>();
   const merged: StaticCatalogPluginManifest[] = [];
 
   for (const staticItem of staticItems) {
@@ -351,10 +352,29 @@ export function mergeRemoteAndStaticCatalog(
 
     if (matched) {
       consumedRemoteIds.add(matched.catalog_id);
+      if (
+        staticItem.category === "notification_channel" &&
+        staticItem.brandIconSrc &&
+        matched.icon_data_url
+      ) {
+        channelIconsByLocalUrl.set(staticItem.brandIconSrc, matched.icon_data_url);
+      }
       merged.push(remoteItemToCatalogManifest(matched, staticItem, remoteCatalog.synced_at));
     } else {
       merged.push(staticItem);
     }
+  }
+
+  for (const [index, item] of merged.entries()) {
+    if (
+      item.category !== "notification_channel" ||
+      !item.backendBinding.builtinPersonalChannel ||
+      !item.brandIconSrc
+    ) {
+      continue;
+    }
+    const brandIconSrc = channelIconsByLocalUrl.get(item.brandIconSrc);
+    if (brandIconSrc) merged[index] = { ...item, brandIconSrc };
   }
 
   for (const remoteItem of remoteCatalog.items) {

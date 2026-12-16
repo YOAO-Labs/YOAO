@@ -105,28 +105,8 @@ export interface GuideAssetEntry {
   size: number;
   uploaded_at: string;
 }
-export type ExportTarget =
-  | "coco"
-  | "yolo-det"
-  | "yolo-obb"
-  | "yolo-seg"
-  | "label-studio-brush"
-  | "binary-png"
-  | "indexed-png"
-  | "native_json"
-  | "video_json"
-  | "mot"
-  | "kitti"
-  | "coco-multicamera"
-  | "nuscenes"
-  | "pointmask"
-  | "yolo-frames-det"
-  | "yolo-frames-seg"
-  | "coco-frames-seg"
-  | "davis"
-  | "youtube-vos"
-  | "mots"
-  | "voc";
+export type FormatId = string;
+export type ExportTarget = FormatId;
 export type VideoFrameMode = "keyframes" | "all_frames";
 export type VideoExportScope = {
   task_id: string;
@@ -170,6 +150,7 @@ export interface ExportOptions {
   motsFrameBase?: 0 | 1;
   scope?: VideoExportScope;
   lidar?: LidarExportOptions;
+  formatOptions?: Record<string, Record<string, unknown>>;
 }
 
 export interface ProjectClassUsageResponse {
@@ -316,9 +297,12 @@ export const projectsApi = {
     if (opts?.motsFrameBase !== undefined) {
       params.set("mots_frame_base", String(opts.motsFrameBase));
     }
+    const hasFormatOptions =
+      opts?.formatOptions != null && Object.keys(opts.formatOptions).length > 0;
     return apiClient.post<{ job_id: string }>(`/projects/${id}/export?${params.toString()}`, {
       ...(opts?.scope ? { scope: opts.scope } : {}),
       ...(opts?.lidar ? { lidar: { kitti_camera_role: opts.lidar.kittiCameraRole } } : {}),
+      ...(hasFormatOptions ? { format_options: opts.formatOptions } : {}),
     });
   },
   preflightLidarExport: (id: string, targets: ExportTarget[], lidar?: LidarExportOptions) =>

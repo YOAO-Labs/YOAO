@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack, suppress
+from collections.abc import Awaitable, Callable
+from contextlib import ExitStack, nullcontext, suppress
 from datetime import datetime, timezone
 import logging
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
+from yoao_storage_gateway import managed_original
 from yoao_storage_gateway.connectors import SourceChangedError
 from yoao_storage_gateway.file_types import file_type_from_name
 from yoao_storage_gateway.import_contract import (
@@ -53,6 +55,7 @@ from .verification import (
     VerificationUnavailable,
 )
 
+_T = TypeVar("_T")
 logger = logging.getLogger("yoao_storage_gateway_import.workflow")
 _CHUNKED_PART_ERROR_CODES = {"account_busy", "dataset_busy"}
 _TRANSIENT_SQLSTATES = {
@@ -146,6 +149,21 @@ class LeaseKeeper:
             return True
         self._thread_stop.set()
         return False
+
+    async def retry_busy(
+        self, operation: Callable[..., Awaitable[_T]], *args: Any
+    ) -> _T:
+        """Retry only a rejected NOWAIT transaction under the current lease."""
+        failures = 0
+        while True:
+            self.check()
+            try:
+                return await operation(*args)
+            except ImportFailure as exc:
+                failures += 1
+                if exc.code != "dataset_busy" or failures >= 5:
+                    raise
+                await self._retry_delay(failures)
 
     async def __aenter__(self) -> LeaseKeeper:
         self._task = asyncio.create_task(
@@ -251,6 +269,7 @@ class ImportWorkflow:
         self._source = source
         self._verifier = None
         self._shutdown = shutdown or asyncio.Event()
+        self._large_buffers = asyncio.Lock()
 
     def _leased_source(self) -> LeasedSource:
         if self._source is None:
@@ -266,19 +285,20 @@ class ImportWorkflow:
         ) as keeper:
             try:
                 if state.stage == "enumerating":
-                    objects = await _thread(
-                        self._leased_source().list, state, keeper.check
-                    )
-                    keeper.check()
-                    state = await self._save_manifest(state, objects)
+                    state = await self._enumerate(state, keeper)
 
                 if state.stage != "importing" or state.total is None:
                     raise ImportFailure("invalid_response")
                 await self._copy_manifest(state, keeper)
-                keeper.check()
-                await self._finish_completed(state)
+                await keeper.retry_busy(self._finish_completed, state)
             except ValidationError:
                 raise ImportFailure("invalid_response") from None
+
+    async def _enumerate(self, state: ImportState, keeper: LeaseKeeper) -> ImportState:
+        async with self._large_buffers:
+            keeper.check()
+            objects = await _thread(self._leased_source().list, state, keeper.check)
+            return await keeper.retry_busy(self._save_manifest, state, objects)
 
     async def _save_manifest(
         self, state: ImportState, objects: list[ImportSourceObject]
@@ -326,10 +346,9 @@ class ImportWorkflow:
         state = initial_state
         attempted_bytes = 0
         while state.cursor < (state.total or 0):
-            keeper.check()
             publication_id = uuid4()
             try:
-                entry = await self._next_entry(state, publication_id)
+                entry = await keeper.retry_busy(self._next_entry, state, publication_id)
             except ImportFailure as exc:
                 if exc.code != "invalid_source_object":
                     raise
@@ -350,17 +369,23 @@ class ImportWorkflow:
                     status="error", error_code="invalid_source_object"
                 )
             else:
-                completion, stream_bytes, object_identity = await self._transfer_entry(
-                    entry,
-                    keeper,
-                    state=state,
-                    byte_budget=max(
-                        0,
-                        state.settings_snapshot.dataset_import_max_total_bytes
-                        - state.committed_bytes
-                        - attempted_bytes,
-                    ),
+                enlarged = (
+                    entry.source.size
+                    > managed_original.PART_BYTES * managed_original.MAX_PARTS
                 )
+                async with self._large_buffers if enlarged else nullcontext():
+                    outcome = await self._transfer_entry(
+                        entry,
+                        keeper,
+                        state=state,
+                        byte_budget=max(
+                            0,
+                            state.settings_snapshot.dataset_import_max_total_bytes
+                            - state.committed_bytes
+                            - attempted_bytes,
+                        ),
+                    )
+                completion, stream_bytes, object_identity = outcome
             if (
                 entry.file_type == "image"
                 and completion.status == "copied"

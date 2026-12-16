@@ -13,7 +13,6 @@ from app.services.project_access import get_workspace_project
 from app.schemas.mask_format import MaskFormatPlan
 from app.services import jobs_lifecycle_data as async_job_svc
 from app.services.async_job_notify import notify_job_terminal
-from app.services.mask_formats.catalog import registry
 from app.services.mask_formats.contracts import canonical_digest
 from app.services.mask_formats.dynamic_registry import resolve_format_adapter
 from app.services.mask_formats.runtime import format_host
@@ -88,12 +87,7 @@ async def run_mask_format_import(
             mapping_digest = batch.mapping_digest
             options_digest = batch.options_digest
             plan_digest = batch.plan_digest
-            try:
-                adapter = registry.get(format_id)
-                is_external = False
-            except ValueError:
-                adapter = await resolve_format_adapter(db, format_id)
-                is_external = True
+            adapter = await resolve_format_adapter(db, format_id)
 
         if (
             adapter.descriptor.adapter_version != adapter_version
@@ -170,14 +164,12 @@ async def run_mask_format_import(
                         raise RuntimeError("format import project or actor missing")
                     host, project_ctx = format_host(db, project)
                     try:
-                        if is_external:
-                            adapter = await resolve_format_adapter(db, format_id)
-                            if (
-                                adapter.descriptor.adapter_version != adapter_version
-                                or adapter.descriptor.manifest_version
-                                != manifest_version
-                            ):
-                                raise ValueError("format_adapter_version_conflict")
+                        adapter = await resolve_format_adapter(db, format_id)
+                        if (
+                            adapter.descriptor.adapter_version != adapter_version
+                            or adapter.descriptor.manifest_version != manifest_version
+                        ):
+                            raise ValueError("format_adapter_version_conflict")
                         item_result = await adapter.execute_import_item(
                             host,
                             project=project_ctx,

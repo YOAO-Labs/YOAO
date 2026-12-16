@@ -54,6 +54,7 @@ class FrozenImage:
         )
         self.batch_display_id = (snapshot.get("batch") or {}).get("display_id")
         self.targets = list(snapshot["targets"])
+        self.format_adapters = deepcopy(snapshot.get("format_adapters") or {})
         self.project = _detached(Project, snapshot["project"])
         self.tasks = [_detached(Task, row) for row in snapshot["tasks"]]
         self.items = {

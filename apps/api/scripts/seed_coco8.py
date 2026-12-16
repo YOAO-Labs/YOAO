@@ -2,7 +2,7 @@
 2D 图片目标检测项目 + 每图一个 Task,并把 coco8 自带的 YOLO 框作为**预标注
 (prediction / 外部导入)** 导入,供浏览器实测「AI 预标 → 人工采纳」工作台流程 / 审核 / 导出。
 
-预标注而非人工标注:走平台现成的 predictions 导入路径(import_yolo,source=external_import),
+预标注而非人工标注:走平台现成的 predictions 导入路径(import_predictions,format_id="yolo",source=external_import),
 落 predictions 表(每图一条 Prediction,含该图全部框),task 仍为 pending 待人工采纳。
 这同时端到端覆盖了「预标注导入」能力。
 
@@ -164,9 +164,9 @@ async def _ensure_admin(db) -> uuid.UUID:
 
 
 def _build_yolo_zip(fixture: Path = FIXTURE) -> bytes:
-    """把 coco8 的 8 个 label txt + classes.txt 打成 import_yolo 可吃的内存 zip。
+    """把 coco8 的 8 个 label txt + classes.txt 打成 YOLO 预测导入可吃的内存 zip。
 
-    label 文件平铺(去掉 train/val 子目录):import_yolo 按文件名 stem 匹配 task,
+    label 文件平铺(去掉 train/val 子目录):YOLO 预测导入按文件名 stem 匹配 task,
     coco8 图 id 全局唯一,平铺即无歧义。classes.txt 提供 class_idx→类名顺序。
     """
     buf = io.BytesIO()
@@ -187,7 +187,7 @@ async def seed_coco8(
     """把 coco8 灌入当前栈,owner 为传入用户。
 
     幂等:项目 P-COCO8 已存在则直接返回 None(不重复造)。
-    调用方负责最终 commit；task creation 内部分块提交，import_yolo 只 flush。
+    调用方负责最终 commit；task creation 内部分块提交，import_predictions 只 flush。
     返回 {"project","images","tasks","predictions","pred_skipped"} 或 None(已存在)。
     """
     from PIL import Image
@@ -200,7 +200,7 @@ async def seed_coco8(
         seed_projects,
     )
     from app.application.dataset_task_creation import DatasetTaskCreationWorkflow
-    from app.services.predictions_import import import_yolo
+    from app.services.predictions_import import import_predictions
     from app.services.storage import storage_service
 
     existing = await db.scalar(
@@ -287,13 +287,15 @@ async def seed_coco8(
         dataset_id=ds.id, project_id=project_id, actor_id=owner_id
     )
 
-    pred = await import_yolo(
+    pred = await import_predictions(
         db,
         project_id,
         _build_yolo_zip(fixture),
+        format_id="yolo",
+        filename="coco8-labels.zip",
         actor_id=owner_id,
         job_id=None,
-        yolo_variant="det",
+        options={"yolo_variant": "det"},
     )
     await db.flush()
 

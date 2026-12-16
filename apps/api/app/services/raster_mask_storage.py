@@ -63,11 +63,16 @@ from app.utils.raster_mask_gzip import (
     compress_mask_gzip,
 )
 from app.utils.raster_mask_rle import (
+    COCO_RLE_REF_ENCODING as COCO_RLE_REF_ENCODING,
     MAX_IMAGE_MASK_DIMENSION,
     MAX_IMAGE_MASK_PIXELS,
+    MAX_RLE_OBJECT_BYTES as MAX_RLE_OBJECT_BYTES,
     MAX_VIDEO_MASK_DIMENSION,
     MAX_VIDEO_MASK_PIXELS,
+    build_rle_reference as build_rle_reference,
+    canonical_rle_bytes as canonical_rle_bytes,
     coco_rle_area,
+    rle_object_key as rle_object_key,
     validate_coco_rle,
 )
 
@@ -76,10 +81,6 @@ MAX_MASK_PIXELS = 16_777_216
 MAX_MASK_ELEMENTS = 128_000_000
 MAX_INSTANCES = 300
 
-
-MAX_RLE_OBJECT_BYTES = 4 * 1024 * 1024
-
-COCO_RLE_REF_ENCODING = "coco_rle_ref"
 COCO_RLE_GZIP_ENCODING = "coco_rle_gzip"
 RLE_STORAGE_IDENTITY = "identity"
 RLE_STORAGE_GZIP = "gzip"
@@ -724,19 +725,6 @@ async def validate_task_mask_dimensions(
     return
 
 
-def canonical_rle_bytes(rle: dict[str, Any]) -> bytes:
-    height, width, counts = validate_coco_rle(rle)
-    payload = {
-        "encoding": "coco_rle",
-        "size": [height, width],
-        "counts": counts,
-    }
-    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
-    if len(data) > MAX_RLE_OBJECT_BYTES:
-        raise ValueError("mask RLE canonical JSON must be <= 4 MiB")
-    return data
-
-
 def canonical_rle_bytes_gzip(rle: dict[str, Any]) -> tuple[bytes, bytes]:
     """ADR-0052 §D6 · canonical bytes + gzip wrapper.
 
@@ -754,27 +742,9 @@ def canonical_rle_bytes_gzip(rle: dict[str, Any]) -> tuple[bytes, bytes]:
     return data, gzip_bytes
 
 
-def rle_object_key(digest: str) -> str:
-    return f"{RLE_OBJECT_PREFIX}/{digest[:2]}/{digest[2:4]}/{digest}.json"
-
-
 def rle_gzip_object_key(digest: str) -> str:
     """ADR-0052 §D6 · ``.json.gz`` content-addressed key (same digest)."""
     return f"{RLE_OBJECT_PREFIX}/{digest[:2]}/{digest[2:4]}/{digest}.json.gz"
-
-
-def build_rle_reference(rle: dict[str, Any]) -> dict[str, Any]:
-    data = canonical_rle_bytes(rle)
-    digest = hashlib.sha256(data).hexdigest()
-    height, width, counts = validate_coco_rle(rle)
-    return {
-        "encoding": COCO_RLE_REF_ENCODING,
-        "size": [height, width],
-        "object_key": rle_object_key(digest),
-        "sha256": digest,
-        "runs": len(counts),
-        "bytes": len(data),
-    }
 
 
 def build_rle_gzip_reference(rle: dict[str, Any]) -> dict[str, Any]:

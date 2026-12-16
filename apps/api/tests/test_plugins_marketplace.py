@@ -594,9 +594,11 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
         mode="direct",
         status="disabled",
         revision=2,
+        media_types=["image"],
         capabilities=["import", "export"],
         endpoint_url="http://10.0.0.88:9100",
     )
+    builtin_fmt_states: dict[str, SimpleNamespace] = {}
 
     class FakeFormatStore:
         def __init__(self, _db):
@@ -612,6 +614,30 @@ async def test_project_admin_instances_and_start_rbac_and_gates(monkeypatch):
             fmt_record.status = payload["target_status"]
             fmt_record.revision += 1
             return fmt_record
+
+        async def list_builtin_states(self):
+            return list(builtin_fmt_states.values())
+
+        async def get_builtin_state(self, fmt_id):
+            return builtin_fmt_states.get(fmt_id)
+
+        async def transition_builtin_state(self, payload):
+            from datetime import datetime, timezone
+
+            fmt_id = payload["format_id"]
+            now = datetime.now(timezone.utc)
+            existing = builtin_fmt_states.get(fmt_id)
+            rev = existing.revision if existing else 1
+            target_status = payload["target_status"]
+            state = SimpleNamespace(
+                format_id=fmt_id,
+                status=target_status,
+                revision=rev + 1,
+                updated_at=now,
+                disabled_at=now if target_status == "disabled" else None,
+            )
+            builtin_fmt_states[fmt_id] = state
+            return state
 
     ch_record = {
         "id": str(uuid4()),

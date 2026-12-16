@@ -3,16 +3,26 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.config import settings
-from app.schemas.mask_format import MaskFormatPlan, MaskFormatPlanItem
+from app.schemas.mask_format import (
+    FormatImportTarget,
+    MaskFormatPlan,
+    MaskFormatPlanItem,
+)
 from app.services.mask_formats.contracts import (
+    ExportArchiveSink,
+    ExportRenderContext,
+    ExportRenderer,
+    FormatDescriptor,
+    FormatExportHost,
     FormatHostPort,
     FormatProjectContext,
-    MaskFormatDescriptor,
+    ImportParser,
+    ParsedImportBatch,
     ResolvedTaskInfo,
     StagedObject,
     canonical_digest,
@@ -21,14 +31,25 @@ from app.services.mask_formats.image_codecs import (
     binary_png_to_coco,
     indexed_png_to_coco,
     label_studio_rle_to_coco,
-    normalize_coco_segmentation_rle,
     rasterize_coco_polygons,
     rasterize_normalized_polygon,
 )
 from app.services.mask_formats.image_export import indexed_overlap_summary
-from yoao_storage_gateway.archive import ArchiveLimits, SafeZipArchive
-from app.services.raster_mask_storage import build_rle_reference
-from app.utils.raster_mask_rle import coco_rle_area, validate_coco_rle
+from app.services.mask_formats.image_parsers import (
+    archive_limits,
+    iter_yolo_label_paths,
+    load_coco_json,
+    parse_coco_polygon_rings,
+    parse_coco_rle,
+    parse_yolo_row,
+    read_yolo_archive_classes,
+)
+from yoao_storage_gateway.archive import SafeZipArchive
+from app.utils.raster_mask_rle import (
+    build_rle_reference,
+    coco_rle_area,
+    validate_coco_rle,
+)
 
 from .adapters import LegacyPackagingAdapter
 from .png_contract import validate_png_contract
@@ -51,15 +72,6 @@ class ParsedImageItem:
     task: ResolvedTaskInfo | None = None
     losses: list[str] = field(default_factory=list)
     warnings: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-
-
-def _archive_limits() -> ArchiveLimits:
-    return ArchiveLimits(
-        max_files=settings.mask_format_max_archive_files,
-        max_entry_bytes=settings.mask_format_max_entry_bytes,
-        max_total_bytes=settings.mask_format_temp_quota_bytes,
-        max_compression_ratio=settings.mask_format_max_compression_ratio,
-    )
 
 
 def _mapped_label(raw: str, mapping: dict[str, Any]) -> str:
@@ -121,24 +133,14 @@ async def _parse_coco(
     mapping: dict[str, Any],
     _options: dict[str, Any],
 ) -> list[ParsedImageItem]:
-    raw = _read_json_file(staged.local_path)
-    if not isinstance(raw, dict):
-        raise ValueError("COCO JSON root must be an object")
-    categories = {
-        row.get("id"): row.get("name")
-        for row in raw.get("categories") or []
-        if isinstance(row, dict)
-        and isinstance(row.get("id"), int)
-        and isinstance(row.get("name"), str)
-    }
+    del project, _options
+    doc = load_coco_json(staged.local_path)
     annotations: dict[int, list[dict[str, Any]]] = {}
-    for annotation in raw.get("annotations") or []:
-        if isinstance(annotation, dict) and isinstance(annotation.get("image_id"), int):
+    for annotation in doc.annotations:
+        if isinstance(annotation, dict) and type(annotation.get("image_id")) is int:
             annotations.setdefault(annotation["image_id"], []).append(annotation)
     items: list[ParsedImageItem] = []
-    for image in raw.get("images") or []:
-        if not isinstance(image, dict) or not isinstance(image.get("id"), int):
-            continue
+    for image in doc.images.values():
         media_path = str(image.get("file_name") or "").strip()
         width, height = image.get("width"), image.get("height")
         if (
@@ -151,22 +153,22 @@ async def _parse_coco(
         task = await host.resolve_image_task(media_path)
         masks: list[ParsedMask] = []
         for annotation in annotations.get(image["id"], []):
-            raw_label = categories.get(annotation.get("category_id"))
+            cat_id = annotation.get("category_id")
+            raw_label = doc.categories.get(cat_id) if type(cat_id) is int else None
             if not raw_label:
-                raise ValueError(
-                    f"unknown COCO category_id: {annotation.get('category_id')!r}"
-                )
+                raise ValueError(f"unknown COCO category_id: {cat_id!r}")
             segmentation = annotation.get("segmentation")
             if isinstance(segmentation, dict):
-                rle = normalize_coco_segmentation_rle(
-                    segmentation, expected_width=width, expected_height=height
+                rle = parse_coco_rle(
+                    segmentation, image_width=width, image_height=height
                 )
             elif isinstance(segmentation, list):
-                rle = rasterize_coco_polygons(segmentation, width=width, height=height)
+                rings = parse_coco_polygon_rings(segmentation)
+                rle = rasterize_coco_polygons(rings, width=width, height=height)
+                if coco_rle_area(rle) == 0:
+                    raise ValueError("COCO mask must contain foreground pixels")
             else:
                 continue
-            if coco_rle_area(rle) == 0:
-                raise ValueError("COCO mask must contain foreground pixels")
             masks.append(
                 ParsedMask(
                     class_name=_mapped_label(raw_label, mapping),
@@ -297,7 +299,7 @@ async def _parse_png_archive(
     indexed: bool,
 ) -> list[ParsedImageItem]:
     expected_format = "indexed-png" if indexed else "binary-png"
-    with SafeZipArchive(staged.local_path, _archive_limits()) as archive:
+    with SafeZipArchive(staged.local_path, archive_limits()) as archive:
         raw = _read_archive_json(archive, "manifest.json")
         manifest_items = _manifest_items(raw, expected_format)
         referenced: list[str] = []
@@ -405,27 +407,6 @@ async def _parse_png_archive(
         return items
 
 
-def _yolo_classes(archive: SafeZipArchive) -> list[str]:
-    from app.services.predictions_import import _parse_yolo_yaml_names
-
-    for entry in archive.entries:
-        if entry.normalized_path.rsplit("/", 1)[-1] == "classes.txt":
-            with archive.open(entry.normalized_path) as source:
-                return [
-                    line.strip()
-                    for line in source.read().decode("utf-8-sig").splitlines()
-                    if line.strip() and not line.lstrip().startswith("#")
-                ]
-    for entry in archive.entries:
-        if entry.normalized_path.rsplit("/", 1)[-1] not in {"data.yaml", "data.yml"}:
-            continue
-        with archive.open(entry.normalized_path) as source:
-            names = _parse_yolo_yaml_names(source.read().decode("utf-8-sig"))
-        if names:
-            return names
-    return []
-
-
 async def _parse_yolo(
     host: FormatHostPort,
     project: FormatProjectContext,
@@ -433,19 +414,14 @@ async def _parse_yolo(
     mapping: dict[str, Any],
     _options: dict[str, Any],
 ) -> list[ParsedImageItem]:
+    del project, _options
     with SafeZipArchive(
-        staged.local_path, _archive_limits(), skip_unsafe_paths=False
+        staged.local_path, archive_limits(), skip_unsafe_paths=False
     ) as archive:
-        classes = _yolo_classes(archive)
+        classes = read_yolo_archive_classes(archive)
         if not classes:
             raise ValueError("YOLO archive requires classes.txt or data.yaml names")
-        label_paths = sorted(
-            entry.normalized_path
-            for entry in archive.entries
-            if entry.normalized_path.lower().endswith(".txt")
-            and entry.normalized_path.rsplit("/", 1)[-1] != "classes.txt"
-            and not entry.normalized_path.lower().endswith(".attrs.txt")
-        )
+        label_paths = iter_yolo_label_paths(archive)
         items: list[ParsedImageItem] = []
         for label_path in label_paths:
             task = await host.resolve_image_task(label_path, stem_only=True)
@@ -461,30 +437,22 @@ async def _parse_yolo(
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
-                parts = stripped.split()
-                try:
-                    class_id = int(parts[0])
-                    values = [float(value) for value in parts[1:]]
-                except (ValueError, IndexError) as exc:
+                parsed, error = parse_yolo_row(stripped, "seg", classes)
+                if error is not None or parsed is None:
                     raise ValueError(
-                        f"invalid YOLO row: {label_path}:{line_number}"
-                    ) from exc
-                if class_id < 0 or class_id >= len(classes):
-                    raise ValueError(f"YOLO class index out of range: {class_id}")
-                if len(values) < 6 or len(values) % 2:
-                    raise ValueError("YOLO Seg row requires at least three x/y pairs")
+                        f"invalid YOLO row: {label_path}:{line_number}: {error}"
+                    )
+                geometry, raw_class_name = parsed
                 if width <= 0 or height <= 0:
                     continue
-                points = [
-                    [values[index], values[index + 1]]
-                    for index in range(0, len(values), 2)
-                ]
-                rle = rasterize_normalized_polygon(points, width=width, height=height)
+                rle = rasterize_normalized_polygon(
+                    geometry["points"], width=width, height=height
+                )
                 if coco_rle_area(rle) == 0:
                     raise ValueError("YOLO polygon rasterizes to an empty mask")
                 masks.append(
                     ParsedMask(
-                        class_name=_mapped_label(classes[class_id], mapping),
+                        class_name=_mapped_label(raw_class_name, mapping),
                         rle=rle,
                         source_id=f"{label_path}:{line_number}",
                     )
@@ -507,9 +475,43 @@ Parser = Any
 
 
 class ImageMaskImportAdapter:
-    def __init__(self, descriptor: MaskFormatDescriptor, parser: Parser) -> None:
+    needs_dataset_items_cache: bool = False
+
+    def __init__(
+        self,
+        descriptor: FormatDescriptor,
+        parser: Parser,
+        *,
+        import_parser: ImportParser | None = None,
+        export_renderer: ExportRenderer | None = None,
+        needs_dataset_items_cache: bool = False,
+    ) -> None:
         self.descriptor = descriptor
         self._parser = parser
+        self._import_parser = import_parser
+        self._export_renderer = export_renderer
+        self.needs_dataset_items_cache = needs_dataset_items_cache
+
+    async def parse_import(
+        self,
+        host: FormatHostPort,
+        *,
+        project: FormatProjectContext,
+        staged: StagedObject,
+        options: Mapping[str, Any],
+        target: FormatImportTarget = "predictions",
+    ) -> ParsedImportBatch:
+        if self._import_parser is None:
+            raise ValueError(
+                f"format_import_target_unsupported:{self.descriptor.format_id}:{target}"
+            )
+        return await self._import_parser(
+            host,
+            project=project,
+            staged=staged,
+            options=options,
+            target=target,
+        )
 
     async def _items(
         self,
@@ -743,6 +745,7 @@ class ImageMaskImportAdapter:
                     overlap_policy=(
                         "z_order" if overlap_policy == "error" else overlap_policy
                     ),
+                    load_rle=host.load_coco_rle,
                 )
                 if lost:
                     conflict = {
@@ -786,6 +789,18 @@ class ImageMaskImportAdapter:
             }
         )
         return _plan(payload)
+
+    async def render_export(
+        self,
+        host: FormatExportHost,
+        context: ExportRenderContext,
+        sink: ExportArchiveSink,
+    ) -> None:
+        if self._export_renderer is None:
+            raise NotImplementedError(
+                f"format_export_renderer_not_implemented:{self.descriptor.format_id}"
+            )
+        await self._export_renderer(host, context, sink)
 
 
 def binary_png_parser(host, project, staged, mapping, options):

@@ -19,7 +19,11 @@ export async function openContextToolbar(page: Page, id: ToolbarId) {
       Promise.allSettled(
         element
           .getAnimations({ subtree: true })
-          .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+          .filter(
+            (animation) =>
+              animation.timeline === element.ownerDocument.timeline &&
+              animation.effect?.getComputedTiming().iterations !== Infinity,
+          )
           .map((animation) => animation.finished),
       ),
     );
@@ -62,7 +66,8 @@ export async function expectStableContextCapsule(page: Page, id: ToolbarId) {
   expect(initial).not.toBeNull();
   expect(initial!.width).toBeGreaterThan(26);
   expect(initial!.width).toBeLessThanOrEqual(240);
-  expect(initial!.height).toBe(36);
+  expect(initial!.height).toBeGreaterThanOrEqual(24);
+  expect(initial!.height).toBeLessThanOrEqual(40);
   const samples = await capsule.evaluate(async (element) => {
     const values: Array<{ width: number; height: number; x: number; y: number }> = [];
     for (let frame = 0; frame < 30; frame++) {

@@ -502,8 +502,11 @@ test("H4b-1 holed non-square multi-component mask cancels, then saves the displa
   const response = await commit(page, fixture, true);
   await reloadAndRead(page, request, fixture);
   const { saved, rles } = await checkPartition(request, fixture, original, response.slice_restore);
-  for (const [index, id] of [source.id, response.slice_restore.created_annotation_id].entries())
-    await expect(page.getByTestId(`box-list-item-${id}`)).toContainText(`${area(rles[index])} px`);
+  for (const [index, id] of [source.id, response.slice_restore.created_annotation_id].entries()) {
+    const item = page.getByTestId(`box-list-item-${id}`);
+    await expect(item).toHaveAttribute("data-mask-status", "ready");
+    await expect(item).toHaveAttribute("data-mask-area", String(area(rles[index])));
+  }
   expect(
     saved.every((row) => JSON.stringify(row.attributes) === JSON.stringify(source.attributes)),
   ).toBe(true);
@@ -676,10 +679,14 @@ test("H4b-4 undo deactivates the new mask; real GC retains its pixels for browse
   const after = await checkPartition(request, fixture, original, redo);
   expect(after.saved.map((row) => row.id).sort()).toEqual(before.saved.map((row) => row.id).sort());
   expect(after.rles).toEqual(before.rles);
-  for (const [index, id] of [receipt.source_annotation_id, receipt.created_annotation_id].entries())
-    await expect(page.getByTestId(`box-list-item-${id}`)).toContainText(
-      `${area(after.rles[index])} px`,
-    );
+  for (const [index, id] of [
+    receipt.source_annotation_id,
+    receipt.created_annotation_id,
+  ].entries()) {
+    const item = page.getByTestId(`box-list-item-${id}`);
+    await expect(item).toHaveAttribute("data-mask-status", "ready");
+    await expect(item).toHaveAttribute("data-mask-area", String(area(after.rles[index])));
+  }
   expect(ledger(fixture).operations).toHaveLength(3);
 });
 
@@ -821,16 +828,13 @@ test("H4b-3 discard on task switch retires the mask slice preview without writes
     toStatus: "pending",
     annotatorEmail: fixture.data.annotator_email,
   });
-  const next = await json<{ display_id: string }>(
-    await request.get(`${API_BASE}/api/v1/tasks/${nextId}`, { headers: fixture.headers }),
-  );
   await open(page, fixture);
   await begin(page, source.id);
   await preview(page);
   fixture.allowedErrors.add(`request:/api/v1/tasks/${fixture.taskId}/lock:net::ERR_ABORTED`);
   const dialogs: string[] = [];
   const leaveDialog = page.getByRole("alertdialog");
-  await page.getByText(next.display_id, { exact: true }).first().click();
+  await page.getByTestId(`task-queue-item-${nextId}`).click();
   await expect(leaveDialog).toBeVisible({ timeout: 5_000 });
   dialogs.push((await leaveDialog.locator('[data-slot="alert-dialog-title"]').textContent()) ?? "");
   await leaveDialog.getByRole("button", { name: "丢弃并离开", exact: true }).click();

@@ -4,7 +4,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-RLE_OBJECT_PREFIX = "raster-masks/sha256"
+from app.utils.raster_mask_rle import RLE_OBJECT_PREFIX as RLE_OBJECT_PREFIX
 
 
 _REFERENCE_KEYS = text(

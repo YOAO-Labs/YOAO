@@ -22,20 +22,16 @@ from __future__ import annotations
 
 import logging
 
+from app.modules.labeling.video_tracks import (
+    VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES as VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES,
+    VIDEO_TRACK_GEOMETRY_TYPES as VIDEO_TRACK_GEOMETRY_TYPES,
+)
 from app.services.mask_formats.image_codecs import compress_coco_rle
 from app.services.video_context import derive_sampled_frames
 from app.services.video_tracks import resolve_track_at_frame
 
 logger = logging.getLogger("app.services.exporting.video")
 
-VIDEO_TRACK_GEOMETRY_TYPES = frozenset(
-    {
-        "video_track_bbox",
-        "video_track_polygon",
-        "video_track_polyline",
-        "video_track_mask",
-    }
-)
 VIDEO_LOSSLESS_SINGLE_FRAME_GEOMETRY_TYPES = frozenset(
     {
         "video_bbox",
@@ -44,9 +40,6 @@ VIDEO_LOSSLESS_SINGLE_FRAME_GEOMETRY_TYPES = frozenset(
         "video_rotated_bbox",
         "video_keypoint",
     }
-)
-VIDEO_BBOX_COMPATIBLE_SINGLE_FRAME_GEOMETRY_TYPES = frozenset(
-    {"video_bbox", "video_polygon", "video_polyline"}
 )
 VIDEO_SINGLE_FRAME_GEOMETRY_TYPES = VIDEO_LOSSLESS_SINGLE_FRAME_GEOMETRY_TYPES
 

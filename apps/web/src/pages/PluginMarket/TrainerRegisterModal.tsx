@@ -21,8 +21,8 @@ import { cn } from "@/lib/utils";
 
 import { parseStrictJsonObject } from "./pluginCanonicalHash";
 import type {
+  ExternalPluginSourceTier,
   PlatformRegisterPrefill,
-  PluginSourceTier,
   TrainerRegistrationPayload,
 } from "./pluginMarketTypes";
 import {
@@ -57,7 +57,7 @@ export function TrainerRegisterModal({
   const [artifact, setArtifact] = useState("");
   const [manifestJson, setManifestJson] = useState("");
   const [capsJson, setCapsJson] = useState("");
-  const [sourceTier, setSourceTier] = useState<PluginSourceTier>("third_party");
+  const [sourceTier, setSourceTier] = useState<ExternalPluginSourceTier>("third_party");
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);

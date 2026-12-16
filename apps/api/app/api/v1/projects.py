@@ -850,14 +850,14 @@ async def remove_member(
     return Response(status_code=204)
 
 
-def _validate_export_targets(
-    targets: list[str], data_type: str | None = None
+async def _validate_export_targets(
+    db: AsyncSession, targets: list[str], data_type: str | None
 ) -> list[str]:
     """按 data_type 校验、过滤并去重导出目标；非法目标返回 400。"""
     from app.services.exporting.packaging import clean_export_targets
 
     try:
-        return clean_export_targets(targets, data_type)
+        return await clean_export_targets(db, targets, data_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -876,7 +876,7 @@ async def preflight_project_lidar_export(
 ) -> LidarExportPreflightResponse:
     if project.data_type != "lidar":
         raise HTTPException(status_code=422, detail="project is not a lidar project")
-    targets = _validate_export_targets(body.targets, project.data_type)
+    targets = await _validate_export_targets(db, body.targets, project.data_type)
     from app.services.exporting.lidar_preflight import preflight_lidar_export
 
     return await preflight_lidar_export(
@@ -939,8 +939,19 @@ async def export_project(
     ),
 ):
     from app.services.audit import AuditService, AuditAction, export_detail
+    from app.services.exporting.format_options import resolve_export_format_options
 
-    targets = _validate_export_targets(targets, project.data_type)
+    targets = await _validate_export_targets(db, targets, project.data_type)
+
+    try:
+        resolved_format_options = await resolve_export_format_options(
+            db,
+            media_type=project.data_type,
+            targets=targets,
+            format_options=body.format_options if body else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     lidar_options = body.lidar if body else None
     lidar_options_payload = (
@@ -1034,6 +1045,11 @@ async def export_project(
         "mots_frame_base": mots_frame_base,
         **({"video_export_scope": video_scope_payload} if video_scope_payload else {}),
         **({"lidar": lidar_options_payload} if lidar_options_payload else {}),
+        **(
+            {"format_options": resolved_format_options}
+            if resolved_format_options
+            else {}
+        ),
     }
     from app.services.content_snapshot import ContentError
     from app.services.exporting.media_jobs import create_export_job
