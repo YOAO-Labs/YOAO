@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from yoao.models import Job
+    from pathlib import Path
+
+    from yoao.models import Job, UploadedItem
 
 
 class SDKError(Exception):
@@ -83,3 +85,21 @@ class StreamError(SDKError):
         self.close_code = close_code
         self.status_code = status_code
         super().__init__(message)
+
+
+class DatasetUploadError(SDKError):
+    """Partial batch result. Each failed file retains its original exception."""
+
+    def __init__(
+        self,
+        uploaded: list[UploadedItem],
+        failures: list[tuple[Path, Exception]],
+        unstarted: list[Path],
+    ):
+        self.uploaded = uploaded
+        self.failures = failures
+        self.unstarted = unstarted
+        super().__init__(
+            f"数据集上传中断，成功 {len(uploaded)} 个，失败 {len(failures)} 个，"
+            f"未开始 {len(unstarted)} 个。首个失败文件为 {failures[0][0].name}"
+        )

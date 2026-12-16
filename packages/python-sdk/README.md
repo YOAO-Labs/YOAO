@@ -323,7 +323,8 @@ yoao projects create --name demo --type image       # image|video|lidar
 yoao projects update <project-id> --name demo-v2
 
 yoao datasets create --name demo-ds
-yoao datasets upload <dataset-id> ./imgs            # 目录/单文件逐个上传(进度条)
+yoao datasets upload <dataset-id> ./imgs --concurrency 3
+yoao datasets upload <dataset-id> ./video.mp4 --checkpoint-dir ./checkpoints
 yoao datasets upload <dataset-id> ./data.zip --zip --idempotency-key <saved-uuid>
 yoao datasets scan-items <dataset-id> --idempotency-key <saved-uuid> --yes
 yoao datasets link <dataset-id> <project-id>        # 异步建任务时自动等待 job
@@ -415,4 +416,8 @@ python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
 
 SDK 覆盖全部 558 项稳定公开 REST（含运维），十项执行器私有操作排除，另提供六条公开 WebSocket。任务、租约、相机／轨迹和几何提交见 [任务工作流](https://yoao-labs.github.io/YOAO-Docs/sdk/task-workflows)；可选 `streams` extra 与有界 NDJSON 监听见 [公开事件流](https://yoao-labs.github.io/YOAO-Docs/sdk/streams)。
 
-上传需要自行处理响应中断时，可使用 `client.datasets.upload_init(dataset_id, file_name, content_type, idempotency_key=init_key)` 与 `client.datasets.upload_complete(dataset_id, item_id, idempotency_key=complete_key)`。两个阶段分别保存自己的 UUID，完成前复用初始化键、完成重试复用原条目与完成键；SDK 不自动重试这些写入。`upload_files()` 继续提供初始化、裸签名 PUT、完成的便利流程，并为每个阶段生成 UUID。
+上传需要自行处理响应中断时，可使用 `client.datasets.upload_init(dataset_id, file_name, content_type, idempotency_key=init_key)` 与 `client.datasets.upload_complete(dataset_id, item_id, idempotency_key=complete_key)`。两个阶段分别保存自己的 UUID，完成前复用初始化键、完成重试复用原条目与完成键；SDK 不自动重试这些写入。分片传输可用 `client.datasets.upload_parts()` 准备、合并或中止，合并后仍需调用 `upload_complete()`。
+
+`client.datasets.upload_files(dataset_id, paths, concurrency=3, checkpoint_dir="./checkpoints")` 在一个传输池中并发执行文件或分片 PUT，允许 1–8 路，按输入顺序确认入库。仅对明确的 `409 dataset_busy` 重试当前阶段，最多 5 次。单文件达到 32 MiB 时采用 8 MiB 分片，单文件上限 5 GiB。指定断点目录才支持跨进程续传。保持服务地址、凭据、数据集、文件路径和内容不变，断点目录应放在上传目录外。
+
+多文件出错后停止启动新文件，等待已启动的文件收尾，再抛出 `yoao.DatasetUploadError`。读取 `uploaded`、`failures`（路径和异常）和 `unstarted`，只重传未成功的文件。成功入库后删除相应断点。ZIP 整包上传独立使用 `--zip` 和幂等键。

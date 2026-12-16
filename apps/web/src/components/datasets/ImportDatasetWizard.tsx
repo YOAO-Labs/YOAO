@@ -33,12 +33,9 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { datasetsApi } from "@/api/datasets";
 import { ApiError } from "@/api/client";
 import { AxisConventionPicker } from "@/components/datasets/AxisConventionPicker";
-import {
-  putWithProgress,
-  runUploadQueue,
-  UPLOAD_ABORTED_MESSAGE,
-  type QueueItem,
-} from "@/utils/uploadQueue";
+import { runUploadQueue, type QueueItem } from "@/utils/uploadQueue";
+import { MULTIPART_THRESHOLD } from "./datasetMultipart";
+import { datasetFileTasks } from "./datasetFileUpload";
 import type { AsyncJob } from "@/api/asyncJobs";
 import type { LidarAxisConvention } from "@/pages/Workbench/stages/three-d/geometry/axisConvention";
 import {
@@ -387,41 +384,7 @@ function ImportDatasetWizardOwner({ open, onClose, datasetId, datasetName, onUpl
       uploadAbortRef.current = controller;
       dispatch({ type: "BEGIN_FILES_UPLOAD", items: snapshotQueueItems(map) });
 
-      const tasks = filesToUpload.map((file, i) => {
-        const initKey = crypto.randomUUID();
-        const completeKey = crypto.randomUUID();
-        return {
-          id: `${i}`,
-          worker: async (signal: AbortSignal, onProgress: (pct: number) => void) => {
-            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
-            if (!current()) throw new Error("导入会话已结束");
-            const contentType = file.type || "application/octet-stream";
-            const init = await datasetsApi.uploadInit(
-              dsId,
-              {
-                file_name: file.name,
-                content_type: contentType,
-              },
-              { idempotencyKey: initKey },
-            );
-            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
-            await putWithProgress(
-              init.upload_url,
-              file,
-              contentType,
-              (pct) => {
-                if (current() && !signal.aborted) onProgress(pct);
-              },
-              signal,
-            );
-            if (signal.aborted) throw new Error(UPLOAD_ABORTED_MESSAGE);
-            if (!current()) throw new Error("导入会话已结束");
-            await datasetsApi.uploadComplete(dsId, init.item_id, { idempotencyKey: completeKey });
-            return init.item_id;
-          },
-        };
-      });
-
+      const tasks = datasetFileTasks(dsId, filesToUpload, current, actorId);
       await runUploadQueue(tasks, map, {
         concurrency: 3,
         signal: controller.signal,
@@ -1014,10 +977,15 @@ function Step2({
                   点击选择
                 </FileInputTrigger>
               </div>
-              <div className={styles.dropHint}>支持图像 / 视频 / 任意二进制；单文件 ≤ 5GB</div>
+              <div className={styles.dropHint}>支持图像 / 视频 / 任意二进制；单文件 ≤ 5 GiB</div>
             </FileInputDropzone>
           </FileInput>
 
+          {source.files.some((file) => file.size >= MULTIPART_THRESHOLD) && (
+            <p className="text-xs text-muted-foreground">
+              大文件按 8 MiB 分片上传。中断后，用同一账号和浏览器在此数据集重新选择原文件即可续传。
+            </p>
+          )}
           {source.files.length > 0 && (
             <ScrollArea className={styles.filePanel}>
               <div className={styles.filePanelHeader}>
@@ -1236,7 +1204,7 @@ function Step3({
     <div className={styles.stackMedium}>
       <div className={styles.summaryPanel}>
         <span>
-          总进度 <strong>{overall}%</strong> · 成功 {done} / 失败 {failed} / 共 {arr.length}
+          传输进度 <strong>{overall}%</strong> · 成功 {done} / 失败 {failed} / 共 {arr.length}
         </span>
         <span className={running ? styles.runningText : styles.mutedMedium}>
           {running ? "上传中…" : aborted ? "已中止" : "已完成"}
@@ -1268,7 +1236,9 @@ function Step3({
                     ? "已取消"
                     : item?.status === "error"
                       ? "失败"
-                      : `${Math.round(item?.progress ?? 0)}%`}
+                      : item?.status === "running" && item.progress === 100
+                        ? "等待入库"
+                        : `${Math.round(item?.progress ?? 0)}%`}
                 </span>
               </div>
               <div className={styles.progressTrack}>

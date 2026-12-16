@@ -201,10 +201,6 @@ class _Storage:
         self.events.append("head_legacy")
         return self.metadata
 
-    async def read_staging_image_dimensions(self, key, *, if_match):
-        self.events.append("dimensions_staging")
-        return self.dimensions
-
     async def read_legacy_image_dimensions(self, key, *, if_match):
         self.events.append("dimensions_legacy")
         return self.dimensions
@@ -385,7 +381,10 @@ def _complete_request(actor_id, dataset_id, item_id):
 
 
 @pytest.mark.asyncio
-async def test_verified_replay_reads_back_before_settling_its_read_permit() -> None:
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_verified_replay_reads_back_before_settling_its_read_permit(
+    cancelled,
+) -> None:
     from yoao_storage_gateway.managed_original_contract import ManagedOriginalMaterial
 
     actor_id, dataset_id, item_id = uuid4(), uuid4(), uuid4()
@@ -421,6 +420,18 @@ async def test_verified_replay_reads_back_before_settling_its_read_permit() -> N
         version_id="v1",
     )
     uploads.operation_mode = "read"
+
+    if cancelled:
+
+        async def cancel_read(*args, **kwargs):
+            raise asyncio.CancelledError()
+
+        workflow._storage.verify_managed_original = cancel_read
+        with pytest.raises(asyncio.CancelledError):
+            await workflow.complete_upload(request)
+        assert events.count("close_operation") == 1
+        assert "complete" not in events
+        return
 
     result = await workflow.complete_upload(request)
 
@@ -547,7 +558,10 @@ async def test_modern_upload_copies_conditionally_before_native_acceptance() -> 
     uploads.intent = intent
     uploads.acceptance = _acceptance(intent)
 
-    result = await workflow.complete_upload(request)
+    async def release():
+        events.append("release")
+
+    result = await workflow.complete_upload(request, release_for_transfer=release)
 
     assert result.result == DatasetUploadCompletedResult(
         item_id=item_id, linked_tasks=2
@@ -556,8 +570,8 @@ async def test_modern_upload_copies_conditionally_before_native_acceptance() -> 
         "lock",
         "head_staging",
         "find_duplicate",
+        "release",
         "open_operation",
-        "dimensions_staging",
         "copy",
         "original_verified",
         "complete",

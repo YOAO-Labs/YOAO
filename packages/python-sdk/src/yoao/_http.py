@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import Any, BinaryIO
 from uuid import UUID
 
 import httpx
@@ -76,15 +78,23 @@ class HttpTransport:
         self._client = httpx.Client(
             base_url=self._origin + API_PREFIX, headers=headers, timeout=timeout
         )
+        self._bare_lock = Lock()
         self._bare_client: httpx.Client | None = None
         self.retry_backoff = 0.5
 
     @property
     def bare(self) -> httpx.Client:
         """无 auth 的裸 client: 预签名 PUT / 绝对预签名下载 URL 用。"""
-        if self._bare_client is None:
-            self._bare_client = httpx.Client(timeout=self._timeout)
-        return self._bare_client
+        with self._bare_lock:
+            if self._bare_client is None:
+                self._bare_client = httpx.Client(timeout=self._timeout)
+            return self._bare_client
+
+    @property
+    def upload_scope(self) -> str:
+        """Keep checkpoints separate across origins and credentials."""
+        auth = self._client.headers.get("Authorization", "")
+        return hashlib.sha256(f"{self._origin}\0{auth}".encode()).hexdigest()
 
     def request(
         self,
@@ -131,17 +141,32 @@ class HttpTransport:
 
     def put_presigned(self, url: str, file_path: Path, content_type: str) -> None:
         """向预签名 URL 流式 PUT 文件 (不带平台 auth header; 大文件不整读进内存)。"""
+        with file_path.open("rb") as f:
+            self._put(url, f, {"Content-Type": content_type})
+
+    def put_presigned_part(self, url: str, data: bytes, digest: bytes) -> None:
+        self._put(
+            url,
+            data,
+            {"x-amz-checksum-sha256": base64.b64encode(digest).decode("ascii")},
+        )
+
+    def _put(
+        self, url: str, content: BinaryIO | bytes, headers: dict[str, str]
+    ) -> None:
         target = (
             url
             if url.startswith(("http://", "https://"))
             else self._origin + (url if url.startswith("/") else "/" + url)
         )
-        with file_path.open("rb") as f:
-            resp = self.bare.put(
-                target, content=f, headers={"Content-Type": content_type}
-            )
+        resp = self.bare.put(target, content=content, headers=headers)
         if resp.status_code >= 400:
-            raise APIStatusError(resp.status_code, f"预签名上传失败: {resp.text[:200]}")
+            raise APIStatusError(
+                resp.status_code,
+                "预签名上传失败",
+                request_id=resp.headers.get("x-amz-request-id")
+                or resp.headers.get("x-request-id"),
+            )
         if not 200 <= resp.status_code < 300:
             raise APIStatusError(resp.status_code, "预签名上传未完成：需要 2xx 响应")
 

@@ -105,10 +105,11 @@ export async function runUploadQueue<T>(
 
 export function putWithProgress(
   url: string,
-  file: File,
+  file: Blob,
   contentType: string,
   onProgress: (pct: number) => void,
   signal?: AbortSignal,
+  checksum?: string,
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(new Error(UPLOAD_ABORTED_MESSAGE));
@@ -124,7 +125,8 @@ export function putWithProgress(
     signal?.addEventListener?.("abort", handleAbort, { once: true });
 
     xhr.open("PUT", url);
-    xhr.setRequestHeader("Content-Type", contentType);
+    if (checksum) xhr.setRequestHeader("x-amz-checksum-sha256", checksum);
+    else xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress((e.loaded / e.total) * 100);
     };

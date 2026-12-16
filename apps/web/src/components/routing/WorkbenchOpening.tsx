@@ -76,6 +76,7 @@ export function WorkbenchOpening({ mode }: { mode?: "annotate" | "review" }) {
         }
 
         if (kind === "video") {
+          if (item.file_type !== "video") return;
           const videoOwnerKey = videoDerivativeOwnerKey();
           if (videoOwnerKey) {
             void client

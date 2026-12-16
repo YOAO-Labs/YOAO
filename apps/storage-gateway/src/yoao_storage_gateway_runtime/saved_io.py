@@ -53,6 +53,7 @@ from .saved_io_storage import (
 )
 
 logger = logging.getLogger(__name__)
+_MAX_UPLOADS = 4
 _CAPABILITY = re.compile(
     r"(yoao_[a-z0-9_]+_v1\.[a-z_][a-z0-9_]*)\(([a-z0-9_,\[\]]*)\)\Z"
 )
@@ -543,7 +544,9 @@ class SavedIOService:
         self.registry = registry
         self.pool = pool
         self._lifespan = AsyncExitStack()
-        self._upload_slot = asyncio.Semaphore(1)
+        self._upload_slots = asyncio.Semaphore(min(_MAX_UPLOADS, config.pool_max_size))
+        self._spool_changed = asyncio.Condition()
+        self._spool_bytes = 0
         self._requests = asyncio.Semaphore(config.pool_max_size)
 
     @classmethod
@@ -592,29 +595,41 @@ class SavedIOService:
         finally:
             await self.pool.close()
 
-    async def _upload(self, request, action, length, context):
+    @asynccontextmanager
+    async def _reserve_spool(self, size):
+        limit = self.config.saved_io.max_upload_bytes
+        async with self._spool_changed:
+            async with asyncio.timeout(self.config.pool_timeout_seconds):
+                await self._spool_changed.wait_for(
+                    lambda: self._spool_bytes + size <= limit
+                )
+            self._spool_bytes += size
+        try:
+            yield
+        finally:
+            async with self._spool_changed:
+                self._spool_bytes -= size
+                self._spool_changed.notify_all()
+
+    @asynccontextmanager
+    async def _upload(self, request, length):
         if length is None or length < 6:
             raise SavedIOError("invalid_request", status_code=400)
         max_bytes = self.config.saved_io.max_upload_bytes
         if length > max_bytes + SUBJECT_BYTES + 4:
             raise SavedIOError("request_too_large", status_code=413)
-        await asyncio.wait_for(
-            self._upload_slot.acquire(), self.config.pool_timeout_seconds
+        reader = _RequestBody(request)
+        idle = self.config.s3_read_timeout_seconds
+        subject_length = int.from_bytes(
+            await asyncio.wait_for(reader.exact(4), idle), "big"
         )
-        try:
-            reader = _RequestBody(request)
-            idle = self.config.s3_read_timeout_seconds
-            subject_length = int.from_bytes(
-                await asyncio.wait_for(reader.exact(4), idle), "big"
-            )
-            if not 2 <= subject_length <= min(SUBJECT_BYTES, length - 4):
-                raise SavedIOError("invalid_request", status_code=400)
-            remaining = length - 4 - subject_length
-            if remaining > max_bytes:
-                raise SavedIOError("request_too_large", status_code=413)
-            subject = _subject(
-                await asyncio.wait_for(reader.exact(subject_length), idle)
-            )
+        if not 2 <= subject_length <= min(SUBJECT_BYTES, length - 4):
+            raise SavedIOError("invalid_request", status_code=400)
+        remaining = length - 4 - subject_length
+        if remaining > max_bytes:
+            raise SavedIOError("request_too_large", status_code=413)
+        subject = _subject(await asyncio.wait_for(reader.exact(subject_length), idle))
+        async with self._reserve_spool(remaining):
             with TemporaryFile(mode="w+b", dir=self.config.saved_io.spool_dir) as spool:
                 while remaining:
                     chunk = await asyncio.wait_for(
@@ -625,9 +640,7 @@ class SavedIOService:
                 if await asyncio.wait_for(reader.read(1), idle):
                     raise SavedIOError("upload_length_mismatch", status_code=400)
                 spool.seek(0)
-                return await action.handler(context, subject, spool)
-        finally:
-            self._upload_slot.release()
+                yield subject, spool
 
     async def invoke(self, request: Request, family, name):
         action = self.registry.actions.get((family, name))
@@ -655,17 +668,20 @@ class SavedIOService:
         if request.headers.get("content-encoding", "identity") != "identity":
             return _failure(SavedIOError("invalid_request", status_code=415))
         result = None
-        acquired = handed_off = dispatched = False
+        upload_slot = acquired = handed_off = dispatched = False
         try:
-            await asyncio.wait_for(
-                self._requests.acquire(), self.config.pool_timeout_seconds
-            )
-            acquired = True
+            async with asyncio.timeout(self.config.pool_timeout_seconds):
+                if action.mode == "upload":
+                    await self._upload_slots.acquire()
+                    upload_slot = True
+                await self._requests.acquire()
+                acquired = True
             length = _content_length(request)
             context = Context(self)
             if action.mode == "upload":
-                dispatched = True
-                result = await self._upload(request, action, length, context)
+                async with self._upload(request, length) as (subject, spool):
+                    dispatched = True
+                    result = await action.handler(context, subject, spool)
             else:
                 limit = min(SUBJECT_BYTES, self.config.max_request_bytes)
                 if length is not None and length > limit:
@@ -729,6 +745,8 @@ class SavedIOService:
                 finally:
                     if acquired:
                         self._requests.release()
+                    if upload_slot:
+                        self._upload_slots.release()
 
 
 async def dispatch(service, request, family, action):

@@ -388,7 +388,7 @@ async def verify_registered(context, original, *, image: bool, timeout_seconds: 
 def register(registry):
     registry.allow(_LIST + "(uuid,uuid,jsonb,jsonb)")
     registry.allow(_ACTION + "(jsonb,text,jsonb,jsonb)")
-    copy_slot = asyncio.Semaphore(1)
+    copy_slot = asyncio.Semaphore(2)
 
     async def copy(context, subject, body=None):
         async with copy_slot:

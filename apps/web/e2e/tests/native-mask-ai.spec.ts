@@ -233,7 +233,10 @@ async function generateAndAccept(
   await expect(page.getByText(pendingLabel, { exact: true })).toBeVisible({ timeout: 10_000 });
   await page.waitForTimeout(media === "image" ? 250 : 750);
   if (options?.zoomBeforeAccept) {
-    const zoomLabel = page.getByText(/^\d+%$/).first();
+    const zoomLabel = page
+      .getByTestId("viewport-zoom-control")
+      .getByText(/^\d+%$/)
+      .first();
     const initialZoom = await zoomLabel.textContent();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
     await page.keyboard.down("Control");
@@ -307,8 +310,9 @@ test.describe("native Mask interactive candidate acceptance", () => {
       fixture.rles[2],
     );
     const row = page.getByTestId(`box-list-item-${accepted.annotation.id}`);
-    await expect(row).toContainText("3 组件", { timeout: 15_000 });
-    await expect(row).toContainText("1 孔洞");
+    await expect(row).toHaveAttribute("data-mask-status", "ready", { timeout: 15_000 });
+    await expect(row).toHaveAttribute("data-mask-components", "3");
+    await expect(row).toHaveAttribute("data-mask-holes", "1");
 
     const stage = page.getByTestId("workbench-stage");
     const stageBox = await stage.boundingBox();
@@ -643,7 +647,9 @@ test.describe("native Mask interactive candidate acceptance", () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByText(/F 2 \//)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("playback-dock-frame-input")).toHaveValue("2", {
+      timeout: 10_000,
+    });
     await page.getByTitle("编辑当前帧 Mask").click();
     await openMaskSettings(page);
     const toolbar = page.getByTestId("mask-toolbar");

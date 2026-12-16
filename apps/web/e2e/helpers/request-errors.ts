@@ -65,6 +65,11 @@ export const taskContextAborts: readonly AbortAllowRule[] = [
   },
   {
     method: "GET",
+    path: new RegExp(`^/api/v1/annotations/${UUID}/history$`),
+    reason: "retiring or reloading the selected annotation cancels its read-only history query",
+  },
+  {
+    method: "GET",
     path: new RegExp(`^/api/v1/tasks/${UUID}/discussion/page$`),
     reason: "leaving the comments tab retires its abortable task-discussion query",
   },
