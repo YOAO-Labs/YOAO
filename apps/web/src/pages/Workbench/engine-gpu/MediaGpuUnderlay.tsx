@@ -104,7 +104,11 @@ export function MediaGpuUnderlay({
   const vectorSceneInput = mode.kind === "webgpu" ? requestedVectors : null;
   const maskSceneInput = mode.kind === "webgpu" ? requestedMasks : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const inFlight = useRef<{ sourceIdentity: string; redraw: boolean } | null>(null);
+  const inFlight = useRef<{
+    sourceIdentity: string;
+    redraw: boolean;
+    done: Promise<void>;
+  } | null>(null);
   const [drawRevision, setDrawRevision] = useState(0);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
@@ -167,6 +171,15 @@ export function MediaGpuUnderlay({
     const controller: GpuStagePickController = {
       backend: "webgpu",
       sceneRevision,
+      async prepareHover(signal) {
+        const frame = inFlight.current;
+        if (frame) await frame.done;
+        if (signal.aborted || document.hidden || frame?.redraw || inFlight.current) return;
+        const picker = gpuPickerRef.current;
+        const pass = vectorMaskPassRef.current;
+        if (!picker || !pass || publishedPickRevRef.current !== sceneRevision) return;
+        await picker.prepareViewport(pass, latestViewportRef.current.viewport);
+      },
       pickImmediateAtClient(clientX: number, clientY: number, containerRect: DOMRect) {
         const picker = gpuPickerRef.current;
         const vecPacker = vectorPackerRef.current;
@@ -220,8 +233,6 @@ export function MediaGpuUnderlay({
         ) {
           return null;
         }
-        const cached = picker.getCachedHoverPick(cssX, cssY, 1.0);
-        if (cached !== undefined) return cached;
         const res = await picker.pickAtScreenPoint(pass, cur.viewport, cssX, cssY);
         return res.annotationId;
       },
@@ -514,9 +525,13 @@ export function MediaGpuUnderlay({
         vectorMaskOverlay: vectorSceneInput || maskSceneInput ? overlayPass : null,
       });
       if (ok) {
-        const submitted = { sourceIdentity, redraw: false };
+        const submitted = {
+          sourceIdentity,
+          redraw: false,
+          done: mode.session.device.queue.onSubmittedWorkDone(),
+        };
         inFlight.current = submitted;
-        void mode.session.device.queue.onSubmittedWorkDone().then(
+        void submitted.done.then(
           () => {
             if (inFlight.current !== submitted) return;
             inFlight.current = null;

@@ -34,6 +34,12 @@ interface PickContext {
   readonly presentedKey: string | null;
 }
 
+interface PickPoint {
+  readonly cssX: number;
+  readonly cssY: number;
+  readonly started: number;
+}
+
 const NO_GPU_PICK: GpuPickQueryResult = {
   annotationId: null,
   rawPickId: 0,
@@ -189,10 +195,8 @@ export class GpuR32UintPicker {
 
   private finishPick(
     pass: VectorMaskGpuPass,
-    cssX: number,
-    cssY: number,
+    { cssX, cssY, started }: PickPoint,
     rawPickId: number,
-    started: number,
   ): GpuPickQueryResult {
     const latencyMs = performance.now() - started;
     this.runtime.recordPickTelemetry(latencyMs);
@@ -201,7 +205,12 @@ export class GpuR32UintPicker {
     return { annotationId, rawPickId, latencyMs, source: "r32uint-gpu" };
   }
 
-  async pickAtScreenPoint(
+  async prepareViewport(pass: VectorMaskGpuPass, viewport: GpuViewportTransform): Promise<void> {
+    if (this.disposed || this.inFlight || !pass.hasDrawablePrimitives()) return;
+    await this.queryViewport(pass, viewport, null);
+  }
+
+  pickAtScreenPoint(
     pass: VectorMaskGpuPass,
     viewport: GpuViewportTransform,
     cssX: number,
@@ -215,10 +224,17 @@ export class GpuR32UintPicker {
       cssX >= viewport.canvasWidth ||
       cssY >= viewport.canvasHeight
     ) {
-      return NO_GPU_PICK;
+      return Promise.resolve(NO_GPU_PICK);
     }
 
-    const started = performance.now();
+    return this.queryViewport(pass, viewport, { cssX, cssY, started: performance.now() });
+  }
+
+  private async queryViewport(
+    pass: VectorMaskGpuPass,
+    viewport: GpuViewportTransform,
+    point: PickPoint | null,
+  ): Promise<GpuPickQueryResult> {
     const key = viewportKey(viewport);
     let context = this.context;
     if (
@@ -244,10 +260,11 @@ export class GpuR32UintPicker {
       if (!this.isCurrent(context)) return NO_GPU_PICK;
     }
     if (this.mappedGrid?.context === context) {
-      return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
+      if (!point) return NO_GPU_PICK;
+      return this.finishPick(pass, point, this.readMapId(viewport, point.cssX, point.cssY));
     }
 
-    const job = this.readbackPick(context, viewport, cssX, cssY, started);
+    const job = this.readbackPick(context, viewport, point);
     this.inFlight = job;
     try {
       return await job;
@@ -262,9 +279,7 @@ export class GpuR32UintPicker {
   private async readbackPick(
     context: PickContext,
     viewport: GpuViewportTransform,
-    cssX: number,
-    cssY: number,
-    started: number,
+    point: PickPoint | null,
   ): Promise<GpuPickQueryResult> {
     const { pass } = context;
     const { canvasWidth, canvasHeight, panX, panY, scale } = viewport;
@@ -300,20 +315,22 @@ export class GpuR32UintPicker {
       const mapped = readback.getMappedRange();
       if (mapped.byteLength >= bytesPerRow * mapH) {
         this.mappedGrid = { context, buffer: readback, words: new Uint32Array(mapped) };
-        return this.finishPick(pass, cssX, cssY, this.readMapId(viewport, cssX, cssY), started);
+        if (!point) return NO_GPU_PICK;
+        return this.finishPick(pass, point, this.readMapId(viewport, point.cssX, point.cssY));
       }
     } finally {
       if (this.mappedGrid?.context !== context) readback.unmap();
     }
 
+    if (!point) return NO_GPU_PICK;
     const pixel = this.device.createCommandEncoder();
     pass.encodeSinglePixelPickPass(
       pixel,
       this.pickColorTex1x1.createView(),
       this.pickDepthTex1x1.createView(),
       viewport,
-      cssX,
-      cssY,
+      point.cssX,
+      point.cssY,
     );
     pixel.copyTextureToBuffer(
       { texture: this.pickColorTex1x1 },
@@ -325,7 +342,7 @@ export class GpuR32UintPicker {
     try {
       if (!this.isCurrent(context)) return NO_GPU_PICK;
       const rawPickId = new Uint32Array(this.readbackBuf1x1.getMappedRange(0, 4))[0] ?? 0;
-      return this.finishPick(pass, cssX, cssY, rawPickId, started);
+      return this.finishPick(pass, point, rawPickId);
     } finally {
       this.readbackBuf1x1.unmap();
     }

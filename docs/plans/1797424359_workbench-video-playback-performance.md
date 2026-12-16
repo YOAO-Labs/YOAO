@@ -1,6 +1,6 @@
 # 工作台视频、图片和点云性能优化计划
 
-> 三类媒体均已实现优化。独立浏览器的 4K 组件对照未复现整窗卡死。最近一轮完整基准中，点云、4K 图片增强和密集标注平移达到本机性能预算。1080p 与 4K 视频增强、冷拾取共 3 项仍未达标。硬件与现场的验收边界见[验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)。
+> 三类媒体均已实现优化。独立浏览器的 4K 组件对照未复现整窗卡死。最近一轮完整基准中，点云和 4K 图片增强达标。1080p 与 4K 视频增强、冷拾取、密集标注平移共 4 项仍未达标。独立配对测试中，提前准备完成后的首次拾取 p95 为 0.1 ms。硬件与现场的验收边界见[验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)。
 
 ## 当前判断
 
@@ -59,6 +59,7 @@
 
 - [图片底图](../../apps/web/src/pages/Workbench/engine-gpu/MediaGpuUnderlay.tsx)遇到已知软件 WebGPU 适配器时，使用 WebGL2 和 Konva。把标注更新与底图更新分开，保留缩放、平移、瓦片到达和增强参数变化触发的绘制。设备丢失后拒绝旧会话迟到的结果，在共享运行时重新发布可用设备后恢复。
 - [叠加绘制](../../apps/web/src/pages/Workbench/engine-gpu/VectorMaskGpuPass.ts)按原有图层顺序合并交替出现的填充、描边、框和关键点，遇到掩码时分开提交。同一视口直接读取映射后的[拾取数据](../../apps/web/src/pages/Workbench/engine-gpu/gpuPicker.ts)，失效时解除映射。
+- [悬停拾取](../../apps/web/src/pages/Workbench/stage/image/useImageGpuHover.ts)在选择工具可用且视口稳定 100 ms 后尝试提前准备拾取图。页面隐藏或正在拖动时跳过，底图还在绘制时等待本帧完成。鼠标提前到达时复用进行中的读回，点击仍可同步查找几何。切图、移动视口或移出画布时丢弃过期悬停结果。分别记录准备耗时、准备后的首次查询与强制失效后的冷查询。
 - [瓦片缓存](../../apps/web/src/pages/Workbench/engine-gpu/tileAtlas.ts)按可见瓦片数量扩展，保留设备层数限制和每个纹理阵列 192 MiB 上限。超过容量时继续分批绘制。每个图片底图同时只等待一次 GPU 提交完成，期间发生多次平移时只补画最新位置。换图不等待旧图。
 - **验收**　在同一视口只改变标注 40 次，WebGL2 底图含首次显示只画一次。随后分别平移、更新瓦片，各补画一次。验证设备丢失与恢复、增强失败提示和实际工作台操作。使用密集标注、掩码和带孔多边形验证拾取，密集平移后检查最终画面边界。
 

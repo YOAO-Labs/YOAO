@@ -96,6 +96,7 @@ import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinat
 import { ImageStageAnnotationsLayer } from "./image/ImageStageAnnotationsLayer";
 import { ImageStageOverlayLayer, SamRefineButton } from "./image/ImageStageOverlayLayer";
 import { useImageGpuAnnotationBackend } from "./image/useImageGpuAnnotationBackend";
+import { useImageGpuHover } from "./image/useImageGpuHover";
 import { useImageStageOverviewSource } from "./image/useImageStageOverviewSource";
 import { useImageStagePointerDrag } from "./image/useImageStagePointerDrag";
 import type { Geom, SamCandidateShape } from "./image/imageStageTypes";
@@ -388,12 +389,6 @@ export function ImageStage({
   const objectColorState = useObjectColorMode();
   const [gpuUnderlayPresenting, setGpuUnderlayPresenting] = useState(false);
   const [gpuPickController, setGpuPickController] = useState<GpuStagePickController | null>(null);
-  const [hoveredGpuId, setHoveredGpuId] = useState<string | null>(null);
-  const hoverProbePendingRef = useRef<{ clientX: number; clientY: number; rafId: number | null }>({
-    clientX: 0,
-    clientY: 0,
-    rafId: null,
-  });
   const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
   const effectiveCssImageFilter =
     cssImageFilterOverride !== undefined
@@ -558,21 +553,9 @@ export function ImageStage({
   useEffect(() => {
     setPolygonCursor(null);
     setSnapIndicator(null);
-    setHoveredGpuId(null);
     rightDownRef.current = null;
     closeContextMenu();
   }, [closeContextMenu, imageIdentity]);
-
-  useEffect(
-    () => () => {
-      const pending = hoverProbePendingRef.current;
-      if (pending.rafId !== null) {
-        window.cancelAnimationFrame(pending.rafId);
-        pending.rafId = null;
-      }
-    },
-    [],
-  );
 
   const toImg = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -773,11 +756,21 @@ export function ImageStage({
   });
   const gpuVectorActive = gpuAnnotationBackend === "active" && gpuPickController !== null;
 
-  useEffect(() => {
-    if (!gpuVectorActive || !selectActive) {
-      setHoveredGpuId(null);
-    }
-  }, [gpuVectorActive, selectActive]);
+  const { hoveredGpuId, probeHover, clearHover } = useImageGpuHover(
+    gpuVectorActive &&
+      fitted &&
+      selectActive &&
+      !spacePan &&
+      !drag &&
+      !polygonSlice.session &&
+      !boundaryTrace.trace
+      ? gpuPickController
+      : null,
+    containerRef,
+    imageIdentity,
+    vp,
+    vpSize,
+  );
 
   const customMaskCursorActive =
     tool === "mask" &&
@@ -943,34 +936,7 @@ export function ImageStage({
     } else if (maskCursorVisibleRef.current) {
       updateMaskCursor(null);
     }
-    if (
-      gpuVectorActive &&
-      gpuPickController &&
-      selectActive &&
-      !spacePan &&
-      !drag &&
-      !polygonSlice.session &&
-      !boundaryTrace.trace
-    ) {
-      const pending = hoverProbePendingRef.current;
-      pending.clientX = e.evt.clientX;
-      pending.clientY = e.evt.clientY;
-      if (pending.rafId === null) {
-        pending.rafId = window.requestAnimationFrame(() => {
-          pending.rafId = null;
-          const rect = containerRef.current?.getBoundingClientRect();
-          if (!rect || !gpuPickController) return;
-          void gpuPickController
-            .probeHoverAtClient(pending.clientX, pending.clientY, rect)
-            .then((nextId) => {
-              setHoveredGpuId((prev) => (prev === nextId ? prev : nextId));
-            })
-            .catch(() => undefined);
-        });
-      }
-    } else if (hoveredGpuId !== null) {
-      setHoveredGpuId(null);
-    }
+    probeHover(e.evt.clientX, e.evt.clientY);
   };
 
   const containerCursor =
@@ -1415,7 +1381,7 @@ export function ImageStage({
       onMouseLeave={() => {
         onCursorMove(null);
         setSnapIndicator(null);
-        setHoveredGpuId(null);
+        clearHover();
         updateMaskCursor(null);
       }}
       onContextMenu={handleContextMenu}

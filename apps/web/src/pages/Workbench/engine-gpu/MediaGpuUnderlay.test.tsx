@@ -25,6 +25,7 @@ const gpu = vi.hoisted(() => ({
     fallbackReason: null,
   })),
   webgpuDraw: vi.fn(() => true),
+  prepareViewport: vi.fn(async () => {}),
   setFallbackBackend: vi.fn(),
   recordFrameTelemetry: vi.fn(),
 }));
@@ -38,11 +39,15 @@ vi.mock("./clahePipeline", () => ({
 vi.mock("./VectorMaskGpuPass", () => ({
   VectorMaskGpuPass: class {
     syncScene() {}
+    getSceneRevisionKey() {
+      return 1;
+    }
     dispose() {}
   },
 }));
 vi.mock("./gpuPicker", () => ({
   GpuR32UintPicker: class {
+    prepareViewport = gpu.prepareViewport;
     invalidateHoverCache() {}
     dispose() {}
   },
@@ -77,16 +82,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("leaves the WebGL2 image untouched while Konva edits annotations, but redraws for tiles and view changes", async () => {
-  const props = imageProps();
-  const view = render(<MediaGpuUnderlay {...props} />);
-  expect(await view.findByTestId("workbench-media-gpu-underlay")).toHaveAttribute(
-    "data-gpu-backend",
-    "webgl2-media-fallback",
-  );
-  expect(props.onVectorBackendChange).toHaveBeenLastCalledWith("fallback");
-  expect(props.onPresentingChange).toHaveBeenLastCalledWith(true, "webgl2-media-fallback");
-  const vectors = {
+function vectorInput() {
+  return {
     imgW: 4096,
     imgH: 2160,
     visual: DEFAULT_ANNOTATION_VISUAL,
@@ -97,6 +94,57 @@ it("leaves the WebGL2 image untouched while Konva edits annotations, but redraws
     visibleSortedUserBoxes: [],
     excludedIds: new Set<string>(),
   };
+}
+
+it("waits for a slow first frame and skips canceled hover preparations", async () => {
+  gpu.acquireSession.mockResolvedValueOnce({
+    generation: 2,
+    adapterInfo: { architecture: "ampere" },
+    device,
+  });
+  let finish!: () => void;
+  device.queue.onSubmittedWorkDone.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const publish = vi.fn<NonNullable<MediaGpuUnderlayProps["onPickControllerChange"]>>();
+  const view = render(
+    <MediaGpuUnderlay
+      {...imageProps()}
+      panX={32}
+      vectorSceneInput={vectorInput()}
+      onPickControllerChange={publish}
+    />,
+  );
+  await view.findByTestId("workbench-media-gpu-underlay");
+  const controller = publish.mock.calls[0][0]!;
+  const old = new AbortController();
+  const canceled = controller.prepareHover(old.signal);
+  old.abort();
+  const current = controller.prepareHover(new AbortController().signal);
+  expect(gpu.prepareViewport).not.toHaveBeenCalled();
+  finish();
+  await Promise.all([canceled, current]);
+  expect(gpu.prepareViewport).toHaveBeenCalledOnce();
+  expect(gpu.prepareViewport).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ panX: 32 }),
+  );
+  expect(device.queue.onSubmittedWorkDone).toHaveBeenCalledOnce();
+});
+
+it("leaves the WebGL2 image untouched while Konva edits annotations, but redraws for tiles and view changes", async () => {
+  const props = imageProps();
+  const view = render(<MediaGpuUnderlay {...props} />);
+  expect(await view.findByTestId("workbench-media-gpu-underlay")).toHaveAttribute(
+    "data-gpu-backend",
+    "webgl2-media-fallback",
+  );
+  expect(props.onVectorBackendChange).toHaveBeenLastCalledWith("fallback");
+  expect(props.onPresentingChange).toHaveBeenLastCalledWith(true, "webgl2-media-fallback");
+  const vectors = vectorInput();
   for (let i = 0; i < 40; i++) {
     view.rerender(
       <MediaGpuUnderlay

@@ -207,6 +207,7 @@ function gpuFixture() {
     preferredFormat: "rgba8unorm" as const,
   };
   return {
+    runtime,
     pass: new VectorMaskGpuPass(runtime, session),
     picker: () => new GpuR32UintPicker(runtime, session),
     encoder: () => device.createCommandEncoder(),
@@ -250,6 +251,59 @@ it("rasterizes and reads a pick map in viewport coordinates above the horizontal
   expect((await picker.pickAtScreenPoint(gpu.pass, viewport, x, y)).annotationId).toBe("center");
   expect((await picker.pickAtScreenPoint(gpu.pass, viewport, x, y - 120)).annotationId).toBeNull();
   expect(gpu.submissions).toBe(1);
+  picker.dispose();
+  gpu.pass.dispose();
+});
+
+it("prepares one map without inventing a hover and shares pending work with real pointers", async () => {
+  const gpu = gpuFixture();
+  const picker = gpu.picker();
+  const vectorPacker = new IncrementalVectorScenePacker();
+  const maskPacker = new IncrementalBitMaskPacker();
+  const vectors = vectorPacker.packImageScene({
+    ...scene,
+    visibleSortedUserBoxes: [box("center")],
+  });
+  gpu.pass.syncScene({ masks: null, vectors, imageWidth: scene.imgW, imageHeight: scene.imgH });
+  const click = () =>
+    picker.pickImmediateForPointerEvent({
+      pass: gpu.pass,
+      viewport,
+      cssX: 1189,
+      cssY: 697.5,
+      normX: 0.5,
+      normY: 0.5,
+      imgW: scene.imgW,
+      imgH: scene.imgH,
+      scale: viewport.scale,
+      vectorPacker,
+      maskPacker,
+    });
+  const prepare = () => picker.prepareViewport(gpu.pass, viewport);
+  await prepare();
+  expect(picker.getCachedHoverPick(0, 0)).toBeUndefined();
+  expect(gpu.runtime.getStatus(true).lastPickLatencyMs).toBeNull();
+  expect(click()).toMatchObject({ annotationId: "center", source: "r32uint-gpu" });
+  await prepare();
+  expect(gpu.submissions).toBe(1);
+  picker.invalidateHoverCache();
+  const release = gpu.holdNextReadback();
+  const idle = prepare();
+  const hover = picker.pickAtScreenPoint(gpu.pass, viewport, 1189, 697.5);
+  expect(click()).toMatchObject({ annotationId: "center", source: "packed-table-sync" });
+  release();
+  await idle;
+  expect((await hover).annotationId).toBe("center");
+  expect(gpu.submissions).toBe(2);
+  expect(gpu.runtime.getStatus(true).lastPickLatencyMs).not.toBeNull();
+  picker.invalidateHoverCache();
+  const releaseOld = gpu.holdNextReadback();
+  const stale = prepare();
+  picker.invalidateHoverCache();
+  releaseOld();
+  await stale;
+  expect(gpu.readbacks[gpu.readbacks.length - 1].mapped).toBe(false);
+  expect(click().source).toBe("packed-table-sync");
   picker.dispose();
   gpu.pass.dispose();
 });
