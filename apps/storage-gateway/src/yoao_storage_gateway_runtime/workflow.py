@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from typing import Any, Protocol
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -67,10 +68,6 @@ class SourceStoragePort(Protocol):
     async def verify_staging_upload(self, key: str) -> dict[str, Any] | None: ...
 
     async def verify_legacy_source(self, key: str) -> dict[str, Any] | None: ...
-
-    async def read_staging_image_dimensions(
-        self, key: str, *, if_match: str
-    ) -> tuple[int, int] | None: ...
 
     async def read_legacy_image_dimensions(
         self, key: str, *, if_match: str
@@ -182,7 +179,7 @@ def _failure_evidence(
     )
 
 
-def _upload_original_request(
+def upload_original_request(
     intent: DatasetUploadIntent,
     *,
     actor_id: UUID,
@@ -267,7 +264,7 @@ class UploadWorkflow:
             raise SourceFailure("invalid_response")
         try:
             await self._upload_data.allocate(
-                _upload_original_request(
+                upload_original_request(
                     intent,
                     actor_id=request.actor_id,
                     dataset_id=request.dataset_id,
@@ -291,7 +288,12 @@ class UploadWorkflow:
         except ValidationError:
             raise SourceFailure("invalid_response") from None
 
-    async def complete_upload(self, request: UploadCompleteRequest) -> UploadOutcome:
+    async def complete_upload(
+        self,
+        request: UploadCompleteRequest,
+        *,
+        release_for_transfer: Callable[[], Awaitable[None]] | None = None,
+    ) -> UploadOutcome:
         try:
             intent = await self._upload_data.lock(
                 actor_id=request.actor_id,
@@ -377,7 +379,7 @@ class UploadWorkflow:
         if duplicate.duplicate_of is None:
             try:
                 target = await self._upload_data.allocate(
-                    _upload_original_request(
+                    upload_original_request(
                         intent,
                         actor_id=request.actor_id,
                         dataset_id=request.dataset_id,
@@ -389,6 +391,8 @@ class UploadWorkflow:
                 )
             except ManagedOriginalFailure as exc:
                 raise SourceFailure(_original_failure(exc.code)) from None
+            if release_for_transfer is not None:
+                await release_for_transfer()
             try:
                 operation = await self._upload_data.open_operation(target.creation_id)
             except ManagedOriginalFailure as exc:
@@ -403,7 +407,7 @@ class UploadWorkflow:
                         size_bytes=target.size_bytes,
                         image=intent.file_type == "image",
                     )
-                except SourceFailure as exc:
+                except (SourceFailure, asyncio.CancelledError) as exc:
                     await self._abandon_read_operation(target, operation, exc)
                     raise
                 except Exception as exc:
@@ -432,12 +436,6 @@ class UploadWorkflow:
                     if dimensions is not None:
                         width, height = dimensions
             else:
-                if intent.file_type == "image":
-                    dimensions = await self._storage.read_staging_image_dimensions(
-                        intent.staging_key, if_match=etag
-                    )
-                    if dimensions is not None:
-                        width, height = dimensions
                 try:
                     written = await self._storage.publish_managed_upload(
                         target,
@@ -491,7 +489,7 @@ class UploadWorkflow:
                     raise SourceFailure("storage_unavailable") from None
                 file_size = written.file_size
                 content_hash = written.content_hash
-                if width is None and written.dimensions is not None:
+                if written.dimensions is not None:
                     width, height = written.dimensions
                 object_identity = written.object_identity
                 if intent.file_type == "image" and object_identity is None:

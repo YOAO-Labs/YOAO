@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 825,
+  "operation_count": 826,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -39347,6 +39347,78 @@
       }
     },
     {
+      "name": "POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}",
+      "method": "POST",
+      "path": "/api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}",
+      "operation_id": "upload_parts_api_v1_datasets__dataset_id__items_upload_parts__item_id__post",
+      "summary": "Upload Parts",
+      "description": "Prepare, resume, finish or abort multipart transfer to the reserved staging object.",
+      "tags": [
+        "datasets"
+      ],
+      "status": "covered",
+      "sdk_methods": [
+        "datasets.upload_parts"
+      ],
+      "cli_aliases": [
+        "datasets.upload"
+      ],
+      "parameters": [
+        {
+          "name": "dataset_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Dataset Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "item_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Item Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetUploadPartsResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DatasetUploadPartsRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/datasets/{dataset_id}/items/upload-zip",
       "method": "POST",
       "path": "/api/v1/datasets/{dataset_id}/items/upload-zip",
@@ -64227,24 +64299,44 @@
           "annotation": "Callable[[int, int, str], None] | None",
           "required": false,
           "default": null
+        },
+        {
+          "name": "concurrency",
+          "kind": "keyword_only",
+          "annotation": "int",
+          "required": false,
+          "default": 3
+        },
+        {
+          "name": "checkpoint_dir",
+          "kind": "keyword_only",
+          "annotation": "str | Path | None",
+          "required": false,
+          "default": null
         }
       ],
       "return_type": "list[UploadedItem]",
       "python_only": true,
       "constructed_models": [
         "Path",
+        "SDKError",
         "UploadedItem"
       ],
       "direct_api_operations": [],
       "api_operations": [
         "POST /api/v1/datasets/{dataset_id}/items/upload-complete/{item_id}",
-        "POST /api/v1/datasets/{dataset_id}/items/upload-init"
+        "POST /api/v1/datasets/{dataset_id}/items/upload-init",
+        "POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}"
       ],
       "calls": [
         "datasets.upload_complete",
-        "datasets.upload_init"
+        "datasets.upload_init",
+        "datasets.upload_parts"
       ],
       "external_http": true,
+      "constraints": [
+        "Active account and datasets:write. Transfers up to 3 files or parts concurrently by default (1–8), publishes in input order and retries only 409 dataset_busy up to five times per stage. Set checkpoint_dir for resumable files of at least 32 MiB. Retry only unfinished files."
+      ],
       "cli_aliases": [
         "datasets.upload"
       ],
@@ -64298,6 +64390,70 @@
       "external_http": false,
       "constraints": [
         "Active account and datasets:write. Reserves a staged upload without creating an Item or Task. Reuse a saved UUID for uncertain pending initialization; a completed intent cannot issue another PUT URL. No automatic retry."
+      ]
+    },
+    {
+      "name": "datasets.upload_parts",
+      "module": "yoao.client",
+      "class": "Datasets",
+      "method": "upload_parts",
+      "parameters": [
+        {
+          "name": "dataset_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "item_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "action",
+          "kind": "keyword_only",
+          "annotation": "Literal['prepare', 'finish', 'abort']",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "size_bytes",
+          "kind": "keyword_only",
+          "annotation": "int",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "sha256",
+          "kind": "keyword_only",
+          "annotation": "Sequence[str]",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "upload_id",
+          "kind": "keyword_only",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        }
+      ],
+      "return_type": "DatasetUploadPartsResult",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}"
+      ],
+      "api_operations": [
+        "POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}"
+      ],
+      "calls": [],
+      "external_http": false,
+      "constraints": [
+        "Active account and datasets:write. Prepare, resume, finish or abort 8 MiB parts against an existing upload reservation. Supply the same size and ordered SHA-256 digests with the opaque upload_id. Finish still requires upload_complete. No automatic retry."
       ]
     },
     {
@@ -89389,6 +89545,28 @@
           "default": false,
           "type": "bool",
           "description": "按 ZIP 整包上传 (后端解压入库)"
+        },
+        {
+          "name": "concurrency",
+          "kind": "option",
+          "options": [
+            "--concurrency"
+          ],
+          "required": false,
+          "default": 3,
+          "type": "int",
+          "description": "文件和分片共享的并发传输数"
+        },
+        {
+          "name": "checkpoint_dir",
+          "kind": "option",
+          "options": [
+            "--checkpoint-dir"
+          ],
+          "required": false,
+          "default": null,
+          "type": "Path | None",
+          "description": "保存大文件断点，重新上传未完成的文件可续传"
         },
         {
           "name": "idempotency_key",

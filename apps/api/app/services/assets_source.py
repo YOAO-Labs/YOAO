@@ -231,6 +231,7 @@ def _managed_client(storage: StorageService):
 
     return StorageService(
         client_config=Config(
+            signature_version="s3v4",
             connect_timeout=2,
             read_timeout=300,
             retries={"total_max_attempts": 1, "mode": "standard"},
@@ -268,11 +269,6 @@ class _LocalStoragePort:
             return await asyncio.to_thread(self._storage.verify_upload, key, bucket)
         except (ClientError, BotoCoreError, OSError) as exc:
             raise SourceFailure("storage_unavailable") from exc
-
-    async def read_staging_image_dimensions(
-        self, key: str, *, if_match: str
-    ) -> tuple[int, int] | None:
-        return await self._dimensions(key, self._storage.import_bucket, if_match)
 
     async def read_legacy_image_dimensions(
         self, key: str, *, if_match: str
@@ -471,6 +467,7 @@ class AssetsSourceGateway:
     async def init_upload(self, request: UploadInitRequest) -> UploadInitResult:
         try:
             await managed_original_creation.bootstrap(self._db)
+            await DatasetUploadData(self._db).queue_write(request.dataset_id)
             result = await self._local_workflow().init_upload(request)
         except SourceFailure as exc:
             _raise_failure(exc, operation="upload-init")
@@ -486,9 +483,59 @@ class AssetsSourceGateway:
             _raise_failure(SourceFailure("invalid_response"), operation="upload-init")
         return result
 
+    async def multipart_intent(self, *, actor_id, dataset_id, item_id):
+        from yoao_storage_gateway.managed_original_contract import (
+            ManagedOriginalFailure,
+        )
+        from yoao_storage_gateway_runtime.workflow import upload_original_request
+
+        uploads = DatasetUploadData(self._db)
+        await uploads.queue_write(dataset_id)
+        try:
+            intent = await uploads.lock(
+                actor_id=actor_id, dataset_id=dataset_id, item_id=item_id
+            )
+            if intent.state == "pending":
+                target = await uploads.allocate(
+                    upload_original_request(
+                        intent,
+                        actor_id=actor_id,
+                        dataset_id=dataset_id,
+                        item_id=item_id,
+                        staging_key=intent.staging_key,
+                    )
+                )
+                if (
+                    target.staging is None
+                    or target.staging.key != intent.staging_key
+                    or target.staging.bucket != self._storage.import_bucket
+                ):
+                    raise SourceFailure("source_changed")
+        except DatasetUploadFailure as exc:
+            _raise_failure(SourceFailure(exc.code), operation="upload-parts")
+        except SourceFailure as exc:
+            _raise_failure(exc, operation="upload-parts")
+        except (ManagedOriginalFailure, SQLAlchemyError, ValueError) as exc:
+            raise self._unavailable() from exc
+        return intent
+
+    async def upload_parts(self, intent, data):
+        from app.services.dataset_multipart import transfer_parts
+
+        client = _managed_client(self._storage)
+        try:
+            return await transfer_parts(
+                client, self._storage.import_bucket, intent, data
+            )
+        finally:
+            client.close()
+
     async def complete_upload(self, request: UploadCompleteRequest) -> UploadOutcome:
         try:
-            result = await self._local_workflow().complete_upload(request)
+            await DatasetUploadData(self._db).queue_write(request.dataset_id)
+            result = await self._local_workflow().complete_upload(
+                request, release_for_transfer=self._db.commit
+            )
         except SourceFailure as exc:
             _raise_failure(exc, operation="upload-complete")
         except SQLAlchemyError as exc:
