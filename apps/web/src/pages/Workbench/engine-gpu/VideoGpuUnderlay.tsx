@@ -78,6 +78,76 @@ function resolveDpr(dprOverride: number | undefined): number {
   );
 }
 
+function isSameStringSet(
+  a: ReadonlySet<string> | undefined,
+  b: ReadonlySet<string> | undefined,
+): boolean {
+  if (a === b) return true;
+  if ((a?.size ?? 0) === 0 && (b?.size ?? 0) === 0) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function isSameEmptyableArray<T>(
+  a: readonly T[] | undefined,
+  b: readonly T[] | undefined,
+): boolean {
+  return a === b || ((a?.length ?? 0) === 0 && (b?.length ?? 0) === 0);
+}
+
+function isSameVideoVectorInput(
+  a: VideoGpuVectorOverlayInput | null,
+  b: VideoGpuVectorOverlayInput | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.imgW === b.imgW &&
+    a.imgH === b.imgH &&
+    a.visual === b.visual &&
+    a.keypointSchema === b.keypointSchema &&
+    a.occludedDotFillHex === b.occludedDotFillHex &&
+    a.ghost === b.ghost &&
+    isSameEmptyableArray(a.entries, b.entries) &&
+    isSameEmptyableArray(a.previews, b.previews) &&
+    isSameEmptyableArray(a.carryOverGhosts, b.carryOverGhosts) &&
+    isSameStringSet(a.excludedIds, b.excludedIds)
+  );
+}
+
+function isSameVideoMaskInput(
+  a: VideoGpuMaskOverlayInput | null,
+  b: VideoGpuMaskOverlayInput | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.imgW === b.imgW &&
+    a.imgH === b.imgH &&
+    a.visual === b.visual &&
+    a.fadedOpacity === b.fadedOpacity &&
+    a.objectColorState.mode === b.objectColorState.mode &&
+    a.objectColorState.seed === b.objectColorState.seed &&
+    isSameEmptyableArray(a.aiBoxes, b.aiBoxes) &&
+    isSameStringSet(a.fadedAiIds, b.fadedAiIds) &&
+    a.visibleUserBoxById === b.visibleUserBoxById &&
+    isSameEmptyableArray(a.predictionMaskRecords, b.predictionMaskRecords) &&
+    isSameEmptyableArray(a.annotationMaskRecords, b.annotationMaskRecords) &&
+    isSameEmptyableArray(a.videoMaskRecords, b.videoMaskRecords) &&
+    a.maskColorById === b.maskColorById &&
+    isSameEmptyableArray(a.tiledEditorTiles, b.tiledEditorTiles) &&
+    a.tiledEditorColor?.[0] === b.tiledEditorColor?.[0] &&
+    a.tiledEditorColor?.[1] === b.tiledEditorColor?.[1] &&
+    a.tiledEditorColor?.[2] === b.tiledEditorColor?.[2] &&
+    a.tiledEditorOpacity === b.tiledEditorOpacity &&
+    isSameEmptyableArray(a.compareTiles, b.compareTiles) &&
+    isSameStringSet(a.excludedIds, b.excludedIds)
+  );
+}
+
 export function VideoGpuUnderlay({
   gpuSinkScopeKey,
   sourceIdentity,
@@ -112,6 +182,7 @@ export function VideoGpuUnderlay({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const failedWebGpuGenerationRef = useRef<number | null>(null);
   const failedPlaybackFrame = useRef(false);
+  const pendingPlaybackRafRef = useRef<number | null>(null);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
@@ -131,6 +202,19 @@ export function VideoGpuUnderlay({
   const onFramePresentedRef = useRef(onFramePresented);
   onFramePresentedRef.current = onFramePresented;
 
+  const needsGpuOverlay =
+    mode.kind === "webgpu" &&
+    Boolean(
+      videoVectorInput?.entries.length ||
+      videoVectorInput?.previews.length ||
+      videoVectorInput?.ghost ||
+      videoVectorInput?.carryOverGhosts?.length ||
+      videoMaskInput?.videoMaskRecords?.length ||
+      videoMaskInput?.compareTiles?.length,
+    );
+  const playbackVectors = needsGpuOverlay ? videoVectorInput : null;
+  const playbackMasks = needsGpuOverlay ? videoMaskInput : null;
+
   const renderState = {
     sourceIdentity,
     frameIndex,
@@ -145,12 +229,25 @@ export function VideoGpuUnderlay({
     imageHeight,
     imageSmoothingEnabled,
     mediaEnhance,
+    needsEnhancement,
+    needsGpuOverlay,
     videoVectorInput,
     videoMaskInput,
+    playbackVectors,
+    playbackMasks,
+    mode,
     dprOverride,
   };
   const latestRenderStateRef = useRef(renderState);
   latestRenderStateRef.current = renderState;
+
+  const cancelPendingPlaybackRaf = useCallback(() => {
+    const rafId = pendingPlaybackRafRef.current;
+    if (rafId !== null) {
+      pendingPlaybackRafRef.current = null;
+      window.cancelAnimationFrame(rafId);
+    }
+  }, []);
 
   const syncOverlayForFrame = useCallback(
     (
@@ -176,7 +273,7 @@ export function VideoGpuUnderlay({
         vectorPackerRef.current = new IncrementalVectorScenePacker();
       }
       const maskUnchanged =
-        maskInput === lastVideoMaskInputRef.current &&
+        isSameVideoMaskInput(maskInput, lastVideoMaskInputRef.current) &&
         (maskInput === null || latestPackedVideoMasksRef.current !== null);
       const packedMasks = maskUnchanged
         ? latestPackedVideoMasksRef.current
@@ -191,7 +288,7 @@ export function VideoGpuUnderlay({
 
       const nextVideoVecStartRank = packedMasks?.nextDrawRank ?? 0;
       const vecUnchanged =
-        vecInput === lastVideoVecInputRef.current &&
+        isSameVideoVectorInput(vecInput, lastVideoVecInputRef.current) &&
         nextVideoVecStartRank === lastVideoVecStartRankRef.current &&
         (vecInput === null || latestPackedVideoVecsRef.current !== null);
       const packedVectors = vecUnchanged
@@ -368,6 +465,7 @@ export function VideoGpuUnderlay({
     }
 
     return () => {
+      cancelPendingPlaybackRaf();
       unregisterSink?.();
       updatePresenting("none");
       vectorMaskPassRef.current?.dispose();
@@ -377,40 +475,50 @@ export function VideoGpuUnderlay({
       webgl2RendererRef.current?.dispose();
       webgl2RendererRef.current = null;
     };
-  }, [mode, runtime, sourceIdentity, syncOverlayForFrame, gpuSinkScopeKey, updatePresenting]);
-
-  const needsGpuOverlay =
-    mode.kind === "webgpu" &&
-    Boolean(
-      videoVectorInput?.entries.length ||
-      videoVectorInput?.previews.length ||
-      videoVectorInput?.ghost ||
-      videoVectorInput?.carryOverGhosts?.length ||
-      videoMaskInput?.videoMaskRecords?.length ||
-      videoMaskInput?.compareTiles?.length,
-    );
-  const playbackVectors = needsGpuOverlay ? videoVectorInput : null;
-  const playbackMasks = needsGpuOverlay ? videoMaskInput : null;
+  }, [
+    cancelPendingPlaybackRaf,
+    mode,
+    runtime,
+    sourceIdentity,
+    syncOverlayForFrame,
+    gpuSinkScopeKey,
+    updatePresenting,
+  ]);
 
   useLayoutEffect(() => {
     failedPlaybackFrame.current = false;
     if (!isPlaybackActive) return;
     getVideoFrameGpuSink(gpuSinkScopeKey)?.invalidateFrame();
-    updatePresenting("none");
-  }, [isPlaybackActive, gpuSinkScopeKey, sourceIdentity, mode, updatePresenting]);
+  }, [isPlaybackActive, gpuSinkScopeKey, sourceIdentity, mode]);
 
   useLayoutEffect(() => {
-    if (!isPlaybackActive) return;
+    if (!isPlaybackActive) {
+      cancelPendingPlaybackRaf();
+      return;
+    }
     if (!needsEnhancement && !needsGpuOverlay) {
+      cancelPendingPlaybackRaf();
       failedPlaybackFrame.current = false;
       updatePresenting("none");
       return;
     }
-    if (mode.kind !== "webgpu" && mode.kind !== "webgl2") return;
-    const webgpu = webgpuRendererRef.current;
-    const webgl2 = webgl2RendererRef.current;
-    const rafId = window.requestAnimationFrame(() => {
+    if (mode.kind !== "webgpu" && mode.kind !== "webgl2") {
+      cancelPendingPlaybackRaf();
+      return;
+    }
+    if (pendingPlaybackRafRef.current !== null) return;
+    pendingPlaybackRafRef.current = window.requestAnimationFrame(() => {
+      pendingPlaybackRafRef.current = null;
       const cur = latestRenderStateRef.current;
+      if (!cur.isPlaybackActive) return;
+      if (!cur.needsEnhancement && !cur.needsGpuOverlay) {
+        failedPlaybackFrame.current = false;
+        updatePresenting("none");
+        return;
+      }
+      if (cur.mode.kind !== "webgpu" && cur.mode.kind !== "webgl2") return;
+      const webgpu = webgpuRendererRef.current;
+      const webgl2 = webgl2RendererRef.current;
       const vid = cur.videoEl;
       let presentation: VideoGpuPresentation = "none";
       if (
@@ -434,10 +542,10 @@ export function VideoGpuUnderlay({
           const overlay = syncOverlayForFrame(
             cur.imageWidth,
             cur.imageHeight,
-            playbackVectors,
-            playbackMasks,
+            cur.playbackVectors,
+            cur.playbackMasks,
           );
-          if (!needsEnhancement && overlay) {
+          if (!cur.needsEnhancement && overlay) {
             if (webgpu.renderFrame({ overlayOnly: true, viewport, vectorMaskOverlay: overlay })) {
               presentation = "webgpu-overlay";
             }
@@ -483,9 +591,9 @@ export function VideoGpuUnderlay({
           }
         }
         if (presentation === "none" && failedPlaybackFrame.current) {
-          if (mode.kind === "webgpu") {
-            failedWebGpuGenerationRef.current = mode.session.generation;
-            setMode({ kind: "webgl2", generation: mode.session.generation });
+          if (cur.mode.kind === "webgpu") {
+            failedWebGpuGenerationRef.current = cur.mode.session.generation;
+            setMode({ kind: "webgl2", generation: cur.mode.session.generation });
           } else {
             runtime.setFallbackBackend("legacy-canvas2d");
             setMode({ kind: "disabled" });
@@ -495,8 +603,8 @@ export function VideoGpuUnderlay({
       }
       updatePresenting(presentation);
     });
-    return () => window.cancelAnimationFrame(rafId);
   }, [
+    cancelPendingPlaybackRaf,
     isPlaybackActive,
     needsEnhancement,
     needsGpuOverlay,

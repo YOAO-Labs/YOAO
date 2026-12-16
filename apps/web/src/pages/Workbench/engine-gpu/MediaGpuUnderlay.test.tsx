@@ -25,6 +25,7 @@ const gpu = vi.hoisted(() => ({
     fallbackReason: null,
   })),
   webgpuDraw: vi.fn(() => true),
+  syncScene: vi.fn(),
   prepareViewport: vi.fn(async () => {}),
   setFallbackBackend: vi.fn(),
   recordFrameTelemetry: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock("./clahePipeline", () => ({
 }));
 vi.mock("./VectorMaskGpuPass", () => ({
   VectorMaskGpuPass: class {
-    syncScene() {}
+    syncScene = gpu.syncScene;
     getSceneRevisionKey() {
       return 1;
     }
@@ -236,4 +237,58 @@ it("releases the failed layer and shows the enhancement warning without changing
   expect(view.queryByTestId("workbench-media-gpu-underlay")).toBeNull();
   view.rerender(<MediaGpuUnderlay {...props} />);
   expect(view.queryByRole("status")).toBeNull();
+});
+
+it("skips scene repack during pans when vectorSceneInput wrapper is recreated with equal fields", async () => {
+  gpu.acquireSession.mockResolvedValueOnce({
+    generation: 5,
+    adapterInfo: { architecture: "ampere" },
+    device,
+  });
+  const baseProps = imageProps();
+  const shapes = [
+    {
+      id: "b1",
+      cls: "car",
+      source: "manual" as const,
+      conf: 1,
+      x: 0.1,
+      y: 0.1,
+      w: 0.2,
+      h: 0.2,
+      zOrder: 0,
+    },
+  ];
+  const makeInput = () => ({
+    ...vectorInput(),
+    visibleSortedUserBoxes: shapes,
+    excludedIds: new Set<string>(),
+    objectColorState: { mode: "class" as const, seed: 1 },
+  });
+  const publish = vi.fn<NonNullable<MediaGpuUnderlayProps["onPickControllerChange"]>>();
+  const view = render(
+    <MediaGpuUnderlay
+      {...baseProps}
+      vectorSceneInput={makeInput()}
+      onPickControllerChange={publish}
+    />,
+  );
+  await view.findByTestId("workbench-media-gpu-underlay");
+  expect(gpu.syncScene).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+
+  for (let panX = 10; panX <= 40; panX += 10) {
+    await act(async () => {
+      view.rerender(
+        <MediaGpuUnderlay
+          {...baseProps}
+          panX={panX}
+          vectorSceneInput={makeInput()}
+          onPickControllerChange={publish}
+        />,
+      );
+    });
+  }
+  expect(gpu.syncScene).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
 });

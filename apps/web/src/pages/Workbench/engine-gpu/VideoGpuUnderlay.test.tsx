@@ -517,4 +517,42 @@ describe("GPU video presentation", () => {
       | undefined;
     expect(lastCall?.externalVideo?.retainFrame).toBeUndefined();
   });
+
+  it("keeps enhanced video visible across pause to resume and reuses pending playback rAF", async () => {
+    const cancelSpy = vi.fn((id: number) => rafs.delete(id));
+    vi.stubGlobal("cancelAnimationFrame", cancelSpy);
+    const onPresentingChange = vi.fn();
+    const base = props({ isPlaybackActive: false, onPresentingChange });
+    const video = base.videoEl!;
+    video.currentTime = 1.0;
+    const enhanced = {
+      ...base,
+      mediaEnhance: { ...base.mediaEnhance, gamma: 1.5 },
+      getPausedNativeFrame: () => ({
+        frameIndex: 27,
+        mediaTime: 1.0,
+        video,
+        ownerEpoch: 1,
+      }),
+    };
+    const view = render(<VideoGpuUnderlay {...enhanced} />);
+    const canvas = await view.findByTestId("workbench-video-gpu-underlay");
+    expect(canvas).toBeVisible();
+    expect(onPresentingChange).toHaveBeenLastCalledWith("webgpu");
+
+    onPresentingChange.mockClear();
+    cancelSpy.mockClear();
+    view.rerender(<VideoGpuUnderlay {...enhanced} isPlaybackActive={true} frameIndex={28} />);
+    expect(canvas).toBeVisible();
+    expect(onPresentingChange).not.toHaveBeenCalledWith("none");
+    expect(rafs.size).toBe(1);
+
+    view.rerender(<VideoGpuUnderlay {...enhanced} isPlaybackActive={true} frameIndex={29} />);
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(rafs.size).toBe(1);
+
+    stepPlayback();
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo?.frameToken).toBe("live:29");
+    expect(canvas).toBeVisible();
+  });
 });

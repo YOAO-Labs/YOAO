@@ -292,6 +292,18 @@ Chrome 159.0.8154.58、硬件 WebGPU、完整夹具、5 轮，10 项正确性检
 - **25k 图片组件实机交互（RTX 4060）**：60 Hz 下平移 rAF `16.7 / 16.8 ms`，165 Hz 下中位数 `6.1 ms`；平移 40 次至 `panX=120` 后立即冷悬停孔洞下层命中 `hole-underlay`（`3.6–4.2 ms`），`prepareHover` 后热悬停 `hero-holed`（`0.0–0.2 ms`），同步点击命中 `hole-underlay`，边界像素与卸载显存释放正常。
 - **仍待用户确认的边界**：本轮使用独立临时配置与匿名 4K 合成素材，尚未在用户日常 Chrome 配置及真实业务项目（含后端代理、真实登录会话）中复测；RTX 4060 在 60 Hz 外接屏开启 Gamma+CLAHE 时出现 23/105 丢帧（165 Hz 内屏为 0/105），与 Linux 无头/桌面均未启用硬件视频解码（`hardwareVideoDecodeAdvertised: false`）有关。
 
+### 高收益专项优化与 `172.26.1.17` 复测（WebGL2 回退、恢复无闪烁、25k 防误重打包与 30 Hz 帧视图）
+
+- **四项改动**：
+  1. `WebGl2ClaheFallbackRenderer`（`webgl2ClaheFallback.ts`）：无瓦片单源场景绕过全分辨率 `stage2dCanvas`，在片元着色器中直接按视口变换采样 `uSourceTex`（全路径取消 `UNPACK_FLIP_Y_WEBGL = 1`）；不可变 `ImageBitmap` / `HTMLImageElement` 跨平移/缩放/调参仅上传一次，并在视口与 CLAHE 参数未变时复用 CDF；动态非视频画布与 `cdfTex`/`lutTex`/`viewportTex` 复用显存走 `texSubImage2D`。在 Intel Mesa OpenGL 4.6 实机微基准中，发现 `<video>` 调 `texSubImage2D` 会退化为 `78.2 / 82.2 ms` 软读回，而 `UNPACK_PREMULTIPLY_ALPHA_WEBGL = 0` 搭配 `texImage2D` 仅需 `0.3 / 0.6 ms`，据此将视频源锁定为 `texImage2D` 零预乘快路径并写入单测回归锁。
+  2. `VideoGpuUnderlay`（`VideoGpuUnderlay.tsx`）：增强或 GPU 叠加层激活时，暂停切回播放不再先置 `updatePresenting("none")` 暴露 1 帧未增强原片；复用持久化 `pendingPlaybackRafRef` 合并高频帧/视口更新，减少 `cancelAnimationFrame` 抖动，同时增加叠加输入浅相等守卫。
+  3. `MediaGpuUnderlay`（`MediaGpuUnderlay.tsx`）：为 `vectorSceneInput` / `maskSceneInput` 增加字段级浅相等检查，避免外层包装对象重建在平移期间误触发 2.5 万图形 CPU 重打包与 `pickController` 清空；GPU 围栏完成后直接调用 `paintCurrentFrameRef` 补画最新视口，省去一次 `setDrawRevision` React 重渲染往返。
+  4. 视频 30 Hz 播放主线程（`videoFrameViews.ts`、`VideoKonvaStage.tsx`）：`deriveVideoFrameViews` 以 `WeakMap` 按 `annotations` 缓存分类型轨迹数组与 `deriveTrackNumber` 排序结果，并以 `entryIds` 集合替代 O(N²) `entries.some(...)`；`VideoKonvaStage` 新增按 `annotations` 记忆化的 `annotationById` 与 `maskAnnotations`，消除每帧 `frameCategories` 的 O(N²) `annotations.find(...)`、空掩码 `maskLabels` 的 `new Map(...)` 分配与无预测时 `frameAiBoxes` 的重复映射。
+- **`172.26.1.17` 60 Hz 外屏（`HDMI-1-0`）实机复测**：使用独立 Chrome 159、同款 4K 30 fps H.264 匿名流、40 条轨迹、60 块 4K 瓦片 + 25,000 标注（每帧重建外层 `vectorSceneInput` 对象）及 4K 单图 `ImageBitmap`，零控制台/页面错误，卸载后显存归 `0 B`（测试期间 `eDP-1` 处于桌面息屏节能态，故本组有效 60 Hz 实测取自唤醒的 `HDMI-1-0`）：
+  - **Intel 默认 Chrome（`webgl2-media-fallback`）**：4K 仅 Gamma 1.5 播放达到满帧 `rAF 16.7 / 16.7 ms`（`0` 个 `>=50 ms` 长任务、`105/105` 渲染、暂停响应 `32.5 / 33.4 ms`、恢复闪烁 `0/5`）；4K Gamma + CLAHE 8×8 播放由误走 `texSubImage2D` 时的 `rAF 100 / 116.7 ms`（74 长任务、36 渲染）恢复并提速至 `rAF 16.7 / 33.4 ms`（2 长任务、`105/105` 渲染、暂停 `34.0 / 58.7 ms`、恢复闪烁 `0/5`），真实桌面截屏确认增强画质与方向完全正常；4K 单图 `ImageBitmap` 方向与越界透明像素核验全过（`top=[255,47,47,255]`、`bottom=[47,255,89,255]`、`outside=[0,0,0,0]`），连续调 Gamma 与平移均为满帧 `16.7 / 16.8 ms`。
+  - **RTX 4060 Vulkan WebGPU**：4K 普通播放 `webgpu-overlay` 丢帧 `0/105`（`rAF 16.7 / 16.7 ms`、`0` 长任务、显存 `540 KiB`）；Gamma+CLAHE 播放 `webgpu` `rAF 16.7 / 16.8 ms`（`0` 长任务、显存 `4.04 MiB`、恢复闪烁 `0/5`）；2.5 万标注在每帧重建外层包装对象的压力平移下稳锁 `rAF 16.7 / 16.7 ms`，平移后冷拾取孔洞下层 `hole-underlay` `3.7 ms`、预热后热拾取 `hero-holed` `0.2 ms`、同步点击 `hole-underlay`、边界像素 `alpha@118=0 / alpha@124=255`。
+- **本地验证**：`pnpm --filter web test src/pages/Workbench/engine-gpu/ src/pages/Workbench/stage/videoFrameViews.test.ts src/pages/Workbench/stage/VideoTrackPanel.test.tsx src/pages/Workbench/stage/VideoStageCommentBadges.test.tsx` 共 11 个文件 118 个用例全过；`pnpm --filter web typecheck` 与改动文件 `eslint` 零错误零警告。
+
 ## 后续记录字段
 
 每次记录提交、构建类型、浏览器版本、来源类别、安全上下文、屏幕与视口、素材与轨迹数、缓存状态、有效开关和增强参数。附上实际后端、适配器与解码证据、媒体请求与缓冲、视频丢帧、主线程长任务、点击响应、底图提交次数、异常和回退原因。对照不完整时说明缺失项。
