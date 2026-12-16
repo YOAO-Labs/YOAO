@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
 from uuid import UUID, uuid4
 
+from httpx import ConnectError, ConnectTimeout
+
 from yoao._dataset_uploads import Transfer, submit_stage, upload_batch
 from yoao._http import HttpTransport, _drop_none, _idempotency_headers
 from yoao.batch_operation_models import (
@@ -29,6 +31,7 @@ from yoao.batch_operation_models import (
 from yoao.config import load_config
 from yoao.data_manager import DataManager
 from yoao.errors import (
+    APIStatusError,
     ConflictError,
     SDKError,
     InstallError,
@@ -783,7 +786,17 @@ class Datasets:
                 transfer.save()
 
             if not state.ready:
-                prepared = parts(transfer, "prepare")
+                try:
+                    prepared = parts(transfer, "prepare")
+                except APIStatusError as exc:
+                    if (
+                        transfer.checkpoint is not None
+                        and exc.status_code == 410
+                        and isinstance(exc.detail, dict)
+                        and exc.detail.get("code") == "upload_parts_expired"
+                    ):
+                        transfer.checkpoint.unlink(missing_ok=True)
+                    raise
                 indices = [part.number for part in prepared.parts]
                 if (
                     (prepared.ready and indices)
@@ -804,7 +817,7 @@ class Datasets:
             state = transfer.state
             try:
                 transfer.wait()
-            except (SDKError, OSError) as failed:
+            except (SDKError, OSError, ConnectError, ConnectTimeout) as failed:
                 if state.upload_id and transfer.checkpoint is None:
                     try:
                         parts(transfer, "abort")

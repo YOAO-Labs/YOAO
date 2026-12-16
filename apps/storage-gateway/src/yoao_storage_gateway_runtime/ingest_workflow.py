@@ -327,10 +327,7 @@ class IngestWorkflow:
                     command.operation_id,
                     exc.code,
                 )
-                if (
-                    written_receipt is None
-                    and getattr(exc, "physical_receipt", None) is None
-                ):
+                if operation is None:
                     return _failed_completion(entry, "storage_write_failed"), None
 
             if isinstance(exc, IngestEntryFailure):

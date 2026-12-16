@@ -150,6 +150,7 @@ watched_tags = ["*"]
 "POST /api/v1/datasets/{dataset_id}/items/scan" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/items/upload-complete/{item_id}" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/items/upload-init" = { status = "covered" }
+"POST /api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/items/upload-zip" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/link" = { status = "covered" }
 "POST /api/v1/datasets/{dataset_id}/scenes/backfill" = { status = "covered" }

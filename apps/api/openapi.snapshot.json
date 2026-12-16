@@ -15994,6 +15994,24 @@
         "title": "DatasetOut",
         "type": "object"
       },
+      "DatasetPartUrl": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url"
+        ],
+        "title": "DatasetPartUrl",
+        "type": "object"
+      },
       "DatasetProjectUsage": {
         "properties": {
           "can_manage": {
@@ -17961,6 +17979,82 @@
           "expires_in"
         ],
         "title": "DatasetUploadInitResponse",
+        "type": "object"
+      },
+      "DatasetUploadPartsRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "prepare",
+              "finish",
+              "abort"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase SHA-256 digests for consecutive 8 MiB parts.",
+            "items": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 640,
+            "minItems": 1,
+            "title": "Sha256",
+            "type": "array"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 5368709120.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          }
+        },
+        "required": [
+          "action",
+          "size_bytes",
+          "sha256"
+        ],
+        "title": "DatasetUploadPartsRequest",
+        "type": "object"
+      },
+      "DatasetUploadPartsResponse": {
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetPartUrl"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "upload_id": {
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload_id",
+          "parts",
+          "ready"
+        ],
+        "title": "DatasetUploadPartsResponse",
         "type": "object"
       },
       "DatasetWorkbench": {
@@ -92005,6 +92099,75 @@
           }
         ],
         "summary": "Upload Init",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/items/upload-parts/{item_id}": {
+      "post": {
+        "description": "Prepare, resume, finish or abort multipart transfer to the reserved staging object.",
+        "operationId": "upload_parts_api_v1_datasets__dataset_id__items_upload_parts__item_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetUploadPartsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetUploadPartsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Parts",
         "tags": [
           "datasets"
         ]

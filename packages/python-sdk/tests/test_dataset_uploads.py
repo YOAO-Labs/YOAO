@@ -474,3 +474,32 @@ def test_reject_inconsistent_part_list_before_put(parts, client, respx_mock, res
     with pytest.raises(SDKError, match="无效的分片列表"):
         client.datasets.upload_files(DATASET, [path])
     assert [c.request.method for c in respx_mock.calls] == ["POST", "POST"]
+
+
+def test_expired_multipart_does_not_pin_the_next_attempt(parts, client, respx_mock):
+    path, directory, init, control = parts
+    expired = httpx.Response(410, json={"detail": {"code": "upload_parts_expired"}})
+    control.mock(side_effect=[multipart(1), expired, multipart(ready=True)])
+    respx_mock.put("https://storage.test/part/1?signed=secret").respond(503)
+    respx_mock.post(f"{ROUTE}/upload-complete/{ITEM}").mock(return_value=completed())
+    for status in (503, 410):
+        with pytest.raises(APIStatusError) as error:
+            client.datasets.upload_files(DATASET, [path], checkpoint_dir=directory)
+        assert error.value.status_code == status
+    assert not list(directory.iterdir())
+    client.datasets.upload_files(DATASET, [path], checkpoint_dir=directory)
+    assert init.call_count == 2
+
+
+def test_connection_failure_aborts_unresumable_transfer(parts, client, respx_mock):
+    path, _, _, control = parts
+    control.mock(side_effect=[multipart(1), multipart()])
+    respx_mock.put("https://storage.test/part/1?signed=secret").mock(
+        side_effect=httpx.ConnectTimeout("not connected")
+    )
+    with pytest.raises(httpx.ConnectTimeout):
+        client.datasets.upload_files(DATASET, [path])
+    assert [json.loads(c.request.content)["action"] for c in control.calls] == [
+        "prepare",
+        "abort",
+    ]

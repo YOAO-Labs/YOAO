@@ -260,3 +260,23 @@ async def test_transaction_failure_cancels_in_flight_members_and_keeps_error_cod
     assert "a" in data.failed
     assert not storage.active
     assert storage.streams["a"].closed
+
+
+async def test_rejected_preparation_closes_its_own_permit_only():
+    from yoao_storage_gateway.managed_original_contract import ManagedOriginalFailure
+
+    class Refused(_Data):
+        async def original_prepared(self, key, prepared):
+            if key == "b":
+                raise ManagedOriginalFailure("creation_budget_exceeded")
+            await super().original_prepared(key, prepared)
+
+    data, storage = Refused(), _Storage()
+    storage.release.set()
+    workflow = IngestWorkflow(data=data, storage=storage, image_admission=None)
+    with pytest.raises(IngestFailure, match="access_revoked"):
+        await asyncio.wait_for(workflow.upload_zip(data.command, _archive()), timeout=3)
+    assert set(data.failed) == {"b"}
+    assert data.failed["b"]["physical_outcome"] == "not_written"
+    assert ("b", "error") in data.staged
+    assert ("c", "close") in data.calls
