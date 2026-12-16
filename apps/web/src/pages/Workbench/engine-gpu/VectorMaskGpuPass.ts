@@ -948,11 +948,11 @@ export class VectorMaskGpuPass {
     encoder: GPUCommandEncoder,
     targetView: GPUTextureView,
     viewport: GpuViewportTransform,
-    useRgba8Format = false,
+    { useRgba8Format = false, clear = false }: { useRgba8Format?: boolean; clear?: boolean } = {},
   ): void {
     if (this.disposed) return;
     this.lastViewport = viewport;
-    if (!this.hasDrawablePrimitives()) return;
+    if (!this.hasDrawablePrimitives() && !clear) return;
     const { canvasWidth, canvasHeight, dpr, panX, panY, scale } = viewport;
     this.colorVpUniform.write({
       canvasSize: d.vec2f(
@@ -968,7 +968,14 @@ export class VectorMaskGpuPass {
       maxDrawRank: this.maxDrawRank,
     });
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: targetView, loadOp: "load", storeOp: "store" }],
+      colorAttachments: [
+        {
+          view: targetView,
+          loadOp: clear ? "clear" : "load",
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          storeOp: "store",
+        },
+      ],
     });
     const format = useRgba8Format ? "rgba8unorm" : this.session.preferredFormat;
     const pipelines = useRgba8Format ? this.rgbaPipelines : this.colorPipelines;

@@ -404,6 +404,15 @@ export interface WebGpuClaheFrameRequest {
   readonly vectorMaskOverlay?: VectorMaskGpuPass | null;
 }
 
+export type WebGpuSurfaceFrame =
+  | WebGpuClaheFrameRequest
+  | {
+      readonly overlayOnly: true;
+      readonly viewport: GpuViewportTransform;
+      readonly vectorMaskOverlay: VectorMaskGpuPass;
+      readonly externalVideo?: never;
+    };
+
 function measureImageDimensions(
   source: CanvasImageSource,
   fallbackW: number,
@@ -493,9 +502,9 @@ export class WebGpuClaheSurfaceRenderer {
   private readonly rasterNormalizeBgl: GPUBindGroupLayout;
   private readonly rasterNormalizePipeline: GPUComputePipeline;
 
-  private claheBindGroup: GPUBindGroup | null = null;
+  private claheBindings: { source: GPUTexture; group: GPUBindGroup } | null = null;
   private externalVideoBlitter: VideoExternalTextureBlitter | null = null;
-  private lastReadbackRequest: WebGpuClaheFrameRequest | null = null;
+  private lastReadbackRequest: WebGpuSurfaceFrame | null = null;
   private disposed = false;
 
   constructor(
@@ -688,32 +697,35 @@ export class WebGpuClaheSurfaceRenderer {
   }
 
   private ensureViewportSize(physW: number, physH: number): void {
-    const { root, device } = this.session;
+    const { device } = this.session;
     if (this.viewportTex && this.curPhysW === physW && this.curPhysH === physH) return;
     this.viewportTex?.destroy();
     this.curPhysW = physW;
     this.curPhysH = physH;
-    if (this.canvas.width !== physW || this.canvas.height !== physH) {
-      this.canvas.width = physW;
-      this.canvas.height = physH;
-    }
     this.viewportTex = device.createTexture({
       label: "workbench-gpu-viewport-rgba",
       size: [physW, physH],
       format: "rgba8unorm",
       usage: GPU_TEXTURE_USAGE.RENDER_ATTACHMENT | GPU_TEXTURE_USAGE.TEXTURE_BINDING,
     });
-    this.claheBindGroup = device.createBindGroup({
+    this.syncTotalBufferBytes();
+  }
+
+  private getClaheBindings(source: GPUTexture): GPUBindGroup {
+    if (this.claheBindings?.source === source) return this.claheBindings.group;
+    const { root, device } = this.session;
+    const group = device.createBindGroup({
       layout: this.claheBgl,
       entries: [
         { binding: 0, resource: { buffer: root.unwrap(this.claheUniform.buffer) } },
-        { binding: 1, resource: this.viewportTex.createView() },
+        { binding: 1, resource: source.createView() },
         { binding: 2, resource: { buffer: root.unwrap(this.globalHistMutable.buffer) } },
         { binding: 3, resource: { buffer: root.unwrap(this.cdfTableMutable.buffer) } },
         { binding: 4, resource: { buffer: root.unwrap(this.toneLutReadonly.buffer) } },
       ],
     });
-    this.syncTotalBufferBytes();
+    this.claheBindings = { source, group };
+    return group;
   }
 
   private ensureBaseTextureForImage(
@@ -963,78 +975,16 @@ export class WebGpuClaheSurfaceRenderer {
     }
   }
 
-  private encodePasses(
+  private encodeViewportComposite(
+    enc: GPUCommandEncoder,
     request: WebGpuClaheFrameRequest,
-    targetView: GPUTextureView,
-    presentPipeline: GPURenderPipeline,
+    hasBaseQuad: boolean,
+    physW: number,
+    physH: number,
   ): GPUCommandEncoder | null {
-    if (this.disposed) return null;
     const { root, device } = this.session;
-    const {
-      viewport,
-      baseImage,
-      externalVideo,
-      retainedExternalFrame,
-      rasterFrame,
-      imageWidth,
-      imageHeight,
-      tiles,
-      smoothing,
-      enhanceParams,
-    } = request;
-    const physW = Math.max(1, Math.round(viewport.canvasWidth * viewport.dpr));
-    const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
+    const { viewport, imageWidth, imageHeight, tiles, smoothing } = request;
     this.ensureViewportSize(physW, physH);
-
-    let enc = device.createCommandEncoder();
-    let hasBaseQuad = false;
-    if (externalVideo) {
-      if (this.ensureExternalVideoBaseTexture(externalVideo.width, externalVideo.height)) {
-        const blitted = this.getOrCreateExternalBlitter().encodeBlitPass(
-          enc,
-          externalVideo.source,
-          this.baseTex!.createView(),
-        );
-        if (blitted) {
-          this.baseTexKey = `video-ext::${request.sourceIdentity}::${externalVideo.frameToken}::${this.baseTexWidth}x${this.baseTexHeight}`;
-          this.syncTotalBufferBytes();
-          this.runtime.recordVideoExternalTelemetry({ ingested: 1 });
-          hasBaseQuad = true;
-        } else {
-          this.runtime.recordVideoExternalTelemetry({ failures: 1 });
-        }
-      } else {
-        this.runtime.recordVideoExternalTelemetry({ failures: 1 });
-      }
-      if (!hasBaseQuad && baseImage) {
-        hasBaseQuad = this.ensureBaseTextureForImage(
-          request.sourceIdentity,
-          baseImage,
-          imageWidth,
-          imageHeight,
-        );
-      }
-    } else if (
-      retainedExternalFrame &&
-      this.hasRetainedExternalVideoFrame(
-        request.sourceIdentity,
-        retainedExternalFrame.frameToken,
-        retainedExternalFrame.width,
-        retainedExternalFrame.height,
-      )
-    ) {
-      hasBaseQuad = true;
-    } else if (rasterFrame) {
-      hasBaseQuad = this.uploadScientificRasterToBaseTexture(request.sourceIdentity, rasterFrame);
-    } else if (baseImage) {
-      hasBaseQuad = this.ensureBaseTextureForImage(
-        request.sourceIdentity,
-        baseImage,
-        imageWidth,
-        imageHeight,
-      );
-    }
-
     const batchSize = this.atlas.prepareFrame(tiles);
     if (tiles.length ? !batchSize : !hasBaseQuad) return null;
     const atlasView = tiles.length ? this.atlas.getView() : null;
@@ -1044,31 +994,6 @@ export class WebGpuClaheSurfaceRenderer {
       scale: viewport.scale * viewport.dpr,
       smoothing: smoothing ? 1 : 0,
       atlasSize: atlasView ? d.vec2f(this.atlas.atlasWidth, this.atlas.atlasHeight) : d.vec2f(1, 1),
-    });
-
-    const lutKey = `${enhanceParams.brightness}:${enhanceParams.contrast}:${enhanceParams.gamma}:${enhanceParams.invert}`;
-    if (lutKey !== this.lastLutKey) {
-      this.lastLutKey = lutKey;
-      const byteLut = buildToneLut(enhanceParams);
-      const lutWords = Array.from(byteLut, (v) => v);
-      this.toneLutReadonly.write(lutWords);
-    }
-
-    const tilesX = Math.max(2, Math.min(16, Math.round(enhanceParams.clahe.tilesX)));
-    const tilesY = Math.max(2, Math.min(16, Math.round(enhanceParams.clahe.tilesY)));
-    const panPxX = viewport.panX * viewport.dpr;
-    const panPxY = viewport.panY * viewport.dpr;
-    const scalePx = viewport.scale * viewport.dpr;
-
-    this.claheUniform.write({
-      width: physW,
-      height: physH,
-      tilesX,
-      tilesY,
-      clipLimit: enhanceParams.clahe.clipLimit,
-      claheEnabled: enhanceParams.clahe.enabled ? 1 : 0,
-      imageBoundsMin: d.vec2f(panPxX, panPxY),
-      imageBoundsMax: d.vec2f(panPxX + imageWidth * scalePx, panPxY + imageHeight * scalePx),
     });
 
     const tileBg = device.createBindGroup({
@@ -1141,13 +1066,138 @@ export class WebGpuClaheSurfaceRenderer {
       }
     } while (start < tiles.length);
 
+    return enc;
+  }
+
+  private encodePasses(
+    request: WebGpuSurfaceFrame,
+    targetView: GPUTextureView,
+    presentPipeline: GPURenderPipeline,
+  ): GPUCommandEncoder | null {
+    if (this.disposed) return null;
+    const { device } = this.session;
+    const useRgba8Format = presentPipeline === this.presentStraightRgbaPipeline;
+    if ("overlayOnly" in request) {
+      const encoder = device.createCommandEncoder();
+      request.vectorMaskOverlay.encodeColorOverlayPass(encoder, targetView, request.viewport, {
+        useRgba8Format,
+        clear: true,
+      });
+      return encoder;
+    }
+    const {
+      viewport,
+      baseImage,
+      externalVideo,
+      retainedExternalFrame,
+      rasterFrame,
+      imageWidth,
+      imageHeight,
+      tiles,
+      enhanceParams,
+    } = request;
+    const physW = Math.max(1, Math.round(viewport.canvasWidth * viewport.dpr));
+    const physH = Math.max(1, Math.round(viewport.canvasHeight * viewport.dpr));
+
+    let enc = device.createCommandEncoder();
+    let hasBaseQuad = false;
+    if (externalVideo) {
+      if (this.ensureExternalVideoBaseTexture(externalVideo.width, externalVideo.height)) {
+        const blitted = this.getOrCreateExternalBlitter().encodeBlitPass(
+          enc,
+          externalVideo.source,
+          this.baseTex!.createView(),
+        );
+        if (blitted) {
+          this.baseTexKey = `video-ext::${request.sourceIdentity}::${externalVideo.frameToken}::${this.baseTexWidth}x${this.baseTexHeight}`;
+          this.syncTotalBufferBytes();
+          this.runtime.recordVideoExternalTelemetry({ ingested: 1 });
+          hasBaseQuad = true;
+        } else {
+          this.runtime.recordVideoExternalTelemetry({ failures: 1 });
+        }
+      } else {
+        this.runtime.recordVideoExternalTelemetry({ failures: 1 });
+      }
+      if (!hasBaseQuad && baseImage) {
+        hasBaseQuad = this.ensureBaseTextureForImage(
+          request.sourceIdentity,
+          baseImage,
+          imageWidth,
+          imageHeight,
+        );
+      }
+    } else if (
+      retainedExternalFrame &&
+      this.hasRetainedExternalVideoFrame(
+        request.sourceIdentity,
+        retainedExternalFrame.frameToken,
+        retainedExternalFrame.width,
+        retainedExternalFrame.height,
+      )
+    ) {
+      hasBaseQuad = true;
+    } else if (rasterFrame) {
+      hasBaseQuad = this.uploadScientificRasterToBaseTexture(request.sourceIdentity, rasterFrame);
+    } else if (baseImage) {
+      hasBaseQuad = this.ensureBaseTextureForImage(
+        request.sourceIdentity,
+        baseImage,
+        imageWidth,
+        imageHeight,
+      );
+    }
+
+    const directVideo =
+      (externalVideo || retainedExternalFrame) &&
+      hasBaseQuad &&
+      tiles.length === 0 &&
+      viewport.panX === 0 &&
+      viewport.panY === 0 &&
+      viewport.scale * viewport.dpr === 1 &&
+      imageWidth === physW &&
+      imageHeight === physH &&
+      this.baseTexWidth === physW &&
+      this.baseTexHeight === physH;
+    if (!directVideo) {
+      const composite = this.encodeViewportComposite(enc, request, hasBaseQuad, physW, physH);
+      if (!composite) return null;
+      enc = composite;
+    }
+    const bindings = this.getClaheBindings(directVideo ? this.baseTex! : this.viewportTex!);
+
+    const lutKey = `${enhanceParams.brightness}:${enhanceParams.contrast}:${enhanceParams.gamma}:${enhanceParams.invert}`;
+    if (lutKey !== this.lastLutKey) {
+      this.lastLutKey = lutKey;
+      const byteLut = buildToneLut(enhanceParams);
+      const lutWords = Array.from(byteLut, (v) => v);
+      this.toneLutReadonly.write(lutWords);
+    }
+
+    const tilesX = Math.max(2, Math.min(16, Math.round(enhanceParams.clahe.tilesX)));
+    const tilesY = Math.max(2, Math.min(16, Math.round(enhanceParams.clahe.tilesY)));
+    const panPxX = viewport.panX * viewport.dpr;
+    const panPxY = viewport.panY * viewport.dpr;
+    const scalePx = viewport.scale * viewport.dpr;
+
+    this.claheUniform.write({
+      width: physW,
+      height: physH,
+      tilesX,
+      tilesY,
+      clipLimit: enhanceParams.clahe.clipLimit,
+      claheEnabled: enhanceParams.clahe.enabled ? 1 : 0,
+      imageBoundsMin: d.vec2f(panPxX, panPxY),
+      imageBoundsMax: d.vec2f(panPxX + imageWidth * scalePx, panPxY + imageHeight * scalePx),
+    });
+
     if (enhanceParams.clahe.enabled) {
       const cPass = enc.beginComputePass();
       cPass.setPipeline(this.histPipeline);
-      cPass.setBindGroup(0, this.claheBindGroup!);
+      cPass.setBindGroup(0, bindings);
       cPass.dispatchWorkgroups(Math.ceil(physW / 16), Math.ceil(physH / 16));
       cPass.setPipeline(this.cdfPipeline);
-      cPass.setBindGroup(0, this.claheBindGroup!);
+      cPass.setBindGroup(0, bindings);
       cPass.dispatchWorkgroups(tilesX * tilesY);
       cPass.end();
     }
@@ -1163,23 +1213,18 @@ export class WebGpuClaheSurfaceRenderer {
       ],
     });
     outPass.setPipeline(presentPipeline);
-    outPass.setBindGroup(0, this.claheBindGroup!);
+    outPass.setBindGroup(0, bindings);
     outPass.draw(3);
     outPass.end();
 
-    if (request.vectorMaskOverlay) {
-      request.vectorMaskOverlay.encodeColorOverlayPass(
-        enc,
-        targetView,
-        viewport,
-        presentPipeline === this.presentStraightRgbaPipeline,
-      );
-    }
+    request.vectorMaskOverlay?.encodeColorOverlayPass(enc, targetView, viewport, {
+      useRgba8Format,
+    });
 
     return enc;
   }
 
-  renderFrame(request: WebGpuClaheFrameRequest): boolean {
+  renderFrame(request: WebGpuSurfaceFrame): boolean {
     if (this.disposed) {
       this.finalizeExternalVideoSource(request.externalVideo);
       return false;
@@ -1188,7 +1233,8 @@ export class WebGpuClaheSurfaceRenderer {
     try {
       const physW = Math.max(1, Math.round(request.viewport.canvasWidth * request.viewport.dpr));
       const physH = Math.max(1, Math.round(request.viewport.canvasHeight * request.viewport.dpr));
-      this.ensureViewportSize(physW, physH);
+      if (this.canvas.width !== physW) this.canvas.width = physW;
+      if (this.canvas.height !== physH) this.canvas.height = physH;
       const swapView = this.context.getCurrentTexture().createView();
       const enc = this.encodePasses(request, swapView, this.presentSwapPipeline);
       if (!enc) return false;
@@ -1218,7 +1264,7 @@ export class WebGpuClaheSurfaceRenderer {
     }
   }
 
-  async renderAndReadbackRgba(request: WebGpuClaheFrameRequest): Promise<Uint8ClampedArray | null> {
+  async renderAndReadbackRgba(request: WebGpuSurfaceFrame): Promise<Uint8ClampedArray | null> {
     if (this.disposed) {
       this.finalizeExternalVideoSource(request.externalVideo);
       return null;
@@ -1280,6 +1326,7 @@ export class WebGpuClaheSurfaceRenderer {
     if (this.disposed) return;
     this.disposed = true;
     this.lastReadbackRequest = null;
+    this.claheBindings = null;
     delete (this.canvas as ReadbackCapableCanvas).__readbackUnderlayPixels;
     this.atlas.dispose();
     this.atlasBudget.dispose();

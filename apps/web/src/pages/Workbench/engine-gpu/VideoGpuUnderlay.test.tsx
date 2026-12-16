@@ -6,11 +6,11 @@ import {
   resolveMediaEnhanceFullParams,
 } from "../stage/shared/mediaImageEnhancer";
 import { VideoGpuUnderlay, type VideoGpuUnderlayProps } from "./VideoGpuUnderlay";
-import type { WebGpuClaheFrameRequest } from "./clahePipeline";
+import type { WebGpuSurfaceFrame } from "./clahePipeline";
 import { getVideoFrameGpuSink } from "./videoFrameSinkRegistry";
 
 const gpu = vi.hoisted(() => ({
-  renderWebGpu: vi.fn((_frame: WebGpuClaheFrameRequest) => true),
+  renderWebGpu: vi.fn((_frame: WebGpuSurfaceFrame) => true),
   renderWebGl2: vi.fn(() => true),
   listeners: new Set<() => void>(),
   session: null as {
@@ -37,9 +37,9 @@ vi.mock("./clahePipeline", () => ({
   WebGpuClaheSurfaceRenderer: class {
     private retainedToken: string | number | null = null;
 
-    renderFrame(frame: WebGpuClaheFrameRequest) {
+    renderFrame(frame: WebGpuSurfaceFrame) {
       const ok = gpu.renderWebGpu(frame);
-      if (ok && !frame.retainedExternalFrame) {
+      if (ok && !("overlayOnly" in frame) && !frame.retainedExternalFrame) {
         this.retainedToken = frame.externalVideo?.frameToken ?? null;
       }
       return ok;
@@ -163,7 +163,7 @@ describe("GPU video presentation", () => {
     },
   );
 
-  it("presents the overlay and releases the plane as soon as the last annotation leaves", async () => {
+  it("keeps annotations on transparent WebGPU over native playback until the last one leaves", async () => {
     const input = props({
       videoVectorInput: {
         imgW: 1280,
@@ -185,12 +185,71 @@ describe("GPU video presentation", () => {
     const canvas = await view.findByTestId("workbench-video-gpu-underlay");
     stepPlayback();
     expect(canvas).toBeVisible();
-    expect(gpu.renderWebGpu.mock.lastCall?.[0].vectorMaskOverlay).toBeTruthy();
+    const first = gpu.renderWebGpu.mock.lastCall?.[0];
+    expect(first).toMatchObject({ overlayOnly: true, vectorMaskOverlay: expect.anything() });
+    expect(first?.externalVideo).toBeUndefined();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("webgpu-overlay");
+    view.rerender(
+      <VideoGpuUnderlay {...input} mediaEnhance={{ ...input.mediaEnhance, gamma: 1.5 }} />,
+    );
+    stepPlayback();
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo?.source).toBe(input.videoEl);
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("webgpu");
+    view.rerender(<VideoGpuUnderlay {...input} frameIndex={28} />);
+    stepPlayback();
+    expect(gpu.renderWebGpu.mock.lastCall?.[0].externalVideo).toBeUndefined();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("webgpu-overlay");
     view.rerender(<VideoGpuUnderlay {...input} videoVectorInput={null} />);
     stepPlayback();
-    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(1);
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(3);
     expect(canvas).not.toBeVisible();
-    expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("none");
+  });
+
+  it("hands mask rendering back to Konva on device loss and restores a transparent overlay", async () => {
+    const input = props({
+      videoMaskInput: {
+        imgW: 1280,
+        imgH: 720,
+        visual: DEFAULT_ANNOTATION_VISUAL,
+        fadedOpacity: 0.35,
+        objectColorState: { mode: "class", seed: 1 },
+        excludedIds: new Set(),
+        compareTiles: [
+          {
+            key: "diff",
+            x: 5,
+            y: 3,
+            width: 2,
+            height: 1,
+            sampleStep: 1,
+            rasterWidth: 2,
+            rasterHeight: 1,
+            codes: new Uint8Array([1, 2]),
+          },
+        ],
+      },
+    });
+    const view = render(<VideoGpuUnderlay {...input} />);
+    await view.findByTestId("workbench-video-gpu-underlay");
+    stepPlayback();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("webgpu-overlay");
+    act(() => {
+      gpu.session = null;
+      gpu.listeners.forEach((listener) => listener());
+    });
+    stepPlayback();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("none");
+    expect(view.getByTestId("workbench-video-gpu-underlay")).not.toBeVisible();
+    expect(gpu.renderWebGl2).not.toHaveBeenCalled();
+    await act(async () => {
+      gpu.session = { generation: 3, adapterInfo: {} };
+      gpu.listeners.forEach((listener) => listener());
+    });
+    stepPlayback();
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("webgpu-overlay");
+    expect(gpu.renderWebGpu).toHaveBeenCalledTimes(2);
+    expect(gpu.renderWebGpu.mock.calls.every(([request]) => !request.externalVideo)).toBe(true);
   });
 
   it("draws only once per frame or viewport change and cancels stale draws", async () => {
@@ -233,16 +292,16 @@ describe("GPU video presentation", () => {
       await waitFor(() => expect(rafs.size).toBe(1));
 
       stepPlayback();
-      expect(input.onPresentingChange).toHaveBeenLastCalledWith(true, backend);
+      expect(input.onPresentingChange).toHaveBeenLastCalledWith(backend);
       attempt.mockReturnValueOnce(false);
       view.rerender(<VideoGpuUnderlay {...input} frameIndex={28} />);
       stepPlayback();
-      expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
+      expect(input.onPresentingChange).toHaveBeenLastCalledWith("none");
       expect(canvas).not.toBeVisible();
 
       view.rerender(<VideoGpuUnderlay {...input} frameIndex={29} />);
       stepPlayback();
-      expect(input.onPresentingChange).toHaveBeenLastCalledWith(true, backend);
+      expect(input.onPresentingChange).toHaveBeenLastCalledWith(backend);
       expect(canvas).toBeVisible();
     },
   );
@@ -261,7 +320,7 @@ describe("GPU video presentation", () => {
     }
     expect(gpu.renderWebGpu).toHaveBeenCalledTimes(3);
     expect(gpu.renderWebGl2).toHaveBeenCalledTimes(2);
-    expect(input.onPresentingChange).toHaveBeenLastCalledWith(false, "legacy-canvas2d");
+    expect(input.onPresentingChange).toHaveBeenLastCalledWith("none");
     expect(view.getByRole("status")).toHaveTextContent("画面增强暂不可用");
     expect(rafs.size).toBe(0);
     view.rerender(<VideoGpuUnderlay {...input} />);

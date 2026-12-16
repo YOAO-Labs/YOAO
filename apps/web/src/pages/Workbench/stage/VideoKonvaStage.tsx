@@ -87,9 +87,9 @@ import {
 } from "./shared/mediaImageEnhancer";
 import { Minimap } from "./Minimap";
 import { LazyVideoGpuUnderlay } from "../engine-gpu/LazyVideoGpuUnderlay";
-import type { WorkbenchGpuBackendKind } from "../engine-gpu/schemas";
 import type {
   VideoGpuMaskOverlayInput,
+  VideoGpuPresentation,
   VideoGpuVectorOverlayInput,
 } from "../engine-gpu/VideoGpuUnderlay";
 import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
@@ -912,17 +912,11 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
     const { resolved: theme } = useTheme();
     const occludedDotFillHex = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
-    const [videoGpuPresenting, setVideoGpuPresenting] = useState(false);
-    const [videoGpuBackend, setVideoGpuBackend] =
-      useState<WorkbenchGpuBackendKind>("legacy-canvas2d");
-    const handleVideoGpuPresentingChange = useCallback(
-      (presenting: boolean, backend: WorkbenchGpuBackendKind) => {
-        setVideoGpuPresenting(presenting);
-        setVideoGpuBackend(presenting ? backend : "legacy-canvas2d");
-      },
-      [],
-    );
-    const videoGpuVectorActive = videoGpuPresenting && videoGpuBackend === "webgpu";
+    const [videoPresentation, setVideoPresentation] = useState<VideoGpuPresentation>("none");
+    const videoGpuPresenting =
+      videoPresentation === "webgpu" || videoPresentation === "webgl2-media-fallback";
+    const videoGpuVectorActive =
+      videoPresentation === "webgpu" || videoPresentation === "webgpu-overlay";
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -2964,7 +2958,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         data-video-unified-gpu={unifiedGpuEnabled}
         data-video-pixel-enhancement={needsPixelEnhancementPass(mediaEnhanceParams)}
         data-video-playback-backend={
-          isPlaybackActive ? (videoGpuPresenting ? videoGpuBackend : "native") : undefined
+          isPlaybackActive ? (videoGpuPresenting ? videoPresentation : "native") : undefined
         }
         data-video-overlay-backend={videoGpuVectorActive ? "webgpu" : "konva"}
         data-video-frame-source={
@@ -3054,7 +3048,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             mediaEnhance={mediaEnhanceParams}
             videoVectorInput={videoGpuVectorInput}
             videoMaskInput={videoGpuMaskInput}
-            onPresentingChange={handleVideoGpuPresentingChange}
+            onPresentingChange={setVideoPresentation}
           />
           <Stage
             ref={stageRef}

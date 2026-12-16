@@ -1,6 +1,6 @@
 # 工作台视频、图片和点云性能优化计划
 
-> 三类媒体均已实现优化。独立浏览器的 4K 组件对照未复现整窗卡死。点云和 4K 图片增强达到本机性能预算。1080p 与 4K 视频增强、密集标注平移、冷拾取共 4 项仍未达标。硬件与现场的验收边界见[验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)。
+> 三类媒体均已实现优化。独立浏览器的 4K 组件对照未复现整窗卡死。最近一轮完整基准中，点云、4K 图片增强和密集标注平移达到本机性能预算。1080p 与 4K 视频增强、冷拾取共 3 项仍未达标。硬件与现场的验收边界见[验证记录](evidence/1797424359_workbench-video-playback-performance/playback-run-ledger.md)。
 
 ## 当前判断
 
@@ -38,7 +38,7 @@
 ### 2. P0　避免软件渲染拖住普通播放
 
 - 在 [VideoKonvaStage](../../apps/web/src/pages/Workbench/stage/VideoKonvaStage.tsx) 与 [VideoGpuUnderlay](../../apps/web/src/pages/Workbench/engine-gpu/VideoGpuUnderlay.tsx) 选择视频播放路径，保留现有设备丢失、冷却与释放机制。共享运行时只提供能力信息，不全局禁用图片或点云的 WebGPU。
-- 普通播放不需要逐像素增强或 GPU 专属叠加时，优先复用原生 `<video>`，保留 CSS 滤镜和 Konva 标注。将实际会话的 `isFallbackAdapter` 与已知软件渲染器标识（如 SwiftShader）纳入选择。确认是软件适配器、设备不可用或提交失败时，优先保证原生画面、标注和暂停操作可用。仅凭厂商名、URL 或适配器信息缺失不能判定软件渲染。
+- 普通播放复用原生 `<video>` 和 CSS 滤镜。硬件 WebGPU 只在透明画布上绘制轨迹和掩码。诊断中分别记录原生底图和 WebGPU 叠加层。将实际会话的 `isFallbackAdapter` 与已知软件渲染器标识（如 SwiftShader）纳入选择。确认是软件适配器、设备不可用或提交失败时，由 Konva 接管标注。仅凭厂商名、URL 或适配器信息缺失不能判定软件渲染。
 - 依据 [needsPixelEnhancementPass](../../apps/web/src/pages/Workbench/stage/shared/mediaImageEnhancer.ts) 单独处理 CLAHE 与非默认 Gamma。先验证可用的增强后端，增强不可用时明确提示并保留原设置。仅关闭统一渲染仍可能使用 WebGL2。禁止悄悄丢失滤镜、掩码或矢量标注。
 - **验收**　覆盖硬件 WebGPU、已知软件适配器、适配器未知、仅 WebGL2、无可用 GPU、播放中设备丢失。验证底图只有一层可见，无黑屏或重复提交失败，暂停后仍能精确寻帧和选中标注。
 
@@ -46,6 +46,7 @@
 
 - 复用 [useFrameClock](../../apps/web/src/pages/Workbench/stage/useFrameClock.ts) 的视频帧回调和媒体身份。替换播放期间每次屏幕刷新都更换帧标识的做法，避免 [WebGL2 回退](../../apps/web/src/pages/Workbench/engine-gpu/webgl2ClaheFallback.ts) 对同一画面重复 `drawImage` 和 `texImage2D`。无视频帧回调的浏览器保留兼容路径。
 - 区分新视频帧与缩放、平移、尺寸、滤镜、叠加层变化。合并同次更新，保留必要重绘。暂停、寻帧、换任务、卸载和设备恢复时取消旧回调，释放已退役的帧，拒绝旧任务迟到的结果。
+- 视频帧与输出物理像素一一对应、无平移且没有瓦片时，[增强渲染器](../../apps/web/src/pages/Workbench/engine-gpu/clahePipeline.ts)直接读取帧纹理。平移、缩放和尺寸变化时重新合成视口。暂停帧继续校验媒体身份、帧标识和尺寸。
 - **验收**　固定视口与增强参数时，同一呈现帧至多一次底图上传，原生直出为零次应用层底图上传。高刷屏上次数不跟随刷新率翻倍。暂停缩放、拖动时间轴、逐帧和任务切换后，实际像素、帧号与标注几何一致。
 
 ### 4. P1　降低轨迹列表和工作台重绘开销

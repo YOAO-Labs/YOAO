@@ -482,6 +482,32 @@ describe("WebGPU underlay atlas allocation", () => {
       ).toBe(true);
       expect(await video.readbackLastFrameRgba()).toMatchObject({ width: 2, height: 2 });
       expect(device.importExternalTexture).toHaveBeenCalledTimes(1);
+      const viewportAllocations = () =>
+        createTexture.mock.calls.filter(([desc]) => desc.label === "workbench-gpu-viewport-rgba");
+      expect(viewportAllocations()).toHaveLength(1);
+      const retained = {
+        ...frame,
+        sourceIdentity: "video",
+        baseImage: null,
+        retainedExternalFrame: { width: 2, height: 2, frameToken: 1 },
+      };
+      renderPass.draw.mockClear();
+      expect(video.renderFrame({ ...retained, viewport: { ...frame.viewport, panX: 0.5 } })).toBe(
+        true,
+      );
+      expect(viewportAllocations()).toHaveLength(2);
+      expect(renderPass.draw).toHaveBeenCalledWith(6, 1);
+      renderPass.draw.mockClear();
+      expect(video.renderFrame(retained)).toBe(true);
+      expect(renderPass.draw).toHaveBeenCalledOnce();
+      expect(renderPass.draw).toHaveBeenCalledWith(3);
+      expect(device.importExternalTexture).toHaveBeenCalledTimes(1);
+      expect(
+        video.renderFrame({
+          ...retained,
+          retainedExternalFrame: { ...retained.retainedExternalFrame, frameToken: 2 },
+        }),
+      ).toBe(false);
       expect(lastCompositeAtlasBinding()).toMatchObject({
         texture: { size: [1, 1, 1] },
         view: { dimension: "2d-array" },
