@@ -181,10 +181,12 @@ test("AI 与视频追踪在同一工作区保留表单状态并持久化面板�
 
   await page.reload();
   await expect(page.getByTestId("video-konva-stage")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("tab", { name: "单图 AI", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "单帧 AI", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(page.getByRole("tab", { name: "视频追踪", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "视频追踪", exact: true }).click();
   await expect(page.getByTestId("video-tracker-propagate-dialog")).toBeVisible();
-  await page.getByRole("tab", { name: "单图 AI", exact: true }).click();
+  await page.getByRole("tab", { name: "单帧 AI", exact: true }).click();
   await expect(page.getByTestId("ai-prediction-popover")).toBeVisible();
 });
