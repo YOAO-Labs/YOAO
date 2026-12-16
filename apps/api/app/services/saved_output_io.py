@@ -2,8 +2,11 @@
 
 from hashlib import sha256
 from io import BytesIO
+import logging
 from pathlib import Path
-from uuid import UUID
+import re
+import time
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from yoao_storage_gateway.saved_io import SavedIOError
@@ -11,10 +14,67 @@ from yoao_storage_gateway.saved_io import SavedIOError
 from app.services import storage_access
 from app.services.content_snapshot import ContentError
 
+log = logging.getLogger(__name__)
 _MISSING = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFound"})
 _PRECONDITIONS = frozenset(
     {"409", "412", "PreconditionFailed", "ConditionalRequestConflict"}
 )
+_SAFE_CODE = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
+_SAFE_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+
+
+def _log_member_write_failure(
+    attempt, operation_id, exc, duration_ms, *, write_status_checked
+):
+    handle_id = getattr(getattr(attempt, "handle", None), "id", None)
+    if isinstance(handle_id, UUID):
+        attempt_id, attempt_id_source = str(handle_id), "accounting_mutation"
+    elif isinstance(handle_id, str) and _SAFE_TOKEN.fullmatch(handle_id) is not None:
+        attempt_id, attempt_id_source = handle_id, "accounting_mutation"
+    else:
+        attempt_id, attempt_id_source = str(uuid4()), "ephemeral"
+    safe_operation_id = (
+        str(operation_id)
+        if isinstance(operation_id, UUID)
+        else (
+            operation_id
+            if isinstance(operation_id, str)
+            and _SAFE_TOKEN.fullmatch(operation_id) is not None
+            else "none"
+        )
+    )
+    raw_code = getattr(exc, "code", None)
+    saved_io_code = (
+        raw_code
+        if isinstance(raw_code, str) and _SAFE_CODE.fullmatch(raw_code) is not None
+        else "none"
+    )
+    raw_status = getattr(exc, "status_code", None)
+    http_status = (
+        raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else "none"
+    )
+    raw_storage_code = getattr(exc, "storage_code", None)
+    s3_error_code = (
+        raw_storage_code
+        if isinstance(raw_storage_code, str)
+        and _SAFE_TOKEN.fullmatch(raw_storage_code) is not None
+        else "none"
+    )
+    log.warning(
+        "Export media saved output write failed "
+        "operation=SavedOutputWrite.member attempt_id=%s attempt_id_source=%s "
+        "operation_id=%s duration_ms=%d saved_io_code=%s http_status=%s "
+        "s3_error_code=%s unsettled=%s write_status_checked=%s",
+        attempt_id,
+        attempt_id_source,
+        safe_operation_id,
+        max(0, int(duration_ms)),
+        saved_io_code,
+        http_status,
+        s3_error_code,
+        "true" if bool(getattr(exc, "unsettled", False)) else "false",
+        "true" if write_status_checked else "false",
+    )
 
 
 def _missing(exc):
@@ -143,6 +203,8 @@ class SavedOutput:
             if accounting is not None
             else None
         )
+        started = time.monotonic()
+        write_status_checked = False
         try:
             client = _client("write", self.timeout)
             try:
@@ -156,6 +218,7 @@ class SavedOutput:
             except SavedIOError as exc:
                 if not exc.unsettled and exc.code != "output_write_already_started":
                     raise
+                write_status_checked = True
                 try:
                     result = client.command(
                         "outputs", "write_status", self._proof() | {"kind": self.kind}
@@ -185,6 +248,7 @@ class SavedOutput:
                 )
             return version
         except SavedIOError as exc:
+            duration_ms = max(0, round((time.monotonic() - started) * 1000))
             if attempt is not None and exc.storage_code in {
                 "412",
                 "PreconditionFailed",
@@ -192,6 +256,22 @@ class SavedOutput:
                 attempt.evidence.update(
                     physical_outcome="not_written", current_delta_bytes=0
                 )
+            if self.kind == "member":
+                try:
+                    _log_member_write_failure(
+                        attempt,
+                        self.operation,
+                        exc,
+                        duration_ms,
+                        write_status_checked=write_status_checked,
+                    )
+                except Exception:
+                    try:
+                        log.warning(
+                            "Export media saved output diagnostic logging failed"
+                        )
+                    except Exception:
+                        pass
             raise _error(self.kind, exc) from None
 
     def write_path(self, path, *, accounting=None):
