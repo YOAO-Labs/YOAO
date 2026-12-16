@@ -25,6 +25,7 @@ from yoao import Client
 from yoao.config import load_config
 from yoao.errors import (
     SDKError,
+    DatasetUploadError,
     APIStatusError,
     AuthenticationError,
     JobFailedError,
@@ -501,6 +502,29 @@ def cli_errors(json_mode: bool = False) -> Iterator[None]:
             status=e.status_code,
             close_code=e.close_code,
             detail=str(e),
+        )
+        raise typer.Exit(code=1) from None
+    except DatasetUploadError as e:
+        fields = []
+        for path, error in e.failures:
+            field = {"file": _safe_text(path.name), "error": type(error).__name__}
+            if isinstance(error, APIStatusError):
+                field.update(
+                    {
+                        k: v
+                        for k, v in _api_error_payload(error).items()
+                        if v is not None
+                    }
+                )
+            fields.append(field)
+        _, first = e.failures[0]
+        cause = str(first) if isinstance(first, SDKError) else type(first).__name__
+        print_error(
+            f"{e}，原因为 {cause}",
+            json_mode,
+            kind="upload_failed",
+            detail=f"Uploaded {len(e.uploaded)}, failed {len(e.failures)}, unstarted {len(e.unstarted)}.",
+            fields=fields,
         )
         raise typer.Exit(code=1) from None
     except SDKError as e:
