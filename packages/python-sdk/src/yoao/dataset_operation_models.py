@@ -49,6 +49,17 @@ class DatasetUploadInitResult(_DatasetOperationResponse):
     expires_in: int
 
 
+class DatasetUploadPart(_DatasetOperationResponse):
+    number: int = Field(ge=1, strict=True)
+    url: str = Field(repr=False, min_length=1)
+
+
+class DatasetUploadPartsResult(_DatasetOperationResponse):
+    upload_id: str = Field(repr=False, min_length=1)
+    parts: list[DatasetUploadPart]
+    ready: bool = Field(strict=True)
+
+
 class DatasetUploadCompleteResult(_DatasetOperationResponse):
     status: Literal["ok"]
     item_id: UUID
