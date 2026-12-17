@@ -283,7 +283,12 @@ async def probe_retained_video(
                         if written > policy.max_timebase_bytes:
                             raise c.VideoInputFailure("resource_limit")
                         output.write(row)
-                if await process.wait() != 0 or await errors or count == 0:
+                has_errors = await errors
+                if (
+                    await process.wait() != 0
+                    or (has_errors and not rebase_pts)
+                    or count == 0
+                ):
                     raise c.VideoInputFailure("processing_failed")
             entries_path.chmod(0o400)
             result = ProbedVideo(
@@ -355,12 +360,13 @@ async def extract_retained_frame(
         if plan.sampling.format == "webp"
         else output_path
     )
+    is_imkh = _is_imkh_video(source_path)
     process = await asyncio.create_subprocess_exec(
         "ffmpeg",
         "-nostdin",
         "-v",
         "error",
-        "-xerror",
+        *([] if is_imkh else ["-xerror"]),
         "-n",
         *_INPUT_OPTIONS,
         "-i",
@@ -381,7 +387,8 @@ async def extract_retained_frame(
     complete = False
     try:
         async with asyncio.timeout(min(60, policy.job_timeout_seconds)):
-            if await process.wait() != 0 or await errors:
+            has_errors = await errors
+            if await process.wait() != 0 or (has_errors and not is_imkh):
                 raise c.VideoInputFailure("processing_failed")
         task = asyncio.create_task(
             asyncio.to_thread(

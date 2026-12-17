@@ -1136,12 +1136,12 @@ async def _run_segment(
                                 task_id=task_uuid,
                                 project_id=project_uuid,
                                 ml_backend_id=(
-                                    uuid.UUID(failure["ml_backend_id"])
+                                    uuid.UUID(str(failure["ml_backend_id"]))
                                     if failure.get("ml_backend_id")
                                     else None
                                 ),
                                 ml_backend_pool_id=(
-                                    uuid.UUID(failure["ml_backend_pool_id"])
+                                    uuid.UUID(str(failure["ml_backend_pool_id"]))
                                     if failure.get("ml_backend_pool_id")
                                     else None
                                 ),
