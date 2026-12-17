@@ -46635,7 +46635,14 @@
       ],
       "responses": {
         "200": {
-          "description": "Successful Response"
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictTestResponse"
+              }
+            }
+          }
         },
         "422": {
           "description": "Validation Error",
@@ -46644,6 +46651,24 @@
               "schema": {
                 "$ref": "#/components/schemas/HTTPValidationError"
               }
+            }
+          }
+        }
+      },
+      "request_body": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "title": "Payload",
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PredictTestRequest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }

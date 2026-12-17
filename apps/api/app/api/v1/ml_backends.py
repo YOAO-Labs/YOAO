@@ -20,7 +20,16 @@ from yoao_protocol_v2 import (
     CocoRlePayload,
     canonical_rle_bytes,
 )
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,6 +57,9 @@ from app.schemas.ml_backend import (
     MLBackendReloadRequest,
     InteractiveRequest,
     InteractiveAnnotateResponse,
+    PredictTestRequest,
+    PredictTestResponse,
+    PredictTestResultItem,
     BackendCapabilities,
     ProjectMLBackendItem,
     ProjectMLBackendList,
@@ -81,6 +93,7 @@ from app.services.labeling_prediction_contract import (
     ApplyPredictionResultRequest,
 )
 from app.services.prediction import PredictionService, to_video_bbox_result
+from app.services.prediction_shapes import to_internal_shape
 from yoao_workspace_contract.access import ProjectAccess, ProjectCapability
 from app.services.audit import AuditService
 from app.services.ai_mask_receipt import issue_ai_mask_receipt
@@ -1221,8 +1234,132 @@ async def _require_ai_interactive_enabled(
         )
 
 
+def _has_predict_test_config(payload: PredictTestRequest | None) -> bool:
+    if payload is None:
+        return False
+    return any(
+        value is not None
+        for value in (
+            payload.model_id,
+            payload.task,
+            payload.task_type,
+            payload.model_variants,
+            payload.params,
+            payload.prompt,
+            payload.prompt_type,
+            payload.output_mode,
+            payload.class_filter,
+            payload.box_threshold,
+            payload.text_threshold,
+        )
+    )
+
+
+async def _build_predict_test_context(
+    db: AsyncSession,
+    project_id: uuid.UUID,
+    backend,
+    payload: PredictTestRequest | None,
+) -> dict | None:
+    if payload is None:
+        return None
+    from app.services.trained_models import is_controlled
+
+    if is_controlled(payload.model_id) or payload.frozen_model_ref:
+        raise HTTPException(status_code=422, detail="受控模型暂不支持单张同步试跑")
+    if not _has_predict_test_config(payload):
+        return None
+
+    from yoao_inference.execution_context import build_predict_context
+
+    project = await get_workspace_project(db, actor_id=None, project_id=project_id)
+    box_threshold = (
+        payload.box_threshold
+        if payload.box_threshold is not None
+        else (
+            float(project.box_threshold)
+            if project is not None and project.box_threshold is not None
+            else None
+        )
+    )
+    text_threshold = (
+        payload.text_threshold
+        if payload.text_threshold is not None
+        else (
+            float(project.text_threshold)
+            if project is not None and project.text_threshold is not None
+            else None
+        )
+    )
+    try:
+        context = build_predict_context(
+            prompt=payload.prompt,
+            output_mode=payload.output_mode or "box",
+            params=payload.params,
+            model_id=payload.model_id,
+            task=payload.task,
+            task_type=payload.task_type,
+            prompt_type=payload.prompt_type,
+            model_variants=payload.model_variants,
+            class_filter=payload.class_filter,
+            box_threshold=box_threshold,
+            text_threshold=text_threshold,
+        )
+        if context is None:
+            context = {}
+            if payload.params:
+                context["params"] = dict(payload.params)
+            if payload.class_filter:
+                context["classes"] = list(payload.class_filter)
+            if payload.box_threshold is not None:
+                context["box_threshold"] = payload.box_threshold
+            if payload.text_threshold is not None:
+                context["text_threshold"] = payload.text_threshold
+        resolved_task = resolve_model_task(
+            backend, context.get("model_id"), context.get("task")
+        )
+        if resolved_task:
+            context["task"] = resolved_task
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return context
+
+
+def _format_predict_test_response(
+    execution, *, frame_index: int | None = None
+) -> PredictTestResponse:
+    items: list[PredictTestResultItem] = []
+    for result in execution.results:
+        raw_result = thaw_json(result.result)
+        raw_list = raw_result if isinstance(raw_result, list) else []
+        normalized_items = [
+            normalized
+            for item in raw_list
+            if isinstance(item, dict)
+            for normalized in (to_internal_shape(item),)
+            if normalized
+        ]
+        items.append(
+            PredictTestResultItem(
+                task_id=result.task_id,
+                result=raw_list,
+                normalized_items=normalized_items,
+                score=result.score,
+                inference_time_ms=result.inference_time_ms,
+                model_version=result.model_version,
+                cache_hit=result.cache_hit,
+            )
+        )
+    return PredictTestResponse(
+        results=items,
+        wall_time_ms=getattr(execution, "wall_time_ms", None),
+        frame_index=frame_index,
+    )
+
+
 @router.post(
     "/{backend_id}/predict-test",
+    response_model=PredictTestResponse,
     dependencies=[Depends(require_project_owner)],
 )
 async def predict_test(
@@ -1230,6 +1367,7 @@ async def predict_test(
     backend_id: uuid.UUID,
     task_id: uuid.UUID,
     request: Request,
+    payload: PredictTestRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
     input_session_factory=Depends(get_prediction_input_session_factory),
     current_user: IdentityActorFacts = Depends(get_current_user),
@@ -1240,9 +1378,48 @@ async def predict_test(
         raise HTTPException(status_code=404, detail="模型服务不存在")
 
     task = await _get_task_in_project(db, task_id, project_id)
+    video_input = task.file_type == "video"
+    if payload is not None and payload.frame_index is not None and not video_input:
+        raise HTTPException(
+            status_code=422, detail="仅视频任务支持 frame_index 单帧试跑"
+        )
+    context = await _build_predict_test_context(db, project_id, backend, payload)
     await db.commit()
 
-    video_input = task.file_type == "video"
+    if video_input and payload is not None and payload.frame_index is not None:
+        from app.services import video_frame_service
+
+        ctx = await video_frame_service.authorize_context(
+            db, task, current_user, request
+        )
+        jpeg_bytes = await video_frame_service.get_frame_bytes(
+            db,
+            ctx,
+            payload.frame_index,
+            width=payload.frame_width,
+            format_="jpeg",
+        )
+        async with prediction_inputs(
+            input_session_factory,
+            owner_id=uuid.uuid4(),
+            owner_kind="predict_test",
+            task_id=task.id,
+        ) as inputs:
+            frame_url = await inputs.upload_frame(task, jpeg_bytes)
+            await db.commit()
+            execution = await _execute_model_operation(
+                db,
+                project_id=project_id,
+                backend_id=backend_id,
+                operation="batch_predict",
+                route_owner=f"api:predict-test:{task.id}",
+                route_operation="predict_test",
+                task_input={"id": str(task.id), "file_path": frame_url},
+                context=context,
+            )
+            await inputs.close()
+        return _format_predict_test_response(execution, frame_index=payload.frame_index)
+
     if video_input:
         from app.services.video_sync_inference import video_predict_test_operation
 
@@ -1284,21 +1461,13 @@ async def predict_test(
                 if image_input
                 else await resolve_task_url(db, task),
             },
+            context=context,
             max_response_bytes=(64 * 1024**2) if video_input else None,
             before_dispatch=video_boundary if video_input else None,
         )
         if image_input is not None:
             await image_input.final()
-        return {
-            "results": [
-                {
-                    "task_id": result.task_id,
-                    "result": thaw_json(result.result),
-                    "score": result.score,
-                }
-                for result in execution.results
-            ]
-        }
+        return _format_predict_test_response(execution)
 
 
 @router.post(

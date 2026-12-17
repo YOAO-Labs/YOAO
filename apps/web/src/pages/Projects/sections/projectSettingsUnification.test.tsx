@@ -182,6 +182,31 @@ describe("VideoSamplingSection staged collaboration draft", () => {
       video_collaboration: { enabled: true, overlap_frames: 24 },
     });
   });
+
+  it("switches sampling mode via radio cards and promotes SettingsSaveBar to sticky when dirty", async () => {
+    const user = userEvent.setup();
+    render(wrap(<VideoSamplingSection project={makeProject()} />));
+
+    const saveBar = screen.getByTestId("settings-save-bar");
+    expect(saveBar).toHaveAttribute("data-sticky", "false");
+
+    const stepCard = screen.getByRole("radio", { name: /按固定帧间隔/ });
+    await user.click(stepCard);
+
+    expect(saveBar).toHaveAttribute("data-sticky", "true");
+    const stepInput = screen.getByLabelText("帧间隔（整数，≥ 1）");
+    await user.clear(stepInput);
+    await user.type(stepInput, "5");
+
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+    expect(mockMutate).toHaveBeenCalledWith(
+      {
+        video_sampling: { mode: "step", frame_step: 5 },
+        video_collaboration: { enabled: false, overlap_frames: 0 },
+      },
+      expect.any(Object),
+    );
+  });
 });
 
 describe("RenderingConfigSection staged error recovery", () => {

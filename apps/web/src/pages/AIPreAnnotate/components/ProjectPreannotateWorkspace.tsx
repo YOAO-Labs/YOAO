@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { asyncJobsApi } from "@/api/asyncJobs";
+import type { PredictTestRequest } from "@/api/ml-backends";
 import type { ProjectPipeline } from "@/api/projectPipelines";
 import { PredictionImportWizard } from "@/components/predictions/PredictionImportWizard";
 import { PredictionPurgeModal } from "@/components/predictions/PredictionPurgeModal";
@@ -48,6 +49,8 @@ import {
   serializePipelineStagesTopologically,
 } from "../utils/pipelineGraph";
 import { PreannotateConfigForm } from "./PreannotateConfigForm";
+import { computeClassMappingSummary } from "./PreannotateClassMappingSummary";
+import { PreannotateLivePreviewCard } from "./PreannotateLivePreviewCard";
 import {
   EMPTY_PREANNOTATE_SCOPE,
   PreannotateScopePicker,
@@ -493,6 +496,134 @@ export function ProjectPreannotateWorkspace({
   const showActiveConflictToggle = runPlanMode === "saved_pipeline" && savedHasKeyConflict;
   const canRun = !isLidar && scopeSelected && activePlanReady && !submitting;
 
+  const classMappingSummary = useMemo(
+    () =>
+      computeClassMappingSummary({
+        modelClasses: cfg.geometricModel?.classes,
+        selectedClassIdx: cfg.selectedClassIdx,
+        catalogOutputClasses: cfg.selectedCatalogEntry?.output_classes,
+        projectClassesConfig: project?.classes_config,
+      }),
+    [
+      cfg.geometricModel?.classes,
+      cfg.selectedClassIdx,
+      cfg.selectedCatalogEntry?.output_classes,
+      project?.classes_config,
+    ],
+  );
+
+  const confidenceParamKey = useMemo(() => {
+    const props = cfg.paramsSchema?.properties;
+    if (!props) return null;
+    for (const [key, raw] of Object.entries(props)) {
+      if (
+        raw &&
+        typeof raw === "object" &&
+        (raw as { "x-platform-role"?: string })["x-platform-role"] === "confidence"
+      ) {
+        return key;
+      }
+    }
+    for (const fallback of ["confidence", "score_threshold", "box_threshold"]) {
+      if (fallback in props) return fallback;
+    }
+    return null;
+  }, [cfg.paramsSchema]);
+
+  const liveConfidenceThreshold = useMemo(() => {
+    if (runPlanMode === "saved_pipeline") return null;
+    if (confidenceParamKey) {
+      const val = cfg.paramsValue[confidenceParamKey];
+      if (typeof val === "number" && Number.isFinite(val)) return val;
+    }
+    return null;
+  }, [runPlanMode, confidenceParamKey, cfg.paramsValue]);
+
+  const previewBackendId = useMemo(() => {
+    if (runPlanMode === "saved_pipeline" && savedRootStage?.ml_backend_id) {
+      return savedRootStage.ml_backend_id;
+    }
+    return cfg.backendId ?? selectedBackendId ?? null;
+  }, [runPlanMode, savedRootStage?.ml_backend_id, cfg.backendId, selectedBackendId]);
+
+  const nonConfidenceConfigSignature = useMemo(() => {
+    if (runPlanMode === "saved_pipeline") {
+      return JSON.stringify({
+        mode: "saved_pipeline",
+        pipelineId: selectedRunPipeline?.id ?? null,
+        prompt: cfg.prompt.trim(),
+        outputMode: cfg.outputMode,
+        executionUnit,
+      });
+    }
+    const nonConfidenceParams: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(cfg.paramsValue)) {
+      if (k !== confidenceParamKey) nonConfidenceParams[k] = v;
+    }
+    return JSON.stringify({
+      mode: "single_model",
+      backendId: cfg.backendId,
+      modelId: cfg.selectedModelId,
+      catalogId: cfg.selectedCatalogId,
+      params: nonConfidenceParams,
+      classes: Array.from(cfg.selectedClassIdx).sort((a, b) => a - b),
+      prompt: cfg.prompt.trim(),
+      outputMode: cfg.outputMode,
+      executionUnit,
+    });
+  }, [
+    runPlanMode,
+    selectedRunPipeline?.id,
+    cfg.prompt,
+    cfg.outputMode,
+    executionUnit,
+    cfg.paramsValue,
+    confidenceParamKey,
+    cfg.backendId,
+    cfg.selectedModelId,
+    cfg.selectedCatalogId,
+    cfg.selectedClassIdx,
+  ]);
+
+  const buildPredictTestPayload = useCallback(
+    (options: { frameIndex?: number }): PredictTestRequest | null => {
+      if (runPlanMode === "saved_pipeline" && savedRootStage) {
+        const effectiveOutputMode = cfg.panelShape.forcedOutputMode ?? cfg.outputMode;
+        return {
+          ...(savedRootStage.model_id ? { model_id: savedRootStage.model_id } : {}),
+          ...(savedRootStage.task ? { task: savedRootStage.task } : {}),
+          ...(savedRootStage.model_variants
+            ? { model_variants: savedRootStage.model_variants }
+            : {}),
+          ...(savedRootStage.params ? { params: savedRootStage.params } : {}),
+          ...(savedRootStage.class_filter ? { class_filter: savedRootStage.class_filter } : {}),
+          ...(savedRootNeedsPrompt && cfg.prompt.trim()
+            ? {
+                prompt: cfg.prompt.trim(),
+                prompt_type: "text",
+                output_mode: savedRootStage.task === "detect" ? "box" : effectiveOutputMode,
+              }
+            : {}),
+          ...(options.frameIndex !== undefined ? { frame_index: options.frameIndex } : {}),
+        };
+      }
+
+      const baseArgs = cfg.buildArgs(predictMode);
+      if (!baseArgs) return null;
+      return {
+        ...(baseArgs.model_id ? { model_id: baseArgs.model_id } : {}),
+        ...(baseArgs.task ? { task: baseArgs.task } : {}),
+        ...(baseArgs.model_variants ? { model_variants: baseArgs.model_variants } : {}),
+        ...(baseArgs.params ? { params: baseArgs.params } : {}),
+        ...(baseArgs.prompt ? { prompt: baseArgs.prompt, prompt_type: "text" } : {}),
+        ...(baseArgs.output_mode ? { output_mode: baseArgs.output_mode } : {}),
+        ...(baseArgs.class_filter ? { class_filter: baseArgs.class_filter } : {}),
+        ...(options.frameIndex !== undefined ? { frame_index: options.frameIndex } : {}),
+      };
+    },
+    [runPlanMode, savedRootStage, cfg, savedRootNeedsPrompt, predictMode],
+  );
+
   const buildBaseDispatchPayload = (): Omit<
     TriggerPreannotationPayload,
     "batch_id" | "task_ids"
@@ -844,333 +975,321 @@ export function ProjectPreannotateWorkspace({
               </div>
             </section>
           ) : (
-            <>
-              {isVideo && (
-                <section
-                  aria-label="视频预标执行模式"
-                  className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
-                >
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-sm font-semibold text-foreground">视频执行模式</span>
-                    <span className="text-xs text-muted-foreground">
-                      {executionUnit === "video"
-                        ? "整段序列多目标追踪：调用追踪模型产出跨帧连续轨迹。"
-                        : "逐帧独立图像检测：按项目视频抽帧策略逐帧调用 2D 检测模型产出单帧矩形框。"}
-                      <Link
-                        to={`/projects/${projectId}/settings/video-sampling`}
-                        className="ms-1.5 text-foreground underline underline-offset-2"
-                      >
-                        抽帧设置
-                      </Link>
-                    </span>
-                  </div>
-                  <SegmentedControl
-                    aria-label="视频执行模式切换"
-                    value={executionUnit}
-                    onValueChange={(v) => {
-                      const next = (v as "video" | "frame") || "video";
-                      setExecutionUnit(next);
-                      if (
-                        runPlanMode === "saved_pipeline" &&
-                        savedRootStage &&
-                        (savedRootStage.task === "tracker") !== (next === "video")
-                      ) {
-                        setRunPlanMode("single_model");
-                      }
-                    }}
+            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,420px)]">
+              <div className="flex min-w-0 flex-col gap-6">
+                {isVideo && (
+                  <section
+                    aria-label="视频预标执行模式"
+                    className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
                   >
-                    <SegmentedControlItem value="video">整段序列追踪</SegmentedControlItem>
-                    <SegmentedControlItem value="frame">逐帧图像检测</SegmentedControlItem>
-                  </SegmentedControl>
-                </section>
-              )}
-
-              <PreannotateScopePicker
-                projectId={projectId}
-                batches={batches}
-                batchesLoading={batchesQ.isLoading}
-                sceneMode={sceneMode}
-                scope={scope}
-                onScopeChange={setScope}
-                onPendingCountsResolved={setPendingCountsByBatchId}
-              />
-
-              <section
-                aria-label="推理方案与模型配置"
-                className="flex flex-col gap-4 border-t border-border pt-5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-semibold text-foreground">2. 选择推理方案</h2>
-                    {hasSavedPipeline && (
-                      <Badge variant="ai">
-                        {selectedRunPipeline &&
-                        defaultProjectPipeline &&
-                        selectedRunPipeline.id !== defaultProjectPipeline.id
-                          ? `已选编排：${activeSavedPipelineName}`
-                          : `默认编排：${activeSavedPipelineName}`}
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {hasSavedPipeline && (
-                      <SegmentedControl
-                        aria-label="推理方案模式"
-                        value={runPlanMode}
-                        onValueChange={(v) => setRunPlanMode((v as RunPlanMode) || "single_model")}
-                      >
-                        <SegmentedControlItem value="saved_pipeline">
-                          套用项目编排 ({activeSavedStageCount} 阶段)
-                        </SegmentedControlItem>
-                        <SegmentedControlItem value="single_model">单模型直跑</SegmentedControlItem>
-                      </SegmentedControl>
-                    )}
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setTab("pipeline")}
-                    >
-                      <Icon name="slidersHorizontal" size={14} />
-                      {hasSavedPipeline ? "管理流水线编排" : "新建或管理编排"}
-                    </Button>
-                  </div>
-                </div>
-
-                {runPlanMode === "saved_pipeline" &&
-                activeSavedStages &&
-                activeSavedStages.length > 0 ? (
-                  <div className="flex flex-col gap-3 border-s-2 border-border ps-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {availablePipelines.length > 1 ? (
-                          <div className="flex items-center gap-2">
-                            <label
-                              htmlFor={runPipelineSelectId}
-                              className="text-xs font-medium text-muted-foreground"
-                            >
-                              选用编排
-                            </label>
-                            <NativeSelect
-                              id={runPipelineSelectId}
-                              size="sm"
-                              wrapperClassName="min-w-48"
-                              value={selectedRunPipeline?.id ?? ""}
-                              onChange={(e) => setSelectedRunPipelineId(e.target.value)}
-                            >
-                              {availablePipelines.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                  {p.id === defaultProjectPipeline?.id ? "（项目默认）" : ""}
-                                </option>
-                              ))}
-                            </NativeSelect>
-                          </div>
-                        ) : (
-                          <span className="font-medium text-foreground">
-                            {activeSavedPipelineName}（共 {activeSavedStages.length} 个阶段）
-                          </span>
-                        )}
-
-                        {savedPipelineMissingBackendCount > 0 ? (
-                          <Badge variant="danger">
-                            缺少 {savedPipelineMissingBackendCount} 个模型服务授权
-                          </Badge>
-                        ) : (
-                          <Badge variant="success">阶段服务就绪</Badge>
-                        )}
-                      </div>
-
-                      {selectedRunPipeline && canEditPipeline(selectedRunPipeline, me) && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="default"
-                          onClick={() =>
-                            navigate(
-                              `/projects/${encodeURIComponent(projectId)}/preannotate/pipeline/${encodeURIComponent(selectedRunPipeline.id)}/edit`,
-                            )
-                          }
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-sm font-semibold text-foreground">视频执行模式</span>
+                      <span className="text-xs text-muted-foreground">
+                        {executionUnit === "video"
+                          ? "整段序列多目标追踪：调用追踪模型产出跨帧连续轨迹。"
+                          : "逐帧独立图像检测：按项目视频抽帧策略逐帧调用 2D 检测模型产出单帧矩形框。"}
+                        <Link
+                          to={`/projects/${projectId}/settings/video-sampling`}
+                          className="ms-1.5 text-foreground underline underline-offset-2"
                         >
-                          编辑此编排
-                        </Button>
+                          抽帧设置
+                        </Link>
+                      </span>
+                    </div>
+                    <SegmentedControl
+                      aria-label="视频执行模式切换"
+                      value={executionUnit}
+                      onValueChange={(v) => {
+                        const next = (v as "video" | "frame") || "video";
+                        setExecutionUnit(next);
+                        if (
+                          runPlanMode === "saved_pipeline" &&
+                          savedRootStage &&
+                          (savedRootStage.task === "tracker") !== (next === "video")
+                        ) {
+                          setRunPlanMode("single_model");
+                        }
+                      }}
+                    >
+                      <SegmentedControlItem value="video">整段序列追踪</SegmentedControlItem>
+                      <SegmentedControlItem value="frame">逐帧图像检测</SegmentedControlItem>
+                    </SegmentedControl>
+                  </section>
+                )}
+
+                <PreannotateScopePicker
+                  projectId={projectId}
+                  batches={batches}
+                  batchesLoading={batchesQ.isLoading}
+                  sceneMode={sceneMode}
+                  scope={scope}
+                  onScopeChange={setScope}
+                  onPendingCountsResolved={setPendingCountsByBatchId}
+                />
+
+                <section
+                  aria-label="推理方案与模型配置"
+                  className="flex flex-col gap-4 border-t border-border pt-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-foreground">2. 选择推理方案</h2>
+                      {hasSavedPipeline && (
+                        <Badge variant="ai">
+                          {selectedRunPipeline &&
+                          defaultProjectPipeline &&
+                          selectedRunPipeline.id !== defaultProjectPipeline.id
+                            ? `已选编排：${activeSavedPipelineName}`
+                            : `默认编排：${activeSavedPipelineName}`}
+                        </Badge>
                       )}
                     </div>
 
-                    <PipelineTopologySummary
-                      stages={activeSavedStages}
-                      variant="compact"
-                      backendNameById={backendNameById}
-                      enabledBackendIds={enabledBackendIds}
-                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasSavedPipeline && (
+                        <SegmentedControl
+                          aria-label="推理方案模式"
+                          value={runPlanMode}
+                          onValueChange={(v) =>
+                            setRunPlanMode((v as RunPlanMode) || "single_model")
+                          }
+                        >
+                          <SegmentedControlItem value="saved_pipeline">
+                            套用项目编排 ({activeSavedStageCount} 阶段)
+                          </SegmentedControlItem>
+                          <SegmentedControlItem value="single_model">
+                            单模型直跑
+                          </SegmentedControlItem>
+                        </SegmentedControl>
+                      )}
 
-                    {savedRootNeedsPrompt && (
-                      <div className="grid grid-cols-1 items-end gap-3 pt-1 lg:grid-cols-2">
-                        <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor={savedPromptInputId}
-                            className="text-xs font-medium text-foreground"
-                          >
-                            源阶段提示词
-                          </label>
-                          <input
-                            id={savedPromptInputId}
-                            type="text"
-                            value={cfg.prompt}
-                            onChange={(e) => cfg.setPrompt(e.target.value)}
-                            placeholder="例如 car, person, plate"
-                            className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
-                          />
-                        </div>
-                        {savedRootStage?.task !== "detect" && cfg.textOutputOptions.length > 1 && (
-                          <div className="flex flex-col gap-1">
-                            <span className="text-xs font-medium text-foreground">
-                              源阶段输出形态
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setTab("pipeline")}
+                      >
+                        <Icon name="slidersHorizontal" size={14} />
+                        {hasSavedPipeline ? "管理流水线编排" : "新建或管理编排"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {runPlanMode === "saved_pipeline" &&
+                  activeSavedStages &&
+                  activeSavedStages.length > 0 ? (
+                    <div className="flex flex-col gap-3 border-s-2 border-border ps-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {availablePipelines.length > 1 ? (
+                            <div className="flex items-center gap-2">
+                              <label
+                                htmlFor={runPipelineSelectId}
+                                className="text-xs font-medium text-muted-foreground"
+                              >
+                                选用编排
+                              </label>
+                              <NativeSelect
+                                id={runPipelineSelectId}
+                                size="sm"
+                                wrapperClassName="min-w-48"
+                                value={selectedRunPipeline?.id ?? ""}
+                                onChange={(e) => setSelectedRunPipelineId(e.target.value)}
+                              >
+                                {availablePipelines.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                    {p.id === defaultProjectPipeline?.id ? "（项目默认）" : ""}
+                                  </option>
+                                ))}
+                              </NativeSelect>
+                            </div>
+                          ) : (
+                            <span className="font-medium text-foreground">
+                              {activeSavedPipelineName}（共 {activeSavedStages.length} 个阶段）
                             </span>
-                            <SegmentedControl
-                              aria-label="编排源阶段输出形态"
-                              value={cfg.outputMode}
-                              onValueChange={(next) =>
-                                cfg.setOutputMode((next as TextOutputMode) || "mask")
-                              }
-                            >
-                              {cfg.textOutputOptions.map((mode) => (
-                                <SegmentedControlItem key={mode} value={mode}>
-                                  {OUTPUT_MODE_LABELS[mode]}
-                                </SegmentedControlItem>
-                              ))}
-                            </SegmentedControl>
-                          </div>
+                          )}
+
+                          {savedPipelineMissingBackendCount > 0 ? (
+                            <Badge variant="danger">
+                              缺少 {savedPipelineMissingBackendCount} 个模型服务授权
+                            </Badge>
+                          ) : (
+                            <Badge variant="success">阶段服务就绪</Badge>
+                          )}
+                        </div>
+
+                        {selectedRunPipeline && canEditPipeline(selectedRunPipeline, me) && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="default"
+                            onClick={() =>
+                              navigate(
+                                `/projects/${encodeURIComponent(projectId)}/preannotate/pipeline/${encodeURIComponent(selectedRunPipeline.id)}/edit`,
+                              )
+                            }
+                          >
+                            编辑此编排
+                          </Button>
                         )}
+                      </div>
+
+                      <PipelineTopologySummary
+                        stages={activeSavedStages}
+                        variant="compact"
+                        backendNameById={backendNameById}
+                        enabledBackendIds={enabledBackendIds}
+                      />
+
+                      {savedRootNeedsPrompt && (
+                        <div className="grid grid-cols-1 items-end gap-3 pt-1 lg:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor={savedPromptInputId}
+                              className="text-xs font-medium text-foreground"
+                            >
+                              源阶段提示词
+                            </label>
+                            <input
+                              id={savedPromptInputId}
+                              type="text"
+                              value={cfg.prompt}
+                              onChange={(e) => cfg.setPrompt(e.target.value)}
+                              placeholder="例如 car, person, plate"
+                              className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
+                            />
+                          </div>
+                          {savedRootStage?.task !== "detect" &&
+                            cfg.textOutputOptions.length > 1 && (
+                              <div className="flex flex-col gap-1">
+                                <span className="text-xs font-medium text-foreground">
+                                  源阶段输出形态
+                                </span>
+                                <SegmentedControl
+                                  aria-label="编排源阶段输出形态"
+                                  value={cfg.outputMode}
+                                  onValueChange={(next) =>
+                                    cfg.setOutputMode((next as TextOutputMode) || "mask")
+                                  }
+                                >
+                                  {cfg.textOutputOptions.map((mode) => (
+                                    <SegmentedControlItem key={mode} value={mode}>
+                                      {OUTPUT_MODE_LABELS[mode]}
+                                    </SegmentedControlItem>
+                                  ))}
+                                </SegmentedControl>
+                              </div>
+                            )}
+                        </div>
+                      )}
+
+                      {savedPipelineMissingBackendCount > 0 && (
+                        <p role="alert" className="text-xs text-status-danger">
+                          该编排引用了当前项目未启用的模型服务，请前往项目设置启用对应服务，或在「流水线编排」中替换为可用服务。
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-4">
+                      <PreannotateConfigForm
+                        cfg={cfg}
+                        backends={backends}
+                        selectedBackendId={selectedBackendId}
+                        onSelectBackend={setSelectedBackendId}
+                        projectMlBackendId={project?.ml_backend_id}
+                        layout="workspace"
+                        classMatchByIndex={classMappingSummary?.byModelIndex}
+                      />
+                    </div>
+                  )}
+                </section>
+
+                <section
+                  aria-label="运行策略与写入模式"
+                  className="flex flex-col gap-4 border-t border-border pt-5"
+                >
+                  <h2 className="text-sm font-semibold text-foreground">3. 写入策略</h2>
+
+                  <div className="flex flex-wrap items-end gap-6">
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        已有预测处理
+                      </span>
+                      <SegmentedControl
+                        aria-label="已有预测处理模式"
+                        value={predictMode}
+                        onValueChange={(next) =>
+                          setPredictMode((next as PredictMode) || "skip_predicted")
+                        }
+                      >
+                        {PREDICT_MODES.map((m) => (
+                          <SegmentedControlItem key={m} value={m}>
+                            {PREDICT_MODE_LABELS[m]}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
+                    </div>
+
+                    {scopeSummary.requestSliceCount > 1 && (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          多请求入队方式
+                        </span>
+                        <SegmentedControl
+                          aria-label="多请求入队并发方式"
+                          value={concurrency}
+                          onValueChange={(next) =>
+                            setConcurrency((next as ConcurrencyMode) || "serial")
+                          }
+                        >
+                          <SegmentedControlItem value="serial">串行入队</SegmentedControlItem>
+                          <SegmentedControlItem value="parallel">并行入队</SegmentedControlItem>
+                        </SegmentedControl>
                       </div>
                     )}
 
-                    {savedPipelineMissingBackendCount > 0 && (
-                      <p role="alert" className="text-xs text-status-danger">
-                        该编排引用了当前项目未启用的模型服务，请前往项目设置启用对应服务，或在「流水线编排」中替换为可用服务。
-                      </p>
+                    {showActiveConflictToggle && (
+                      <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 text-xs text-status-caution">
+                        <SelectionCheckbox
+                          checked={keyConflictLastWins}
+                          onChange={() => setKeyConflictLastWins((v) => !v)}
+                          aria-label="多阶段同名属性键允许末位覆盖"
+                        />
+                        <span>
+                          同名属性键（{Array.from(savedConflictInfo.displayFinals).join("、")}
+                          ）按末位阶段覆盖
+                        </span>
+                      </label>
                     )}
                   </div>
-                ) : (
-                  <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-                    <PreannotateConfigForm
-                      cfg={cfg}
-                      backends={backends}
-                      selectedBackendId={selectedBackendId}
-                      onSelectBackend={setSelectedBackendId}
-                      projectMlBackendId={project?.ml_backend_id}
-                    />
-                  </div>
-                )}
-              </section>
+                </section>
+              </div>
 
-              <section
-                aria-label="运行策略与提交确认"
-                className="flex flex-col gap-4 border-t border-border pt-5"
-              >
-                <h2 className="text-sm font-semibold text-foreground">3. 写入策略与执行确认</h2>
-
-                <div className="flex flex-wrap items-end gap-6">
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-xs font-medium text-muted-foreground">已有预测处理</span>
-                    <SegmentedControl
-                      aria-label="已有预测处理模式"
-                      value={predictMode}
-                      onValueChange={(next) =>
-                        setPredictMode((next as PredictMode) || "skip_predicted")
-                      }
-                    >
-                      {PREDICT_MODES.map((m) => (
-                        <SegmentedControlItem key={m} value={m}>
-                          {PREDICT_MODE_LABELS[m]}
-                        </SegmentedControlItem>
-                      ))}
-                    </SegmentedControl>
-                  </div>
-
-                  {scopeSummary.requestSliceCount > 1 && (
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        多请求入队方式
-                      </span>
-                      <SegmentedControl
-                        aria-label="多请求入队并发方式"
-                        value={concurrency}
-                        onValueChange={(next) =>
-                          setConcurrency((next as ConcurrencyMode) || "serial")
-                        }
-                      >
-                        <SegmentedControlItem value="serial">串行入队</SegmentedControlItem>
-                        <SegmentedControlItem value="parallel">并行入队</SegmentedControlItem>
-                      </SegmentedControl>
-                    </div>
-                  )}
-
-                  {showActiveConflictToggle && (
-                    <label className="inline-flex h-(--sc-ctrl-h-sm) cursor-pointer items-center gap-2 text-xs text-status-caution">
-                      <SelectionCheckbox
-                        checked={keyConflictLastWins}
-                        onChange={() => setKeyConflictLastWins((v) => !v)}
-                        aria-label="多阶段同名属性键允许末位覆盖"
-                      />
-                      <span>
-                        同名属性键（{Array.from(savedConflictInfo.displayFinals).join("、")}
-                        ）按末位阶段覆盖
-                      </span>
-                    </label>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                  <div className="flex flex-col gap-0.5 text-xs">
-                    {scopeSelected ? (
-                      <>
-                        <span className="font-medium text-foreground tabular-nums">
-                          待执行范围：
-                          {scopeSummary.wholeBatchCount > 0
-                            ? `${scopeSummary.wholeBatchCount} 个整批`
-                            : ""}
-                          {scopeSummary.wholeBatchCount > 0 && scopeSummary.explicitTaskCount > 0
-                            ? " + "
-                            : ""}
-                          {scopeSummary.explicitTaskCount > 0
-                            ? `${scopeSummary.explicitTaskCount} 道指定待处理题`
-                            : ""}
-                          （预计约 {scopeSummary.estimatedTotalTasks} 题，分{" "}
-                          {scopeSummary.requestSliceCount} 次请求幂等入队）
-                        </span>
-                        <span className="text-muted-foreground">
-                          策略：{PREDICT_MODE_LABELS[predictMode]} · 不会修改任何人工已采纳标注
-                          {summary?.ml_backend_max_concurrency != null
-                            ? ` · 服务端并发上限 ${summary.ml_backend_max_concurrency}`
-                            : ""}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        请先在上方勾选至少 1 个批次，或点击「挑选任务」选择指定待处理题目。
-                      </span>
-                    )}
-                  </div>
-
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={!canRun}
-                    onClick={() => void onRun()}
-                  >
-                    <Icon name="sparkles" size={14} />
-                    {submitting
-                      ? "正在提交预标作业…"
-                      : scopeSelected
-                        ? `开始预标注（${scopeSummary.requestSliceCount} 项入队）`
-                        : "开始预标注"}
-                  </Button>
-                </div>
-              </section>
-            </>
+              <PreannotateLivePreviewCard
+                projectId={projectId}
+                backendId={previewBackendId}
+                scope={scope}
+                scopeSelected={scopeSelected}
+                scopeSummary={scopeSummary}
+                isVideo={isVideo}
+                executionUnit={executionUnit}
+                isMultiStageSavedPipeline={
+                  runPlanMode === "saved_pipeline" &&
+                  Boolean(activeSavedStages && activeSavedStages.length > 1)
+                }
+                predictModeLabel={PREDICT_MODE_LABELS[predictMode]}
+                maxConcurrency={summary?.ml_backend_max_concurrency ?? null}
+                projectClassesConfig={project?.classes_config}
+                classMappingSummary={classMappingSummary}
+                liveConfidenceThreshold={liveConfidenceThreshold}
+                nonConfidenceConfigSignature={nonConfidenceConfigSignature}
+                buildPredictTestPayload={buildPredictTestPayload}
+                canRun={canRun}
+                submitting={submitting}
+                onRun={() => void onRun()}
+              />
+            </div>
           )}
         </div>
       )}

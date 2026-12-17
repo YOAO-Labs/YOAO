@@ -1,6 +1,7 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { NativeSelect } from "@/components/ui/NativeSelect";
+import { cn } from "@/lib/utils";
 
 export interface JsonSchemaField {
   type?: "number" | "integer" | "boolean" | "string";
@@ -79,6 +80,7 @@ export interface SchemaFormProps {
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
   disabled?: boolean;
+  columns?: 1 | 2;
 }
 
 export function hasSchemaProperties(schema: JsonSchemaObject | undefined): boolean {
@@ -135,7 +137,13 @@ export function deriveDefaults(schema: JsonSchemaObject | undefined): Record<str
   return out;
 }
 
-export function SchemaForm({ schema, value, onChange, disabled = false }: SchemaFormProps) {
+export function SchemaForm({
+  schema,
+  value,
+  onChange,
+  disabled = false,
+  columns = 1,
+}: SchemaFormProps) {
   const entries = useMemo(
     () =>
       schema?.properties
@@ -171,7 +179,13 @@ export function SchemaForm({ schema, value, onChange, disabled = false }: Schema
   return (
     <div
       data-testid="schema-form"
-      className="flex flex-col gap-2.5 workbench:[overflow-wrap:anywhere]"
+      data-columns={columns}
+      className={cn(
+        columns === 2
+          ? "grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2"
+          : "flex flex-col gap-2.5",
+        "workbench:[overflow-wrap:anywhere]",
+      )}
     >
       {entries.map(([key, raw]) => (
         <SchemaField
@@ -289,63 +303,19 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
   }
 
   if (field.type === "number" || field.type === "integer") {
-    const isInt = field.type === "integer";
-    const def = typeof field.default === "number" ? field.default : undefined;
-    const v = typeof value === "number" ? value : def;
-    const min = field.minimum;
-    const max = field.maximum;
-    const step = isInt ? 1 : max != null && min != null ? (max - min) / 100 : 0.01;
-    const hasRange = min != null && max != null && def !== undefined;
     return (
-      <div data-testid={`schema-field-${name}`} className="flex flex-col gap-1">
-        <div className="flex items-baseline justify-between">
-          <label htmlFor={inputId} className={LABEL_CLASS}>
-            {title}
-          </label>
-          <span className="tabular-nums text-foreground text-xs workbench:text-sm">
-            {v === undefined ? "—" : isInt ? v : Number(v).toFixed(2)}
-          </span>
-        </div>
-        {hasRange && v !== undefined && (
-          <input
-            id={inputId}
-            type="range"
-            min={min}
-            max={max}
-            step={step}
-            value={v}
-            disabled={ro}
-            aria-describedby={descId}
-            onChange={(e) =>
-              onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value))
-            }
-            className="min-h-6 w-full"
-          />
-        )}
-        {(!hasRange || v === undefined) && (
-          <input
-            id={inputId}
-            type="number"
-            min={min}
-            max={max}
-            step={step}
-            value={v ?? ""}
-            disabled={ro}
-            required={required}
-            aria-describedby={descId}
-            onChange={(e) => {
-              if (e.target.value === "") {
-                onChange(undefined);
-                return;
-              }
-              const parsed = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
-              onChange(Number.isNaN(parsed) ? undefined : parsed);
-            }}
-            className={CONTROL_CLASS}
-          />
-        )}
-        {desc}
-      </div>
+      <NumericSchemaField
+        name={name}
+        inputId={inputId}
+        descId={descId}
+        title={title}
+        desc={desc}
+        field={field}
+        value={value}
+        required={required}
+        disabled={ro}
+        onChange={onChange}
+      />
     );
   }
 
@@ -363,6 +333,165 @@ function SchemaField({ name, field, value, required, disabled, onChange }: Schem
         required={required}
         aria-describedby={descId}
         onChange={(e) => onChange(e.target.value)}
+        className={CONTROL_CLASS}
+      />
+      {desc}
+    </div>
+  );
+}
+
+function formatBoundedValue(value: number, isInt: boolean): string {
+  if (isInt) return String(Math.round(value));
+  return String(Number(value.toFixed(4)));
+}
+
+function clampNumericValue(value: number, min: number, max: number, isInt: boolean): number {
+  const clamped = Math.min(max, Math.max(min, value));
+  return isInt ? Math.round(clamped) : clamped;
+}
+
+interface NumericSchemaFieldProps {
+  name: string;
+  inputId: string;
+  descId: string | undefined;
+  title: string;
+  desc: React.ReactNode;
+  field: JsonSchemaField;
+  value: unknown;
+  required: boolean;
+  disabled: boolean;
+  onChange: (next: unknown) => void;
+}
+
+function NumericSchemaField({
+  name,
+  inputId,
+  descId,
+  title,
+  desc,
+  field,
+  value,
+  required,
+  disabled,
+  onChange,
+}: NumericSchemaFieldProps) {
+  const [draftText, setDraftText] = useState<string | null>(null);
+  const isInt = field.type === "integer";
+  const def = typeof field.default === "number" ? field.default : undefined;
+  const v = typeof value === "number" ? value : def;
+  const min = field.minimum;
+  const max = field.maximum;
+  const step = isInt ? 1 : max != null && min != null ? (max - min) / 100 : 0.01;
+  const hasRange = min != null && max != null && def !== undefined;
+
+  const commitDraft = () => {
+    if (draftText === null || min == null || max == null) {
+      setDraftText(null);
+      return;
+    }
+    const trimmed = draftText.trim();
+    if (trimmed === "") {
+      setDraftText(null);
+      return;
+    }
+    const parsed = isInt ? parseInt(trimmed, 10) : parseFloat(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setDraftText(null);
+      return;
+    }
+    const next = clampNumericValue(parsed, min, max, isInt);
+    setDraftText(null);
+    onChange(next);
+  };
+
+  if (hasRange && v !== undefined && min != null && max != null) {
+    const numberInputValue = draftText ?? formatBoundedValue(v, isInt);
+    return (
+      <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <label htmlFor={inputId} className={LABEL_CLASS}>
+            {title}
+          </label>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {min}–{max}
+          </span>
+        </div>
+        <div className="flex min-w-0 items-center gap-2">
+          <input
+            id={inputId}
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={v}
+            disabled={disabled}
+            aria-describedby={descId}
+            onChange={(e) => {
+              setDraftText(null);
+              onChange(isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value));
+            }}
+            className="min-h-6 min-w-0 flex-1 accent-primary"
+          />
+          <input
+            type="number"
+            aria-label={`${title}数值`}
+            min={min}
+            max={max}
+            step={step}
+            inputMode={isInt ? "numeric" : "decimal"}
+            value={numberInputValue}
+            disabled={disabled}
+            aria-describedby={descId}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setDraftText(raw);
+              if (raw.trim() === "") return;
+              const parsed = isInt ? parseInt(raw, 10) : parseFloat(raw);
+              if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+                onChange(isInt ? Math.round(parsed) : parsed);
+              }
+            }}
+            onBlur={commitDraft}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitDraft();
+              if (e.key === "Escape") setDraftText(null);
+            }}
+            className="h-(--sc-ctrl-h-sm) w-20 shrink-0 rounded-[var(--radius-sm)] border border-input bg-card px-2 text-right text-sm leading-none text-foreground tabular-nums workbench:w-16 workbench:px-1.5 workbench:text-sm"
+          />
+        </div>
+        {desc}
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid={`schema-field-${name}`} className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={inputId} className={LABEL_CLASS}>
+          {title}
+        </label>
+        <span className="text-xs text-foreground tabular-nums workbench:text-sm">
+          {v === undefined ? "—" : isInt ? v : Number(v).toFixed(2)}
+        </span>
+      </div>
+      <input
+        id={inputId}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={v ?? ""}
+        disabled={disabled}
+        required={required}
+        aria-describedby={descId}
+        onChange={(e) => {
+          if (e.target.value === "") {
+            onChange(undefined);
+            return;
+          }
+          const parsed = isInt ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
+          onChange(Number.isNaN(parsed) ? undefined : parsed);
+        }}
         className={CONTROL_CLASS}
       />
       {desc}

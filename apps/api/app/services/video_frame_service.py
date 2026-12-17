@@ -887,3 +887,36 @@ async def get_frame_array(
         bytes_limit=64 * 1024**2,
     )
     return image_bytes_to_array(raw)
+
+
+@_http_errors
+async def get_frame_bytes(
+    db: AsyncSession,
+    ctx: VideoContext,
+    frame_index: int,
+    width: int = 1024,
+    format_: FrameFormat = "jpeg",
+) -> bytes:
+    ctx = await _physical_context(db, ctx)
+    frame = (await _frames(db, ctx, [frame_index], width, format_))[0]
+    if frame.status != "ready":
+        raise HTTPException(
+            409,
+            {
+                "code": "video_frame_preparing",
+                "retry_after": frame.retry_after or 2,
+            },
+        )
+    spec = derivatives.frame_spec(ctx.generation, frame_index, width, format_)
+    slot = await derivatives.slot_for(db, ctx.item, "frame", spec)
+    if slot is None:
+        raise HTTPException(409, {"code": "video_derivative_not_ready"})
+    output = objects.snapshot(await derivatives.ready_output(db, slot, ctx.authority))
+    await db.commit()
+    return await derivatives.verified(
+        db,
+        output,
+        ctx.authority,
+        relative=f"frame.{format_}",
+        bytes_limit=64 * 1024**2,
+    )

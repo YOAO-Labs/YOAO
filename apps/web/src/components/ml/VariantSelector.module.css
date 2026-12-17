@@ -1,13 +1,13 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fieldHeader {
@@ -20,25 +20,97 @@
 .label {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-workbench-body, var(--sc-text-xs));
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.select {
-  width: 100%;
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px;
+}
+
+.cardOption {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
-  height: var(--sc-ctrl-h-sm);
-  padding: 0 var(--sc-ctrl-px-sm);
-  border: 1px solid var(--sc-input);
-  border-radius: var(--radius-sm);
-  background: var(--sc-background);
-  color: var(--sc-foreground);
-  font-size: var(--sc-workbench-body, var(--sc-text-sm));
-  line-height: 1;
+  padding: var(--sc-pad-box-y) var(--sc-pad-box-x);
+  text-align: start;
+  cursor: pointer;
+  background: var(--sc-card);
+  border: 1px solid var(--sc-border);
+  border-radius: var(--radius-md);
+  transition-property: border-color, background-color;
+  transition-duration: var(--sc-duration-swap);
+  transition-timing-function: var(--sc-ease-color);
 }
 
-.select:disabled {
+.cardOption:focus-visible {
+  outline: 2px solid var(--sc-ring);
+  outline-offset: 2px;
+}
+
+.cardOption[data-disabled] {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.55;
+}
+
+@media (hover: hover) {
+  .cardOption:not([data-disabled]):hover {
+    border-color: var(--sc-border-strong);
+    background: var(--sc-muted);
+  }
+}
+
+.cardOptionSelected {
+  border-color: var(--sc-foreground);
+  background: var(--sc-selected);
+}
+
+.cardTopRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.radioDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 1px solid var(--sc-input);
+  border-radius: var(--radius-pill);
+  background: var(--sc-card);
+}
+
+.radioDotChecked {
+  border-color: var(--sc-foreground);
+  background: var(--sc-foreground);
+  color: var(--sc-background);
+}
+
+.radioDotInner {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.cardTitle {
+  min-width: 0;
+  color: var(--sc-foreground);
+  font-size: var(--sc-text-sm);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.cardNote {
+  color: var(--sc-muted-foreground);
+  font-size: var(--sc-text-xs);
+  line-height: 1.4;
 }
 
 .metaRow {
@@ -58,6 +130,7 @@
   background: var(--sc-muted);
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 

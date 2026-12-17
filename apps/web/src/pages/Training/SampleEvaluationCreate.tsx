@@ -3,17 +3,17 @@ import { CopyableError } from "@/components/ui/CopyableError";
 import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
-import { useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useMemo, useRef, useState, type RefObject } from "react";
+import { useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Plus } from "lucide-react";
 import { sampleEvaluationsApi, type SampleEvaluationCreate } from "@/api/sampleEvaluations";
 import { trainedModelsApi } from "@/api/trainedModels";
 import { trainingDatasetsApi } from "@/api/trainingDatasets";
-import { Page } from "@/components/layout/Page";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
 import { InfoHint } from "@/components/ui/InfoHint";
+import { Modal } from "@/components/ui/Modal";
 import { useMLBackends } from "@/hooks/useMLBackends";
 import { useAuthStore } from "@/stores/authStore";
 import { trainingInputClass } from "./TrainingParameterField";
@@ -33,6 +33,7 @@ export function SampleEvaluationCreatePage() {
 
 function CreateContent({ projectId, scope }: { projectId: string; scope: string }) {
   const navigate = useNavigate();
+  const outlet = useOutletContext<{ createButtonRef?: RefObject<HTMLElement | null> } | null>();
   const { assert } = useTrainingViewOwner(projectId, scope);
   const [modelId, setModelId] = useState("");
   const [deploymentId, setDeploymentId] = useState("");
@@ -244,18 +245,60 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
     });
   }, [backends.data, model.data?.deployments]);
   const selectedDeployment = model.data?.deployments.find((item) => item.id === deploymentId);
+  const closeModal = () =>
+    navigate(`/projects/${encodeURIComponent(projectId)}/learning/evaluations`, { replace: true });
+  const selectedModelName =
+    model.data?.model.name ??
+    modelItems.find((item) => item.id === modelId)?.name ??
+    (modelId ? "已选模型" : "未选择");
+  const selectedDatasetName =
+    dataset.data?.name ??
+    datasetItems.find((item) => item.id === datasetId)?.name ??
+    (datasetId ? "已选数据版本" : "未选择");
+  const selectedGroundTruthCount = sampleItems
+    .filter((item) => selected.includes(item.task_id))
+    .reduce((acc, item) => acc + (item.instances ?? 0), 0);
+
   return (
-    <Page>
-      <div className="flex items-center gap-2">
-        <h1 className="text-heading font-semibold">新建逐样本评估</h1>
-        <InfoHint
-          kind="help"
-          size="heading"
-          label="查看逐样本评估保存规则"
-          content="评估设置与结果会保留为独立历史记录；如需更改匹配口径，需新建评估。"
-        />
-      </div>
-      <p className="mb-5 mt-1 text-sm text-muted-foreground">
+    <Modal
+      open
+      onClose={closeModal}
+      width={1040}
+      returnFocusRef={outlet?.createButtonRef}
+      title={
+        <span className="inline-flex items-center gap-2">
+          <span>新建逐样本评估</span>
+          <InfoHint
+            kind="help"
+            size="heading"
+            label="查看逐样本评估保存规则"
+            content="评估设置与结果会保留为独立历史记录；如需更改匹配口径，需新建评估。"
+          />
+        </span>
+      }
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">不会写入项目预测或修改标注。</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" onClick={closeModal} disabled={create.isPending}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!canCreate || create.isPending}
+              onClick={() => {
+                if (canCreate) create.mutate();
+              }}
+            >
+              <Plus className="size-4" />
+              {create.isPending ? "正在冻结并排队…" : "开始逐样本评估"}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <p className="mb-4 text-sm text-muted-foreground">
         在冻结验证成员上核对候选模型的误检与漏检。
       </p>
       <form
@@ -264,12 +307,9 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
           if (canCreate) create.mutate();
         }}
       >
-        <fieldset disabled={create.isPending} className="min-w-0 space-y-5 border-0 p-0">
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section
-              className="min-w-0 rounded-lg border border-border bg-card p-4"
-              aria-labelledby="evaluation-candidate"
-            >
+        <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <fieldset disabled={create.isPending} className="m-0 min-w-0 space-y-5 border-0 p-0">
+            <section className="min-w-0" aria-labelledby="evaluation-candidate">
               <h2 id="evaluation-candidate" className="mb-4 text-sm font-semibold">
                 1. 候选与运行环境
               </h2>
@@ -405,7 +445,7 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
               )}
             </section>
             <section
-              className="min-w-0 rounded-lg border border-border bg-card p-4"
+              className="min-w-0 border-t border-border pt-5"
               aria-labelledby="evaluation-settings"
             >
               <h2 id="evaluation-settings" className="mb-4 text-sm font-semibold">
@@ -480,192 +520,232 @@ function CreateContent({ projectId, scope }: { projectId: string; scope: string 
                   "分割按原图掩码像素匹配；平均 Mask IoU、Dice 仅统计已匹配实例，漏检另计 FN。"}
               </p>
             </section>
-          </div>
-          <section
-            className="rounded-lg border border-border bg-card p-4"
-            aria-labelledby="evaluation-members"
-          >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 id="evaluation-members" className="text-sm font-semibold">
-                3. 冻结验证成员
-              </h2>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                已选 {selected.length} / 32
-              </span>
-            </div>
-            <div className="max-w-xl space-y-1 text-xs">
-              <label htmlFor="evaluation-dataset">就绪数据版本</label>
-              <div className="flex items-center gap-2">
-                <select
-                  id="evaluation-dataset"
-                  className={`${trainingInputClass} min-w-0 flex-1`}
-                  value={datasetId}
-                  disabled={!model.data || !!model.error}
-                  onChange={(e) => {
-                    setDatasetId(e.target.value);
-                    setSelected([]);
-                  }}
-                >
-                  <option value="" disabled hidden>
-                    选择冻结数据版本
-                  </option>
-                  {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
-                    <option value={datasetId}>
-                      {dataset.data?.name ?? "已选数据版本（暂不可用）"}
-                    </option>
-                  )}
-                  {datasetItems
-                    .filter((item) => (item.task ?? "detect") === task)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
-                {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
-                  <CopyValueButton value={datasetId} kind="id" label="复制已选数据版本 ID" />
-                )}
-              </div>
-            </div>
-            {(datasets.hasNextPage || datasets.isFetchNextPageError) && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted-foreground">
-                  已加载 {datasetItems.length} 个数据版本
+            <section className="border-t border-border pt-5" aria-labelledby="evaluation-members">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 id="evaluation-members" className="text-sm font-semibold">
+                  3. 冻结验证成员
+                </h2>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  已选 {selected.length} / 32
                 </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={datasets.isFetchingNextPage}
-                  onClick={() => void datasets.fetchNextPage()}
-                >
-                  {datasets.isFetchingNextPage
-                    ? "加载中…"
-                    : datasets.isFetchNextPageError
-                      ? "重试加载更多数据版本"
-                      : "加载更多数据版本"}
-                </Button>
               </div>
-            )}
-            {datasetId && samples.isPending && (
-              <p role="status" className="mt-4 text-xs text-muted-foreground">
-                正在读取冻结验证成员…
+              <div className="max-w-xl space-y-1 text-xs">
+                <label htmlFor="evaluation-dataset">就绪数据版本</label>
+                <div className="flex items-center gap-2">
+                  <select
+                    id="evaluation-dataset"
+                    className={`${trainingInputClass} min-w-0 flex-1`}
+                    value={datasetId}
+                    disabled={!model.data || !!model.error}
+                    onChange={(e) => {
+                      setDatasetId(e.target.value);
+                      setSelected([]);
+                    }}
+                  >
+                    <option value="" disabled hidden>
+                      选择冻结数据版本
+                    </option>
+                    {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
+                      <option value={datasetId}>
+                        {dataset.data?.name ?? "已选数据版本（暂不可用）"}
+                      </option>
+                    )}
+                    {datasetItems
+                      .filter((item) => (item.task ?? "detect") === task)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                  </select>
+                  {datasetId && !datasetItems.some((item) => item.id === datasetId) && (
+                    <CopyValueButton value={datasetId} kind="id" label="复制已选数据版本 ID" />
+                  )}
+                </div>
+              </div>
+              {(datasets.hasNextPage || datasets.isFetchNextPageError) && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">
+                    已加载 {datasetItems.length} 个数据版本
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={datasets.isFetchingNextPage}
+                    onClick={() => void datasets.fetchNextPage()}
+                  >
+                    {datasets.isFetchingNextPage
+                      ? "加载中…"
+                      : datasets.isFetchNextPageError
+                        ? "重试加载更多数据版本"
+                        : "加载更多数据版本"}
+                  </Button>
+                </div>
+              )}
+              {datasetId && samples.isPending && (
+                <p role="status" className="mt-4 text-xs text-muted-foreground">
+                  正在读取冻结验证成员…
+                </p>
+              )}
+              {samples.data && !samples.error && (
+                <>
+                  {sampleItems.length === 0 ? (
+                    <p className="mt-4 text-xs text-muted-foreground">此版本没有可选验证成员。</p>
+                  ) : (
+                    <VirtualListViewport
+                      items={sampleItems}
+                      getItemKey={(item) => item.task_id}
+                      estimateSize={56}
+                      ariaLabel="冻结验证成员列表"
+                      className="mt-4 max-h-96"
+                      listClassName="divide-y divide-border"
+                      scrollElementRef={sampleScrollRef}
+                      sentinelRef={sampleInfinite.sentinelRef}
+                      onVisibleRangeChange={sampleInfinite.handleVisibleRange}
+                      footer={
+                        <VirtualListFooter
+                          loadedCount={sampleItems.length}
+                          total={sampleTotal}
+                          hasNextPage={Boolean(samples.hasNextPage)}
+                          isFetchingNextPage={samples.isFetchingNextPage}
+                          isFetchNextPageError={samples.isFetchNextPageError}
+                          onRetryNextPage={() => void samples.fetchNextPage()}
+                          onLoadMore={() => void samples.fetchNextPage()}
+                          loadMoreLabel="加载更多成员"
+                        />
+                      }
+                    >
+                      {(item, index) => {
+                        const checked = selected.includes(item.task_id);
+                        const unsupported =
+                          !item.included ||
+                          !!item.issue ||
+                          !item.sha256 ||
+                          !item.label_sha256 ||
+                          !item.width ||
+                          !item.height ||
+                          (item.instances ?? 201) > 200 ||
+                          (item.size_bytes ?? Infinity) > 16 * 1024 * 1024 ||
+                          (item.width ?? Infinity) * (item.height ?? Infinity) >
+                            (qualification.data?.limits?.pixels ??
+                              (task === "segment" ? 1_280_000 : 16_000_000)) ||
+                          (task === "segment" &&
+                            Math.max(item.width ?? Infinity, item.height ?? Infinity) >
+                              (qualification.data?.limits?.max_dimension ?? 4096));
+                        return (
+                          <div className="flex items-start gap-3 py-3 text-xs">
+                            <label className="flex min-w-0 flex-1 items-start gap-3">
+                              <input
+                                aria-label={`选择验证成员 ${index + 1}（${item.width ?? "?"} × ${item.height ?? "?"}）`}
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={checked}
+                                disabled={
+                                  unsupported ||
+                                  (!checked && selected.length >= 32) ||
+                                  create.isPending
+                                }
+                                onChange={() =>
+                                  setSelected((old) =>
+                                    checked
+                                      ? old.filter((id) => id !== item.task_id)
+                                      : [...old, item.task_id],
+                                  )
+                                }
+                              />
+                              <span className="min-w-0">
+                                <span className="block font-medium">样本 {index + 1}</span>
+                                <span className="block text-muted-foreground">
+                                  {item.width ?? "?"} × {item.height ?? "?"} ·{" "}
+                                  {item.instances ?? "?"} 个真值
+                                  {item.is_negative ? " · 冻结负样本" : ""}
+                                  {unsupported
+                                    ? ` · 不支持：${item.issue ?? "成员或预算不符合要求"}`
+                                    : ""}
+                                </span>
+                              </span>
+                            </label>
+                            <CopyValueButton
+                              value={item.task_id}
+                              kind="id"
+                              label="复制验证成员任务 ID"
+                            />
+                          </div>
+                        );
+                      }}
+                    </VirtualListViewport>
+                  )}
+                </>
+              )}
+              <p className="mt-3 text-xs text-muted-foreground">
+                选择会跨页保留；相同内容的不同成员分别计数。总真值不超过 2,000
+                个，开始前会再次验证完整性与类别绑定。
+              </p>
+            </section>
+            {error && (
+              <p role="alert" className="text-sm text-status-danger">
+                <CopyableError message={error.message} />
               </p>
             )}
-            {samples.data && !samples.error && (
-              <>
-                {sampleItems.length === 0 ? (
-                  <p className="mt-4 text-xs text-muted-foreground">此版本没有可选验证成员。</p>
-                ) : (
-                  <VirtualListViewport
-                    items={sampleItems}
-                    getItemKey={(item) => item.task_id}
-                    estimateSize={56}
-                    ariaLabel="冻结验证成员列表"
-                    className="mt-4 max-h-96"
-                    listClassName="divide-y divide-border"
-                    scrollElementRef={sampleScrollRef}
-                    sentinelRef={sampleInfinite.sentinelRef}
-                    onVisibleRangeChange={sampleInfinite.handleVisibleRange}
-                    footer={
-                      <VirtualListFooter
-                        loadedCount={sampleItems.length}
-                        total={sampleTotal}
-                        hasNextPage={Boolean(samples.hasNextPage)}
-                        isFetchingNextPage={samples.isFetchingNextPage}
-                        isFetchNextPageError={samples.isFetchNextPageError}
-                        onRetryNextPage={() => void samples.fetchNextPage()}
-                        onLoadMore={() => void samples.fetchNextPage()}
-                        loadMoreLabel="加载更多成员"
-                      />
-                    }
-                  >
-                    {(item, index) => {
-                      const checked = selected.includes(item.task_id);
-                      const unsupported =
-                        !item.included ||
-                        !!item.issue ||
-                        !item.sha256 ||
-                        !item.label_sha256 ||
-                        !item.width ||
-                        !item.height ||
-                        (item.instances ?? 201) > 200 ||
-                        (item.size_bytes ?? Infinity) > 16 * 1024 * 1024 ||
-                        (item.width ?? Infinity) * (item.height ?? Infinity) >
-                          (qualification.data?.limits?.pixels ??
-                            (task === "segment" ? 1_280_000 : 16_000_000)) ||
-                        (task === "segment" &&
-                          Math.max(item.width ?? Infinity, item.height ?? Infinity) >
-                            (qualification.data?.limits?.max_dimension ?? 4096));
-                      return (
-                        <div className="flex items-start gap-3 py-3 text-xs">
-                          <label className="flex min-w-0 flex-1 items-start gap-3">
-                            <input
-                              aria-label={`选择验证成员 ${index + 1}（${item.width ?? "?"} × ${item.height ?? "?"}）`}
-                              type="checkbox"
-                              className="mt-0.5"
-                              checked={checked}
-                              disabled={
-                                unsupported ||
-                                (!checked && selected.length >= 32) ||
-                                create.isPending
-                              }
-                              onChange={() =>
-                                setSelected((old) =>
-                                  checked
-                                    ? old.filter((id) => id !== item.task_id)
-                                    : [...old, item.task_id],
-                                )
-                              }
-                            />
-                            <span className="min-w-0">
-                              <span className="block font-medium">样本 {index + 1}</span>
-                              <span className="block text-muted-foreground">
-                                {item.width ?? "?"} × {item.height ?? "?"} · {item.instances ?? "?"}{" "}
-                                个真值{item.is_negative ? " · 冻结负样本" : ""}
-                                {unsupported
-                                  ? ` · 不支持：${item.issue ?? "成员或预算不符合要求"}`
-                                  : ""}
-                              </span>
-                            </span>
-                          </label>
-                          <CopyValueButton
-                            value={item.task_id}
-                            kind="id"
-                            label="复制验证成员任务 ID"
-                          />
-                        </div>
-                      );
-                    }}
-                  </VirtualListViewport>
-                )}
-              </>
+            {create.error && create.error.name !== "AbortError" && (
+              <p role="alert" className="text-sm text-status-danger">
+                <CopyableError message={create.error.message} />
+                。网络响应不确定时，可保持设置再次提交同一请求，或先查看评估历史。
+              </p>
             )}
-            <p className="mt-3 text-xs text-muted-foreground">
-              选择会跨页保留；相同内容的不同成员分别计数。总真值不超过 2,000
-              个，开始前会再次验证完整性与类别绑定。
-            </p>
-          </section>
-          {error && (
-            <p role="alert" className="text-sm text-status-danger">
-              <CopyableError message={error.message} />
-            </p>
-          )}
-          {create.error && create.error.name !== "AbortError" && (
-            <p role="alert" className="text-sm text-status-danger">
-              <CopyableError message={create.error.message} />
-              。网络响应不确定时，可保持设置再次提交同一请求，或先查看评估历史。
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" variant="primary" disabled={!canCreate || create.isPending}>
-              <Plus className="size-4" />
-              {create.isPending ? "正在冻结并排队…" : "开始逐样本评估"}
-            </Button>
-            <span className="text-xs text-muted-foreground">不会写入项目预测或修改标注。</span>
-          </div>
-        </fieldset>
+          </fieldset>
+
+          <aside
+            aria-label="评估配置与已选成员摘要"
+            className="flex min-w-0 flex-col gap-3 border-t border-border pt-4 lg:sticky lg:top-0 lg:border-s lg:border-t-0 lg:ps-5 lg:pt-0"
+          >
+            <h2 className="text-sm font-semibold text-foreground">评估摘要</h2>
+            <dl className="space-y-2 text-xs">
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">候选模型</dt>
+                <dd className="min-w-0 truncate font-medium text-foreground">
+                  {selectedModelName}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">部署资格</dt>
+                <dd className="font-medium text-foreground">
+                  {qualification.data && !qualification.error
+                    ? "已通过核对"
+                    : qualification.isFetching
+                      ? "核对中…"
+                      : "待验证"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">数据版本</dt>
+                <dd className="min-w-0 truncate text-foreground">{selectedDatasetName}</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">数据用途</dt>
+                <dd className="text-foreground">
+                  {role === "held_out_test" ? "独立测试" : "验证集"}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">已选成员</dt>
+                <dd className="font-medium text-foreground tabular-nums">{selected.length} / 32</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">真值标注数</dt>
+                <dd className="text-foreground tabular-nums">{selectedGroundTruthCount} / 2000</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-muted-foreground">阈值（置信/IoU/NMS）</dt>
+                <dd className="text-foreground tabular-nums">
+                  {confidence} / {matchingIou} / {nmsIou}
+                </dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
       </form>
-    </Page>
+    </Modal>
   );
 }

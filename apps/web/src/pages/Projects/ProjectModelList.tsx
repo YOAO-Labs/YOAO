@@ -40,6 +40,7 @@ export function ProjectModelList({
   task,
   taskFilter,
   defaultPreannotation,
+  modelHref,
 }: {
   projectId: string;
   filters: TrainingListFilters;
@@ -62,6 +63,7 @@ export function ProjectModelList({
   onSetDefault: (modelId: string, trigger: HTMLButtonElement) => void;
   task: ModelTask | "all";
   taskFilter: ReactNode;
+  modelHref?: (modelId: string, params: URLSearchParams) => string;
   defaultPreannotation?: {
     modelId: string | null | undefined;
     loading: boolean;
@@ -174,7 +176,11 @@ export function ProjectModelList({
                     <Link
                       className="block max-w-64 truncate font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
                       title={model.name}
-                      to={trainingRecordPath(projectId, "models", model.id, modelParams)}
+                      to={
+                        modelHref
+                          ? modelHref(model.id, modelParams)
+                          : trainingRecordPath(projectId, "models", model.id, modelParams)
+                      }
                     >
                       {model.name}
                     </Link>

@@ -248,6 +248,7 @@ type ModelsPanelProps = {
   initialModelId?: string;
   publicationOnly?: boolean;
   onPublished?: () => void;
+  modelHref?: (modelId: string, params: URLSearchParams) => string;
 };
 
 function inferenceServiceIssues({ backend, enabled }: ProjectMLBackendItem) {
@@ -292,6 +293,7 @@ function ModelsContent({
   initialModelId = "",
   publicationOnly = false,
   onPublished,
+  modelHref,
 }: ModelsPanelProps & { scope: string; selectedTask: ModelTask | "all" }) {
   const client = useQueryClient();
   const { role, canAccessPage } = usePermissions();
@@ -850,6 +852,7 @@ function ModelsContent({
         <>
           <ProjectModelList
             projectId={projectId}
+            modelHref={modelHref}
             filters={filters}
             onChange={update}
             onReset={() => {
