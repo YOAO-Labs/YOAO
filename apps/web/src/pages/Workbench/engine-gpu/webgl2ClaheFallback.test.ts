@@ -260,4 +260,63 @@ describe("WebGl2ClaheFallbackRenderer", () => {
     expect(stageCtx.drawImage).toHaveBeenCalled();
     renderer.dispose();
   });
+
+  it("invalidates cached CLAHE CDF when a new source is uploaded while CLAHE is disabled", () => {
+    const { ctx2dList } = installCanvasMocks();
+    vi.stubGlobal(
+      "ImageBitmap",
+      class {
+        width = 1920;
+        height = 1080;
+      },
+    );
+    const canvas = document.createElement("canvas");
+    const renderer = new WebGl2ClaheFallbackRenderer(canvas);
+    const proxyCtx = ctx2dList[1];
+    const bitmapA = new ImageBitmap();
+    const bitmapB = new ImageBitmap();
+    const viewport = { canvasWidth: 1280, canvasHeight: 720, dpr: 1, panX: 0, panY: 0, scale: 0.5 };
+    const claheOff = { ...baseEnhance, clahe: { ...baseEnhance.clahe, enabled: false } };
+
+    expect(
+      renderer.renderFrame({
+        viewport,
+        baseImage: bitmapA,
+        imageWidth: 1920,
+        imageHeight: 1080,
+        tiles: [],
+        smoothing: true,
+        enhanceParams: baseEnhance,
+      }),
+    ).toBe(true);
+    expect(proxyCtx.getImageData).toHaveBeenCalledTimes(1);
+
+    expect(
+      renderer.renderFrame({
+        viewport,
+        baseImage: bitmapB,
+        imageWidth: 1920,
+        imageHeight: 1080,
+        tiles: [],
+        smoothing: true,
+        enhanceParams: claheOff,
+      }),
+    ).toBe(true);
+    expect(proxyCtx.getImageData).toHaveBeenCalledTimes(1);
+
+    expect(
+      renderer.renderFrame({
+        viewport,
+        baseImage: bitmapB,
+        imageWidth: 1920,
+        imageHeight: 1080,
+        tiles: [],
+        smoothing: true,
+        enhanceParams: baseEnhance,
+      }),
+    ).toBe(true);
+    expect(proxyCtx.getImageData).toHaveBeenCalledTimes(2);
+
+    renderer.dispose();
+  });
 });

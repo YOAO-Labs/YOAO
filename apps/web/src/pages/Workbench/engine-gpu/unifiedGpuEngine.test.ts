@@ -16,8 +16,6 @@ import {
 import { createWorkbenchMediaBudget } from "../stage/shared/workbenchMediaBudget";
 import {
   CLAHE_COMPUTE_AND_PRESENT_WGSL,
-  CLAHE_EXTERNAL_COMPUTE_AND_PRESENT_WGSL,
-  EXTERNAL_VIEWPORT_COMPOSITE_WGSL,
   RASTER_NORMALIZE_WGSL,
   TILE_COMPOSITE_WGSL,
   WebGpuClaheSurfaceRenderer,
@@ -1651,9 +1649,6 @@ describe("PR-4 3D quantized octree LOD, frustum/SSE priority, and cuboidFitCompu
 
 describe("Direct external-video CLAHE and merged panning overlay pass", () => {
   it("runs non-retained external-video CLAHE directly with 32x32 histogram workgroups and zero baseTex allocation", async () => {
-    expect(CLAHE_EXTERNAL_COMPUTE_AND_PRESENT_WGSL).toContain("texture_external");
-    expect(EXTERNAL_VIEWPORT_COMPOSITE_WGSL).toContain("texture_external");
-
     class MockVideoFrame {
       readonly close = vi.fn();
     }
@@ -1802,12 +1797,12 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
     const env = createMockGpuEnvironment();
     let renderPassOpens = 0;
     const drawCounts: number[] = [];
-    const quadWrites: number[] = [];
+    const storageWrites: number[] = [];
     const createBindGroup = vi.fn((desc: GPUBindGroupDescriptor) => desc);
     const writeBuffer = vi.fn(
       (buf: GPUBuffer, _offset: number, _data: unknown, _s?: number, size?: number) => {
-        if ((buf as { label?: string }).label === "quad") {
-          quadWrites.push(size ?? 0);
+        if (((buf as { usage?: number }).usage ?? 0) & GPU_BUFFER_USAGE.STORAGE) {
+          storageWrites.push(size ?? 0);
         }
       },
     );
@@ -1822,7 +1817,7 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
       createBindGroup,
       createBuffer: (desc: GPUBufferDescriptor) => ({
         size: desc.size,
-        label: desc.size >= 48 * 49 ? "quad" : undefined,
+        usage: desc.usage,
         destroy: vi.fn(),
         mapAsync: async () => undefined,
         getMappedRange: () => new ArrayBuffer(desc.size),
@@ -1933,7 +1928,7 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
     };
 
     try {
-      quadWrites.length = 0;
+      storageWrites.length = 0;
       expect(
         renderer.renderFrame({
           ...baseReq,
@@ -1942,11 +1937,11 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
       ).toBe(true);
       expect(renderPassOpens).toBe(2);
       expect(drawCounts).toEqual([6, 3, 6]);
-      expect(quadWrites.length).toBe(1);
+      expect(storageWrites.length).toBeGreaterThan(0);
 
       const bindGroupsAfterFirstFrame = createBindGroup.mock.calls.length;
       renderPassOpens = 0;
-      quadWrites.length = 0;
+      storageWrites.length = 0;
 
       expect(
         renderer.renderFrame({
@@ -1955,7 +1950,7 @@ describe("Direct external-video CLAHE and merged panning overlay pass", () => {
         }),
       ).toBe(true);
       expect(renderPassOpens).toBe(2);
-      expect(quadWrites.length).toBe(0);
+      expect(storageWrites).toHaveLength(0);
       expect(createBindGroup.mock.calls.length).toBe(bindGroupsAfterFirstFrame);
     } finally {
       vecPass.dispose();

@@ -477,6 +477,7 @@ export class WebGl2ClaheFallbackRenderer {
           }
           this.uploadedSource = sourceInfo.immutable ? baseImage : null;
           this.uploadedSourceKey = sourceInfo.immutable ? sourceInfo.identityKey : "";
+          this.cdfValid = false;
         }
       } else {
         this.uploadedSource = null;
