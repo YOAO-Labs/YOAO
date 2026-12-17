@@ -374,11 +374,7 @@ export function PreannotateConfigForm({
                           onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
                         >
                           {cfg.textOutputOptions.map((mode) => (
-                            <SegmentedControlItem
-                              key={mode}
-                              value={mode}
-                              className="h-(--sc-ctrl-h-sm)"
-                            >
+                            <SegmentedControlItem key={mode} value={mode}>
                               {OUTPUT_MODE_LABELS[mode]}
                             </SegmentedControlItem>
                           ))}
@@ -394,11 +390,7 @@ export function PreannotateConfigForm({
                           onValueChange={(next) => cfg.setOutputMode(next as TextOutputMode)}
                         >
                           {ALL_OUTPUT_MODES.map((mode) => (
-                            <SegmentedControlItem
-                              key={mode}
-                              value={mode}
-                              className="h-(--sc-ctrl-h-sm)"
-                            >
+                            <SegmentedControlItem key={mode} value={mode}>
                               {OUTPUT_MODE_LABELS[mode]}
                             </SegmentedControlItem>
                           ))}

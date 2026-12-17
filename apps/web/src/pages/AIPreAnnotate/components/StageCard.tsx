@@ -422,7 +422,7 @@ export function StageCard({
             }}
           />
           <span id={padHintId} className={styles.mutedText}>
-            裁剪父框时向四周扩展的比例（0 ~ 0.5），适度留白有助于分类与文字识别。
+            裁剪父框时向四周扩展的比例（0–0.5），适度留白有助于分类与文字识别。
           </span>
         </div>
       )}
@@ -547,12 +547,8 @@ export function StageCard({
               setGeomWriteTarget((v as "geometry" | "intermediate") || "geometry")
             }
           >
-            <SegmentedControlItem value="geometry" className="h-(--sc-ctrl-h-sm)">
-              独立几何落库
-            </SegmentedControlItem>
-            <SegmentedControlItem value="intermediate" className="h-(--sc-ctrl-h-sm)">
-              仅作中间层
-            </SegmentedControlItem>
+            <SegmentedControlItem value="geometry">独立几何落库</SegmentedControlItem>
+            <SegmentedControlItem value="intermediate">仅作中间层</SegmentedControlItem>
           </SegmentedControl>
           <span className={styles.mutedText}>
             {geomWriteTarget === "intermediate"
@@ -619,12 +615,8 @@ export function StageCard({
                 setOnFailure((v as "keep_parent" | "drop_box") || "keep_parent")
               }
             >
-              <SegmentedControlItem value="keep_parent" className="h-(--sc-ctrl-h-sm)">
-                保留父框
-              </SegmentedControlItem>
-              <SegmentedControlItem value="drop_box" className="h-(--sc-ctrl-h-sm)">
-                丢弃父框
-              </SegmentedControlItem>
+              <SegmentedControlItem value="keep_parent">保留父框</SegmentedControlItem>
+              <SegmentedControlItem value="drop_box">丢弃父框</SegmentedControlItem>
             </SegmentedControl>
             <span className={styles.mutedText}>
               {effectiveOnFailure === "drop_box"

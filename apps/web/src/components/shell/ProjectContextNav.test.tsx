@@ -260,4 +260,16 @@ describe("ProjectContextNav", () => {
     await screen.findByRole("button", { name: "北区标注，切换项目" });
     expect(screen.getByTestId("location").textContent).toBe("/projects/other/preannotate/run");
   });
+
+  it("keeps pipeline nav item highlighted on nested /pipeline/new and /pipeline/:id/edit routes", async () => {
+    installApi(response("current", ["project.read", "project.manage"], "owner"));
+    const entry = "/projects/current/preannotate/pipeline/new";
+    renderNav(entry);
+
+    const pipelineLink = await screen.findByRole("link", {
+      name: "流水线编排",
+      current: "page",
+    });
+    expect(pipelineLink).toHaveAttribute("href", entry);
+  });
 });

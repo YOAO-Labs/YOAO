@@ -24,6 +24,8 @@ function setup(path: string) {
           <Route path="/ai-pre" element={<AIPreAnnotateLayout />}>
             <Route index element={<p>项目内容</p>} />
             <Route path="pipelines" element={<p>编排内容</p>} />
+            <Route path="pipelines/new" element={<p>新建编排内容</p>} />
+            <Route path="pipelines/:pipelineId/edit" element={<p>编辑编排内容</p>} />
             <Route path="jobs" element={<p>历史内容</p>} />
             <Route path="failures" element={<p>失败内容</p>} />
           </Route>
@@ -42,6 +44,8 @@ describe("AI preannotation page shell", () => {
   it.each([
     ["/ai-pre", "执行预标"],
     ["/ai-pre/pipelines", "流水线编排"],
+    ["/ai-pre/pipelines/new", "流水线编排"],
+    ["/ai-pre/pipelines/pipe-1/edit", "流水线编排"],
     ["/ai-pre/jobs?tab=video&project_id=p1", "队列与历史"],
     ["/ai-pre/failures", "失败与导入"],
   ])(

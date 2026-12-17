@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
 import { renderWithProviders } from "@/test/renderWithProviders";
@@ -14,11 +15,13 @@ const BACKEND_DET = "11111111-1111-4111-8111-111111111111";
 const BACKEND_OCR = "22222222-2222-4222-8222-222222222222";
 
 beforeEach(() => {
+  localStorage.clear();
   seedAuthUser(createTestUser({ id: "u-admin", role: "super_admin" }));
 });
 
 afterEach(async () => {
   cleanup();
+  localStorage.clear();
   await new Promise((resolve) => setTimeout(resolve, 0));
   resetAuthUser();
 });
@@ -606,9 +609,18 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     const user = userEvent.setup();
     renderWithProviders(
       <Routes>
+        <Route
+          path="/projects/:id/preannotate/pipeline/new"
+          element={
+            <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="create" />
+          }
+        />
         <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
       </Routes>,
-      { initialEntries: [`/projects/${projectId}/preannotate/pipeline`] },
+      {
+        initialEntries: [`/projects/${projectId}/preannotate/pipeline/new`],
+        children: <DecisionDialogHost />,
+      },
     );
 
     const warnings = await screen.findAllByText(/视频工作台.*AI 追踪.*batchable=false/);
@@ -616,8 +628,8 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     expect(screen.queryByText(/未声明视频追踪模型/)).not.toBeInTheDocument();
 
     const ribbonRegion = screen.getByRole("region", { name: "流水线拓扑步骤条" });
-    expect(within(ribbonRegion).getByText("视频追踪")).toBeVisible();
-    expect(within(ribbonRegion).getByText(/无可用批量追踪模型/)).toBeVisible();
+    expect(within(ribbonRegion).getAllByText("视频追踪")[0]).toBeVisible();
+    expect(within(ribbonRegion).getAllByText(/无可用批量追踪模型/)[0]).toBeVisible();
     expect(within(ribbonRegion).queryByText(/SAM 3 · 文本检测/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("提示词")).not.toBeInTheDocument();
 
@@ -633,8 +645,239 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     await waitFor(() => {
       expect(screen.queryByText(/视频工作台.*AI 追踪.*batchable=false/)).not.toBeInTheDocument();
     });
-    expect(within(ribbonRegion).getByText("目标检测")).toBeVisible();
-    expect(within(ribbonRegion).getByText(/SAM 3 · 文本检测 \(PCS\)/)).toBeVisible();
+    expect(within(ribbonRegion).getAllByText("目标检测")[0]).toBeVisible();
+    expect(within(ribbonRegion).getAllByText(/SAM 3 · 文本检测 \(PCS\)/)[0]).toBeVisible();
     expect(await screen.findByLabelText("提示词")).toBeVisible();
+  });
+
+  it("项目编排使用卡片与拓扑图展示，设为默认就地更新不复制，并支持悬浮面板草稿续编", async () => {
+    const projectId = "proj-img-sep";
+    const updatedCalls: Array<{ id: string; body: Record<string, unknown> }> = [];
+    const applyCalls: Array<Record<string, unknown>> = [];
+    installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+      savedPipelines: [
+        {
+          id: "pipe-default-sep",
+          name: "车辆检测默认方案",
+          scope: "private",
+          project_id: projectId,
+          organization_id: null,
+          created_by: "u-admin",
+          is_default: true,
+          usage_count: 2,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          stages: [
+            {
+              stage: 0,
+              ml_backend_id: BACKEND_DET,
+              model_id: "yolo11m",
+              task: "detect",
+              source: { kind: "dataset", data_type: "image" },
+            },
+          ],
+        },
+        {
+          id: "pipe-alt-sep",
+          name: "备用车牌识别方案",
+          scope: "private",
+          project_id: projectId,
+          organization_id: null,
+          created_by: "u-admin",
+          is_default: false,
+          usage_count: 0,
+          created_at: "2026-01-02T00:00:00Z",
+          updated_at: "2026-01-02T00:00:00Z",
+          stages: [
+            {
+              stage: 0,
+              ml_backend_id: BACKEND_DET,
+              model_id: "yolo11m",
+              task: "detect",
+              source: { kind: "dataset", data_type: "image" },
+            },
+            {
+              stage: 1,
+              parent_stage: 0,
+              ml_backend_id: BACKEND_OCR,
+              model_id: "ppocr-rec",
+              task: "ocr",
+              roi: { mode: "crop", pad: 0.05 },
+              write: { target: "attributes", keys: ["plate_text"] },
+            },
+          ],
+        },
+      ],
+    });
+    server.use(
+      http.put("*/api/v1/project-pipelines/:id", async ({ params, request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        updatedCalls.push({ id: String(params.id), body });
+        return HttpResponse.json({
+          id: String(params.id),
+          name: params.id === "pipe-alt-sep" ? "备用车牌识别方案" : "车辆检测默认方案",
+          scope: "private",
+          project_id: projectId,
+          organization_id: null,
+          is_default: Boolean(body.is_default),
+          usage_count: 0,
+          created_by: "u-admin",
+          stages: [
+            {
+              stage: 0,
+              ml_backend_id: BACKEND_DET,
+              model_id: "yolo11m",
+              task: "detect",
+              source: { kind: "dataset", data_type: "image" },
+            },
+          ],
+        });
+      }),
+      http.post(`*/api/v1/projects/${projectId}/pipelines/apply`, async ({ request }) => {
+        applyCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate/pipeline/new"
+          element={
+            <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="create" />
+          }
+        />
+        <Route
+          path="/projects/:id/preannotate/pipeline/:pipelineId/edit"
+          element={
+            <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="edit" />
+          }
+        />
+        <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      {
+        initialEntries: [`/projects/${projectId}/preannotate/pipeline`],
+        children: <DecisionDialogHost />,
+      },
+    );
+
+    expect(
+      await screen.findByRole("article", { name: "编排卡片：车辆检测默认方案" }),
+    ).toBeVisible();
+    expect(screen.getByRole("article", { name: "编排卡片：备用车牌识别方案" })).toBeVisible();
+    expect(screen.getAllByRole("img", { name: /编排拓扑图/ })).toHaveLength(2);
+    expect(screen.queryByRole("region", { name: "流水线拓扑步骤条" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导入外部预测" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "将编排 备用车牌识别方案 设为项目默认" }));
+    await waitFor(() => expect(updatedCalls).toHaveLength(1));
+    expect(updatedCalls[0]).toEqual({ id: "pipe-alt-sep", body: { is_default: true } });
+    expect(applyCalls).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "更多操作：车辆检测默认方案" }));
+    await user.click(await screen.findByRole("menuitem", { name: "取消默认" }));
+    await waitFor(() => expect(updatedCalls).toHaveLength(2));
+    expect(updatedCalls[1]).toEqual({ id: "pipe-default-sep", body: { is_default: false } });
+
+    await user.click(screen.getByRole("button", { name: "新建编排" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("region", { name: "流水线拓扑步骤条" })).toBeVisible();
+    await user.type(within(dialog).getByLabelText("编排名称"), "项目新建草稿");
+    await user.click(within(dialog).getByRole("button", { name: "暂存并关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "继续新建编排" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/已恢复上次未保存的草稿/)).toBeVisible();
+    expect(within(dialog).getByLabelText("编排名称")).toHaveValue("项目新建草稿");
+  });
+
+  it("项目编排悬浮编辑面板：project_admin 打开只读公共模板时可另存为本项目私有编排", async () => {
+    seedAuthUser(createTestUser({ id: "u-pm", role: "project_admin" }));
+    const projectId = "proj-edit-ro-1";
+    const createdPayloads: Array<Record<string, unknown>> = [];
+    const publicTemplate = {
+      id: "pipe-pub-ro",
+      name: "通用目标检测公共模板",
+      scope: "public",
+      project_id: null,
+      organization_id: null,
+      is_default: false,
+      usage_count: 3,
+      created_by: "u-super-admin",
+      updated_at: "2026-06-02T00:00:00Z",
+      stages: [
+        {
+          stage: 0,
+          ml_backend_id: BACKEND_DET,
+          model_id: "yolo11m",
+          task: "detect",
+          source: { kind: "dataset", data_type: "image" },
+        },
+      ],
+    };
+
+    installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+      savedPipelines: [publicTemplate],
+    });
+    server.use(
+      http.get("*/api/v1/project-pipelines/pipe-pub-ro", () => HttpResponse.json(publicTemplate)),
+      http.post("*/api/v1/project-pipelines", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        createdPayloads.push(body);
+        return HttpResponse.json(
+          {
+            ...publicTemplate,
+            id: "pipe-private-copy",
+            name: body.name,
+            scope: body.scope,
+            project_id: body.project_id,
+            is_default: body.is_default,
+            created_by: "u-pm",
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/projects/:id/preannotate/pipeline/:pipelineId/edit"
+          element={
+            <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="edit" />
+          }
+        />
+        <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      {
+        initialEntries: [`/projects/${projectId}/preannotate/pipeline/pipe-pub-ro/edit`],
+        children: <DecisionDialogHost />,
+      },
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("编辑编排：通用目标检测公共模板")).toBeVisible();
+    expect(within(dialog).getByText(/此编排为只读共享模板/)).toBeVisible();
+    expect(within(dialog).queryByText("未保存")).not.toBeInTheDocument();
+
+    const saveCopyBtn = within(dialog).getByRole("button", { name: "另存为本项目私有编排" });
+    await user.click(saveCopyBtn);
+
+    await waitFor(() => expect(createdPayloads).toHaveLength(1));
+    expect(createdPayloads[0]).toMatchObject({
+      name: "通用目标检测公共模板",
+      scope: "private",
+      project_id: projectId,
+      is_default: true,
+    });
   });
 });

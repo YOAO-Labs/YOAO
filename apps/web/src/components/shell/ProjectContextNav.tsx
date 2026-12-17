@@ -297,8 +297,10 @@ export function ProjectContextNav({
 
     if (canManage) {
       const onPreannotate = area === "preannotate";
-      const prePathSection = matchPath("/projects/:id/preannotate/:section", location.pathname)
-        ?.params.section;
+      const prePathSection = matchPath(
+        { path: "/projects/:id/preannotate/:section", end: false },
+        location.pathname,
+      )?.params.section;
       const preTabParam = new URLSearchParams(location.search).get("tab");
       const rawPreSection = prePathSection ?? (onPreannotate ? preTabParam : null);
       const preSection =

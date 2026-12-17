@@ -1,5 +1,8 @@
 import { useId, useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
+import { confirmDialog } from "@/components/ui/decisionDialog";
 import type { AiParamPreset } from "../utils/useAiParamPresets";
 import styles from "./ProjectDetailPanel.module.css";
 
@@ -27,16 +30,30 @@ export function PresetRow({ presets, onApply, onSave, onRemove, disabled }: Prop
     setNaming(false);
   };
 
+  const handleRemove = async () => {
+    if (!selected) return;
+    const confirmed = await confirmDialog({
+      tone: "danger",
+      title: `删除参数预设「${selected.name}」`,
+      description: "删除后将无法恢复该参数预设，不影响已保存的编排或历史预测结果。",
+      confirmLabel: "删除预设",
+    });
+    if (!confirmed) return;
+    onRemove(selected.id);
+    setSelectedId("");
+  };
+
   return (
     <div className={styles.field}>
       <label className={styles.fieldLabel} htmlFor={selectId}>
         参数预设
       </label>
       <div className={styles.presetRow}>
-        <select
+        <NativeSelect
           id={selectId}
+          size="sm"
+          wrapperClassName="min-w-40"
           aria-describedby={`${selectId}-hint`}
-          className={styles.presetSelect}
           value={selected?.id ?? ""}
           disabled={disabled || presets.length === 0}
           onChange={(e) => {
@@ -54,7 +71,7 @@ export function PresetRow({ presets, onApply, onSave, onRemove, disabled }: Prop
               {p.name}
             </option>
           ))}
-        </select>
+        </NativeSelect>
 
         {naming ? (
           <>
@@ -73,48 +90,51 @@ export function PresetRow({ presets, onApply, onSave, onRemove, disabled }: Prop
                 }
               }}
             />
-            <button
+            <Button
               type="button"
-              className={styles.presetButton}
+              size="sm"
+              variant="default"
               disabled={!name.trim()}
               onClick={commitSave}
             >
-              保存
-            </button>
-            <button
+              保存预设
+            </Button>
+            <Button
               type="button"
-              className={styles.presetGhostButton}
+              size="sm"
+              variant="ghost"
               onClick={() => {
                 setNaming(false);
                 setName("");
               }}
             >
               取消
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <button
+            <Button
               type="button"
-              className={styles.presetButton}
+              size="sm"
+              variant="default"
               disabled={disabled}
               onClick={() => setNaming(true)}
               title="将当前模型变体和参数存为预设"
             >
-              <Icon name="plus" size={11} /> 存为预设
-            </button>
+              <Icon name="plus" size={14} />
+              存为预设
+            </Button>
             {selected && (
-              <button
+              <Button
                 type="button"
-                className={styles.presetGhostButton}
-                onClick={() => {
-                  onRemove(selected.id);
-                  setSelectedId("");
-                }}
+                size="sm"
+                variant="danger"
+                onClick={() => void handleRemove()}
                 title={`删除预设「${selected.name}」`}
               >
-                <Icon name="trash" size={11} /> 删除
-              </button>
+                <Icon name="trash" size={14} />
+                删除预设
+              </Button>
             )}
           </>
         )}

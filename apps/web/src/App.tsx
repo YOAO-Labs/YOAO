@@ -591,6 +591,14 @@ export function App() {
           >
             <Route index element={<AIPreAnnotatePage />} />
             <Route path="pipelines" element={<GlobalPipelineLibraryPage />} />
+            <Route
+              path="pipelines/new"
+              element={<GlobalPipelineLibraryPage initialPanelMode="create" />}
+            />
+            <Route
+              path="pipelines/:pipelineId/edit"
+              element={<GlobalPipelineLibraryPage initialPanelMode="edit" />}
+            />
             <Route path="jobs" element={<AIPreAnnotateJobsPage />} />
             <Route path="failures" element={<GlobalFailuresImportPage />} />
           </Route>
@@ -675,6 +683,25 @@ export function App() {
             element={
               <RequireProjectAccess capability="project.manage">
                 <ProjectPreannotatePage />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/pipeline/new"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage
+                  forcedSection="pipeline"
+                  initialPipelineModalMode="create"
+                />
+              </RequireProjectAccess>
+            }
+          />
+          <Route
+            path="/projects/:id/preannotate/pipeline/:pipelineId/edit"
+            element={
+              <RequireProjectAccess capability="project.manage">
+                <ProjectPreannotatePage forcedSection="pipeline" initialPipelineModalMode="edit" />
               </RequireProjectAccess>
             }
           />

@@ -51,6 +51,11 @@ export const projectPipelinesApi = {
     return rows.map(normalizePipeline);
   },
 
+  get: async (id: string) =>
+    normalizePipeline(
+      await apiClient.get<ProjectPipelineOut>(`/project-pipelines/${encodeURIComponent(id)}`),
+    ),
+
   create: async (payload: ProjectPipelineCreatePayload) =>
     normalizePipeline(
       await apiClient.post<ProjectPipelineOut>("/project-pipelines", {

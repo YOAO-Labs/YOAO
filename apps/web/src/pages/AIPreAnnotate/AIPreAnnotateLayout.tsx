@@ -33,7 +33,7 @@ const VIEWS: Array<{
         kind: "help",
         label: "查看流水线编排说明",
         content:
-          "通过顶栏拓扑步骤条与三栏阶段工作台编排多阶段预标模板，支持一键套用到匹配模态的项目。",
+          "在编排库浏览、预览与套用已保存的多阶段预标模板；点击「新建编排」或「编辑」进入独立编排工作台。",
       },
     ],
   },
@@ -67,7 +67,12 @@ const VIEWS: Array<{
 export default function AIPreAnnotateLayout() {
   const { pathname } = useLocation();
   const cleanPath = pathname.replace(/\/+$/, "");
-  const active = VIEWS.find((view) => view.path === cleanPath) ?? VIEWS[0];
+  const active =
+    VIEWS.find(
+      (view) =>
+        view.path === cleanPath ||
+        (view.path !== "/ai-pre" && cleanPath.startsWith(`${view.path}/`)),
+    ) ?? VIEWS[0];
 
   const header = (
     <PageHeader

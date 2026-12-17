@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { asyncJobsApi } from "@/api/asyncJobs";
-import type { ProjectPipeline, ProjectPipelineScope } from "@/api/projectPipelines";
+import type { ProjectPipeline } from "@/api/projectPipelines";
 import { PredictionImportWizard } from "@/components/predictions/PredictionImportWizard";
 import { PredictionPurgeModal } from "@/components/predictions/PredictionPurgeModal";
 import { SegmentedControl, SegmentedControlItem } from "@/components/shadcn/ui/toggle-group";
@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SelectionCheckbox } from "@/components/ui/SelectionBar";
 import { useToastStore } from "@/components/ui/Toast";
@@ -28,33 +29,24 @@ import {
   type TextOutputMode,
   type TriggerPreannotationPayload,
 } from "@/hooks/usePreannotation";
-import {
-  useApplyProjectPipeline,
-  useCreateProjectPipeline,
-  useDeleteProjectPipeline,
-  useProjectPipelines,
-  useUpdateProjectPipeline,
-} from "@/hooks/useProjectPipelines";
-import { useProject, useUpdateProject } from "@/hooks/useProjects";
+import { useProjectPipelines } from "@/hooks/useProjectPipelines";
+import { useProject } from "@/hooks/useProjects";
+import { useAuthStore } from "@/stores/authStore";
 import { batchPreannotationEligible } from "@/utils/batchPreannotation";
 import { buildWorkbenchUrl, currentWorkbenchReturnTo } from "@/utils/workbenchNavigation";
-import { usePipelineComposer } from "../hooks/usePipelineComposer";
+import { PipelineTopologySummary } from "../pipelines/PipelineTopologySummary";
+import { ProjectPipelineListSection } from "../pipelines/ProjectPipelineListSection";
+import {
+  canEditPipeline,
+  countMissingProjectBackends,
+  filterProjectCompatiblePipelines,
+} from "../pipelines/pipelinePresentation";
 import {
   SOURCE_SID,
-  classFilterText,
-  computeTopologicalOrder,
-  detailOf,
   detectStagesKeyConflicts,
   hydrateGraphFromStages,
-  producesGeometry,
-  roiText,
-  roleOf,
   serializePipelineStagesTopologically,
-  sourceNodeShape,
-  stageWarning,
-  variantText,
 } from "../utils/pipelineGraph";
-import { PipelineRibbonComposer, type RibbonStageNode } from "./PipelineRibbonComposer";
 import { PreannotateConfigForm } from "./PreannotateConfigForm";
 import {
   EMPTY_PREANNOTATE_SCOPE,
@@ -71,7 +63,7 @@ import { usePreannotateConfig, type PreannotateArgs } from "./usePreannotateConf
 
 export type PreannotateWorkspaceTab = "run" | "pipeline" | "jobs" | "failures";
 
-type RunPlanMode = "saved_pipeline" | "composer_draft" | "single_model";
+type RunPlanMode = "saved_pipeline" | "single_model";
 type ConcurrencyMode = "serial" | "parallel";
 
 const VALID_TABS = new Set<PreannotateWorkspaceTab>(["run", "pipeline", "jobs", "failures"]);
@@ -90,10 +82,10 @@ const PREDICT_MODE_LABELS: Record<PredictMode, string> = {
   append: "追加新预测",
 };
 
-const PIPELINE_SCOPE_LABELS: Record<ProjectPipelineScope, string> = {
-  private: "项目私有",
-  organization: "组织共享",
-  public: "全局公共",
+const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
+  box: "□ 框",
+  mask: "○ 掩膜",
+  both: "⊕ 全部",
 };
 
 function parseWorkspaceTab(params: URLSearchParams): PreannotateWorkspaceTab {
@@ -104,26 +96,6 @@ function parseWorkspaceTab(params: URLSearchParams): PreannotateWorkspaceTab {
   if (params.get("failed") === "1") return "failures";
   return "run";
 }
-
-function describePipelineError(error: unknown): string {
-  const detailRaw = (error as { detailRaw?: unknown })?.detailRaw;
-  if (
-    detailRaw &&
-    typeof detailRaw === "object" &&
-    "unenabled_backends" in detailRaw &&
-    Array.isArray((detailRaw as { unenabled_backends?: unknown }).unenabled_backends)
-  ) {
-    const ids = (detailRaw as { unenabled_backends: string[] }).unenabled_backends;
-    return `包含未在当前项目启用的模型服务: ${ids.join("、")}`;
-  }
-  return (error as Error)?.message ?? "操作失败";
-}
-
-const OUTPUT_MODE_LABELS: Record<TextOutputMode, string> = {
-  box: "□ 框",
-  mask: "○ 掩膜",
-  both: "⊕ 全部",
-};
 
 function argsToSourceStage(
   args: PreannotateArgs,
@@ -163,20 +135,15 @@ function normalizeSavedStagesForDispatch(
   return serialized?.stages ?? null;
 }
 
-function resolveStageRunState(
-  stageIndex: number,
-  stagesRunning: boolean,
-  stageStatByIndex: ReadonlyMap<number, PipelineStageStat>,
-): "pending" | "running" | "done" {
-  if (stagesRunning) return "running";
-  if (stageStatByIndex.has(stageIndex)) return "done";
-  return "pending";
-}
-
 export interface ProjectPreannotateWorkspaceProps {
   projectId: string;
   section?: string;
   initialCatalogModelId?: string | null;
+  initialPipelineModalMode?: "create" | "edit";
+  initialPipelineModalId?: string;
+  initialPipelineFromId?: string | null;
+  initialPipelineFromDefault?: boolean;
+  onExitPipelineModalRoute?: () => void;
   showBackToOverview?: boolean;
   standalone?: boolean;
   summary?: {
@@ -194,20 +161,23 @@ export function ProjectPreannotateWorkspace({
   projectId,
   section,
   initialCatalogModelId,
+  initialPipelineModalMode,
+  initialPipelineModalId,
+  initialPipelineFromId,
+  initialPipelineFromDefault,
+  onExitPipelineModalRoute,
   showBackToOverview = false,
   standalone = false,
   summary,
 }: ProjectPreannotateWorkspaceProps) {
   const pushToast = useToastStore((s) => s.push);
+  const me = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
 
-  const pipelineSelectId = useId();
-  const pipelineSelectHintId = useId();
-  const pipelineNameInputId = useId();
-  const pipelineScopeSelectId = useId();
+  const runPipelineSelectId = useId();
   const savedPromptInputId = useId();
 
   const activeTab: PreannotateWorkspaceTab =
@@ -258,11 +228,6 @@ export function ProjectPreannotateWorkspace({
       }
     | undefined;
 
-  const updateProject = useUpdateProject(projectId);
-  const createProjectPipeline = useCreateProjectPipeline();
-  const updateProjectPipeline = useUpdateProjectPipeline();
-  const applyProjectPipeline = useApplyProjectPipeline(projectId);
-  const deleteProjectPipeline = useDeleteProjectPipeline();
   const projectPipelinesQ = useProjectPipelines(undefined, { enabled: !!projectId });
   const projectPipelines = useMemo(() => projectPipelinesQ.data ?? [], [projectPipelinesQ.data]);
 
@@ -285,76 +250,75 @@ export function ProjectPreannotateWorkspace({
       ) ?? null,
     [projectPipelines, projectId],
   );
-  const savedPipeline = defaultProjectPipeline?.stages ?? project?.preannotate_pipeline ?? null;
-  const savedStageCount = savedPipeline?.length ?? 0;
-  const savedPipelineName =
-    defaultProjectPipeline?.name ?? (savedStageCount > 0 ? "项目默认编排" : null);
 
-  const availablePipelines = useMemo(
-    () =>
-      projectPipelines.filter((p) => {
-        if ((p.stages?.length ?? 0) === 0) return false;
-        if (p.scope === "private" && p.project_id && p.project_id !== projectId) return false;
-        const root = p.stages.find((s) => s.parent_stage == null) ?? p.stages[0];
-        const isVideoStage = root?.source?.data_type === "video" || root?.task === "tracker";
-        if (isVideo) {
-          return p.stages.length === 1;
-        }
-        return !isVideoStage;
-      }),
+  const availablePipelines = useMemo<ProjectPipeline[]>(
+    () => filterProjectCompatiblePipelines(projectPipelines, projectId, isVideo),
     [projectPipelines, projectId, isVideo],
   );
 
-  const [selectedLibraryId, setSelectedLibraryId] = useState("");
-  const [editingPipelineId, setEditingPipelineId] = useState<string | null>(null);
-  const [pipelineName, setPipelineName] = useState("");
-  const [pipelineScope, setPipelineScope] = useState<ProjectPipelineScope>("private");
-  const [hydrationEpoch, setHydrationEpoch] = useState(0);
-  const [loadedSeedsBySid, setLoadedSeedsBySid] = useState<Record<string, PipelineStagePayload>>(
-    {},
-  );
-  const [pendingSourceSeed, setPendingSourceSeed] = useState<PipelineStagePayload | null>(null);
-  const [pendingCountsByBatchId, setPendingCountsByBatchId] = useState<Record<string, number>>({});
-
+  const [selectedRunPipelineId, setSelectedRunPipelineId] = useState("");
   useEffect(() => {
     if (availablePipelines.length === 0) {
-      if (selectedLibraryId) setSelectedLibraryId("");
+      if (selectedRunPipelineId) setSelectedRunPipelineId("");
       return;
     }
-    if (!selectedLibraryId || !availablePipelines.some((p) => p.id === selectedLibraryId)) {
-      setSelectedLibraryId((defaultProjectPipeline ?? availablePipelines[0]).id);
+    if (!selectedRunPipelineId || !availablePipelines.some((p) => p.id === selectedRunPipelineId)) {
+      setSelectedRunPipelineId((defaultProjectPipeline ?? availablePipelines[0]).id);
     }
-  }, [availablePipelines, selectedLibraryId, defaultProjectPipeline]);
+  }, [availablePipelines, selectedRunPipelineId, defaultProjectPipeline]);
+
+  const selectedRunPipeline = useMemo<ProjectPipeline | null>(() => {
+    if (selectedRunPipelineId) {
+      return (
+        availablePipelines.find((p) => p.id === selectedRunPipelineId) ?? defaultProjectPipeline
+      );
+    }
+    return defaultProjectPipeline;
+  }, [availablePipelines, selectedRunPipelineId, defaultProjectPipeline]);
+
+  const activeSavedStages = selectedRunPipeline?.stages ?? project?.preannotate_pipeline ?? null;
+  const activeSavedStageCount = activeSavedStages?.length ?? 0;
+  const activeSavedPipelineName =
+    selectedRunPipeline?.name ?? (activeSavedStageCount > 0 ? "项目默认编排" : null);
+  const savedRootStage = useMemo(
+    () => activeSavedStages?.find((s) => s.parent_stage == null) ?? activeSavedStages?.[0] ?? null,
+    [activeSavedStages],
+  );
 
   const backendsQ = useMLBackends(projectId);
   const backends = useMemo(
     () => (backendsQ.data ?? []) as unknown as Array<{ id: string; name: string }>,
     [backendsQ.data],
   );
+  const enabledBackendIds = useMemo(() => new Set(backends.map((b) => b.id)), [backends]);
+  const backendNameById = useMemo(() => new Map(backends.map((b) => [b.id, b.name])), [backends]);
+
   const [selectedBackendId, setSelectedBackendId] = useState<string | null>(null);
   const firstBackendId = backends[0]?.id ?? null;
   useEffect(() => {
     setSelectedBackendId((prev) => {
       if (prev && backends.some((b) => b.id === prev)) return prev;
-      return project?.ml_backend_id ?? firstBackendId;
+      if (
+        project?.ml_backend_id &&
+        (backends.length === 0 || backends.some((b) => b.id === project.ml_backend_id))
+      ) {
+        return project.ml_backend_id;
+      }
+      return firstBackendId;
     });
   }, [projectId, project?.ml_backend_id, firstBackendId, backends]);
   const selectedBackend = backends.find((b) => b.id === selectedBackendId) ?? null;
 
   const savedPipelineMissingBackendCount = useMemo(() => {
-    if (!savedPipeline?.length || backends.length === 0) return 0;
-    const known = new Set(backends.map((b) => b.id));
-    const missing = new Set<string>();
-    for (const s of savedPipeline) {
-      if (s.ml_backend_id && !known.has(s.ml_backend_id)) missing.add(s.ml_backend_id);
-    }
-    return missing.size;
-  }, [savedPipeline, backends]);
+    if (!activeSavedStages?.length || backends.length === 0) return 0;
+    return countMissingProjectBackends(activeSavedStages, enabledBackendIds);
+  }, [activeSavedStages, backends.length, enabledBackendIds]);
 
   const cfg = usePreannotateConfig({
     projectId,
     backendId: selectedBackendId,
     executionUnit: isVideo ? executionUnit : undefined,
+    skipBackendDiscovery: activeTab !== "run",
   });
 
   const catalogParam = initialCatalogModelId ?? searchParams.get("catalog_model");
@@ -367,128 +331,8 @@ export function ProjectPreannotateWorkspace({
     }
   }, [projectId, catalogParam, cfg]);
 
-  const hasCompatibleDownstream = cfg.catalogQ?.data
-    ? cfg.catalogQ.data.items.some(
-        (entry) =>
-          entry.operations.pipeline?.allowed &&
-          !entry.capabilities.is_interactive &&
-          entry.capabilities.composition !== "composite" &&
-          ((entry.capabilities.supported_inputs ?? []).includes("crop") ||
-            (entry.capabilities.supported_inputs ?? []).includes("bbox_prompt")),
-      )
-    : backends.length >= 1;
-
-  const {
-    stagesGraph,
-    selectedSid,
-    setSelectedSid,
-    onStageChange,
-    onStageCaps,
-    payloadBySid,
-    allDownstreamReady,
-    addStage,
-    removeStage,
-    onReparent,
-    canReparentConn,
-    canAddChildAt,
-    conflictInfo,
-    hasKeyConflict,
-    hydrate: hydrateComposer,
-    reset: resetComposer,
-    stageCapsRef,
-  } = usePipelineComposer({
-    availableBackendCount: Math.max(2, backends.length),
-    hasCompatibleDownstream: !isVideo && hasCompatibleDownstream,
-    onWarn: (msg, sub) => pushToast({ msg, sub, kind: "warning" }),
-    onCascadeDelete: (n) => pushToast({ msg: "已移除阶段", sub: `同步移除了 ${n} 个下游子阶段` }),
-  });
-
-  const loadStagesIntoComposer = useCallback(
-    (
-      stages: readonly PipelineStagePayload[],
-      meta?: { id?: string | null; name?: string; scope?: ProjectPipelineScope },
-    ) => {
-      const sanitizedStages = isVideo ? stages.slice(0, 1) : stages;
-      const hydrated = hydrateComposer(sanitizedStages);
-      setHydrationEpoch((n) => n + 1);
-      setLoadedSeedsBySid(hydrated.downstreamSeeds);
-      setEditingPipelineId(meta?.id ?? null);
-      if (meta?.name != null) setPipelineName(meta.name);
-      if (meta?.scope) setPipelineScope(meta.scope);
-      if (hydrated.sourceSeed) {
-        if (hydrated.sourceSeed.ml_backend_id) {
-          setSelectedBackendId(hydrated.sourceSeed.ml_backend_id);
-        }
-        if (
-          hydrated.sourceSeed.source?.execution_unit === "frame" ||
-          hydrated.sourceSeed.source?.execution_unit === "video"
-        ) {
-          setExecutionUnit(hydrated.sourceSeed.source.execution_unit);
-        }
-        setPendingSourceSeed(hydrated.sourceSeed);
-      }
-    },
-    [hydrateComposer, isVideo],
-  );
-
-  useEffect(() => {
-    const activeTask = cfg.selectedCatalogEntry?.task ?? cfg.activeCapabilityModel?.task;
-    if (!cfg.backendId || !activeTask) {
-      onStageChange(SOURCE_SID, null);
-      return;
-    }
-    onStageChange(SOURCE_SID, {
-      stage: 0,
-      ml_backend_id: cfg.backendId,
-      model_id: cfg.selectedModelId ?? undefined,
-      task: activeTask,
-    });
-  }, [
-    cfg.backendId,
-    cfg.selectedModelId,
-    cfg.selectedCatalogEntry?.task,
-    cfg.activeCapabilityModel?.task,
-    onStageChange,
-  ]);
-
-  useEffect(() => {
-    if (!pendingSourceSeed) return;
-    if (
-      pendingSourceSeed.ml_backend_id &&
-      selectedBackendId === pendingSourceSeed.ml_backend_id &&
-      !cfg.capabilitiesQ.isLoading
-    ) {
-      cfg.applyStageSeed(pendingSourceSeed);
-      setPendingSourceSeed(null);
-    }
-  }, [pendingSourceSeed, selectedBackendId, cfg]);
-
-  const autoHydratedProjectRef = useRef<string>("");
-  useEffect(() => {
-    if (isLidar) return;
-    if (autoHydratedProjectRef.current === projectId) return;
-    if (projectPipelinesQ.isLoading || projectQ.isLoading) return;
-    autoHydratedProjectRef.current = projectId;
-    if (savedPipeline && savedPipeline.length > 0 && !catalogParam) {
-      loadStagesIntoComposer(savedPipeline, {
-        id: defaultProjectPipeline?.id ?? null,
-        name: savedPipelineName ?? "",
-        scope: defaultProjectPipeline?.scope ?? "private",
-      });
-    }
-  }, [
-    isLidar,
-    projectId,
-    projectPipelinesQ.isLoading,
-    projectQ.isLoading,
-    savedPipeline,
-    savedPipelineName,
-    defaultProjectPipeline,
-    catalogParam,
-    loadStagesIntoComposer,
-  ]);
-
   const [scope, setScope] = useState<PreannotateScopeState>(EMPTY_PREANNOTATE_SCOPE);
+  const [pendingCountsByBatchId, setPendingCountsByBatchId] = useState<Record<string, number>>({});
   const [runPlanMode, setRunPlanMode] = useState<RunPlanMode>("single_model");
   const [predictMode, setPredictMode] = useState<PredictMode>("skip_predicted");
   const [concurrency, setConcurrency] = useState<ConcurrencyMode>("serial");
@@ -498,24 +342,23 @@ export function ProjectPreannotateWorkspace({
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [lastJobId, setLastJobId] = useState<string | null>(null);
   const [lastRunWarnings, setLastRunWarnings] = useState<string[]>([]);
+  const [pendingRunSourceSeed, setPendingRunSourceSeed] = useState<PipelineStagePayload | null>(
+    null,
+  );
+  const syncedRunRootKeyRef = useRef("");
 
   useEffect(() => {
     setScope(EMPTY_PREANNOTATE_SCOPE);
     setPendingCountsByBatchId({});
-    resetComposer();
-    setHydrationEpoch((n) => n + 1);
-    setLoadedSeedsBySid({});
-    setPendingSourceSeed(null);
-    setEditingPipelineId(null);
-    setPipelineName("");
+    setSelectedRunPipelineId("");
     setLastJobId(null);
     setLastRunWarnings([]);
     setKeyConflictLastWins(false);
-    autoHydratedProjectRef.current = "";
-  }, [projectId, resetComposer]);
+    setPendingRunSourceSeed(null);
+    syncedRunRootKeyRef.current = "";
+  }, [projectId]);
 
-  const hasDownstreamCards = stagesGraph.some((e) => e.parentSid != null && e.sid !== SOURCE_SID);
-  const hasSavedPipeline = savedStageCount > 0 && !(isVideo && savedStageCount > 1);
+  const hasSavedPipeline = activeSavedStageCount > 0 && !(isVideo && activeSavedStageCount > 1);
 
   useEffect(() => {
     if (catalogParam) {
@@ -523,15 +366,49 @@ export function ProjectPreannotateWorkspace({
       return;
     }
     if (hasSavedPipeline) {
-      setRunPlanMode((prev) =>
-        prev === "composer_draft" && hasDownstreamCards ? prev : "saved_pipeline",
-      );
-    } else if (hasDownstreamCards) {
-      setRunPlanMode("composer_draft");
+      setRunPlanMode("saved_pipeline");
     } else {
       setRunPlanMode("single_model");
     }
-  }, [hasSavedPipeline, hasDownstreamCards, catalogParam]);
+  }, [hasSavedPipeline, catalogParam]);
+
+  useEffect(() => {
+    if (
+      activeTab !== "run" ||
+      runPlanMode !== "saved_pipeline" ||
+      !savedRootStage ||
+      backends.length === 0
+    ) {
+      return;
+    }
+    const key = `${projectId}:${selectedRunPipeline?.id ?? "legacy"}:${savedRootStage.ml_backend_id}:${savedRootStage.model_id ?? ""}:${savedRootStage.task ?? ""}`;
+    if (syncedRunRootKeyRef.current === key) return;
+    syncedRunRootKeyRef.current = key;
+    if (savedRootStage.ml_backend_id && enabledBackendIds.has(savedRootStage.ml_backend_id)) {
+      setSelectedBackendId(savedRootStage.ml_backend_id);
+    }
+    setPendingRunSourceSeed(savedRootStage);
+  }, [
+    activeTab,
+    runPlanMode,
+    savedRootStage,
+    backends.length,
+    projectId,
+    selectedRunPipeline?.id,
+    enabledBackendIds,
+  ]);
+
+  useEffect(() => {
+    if (!pendingRunSourceSeed) return;
+    if (
+      pendingRunSourceSeed.ml_backend_id &&
+      selectedBackendId === pendingRunSourceSeed.ml_backend_id &&
+      !cfg.capabilitiesQ.isLoading
+    ) {
+      cfg.applyStageSeed(pendingRunSourceSeed);
+      setPendingRunSourceSeed(null);
+    }
+  }, [pendingRunSourceSeed, selectedBackendId, cfg]);
 
   const activeJobQ = useAsyncJob(lastJobId, true);
   const { progress: liveProgress } = usePreannotationProgress(projectId);
@@ -550,13 +427,7 @@ export function ProjectPreannotateWorkspace({
   const terminalStageStats =
     (activeJobQ.data?.result?.pipeline_stages as PipelineStageStat[] | undefined) ?? null;
   const liveStageStats = liveProgress?.pipeline_stages ?? null;
-  const stagesRunning = activeJobQ.data?.status === "running" || liveProgress?.status === "running";
   const stageStats = liveStageStats ?? terminalStageStats;
-  const stageStatByIndex = useMemo(() => {
-    const m = new Map<number, PipelineStageStat>();
-    for (const s of stageStats ?? []) m.set(s.stage, s);
-    return m;
-  }, [stageStats]);
 
   const batchesQ = useBatches(projectId, "active,draft");
   const batches = useMemo(
@@ -564,24 +435,6 @@ export function ProjectPreannotateWorkspace({
       ((batchesQ.data ?? []) as unknown as EligibleBatchItem[]).filter(batchPreannotationEligible),
     [batchesQ.data],
   );
-
-  const projectClasses = useMemo(
-    () => Object.keys(project?.classes_config ?? {}),
-    [project?.classes_config],
-  );
-  const projectAttributeKeys = useMemo(
-    () => (project?.attribute_schema?.fields ?? []).map((f) => f.key),
-    [project?.attribute_schema],
-  );
-  const sourceEffectiveClasses = useMemo<string[]>(() => {
-    const all = cfg.geometricModel?.classes ?? [];
-    if (all.length === 0) return [];
-    const sel = cfg.selectedClassIdx;
-    const picked = sel.size > 0 ? all.filter((c) => sel.has(c.index)) : all;
-    return [
-      ...new Set(picked.map((c) => cfg.selectedCatalogEntry?.output_classes?.[c.index] ?? c.name)),
-    ];
-  }, [cfg.geometricModel, cfg.selectedClassIdx, cfg.selectedCatalogEntry]);
 
   const sourceMeta = useMemo<PipelineSource>(
     () => ({
@@ -596,255 +449,6 @@ export function ProjectPreannotateWorkspace({
     [dataType, isVideo, executionUnit, sceneMode],
   );
 
-  const { stageNumberBySid } = useMemo(() => computeTopologicalOrder(stagesGraph), [stagesGraph]);
-
-  const ribbonNodes = useMemo<RibbonStageNode[]>(() => {
-    const nameOf = (id?: string | null) =>
-      id ? (backends.find((b) => b.id === id)?.name ?? undefined) : undefined;
-    const srcShape = sourceNodeShape(sourceMeta, cfg.activeCapabilityModel);
-    const sourceDetected = stageStatByIndex.get(0)?.detected;
-    return stagesGraph.map<RibbonStageNode>((e) => {
-      if (e.parentSid == null) {
-        return {
-          sid: e.sid,
-          parentSid: null,
-          stageNumber: null,
-          role: { label: "数据源", variant: "accent", icon: "box" },
-          detail: srcShape.sourceTypeLabel,
-          runState: "done",
-          producesGeometry: true,
-          canAddChild: false,
-          conflict: false,
-          ready: true,
-          sourceTypeLabel: srcShape.sourceTypeLabel,
-          executionUnitLabel: srcShape.executionUnitLabel,
-          warning: null,
-        };
-      }
-      if (e.sid === SOURCE_SID) {
-        const detail = cfg.noTrackerWarning
-          ? "无可用批量追踪模型"
-          : cfg.classifyOnlyWarning
-            ? "无可用整图源模型"
-            : (cfg.selectedCatalogEntry?.name ??
-              cfg.activeCapabilityModel?.display_name ??
-              cfg.activeCapabilityModel?.id ??
-              srcShape.productLabel);
-        return {
-          sid: e.sid,
-          parentSid: e.parentSid,
-          stageNumber: 0,
-          role: srcShape.role,
-          detail,
-          runState: resolveStageRunState(0, stagesRunning, stageStatByIndex),
-          ok: sourceDetected ?? undefined,
-          producesGeometry: true,
-          canAddChild: !isVideo && canAddChildAt(e.sid),
-          conflict: false,
-          ready: cfg.configReady,
-          backendName: nameOf(cfg.backendId) ?? selectedBackend?.name,
-          modelId: cfg.activeCapabilityModel?.id,
-          taskType: cfg.activeCapabilityModel?.task,
-          warning: cfg.sourceBatchableWarning ?? cfg.classifyOnlyWarning ?? cfg.noTrackerWarning,
-        };
-      }
-      const p = payloadBySid[e.sid] ?? null;
-      const stageNum = stageNumberBySid[e.sid] ?? 1;
-      const stat = stageStatByIndex.get(stageNum);
-      return {
-        sid: e.sid,
-        parentSid: e.parentSid,
-        stageNumber: stageNum,
-        role: roleOf(p),
-        detail: detailOf(p),
-        runState: resolveStageRunState(stageNum, stagesRunning, stageStatByIndex),
-        targeted: stat?.targeted,
-        ok: stat?.ok,
-        producesGeometry: producesGeometry(p),
-        canAddChild: !isVideo && canAddChildAt(e.sid),
-        conflict: (conflictInfo.perCard[e.sid]?.size ?? 0) > 0,
-        ready: p != null,
-        backendName: nameOf(p?.ml_backend_id),
-        warning: stageWarning(p, stageCapsRef.current[e.sid]),
-        classFilter: classFilterText(p),
-        modelId: p?.model_id,
-        taskType: p?.task,
-        roiInfo: roiText(p),
-        variantInfo: variantText(p),
-        isIntermediate: p?.write?.target === "intermediate",
-        dropsBoxOnFailure: p?.on_failure === "drop_box",
-      };
-    });
-  }, [
-    stagesGraph,
-    payloadBySid,
-    stageNumberBySid,
-    stageCapsRef,
-    canAddChildAt,
-    stageStatByIndex,
-    stagesRunning,
-    selectedBackend?.name,
-    conflictInfo,
-    cfg,
-    sourceMeta,
-    backends,
-    isVideo,
-  ]);
-
-  const buildComposerStages = useCallback(
-    (baseArgs: PreannotateArgs): PipelineStagePayload[] | null => {
-      const serialized = serializePipelineStagesTopologically({
-        stagesGraph,
-        sourceStage: argsToSourceStage(baseArgs, sourceMeta),
-        downstreamBySid: payloadBySid,
-      });
-      return serialized?.stages ?? null;
-    },
-    [stagesGraph, sourceMeta, payloadBySid],
-  );
-
-  const onSaveComposerPipeline = async (mode: "create" | "update") => {
-    const name = pipelineName.trim();
-    if (!name) {
-      pushToast({ msg: "请输入流水线编排名称", kind: "warning" });
-      return;
-    }
-    const baseArgs = cfg.buildArgs(predictMode);
-    if (!baseArgs) {
-      pushToast({ msg: "源阶段尚未配置就绪", sub: "请先选择模型或填写提示词", kind: "warning" });
-      return;
-    }
-    if (hasDownstreamCards && !allDownstreamReady) {
-      pushToast({ msg: "下游阶段尚未配置就绪", sub: "请检查待配置阶段", kind: "warning" });
-      return;
-    }
-    if (hasKeyConflict) {
-      pushToast({
-        msg: "存在同名属性键冲突",
-        sub: `冲突键: ${Array.from(conflictInfo.displayFinals).join("、")}，请为对应阶段补充属性键前缀`,
-        kind: "warning",
-      });
-      return;
-    }
-    const stages = buildComposerStages(baseArgs);
-    if (!stages) {
-      pushToast({ msg: "序列化编排失败", sub: "请检查各阶段配置", kind: "warning" });
-      return;
-    }
-
-    try {
-      if (mode === "update" && editingPipelineId) {
-        const updated = await updateProjectPipeline.mutateAsync({
-          id: editingPipelineId,
-          payload: {
-            name,
-            scope: pipelineScope,
-            stages,
-          },
-        });
-        pushToast({
-          msg: "已更新流水线编排",
-          sub: `${updated.name} · ${updated.stages.length} 阶段`,
-          kind: "success",
-        });
-        return;
-      }
-
-      const created = await createProjectPipeline.mutateAsync({
-        name,
-        scope: pipelineScope,
-        project_id: pipelineScope === "private" ? projectId : null,
-        organization_id: null,
-        stages,
-        is_default: pipelineScope === "private",
-      });
-      if (pipelineScope !== "private") {
-        await applyProjectPipeline.mutateAsync({
-          pipelineId: created.id,
-          setDefault: true,
-        });
-      }
-      setEditingPipelineId(created.id);
-      setSelectedLibraryId(created.id);
-      pushToast({
-        msg: "已保存并设为项目默认编排",
-        sub: `${created.name} · ${stages.length} 阶段`,
-        kind: "success",
-      });
-    } catch (e) {
-      pushToast({
-        msg: mode === "update" ? "更新编排失败" : "保存编排失败",
-        sub: describePipelineError(e),
-        kind: "warning",
-      });
-    }
-  };
-
-  const selectedLibraryPipeline = useMemo<ProjectPipeline | null>(
-    () => availablePipelines.find((p) => p.id === selectedLibraryId) ?? null,
-    [availablePipelines, selectedLibraryId],
-  );
-
-  const onLoadSelectedPipeline = () => {
-    if (!selectedLibraryPipeline) return;
-    loadStagesIntoComposer(selectedLibraryPipeline.stages, {
-      id: selectedLibraryPipeline.id,
-      name: selectedLibraryPipeline.name,
-      scope: selectedLibraryPipeline.scope,
-    });
-    pushToast({
-      msg: "已加载编排至工作台",
-      sub: `${selectedLibraryPipeline.name} · ${selectedLibraryPipeline.stages.length} 阶段`,
-      kind: "success",
-    });
-  };
-
-  const onApplySelectedAsDefault = () => {
-    if (!selectedLibraryPipeline) return;
-    applyProjectPipeline.mutate(
-      { pipelineId: selectedLibraryPipeline.id, setDefault: true },
-      {
-        onSuccess: (applied) => {
-          loadStagesIntoComposer(applied.stages, {
-            id: applied.id,
-            name: applied.name,
-            scope: applied.scope,
-          });
-          pushToast({
-            msg: "已设为当前项目默认编排",
-            sub: `${applied.name} · ${applied.stages.length} 阶段`,
-            kind: "success",
-          });
-        },
-        onError: (e) =>
-          pushToast({
-            msg: "套用编排失败",
-            sub: describePipelineError(e),
-            kind: "warning",
-          }),
-      },
-    );
-  };
-
-  const onClearDefaultPipeline = () => {
-    if (defaultProjectPipeline) {
-      deleteProjectPipeline.mutate(defaultProjectPipeline.id, {
-        onSuccess: () => pushToast({ msg: "已清除项目默认编排", kind: "success" }),
-        onError: (e) =>
-          pushToast({ msg: "清除默认编排失败", sub: (e as Error).message, kind: "warning" }),
-      });
-      return;
-    }
-    updateProject.mutate(
-      { preannotate_pipeline: null },
-      {
-        onSuccess: () => pushToast({ msg: "已清除旧版项目编排", kind: "success" }),
-        onError: (e) =>
-          pushToast({ msg: "清除编排失败", sub: (e as Error).message, kind: "warning" }),
-      },
-    );
-  };
-
   const trigger = useTriggerPreannotation(projectId);
   const scopeSelected = hasAnyScopeSelection(scope);
   const scopeSummary = useMemo(
@@ -853,14 +457,10 @@ export function ProjectPreannotateWorkspace({
   );
 
   const savedConflictInfo = useMemo(
-    () => detectStagesKeyConflicts(savedPipeline ?? []),
-    [savedPipeline],
+    () => detectStagesKeyConflicts(activeSavedStages ?? []),
+    [activeSavedStages],
   );
   const savedHasKeyConflict = savedConflictInfo.conflictFinals.size > 0;
-  const savedRootStage = useMemo(
-    () => savedPipeline?.find((s) => s.parent_stage == null) ?? savedPipeline?.[0] ?? null,
-    [savedPipeline],
-  );
   const savedRootNeedsPrompt =
     savedRootStage?.prompt_type === "text" ||
     (savedRootStage != null &&
@@ -878,38 +478,21 @@ export function ProjectPreannotateWorkspace({
     savedPipelineMissingBackendCount === 0 &&
     (!savedHasKeyConflict || keyConflictLastWins) &&
     (!savedRootNeedsPrompt || Boolean(cfg.prompt.trim())) &&
-    normalizeSavedStagesForDispatch(savedPipeline ?? [], sourceMeta, videoOverrideSource) != null;
-
-  const composerPlanReady =
-    cfg.configReady &&
-    !cfg.sourceBatchableWarning &&
-    (!hasDownstreamCards || allDownstreamReady) &&
-    (!hasKeyConflict || keyConflictLastWins);
+    normalizeSavedStagesForDispatch(activeSavedStages ?? [], sourceMeta, videoOverrideSource) !=
+      null;
 
   const singleModelReady = cfg.configReady && !cfg.sourceBatchableWarning;
-
-  const activePlanReady =
-    runPlanMode === "saved_pipeline"
-      ? savedPlanReady
-      : runPlanMode === "composer_draft"
-        ? composerPlanReady
-        : singleModelReady;
-
-  const activeConflictFinals =
-    runPlanMode === "saved_pipeline" ? savedConflictInfo.displayFinals : conflictInfo.displayFinals;
-  const showActiveConflictToggle =
-    (runPlanMode === "saved_pipeline" && savedHasKeyConflict) ||
-    (runPlanMode === "composer_draft" && hasKeyConflict);
-
+  const activePlanReady = runPlanMode === "saved_pipeline" ? savedPlanReady : singleModelReady;
+  const showActiveConflictToggle = runPlanMode === "saved_pipeline" && savedHasKeyConflict;
   const canRun = !isLidar && scopeSelected && activePlanReady && !submitting;
 
   const buildBaseDispatchPayload = (): Omit<
     TriggerPreannotationPayload,
     "batch_id" | "task_ids"
   > | null => {
-    if (runPlanMode === "saved_pipeline" && savedPipeline && savedPipeline.length > 0) {
+    if (runPlanMode === "saved_pipeline" && activeSavedStages && activeSavedStages.length > 0) {
       const stages = normalizeSavedStagesForDispatch(
-        savedPipeline,
+        activeSavedStages,
         sourceMeta,
         videoOverrideSource,
       );
@@ -937,16 +520,6 @@ export function ProjectPreannotateWorkspace({
 
     const baseArgs = cfg.buildArgs(predictMode);
     if (!baseArgs) return null;
-
-    if (runPlanMode === "composer_draft" && hasDownstreamCards) {
-      const stages = buildComposerStages(baseArgs);
-      if (!stages) return null;
-      return {
-        ...baseArgs,
-        pipeline_stages: stages,
-        on_key_conflict: keyConflictLastWins ? "last_wins" : "reject",
-      };
-    }
 
     if (isVideo) {
       const singleVideoStage = serializePipelineStagesTopologically({
@@ -1069,7 +642,7 @@ export function ProjectPreannotateWorkspace({
                 to="/ai-pre"
                 className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
-                <Icon name="arrowLeft" size={12} />
+                <Icon name="arrowLeft" size={12} className="rtl:rotate-180" />
                 返回全局预标注项目列表
               </Link>
             </div>
@@ -1081,7 +654,7 @@ export function ProjectPreannotateWorkspace({
               <h2 className="text-heading font-semibold text-foreground">{headerName}</h2>
             )}
             {displayId && (
-              <span className="font-mono text-sm text-muted-foreground">({displayId})</span>
+              <bdi className="font-mono text-sm text-muted-foreground">({displayId})</bdi>
             )}
             <Badge variant="outline">{SECTION_LABELS[activeTab]}</Badge>
             <Badge variant="outline">{modalityLabel}</Badge>
@@ -1099,31 +672,33 @@ export function ProjectPreannotateWorkspace({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => navigate(buildWorkbenchUrl(projectId, { returnTo }))}
-          >
-            <Icon name="sparkles" size={12} />
-            去工作台试跑
-          </Button>
-          <Button type="button" size="sm" variant="default" onClick={() => setImportOpen(true)}>
-            <Icon name="upload" size={12} />
-            导入外部预测
-          </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setPurgeOpen(true)}>
-            <Icon name="trash" size={12} />
-            清理预测
-          </Button>
-        </div>
+        {activeTab !== "pipeline" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => navigate(buildWorkbenchUrl(projectId, { returnTo }))}
+            >
+              <Icon name="sparkles" size={14} />
+              去工作台试跑
+            </Button>
+            <Button type="button" size="sm" variant="default" onClick={() => setImportOpen(true)}>
+              <Icon name="upload" size={14} />
+              导入外部预测
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setPurgeOpen(true)}>
+              <Icon name="trash" size={14} />
+              清理预测
+            </Button>
+          </div>
+        )}
       </header>
 
       {(liveProgress != null || activeRunningJobId != null || lastRunWarnings.length > 0) && (
         <section
           aria-label="实时预标运行进度"
-          className="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-(--sc-pad-box)"
+          className="flex flex-col gap-2 border-b border-border pb-4"
         >
           {(liveProgress != null || activeRunningJobId != null) && (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1215,7 +790,7 @@ export function ProjectPreannotateWorkspace({
                   收起
                 </Button>
               </div>
-              <ul className="list-disc pl-4">
+              <ul className="list-disc ps-4">
                 {lastRunWarnings.map((w, idx) => (
                   <li key={idx}>{w}</li>
                 ))}
@@ -1230,7 +805,7 @@ export function ProjectPreannotateWorkspace({
           {isLidar ? (
             <section
               aria-label="点云项目外部预测接入引导"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-(--sc-pad-panel)"
+              className="flex flex-col gap-3 border-s-2 border-border ps-4"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline">3D 点云与多相机融合</Badge>
@@ -1238,9 +813,9 @@ export function ProjectPreannotateWorkspace({
                   通过外部预测文件接入 3D 框与多模态预标注
                 </h2>
               </div>
-              <p className="text-sm text-muted-foreground">
+              <p className="max-w-2xl text-sm text-muted-foreground">
                 当前平台在线模型服务尚不包含 3D 点云推理任务，但完整支持离线算法产出的 YOAO 原生 3D
-                框（<span className="font-mono">box_3d</span>）及关联多相机 2D 预测 JSON
+                框（<bdi className="font-mono">box_3d</bdi>）及关联多相机 2D 预测 JSON
                 导入、已就绪批次审阅分派与按来源清理。
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1250,7 +825,7 @@ export function ProjectPreannotateWorkspace({
                   variant="primary"
                   onClick={() => setImportOpen(true)}
                 >
-                  <Icon name="upload" size={12} />
+                  <Icon name="upload" size={14} />
                   导入 3D / 多模态预测 JSON
                 </Button>
                 <Button type="button" size="sm" variant="default" onClick={() => setTab("jobs")}>
@@ -1266,17 +841,17 @@ export function ProjectPreannotateWorkspace({
               {isVideo && (
                 <section
                   aria-label="视频预标执行模式"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-(--sc-pad-box)"
+                  className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
                 >
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-semibold text-foreground">视频执行模式</span>
                     <span className="text-xs text-muted-foreground">
                       {executionUnit === "video"
-                        ? "整段序列多目标追踪：调用追踪模型（tracker）产出跨帧连续轨迹（video_track_bbox）。"
-                        : "逐帧独立图像检测：按项目视频抽帧策略逐帧调用 2D 检测模型产出单帧矩形框（video_bbox）。"}
+                        ? "整段序列多目标追踪：调用追踪模型产出跨帧连续轨迹。"
+                        : "逐帧独立图像检测：按项目视频抽帧策略逐帧调用 2D 检测模型产出单帧矩形框。"}
                       <Link
                         to={`/projects/${projectId}/settings/video-sampling`}
-                        className="ml-1.5 text-foreground underline underline-offset-2"
+                        className="ms-1.5 text-foreground underline underline-offset-2"
                       >
                         抽帧设置
                       </Link>
@@ -1297,12 +872,8 @@ export function ProjectPreannotateWorkspace({
                       }
                     }}
                   >
-                    <SegmentedControlItem value="video" className="h-(--sc-ctrl-h-sm)">
-                      整段序列追踪
-                    </SegmentedControlItem>
-                    <SegmentedControlItem value="frame" className="h-(--sc-ctrl-h-sm)">
-                      逐帧图像检测
-                    </SegmentedControlItem>
+                    <SegmentedControlItem value="video">整段序列追踪</SegmentedControlItem>
+                    <SegmentedControlItem value="frame">逐帧图像检测</SegmentedControlItem>
                   </SegmentedControl>
                 </section>
               )}
@@ -1322,61 +893,80 @@ export function ProjectPreannotateWorkspace({
                 className="flex flex-col gap-4 border-t border-border pt-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold text-foreground">2. 选择推理方案</h2>
-                    {hasSavedPipeline && <Badge variant="ai">默认编排：{savedPipelineName}</Badge>}
+                    {hasSavedPipeline && (
+                      <Badge variant="ai">
+                        {selectedRunPipeline &&
+                        defaultProjectPipeline &&
+                        selectedRunPipeline.id !== defaultProjectPipeline.id
+                          ? `已选编排：${activeSavedPipelineName}`
+                          : `默认编排：${activeSavedPipelineName}`}
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {(hasSavedPipeline || hasDownstreamCards) && (
+                    {hasSavedPipeline && (
                       <SegmentedControl
                         aria-label="推理方案模式"
                         value={runPlanMode}
                         onValueChange={(v) => setRunPlanMode((v as RunPlanMode) || "single_model")}
                       >
-                        {hasSavedPipeline && (
-                          <SegmentedControlItem
-                            value="saved_pipeline"
-                            className="h-(--sc-ctrl-h-sm)"
-                          >
-                            套用项目编排 ({savedStageCount} 阶段)
-                          </SegmentedControlItem>
-                        )}
-                        {hasDownstreamCards && (
-                          <SegmentedControlItem
-                            value="composer_draft"
-                            className="h-(--sc-ctrl-h-sm)"
-                          >
-                            运行编排草稿 ({ribbonNodes.length - 1} 阶段)
-                          </SegmentedControlItem>
-                        )}
-                        <SegmentedControlItem value="single_model" className="h-(--sc-ctrl-h-sm)">
-                          单模型直跑
+                        <SegmentedControlItem value="saved_pipeline">
+                          套用项目编排 ({activeSavedStageCount} 阶段)
                         </SegmentedControlItem>
+                        <SegmentedControlItem value="single_model">单模型直跑</SegmentedControlItem>
                       </SegmentedControl>
                     )}
 
-                    {!isVideo && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setTab("pipeline")}
-                      >
-                        <Icon name="slidersHorizontal" size={12} />
-                        {hasSavedPipeline ? "编辑多阶段编排" : "配置多阶段编排"}
-                      </Button>
-                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setTab("pipeline")}
+                    >
+                      <Icon name="slidersHorizontal" size={14} />
+                      {hasSavedPipeline ? "管理流水线编排" : "新建或管理编排"}
+                    </Button>
                   </div>
                 </div>
 
-                {runPlanMode === "saved_pipeline" && savedPipeline && savedPipeline.length > 0 ? (
-                  <div className="flex flex-col gap-3 border-l-2 border-border pl-3">
+                {runPlanMode === "saved_pipeline" &&
+                activeSavedStages &&
+                activeSavedStages.length > 0 ? (
+                  <div className="flex flex-col gap-3 border-s-2 border-border ps-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-medium text-foreground">
-                          {savedPipelineName}（共 {savedPipeline.length} 个阶段）
-                        </span>
+                        {availablePipelines.length > 1 ? (
+                          <div className="flex items-center gap-2">
+                            <label
+                              htmlFor={runPipelineSelectId}
+                              className="text-xs font-medium text-muted-foreground"
+                            >
+                              选用编排
+                            </label>
+                            <NativeSelect
+                              id={runPipelineSelectId}
+                              size="sm"
+                              wrapperClassName="min-w-48"
+                              value={selectedRunPipeline?.id ?? ""}
+                              onChange={(e) => setSelectedRunPipelineId(e.target.value)}
+                            >
+                              {availablePipelines.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                  {p.id === defaultProjectPipeline?.id ? "（项目默认）" : ""}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </div>
+                        ) : (
+                          <span className="font-medium text-foreground">
+                            {activeSavedPipelineName}（共 {activeSavedStages.length} 个阶段）
+                          </span>
+                        )}
+
                         {savedPipelineMissingBackendCount > 0 ? (
                           <Badge variant="danger">
                             缺少 {savedPipelineMissingBackendCount} 个模型服务授权
@@ -1385,53 +975,32 @@ export function ProjectPreannotateWorkspace({
                           <Badge variant="success">阶段服务就绪</Badge>
                         )}
                       </div>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="default"
-                        onClick={() => setTab("pipeline")}
-                      >
-                        打开编排工作台
-                      </Button>
+
+                      {selectedRunPipeline && canEditPipeline(selectedRunPipeline, me) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="default"
+                          onClick={() =>
+                            navigate(
+                              `/projects/${encodeURIComponent(projectId)}/preannotate/pipeline/${encodeURIComponent(selectedRunPipeline.id)}/edit`,
+                            )
+                          }
+                        >
+                          编辑此编排
+                        </Button>
+                      )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {savedPipeline.map((st, idx) => {
-                        const bkName =
-                          backends.find((b) => b.id === st.ml_backend_id)?.name ??
-                          st.ml_backend_id.slice(0, 8);
-                        const stRole =
-                          st.parent_stage == null
-                            ? {
-                                label: st.task === "tracker" ? "追踪" : "源检测",
-                                variant: "accent" as const,
-                              }
-                            : roleOf(st);
-                        return (
-                          <div key={st.stage} className="flex items-center gap-2">
-                            {idx > 0 && (
-                              <span className="text-muted-foreground" aria-hidden="true">
-                                <Icon name="chevRight" size={12} />
-                              </span>
-                            )}
-                            <div className="flex items-center gap-1.5 rounded border border-border bg-background px-2.5 py-1.5">
-                              <span className="font-mono font-semibold">#{idx + 1}</span>
-                              <Badge variant={stRole.variant}>{stRole.label}</Badge>
-                              <span className="text-foreground">
-                                {bkName}
-                                {st.model_id ? ` · ${st.model_id}` : ""}
-                              </span>
-                              {st.on_failure === "drop_box" && (
-                                <Badge variant="warning">失败丢框</Badge>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <PipelineTopologySummary
+                      stages={activeSavedStages}
+                      variant="compact"
+                      backendNameById={backendNameById}
+                      enabledBackendIds={enabledBackendIds}
+                    />
 
                     {savedRootNeedsPrompt && (
-                      <div className="grid grid-cols-1 gap-3 pt-1 lg:grid-cols-2 items-end">
+                      <div className="grid grid-cols-1 items-end gap-3 pt-1 lg:grid-cols-2">
                         <div className="flex flex-col gap-1">
                           <label
                             htmlFor={savedPromptInputId}
@@ -1445,7 +1014,7 @@ export function ProjectPreannotateWorkspace({
                             value={cfg.prompt}
                             onChange={(e) => cfg.setPrompt(e.target.value)}
                             placeholder="例如 car, person, plate"
-                            className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
+                            className="h-(--sc-ctrl-h-sm) w-full rounded-md border border-input bg-card px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
                           />
                         </div>
                         {savedRootStage?.task !== "detect" && cfg.textOutputOptions.length > 1 && (
@@ -1461,11 +1030,7 @@ export function ProjectPreannotateWorkspace({
                               }
                             >
                               {cfg.textOutputOptions.map((mode) => (
-                                <SegmentedControlItem
-                                  key={mode}
-                                  value={mode}
-                                  className="h-(--sc-ctrl-h-sm)"
-                                >
+                                <SegmentedControlItem key={mode} value={mode}>
                                   {OUTPUT_MODE_LABELS[mode]}
                                 </SegmentedControlItem>
                               ))}
@@ -1477,31 +1042,12 @@ export function ProjectPreannotateWorkspace({
 
                     {savedPipelineMissingBackendCount > 0 && (
                       <p role="alert" className="text-xs text-status-danger">
-                        该默认编排引用了当前项目未启用的模型服务，请前往项目设置启用对应服务，或在「流水线编排」中替换为可用服务。
+                        该编排引用了当前项目未启用的模型服务，请前往项目设置启用对应服务，或在「流水线编排」中替换为可用服务。
                       </p>
                     )}
                   </div>
-                ) : runPlanMode === "composer_draft" && hasDownstreamCards ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-(--sc-pad-box) text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-foreground">
-                        当前编排工作台草稿（共 {ribbonNodes.length - 1} 个推理阶段）
-                      </span>
-                      <Badge variant={composerPlanReady ? "success" : "warning"}>
-                        {composerPlanReady ? "草稿可运行" : "存在未就绪阶段或键冲突"}
-                      </Badge>
-                    </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="default"
-                      onClick={() => setTab("pipeline")}
-                    >
-                      返回编排页检查或保存
-                    </Button>
-                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 items-start">
+                  <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                     <PreannotateConfigForm
                       cfg={cfg}
                       backends={backends}
@@ -1530,7 +1076,7 @@ export function ProjectPreannotateWorkspace({
                       }
                     >
                       {PREDICT_MODES.map((m) => (
-                        <SegmentedControlItem key={m} value={m} className="h-(--sc-ctrl-h-sm)">
+                        <SegmentedControlItem key={m} value={m}>
                           {PREDICT_MODE_LABELS[m]}
                         </SegmentedControlItem>
                       ))}
@@ -1549,12 +1095,8 @@ export function ProjectPreannotateWorkspace({
                           setConcurrency((next as ConcurrencyMode) || "serial")
                         }
                       >
-                        <SegmentedControlItem value="serial" className="h-(--sc-ctrl-h-sm)">
-                          串行入队
-                        </SegmentedControlItem>
-                        <SegmentedControlItem value="parallel" className="h-(--sc-ctrl-h-sm)">
-                          并行入队
-                        </SegmentedControlItem>
+                        <SegmentedControlItem value="serial">串行入队</SegmentedControlItem>
+                        <SegmentedControlItem value="parallel">并行入队</SegmentedControlItem>
                       </SegmentedControl>
                     </div>
                   )}
@@ -1567,14 +1109,14 @@ export function ProjectPreannotateWorkspace({
                         aria-label="多阶段同名属性键允许末位覆盖"
                       />
                       <span>
-                        同名属性键（{Array.from(activeConflictFinals).join("、")}
+                        同名属性键（{Array.from(savedConflictInfo.displayFinals).join("、")}
                         ）按末位阶段覆盖
                       </span>
                     </label>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/25 p-(--sc-pad-box)">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                   <div className="flex flex-col gap-0.5 text-xs">
                     {scopeSelected ? (
                       <>
@@ -1627,232 +1169,37 @@ export function ProjectPreannotateWorkspace({
       )}
 
       {activeTab === "pipeline" && (
-        <div className="flex flex-col gap-4">
-          {isLidar ? (
-            <div className="rounded-lg border border-border bg-muted/20 p-(--sc-pad-panel) text-sm text-muted-foreground">
-              3D 点云与多模态项目当前通过离线预测 JSON 导入接入预标注，无需配置 2D 在线裁剪流水线。
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-col gap-3 border-b border-border pb-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={pipelineSelectId}
-                        className="text-xs font-medium text-muted-foreground"
-                      >
-                        加载已有编排模板
-                      </label>
-                      <select
-                        id={pipelineSelectId}
-                        aria-describedby={
-                          selectedLibraryPipeline ? pipelineSelectHintId : undefined
-                        }
-                        value={selectedLibraryId}
-                        onChange={(e) => setSelectedLibraryId(e.target.value)}
-                        disabled={availablePipelines.length === 0}
-                        className="h-(--sc-ctrl-h-sm) min-w-56 rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground"
-                      >
-                        {availablePipelines.length === 0 ? (
-                          <option value="" disabled hidden>
-                            暂无已保存编排
-                          </option>
-                        ) : (
-                          availablePipelines.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      {selectedLibraryPipeline && (
-                        <span
-                          id={pipelineSelectHintId}
-                          className="text-xs text-muted-foreground tabular-nums"
-                        >
-                          {PIPELINE_SCOPE_LABELS[selectedLibraryPipeline.scope]} ·{" "}
-                          {selectedLibraryPipeline.stages.length} 阶段
-                          {selectedLibraryPipeline.id === defaultProjectPipeline?.id
-                            ? " · 当前项目默认"
-                            : ""}
-                        </span>
-                      )}
-                    </div>
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      disabled={!selectedLibraryPipeline}
-                      onClick={onLoadSelectedPipeline}
-                    >
-                      加载到工作台
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="default"
-                      disabled={!selectedLibraryPipeline || applyProjectPipeline.isPending}
-                      onClick={onApplySelectedAsDefault}
-                    >
-                      设为项目默认
-                    </Button>
-                    {savedStageCount > 0 && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={deleteProjectPipeline.isPending || updateProject.isPending}
-                        onClick={onClearDefaultPipeline}
-                      >
-                        清除默认
-                      </Button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={pipelineNameInputId}
-                        className="text-xs font-medium text-muted-foreground"
-                      >
-                        编排名称
-                      </label>
-                      <input
-                        id={pipelineNameInputId}
-                        type="text"
-                        value={pipelineName}
-                        onChange={(e) => setPipelineName(e.target.value)}
-                        placeholder="例如 车辆检测 → 车牌识别"
-                        className="h-(--sc-ctrl-h-sm) w-48 rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground placeholder:text-muted-foreground"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label
-                        htmlFor={pipelineScopeSelectId}
-                        className="text-xs font-medium text-muted-foreground"
-                      >
-                        可见范围
-                      </label>
-                      <select
-                        id={pipelineScopeSelectId}
-                        value={pipelineScope}
-                        onChange={(e) => setPipelineScope(e.target.value as ProjectPipelineScope)}
-                        className="h-(--sc-ctrl-h-sm) rounded-md border border-input bg-background px-(--sc-ctrl-px-sm) text-sm leading-none text-foreground"
-                      >
-                        <option value="private">项目私有</option>
-                        <option value="public">全局公共</option>
-                      </select>
-                    </div>
-
-                    {editingPipelineId && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="default"
-                        disabled={
-                          !cfg.configReady ||
-                          hasKeyConflict ||
-                          (hasDownstreamCards && !allDownstreamReady) ||
-                          updateProjectPipeline.isPending
-                        }
-                        onClick={() => void onSaveComposerPipeline("update")}
-                      >
-                        <Icon name="save" size={12} />
-                        覆盖更新
-                      </Button>
-                    )}
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="primary"
-                      disabled={
-                        !cfg.configReady ||
-                        hasKeyConflict ||
-                        (hasDownstreamCards && !allDownstreamReady) ||
-                        createProjectPipeline.isPending ||
-                        applyProjectPipeline.isPending
-                      }
-                      onClick={() => void onSaveComposerPipeline("create")}
-                    >
-                      <Icon name="save" size={12} />
-                      {editingPipelineId ? "另存为默认" : "保存并设为默认"}
-                    </Button>
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        resetComposer();
-                        setHydrationEpoch((n) => n + 1);
-                        setLoadedSeedsBySid({});
-                        setEditingPipelineId(null);
-                        setPipelineName("");
-                      }}
-                    >
-                      重置空白
-                    </Button>
-                  </div>
-                </div>
-
-                {hasKeyConflict && (
-                  <div
-                    role="status"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-status-caution-soft px-(--sc-pad-box-x) py-1.5 text-xs text-status-caution"
-                  >
-                    <span>
-                      检测到多个下游阶段写入同名属性键（
-                      {Array.from(conflictInfo.displayFinals).join("、")}
-                      ）。保存模板前请为对应阶段补充「属性键前缀」；若仅临时试跑草稿，可在执行页勾选「末位覆盖」。
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <PipelineRibbonComposer
-                projectId={projectId}
-                dataType={dataType}
-                sceneMode={sceneMode}
-                executionUnit={executionUnit}
-                onExecutionUnitChange={setExecutionUnit}
-                videoSampling={project?.video_sampling}
-                singleStageLockedReason={
-                  isVideo
-                    ? "视频项目（整段追踪与逐帧检测）当前固定单阶段运行，暂不支持挂载下游裁剪阶段"
-                    : null
-                }
-                cfg={cfg}
-                backends={backends}
-                selectedBackendId={selectedBackendId}
-                onSelectBackend={setSelectedBackendId}
-                projectMlBackendId={project?.ml_backend_id}
-                projectClasses={projectClasses}
-                projectAttributeKeys={projectAttributeKeys}
-                sourceEffectiveClasses={sourceEffectiveClasses}
-                stagesGraph={stagesGraph}
-                selectedSid={selectedSid}
-                onSelectSid={setSelectedSid}
-                nodes={ribbonNodes}
-                stageStatByIndex={stageStatByIndex}
-                stagesRunning={stagesRunning}
-                hydrationEpoch={hydrationEpoch}
-                loadedSeedsBySid={loadedSeedsBySid}
-                conflictPerCard={conflictInfo.perCard}
-                stageCapsBySid={stageCapsRef.current}
-                onAddChild={addStage}
-                onRemoveStage={removeStage}
-                onReparentStage={onReparent}
-                canReparentConn={canReparentConn}
-                onStageChange={onStageChange}
-                onStageCaps={onStageCaps}
-              />
-            </>
-          )}
-        </div>
+        <ProjectPipelineListSection
+          projectInfo={{
+            projectId,
+            projectName: headerName,
+            dataType,
+            isVideo,
+            sceneMode,
+            mlBackendId: project?.ml_backend_id ?? null,
+            projectClasses: Object.keys(project?.classes_config ?? {}),
+            projectAttributeKeys: (project?.attribute_schema?.fields ?? []).map((f) => f.key),
+            legacyPipelineStages: project?.preannotate_pipeline ?? null,
+            videoSampling: project?.video_sampling ?? null,
+            backends,
+            enabledBackendIds,
+            backendNameById,
+            defaultPipelineId: defaultProjectPipeline?.id ?? null,
+          }}
+          isLidar={isLidar}
+          pipelines={availablePipelines}
+          pipelinesLoading={projectPipelinesQ.isLoading}
+          pipelinesError={projectPipelinesQ.isError}
+          onRetryPipelines={() => void projectPipelinesQ.refetch()}
+          defaultProjectPipeline={defaultProjectPipeline}
+          initialModalMode={initialPipelineModalMode}
+          initialModalPipelineId={initialPipelineModalId}
+          initialFromId={initialPipelineFromId}
+          initialFromProjectDefault={initialPipelineFromDefault}
+          onExitModalRoute={onExitPipelineModalRoute}
+          onOpenRunTab={() => setTab("run")}
+          onOpenImportWizard={() => setImportOpen(true)}
+        />
       )}
 
       {activeTab === "jobs" && (

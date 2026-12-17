@@ -10,6 +10,9 @@ import {
 export const projectPipelinesQueryKey = (params?: ProjectPipelineListParams) =>
   ["project-pipelines", params ?? {}] as const;
 
+export const projectPipelineQueryKey = (id: string | undefined) =>
+  ["project-pipelines", "detail", id ?? ""] as const;
+
 export function useProjectPipelines(
   params?: ProjectPipelineListParams,
   options?: { enabled?: boolean },
@@ -18,6 +21,18 @@ export function useProjectPipelines(
     queryKey: projectPipelinesQueryKey(params),
     queryFn: () => projectPipelinesApi.list(params),
     enabled: options?.enabled ?? true,
+  });
+}
+
+export function useProjectPipeline(id: string | undefined, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: projectPipelineQueryKey(id),
+    queryFn: () => {
+      if (!id) throw new Error("Missing pipeline id");
+      return projectPipelinesApi.get(id);
+    },
+    enabled: Boolean(id) && (options?.enabled ?? true),
+    retry: false,
   });
 }
 

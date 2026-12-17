@@ -439,36 +439,6 @@
   border-radius: var(--sc-radius);
 }
 
-.pipelineLibraryBar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px;
-  background: var(--sc-muted);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
-}
-
-.pipelineLibraryGroup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
-  min-width: min(100%, 280px);
-}
-
-.pipelineLibraryField {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 180px;
-}
-
-.pipelineLibraryField .textInput {
-  min-width: 180px;
-}
-
 .runOptionsRow {
   display: flex;
   flex-wrap: wrap;
@@ -538,19 +508,6 @@
   gap: 6px;
 }
 
-.presetSelect {
-  min-width: 150px;
-  height: var(--sc-ctrl-h-sm);
-  padding-inline-start: var(--sc-ctrl-px-sm);
-  padding-inline-end: 28px;
-  color: var(--sc-foreground);
-  font-family: inherit;
-  font-size: var(--sc-text-sm);
-  background: var(--sc-background);
-  border: 1px solid var(--sc-input);
-  border-radius: var(--sc-radius);
-}
-
 .presetNameInput {
   width: 148px;
   height: var(--sc-ctrl-h-sm);
@@ -563,33 +520,11 @@
   border-radius: var(--sc-radius);
 }
 
-.presetButton {
-  display: inline-flex;
-  align-items: center;
-  height: var(--sc-ctrl-h-sm);
-  gap: 4px;
-  padding: 0 var(--sc-ctrl-px-sm);
-  color: var(--sc-foreground);
-  font-size: var(--sc-text-xs);
-  cursor: pointer;
-  background: var(--sc-card);
-  border: 1px solid var(--sc-border);
-  border-radius: var(--sc-radius);
-}
-
 @media (hover: hover) {
-  .saveThresholdButton:enabled:hover,
-  .presetButton:enabled:hover {
+  .saveThresholdButton:enabled:hover {
     background: var(--sc-accent);
     border-color: var(--sc-border-strong);
   }
-}
-
-.presetButton:disabled {
-  color: var(--sc-muted-foreground);
-  cursor: not-allowed;
-  background: var(--sc-muted);
-  border-color: var(--sc-border);
 }
 
 .combo {
@@ -642,17 +577,4 @@
 .comboOptionIdx {
   color: var(--sc-muted-foreground);
   font-size: var(--sc-text-xs);
-}
-
-.presetGhostButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  color: var(--sc-muted-foreground);
-  font-size: var(--sc-text-xs);
-  cursor: pointer;
-  background: transparent;
-  border: 1px solid var(--sc-border);
-  border-radius: var(--radius-sm);
 }

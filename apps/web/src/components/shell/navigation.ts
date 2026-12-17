@@ -689,7 +689,9 @@ export function buildSectionTreeItems({
 
     if (dest.page === "ai-pre") {
       const onAiPre = Boolean(matchPath({ path: "/ai-pre", end: false }, cleanPathname));
-      const onPipelines = cleanPathname === "/ai-pre/pipelines";
+      const onPipelines = Boolean(
+        matchPath({ path: "/ai-pre/pipelines", end: false }, cleanPathname),
+      );
       const onJobs = cleanPathname === "/ai-pre/jobs";
       const onFailures = cleanPathname === "/ai-pre/failures";
       const collapsedBadges: SidebarBadge[] = [];

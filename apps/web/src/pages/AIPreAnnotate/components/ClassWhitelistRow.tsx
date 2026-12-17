@@ -9,6 +9,7 @@ import {
   ComboboxList,
 } from "@ui-sdk/react/combobox";
 
+import { Button } from "@/components/ui/Button";
 import styles from "./ProjectDetailPanel.module.css";
 
 const MAX_SUGGESTIONS = 8;
@@ -57,15 +58,16 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
             当前将检出全部类别。如需只标部分类别，先预热加载类别表。
           </span>
           {onWarm && (
-            <button
+            <Button
               type="button"
-              className={styles.presetButton}
+              size="sm"
+              variant="default"
               disabled={warming}
               onClick={onWarm}
-              title="加载该模型的类别表 (model.names), 之后可勾选类别白名单"
+              title="加载该模型的类别表，之后可勾选类别白名单"
             >
-              {warming ? "预热中…（首次约 5-15s）" : "预热以加载类别"}
-            </button>
+              {warming ? "预热中…（首次约 5–15s）" : "预热以加载类别"}
+            </Button>
           )}
         </div>
       </div>
@@ -129,15 +131,16 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
             </ComboboxContent>
           </Combobox>
         </div>
-        <button
+        <Button
           type="button"
-          className={styles.presetButton}
+          size="sm"
+          variant="default"
           disabled={suggestions.length === 0}
           onClick={addByName}
           title="按类名勾选"
         >
           添加
-        </button>
+        </Button>
       </div>
       <ScrollArea className={styles.aliasList} role="group" aria-label="类别白名单">
         {classes.map((c) => {
