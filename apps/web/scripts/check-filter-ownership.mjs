@@ -31,7 +31,6 @@ const surfaces = [
     "DeferredFilterCombobox",
   ],
   ["notifications", "components/shell/NotificationInboxTab.tsx", "SegmentedControl"],
-  ["jobs center", "components/shell/BackgroundJobsTab.tsx", "SegmentedControl"],
   [
     "complex expressions",
     "pages/Projects/data-manager/DataManagerExpressionEditor.tsx",

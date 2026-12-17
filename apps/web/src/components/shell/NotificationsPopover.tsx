@@ -6,7 +6,6 @@ import { Icon } from "@/components/ui/Icon";
 import { LazyModal } from "@/components/ui/LazyModal";
 import { Button } from "@/components/ui/Button";
 import { CopyableError } from "@/components/ui/CopyableError";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/shadcn/ui/tabs";
 import {
   useClearReadNotifications,
   useDeleteNotification,
@@ -30,19 +29,17 @@ import {
   type GuardedNavigate,
 } from "@/utils/workbenchNavigation";
 import { settingsSectionPath } from "./navigation";
-import { ShellPopover, SHELL_POPOVER_HEADER_CLASS } from "./ShellPopover";
-import { RailUtilityTrigger, useRailUtility, type RailUtilityState } from "./RailUtilities";
+import { NotificationsDrawer } from "./NotificationsDrawer";
 import {
   DiscussionNotificationError,
   resolveDiscussionNotification,
 } from "./NotificationsPopover.navigation";
-import { notificationPayloadRecord, type NotificationFilter } from "./NotificationsPopover.helpers";
 import {
-  NotificationInboxTab,
-  jobSnippet,
-  type NotificationReadFilter,
-} from "./NotificationInboxTab";
-import { BackgroundJobsTab } from "./BackgroundJobsTab";
+  notificationPayloadRecord,
+  type NotificationFilter,
+  type NotificationStatusFilter,
+} from "./NotificationsPopover.helpers";
+import { NotificationInboxTab, jobSnippet } from "./NotificationInboxTab";
 import { useBackgroundJobsFeed, useBackgroundJobsOwnerKey } from "./useBackgroundJobsFeed";
 
 export { jobSnippet };
@@ -52,8 +49,6 @@ const AsyncJobDetailModal = lazy(() =>
     default: module.AsyncJobDetailModal,
   })),
 );
-
-type NotificationCenterTab = "notifications" | "jobs";
 
 type NotificationTargetState = {
   item: NotificationItem;
@@ -80,7 +75,6 @@ export function chooseWorkMode(capabilities: ReadonlySet<string>, status?: strin
 }
 
 interface NotificationsBellTriggerProps extends Omit<ComponentPropsWithRef<"button">, "children"> {
-  surface: "standalone" | "rail" | "drawer";
   compact: boolean;
   open: boolean;
   triggerLabel: string;
@@ -89,7 +83,6 @@ interface NotificationsBellTriggerProps extends Omit<ComponentPropsWithRef<"butt
 }
 
 function NotificationsBellTrigger({
-  surface,
   compact,
   open,
   triggerLabel,
@@ -98,72 +91,53 @@ function NotificationsBellTrigger({
   ...buttonProps
 }: NotificationsBellTriggerProps) {
   const appMotion = useAppMotion();
-  const iconSize = surface === "standalone" ? (compact ? 14 : 15) : 18;
+  const iconSize = compact ? 14 : 15;
   const bellIcon = appMotion ? (
     <appMotion.BellIcon size={iconSize} aria-hidden />
   ) : (
     <Icon name="bell" size={iconSize} />
   );
 
-  const activityDot = hasActiveJobs ? (
-    <span
-      aria-hidden="true"
+  const triggerNode = (
+    <button
+      type="button"
+      title={triggerLabel}
+      aria-label={triggerLabel}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      data-shell-popover-trigger="notifications"
+      data-testid="notifications-trigger"
       className={cn(
-        "block size-2 rounded-full bg-status-positive motion-safe:animate-pulse ring-2",
-        surface === "standalone" ? "ring-card" : "ring-muted dark:ring-background",
+        "sc-press relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        compact ? "size-7 workbench:size-(--sc-ctrl-h-xs)" : "size-(--sc-ctrl-h-sm)",
+        open && "bg-selected text-foreground",
       )}
-    />
-  ) : undefined;
-
-  const triggerNode =
-    surface === "standalone" ? (
-      <button
-        type="button"
-        title={triggerLabel}
-        aria-label={triggerLabel}
-        data-shell-popover-trigger="notifications"
-        data-testid="notifications-trigger"
-        className={cn(
-          "sc-press relative inline-flex cursor-pointer appearance-none items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-          compact ? "size-7 workbench:size-(--sc-ctrl-h-xs)" : "size-8",
-          open && "bg-selected text-foreground",
-        )}
-        {...buttonProps}
-      >
-        {bellIcon}
-        {badgeText !== null && (
+      {...buttonProps}
+    >
+      {bellIcon}
+      {badgeText !== null && (
+        <span
+          data-testid="notifications-unread-badge"
+          aria-hidden="true"
+          className="pointer-events-none absolute -end-1 -top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-center font-sans text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-card workbench:top-0"
+        >
+          {badgeText}
+        </span>
+      )}
+      {hasActiveJobs && (
+        <span
+          data-testid="jobs-activity-badge"
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0.5 end-0.5 inline-flex items-center justify-center"
+        >
           <span
-            data-testid="notifications-unread-badge"
             aria-hidden="true"
-            className="pointer-events-none absolute -end-1 -top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-center text-xs font-semibold leading-4 text-primary-foreground tabular-nums ring-2 ring-card workbench:top-0"
-          >
-            {badgeText}
-          </span>
-        )}
-        {activityDot && (
-          <span
-            data-testid="jobs-activity-badge"
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0.5 end-0.5 inline-flex items-center justify-center"
-          >
-            {activityDot}
-          </span>
-        )}
-      </button>
-    ) : (
-      <RailUtilityTrigger
-        utility="notifications"
-        label={triggerLabel}
-        shortLabel="通知"
-        open={open}
-        badge={badgeText ?? undefined}
-        activityIndicator={activityDot}
-        testId="notifications-trigger"
-        {...buttonProps}
-      >
-        {bellIcon}
-      </RailUtilityTrigger>
-    );
+            className="block size-2 rounded-full bg-status-positive ring-2 ring-card motion-safe:animate-pulse"
+          />
+        </span>
+      )}
+    </button>
+  );
 
   return appMotion ? (
     <appMotion.AnimateIcon animateOnHover asChild>
@@ -181,25 +155,24 @@ export function NotificationsPopover({
   navigate?: GuardedNavigate;
   compact?: boolean;
 }) {
-  const { ownerKey, userId, signedIn } = useBackgroundJobsOwnerKey();
-  const utility = useRailUtility("notifications");
+  const { ownerKey, signedIn } = useBackgroundJobsOwnerKey();
+  const [open, setOpen] = useState(false);
   const previousOwnerKey = useRef(ownerKey);
-  const { setOpen } = utility;
 
   useEffect(() => {
     if (previousOwnerKey.current === ownerKey) return;
     previousOwnerKey.current = ownerKey;
     setOpen(false);
-  }, [ownerKey, setOpen]);
+  }, [ownerKey]);
 
   return (
     <OwnerNotificationsShell
       key={ownerKey}
       ownerKey={ownerKey}
-      userId={userId}
       signedIn={signedIn}
       compact={compact}
-      utility={utility}
+      open={open}
+      setOpen={setOpen}
       navigateExternal={navigateExternal}
     />
   );
@@ -207,17 +180,17 @@ export function NotificationsPopover({
 
 function OwnerNotificationsShell({
   ownerKey,
-  userId,
   signedIn,
   compact,
-  utility: { mode: surface, open, setOpen, dismissNavigation },
+  open,
+  setOpen,
   navigateExternal,
 }: {
   ownerKey: string;
-  userId: string | null;
   signedIn: boolean;
   compact: boolean;
-  utility: RailUtilityState;
+  open: boolean;
+  setOpen: (open: boolean) => void;
   navigateExternal?: GuardedNavigate;
 }) {
   const navigate = useNavigate();
@@ -227,13 +200,14 @@ function OwnerNotificationsShell({
   const unreadQ = useUnreadCount();
   const unread = unreadQ.data?.unread ?? null;
 
-  const [activeTab, setActiveTab] = useState<NotificationCenterTab>("notifications");
-  const [readFilter, setReadFilter] = useState<NotificationReadFilter>("all");
+  const [readFilter, setReadFilter] = useState<NotificationStatusFilter>("all");
   const [typeFilter, setTypeFilter] = useState<NotificationFilter>("all");
   const [selectedJob, setSelectedJob] = useState<SelectedJobState | null>(null);
   const [target, setTarget] = useState<NotificationTargetState | null>(null);
   const navigationRequest = useRef(0);
   const navigationAbort = useRef<AbortController | null>(null);
+
+  const dismissDrawer = useCallback(() => setOpen(false), [setOpen]);
 
   const go = useCallback(
     (to: string) => (navigateExternal ? navigateExternal(to) : navigate(to)),
@@ -248,7 +222,11 @@ function OwnerNotificationsShell({
 
   useEffect(() => () => cancelNavigation(), [cancelNavigation]);
 
-  const notificationsQ = useNotifications(open, 30, readFilter === "unread");
+  const notificationsQ = useNotifications(
+    open && readFilter !== "active",
+    30,
+    readFilter === "unread",
+  );
   const clearRead = useClearReadNotifications();
   const deleteNotification = useDeleteNotification();
   const markAllRead = useMarkAllRead();
@@ -270,10 +248,8 @@ function OwnerNotificationsShell({
 
   const jobsFeed = useBackgroundJobsFeed({
     ownerKey,
-    userId,
     signedIn,
     open,
-    trackInBackground: surface !== "standalone",
   });
 
   const openNotificationTarget = async (item: NotificationItem) => {
@@ -368,7 +344,7 @@ function OwnerNotificationsShell({
 
   const handleNotificationItemClick = (item: NotificationItem) => {
     if (item.read_at === null) markRead.mutate(item.id);
-    dismissNavigation();
+    dismissDrawer();
     if (item.target_type === "bug_report") {
       if (role === "super_admin" || role === "project_admin") {
         void go("/bugs");
@@ -387,8 +363,25 @@ function OwnerNotificationsShell({
     }
   };
 
+  const handleSelectActiveOrFallbackJob = (jobId: string) => {
+    dismissDrawer();
+    setSelectedJob({ id: jobId, source: "jobs" });
+  };
+
+  const handleDeleteNotification = (item: NotificationItem) => {
+    if (item.target_type === "async_job" || item.target_type === "export") {
+      jobsFeed.clearTerminalFallback(item.target_id);
+    }
+    deleteNotification.mutate(item.id);
+  };
+
+  const handleClearRead = () => {
+    jobsFeed.clearTerminalFallback();
+    clearRead.mutate();
+  };
+
   const handleOpenSettings = () => {
-    dismissNavigation();
+    dismissDrawer();
     void go(settingsSectionPath("notifications"));
   };
 
@@ -400,8 +393,8 @@ function OwnerNotificationsShell({
     : baseLabel;
 
   const headerActions = (
-    <div className="flex shrink-0 items-center gap-1.5">
-      {activeTab === "notifications" && unreadNumber > 0 && (
+    <div className="flex shrink-0 items-center gap-1">
+      {unreadNumber > 0 && (
         <button
           type="button"
           onClick={() => markAllRead.mutate()}
@@ -411,10 +404,10 @@ function OwnerNotificationsShell({
           全部已读
         </button>
       )}
-      {activeTab === "notifications" && hasReadNotifications && (
+      {hasReadNotifications && (
         <button
           type="button"
-          onClick={() => clearRead.mutate()}
+          onClick={handleClearRead}
           disabled={clearRead.isPending}
           className="inline-flex h-(--sc-ctrl-h-xs) cursor-pointer appearance-none items-center rounded-sm border-0 bg-transparent px-1.5 text-xs font-medium leading-none text-secondary-foreground enabled:hover:bg-accent enabled:hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -438,14 +431,14 @@ function OwnerNotificationsShell({
 
   return (
     <>
-      <ShellPopover
+      <NotificationsDrawer
         id="notifications"
         label="通知"
         open={open}
         onOpenChange={setOpen}
+        headerActions={headerActions}
         trigger={
           <NotificationsBellTrigger
-            surface={surface}
             compact={compact}
             open={open}
             triggerLabel={triggerLabel}
@@ -456,85 +449,22 @@ function OwnerNotificationsShell({
       >
         {open && (
           <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-            {surface !== "drawer" && (
-              <div className={`${SHELL_POPOVER_HEADER_CLASS} justify-between`}>
-                <h2 className="m-0 text-sm font-semibold text-foreground">通知</h2>
-                {headerActions}
-              </div>
-            )}
-
-            <Tabs
-              value={activeTab}
-              onValueChange={setActiveTab}
-              className="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden"
-            >
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-(--sc-pad-panel)">
-                <TabsList
-                  aria-label="通知与任务视图"
-                  className="gap-4 border-b-0 bg-transparent p-0"
-                >
-                  <TabsTrigger
-                    value="notifications"
-                    data-testid="notifications-tab-inbox"
-                    className="h-9 px-0.5"
-                  >
-                    <span>通知</span>
-                    {unreadNumber > 0 && (
-                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1.5 text-xs leading-none font-medium text-foreground tabular-nums">
-                        {unreadNumber > 99 ? "99+" : unreadNumber}
-                      </span>
-                    )}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="jobs"
-                    data-testid="notifications-tab-jobs"
-                    className="h-9 px-0.5"
-                  >
-                    {jobsFeed.hasActiveJobs && (
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-status-positive motion-safe:animate-pulse"
-                      />
-                    )}
-                    <span>后台任务</span>
-                    {jobsFeed.activeJobsCount > 0 && (
-                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-positive-soft px-1.5 text-xs leading-none font-medium text-status-positive tabular-nums">
-                        {jobsFeed.activeJobsCount > 99 ? "99+" : jobsFeed.activeJobsCount}
-                      </span>
-                    )}
-                  </TabsTrigger>
-                </TabsList>
-                {surface === "drawer" && headerActions}
-              </div>
-
-              <TabsContent
-                value="notifications"
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                <NotificationInboxTab
-                  query={notificationsQ}
-                  items={notificationItems}
-                  readFilter={readFilter}
-                  onReadFilterChange={setReadFilter}
-                  typeFilter={typeFilter}
-                  onTypeFilterChange={setTypeFilter}
-                  onRowClick={handleNotificationItemClick}
-                  onDelete={(id) => deleteNotification.mutate(id)}
-                  deletePending={deleteNotification.isPending}
-                />
-              </TabsContent>
-
-              <TabsContent value="jobs" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <BackgroundJobsTab
-                  feed={jobsFeed}
-                  onSelectJob={(jobId) => setSelectedJob({ id: jobId, source: "jobs" })}
-                  onNavigate={dismissNavigation}
-                />
-              </TabsContent>
-            </Tabs>
+            <NotificationInboxTab
+              query={notificationsQ}
+              items={notificationItems}
+              jobsFeed={jobsFeed}
+              readFilter={readFilter}
+              onReadFilterChange={setReadFilter}
+              typeFilter={typeFilter}
+              onTypeFilterChange={setTypeFilter}
+              onRowClick={handleNotificationItemClick}
+              onSelectJob={handleSelectActiveOrFallbackJob}
+              onDelete={handleDeleteNotification}
+              deletePending={deleteNotification.isPending}
+            />
           </div>
         )}
-      </ShellPopover>
+      </NotificationsDrawer>
 
       {showSelectedJobModal && (
         <Suspense fallback={null}>

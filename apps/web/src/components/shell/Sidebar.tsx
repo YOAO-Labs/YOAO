@@ -349,7 +349,6 @@ interface SidebarProps {
   reviewCount: number;
   onDismiss?: () => void;
   utilities?: ReactNode;
-  notificationsSlot?: ReactNode;
   accountSlot?: ReactNode;
   layout?: ReturnType<typeof useSidebarLayout>;
   panelId?: string;
@@ -359,7 +358,6 @@ export function Sidebar({
   reviewCount,
   onDismiss,
   utilities,
-  notificationsSlot,
   accountSlot,
   layout: sharedLayout,
   panelId: sharedPanelId,
@@ -666,11 +664,10 @@ export function Sidebar({
 
           <div
             role="group"
-            aria-label="通知、反馈、设置与账户"
+            aria-label="反馈、设置与账户"
             className="flex w-full shrink-0 flex-col items-center gap-1 py-2"
           >
             <div aria-hidden="true" className="mb-1 h-px w-5 bg-border/60" />
-            {notificationsSlot}
             {drawer ? (
               bugReportButton
             ) : (
