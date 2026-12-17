@@ -1414,6 +1414,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
         "backdrop-filter",
         "none",
       );
+      await expect(settings).toHaveCSS("filter", "none");
+      await expect(settings).toHaveCSS("transform", "none");
+      await expect(settings).toHaveCSS("transition-property", "opacity");
       const advanced = settings.locator("details");
       if ((await advanced.getAttribute("open")) === null) {
         await advanced.locator("summary").filter({ hasText: "面板与高级布局" }).click();
