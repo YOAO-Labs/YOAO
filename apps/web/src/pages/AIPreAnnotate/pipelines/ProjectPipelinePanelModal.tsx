@@ -93,7 +93,7 @@ export interface ProjectPipelinePanelModalProps {
   onSetProjectDefault: (pipeline: ProjectPipeline) => void;
   onUnsetProjectDefault: (pipeline: ProjectPipeline) => void;
   settingDefault?: boolean;
-  onOpenRunTab: () => void;
+  onOpenRunTab: (pipeline: ProjectPipeline) => void;
 }
 
 function argsToSourceStage(
@@ -175,7 +175,7 @@ export function ProjectPipelinePanelModal({
             onUnsetProjectDefault={() => onUnsetProjectDefault(pipeline)}
             onOpenRunTab={() => {
               onChangePanel(null);
-              onOpenRunTab();
+              onOpenRunTab(pipeline);
             }}
           />
         }
@@ -230,7 +230,7 @@ function ProjectPipelineEditorModal({
   returnToView: boolean;
   project: ProjectPipelineContextInfo;
   onChangePanel: (next: ProjectPipelinePanelState | null) => void;
-  onOpenRunTab: () => void;
+  onOpenRunTab: (pipeline: ProjectPipeline) => void;
 }) {
   const { projectId, projectName, dataType, isVideo, sceneMode, backends } = project;
   const me = useAuthStore((s) => s.user);
@@ -927,7 +927,7 @@ function ProjectPipelineEditorModal({
         });
         if (options?.andRun) {
           onChangePanel(null);
-          onOpenRunTab();
+          onOpenRunTab(updated);
         } else {
           onChangePanel(returnToView ? { mode: "view", pipeline: updated } : null);
         }
@@ -945,12 +945,13 @@ function ProjectPipelineEditorModal({
         is_default: targetScope === "private" && shouldSetDefault,
       });
 
-      if (targetScope !== "private" && shouldSetDefault) {
-        await applyProjectPipeline.mutateAsync({
-          pipelineId: created.id,
-          setDefault: true,
-        });
-      }
+      const saved =
+        targetScope !== "private" && shouldSetDefault
+          ? await applyProjectPipeline.mutateAsync({
+              pipelineId: created.id,
+              setDefault: true,
+            })
+          : created;
 
       suppressFlushRef.current = true;
       clearPipelineDraft(draftKey);
@@ -961,7 +962,7 @@ function ProjectPipelineEditorModal({
         kind: "success",
       });
       onChangePanel(null);
-      if (options?.andRun) onOpenRunTab();
+      if (options?.andRun) onOpenRunTab(saved);
     } catch (err) {
       pushToast({
         msg: action === "update" ? "保存修改失败" : "创建编排失败",

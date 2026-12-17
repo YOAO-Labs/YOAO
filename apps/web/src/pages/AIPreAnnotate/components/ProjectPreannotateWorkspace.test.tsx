@@ -1,12 +1,14 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { tasksApi, type TaskListResponse } from "@/api/tasks";
 import { DecisionDialogHost } from "@/components/ui/DecisionDialogHost";
 import { server } from "@/mocks/server";
 import { createTestUser, resetAuthUser, seedAuthUser } from "@/test/auth";
+import { createDataManagerTask } from "@/test/dataManagerApi";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { ProjectPreannotatePage } from "../ProjectPreannotatePage";
 import { ProjectPreannotateWorkspace } from "./ProjectPreannotateWorkspace";
@@ -21,6 +23,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
   await new Promise((resolve) => setTimeout(resolve, 0));
   resetAuthUser();
@@ -148,76 +151,26 @@ function installCommonMocks(options: {
         has_more: false,
         next_cursor: null,
         items: [
-          {
+          createDataManagerTask({
             id: "task-pending-1",
             project_id: projectId,
             display_id: "T-1",
             file_name: "road_001.jpg",
-            file_url: null,
-            file_type: "image",
-            tags: [],
-            status: "pending",
-            assignee_id: null,
-            assignee: null,
-            reviewer: null,
-            is_labeled: false,
-            overlap: 1,
-            total_annotations: 0,
-            total_predictions: 0,
             batch_id: "batch-alpha",
             sequence_order: 1,
-            image_width: 1920,
-            image_height: 1080,
-            thumbnail_url: null,
-            blurhash: null,
-            video_metadata: null,
-            submitted_at: null,
-            reviewer_id: null,
-            reviewer_claimed_at: null,
-            reviewed_at: null,
-            reject_reason: null,
-            skip_reason: null,
-            skipped_at: null,
-            reopened_count: 0,
-            last_reopened_at: null,
-            created_at: "2026-01-01T00:00:00Z",
-            updated_at: null,
-          },
-          {
+          }),
+          createDataManagerTask({
             id: "task-review-2",
             project_id: projectId,
             display_id: "T-2",
             file_name: "road_002.jpg",
-            file_url: null,
-            file_type: "image",
-            tags: [],
             status: "review",
-            assignee_id: null,
-            assignee: null,
-            reviewer: null,
             is_labeled: true,
-            overlap: 1,
             total_annotations: 3,
             total_predictions: 2,
             batch_id: "batch-alpha",
             sequence_order: 2,
-            image_width: 1920,
-            image_height: 1080,
-            thumbnail_url: null,
-            blurhash: null,
-            video_metadata: null,
-            submitted_at: null,
-            reviewer_id: null,
-            reviewer_claimed_at: null,
-            reviewed_at: null,
-            reject_reason: null,
-            skip_reason: null,
-            skipped_at: null,
-            reopened_count: 0,
-            last_reopened_at: null,
-            created_at: "2026-01-01T00:00:00Z",
-            updated_at: null,
-          },
+          }),
         ],
       });
     }),
@@ -262,7 +215,132 @@ function installCommonMocks(options: {
   return { capturedDispatches };
 }
 
-describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路", () => {
+describe("ProjectPreannotateWorkspace 项目预标工作区", () => {
+  it.each(["清空范围", "手动挑选"])("%s后，迟到的未归批快选结果不能改写范围", async (action) => {
+    const projectId = "proj-scope";
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+    });
+    const page: TaskListResponse = {
+      items: ["first", "second"].map((id) =>
+        createDataManagerTask({
+          id,
+          project_id: projectId,
+          display_id: id,
+          file_name: `${id}.jpg`,
+        }),
+      ),
+      total: 2,
+      has_more: false,
+      next_cursor: null,
+    };
+    let finishQuickSelection!: (page: TaskListResponse) => void;
+    const pending = new Promise<TaskListResponse>((resolve) => {
+      finishQuickSelection = resolve;
+    });
+    vi.spyOn(tasksApi, "listByProject").mockImplementation((_, params) =>
+      params?.include_total === false ? pending : Promise.resolve(page),
+    );
+
+    const user = userEvent.setup();
+    renderWithProviders(<ProjectPreannotateWorkspace projectId={projectId} standalone />);
+    const batch = await screen.findByRole("checkbox", { name: "选择 首批道路样本" });
+    await user.click(batch);
+    const quick = await screen.findByRole("checkbox", { name: "选择未归批待处理任务" });
+    await user.click(quick);
+    expect(quick).toBeDisabled();
+    if (action === "清空范围") {
+      await user.click(screen.getByRole("button", { name: "清空范围" }));
+    } else {
+      await user.click(batch);
+      await user.click(screen.getByRole("button", { name: "挑选未归批待处理任务" }));
+      await user.click(await screen.findByRole("checkbox", { name: /选择任务 second/ }));
+      await user.click(screen.getByRole("button", { name: "确认选择（1 题）" }));
+    }
+    await act(async () => {
+      finishQuickSelection(page);
+      await pending;
+    });
+    expect(quick).toBeEnabled();
+    if (action === "清空范围") {
+      expect(quick).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "开始预标注" })).toBeDisabled();
+    } else {
+      await user.click(await screen.findByRole("button", { name: /开始预标注（1 项入队）/ }));
+      await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+      expect(capturedDispatches[0].body.task_ids).toEqual(["second"]);
+    }
+  });
+
+  it("创建并去执行预标时使用新编排，即使编排列表尚未刷新", async () => {
+    const projectId = "proj-create-run";
+    const existing = {
+      id: "old-pipeline",
+      name: "旧编排",
+      scope: "private",
+      project_id: projectId,
+      is_default: true,
+      stages: [
+        {
+          stage: 0,
+          ml_backend_id: BACKEND_DET,
+          model_id: "old-model",
+          task: "detect",
+          source: { kind: "dataset", data_type: "image" },
+        },
+      ],
+    };
+    const { capturedDispatches } = installCommonMocks({
+      projectId,
+      dataType: "image",
+      typeKey: "image-det",
+    });
+    const previous = [
+      existing,
+      { ...existing, id: "chosen-pipeline", name: "此前选用的编排", is_default: false },
+    ];
+    let releaseList!: () => void;
+    const refreshing = new Promise<void>((resolve) => {
+      releaseList = resolve;
+    });
+    let created: Record<string, unknown> | undefined;
+    server.use(
+      http.post("*/api/v1/project-pipelines", async ({ request }) => {
+        created = { ...((await request.json()) as Record<string, unknown>), id: "new-pipeline" };
+        return HttpResponse.json(created, { status: 201 });
+      }),
+      http.get("*/api/v1/project-pipelines", async () => {
+        if (!created) return HttpResponse.json(previous);
+        await refreshing;
+        return HttpResponse.json([...previous.map((p) => ({ ...p, is_default: false })), created]);
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/projects/:id/preannotate/:section" element={<ProjectPreannotatePage />} />
+      </Routes>,
+      { initialEntries: [`/projects/${projectId}/preannotate/run`] },
+    );
+    await user.selectOptions(await screen.findByLabelText("选用编排"), "chosen-pipeline");
+    await user.click(screen.getByRole("button", { name: "管理流水线编排" }));
+    await user.click(await screen.findByRole("button", { name: "新建编排" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("编排名称"), "新编排");
+    await user.click(within(dialog).getByRole("button", { name: "创建并去执行预标" }));
+    try {
+      await user.click(await screen.findByRole("checkbox", { name: "选择 首批道路样本" }));
+      await user.click(screen.getByRole("button", { name: /开始预标注（1 项入队）/ }));
+      await waitFor(() => expect(capturedDispatches).toHaveLength(1));
+      expect(capturedDispatches[0].body.pipeline_stages).toMatchObject([{ model_id: "yolo11m" }]);
+    } finally {
+      releaseList();
+    }
+    expect(await screen.findByLabelText("选用编排")).toHaveValue("new-pipeline");
+  });
+
   it("图像项目自动加载默认多阶段编排，支持在批次内仅挑选待处理单题并发起多阶段请求", async () => {
     const projectId = "proj-img-1";
     const { capturedDispatches } = installCommonMocks({
@@ -314,7 +392,6 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     );
 
     expect(await screen.findByText(/车辆检测转车牌识别（共 2 个阶段）/)).toBeVisible();
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole("button", { name: "挑选批次 首批道路样本 下的任务" }));
 
@@ -342,11 +419,10 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     expect(capturedDispatches[0].body.batch_id).toBe("batch-alpha");
     expect(capturedDispatches[0].body.task_ids).toEqual(["task-pending-1"]);
     const stages = capturedDispatches[0].body.pipeline_stages as Array<Record<string, unknown>>;
-    expect(stages).toHaveLength(2);
-    expect(stages[0].stage).toBe(0);
-    expect(stages[1].stage).toBe(1);
-    expect(stages[1].parent_stage).toBe(0);
-    expect(stages[1].on_failure).toBe("drop_box");
+    expect(stages).toMatchObject([
+      { stage: 0, model_id: "yolo11m" },
+      { stage: 1, parent_stage: 0, model_id: "ppocr-rec", on_failure: "drop_box" },
+    ]);
   });
 
   it("视频项目切换至逐帧图像检测时，单阶段请求显式携带 pipeline_stages[0].source.execution_unit='frame'", async () => {
@@ -394,7 +470,7 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     });
   });
 
-  it("3D 点云项目解锁四标签工作区并提供外部预测导入与清理入口", async () => {
+  it("3D 点云项目提供外部预测导入、作业查询与清理入口", async () => {
     const projectId = "proj-lidar-1";
     installCommonMocks({
       projectId,
@@ -412,7 +488,6 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     );
 
     expect(await screen.findByText("通过外部预测文件接入 3D 框与多模态预标注")).toBeVisible();
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导入 3D / 多模态预测 JSON" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "查看导入作业与就绪批次" }));
@@ -796,7 +871,7 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     expect(within(dialog).getByLabelText("编排名称")).toHaveValue("项目新建草稿");
   });
 
-  it("项目编排悬浮编辑面板：project_admin 打开只读公共模板时可另存为本项目私有编排", async () => {
+  it("项目管理员另存只读公共模板时保留源模型、规格和类别筛选", async () => {
     seedAuthUser(createTestUser({ id: "u-pm", role: "project_admin" }));
     const projectId = "proj-edit-ro-1";
     const createdPayloads: Array<Record<string, unknown>> = [];
@@ -814,7 +889,9 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
         {
           stage: 0,
           ml_backend_id: BACKEND_DET,
-          model_id: "yolo11m",
+          model_id: "yolo-custom",
+          model_variants: { size: "large" },
+          class_filter: [1],
           task: "detect",
           source: { kind: "dataset", data_type: "image" },
         },
@@ -828,6 +905,27 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
       savedPipelines: [publicTemplate],
     });
     server.use(
+      http.get(`*/api/v1/projects/${projectId}/ml-backends/${BACKEND_DET}/capabilities`, () =>
+        HttpResponse.json({
+          models: [
+            { id: "yolo11m", task: "detect", supported_prompts: ["none"] },
+            {
+              id: "yolo-custom",
+              task: "detect",
+              supported_prompts: ["none"],
+              classes: [
+                { index: 0, name: "car" },
+                { index: 1, name: "plate" },
+              ],
+              supported_variants: [
+                { key: "size", variants: [{ value: "small" }, { value: "large" }] },
+              ],
+              default_variants: { size: "small" },
+            },
+          ],
+        }),
+      ),
+      http.patch("*/api/v1/auth/me/preferences", () => HttpResponse.json({})),
       http.get("*/api/v1/project-pipelines/pipe-pub-ro", () => HttpResponse.json(publicTemplate)),
       http.post("*/api/v1/project-pipelines", async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>;
@@ -869,6 +967,9 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
     expect(within(dialog).getByText(/此编排为只读共享模板/)).toBeVisible();
     expect(within(dialog).queryByText("未保存")).not.toBeInTheDocument();
 
+    expect(
+      await within(dialog).findByRole("button", { name: /plate/, pressed: true }),
+    ).toBeVisible();
     const saveCopyBtn = within(dialog).getByRole("button", { name: "另存为本项目私有编排" });
     await user.click(saveCopyBtn);
 
@@ -878,6 +979,7 @@ describe("ProjectPreannotateWorkspace 四标签工作区与全模态预标链路
       scope: "private",
       project_id: projectId,
       is_default: true,
+      stages: [{ model_id: "yolo-custom", model_variants: { size: "large" }, class_filter: [1] }],
     });
   });
 });
