@@ -182,12 +182,13 @@ describe("Learning create nested modal routes", () => {
     useAuthStore.setState({
       user: {
         id: "user-1",
-        username: "admin",
         email: "admin@example.com",
-        role: "admin",
-        is_active: true,
-        is_superuser: true,
-      } as ReturnType<typeof useAuthStore.getState>["user"],
+        name: "Admin",
+        role: "super_admin",
+        group_name: null,
+        status: "active",
+        created_at: "2026-01-01T00:00:00Z",
+      },
       token: "test-token",
       sessionId: null,
     });
