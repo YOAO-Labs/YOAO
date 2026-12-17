@@ -1357,8 +1357,8 @@ test.describe("video Issue persisted context", () => {
     );
     await page
       .getByTestId("class-picker-popover")
-      .locator("span")
-      .filter({ hasText: /^car$/ })
+      .getByText("car", { exact: true })
+      .first()
       .click();
     const response = await committed;
     expect(response.ok(), await response.text()).toBe(true);

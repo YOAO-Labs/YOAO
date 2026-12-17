@@ -308,7 +308,7 @@ async function save(page: Page, fixture: ScopeCase) {
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === `/api/v1/tasks/${fixture.taskId}/annotations`,
   );
-  await picker(page).locator("span").filter({ hasText: /^car$/ }).click();
+  await picker(page).getByText("car", { exact: true }).first().click();
   const response = await responsePromise;
   expect(response.ok(), await response.text()).toBe(true);
   const payload = response.request().postDataJSON() as Annotation;

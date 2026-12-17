@@ -47,11 +47,13 @@ async function jobs(request: APIRequestContext, projectId: string, token: string
   ).items;
 }
 async function predictions(request: APIRequestContext, taskId: string, token: string) {
-  return json<Prediction[]>(
-    await request.get(`${API_BASE}/api/v1/tasks/${taskId}/predictions`, {
-      headers: auth(token),
-    }),
-  );
+  return (
+    await json<{ items: Prediction[] }>(
+      await request.get(`${API_BASE}/api/v1/tasks/${taskId}/predictions`, {
+        headers: auth(token),
+      }),
+    )
+  ).items;
 }
 async function annotations(request: APIRequestContext, taskId: string, token: string) {
   return json<Annotation[]>(
