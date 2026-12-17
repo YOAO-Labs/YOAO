@@ -10,6 +10,7 @@ import { type TextOutputMode } from "@/hooks/usePreannotation";
 import { SchemaForm } from "@/pages/Workbench/components/SchemaForm";
 import { useCapabilityValidation } from "@/pages/Workbench/state/useCapabilityValidation";
 import { ClassWhitelistRow } from "./ClassWhitelistRow";
+import type { ClassMatchEntry } from "./PreannotateClassMappingSummary";
 import { PresetRow } from "./PresetRow";
 import type { PreannotateConfig, useCropRecognitionConfig } from "./usePreannotateConfig";
 import styles from "./ProjectDetailPanel.module.css";
@@ -47,6 +48,7 @@ interface Props {
   hideSourceWarnings?: boolean;
   stageParameters?: ReturnType<typeof useCropRecognitionConfig>;
   layout?: PreannotateConfigFormLayout;
+  classMatchByIndex?: ReadonlyMap<number, ClassMatchEntry>;
 }
 
 export function PreannotateConfigForm({
@@ -62,6 +64,7 @@ export function PreannotateConfigForm({
   hideSourceWarnings = false,
   stageParameters,
   layout = "stack",
+  classMatchByIndex,
 }: Props) {
   const isWorkspace = layout === "workspace";
   const backendSelectId = useId();
@@ -249,8 +252,9 @@ export function PreannotateConfigForm({
                     onChange={cfg.setSelectedClassIdx}
                     onWarm={cfg.selectedCatalogId ? undefined : () => cfg.warmMut.mutate()}
                     warming={cfg.warmMut.isPending}
+                    matchByIndex={classMatchByIndex}
                   />
-                  {classOverlap && (
+                  {!isWorkspace && classOverlap && (
                     <p
                       className={
                         classOverlap.matched === 0
