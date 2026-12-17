@@ -18,7 +18,7 @@ export function QueueRow({
     <div
       {...props}
       className={cn(
-        "group/row relative ml-3.5 mr-0 flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm pl-1.5 pr-0.5 transition-colors duration-150 @min-[240px]:ml-4 @min-[240px]:mr-1 @min-[240px]:gap-1.5 @min-[240px]:pl-2 @min-[240px]:pr-1",
+        "group/row relative ml-3.5 mr-3.5 flex h-[32px] min-w-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm pl-1.5 pr-0.5 transition-colors duration-150 @min-[240px]:ml-4 @min-[240px]:mr-3.5 @min-[240px]:gap-1.5 @min-[240px]:pl-2 @min-[240px]:pr-1",
         selected
           ? "border border-transparent bg-selected ring-1 ring-inset ring-strong/50 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-foreground before:content-[''] hover:bg-accent"
           : tone === "danger"
