@@ -81,7 +81,7 @@ class DevelopmentRestartTests(unittest.TestCase):
     def test_inference_worker_dev_overlay_keeps_worker_identity_valid(self):
         labels = self.containers[0]["Config"]["Labels"]
         labels["com.docker.compose.project.config_files"] += (
-            ",/checkout/docker-compose.inference-workers-development.yml"
+            ",/checkout/infra/compose/docker-compose.inference-workers-development.yml"
         )
         self.assertEqual(m.validate(self.containers, self.root), list(m.WORKERS))
 

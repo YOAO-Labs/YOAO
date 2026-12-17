@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from yoao._http import HttpTransport
 from yoao.ml_diagnostic_models import (
+    GPUArbiterLedgerResetRequest,
+    GPUArbiterLedgerResetResponse,
     GPUArbiterResourcesResponse,
+    InferenceReadinessResponse,
     MLIntegrationsOverview,
     ObserveResponse,
     ProbeRequest,
@@ -28,6 +31,24 @@ class MLDiagnostics:
         """Read static GPU claims and current arbiter runtime observations."""
         response = self._http.request("GET", "/admin/ml-integrations/gpu-resources")
         return GPUArbiterResourcesResponse.model_validate(response.json())
+
+    def inference_readiness(self) -> InferenceReadinessResponse:
+        """Read the 5-item readiness checklist for all active inference backends."""
+        response = self._http.request(
+            "GET", "/admin/ml-integrations/inference-readiness"
+        )
+        return InferenceReadinessResponse.model_validate(response.json())
+
+    def reset_gpu_arbiter_ledger(
+        self, body: GPUArbiterLedgerResetRequest
+    ) -> GPUArbiterLedgerResetResponse:
+        """Clear stale GPU arbiter ledger keys for a configured GPU resource."""
+        response = self._http.request(
+            "POST",
+            "/admin/ml-integrations/gpu-arbiter/resources/reset-ledger",
+            json=body.model_dump(mode="json", exclude_unset=True),
+        )
+        return GPUArbiterLedgerResetResponse.model_validate(response.json())
 
     def observe(self) -> ObserveResponse:
         """Probe configured environment backend URLs with /health and /setup."""

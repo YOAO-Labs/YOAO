@@ -352,7 +352,7 @@ function affectsExtended(path) {
     ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".env.example"].includes(
       path,
     ) ||
-    /^docker-compose[^/]*\.ya?ml$/.test(path) ||
+    /^(?:infra\/compose\/)?docker-compose[^/]*\.ya?ml$/.test(path) ||
     /^\.github\/workflows\/(ci|e2e-[^/]+)\.yml$/.test(path) ||
     /^scripts\/(?:ci\/plan-e2e-suites|tests\/plan-e2e-suites\.test)\.mjs$/.test(path)
   );
@@ -412,7 +412,7 @@ const sharedPaths = [
   "apps/web/e2e/fixtures/",
   "apps/web/e2e/helpers/",
   /^apps\/web\/(?:e2e\/global-|index\.html$|package\.json$|playwright|tsconfig|vite|postcss|tailwind)/,
-  /^docker-compose[^/]*\.ya?ml$/,
+  /^(?:infra\/compose\/)?docker-compose[^/]*\.ya?ml$/,
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",

@@ -678,6 +678,21 @@ def backfill_media(
         raise typer.Exit(1)
 
 
+@app.command("backfill-media-status")
+def backfill_media_status(
+    dataset_id: str = typer.Argument(..., help="数据集 ID"),
+    job_id: str = typer.Argument(..., help="媒体回填作业 ID"),
+    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
+) -> None:
+    """查询指定数据集媒体回填作业的持久回执状态。"""
+    with cli_errors(json_output):
+        with get_client(json_output) as client:
+            result = client.datasets.get_backfill_media_status(dataset_id, job_id)
+    print_learning_result(result, json_output)
+    if result.status in {"failed", "canceled"}:
+        raise typer.Exit(1)
+
+
 @app.command("backfill-scenes")
 def backfill_scenes(
     dataset_id: str = typer.Argument(..., help="数据集 ID"),

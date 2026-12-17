@@ -127,7 +127,7 @@ MANIFEST = BuiltinModuleManifest(
             ),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.hostvols.yml",
+            file="infra/compose/docker-compose.hostvols.yml",
             tier="dev_override",
         ),
     ),

@@ -20,9 +20,9 @@ _OWNER = "module-data-boundary"
 _PROJECT_LABEL = "com.docker.compose.project"
 _SERVICES = {"assets-cleanup": "10001:10001", "assets-source": "10003:10003"}
 _FILES = (
-    "docker-compose.assets-cleanup.yml",
-    "docker-compose.assets-source.yml",
-    "docker-compose.assets-native.yml",
+    "infra/compose/docker-compose.assets-cleanup.yml",
+    "infra/compose/docker-compose.assets-source.yml",
+    "infra/compose/docker-compose.assets-native.yml",
 )
 _RFC1918 = (
     ipaddress.IPv4Network("10.0.0.0/8"),
@@ -93,6 +93,8 @@ class CleanupCompose:
         files = [arg for path in self.files for arg in ("-f", str(path))]
         return self._docker(
             "compose",
+            "--project-directory",
+            str(self.root),
             "--env-file",
             "/dev/null",
             "-p",

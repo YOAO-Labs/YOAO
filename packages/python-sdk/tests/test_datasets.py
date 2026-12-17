@@ -934,6 +934,26 @@ def test_dataset_operation_routes_and_typed_responses(client, respx_mock):
     assert media_result.status == "running"
     generated_key = media.calls.last.request.headers["Idempotency-Key"]
     assert str(UUID(generated_key)) == generated_key
+
+    media_status = respx_mock.get(
+        f"{API}/datasets/{DS_ID}/backfill-media/{media_job_id}"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "dataset_id": DS_ID,
+                "operation_id": media_operation_id,
+                "job_id": media_job_id,
+                "purpose": "thumbnail",
+                "status": "ready",
+                "accepted_before": accepted_before,
+            },
+        )
+    )
+    media_status_result = client.datasets.get_backfill_media_status(DS_ID, media_job_id)
+    assert media_status_result.job_id == UUID(media_job_id)
+    assert media_status_result.status == "ready"
+    assert media_status.called
     scenes = respx_mock.post(f"{API}/datasets/{DS_ID}/scenes/backfill").mock(
         return_value=httpx.Response(
             200,

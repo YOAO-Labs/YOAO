@@ -7,7 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from yoao.ml_diagnostic_models import (
+    GPUArbiterLedgerResetRequest,
+    GPUArbiterLedgerResetResponse,
     GPUArbiterResourcesResponse,
+    InferenceReadinessResponse,
     MLIntegrationsOverview,
     ObserveResponse,
     ProbeRequest,
@@ -151,3 +154,69 @@ def test_probe_secret_repr_errors_and_unused_none_token(client, respx_mock):
     )
     sent = json.loads(route.calls.last.request.content)
     assert sent == {"url": "https://backend.example", "auth_method": "none"}
+
+
+def test_inference_readiness_and_reset_gpu_arbiter_ledger(client, respx_mock):
+    readiness_route = respx_mock.get(
+        f"{API}/admin/ml-integrations/inference-readiness"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "gpu_arbiter_global_mode": "enforce",
+                "gpu_arbiter_rollout_enabled": True,
+                "items": [
+                    {
+                        "registry_id": "reg-1",
+                        "name": "YOLO",
+                        "plugin_id": "yolo",
+                        "gpu_resource_id": "gpu-0",
+                        "ready": True,
+                        "summary": "就绪",
+                        "lifecycle_gate": None,
+                        "gpu_arbiter_mode": "enforce",
+                        "gpu_arbiter_ready": True,
+                        "can_reset_gpu_ledger": False,
+                        "checks": [
+                            {
+                                "key": "container_health",
+                                "label": "容器与端点连通性",
+                                "status": "ok",
+                                "message": "服务在线",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+    )
+    reset_route = respx_mock.post(
+        f"{API}/admin/ml-integrations/gpu-arbiter/resources/reset-ledger"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "gpu_resource_id": "gpu-0",
+                "deleted_keys": 3,
+                "repair_dispatched": True,
+                "message": "已清理 3 条旧账本键",
+            },
+        )
+    )
+
+    resource = _resource(client)
+    readiness = resource.inference_readiness()
+    reset = resource.reset_gpu_arbiter_ledger(
+        GPUArbiterLedgerResetRequest(gpu_resource_id="gpu-0")
+    )
+
+    assert isinstance(readiness, InferenceReadinessResponse)
+    assert readiness.gpu_arbiter_global_mode == "enforce"
+    assert readiness.items[0].checks[0].key == "container_health"
+    assert isinstance(reset, GPUArbiterLedgerResetResponse)
+    assert reset.deleted_keys == 3
+    assert reset.repair_dispatched is True
+    assert json.loads(reset_route.calls.last.request.content) == {
+        "gpu_resource_id": "gpu-0"
+    }
+    assert readiness_route.called and reset_route.called

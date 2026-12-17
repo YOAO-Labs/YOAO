@@ -119,17 +119,17 @@ MANIFEST = BuiltinModuleManifest(
     ),
     compose_overlays=(
         ComposeOverlaySpec(
-            file="docker-compose.inference.yml",
+            file="infra/compose/docker-compose.inference.yml",
             tier="optional_split",
             services=("inference",),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.inference-development.yml",
+            file="infra/compose/docker-compose.inference-development.yml",
             tier="dev_override",
             overrides=("inference",),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.inference-workers-development.yml",
+            file="infra/compose/docker-compose.inference-workers-development.yml",
             tier="dev_override",
             overrides=(
                 "celery-worker",

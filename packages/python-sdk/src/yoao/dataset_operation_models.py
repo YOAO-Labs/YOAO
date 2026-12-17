@@ -75,6 +75,7 @@ class _DatasetImageBackfillResult(_DatasetOperationResponse):
     job_id: UUID
     status: _ImageBackfillStatus
     accepted_before: datetime
+    error_code: str | None = None
 
 
 class DatasetBackfillDimensionsResult(_DatasetImageBackfillResult):
@@ -83,6 +84,10 @@ class DatasetBackfillDimensionsResult(_DatasetImageBackfillResult):
 
 class DatasetBackfillMediaResult(_DatasetImageBackfillResult):
     purpose: Literal["thumbnail"]
+
+
+class DatasetBackfillMediaStatusResult(_DatasetImageBackfillResult):
+    purpose: Literal["dimensions", "thumbnail"]
 
 
 class DatasetBackfillScenesResult(_DatasetOperationResponse):

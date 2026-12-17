@@ -40,6 +40,8 @@
 
 ### Added
 
+- Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
+
 - 升级「执行预标」页与 `predict-test` 单任务实时试跑闭环：
   - 后端 `POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/predict-test` 新增向后兼容的可选临时配置请求体（`model_id`、`task`、`model_variants`、`params`、`prompt`、`class_filter`、`box_threshold`、`text_threshold` 与视频单帧 `frame_index`），透传未保存配置执行无副作用实时推理，并返回归一化前端渲染图形（`normalized_items`）及 `wall_time_ms`、`inference_time_ms`、`model_version`、`cache_hit` 等诊断字段。
   - 项目「执行预标」工作区升级为左配置扁平分区加右侧 Sticky 实时试跑与执行摘要面板：支持从勾选范围随机抽样或「换一张」预览单张图片或视频首帧、一键实时试跑看框/多边形/掩码叠加、拖动置信度滑块本地即时重筛候选、在类别白名单与摘要中展示模型类别到项目类别的同名/别名命中对照与 0 命中预警，并将主操作按钮固定在右侧摘要底栏（窄屏自动吸底）。
@@ -104,6 +106,8 @@
 - 训练支持接入外部训练器插件，可按部署配置使用多张 GPU 或多个 CPU 槽位分别运行任务。管理员可回收异常断连后滞留的训练和预览资源。
 
 ### Changed
+
+- 整理仓库根目录 Compose 文件结构：根目录仅保留三个主入口文件（`docker-compose.yml`、`docker-compose.prod.yml`、`docker-compose.lan-prod.yml`），其余 17 个模块拆分、开发覆写与实验 Compose 叠加文件统一迁入 `infra/compose/`（叠加使用无需额外参数，单独调用时从仓库根目录传入 `--project-directory .`），并同步更新后端装配清单、运维脚本、CI 路由与文档引用。
 
 - 全站宽屏表单布局、共享推理表单与在线学习导航体验升级：
   - 全局 `<Page>` 新增 `width="form"`（`1040px`）表单宽度档位；共享参数引擎 `SchemaForm` 支持双列紧凑网格及滑块与精确数字框双向联动；`VariantSelector` 在 5 档以内支持横向 Radio Cards 直接呈现显存、分档、推荐与说明，下拉态改为简洁选项标签；`PreannotateConfigForm` 支持预设选择器内嵌至推理参数标题栏右侧并统一采用 `NativeSelect`。

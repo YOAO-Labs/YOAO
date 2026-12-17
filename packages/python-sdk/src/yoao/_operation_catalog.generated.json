@@ -3776,9 +3776,13 @@
       "tags": [
         "admin-ml-integrations"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "ml_diagnostics.inference_readiness"
+      ],
+      "cli_aliases": [
+        "ml-diagnostics.inference-readiness"
+      ],
       "parameters": [],
       "responses": {
         "200": {
@@ -3791,8 +3795,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/admin/ml-integrations/managed-auth",
@@ -9422,9 +9425,13 @@
       "tags": [
         "datasets"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "datasets.get_backfill_media_status"
+      ],
+      "cli_aliases": [
+        "datasets.backfill-media-status"
+      ],
       "parameters": [
         {
           "name": "dataset_id",
@@ -9468,8 +9475,7 @@
             }
           }
         }
-      },
-      "reason": "not-implemented"
+      }
     },
     {
       "name": "GET /api/v1/datasets/{dataset_id}/items",
@@ -34464,9 +34470,13 @@
       "tags": [
         "admin-ml-integrations"
       ],
-      "status": "uncovered",
-      "sdk_methods": [],
-      "cli_aliases": [],
+      "status": "covered",
+      "sdk_methods": [
+        "ml_diagnostics.reset_gpu_arbiter_ledger"
+      ],
+      "cli_aliases": [
+        "ml-diagnostics.reset-gpu-ledger"
+      ],
       "parameters": [],
       "responses": {
         "200": {
@@ -34490,7 +34500,6 @@
           }
         }
       },
-      "reason": "not-implemented",
       "request_body": {
         "required": true,
         "content": {
@@ -63909,6 +63918,42 @@
       ]
     },
     {
+      "name": "datasets.get_backfill_media_status",
+      "module": "yoao.client",
+      "class": "Datasets",
+      "method": "get_backfill_media_status",
+      "parameters": [
+        {
+          "name": "dataset_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "job_id",
+          "kind": "positional_or_keyword",
+          "annotation": "IdLike",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "DatasetBackfillMediaStatusResult",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "GET /api/v1/datasets/{dataset_id}/backfill-media/{job_id}"
+      ],
+      "api_operations": [
+        "GET /api/v1/datasets/{dataset_id}/backfill-media/{job_id}"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "datasets.backfill-media-status"
+      ]
+    },
+    {
       "name": "datasets.import_from_connection",
       "module": "yoao.client",
       "class": "Datasets",
@@ -68503,6 +68548,27 @@
       ]
     },
     {
+      "name": "ml_diagnostics.inference_readiness",
+      "module": "yoao.ml_diagnostics",
+      "class": "MLDiagnostics",
+      "method": "inference_readiness",
+      "parameters": [],
+      "return_type": "InferenceReadinessResponse",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "GET /api/v1/admin/ml-integrations/inference-readiness"
+      ],
+      "api_operations": [
+        "GET /api/v1/admin/ml-integrations/inference-readiness"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "ml-diagnostics.inference-readiness"
+      ]
+    },
+    {
       "name": "ml_diagnostics.observe",
       "module": "yoao.ml_diagnostics",
       "class": "MLDiagnostics",
@@ -68580,6 +68646,35 @@
       ],
       "cli_aliases": [
         "ml-diagnostics.probe"
+      ]
+    },
+    {
+      "name": "ml_diagnostics.reset_gpu_arbiter_ledger",
+      "module": "yoao.ml_diagnostics",
+      "class": "MLDiagnostics",
+      "method": "reset_gpu_arbiter_ledger",
+      "parameters": [
+        {
+          "name": "body",
+          "kind": "positional_or_keyword",
+          "annotation": "GPUArbiterLedgerResetRequest",
+          "required": true,
+          "default": null
+        }
+      ],
+      "return_type": "GPUArbiterLedgerResetResponse",
+      "python_only": false,
+      "constructed_models": [],
+      "direct_api_operations": [
+        "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger"
+      ],
+      "api_operations": [
+        "POST /api/v1/admin/ml-integrations/gpu-arbiter/resources/reset-ledger"
+      ],
+      "calls": [],
+      "external_http": false,
+      "cli_aliases": [
+        "ml-diagnostics.reset-gpu-ledger"
       ]
     },
     {
@@ -88876,6 +88971,45 @@
       "confirmation": true
     },
     {
+      "path": "yoao datasets backfill-media-status",
+      "alias": "datasets.backfill-media-status",
+      "parameters": [
+        {
+          "name": "dataset_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "数据集 ID"
+        },
+        {
+          "name": "job_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "媒体回填作业 ID"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "输出裸 JSON"
+        }
+      ],
+      "sdk_methods": [
+        "datasets.get_backfill_media_status"
+      ],
+      "confirmation": false
+    },
+    {
       "path": "yoao datasets backfill-scenes",
       "alias": "datasets.backfill-scenes",
       "parameters": [
@@ -99411,6 +99545,27 @@
       "confirmation": false
     },
     {
+      "path": "yoao ml-diagnostics inference-readiness",
+      "alias": "ml-diagnostics.inference-readiness",
+      "parameters": [
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "输出裸 JSON"
+        }
+      ],
+      "sdk_methods": [
+        "ml_diagnostics.inference_readiness"
+      ],
+      "confirmation": false
+    },
+    {
       "path": "yoao ml-diagnostics observe",
       "alias": "ml-diagnostics.observe",
       "parameters": [
@@ -99550,6 +99705,48 @@
       ],
       "sdk_methods": [
         "ml_diagnostics.probe"
+      ],
+      "confirmation": true
+    },
+    {
+      "path": "yoao ml-diagnostics reset-gpu-ledger",
+      "alias": "ml-diagnostics.reset-gpu-ledger",
+      "parameters": [
+        {
+          "name": "gpu_resource_id",
+          "kind": "argument",
+          "options": [],
+          "required": true,
+          "default": null,
+          "type": "str",
+          "description": "目标 GPU 资源 ID"
+        },
+        {
+          "name": "yes",
+          "kind": "option",
+          "options": [
+            "--yes",
+            "-y"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "确认清理该 GPU 在 Redis 中的旧账本键并触发收敛"
+        },
+        {
+          "name": "json_output",
+          "kind": "option",
+          "options": [
+            "--json"
+          ],
+          "required": false,
+          "default": false,
+          "type": "bool",
+          "description": "输出裸 JSON"
+        }
+      ],
+      "sdk_methods": [
+        "ml_diagnostics.reset_gpu_arbiter_ledger"
       ],
       "confirmation": true
     },

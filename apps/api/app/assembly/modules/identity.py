@@ -95,7 +95,7 @@ MANIFEST = BuiltinModuleManifest(
     ),
     compose_overlays=(
         ComposeOverlaySpec(
-            file="docker-compose.identity.yml",
+            file="infra/compose/docker-compose.identity.yml",
             tier="optional_split",
             services=("identity-mail-v2",),
         ),

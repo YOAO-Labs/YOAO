@@ -41,6 +41,7 @@ from yoao.errors import (
 from yoao.dataset_operation_models import (
     DatasetBackfillDimensionsResult,
     DatasetBackfillMediaResult,
+    DatasetBackfillMediaStatusResult,
     DatasetBackfillScenesResult,
     DatasetImportFromConnectionRequest,
     DatasetImportFromConnectionResult,
@@ -529,6 +530,15 @@ class Datasets:
             headers=_dataset_idempotency_header(idempotency_key),
         )
         return DatasetBackfillMediaResult.model_validate(response.json())
+
+    def get_backfill_media_status(
+        self, dataset_id: IdLike, job_id: IdLike
+    ) -> DatasetBackfillMediaStatusResult:
+        """Read the durable media backfill receipt for a previously submitted job."""
+        response = self._http.request(
+            "GET", f"/datasets/{dataset_id}/backfill-media/{job_id}"
+        )
+        return DatasetBackfillMediaStatusResult.model_validate(response.json())
 
     def backfill_scenes(
         self,

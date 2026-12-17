@@ -374,7 +374,12 @@
     {
       "id": "env-and-runtime-config",
       "name": "Environment variables and runtime configuration",
-      "codeMatchers": [".env.example", "apps/api/app/config.py", "docker-compose*.yml"],
+      "codeMatchers": [
+        ".env.example",
+        "apps/api/app/config.py",
+        "docker-compose*.yml",
+        "infra/compose/docker-compose*.yml"
+      ],
       "recommendDocs": [".env.example", "DEV.md", "YOAO-Labs/YOAO-Docs:dev/reference/env-vars.md"],
       "acceptDocs": [".env.example", "DEV.md", "YOAO-Labs/YOAO-Docs:dev/reference/env-vars.md"]
     },

@@ -187,3 +187,49 @@ class SmokeTestResponse(_SDKModel):
     loaded_variant: dict[str, Any] | None = None
     message: str
     error: str | None = None
+
+
+class InferenceReadinessCheckItem(_SDKModel):
+    key: Literal[
+        "container_health",
+        "asset_approval",
+        "gpu_admission",
+        "service_pool",
+        "storage_inputs",
+    ]
+    label: str
+    status: Literal["ok", "warn", "action_required"]
+    message: str
+    remediation: str | None = None
+    action: Literal["approve_assets", "reset_gpu_ledger", "open_pool"] | None = None
+
+
+class InferenceBackendReadinessOut(_SDKModel):
+    registry_id: str
+    name: str
+    plugin_id: str | None = None
+    gpu_resource_id: str | None = None
+    ready: bool
+    summary: str
+    lifecycle_gate: str | None = None
+    gpu_arbiter_mode: str | None = None
+    gpu_arbiter_ready: bool | None = None
+    can_reset_gpu_ledger: bool = False
+    checks: list[InferenceReadinessCheckItem] = Field(default_factory=list)
+
+
+class InferenceReadinessResponse(_SDKModel):
+    gpu_arbiter_global_mode: str
+    gpu_arbiter_rollout_enabled: bool
+    items: list[InferenceBackendReadinessOut] = Field(default_factory=list)
+
+
+class GPUArbiterLedgerResetRequest(_RequestModel):
+    gpu_resource_id: str = Field(min_length=1, max_length=256)
+
+
+class GPUArbiterLedgerResetResponse(_SDKModel):
+    gpu_resource_id: str
+    deleted_keys: int
+    repair_dispatched: bool
+    message: str

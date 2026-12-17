@@ -80,13 +80,15 @@ class ComposeMailTests(unittest.TestCase):
             "docker-compose.yml",
             "docker-compose.prod.yml",
             "docker-compose.lan-prod.yml",
-            "docker-compose.assets-source.yml",
-            "docker-compose.identity.yml",
-            "docker-compose.notifications-publisher.yml",
-            "docker-compose.assets-cleanup.yml",
-            "docker-compose.audit.yml",
+            "infra/compose/docker-compose.assets-source.yml",
+            "infra/compose/docker-compose.identity.yml",
+            "infra/compose/docker-compose.notifications-publisher.yml",
+            "infra/compose/docker-compose.assets-cleanup.yml",
+            "infra/compose/docker-compose.audit.yml",
         ):
-            shutil.copy(ROOT / name, self.root / name)
+            destination = self.root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, destination)
         alert_config_dir = Path("infra/alertmanager")
         shutil.copytree(ROOT / alert_config_dir, self.root / alert_config_dir)
         self.insights_refresh = self.root / "insights-refresh-database-url"
@@ -129,6 +131,8 @@ class ComposeMailTests(unittest.TestCase):
         command = [
             "docker",
             "compose",
+            "--project-directory",
+            str(self.root),
             "--project-name",
             "compose-mail-regression",
             "--env-file",
@@ -140,7 +144,7 @@ class ComposeMailTests(unittest.TestCase):
         if production is not None and not lan:
             command.extend(["-f", "docker-compose.prod.yml"])
         if source:
-            command.extend(["-f", "docker-compose.assets-source.yml"])
+            command.extend(["-f", "infra/compose/docker-compose.assets-source.yml"])
         for overlay in overlays:
             command.extend(["-f", overlay])
         if profile is not None:
@@ -326,7 +330,8 @@ class ComposeMailTests(unittest.TestCase):
 
     def test_legacy_source_overlay_needs_no_saved_io_credentials_or_scratch(self):
         services = self.config(
-            compose_file="docker-compose.assets-source.yml", variables=SOURCE_CONFIG
+            compose_file="infra/compose/docker-compose.assets-source.yml",
+            variables=SOURCE_CONFIG,
         )
         self.assertEqual(set(services), {"assets-source"})
         source = services["assets-source"]
@@ -341,7 +346,10 @@ class ComposeMailTests(unittest.TestCase):
         self.assertFalse(env.get("ASSETS_SOURCE_SAVED_IO_SPOOL_DIR"))
 
     def test_mail_and_cleanup_outboxes_have_isolated_consumers(self):
-        overlays = ("docker-compose.identity.yml", "docker-compose.assets-cleanup.yml")
+        overlays = (
+            "infra/compose/docker-compose.identity.yml",
+            "infra/compose/docker-compose.assets-cleanup.yml",
+        )
         mail_files = {
             "IDENTITY_RUNTIME_MAIL_V2_DATABASE_URL_FILE",
             "IDENTITY_RUNTIME_MAIL_SETTINGS_DATABASE_URL_FILE",
@@ -410,7 +418,7 @@ class ComposeMailTests(unittest.TestCase):
     def test_audit_maintenance_has_only_its_own_credentials(self):
         options = {
             "variables": {"AUDIT_MAINTENANCE_DATABASE_URL_FILE": "/dev/null"},
-            "overlays": ("docker-compose.audit.yml",),
+            "overlays": ("infra/compose/docker-compose.audit.yml",),
         }
         self.assertNotIn("audit-maintenance", self.config(**options))
         service = self.config(profile="maintenance", **options)["audit-maintenance"]
@@ -726,7 +734,7 @@ class ComposeMailTests(unittest.TestCase):
             production=PRODUCTION,
             lan=True,
             variables=secrets,
-            overlays=("docker-compose.notifications-publisher.yml",),
+            overlays=("infra/compose/docker-compose.notifications-publisher.yml",),
         )
         publisher = services["notifications-publisher"]
         self.assertEqual(publisher["image"], services["api"]["image"])
