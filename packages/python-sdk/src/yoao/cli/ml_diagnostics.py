@@ -14,7 +14,11 @@ from yoao.cli._output import (
     print_learning_result,
     read_json_body,
 )
-from yoao.ml_diagnostic_models import ProbeRequest, SmokeTestRequest
+from yoao.ml_diagnostic_models import (
+    GPUArbiterLedgerResetRequest,
+    ProbeRequest,
+    SmokeTestRequest,
+)
 
 app = typer.Typer(
     help="模型服务诊断与运行状态。",
@@ -59,6 +63,38 @@ def gpu_resources(
     with cli_errors(json_output):
         with get_client(json_output) as client:
             result = client.ml_diagnostics.gpu_resources()
+    print_learning_result(result, json_output)
+
+
+@app.command("inference-readiness")
+def inference_readiness(
+    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
+) -> None:
+    """读取所有活跃推理后端的 5 项就绪检查清单。"""
+    with cli_errors(json_output):
+        with get_client(json_output) as client:
+            result = client.ml_diagnostics.inference_readiness()
+    print_learning_result(result, json_output)
+
+
+@app.command("reset-gpu-ledger")
+def reset_gpu_ledger(
+    gpu_resource_id: str = typer.Argument(..., help="目标 GPU 资源 ID"),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="确认清理该 GPU 在 Redis 中的旧账本键并触发收敛"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="输出裸 JSON"),
+) -> None:
+    """清理指定 GPU 资源的过期 Redis 账本键并重新触发调度收敛。"""
+    with cli_errors(json_output):
+        body = GPUArbiterLedgerResetRequest(gpu_resource_id=gpu_resource_id)
+        confirm_destructive(
+            f"确认重置 GPU 资源 {gpu_resource_id} 的旧账本并触发收敛?",
+            yes,
+            json_output,
+        )
+        with get_client(json_output) as client:
+            result = client.ml_diagnostics.reset_gpu_arbiter_ledger(body)
     print_learning_result(result, json_output)
 
 
