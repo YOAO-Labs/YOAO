@@ -1,4 +1,3 @@
-import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,25 +14,23 @@ import { useAsyncJob } from "@/hooks/useAsyncJob";
 import { useMLBackends } from "@/hooks/useMLBackends";
 import type { TriggerPreannotationPayload } from "@/hooks/usePreannotation";
 import { useProject, useProjectMembers } from "@/hooks/useProjects";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyValueButton } from "@/components/ui/CopyValueButton";
-import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
-import { PreannotateConfigForm } from "@/pages/AIPreAnnotate/components/PreannotateConfigForm";
-import { usePreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
 import {
-  SchemaForm,
   deriveDefaults,
   hasSchemaProperties,
   missingRequiredFields,
   toJsonSchemaObject,
 } from "@/pages/Workbench/components/SchemaForm";
+import { DataManagerAssignModal } from "./DataManagerAssignModal";
+import { DataManagerExportModal } from "./DataManagerExportModal";
+import { DataManagerPreannotateModal } from "./DataManagerPreannotateModal";
 
-const KEEP = "__keep__";
-const CLEAR = "__clear__";
-type AssignmentChoice = typeof KEEP | typeof CLEAR | string;
+export const KEEP = "__keep__";
+export const CLEAR = "__clear__";
+export type AssignmentChoice = typeof KEEP | typeof CLEAR | string;
 
 const MAX_TASK_IDS = 200;
 
@@ -112,7 +109,7 @@ function toExportPayload(
   };
 }
 
-function reasonLabel(reason: string | null) {
+export function reasonLabel(reason: string | null) {
   switch (reason) {
     case "assignment_unchanged":
       return "分派未变化";
@@ -151,7 +148,7 @@ function memberLabel(memberById: Map<string, string>, userId: string | null): st
   return memberById.get(userId) ?? userId.slice(0, 8);
 }
 
-function assignmentChanges(
+export function assignmentChanges(
   item: DataManagerTaskAssignmentResponse["items"][number],
   memberById: Map<string, string>,
 ): string[] {
@@ -225,7 +222,7 @@ function ActionJobStatus({
   );
 }
 
-function ActionError({ message }: { message: string | null }) {
+export function ActionError({ message }: { message: string | null }) {
   return message ? (
     <div
       role="alert"
@@ -873,50 +870,6 @@ export function DataManagerTaskActionStatus({
   );
 }
 
-function PreannotateModalContent({ controller }: { controller: DataManagerTaskActionsController }) {
-  const cfg = usePreannotateConfig({
-    projectId: controller.projectId,
-    backendId: controller.selectedBackendId,
-    executionUnit: controller.dataType === "video" ? "video" : undefined,
-  });
-
-  return (
-    <div className="flex flex-col gap-4">
-      <ActionError message={controller.actionError} />
-      <p className="text-sm text-muted-foreground">
-        使用项目当前启用的模型服务和预标注配置；运行范围固定为当前选择。
-      </p>
-      <PreannotateConfigForm
-        cfg={cfg}
-        backends={controller.backends}
-        selectedBackendId={controller.selectedBackendId}
-        onSelectBackend={controller.setSelectedBackendId}
-        projectMlBackendId={controller.projectMlBackendId}
-      />
-      <div className="flex justify-end gap-2">
-        <Button onClick={controller.closePreannotate} disabled={controller.busy !== null}>
-          取消
-        </Button>
-        <Button
-          variant="primary"
-          disabled={
-            !controller.hasSelection ||
-            !cfg.configReady ||
-            !!cfg.sourceBatchableWarning ||
-            controller.busy !== null
-          }
-          onClick={() => {
-            const configured = cfg.buildArgs("skip_predicted");
-            if (configured) void controller.runPreannotate(configured);
-          }}
-        >
-          {controller.busy === "preannotate" ? "创建预标…" : "创建预标作业"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export function DataManagerTaskActionModals({
   controller,
 }: {
@@ -924,195 +877,9 @@ export function DataManagerTaskActionModals({
 }) {
   return (
     <>
-      <Modal
-        open={controller.assignmentOpen}
-        onClose={controller.closeAssignment}
-        title={`分派已选任务（${controller.selectedCount}）`}
-      >
-        <div className="flex flex-col gap-4">
-          <ActionError message={controller.actionError} />
-          {!controller.assignmentPreview ? (
-            <div className="flex flex-col gap-4">
-              <p className="text-sm text-muted-foreground">
-                只会更新这组任务；已完成、锁定或状态不适用的任务会在预览中标出。
-              </p>
-              <AssignmentSelect
-                label="标注员"
-                value={controller.annotatorChoice}
-                members={controller.annotators}
-                loading={controller.membersLoading}
-                onChange={controller.setAnnotatorChoice}
-              />
-              <AssignmentSelect
-                label="审核员"
-                value={controller.reviewerChoice}
-                members={controller.reviewers}
-                loading={controller.membersLoading}
-                onChange={controller.setReviewerChoice}
-              />
-              <div className="flex justify-end gap-2">
-                <Button onClick={controller.closeAssignment}>取消</Button>
-                <Button
-                  variant="primary"
-                  disabled={
-                    !controller.hasAssignmentChange ||
-                    !controller.hasSelection ||
-                    controller.busy !== null
-                  }
-                  onClick={controller.previewAssignment}
-                >
-                  {controller.busy === "preview" ? "预览中…" : "预览分派"}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap gap-2 text-sm">
-                <Badge>可更新 {controller.assignmentPreview.eligible_count}</Badge>
-                <Badge variant="outline">未变化 {controller.assignmentPreview.skipped_count}</Badge>
-                <Badge variant={controller.assignmentPreview.failed_count ? "warning" : "outline"}>
-                  不可用 {controller.assignmentPreview.failed_count}
-                </Badge>
-              </div>
-              <ScrollArea
-                as="ul"
-                className="max-h-64 overflow-y-auto overscroll-contain rounded-md border border-border bg-muted p-2 text-xs"
-              >
-                {controller.assignmentPreview.items.map((item, index) => {
-                  const changes = assignmentChanges(item, controller.memberById);
-                  return (
-                    <li
-                      key={item.task_id}
-                      className="flex items-start justify-between gap-3 border-b border-border py-2 last:border-b-0"
-                    >
-                      <span className="flex shrink-0 items-center gap-1">
-                        <span className={item.task_display_id ? "font-mono" : undefined}>
-                          {item.task_display_id ?? `任务 ${index + 1}`}
-                        </span>
-                        <CopyValueButton value={item.task_id} kind="id" label="复制分派任务 ID" />
-                      </span>
-                      <span className="flex flex-col items-end gap-0.5 text-end">
-                        <span
-                          className={
-                            item.will_change ? "text-status-positive" : "text-muted-foreground"
-                          }
-                        >
-                          {item.will_change ? "将更新" : reasonLabel(item.reason)}
-                        </span>
-                        {changes.map((change) => (
-                          <span key={change} className="text-muted-foreground">
-                            {change}
-                          </span>
-                        ))}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ScrollArea>
-              <div className="flex justify-end gap-2">
-                <Button
-                  onClick={controller.clearAssignmentPreview}
-                  disabled={controller.busy !== null}
-                >
-                  返回修改
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={
-                    !controller.assignmentPreview.eligible_count || controller.busy !== null
-                  }
-                  onClick={controller.applyAssignment}
-                >
-                  {controller.busy === "apply"
-                    ? "应用中…"
-                    : `应用 ${controller.assignmentPreview.eligible_count} 个任务`}
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </Modal>
-
-      <Modal open={controller.exportOpen} onClose={controller.closeExport} title="导出已选任务">
-        <div className="flex flex-col gap-4">
-          <ActionError message={controller.actionError} />
-          <p className="text-sm text-muted-foreground">
-            选择导出格式。导出作业只读取这 {controller.selectedCount}{" "}
-            个任务，完成后可在任务铃中下载。
-          </p>
-          {controller.exportFormatsLoading && (
-            <div className="text-xs text-muted-foreground">正在加载导出格式…</div>
-          )}
-          {controller.exportFormatsError && (
-            <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
-          )}
-          {!controller.exportFormatsLoading && !controller.exportFormatsError && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {controller.availableExportFormats.map((format) => (
-                <label
-                  key={format.format_id}
-                  className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-sm"
-                >
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={controller.selectedExportTargets.includes(format.format_id)}
-                    onChange={() => controller.toggleExportTarget(format.format_id)}
-                  />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-sm font-medium text-foreground">{format.label}</span>
-                    {format.description && (
-                      <span className="text-xs text-muted-foreground">{format.description}</span>
-                    )}
-                  </span>
-                </label>
-              ))}
-            </div>
-          )}
-          {controller.selectedExportFormatsWithOptions.map(({ format, schema }) => (
-            <section
-              key={format.format_id}
-              data-testid={`dm-export-format-options-${format.format_id}`}
-              className="flex flex-col gap-2 border-t border-border pt-3"
-            >
-              <div className="text-xs font-semibold text-foreground">{format.label} 选项</div>
-              <SchemaForm
-                schema={schema}
-                value={
-                  controller.exportFormatOptionsById[format.format_id] ?? deriveDefaults(schema)
-                }
-                onChange={(next) => controller.setExportFormatOptions(format.format_id, next)}
-                disabled={controller.busy !== null}
-              />
-            </section>
-          ))}
-          <div className="flex justify-end gap-2">
-            <Button onClick={controller.closeExport} disabled={controller.busy !== null}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              disabled={
-                !controller.selectedExportTargets.length ||
-                controller.hasMissingExportOptions ||
-                controller.busy !== null
-              }
-              onClick={() => void controller.runExport()}
-            >
-              {controller.busy === "export" ? "创建导出…" : "创建导出作业"}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
-        open={controller.preannotateOpen}
-        onClose={controller.closePreannotate}
-        title={`预标注已选任务（${controller.selectedCount}）`}
-        width={680}
-      >
-        {controller.preannotateOpen ? <PreannotateModalContent controller={controller} /> : null}
-      </Modal>
+      <DataManagerAssignModal controller={controller} />
+      <DataManagerExportModal controller={controller} />
+      <DataManagerPreannotateModal controller={controller} />
     </>
   );
 }
@@ -1125,57 +892,5 @@ export function DataManagerTaskActions(props: DataManagerTaskActionsProps) {
       <DataManagerTaskActionStatus controller={controller} className="basis-full" />
       <DataManagerTaskActionModals controller={controller} />
     </>
-  );
-}
-
-function AssignmentSelect({
-  label,
-  value,
-  members,
-  loading,
-  onChange,
-}: {
-  label: string;
-  value: AssignmentChoice;
-  members: Array<{
-    user_id: string;
-    user_name: string;
-    user_email: string;
-    avatar_ref?: string | null;
-  }>;
-  loading: boolean;
-  onChange: (value: AssignmentChoice) => void;
-}) {
-  return (
-    <label className="flex flex-col gap-1.5 text-sm">
-      {label}
-      <select
-        className="h-(--sc-ctrl-h-md) rounded-md border border-input bg-background px-2 text-sm leading-none text-foreground"
-        value={value}
-        disabled={loading}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value={KEEP}>保留不变</option>
-        <option value={CLEAR}>恢复批次默认（未分批则清空）</option>
-        {members.map((member) => (
-          <option key={member.user_id} value={member.user_id}>
-            {member.user_name} · {member.user_email}
-          </option>
-        ))}
-      </select>
-      {value !== KEEP && value !== CLEAR && (
-        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          <UserAvatar
-            size="sm"
-            user={{
-              name: members.find((member) => member.user_id === value)?.user_name,
-              email: members.find((member) => member.user_id === value)?.user_email,
-              avatar_ref: members.find((member) => member.user_id === value)?.avatar_ref,
-            }}
-          />
-          目标成员将在应用前再次校验
-        </span>
-      )}
-    </label>
   );
 }
