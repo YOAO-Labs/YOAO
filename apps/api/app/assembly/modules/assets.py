@@ -277,22 +277,22 @@ MANIFEST = BuiltinModuleManifest(
     ),
     compose_overlays=(
         ComposeOverlaySpec(
-            file="docker-compose.assets-source.yml",
+            file="infra/compose/docker-compose.assets-source.yml",
             tier="optional_split",
             services=("assets-source",),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.assets-import.yml",
+            file="infra/compose/docker-compose.assets-import.yml",
             tier="optional_split",
             services=("assets-import",),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.assets-cleanup.yml",
+            file="infra/compose/docker-compose.assets-cleanup.yml",
             tier="optional_split",
             services=("assets-cleanup",),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.assets-media.yml",
+            file="infra/compose/docker-compose.assets-media.yml",
             tier="optional_split",
             services=(
                 "assets-media-control",
@@ -301,7 +301,7 @@ MANIFEST = BuiltinModuleManifest(
             ),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.assets-mask-content.yml",
+            file="infra/compose/docker-compose.assets-mask-content.yml",
             tier="optional_split",
             services=(
                 "assets-mask-content",
@@ -309,7 +309,7 @@ MANIFEST = BuiltinModuleManifest(
             ),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.assets-native.yml",
+            file="infra/compose/docker-compose.assets-native.yml",
             tier="dev_override",
             overrides=(
                 "assets-images-worker",
@@ -319,7 +319,7 @@ MANIFEST = BuiltinModuleManifest(
             ),
         ),
         ComposeOverlaySpec(
-            file="docker-compose.modules.yml",
+            file="infra/compose/docker-compose.modules.yml",
             tier="optional_split",
             services=("media-probe",),
         ),

@@ -230,6 +230,7 @@ test("runtime, dependencies and routing changes retain layout stress in the lega
     "package.json",
     ".env.example",
     "docker-compose.yml",
+    "infra/compose/docker-compose.assets-source.yml",
     ".github/workflows/ci.yml",
     "scripts/ci/plan-e2e-suites.mjs",
     "scripts/tests/plan-e2e-suites.test.mjs",

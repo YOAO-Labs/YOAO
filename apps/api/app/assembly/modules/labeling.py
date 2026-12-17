@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
+    ComposeOverlaySpec,
     CronSpec,
     MigrationSurface,
     RouterMount,
@@ -127,6 +128,13 @@ MANIFEST = BuiltinModuleManifest(
             ("yoao_labeling_v1", "video_writer_receipts"),
             ("yoao_labeling_v1", "format_adapter_plugins"),
             ("yoao_labeling_v1", "builtin_format_states"),
+        ),
+    ),
+    compose_overlays=(
+        ComposeOverlaySpec(
+            file="infra/compose/docker-compose.labeling-mask-gc.yml",
+            tier="optional_split",
+            services=("labeling-mask-gc",),
         ),
     ),
 )

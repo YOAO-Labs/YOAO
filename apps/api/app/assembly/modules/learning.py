@@ -152,7 +152,7 @@ MANIFEST = BuiltinModuleManifest(
     ),
     compose_overlays=(
         ComposeOverlaySpec(
-            file="docker-compose.training.yml",
+            file="infra/compose/docker-compose.training.yml",
             tier="optional_split",
             services=("training-executor",),
         ),

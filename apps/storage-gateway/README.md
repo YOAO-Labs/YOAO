@@ -198,7 +198,7 @@ cleanup token. Each caller reads its token from its own file; the values must
 equal the corresponding Source token, but the files are not shared across
 runtime users. Cleanup requires both Native settings, so a deployment that runs
 the cleanup worker also enables this signer. The repository's
-`docker-compose.assets-native.yml` supplies these bindings on top of the
+`infra/compose/docker-compose.assets-native.yml` supplies these bindings on top of the
 Source, media and cleanup overlays.
 
 ## Synchronous ZIP and bucket scan
@@ -384,8 +384,8 @@ identical bytes and each runtime's read access; do not broaden file permissions
 to share one path. A Source-only Compose deployment still prepares its mounted
 verification secret, even if no importer is running.
 
-For local Compose, combine `docker-compose.assets-source.yml` and
-`docker-compose.assets-import.yml` in one project. Set both `ASSETS_IMPORT_VERIFY_URL`
+For local Compose, combine `infra/compose/docker-compose.assets-source.yml` and
+`infra/compose/docker-compose.assets-import.yml` in one project (pass `--project-directory .` when invoking overlays without a root Compose file). Set both `ASSETS_IMPORT_VERIFY_URL`
 and `ASSETS_IMPORT_SAVED_IO_URL` to `http://assets-source:8767` on the default private
 network. Do not use a host-loopback published port from inside the importer.
 

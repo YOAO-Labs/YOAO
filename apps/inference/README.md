@@ -8,7 +8,7 @@
 uv run --project apps/inference --locked --extra runtime python -m yoao_inference
 ```
 
-To deploy the Inference owner, start the `inference` service in [`docker-compose.inference.yml`](../../docker-compose.inference.yml). One credential-owning process serves all eight capabilities, including Registry ingress, health observation, and Workspace setup probing. The Compose runtime requires healthy providers for all eight before `/health` returns ready. It publishes port 8768 on host loopback only. The module entrypoint above still permits capability-by-capability conformance tests; it is not a separate deployment for each route.
+To deploy the Inference owner, start the `inference` service in [`infra/compose/docker-compose.inference.yml`](../../infra/compose/docker-compose.inference.yml). One credential-owning process serves all eight capabilities, including Registry ingress, health observation, and Workspace setup probing. The Compose runtime requires healthy providers for all eight before `/health` returns ready. It publishes port 8768 on host loopback only. The module entrypoint above still permits capability-by-capability conformance tests; it is not a separate deployment for each route.
 
 | Capability                      | Private endpoint                          | Owner configuration                                                               |
 | ------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
@@ -21,7 +21,7 @@ To deploy the Inference owner, start the `inference` service in [`docker-compose
 | Backend control                 | `/v1/backends/control`                    | `INFERENCE_BACKEND_CONTROL_TOKEN` and purpose-specific endpoint profiles          |
 | GPU dispatch and administration | `/internal/inference/gpu/v1/*`            | `INFERENCE_GPU_TOKEN`, separate authority/collector/endpoint profiles and Redis   |
 
-Database URLs and tokens accept a mutually exclusive `_FILE` alternative. The full selector list is in `.env.example` and `docker-compose.inference.yml`. Secret files are mounted only into their owner. API and ordinary Celery consumers use HTTP clients; they do not receive backend credentials, GPU private authority credentials, or lifecycle signing keys. Public Registry facts expose credential presence, not stored tokens.
+Database URLs and tokens accept a mutually exclusive `_FILE` alternative. The full selector list is in `.env.example` and `infra/compose/docker-compose.inference.yml`. Secret files are mounted only into their owner. API and ordinary Celery consumers use HTTP clients; they do not receive backend credentials, GPU private authority credentials, or lifecycle signing keys. Public Registry facts expose credential presence, not stored tokens.
 
 Set each enabled API or worker URL selector to the same private owner origin, with the bearer for that route. The owner retains separate SQL LOGINs and tokens; deployment consolidation does not add privileges to the API or merge the wire contracts. This control-plane image does not need a GPU device. A new CPU-only deployment uses GPU mode `off` with no resources, while retaining the authority and collector credentials required by the full listener. GPU policy, signing and plugin deployment remain independent of the listener layout. See the [retained overlay and cold verification recipe](https://yoao-labs.github.io/YOAO-Docs/api/guides/inference-runtime#inference-compose).
 

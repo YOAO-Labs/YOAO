@@ -91,7 +91,7 @@ class Runner:
             for name in (
                 "docker-compose.yml",
                 "docker-compose.prod.yml",
-                "docker-compose.hostvols.yml",
+                "infra/compose/docker-compose.hostvols.yml",
                 "docker-compose.lan-prod.yml",
             )
         }

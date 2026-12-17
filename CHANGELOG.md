@@ -40,6 +40,8 @@
 
 ### Added
 
+- Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
+
 - 工作台「类别面板」支持项目负责人与超级管理员直接快捷新增类别（覆盖 2D 图像、视频、3D 点云与多模态 2D 相机画布面，支持多工具单位切换、同工具重名校验与零延迟颜色同步，无需跳出工作台或中断当前视频帧与视口状态）；同时修正类别面板 0 类别空态文案。
 
 - 优化推理插件运维与排障体验：
@@ -100,6 +102,8 @@
 - 训练支持接入外部训练器插件，可按部署配置使用多张 GPU 或多个 CPU 槽位分别运行任务。管理员可回收异常断连后滞留的训练和预览资源。
 
 ### Changed
+
+- 整理仓库根目录 Compose 文件结构：根目录仅保留三个主入口文件（`docker-compose.yml`、`docker-compose.prod.yml`、`docker-compose.lan-prod.yml`），其余 17 个模块拆分、开发覆写与实验 Compose 叠加文件统一迁入 `infra/compose/`（叠加使用无需额外参数，单独调用时从仓库根目录传入 `--project-directory .`），并同步更新后端装配清单、运维脚本、CI 路由与文档引用。
 
 - 升级站内通知中心为顶栏右上角统一通知抽屉：将管理端通知铃铛从左侧导航栏底部移至顶栏右侧操作区（与工作台顶栏右上角位置一致，窄屏下一键打开右侧抽屉，移除左侧汉堡菜单中的二级通知页）；容器升级为右侧贴边全高抽屉，合并原「通知 / 后台任务」双页签为单一通知流，将排队与运行中的后台任务实时进度（含 AI 预标注帧级进度、取消与查看详情）直接融入通知列表并在任务结束时与持久化通知原地去重接力，顶部整合为「全部 / 未读 / 进行中」状态分段筛选与类型筛选组合框，同时在抽屉关闭时保持零高频轮询。
 

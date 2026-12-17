@@ -58,7 +58,10 @@ def validate(containers, project_dir):
             or not set(files)
             <= {
                 str(project_dir / "docker-compose.yml"),
-                str(project_dir / "docker-compose.inference-workers-development.yml"),
+                str(
+                    project_dir
+                    / "infra/compose/docker-compose.inference-workers-development.yml"
+                ),
             }
             or service in found
         ):

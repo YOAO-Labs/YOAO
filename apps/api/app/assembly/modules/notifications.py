@@ -8,6 +8,7 @@ from typing import Any
 from app.assembly.contracts import (
     BeatScheduleSpec,
     BuiltinModuleManifest,
+    ComposeOverlaySpec,
     MigrationSurface,
     RouterMount,
 )
@@ -55,5 +56,18 @@ MANIFEST = BuiltinModuleManifest(
             "notification_preference",
         ),
         native_managed_tables=(("public", "notification_delivery_outbox"),),
+    ),
+    compose_overlays=(
+        ComposeOverlaySpec(
+            file="infra/compose/docker-compose.notifications-publisher.yml",
+            tier="optional_split",
+            services=("notifications-publisher",),
+            overrides=(
+                "api",
+                "celery-worker",
+                "celery-worker-export",
+                "celery-beat",
+            ),
+        ),
     ),
 )

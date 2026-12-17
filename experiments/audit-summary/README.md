@@ -9,8 +9,8 @@ The Python HTTP adapter and process tests live in `apps/api/experiments`, outsid
 Explicit experiment-only Compose, from the repository root:
 
 ```sh
-docker compose -f docker-compose.experiments.yml --profile audit-summary-experiment up -d --build
-docker compose -f docker-compose.experiments.yml --profile audit-summary-experiment down
+docker compose --project-directory . -f infra/compose/docker-compose.experiments.yml --profile audit-summary-experiment up -d --build
+docker compose --project-directory . -f infra/compose/docker-compose.experiments.yml --profile audit-summary-experiment down
 ```
 
 This uses a separate project and loopback port. It does not reroute the normal API.
@@ -77,7 +77,7 @@ The checked-in observations in `EXPERIMENT_COST.md` used an experiment-only Comp
 ```sh
 probe_binary=$(mktemp -t aap-cgroup-probe.XXXXXX)
 experiment_project=aap-audit-summary-experiment
-container_id=$(docker compose -p "$experiment_project" -f docker-compose.experiments.yml \
+container_id=$(docker compose --project-directory . -p "$experiment_project" -f infra/compose/docker-compose.experiments.yml \
   --profile audit-summary-experiment ps -q audit-summary)
 test -n "$container_id"
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \

@@ -64,7 +64,7 @@ the three distinct tokens plus its separate Native S3 identity
 keep their own secrets inside Source. Deployment must provision these settings
 and the matching IAM policy; the repository defaults do not.
 
-For Compose, combine `docker-compose.assets-native.yml` with the Source, media
+For Compose, combine `infra/compose/docker-compose.assets-native.yml` with the Source, media
 and cleanup overlays. The Native overlay mounts the writer token in the split
 image worker and the existing image-pyramid Celery worker, the reader token into
 the optional private control host, and the signer configuration into Source.
@@ -132,7 +132,7 @@ DatasetItem source snapshot, generation and object identity under a bounded row
 lock; only the Labeling owner may execute it. It is not a media HTTP route and
 does not expand any runtime LOGIN or private table privileges.
 
-`docker-compose.assets-media.yml` separately opts in the `assets-video-executor`
+`infra/compose/docker-compose.assets-media.yml` separately opts in the `assets-video-executor`
 and `assets-image-executor` profiles; set `ASSETS_VIDEO_EXECUTOR=split` or
 `ASSETS_IMAGE_EXECUTOR=split` on the corresponding lane's application processes
 first, after draining old consumers. The other lane can stay `celery`.
