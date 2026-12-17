@@ -25,7 +25,7 @@ def reject(code="invalid", status=422):
 
 
 def _capture(command, descriptors):
-    """Bound both pipes while retaining the inherited file until real process death.
+    """Bound stdout while retaining the inherited file until real process death.
 
     The existing decoder policy and settlement own the same native boundary as F.
     A streaming reader is necessary here: communicate(capture_output=True) does
@@ -39,20 +39,19 @@ def _capture(command, descriptors):
                 command,
                 pass_fds=descriptors,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 bufsize=0,
             )
         except BaseException as exc:
             raise media_process._unsettled(exc)
-        captured = {"stdout": bytearray(), "stderr": bytearray()}
+        captured = bytearray()
         deadline = time.monotonic() + PROBE_SECONDS
         try:
             selector = selectors.DefaultSelector()
         except BaseException as exc:
             raise media_process._unsettled(exc)
         with storage_access.closing_registered(selector):
-            for name in captured:
-                selector.register(getattr(process, name), selectors.EVENT_READ, name)
+            selector.register(process.stdout, selectors.EVENT_READ)
             while selector.get_map():
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -62,17 +61,16 @@ def _capture(command, descriptors):
                     if not chunk:
                         selector.unregister(key.fileobj)
                         continue
-                    target = captured[key.data]
-                    if len(target) + len(chunk) > MAX_OUTPUT_BYTES:
+                    if len(captured) + len(chunk) > MAX_OUTPUT_BYTES:
                         reject("output_budget")
-                    target.extend(chunk)
+                    captured.extend(chunk)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 reject("timeout")
             process.wait(timeout=remaining)
-        if process.returncode != 0 or captured["stderr"]:
+        if process.returncode != 0:
             reject("failed")
-        result = bytes(captured["stdout"])
+        result = bytes(captured)
     except BaseException as exc:
         failure = exc
     finally:
