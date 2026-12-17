@@ -45,10 +45,13 @@ export function DeferredFilterCombobox(props: FilterComboboxProps) {
       ? "ps-(--sc-ctrl-px-md) pe-(--sc-ctrl-px-md-icon)"
       : "ps-(--sc-ctrl-px-sm) pe-(--sc-ctrl-px-sm-icon)";
 
+  const serializedValue = isMultiple ? props.value.join(",") : (props.value ?? "");
+
   const placeholderTrigger = (
     <div
       data-filter-combobox=""
       data-active={hasActiveValue ? "true" : undefined}
+      data-value={serializedValue}
       data-testid={testId}
       className={cn(
         "surface-shadow-sm inline-flex min-w-0 max-w-full items-center gap-(--sc-ctrl-gap-xs) rounded-md border border-input bg-card text-sm leading-none transition-colors duration-200 hover:border-strong",

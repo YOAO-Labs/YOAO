@@ -62,10 +62,12 @@ import {
 import {
   clientRectToCanvasClipPath,
   clientRectToRendererScissors,
+  intersectClientRects,
   setClientCameraViewport,
   PointCloudTriViewPass,
   type ClientRectSnapshot,
   type PointCloudVisibleRegions,
+  type RendererViewportRect,
   type TriViewClientLayout,
 } from "./PointCloudTriViewPass";
 import {
@@ -100,7 +102,7 @@ import {
 
 const DEFAULT_DECIMATE_THRESHOLD = 1_500_000;
 const WEBGPU_MIN_POINT_CAPACITY = 65_536;
-const TRIVIEW_CULL_THRESHOLD = 100_000;
+const TRIVIEW_CULL_THRESHOLD = 4_096;
 const POINT_CLOUD_TEST_PROBES_ENABLED = import.meta.env.DEV || import.meta.env.MODE === "e2e";
 
 function webGpuPointCapacity(pointCount: number): number {
@@ -234,6 +236,16 @@ export interface PointCloudSceneOptions {
 }
 
 const AXIS_GIZMO_CAMERA_DISTANCE = 6.2;
+const NOMINAL_FRAME_MS = 1000 / 60;
+const MAX_DAMPING_DT_MS = 1000;
+
+export function resolveFrameDampingFactor(configuredDamping: number, elapsedMs: number): number {
+  if (!Number.isFinite(configuredDamping)) return 0;
+  const clamped = Math.max(0, Math.min(1, configuredDamping));
+  if (clamped <= 0 || clamped >= 1 || !Number.isFinite(elapsedMs)) return clamped;
+  const clampedMs = Math.max(4, Math.min(MAX_DAMPING_DT_MS, elapsedMs));
+  return 1 - Math.pow(1 - clamped, clampedMs / NOMINAL_FRAME_MS);
+}
 
 export class PointCloudScene {
   private renderer: PointCloudRenderer;
@@ -268,6 +280,8 @@ export class PointCloudScene {
   private readonly pointBudgetController = new AutoPointBudgetController();
   private readonly gpuBudget = getWorkbenchGpuRuntime().registerBuffers("point-cloud");
   private orbitInteracting = false;
+  private configuredCameraDamping = 0.1;
+  private lastControlsUpdateMs: number | null = null;
   private lodRestoreTimer: number | null = null;
   private renderScheduler!: PointCloudRenderScheduler;
   private readonly triViewPass: PointCloudTriViewPass;
@@ -283,6 +297,7 @@ export class PointCloudScene {
   private getVisibleRegions?: PointCloudVisibleRegions;
   private surfaceWidth = 0;
   private surfaceHeight = 0;
+  private lastLayoutRenderKey = "";
 
   private boxLayer = new THREE.Group();
   private boxGroups = new Map<string, THREE.Group>();
@@ -597,6 +612,7 @@ export class PointCloudScene {
   setPaused(paused: boolean): void {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
+    this.lastControlsUpdateMs = null;
     this.controls.enabled = !paused && !this.transformDragging;
     this.renderScheduler.setPaused(paused);
     if (!paused) {
@@ -643,17 +659,67 @@ export class PointCloudScene {
     this.renderScheduler.invalidate(POINT_CLOUD_RENDER_ALL);
   }
 
+  private resolveMainScissors(
+    mainRect: ClientRectSnapshot,
+    canvasRect: ClientRectSnapshot,
+  ): { scissors: RendererViewportRect[]; effectiveRegions: readonly ClientRectSnapshot[] } {
+    const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
+    if (mainRegions.length === 0) return { scissors: [], effectiveRegions: [] };
+    const triOccluding = this.triViewPass?.getOccludingRegions?.() ?? [];
+    const hasTriOverlap = triOccluding.some(
+      (region) => intersectClientRects(mainRect, region) !== null,
+    );
+    const effectiveRegions = hasTriOverlap ? mainRegions : [mainRect];
+    const scissors = clientRectToRendererScissors(
+      mainRect,
+      canvasRect,
+      this.rendererStatus.actualBackend,
+      effectiveRegions,
+    );
+    return { scissors, effectiveRegions };
+  }
+
+  private computeLayoutRenderKey(): string {
+    const canvasRect = this.renderer.domElement.getBoundingClientRect();
+    const mainRect = this.container.getBoundingClientRect();
+    const { scissors } = this.resolveMainScissors(mainRect, canvasRect);
+    const scissorKey = scissors
+      .map((item) => `${item.x},${item.y},${item.width},${item.height}`)
+      .join(";");
+    return [
+      Math.round(canvasRect.left),
+      Math.round(canvasRect.top),
+      Math.round(canvasRect.width),
+      Math.round(canvasRect.height),
+      Math.round(mainRect.left),
+      Math.round(mainRect.top),
+      Math.round(mainRect.width),
+      Math.round(mainRect.height),
+      scissorKey,
+    ].join("|");
+  }
+
   private renderFrame = (dirtyMask: number): boolean => {
     if (this.disposed || this.paused) return false;
     const frameStartMs = typeof performance !== "undefined" ? performance.now() : 0;
+    const elapsedMs =
+      this.lastControlsUpdateMs !== null && frameStartMs > this.lastControlsUpdateMs
+        ? frameStartMs - this.lastControlsUpdateMs
+        : NOMINAL_FRAME_MS;
+    if (this.controls.enableDamping) {
+      this.controls.dampingFactor = resolveFrameDampingFactor(
+        this.configuredCameraDamping,
+        elapsedMs,
+      );
+    }
     const controlsChanged = this.controls.update();
+    this.lastControlsUpdateMs = controlsChanged || this.orbitInteracting ? frameStartMs : null;
     const { renderMain, renderTri, mainDirty, triDirty } = resolvePointCloudRenderPlan(
       dirtyMask,
       controlsChanged,
     );
     const canvasRect = this.renderer.domElement.getBoundingClientRect();
     const mainRect = this.container.getBoundingClientRect();
-    const mainRegions = this.getVisibleRegions?.(this.container) ?? [mainRect];
     let mainPasses = 0;
     let triPasses = 0;
     const previousAutoClear = this.renderer.autoClear;
@@ -664,12 +730,7 @@ export class PointCloudScene {
       this.renderer.clear(true, true, true);
       if (renderMain) {
         if (mainDirty) this.updateTransformSize();
-        const scissors = clientRectToRendererScissors(
-          mainRect,
-          canvasRect,
-          this.rendererStatus.actualBackend,
-          mainRegions,
-        );
+        const { scissors, effectiveRegions } = this.resolveMainScissors(mainRect, canvasRect);
         if (scissors.length > 0) {
           this.syncCameraProjectionAspect(mainRect.width, mainRect.height);
           const pointSize =
@@ -706,7 +767,7 @@ export class PointCloudScene {
               mainPasses += 1;
             }
             this.camera.clearViewOffset();
-            this.renderAxisGizmo(mainRect, canvasRect, mainRegions);
+            this.renderAxisGizmo(mainRect, canvasRect, effectiveRegions);
           }
         }
       }
@@ -2501,6 +2562,7 @@ export class PointCloudScene {
   }
 
   setCameraDamping(dampingFactor: number) {
+    this.configuredCameraDamping = dampingFactor;
     this.controls.dampingFactor = dampingFactor;
   }
 
@@ -2560,6 +2622,8 @@ export class PointCloudScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.controls.enableDamping = dampingEnabled;
+    this.controls.dampingFactor = this.configuredCameraDamping;
+    this.lastControlsUpdateMs = null;
     this.onViewChange = viewChangeHandler;
     this.onViewChange?.(this.getViewState());
     this.invalidateMain("apply-view-state");
@@ -2700,6 +2764,7 @@ export class PointCloudScene {
     const next = surface ?? this.container;
     if (this.renderSurface === next) return;
     this.renderSurface = next;
+    this.lastLayoutRenderKey = "";
     next.appendChild(this.renderer.domElement);
     this.resize();
   }
@@ -2711,12 +2776,17 @@ export class PointCloudScene {
     }
     const width = this.renderSurface.clientWidth;
     const height = this.renderSurface.clientHeight;
+    let surfaceChanged = false;
     if (width > 0 && height > 0 && (width !== this.surfaceWidth || height !== this.surfaceHeight)) {
       this.surfaceWidth = width;
       this.surfaceHeight = height;
       this.renderer.setSize(width, height);
+      surfaceChanged = true;
     }
     this.syncTriViewCanvasLayer();
+    const nextLayoutKey = this.computeLayoutRenderKey();
+    if (!surfaceChanged && nextLayoutKey === this.lastLayoutRenderKey) return;
+    this.lastLayoutRenderKey = nextLayoutKey;
     this.invalidateAll("resize");
   }
 

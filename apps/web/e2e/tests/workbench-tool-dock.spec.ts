@@ -199,9 +199,9 @@ for (const video of [false, true]) {
     await page.goto(`/projects/${data.project_id}/annotate?task=${taskId}`);
     await standardLayout(page);
     const stage = page.getByTestId(video ? "video-konva-stage" : "workbench-stage");
-    await expect(stage.locator(".konvajs-content > canvas").first()).toBeVisible();
+    await expect(stage.locator(".konvajs-content > canvas").last()).toBeVisible();
     const originalStage = await stage.elementHandle();
-    const originalCanvas = await stage.locator(".konvajs-content > canvas").first().elementHandle();
+    const originalCanvas = await stage.locator(".konvajs-content > canvas").last().elementHandle();
     await page.getByTestId(`${video ? "video-tool" : "tool"}-btn-polygon`).click();
     const bounds = await stage.boundingBox();
     if (!bounds) throw new Error("Stage has no bounds");
@@ -231,19 +231,28 @@ for (const video of [false, true]) {
         Promise.allSettled(
           document
             .getAnimations()
-            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+            .filter(
+              (animation) =>
+                animation.timeline === document.timeline &&
+                animation.effect?.getComputedTiming().iterations !== Infinity,
+            )
             .map((animation) => animation.finished),
         ),
       );
       expect((await dock.boundingBox())!.height).toBeCloseTo(beforeTimeline.height);
       expect((await dock.boundingBox())!.y).toBeCloseTo(beforeTimeline.y);
       expect(await accessibleTools(page)).toEqual(ids);
-      await page.getByRole("button", { name: "收起时间轴详情" }).click();
+      await page.getByTestId("playback-dock-toggle").click();
+      await expect(page.getByTestId("playback-dock-timeline")).toBeHidden();
       await page.evaluate(() =>
         Promise.allSettled(
           document
             .getAnimations()
-            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+            .filter(
+              (animation) =>
+                animation.timeline === document.timeline &&
+                animation.effect?.getComputedTiming().iterations !== Infinity,
+            )
             .map((animation) => animation.finished),
         ),
       );
@@ -297,10 +306,10 @@ for (const video of [false, true]) {
     expect(
       await stage
         .locator(".konvajs-content > canvas")
-        .first()
+        .last()
         .evaluate((node, original) => node === original, originalCanvas),
     ).toBe(true);
-    await page.getByRole("button", { name: "适应", exact: true }).click();
+    await page.getByRole("button", { name: "适应视口", exact: true }).click();
     await page.keyboard.press("Enter");
     const picker = page.getByTestId("class-picker-popover");
     await expect(picker).toBeVisible();
@@ -324,7 +333,7 @@ for (const video of [false, true]) {
     expect(writes).toHaveLength(1);
     await expect(picker).toBeHidden();
     await page.reload();
-    await expect(stage.locator(".konvajs-content > canvas").first()).toBeVisible();
+    await expect(stage.locator(".konvajs-content > canvas").last()).toBeVisible();
     const saved = await request.get(`${API_BASE}/api/v1/tasks/${taskId}/annotations`, {
       headers: data.headers,
     });

@@ -34,7 +34,10 @@ export default function ToolDockMenu({
   video,
   trigger,
   ...props
-}: Pick<ComponentProps<typeof OpenMenuSurface>, "id" | "trigger" | "initialFocus" | "onClose"> & {
+}: Pick<
+  ComponentProps<typeof OpenMenuSurface>,
+  "id" | "trigger" | "open" | "initialFocus" | "onClose" | "onCloseComplete" | "onMountedChange"
+> & {
   tools: DockTool[];
   activeId: string;
   video: boolean;

@@ -88,11 +88,11 @@ export function QueueText({ text, className }: { text: string; className?: strin
       <span ref={source} className={cn("shrink-0", compact !== null && "opacity-0")}>
         {line}
       </span>
-      <span ref={marker} aria-hidden className="invisible absolute">
+      <span ref={marker} aria-hidden className="pointer-events-none invisible absolute">
         …
       </span>
       {compact !== null && (
-        <span aria-hidden className="absolute inset-x-0 top-0">
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0">
           {compact}
         </span>
       )}

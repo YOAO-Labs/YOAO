@@ -25,3 +25,8 @@
 .toaster [data-description] {
   font-size: var(--sc-text-xs);
 }
+
+:global(:root[data-workbench-panel-dragging]) .toaster[data-sonner-toaster],
+:global(:root[data-workbench-panel-dragging]) .toaster [data-sonner-toast] {
+  pointer-events: none;
+}

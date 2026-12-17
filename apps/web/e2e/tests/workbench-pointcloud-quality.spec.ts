@@ -217,9 +217,13 @@ test.describe("workbench point-cloud quality", () => {
         url.searchParams.get("code") === "projection_residual"
       );
     });
-    await panel.getByLabel("质量问题状态").selectOption("resolved");
-    await panel.getByLabel("质量问题严重级别").selectOption("warning");
-    await panel.getByLabel("质量问题规则").selectOption("projection_residual");
+    const pickQualityFilter = async (labelPrefix: string, optionLabel: string) => {
+      await panel.getByRole("button", { name: new RegExp(`^${labelPrefix}：`) }).click();
+      await page.getByRole("option", { name: optionLabel, exact: true }).click();
+    };
+    await pickQualityFilter("质量问题状态", "已解决");
+    await pickQualityFilter("质量问题严重级别", "警告");
+    await pickQualityFilter("质量问题规则", "投影残差");
     const response = await filtered;
     expect(response.ok(), await response.text()).toBe(true);
     expect(new URL(response.url()).searchParams.get("scene_id")).toBe(context.sceneId);

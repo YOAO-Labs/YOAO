@@ -10,6 +10,33 @@ type Props = ComponentProps<typeof DropdownMenuContent> & {
   initialFocus?: "first" | "last";
 };
 
+function swallowOutsideCanvasPress(triggerEvent: Event) {
+  const onPointerDown = (event: Event) => {
+    if (event !== triggerEvent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.removeEventListener("pointerdown", onPointerDown, true);
+  };
+  const onMouseDown = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cleanup();
+  };
+  const timer = window.setTimeout(cleanup, 0);
+  function cleanup() {
+    window.clearTimeout(timer);
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("mousedown", onMouseDown, true);
+    window.removeEventListener("pointerup", cleanup, true);
+  }
+  document.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("mousedown", onMouseDown, true);
+  window.addEventListener("pointerup", cleanup, true);
+}
+
+const CANVAS_INTERACTIVE_SELECTOR =
+  'button, [role="button"], [role="radio"], [role="tab"], a[href], input, textarea, select';
+
 export function OpenMenuSurface({
   trigger,
   anchor,
@@ -75,6 +102,15 @@ export function OpenMenuSurface({
         ) {
           details.cancel();
           return;
+        }
+        if (
+          details.reason === "outside-press" &&
+          event instanceof Event &&
+          target instanceof Element &&
+          target.closest("[data-workbench-canvas]") &&
+          !target.closest(CANVAS_INTERACTIVE_SELECTOR)
+        ) {
+          swallowOutsideCanvasPress(event);
         }
         if (
           (details.reason === "escape-key" ||

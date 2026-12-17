@@ -7,7 +7,11 @@ import {
   type PluginInstallationResponse,
 } from "@/api/adminInferencePlugins";
 import type { RegisterTrainerPluginRequest } from "@/api/adminTrainerPlugins";
-import type { CustomThemePluginPreference, ShortcutOverrideBucket } from "@/api/auth";
+import type {
+  CustomThemePluginPreference,
+  ShortcutOverrideBucket,
+  UserPreferences,
+} from "@/api/auth";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { UrlStateCodec } from "@/hooks/useUrlFilterState";
 import { useAuthStore } from "@/stores/authStore";
@@ -18,8 +22,6 @@ export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
 export const PLUGIN_REMOTE_CATALOG_QUERY_KEY = ["plugins", "remote-catalog"] as const;
 export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
-export const PERSONAL_PLUGIN_PREFS_QUERY_KEY = (userId: string | null) =>
-  ["plugins", "personal-preferences", userId] as const;
 export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "custom-url-installed", userId] as const;
 export const USER_NOTIFICATION_CHANNELS_QUERY_KEY = (userId: string | null) =>
@@ -229,6 +231,31 @@ export interface PersonalPluginPreferencesState {
   active_theme_plugin: string | null;
   installed_frontend_plugins: readonly string[];
   custom_url_plugins?: readonly CustomThemePluginPreference[];
+}
+
+export function selectPersonalPluginPreferences(
+  prefs: UserPreferences,
+): PersonalPluginPreferencesState {
+  return {
+    active_theme_plugin: prefs.ui?.active_theme_plugin ?? null,
+    installed_frontend_plugins: prefs.ui?.installed_frontend_plugins ?? [],
+    custom_url_plugins: prefs.ui?.custom_url_plugins ?? [],
+  };
+}
+
+export function mergePersonalPluginPreferences(
+  previous: UserPreferences | undefined,
+  next: PersonalPluginPreferencesState,
+): UserPreferences {
+  return {
+    ...previous,
+    ui: {
+      ...previous?.ui,
+      active_theme_plugin: next.active_theme_plugin,
+      installed_frontend_plugins: [...next.installed_frontend_plugins],
+      custom_url_plugins: [...(next.custom_url_plugins ?? [])],
+    },
+  } as UserPreferences;
 }
 
 export type CustomThemeCatalogItem = Extract<StaticCatalogPluginManifest, { category: "ui_theme" }>;
