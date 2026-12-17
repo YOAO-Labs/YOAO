@@ -1,9 +1,9 @@
 import { useId, useMemo, useState } from "react";
-import { ChevronDown } from "lucide-react";
 import type { ProjectResponse } from "@/api/projects";
 import { PageSection } from "@/components/layout/PageSection";
 import { Input } from "@/components/shadcn/ui/input";
 import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useUpdateProject } from "@/hooks/useProjects";
 import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
@@ -14,7 +14,6 @@ import { OwnerSection } from "./OwnerSection";
 import {
   FORM_HINT_CLASS,
   FORM_LABEL_CLASS,
-  SELECT_CONTROL_CLASS,
   SettingsSaveBar,
   type SaveBarStatus,
 } from "./settingsPrimitives";
@@ -66,7 +65,7 @@ function ProgressOverview({ project }: { project: ProjectResponse }) {
       {totalTasks === 0 ? (
         <p className="text-sm text-muted-foreground">暂无任务</p>
       ) : (
-        <div className="max-w-2xl space-y-2.5">
+        <div className="space-y-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
             <span className="tabular-nums text-muted-foreground">
               {project.completed_tasks.toLocaleString("zh-CN")} /{" "}
@@ -167,7 +166,7 @@ export function GeneralSection({
   return (
     <div className="w-full min-w-0 space-y-6">
       <PageSection title="项目配置">
-        <div className="grid max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="min-w-0 sm:col-span-2">
             <label htmlFor={`${idPrefix}-name`} className={FORM_LABEL_CLASS}>
               项目名称
@@ -189,24 +188,18 @@ export function GeneralSection({
             <label htmlFor={`${idPrefix}-status`} className={FORM_LABEL_CLASS}>
               项目状态
             </label>
-            <div className="relative">
-              <select
-                id={`${idPrefix}-status`}
-                value={draft.status}
-                onChange={(e) => patch({ status: e.target.value })}
-                className={cn(SELECT_CONTROL_CLASS, "cursor-pointer appearance-none pe-8")}
-              >
-                {STATUS_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-            </div>
+            <NativeSelect
+              id={`${idPrefix}-status`}
+              wrapperClassName="w-full"
+              value={draft.status}
+              onChange={(e) => patch({ status: e.target.value })}
+            >
+              {STATUS_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </NativeSelect>
           </div>
 
           <div className="min-w-0">
@@ -223,7 +216,7 @@ export function GeneralSection({
           </div>
         </div>
 
-        <dl className="mt-5 grid max-w-2xl grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
+        <dl className="mt-5 grid grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
           <div className="min-w-0">
             <dt className={FORM_LABEL_CLASS}>任务类型</dt>
             <dd className="text-sm text-foreground">
@@ -245,7 +238,7 @@ export function GeneralSection({
         </dl>
 
         {isImageProject && (
-          <div className="mt-5 flex max-w-2xl items-start justify-between gap-4 border-t border-border pt-5">
+          <div className="mt-5 flex items-start justify-between gap-4 border-t border-border pt-5">
             <div className="min-w-0">
               <label
                 htmlFor={`${idPrefix}-native-mask`}

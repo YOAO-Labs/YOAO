@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import type { VideoCollaborationConfig } from "@/api/generated/types.gen";
 import type { ProjectResponse, VideoSamplingConfig } from "@/api/projects";
 import { PageSection } from "@/components/layout/PageSection";
@@ -7,6 +8,7 @@ import { Switch as ShadcnSwitch } from "@/components/shadcn/ui/switch";
 import { useUpdateProject } from "@/hooks/useProjects";
 import { useUnsavedSettingsGuard } from "@/hooks/useUnsavedSettingsGuard";
 import { useUnsavedWarning } from "@/hooks/useUnsavedWarning";
+import { cn } from "@/lib/utils";
 import {
   FORM_HINT_CLASS,
   FORM_LABEL_CLASS,
@@ -15,6 +17,28 @@ import {
 } from "./settingsPrimitives";
 
 type SamplingMode = "none" | "fps" | "step";
+
+const SAMPLING_MODE_CARDS: ReadonlyArray<{
+  value: SamplingMode;
+  title: string;
+  description: string;
+}> = [
+  {
+    value: "none",
+    title: "不采样（保留全部源帧）",
+    description: "逐帧访问与打点沿用原视频全部源帧，不跳帧。",
+  },
+  {
+    value: "fps",
+    title: "按目标帧率（fps）",
+    description: "按统一目标帧率换算抽帧步长，适合混合帧率素材。",
+  },
+  {
+    value: "step",
+    title: "按固定帧间隔",
+    description: "每 N 帧保留 1 个逻辑标注帧，步长精确可控。",
+  },
+];
 
 interface SamplingDraft {
   mode: SamplingMode;
@@ -157,45 +181,56 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
           },
         ]}
       >
-        <div className="max-w-2xl space-y-4">
-          <fieldset className="space-y-2">
-            <legend className={FORM_LABEL_CLASS}>采样方式</legend>
-            <div className="flex flex-col gap-2 text-sm text-foreground">
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`${idPrefix}-sampling-mode`}
-                  className="size-4 accent-primary"
-                  checked={draft.mode === "none"}
-                  disabled={update.isPending}
-                  onChange={() => patch({ mode: "none" })}
-                />
-                <span>不采样（保留全部源帧）</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`${idPrefix}-sampling-mode`}
-                  className="size-4 accent-primary"
-                  checked={draft.mode === "fps"}
-                  disabled={update.isPending}
-                  onChange={() => patch({ mode: "fps" })}
-                />
-                <span>按目标帧率（fps）</span>
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`${idPrefix}-sampling-mode`}
-                  className="size-4 accent-primary"
-                  checked={draft.mode === "step"}
-                  disabled={update.isPending}
-                  onChange={() => patch({ mode: "step" })}
-                />
-                <span>按固定帧间隔</span>
-              </label>
-            </div>
-          </fieldset>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <span id={`${idPrefix}-sampling-label`} className={FORM_LABEL_CLASS}>
+              采样方式
+            </span>
+            <RadioGroup
+              aria-labelledby={`${idPrefix}-sampling-label`}
+              value={draft.mode}
+              disabled={update.isPending}
+              onValueChange={(next) => {
+                if (next === "none" || next === "fps" || next === "step") {
+                  patch({ mode: next });
+                }
+              }}
+              className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+            >
+              {SAMPLING_MODE_CARDS.map((card) => {
+                const checked = draft.mode === card.value;
+                return (
+                  <Radio
+                    key={card.value}
+                    value={card.value}
+                    disabled={update.isPending}
+                    className={cn(
+                      "flex cursor-pointer flex-col gap-1.5 rounded-lg border border-border bg-card px-(--sc-pad-box-x) py-(--sc-pad-box-y) text-start transition-colors hover:border-border-strong hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-disabled:cursor-not-allowed data-disabled:opacity-50",
+                      checked && "border-foreground bg-selected",
+                    )}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                          checked
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-input bg-card",
+                        )}
+                      >
+                        {checked && <span className="size-1.5 rounded-full bg-current" />}
+                      </span>
+                      <span className="text-sm font-medium text-foreground">{card.title}</span>
+                    </div>
+                    <span className="text-xs leading-relaxed text-muted-foreground">
+                      {card.description}
+                    </span>
+                  </Radio>
+                );
+              })}
+            </RadioGroup>
+          </div>
 
           {draft.mode === "fps" && (
             <div className="max-w-xs">
@@ -258,7 +293,7 @@ export function VideoSamplingSection({ project }: { project: ProjectResponse }) 
         ]}
         className="border-t border-border pt-6"
       >
-        <div className="max-w-2xl space-y-4">
+        <div className="space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <label

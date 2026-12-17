@@ -98,7 +98,7 @@ export function RenderingConfigEditor({ value, onChange, disabled }: RenderingCo
   const boxSize = value.box3dDefaultSize ?? DEFAULTS.box3dDefaultSize;
 
   return (
-    <fieldset className="max-w-2xl divide-y divide-border" disabled={disabled}>
+    <fieldset className="divide-y divide-border" disabled={disabled}>
       <legend className="sr-only">工作台渲染与交互覆盖项</legend>
 
       <OverrideRow

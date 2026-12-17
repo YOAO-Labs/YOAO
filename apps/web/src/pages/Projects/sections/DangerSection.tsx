@@ -59,7 +59,7 @@ export function DangerSection({
         ]}
         className={className}
       >
-        <div className="max-w-2xl">
+        <div>
           <Button type="button" size="sm" variant="destructive" onClick={() => setOpen(true)}>
             删除此项目
           </Button>

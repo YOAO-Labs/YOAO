@@ -48,9 +48,19 @@ export function SettingsSaveBar({
 }) {
   const isDirty = status === "dirty" || status === "error";
   const isSaving = status === "saving";
+  const isSticky = isDirty || isSaving;
 
   return (
-    <div className="mt-6 border-t border-border pt-4">
+    <div
+      data-testid="settings-save-bar"
+      data-sticky={isSticky ? "true" : "false"}
+      className={cn(
+        "mt-6 border-t border-border",
+        isSticky
+          ? "sticky bottom-0 z-base -mx-2 bg-background/95 px-2 py-3 backdrop-blur-xs"
+          : "pt-4",
+      )}
+    >
       {status === "error" && errorMessage && (
         <div
           role="alert"
