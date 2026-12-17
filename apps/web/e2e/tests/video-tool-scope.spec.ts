@@ -665,25 +665,42 @@ test.describe("视频工具作用范围：真实输入与持久化", () => {
     };
 
     const surface = stage(page);
-    const tracksCanvas = surface.locator(".konvajs-content > canvas").nth(1);
     const clientPoint = async ([x, y]: Point): Promise<Point> => {
       const bounds = await renderedMediaBounds(surface);
       return [bounds.x + x * bounds.width, bounds.y + y * bounds.height];
     };
     const expectPaint = async (solid: Point, empty: Point[]) => {
+      const bounds = await renderedMediaBounds(surface);
+      const backgroundProbe: Point = [bounds.x + 2, bounds.y + 2];
       const locations = await Promise.all([solid, ...empty].map(clientPoint));
       await expect
         .poll(() =>
-          tracksCanvas.evaluate((node, positions) => {
-            const canvas = node as HTMLCanvasElement;
-            const rect = canvas.getBoundingClientRect();
-            const context = canvas.getContext("2d")!;
-            return positions.map(([clientX, clientY]) => {
-              const x = Math.floor(((clientX - rect.left) * canvas.width) / rect.width);
-              const y = Math.floor(((clientY - rect.top) * canvas.height) / rect.height);
-              return context.getImageData(x, y, 1, 1).data[3] > 0;
-            });
-          }, locations),
+          surface.evaluate(
+            (root, { positions, bg }) => {
+              const canvases = Array.from(
+                root.querySelectorAll<HTMLCanvasElement>(".konvajs-content > canvas"),
+              );
+              const overlayContexts = canvases
+                .map((canvas) => {
+                  const rect = canvas.getBoundingClientRect();
+                  const context = canvas.getContext("2d");
+                  if (!context || rect.width <= 0 || rect.height <= 0) return null;
+                  const bx = Math.floor(((bg[0] - rect.left) * canvas.width) / rect.width);
+                  const by = Math.floor(((bg[1] - rect.top) * canvas.height) / rect.height);
+                  const isOpaqueMedia = context.getImageData(bx, by, 1, 1).data[3] > 200;
+                  return isOpaqueMedia ? null : { canvas, rect, context };
+                })
+                .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+              return positions.map(([clientX, clientY]) =>
+                overlayContexts.some(({ canvas, rect, context }) => {
+                  const x = Math.floor(((clientX - rect.left) * canvas.width) / rect.width);
+                  const y = Math.floor(((clientY - rect.top) * canvas.height) / rect.height);
+                  return context.getImageData(x, y, 1, 1).data[3] > 0;
+                }),
+              );
+            },
+            { positions: locations, bg: backgroundProbe },
+          ),
         )
         .toEqual([true, ...empty.map(() => false)]);
     };

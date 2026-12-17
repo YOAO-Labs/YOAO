@@ -172,7 +172,7 @@ test("视频 Mask 关键帧复制、outside、删除撤销与组件拆轨保持�
     toolbar.getByTestId("mask-primary-action").click(),
   ]);
   expect(materializeResponse.status(), await materializeResponse.text()).toBe(200);
-  await expect(toolbar).toContainText("就绪", { timeout: 10_000 });
+  await expect(toolbar).toBeHidden({ timeout: 10_000 });
   await expect
     .poll(async () =>
       (await listAnnotations(request, taskId, token))

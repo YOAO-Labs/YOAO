@@ -75,7 +75,7 @@ interface IssueCase {
 
 const stage = (page: Page) => page.getByTestId("video-konva-stage");
 const navigation = (page: Page) => page.getByTestId("issue-frame-navigation");
-const modal = (page: Page) => page.getByRole("dialog").filter({ hasText: "标记问题 (Issue)" });
+const modal = (page: Page) => page.getByRole("dialog", { name: "标记问题", exact: true });
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
 const pathOf = (url: string) => new URL(url).pathname;
 

@@ -74,6 +74,10 @@ export function QueueText({ text, className }: { text: string; className?: strin
         return;
       }
       const range = document.createRange();
+      if (typeof range.getBoundingClientRect !== "function") {
+        setCompact(null);
+        return;
+      }
       range.setStart(node, 0);
       range.setEnd(node, node.length);
       setCompact(
