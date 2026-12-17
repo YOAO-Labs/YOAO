@@ -548,3 +548,36 @@ class InteractiveAnnotateResponse(BaseModel):
     routing: InteractiveRoutingLineage
     prompt_summary: dict[str, Any] | None = None
     accept_receipts: dict[str, str] = Field(default_factory=dict)
+
+
+class PredictTestRequest(BaseModel):
+    model_id: str | None = None
+    task: str | None = None
+    task_type: str | None = None
+    model_variants: dict[str, Any] | None = None
+    params: dict[str, Any] | None = None
+    prompt: str | None = None
+    prompt_type: str | None = None
+    output_mode: str | None = None
+    class_filter: list[int] | None = None
+    box_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    text_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    frame_index: int | None = Field(default=None, ge=0)
+    frame_width: int = Field(default=1024, ge=64, le=4096)
+    frozen_model_ref: dict[str, Any] | None = None
+
+
+class PredictTestResultItem(BaseModel):
+    task_id: str
+    result: list[dict[str, Any]] = Field(default_factory=list)
+    normalized_items: list[dict[str, Any]] = Field(default_factory=list)
+    score: float | None = None
+    inference_time_ms: int | None = None
+    model_version: str | None = None
+    cache_hit: bool | None = None
+
+
+class PredictTestResponse(BaseModel):
+    results: list[PredictTestResultItem] = Field(default_factory=list)
+    wall_time_ms: int | None = None
+    frame_index: int | None = None
