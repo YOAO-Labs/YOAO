@@ -11,7 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import { useAuthStore } from "@/stores/authStore";
-import { useOriginalVideoPlayback } from "@/hooks/useOriginalVideoPlayback";
+import {
+  retainOriginalVideoWarmScope,
+  useOriginalVideoPlayback,
+} from "@/hooks/useOriginalVideoPlayback";
 import type {
   AnnotationResponse,
   TaskVideoFrameTimetableResponse,
@@ -422,6 +425,7 @@ const VideoWorkbenchSession = forwardRef<VideoStageControls, VideoWorkbenchProps
 
 export const VideoWorkbench = forwardRef<VideoStageControls, VideoWorkbenchProps>(
   function VideoWorkbench(props, ref) {
+    useLayoutEffect(() => retainOriginalVideoWarmScope(), []);
     const owner = useAuthStore((state) =>
       JSON.stringify([state.user?.id ?? null, state.sessionId]),
     );

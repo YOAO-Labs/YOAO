@@ -3,6 +3,7 @@ import { expect, test, type SeedAPI, type SeedData } from "../fixtures/seed";
 
 const API_BASE = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 type Prediction = { id: string; result: { class_name: string; shape_index: number }[] };
+type PredictionPage = { items: Prediction[] };
 
 async function seedCandidates(request: APIRequestContext, seed: SeedAPI, data: SeedData) {
   const { task_id: taskId } = await seed.videoTask(data.project_id);
@@ -50,7 +51,7 @@ async function seedCandidates(request: APIRequestContext, seed: SeedAPI, data: S
     headers,
   });
   expect(predictionsResponse.ok()).toBe(true);
-  const predictions = (await predictionsResponse.json()) as Prediction[];
+  const { items: predictions } = (await predictionsResponse.json()) as PredictionPage;
   const candidates = labels.map((label) => {
     const prediction = predictions.find((p) =>
       p.result.some((shape) => shape.class_name === label),
@@ -98,9 +99,7 @@ test("A/D 按持久结果在当前帧前进，失败可重试，真实 422 补�
   const firstRow = page.getByTestId(`box-list-item-${first.id}`);
   await firstRow.click();
   await expect(predictionCard(page)).toContainText(first.cls);
-  const batchSelect = page
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: /全部批次/ }) });
+  const batchSelect = page.getByRole("button", { name: /^任务批次筛选：全部批次/ });
   await batchSelect.press("a");
   await batchSelect.press("d");
   await expect(predictionCard(page)).toContainText(first.cls);

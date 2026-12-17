@@ -1,6 +1,5 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { test, expect, type SeedAPI } from "../fixtures/seed";
-import { rangeValueForFrame } from "../helpers/video-timeline-seek";
 
 const API = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const source = (page: Page) => page.getByTestId("video-konva-source");
@@ -40,10 +39,11 @@ async function polygonDraft(page: Page) {
     await page.getByTestId("tool-dock-more").click();
     await page.getByTestId("tool-overflow-item-polygon").click();
   }
-  for (const [x, y] of [
+  const vertices: Array<[number, number]> = [
     [0.4, 0.4],
     [0.55, 0.4],
-  ]) {
+  ];
+  for (const [index, [x, y]] of vertices.entries()) {
     const bounds = await stage(page).evaluate((node) => {
       const rect = node.getBoundingClientRect();
       return {
@@ -54,9 +54,9 @@ async function polygonDraft(page: Page) {
       };
     });
     await page.mouse.click(bounds.x + bounds.w * x, bounds.y + bounds.h * y);
-    await page.waitForTimeout(450);
+    await expect(stage(page)).toHaveAttribute("data-video-draft-point-count", String(index + 1));
+    if (index < vertices.length - 1) await page.waitForTimeout(450);
   }
-  await expect(stage(page)).toHaveAttribute("data-video-draft-point-count", "2");
 }
 
 test.describe("verified original native video", () => {

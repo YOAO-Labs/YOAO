@@ -91,6 +91,7 @@ export interface PlaybackCommands {
   play(): void;
   pause(): void;
   seek(frame: FrameIndex): void;
+  seekIssueFrame?(frame: FrameIndex): void;
   step(delta: number): void;
   seekKeyframe(direction: 1 | -1): void;
   setRate(rate: number): void;

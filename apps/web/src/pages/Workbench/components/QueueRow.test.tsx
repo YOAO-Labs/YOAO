@@ -97,7 +97,11 @@ describe("QueueText", () => {
     }) as unknown as typeof document.createRange;
 
     const { container } = render(<QueueText text="e2e-lidar-b479a3-1.pcd" />);
-    expect(screen.getByText("e2e-lidar-b479a3-1.pcd")).toHaveClass("opacity-0");
+    const source = screen.getByText("e2e-lidar-b479a3-1.pcd");
+    expect(source).toHaveClass("opacity-0");
+    expect(source).toHaveClass("min-w-0");
+    expect(source).toHaveClass("overflow-hidden");
+    expect(source).not.toHaveClass("shrink-0");
     const overlay = container.querySelector('span[aria-hidden="true"].absolute.inset-x-0.top-0');
     expect(overlay).not.toBeNull();
     expect(overlay).toHaveClass("pointer-events-none");
