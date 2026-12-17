@@ -242,7 +242,7 @@ export function ConnectorAllowlistSettings({
             <FieldGroup className="gap-3">
               <Field data-invalid={draftError ? true : undefined}>
                 <FieldLabel htmlFor="connector-allowlist-entry">添加主机条目</FieldLabel>
-                <form className="flex items-start gap-2" onSubmit={addEntry}>
+                <form className="flex max-w-xl items-start gap-2" onSubmit={addEntry}>
                   <Input
                     id="connector-allowlist-entry"
                     value={draft}

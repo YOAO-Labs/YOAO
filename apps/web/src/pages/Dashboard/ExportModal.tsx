@@ -21,8 +21,12 @@ import { tasksApi } from "@/api/tasks";
 import { videoTrackerApi, type VideoSegment } from "@/api/videoTracker";
 import type { TaskResponse } from "@/types";
 import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { NativeSelect } from "@/components/ui/NativeSelect";
+import { Input } from "@/components/shadcn/ui/input";
 import { useToastStore } from "@/components/ui/Toast";
+import { cn } from "@/lib/utils";
 import {
   SchemaForm,
   deriveDefaults,
@@ -37,12 +41,6 @@ const OPTION_BUTTON_IDLE_CLASS =
   "cursor-pointer border-border bg-card hover:border-border-strong hover:bg-accent";
 const OPTION_BUTTON_ACTIVE_CLASS = "cursor-pointer border-strong bg-selected font-semibold";
 const OPTION_LABEL_CLASS = "font-semibold text-inherit";
-const SELECT_CONTROL_CLASS =
-  "h-(--sc-ctrl-h-md) rounded-sm border border-border bg-card px-(--sc-ctrl-px-sm) text-xs leading-none text-foreground";
-
-function cn(...xs: Array<string | false | null | undefined>): string {
-  return xs.filter(Boolean).join(" ");
-}
 
 interface TargetOption {
   value: ExportTarget;
@@ -113,20 +111,14 @@ export function ExportModal({
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   return (
-    <Modal
+    <ExportForm
       open={open}
-      title="导出标注数据"
-      width={520}
-      onClose={onClose}
+      projectId={projectId}
+      projectDataType={projectDataType}
       returnFocusRef={returnFocusRef}
-    >
-      <ExportForm
-        projectId={projectId}
-        projectDataType={projectDataType}
-        onDone={onClose}
-        onCancel={onClose}
-      />
-    </Modal>
+      onDone={onClose}
+      onCancel={onClose}
+    />
   );
 }
 
@@ -171,13 +163,17 @@ function CheckCard({
 }
 
 function ExportForm({
+  open,
   projectId,
   projectDataType,
+  returnFocusRef,
   onDone,
   onCancel,
 }: {
+  open: boolean;
   projectId: string;
   projectDataType?: string;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -186,6 +182,7 @@ function ExportForm({
   const formatsQuery = useQuery({
     queryKey: ["projects", projectId, "formats", "export"],
     queryFn: () => maskFormatsApi.list(projectId, { direction: "export" }),
+    enabled: open,
   });
   const visibleFormats = useMemo(
     () =>
@@ -599,450 +596,463 @@ function ExportForm({
     }
   };
 
+  const submitDisabled =
+    busy ||
+    targets.length === 0 ||
+    !scopeValid ||
+    hasMissingRequiredOptions ||
+    preflight?.loss_class === "unsupported" ||
+    (needsLidarCameraRole && !kittiCameraRole) ||
+    (needsLidarPreflight && (lidarPreflightLoading || !lidarPreflight?.ready));
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
-        <div className="text-xs font-semibold text-foreground">导出目标（可多选）</div>
+    <Modal
+      open={open}
+      title="导出标注数据"
+      width={640}
+      onClose={onCancel}
+      returnFocusRef={returnFocusRef}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="default" onClick={onCancel}>
+            取消
+          </Button>
+          <Button type="button" variant="primary" disabled={submitDisabled} onClick={handleExport}>
+            {busy
+              ? "检查中…"
+              : preflight?.loss_class === "lossy" && !lossyConfirmed
+                ? "确认格式损失"
+                : "开始导出"}
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          {formatsQuery.isLoading && (
-            <div className="text-xs text-muted-foreground">正在加载导出格式…</div>
-          )}
-          {formatsQuery.isError && (
-            <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
-          )}
-          {!formatsQuery.isLoading &&
-            !formatsQuery.isError &&
-            displayEntries.map((entry) =>
-              entry.kind === "single" ? (
-                <CheckCard
-                  key={entry.value}
-                  option={entry}
-                  active={targets.includes(entry.value)}
-                  onToggle={() => toggleTarget(entry.value)}
-                />
-              ) : (
-                <Collapsible
-                  key={entry.group}
-                  open={Boolean(expandedGroups[entry.group])}
-                  onOpenChange={(nextOpen) =>
-                    setExpandedGroups((prev) => ({ ...prev, [entry.group]: nextOpen }))
-                  }
-                >
-                  <CollapsibleTrigger className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted">
-                    <Icon name={expandedGroups[entry.group] ? "chevDown" : "chevRight"} size={14} />
-                    <span className={OPTION_LABEL_CLASS}>{entry.label}</span>
-                    {(() => {
-                      const n = entry.members.filter((m) => targets.includes(m.value)).length;
-                      return n > 0 ? (
-                        <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold leading-none text-secondary-foreground">
-                          {n}/{entry.members.length}
-                        </span>
-                      ) : null;
-                    })()}
-                    {entry.description && (
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {entry.description}
-                      </span>
-                    )}
-                  </CollapsibleTrigger>
-                  <CollapsiblePanel className="flex flex-col gap-1.5 pl-4">
-                    {entry.members.map((member) => (
-                      <CheckCard
-                        key={member.value}
-                        option={member}
-                        active={targets.includes(member.value)}
-                        onToggle={() => toggleTarget(member.value)}
-                      />
-                    ))}
-                  </CollapsiblePanel>
-                </Collapsible>
-              ),
+          <div className="text-xs font-semibold text-foreground">导出目标（可多选）</div>
+          <div className="flex flex-col gap-2">
+            {formatsQuery.isLoading && (
+              <div className="text-xs text-muted-foreground">正在加载导出格式…</div>
             )}
-        </div>
-        <div className="text-xs leading-snug text-muted-foreground">
-          {targets.length === 0 ? (
-            <span className="text-status-caution">请至少选择一个导出目标</span>
-          ) : targets.length === 1 ? (
-            "将导出 1 个目标，产出单个压缩包。"
-          ) : (
-            `已选 ${targets.length} 个目标 → 打包为 1 个 zip（各目标分子目录）。`
-          )}
-        </div>
-      </div>
-
-      {(needsLidarPreflight || needsLidarCameraRole) && (
-        <section className="flex flex-col gap-2 border-t border-border pt-3">
-          {needsLidarCameraRole && (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="kitti-camera-role" className="text-xs font-semibold text-foreground">
-                KITTI 投影相机
-              </label>
-              <select
-                id="kitti-camera-role"
-                aria-describedby="kitti-camera-role-hint"
-                value={kittiCameraRole}
-                onChange={(event) => setKittiCameraRole(event.target.value)}
-                className={SELECT_CONTROL_CLASS}
-              >
-                <option value="" disabled hidden>
-                  请选择相机通道
-                </option>
-                {kittiCameraRole && !lidarPreflight?.camera_roles.includes(kittiCameraRole) && (
-                  <option value={kittiCameraRole} disabled hidden>
-                    已选相机通道（正在核对可用状态）
-                  </option>
-                )}
-                {(lidarPreflight?.camera_roles ?? []).map((role) => (
-                  <option key={role} value={role}>
-                    {role.replace(/^camera_/, "")}
-                  </option>
-                ))}
-              </select>
-              <p
-                id="kitti-camera-role-hint"
-                className="text-xs leading-relaxed text-muted-foreground"
-              >
-                选择用于 3D 框投影到图像平面的相机通道。
-              </p>
-            </div>
-          )}
-          {needsLidarPreflight && lidarPreflightLoading && (
-            <div className="text-xs text-muted-foreground">正在核对全部点云帧…</div>
-          )}
-          {needsLidarPreflight && lidarPreflight && !lidarPreflightLoading && (
-            <div
-              className={cn(
-                "flex flex-col gap-1.5 rounded-sm border px-2.5 py-2 text-xs",
-                lidarPreflight.ready
-                  ? "border-status-positive/40 bg-status-positive-soft"
-                  : "border-status-danger/40 bg-status-danger-soft",
-              )}
-              data-testid="lidar-export-preflight"
-            >
-              <div className="font-semibold text-foreground">
-                {lidarPreflight.ready
-                  ? `预检通过 · ${lidarPreflight.checked_tasks} 帧`
-                  : `预检阻止 · ${lidarPreflight.issue_count} 个问题`}
-              </div>
-              {lidarPreflight.issues.slice(0, 8).map((issue, index) => (
-                <div
-                  key={`${issue.code}-${issue.task_id ?? "global"}-${index}`}
-                  className="text-muted-foreground"
-                >
-                  <code className="font-mono text-foreground">{issue.code}</code>
-                  {issue.task_display_id || issue.frame_key
-                    ? ` · ${issue.task_display_id ?? issue.frame_key}`
-                    : ""}
-                  {` · ${issue.message}`}
-                </div>
-              ))}
-              {(lidarPreflight.issue_count > 8 || lidarPreflight.issues_truncated) && (
-                <div className="text-muted-foreground">
-                  仅显示前 8 项；预检共发现 {lidarPreflight.issue_count} 项。
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {isVideoProject && (
-        <section className="flex flex-col gap-2 border-t border-border pt-3">
-          <label htmlFor="video-export-scope" className="text-xs font-semibold text-foreground">
-            导出范围
-          </label>
-          <select
-            id="video-export-scope"
-            value={scopeMode}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (next === "project" || next === "task") setScopeMode(next);
-            }}
-            className={SELECT_CONTROL_CLASS}
-          >
-            <option value="project">整个项目</option>
-            <option value="task">单个视频范围</option>
-          </select>
-          {scopeMode === "task" && (
-            <div className="flex flex-col gap-2" data-testid="video-export-range-fields">
-              <FilterCombobox
-                mode="async"
-                label="视频任务"
-                placeholder={videoTasks.length === 0 ? "暂无视频任务" : "搜索并选择视频任务"}
-                options={filteredVideoTaskOptions}
-                value={selectedTaskId || null}
-                clearable={false}
-                disabled={videoTasks.length === 0}
-                search={taskSearch}
-                onSearchChange={setTaskSearch}
-                loading={tasksLoading}
-                loadingMore={loadingMoreTasks}
-                hasMore={Boolean(taskCursor)}
-                onLoadMore={() => void loadMoreTasks()}
-                loadMoreLabel="加载更多视频"
-                onValueChange={(next) => {
-                  if (!next) return;
-                  setSelectedTaskId(next);
-                  setSegments([]);
-                  setStartSegmentId("");
-                  setEndSegmentId("");
-                  setFrameTo("");
-                }}
-                className="w-full"
-              />
-              <label htmlFor="video-export-range-kind" className="text-xs text-muted-foreground">
-                范围方式
-              </label>
-              <select
-                id="video-export-range-kind"
-                value={rangeKind}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (next === "segments" || next === "frames") setRangeKind(next);
-                }}
-                className={SELECT_CONTROL_CLASS}
-              >
-                <option value="segments">按 Segment</option>
-                <option value="frames">按帧区间</option>
-              </select>
-              {rangeKind === "segments" ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                    起始 Segment
-                    <select
-                      aria-label="起始 Segment"
-                      value={startSegmentId}
-                      onChange={(event) => setStartSegmentId(event.target.value)}
-                      className={SELECT_CONTROL_CLASS}
-                    >
-                      {segments.map((segment) => (
-                        <option key={segment.id} value={segment.id}>
-                          #{segment.segment_index + 1} · {segment.start_frame}–{segment.end_frame}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                    结束 Segment
-                    <select
-                      aria-label="结束 Segment"
-                      value={endSegmentId}
-                      onChange={(event) => setEndSegmentId(event.target.value)}
-                      className={SELECT_CONTROL_CLASS}
-                    >
-                      {segments.map((segment) => (
-                        <option key={segment.id} value={segment.id}>
-                          #{segment.segment_index + 1} · {segment.start_frame}–{segment.end_frame}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                    起始帧
-                    <input
-                      aria-label="起始帧"
-                      type="number"
-                      min={0}
-                      max={maxFrame >= 0 ? maxFrame : undefined}
-                      value={frameFrom}
-                      onChange={(event) => setFrameFrom(event.target.value)}
-                      className={SELECT_CONTROL_CLASS}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                    结束帧
-                    <input
-                      aria-label="结束帧"
-                      type="number"
-                      min={0}
-                      max={maxFrame >= 0 ? maxFrame : undefined}
-                      value={frameTo}
-                      onChange={(event) => setFrameTo(event.target.value)}
-                      className={SELECT_CONTROL_CLASS}
-                    />
-                  </label>
-                </div>
-              )}
-              {scopeError && <div className="text-xs text-status-danger">{scopeError}</div>}
-              {!scopeLoading && !scopeError && !scopeValid && (
-                <div className="text-xs text-status-caution">请选择有效的连续范围</div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {showFrameMode && (
-        <section className="flex flex-col gap-2 border-t border-border pt-3">
-          <div id="export-frame-mode-label" className="text-xs font-semibold text-foreground">
-            帧模式（单选）
-          </div>
-          <RadioGroup
-            aria-labelledby="export-frame-mode-label"
-            value={videoFrameMode}
-            onValueChange={(next) => {
-              if (next === "keyframes" || next === "all_frames") setVideoFrameMode(next);
-            }}
-            className="grid grid-cols-2 gap-2"
-          >
-            {FRAME_MODES.map((item) => {
-              const on = videoFrameMode === item.value;
-              return (
-                <label
-                  key={item.value}
-                  className={cn(
-                    OPTION_BUTTON_CLASS,
-                    on ? OPTION_BUTTON_ACTIVE_CLASS : OPTION_BUTTON_IDLE_CLASS,
-                  )}
-                >
-                  <Radio
-                    value={item.value}
-                    className="mt-px flex size-4 flex-shrink-0 items-center justify-center rounded-full border-[1.5px] border-border bg-card data-checked:border-[4px] data-checked:border-primary"
+            {formatsQuery.isError && (
+              <div className="text-xs text-status-danger">导出格式列表加载失败，请稍后重试。</div>
+            )}
+            {!formatsQuery.isLoading &&
+              !formatsQuery.isError &&
+              displayEntries.map((entry) =>
+                entry.kind === "single" ? (
+                  <CheckCard
+                    key={entry.value}
+                    option={entry}
+                    active={targets.includes(entry.value)}
+                    onToggle={() => toggleTarget(entry.value)}
+                  />
+                ) : (
+                  <Collapsible
+                    key={entry.group}
+                    open={Boolean(expandedGroups[entry.group])}
+                    onOpenChange={(nextOpen) =>
+                      setExpandedGroups((prev) => ({ ...prev, [entry.group]: nextOpen }))
+                    }
                   >
-                    <RadioIndicator />
-                  </Radio>
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <span className={OPTION_LABEL_CLASS}>{item.label}</span>
-                    <span className="text-xs font-normal text-muted-foreground">
-                      {item.description}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
-          </RadioGroup>
-        </section>
-      )}
-
-      {formatsWithOptions.map(({ format, schema }) => (
-        <section
-          key={format.format_id}
-          data-testid={`export-format-options-${format.format_id}`}
-          className="flex flex-col gap-2 border-t border-border pt-3"
-        >
-          <div className="text-xs font-semibold text-foreground">{format.label} 选项</div>
-          <SchemaForm
-            schema={schema}
-            value={formatOptionsById[format.format_id] ?? deriveDefaults(schema)}
-            onChange={(next) =>
-              setFormatOptionsById((prev) => ({ ...prev, [format.format_id]: next }))
-            }
-            disabled={busy}
-          />
-        </section>
-      ))}
-
-      <section className="flex flex-col gap-1.5 border-t border-border pt-3">
-        <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-          <input
-            type="checkbox"
-            checked={includeAttributes}
-            onChange={(e) => setIncludeAttributes(e.target.checked)}
-            className="cursor-pointer"
-          />
-          <span className="text-foreground">包含属性数据</span>
-        </label>
-        <div className="text-xs leading-snug text-muted-foreground">
-          {includeAttributes
-            ? "导出包将包含每个标注的 attributes 字段。"
-            : "不包含属性，兼容旧格式。"}
-        </div>
-        <div className="text-xs leading-snug text-muted-foreground">
-          仅对 COCO / YOLO / Video JSON / LiDAR 标准格式生效；原生 JSON 始终包含，MOT 无此字段。
-        </div>
-      </section>
-
-      {preflight && (
-        <div
-          className={cn(
-            "flex flex-col gap-2 rounded-md border px-3 py-2.5 text-xs",
-            preflight.loss_class === "unsupported"
-              ? "border-status-danger/40 bg-status-danger-soft"
-              : preflight.loss_class === "lossy"
-                ? "border-status-caution/40 bg-status-caution-soft"
-                : "border-status-positive/40 bg-status-positive-soft",
-          )}
-          data-testid="mask-format-preflight"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="font-semibold text-foreground">
-              {preflight.loss_class === "lossless"
-                ? "预检通过 · 无损"
-                : preflight.loss_class === "lossy"
-                  ? "预检通过 · 有损"
-                  : "预检阻止 · 不支持"}
-            </span>
-            <span className="tabular-nums text-muted-foreground">
-              {preflight.estimated_objects} 对象 · {preflight.estimated_files} 文件
-            </span>
-          </div>
-          {(preflight.losses.length > 0 ||
-            preflight.plans.some((plan) =>
-              plan.items.some((item) => item.warnings.length > 0),
-            )) && (
-            <div className="flex flex-col gap-1 text-muted-foreground">
-              {preflight.losses.map((loss, index) => (
-                <div key={`${loss.code}-${index}`}>
-                  <code className="font-mono text-foreground">{loss.code}</code> · {loss.message}
-                </div>
-              ))}
-              {preflight.plans.flatMap((plan) =>
-                plan.items.flatMap((item) =>
-                  item.warnings.map((warning, index) => (
-                    <div key={`${item.item_id}-${warning.code}-${index}`}>
-                      <code className="font-mono text-foreground">{warning.code}</code> ·{" "}
-                      {warning.message}
-                    </div>
-                  )),
+                    <CollapsibleTrigger className="flex w-full cursor-pointer appearance-none items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left text-xs text-foreground hover:bg-muted">
+                      <Icon
+                        name={expandedGroups[entry.group] ? "chevDown" : "chevRight"}
+                        size={14}
+                      />
+                      <span className={OPTION_LABEL_CLASS}>{entry.label}</span>
+                      {(() => {
+                        const n = entry.members.filter((m) => targets.includes(m.value)).length;
+                        return n > 0 ? (
+                          <span className="rounded-full bg-secondary px-1.5 py-px text-xs font-semibold leading-none text-secondary-foreground">
+                            {n}/{entry.members.length}
+                          </span>
+                        ) : null;
+                      })()}
+                      {entry.description && (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {entry.description}
+                        </span>
+                      )}
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel className="flex flex-col gap-1.5 pl-4">
+                      {entry.members.map((member) => (
+                        <CheckCard
+                          key={member.value}
+                          option={member}
+                          active={targets.includes(member.value)}
+                          onToggle={() => toggleTarget(member.value)}
+                        />
+                      ))}
+                    </CollapsiblePanel>
+                  </Collapsible>
                 ),
               )}
-            </div>
-          )}
-          {preflight.loss_class === "lossy" && (
-            <label className="flex cursor-pointer items-center gap-2 text-foreground">
-              <input
-                type="checkbox"
-                checked={lossyConfirmed}
-                onChange={(event) => setLossyConfirmed(event.target.checked)}
-              />
-              我已了解以上格式损失，继续导出
-            </label>
-          )}
+          </div>
+          <div className="text-xs leading-snug text-muted-foreground">
+            {targets.length === 0 ? (
+              <span className="text-status-caution">请至少选择一个导出目标</span>
+            ) : targets.length === 1 ? (
+              "将导出 1 个目标，产出单个压缩包。"
+            ) : (
+              `已选 ${targets.length} 个目标 → 打包为 1 个 zip（各目标分子目录）。`
+            )}
+          </div>
         </div>
-      )}
 
-      <div className="flex justify-end gap-2 pt-1">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="h-(--sc-ctrl-h-md) cursor-pointer appearance-none rounded-sm border border-border bg-card px-(--sc-ctrl-px-md) text-xs font-semibold leading-none text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          disabled={
-            busy ||
-            targets.length === 0 ||
-            !scopeValid ||
-            hasMissingRequiredOptions ||
-            preflight?.loss_class === "unsupported" ||
-            (needsLidarCameraRole && !kittiCameraRole) ||
-            (needsLidarPreflight && (lidarPreflightLoading || !lidarPreflight?.ready))
-          }
-          onClick={handleExport}
-          className="h-(--sc-ctrl-h-md) cursor-pointer appearance-none rounded-sm border border-primary bg-primary px-(--sc-ctrl-px-md) text-xs font-semibold leading-none text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-wait disabled:opacity-60"
-        >
-          {busy
-            ? "检查中…"
-            : preflight?.loss_class === "lossy" && !lossyConfirmed
-              ? "确认格式损失"
-              : "开始导出"}
-        </button>
+        {(needsLidarPreflight || needsLidarCameraRole) && (
+          <section className="flex flex-col gap-2 border-t border-border pt-3">
+            {needsLidarCameraRole && (
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="kitti-camera-role"
+                  className="text-xs font-semibold text-foreground"
+                >
+                  KITTI 投影相机
+                </label>
+                <NativeSelect
+                  id="kitti-camera-role"
+                  size="md"
+                  wrapperClassName="w-full"
+                  aria-describedby="kitti-camera-role-hint"
+                  value={kittiCameraRole}
+                  onChange={(event) => setKittiCameraRole(event.target.value)}
+                >
+                  <option value="" disabled hidden>
+                    请选择相机通道
+                  </option>
+                  {kittiCameraRole && !lidarPreflight?.camera_roles.includes(kittiCameraRole) && (
+                    <option value={kittiCameraRole} disabled hidden>
+                      已选相机通道（正在核对可用状态）
+                    </option>
+                  )}
+                  {(lidarPreflight?.camera_roles ?? []).map((role) => (
+                    <option key={role} value={role}>
+                      {role.replace(/^camera_/, "")}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <p
+                  id="kitti-camera-role-hint"
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
+                  选择用于 3D 框投影到图像平面的相机通道。
+                </p>
+              </div>
+            )}
+            {needsLidarPreflight && lidarPreflightLoading && (
+              <div className="text-xs text-muted-foreground">正在核对全部点云帧…</div>
+            )}
+            {needsLidarPreflight && lidarPreflight && !lidarPreflightLoading && (
+              <div
+                className={cn(
+                  "flex flex-col gap-1.5 rounded-sm border px-2.5 py-2 text-xs",
+                  lidarPreflight.ready
+                    ? "border-status-positive/40 bg-status-positive-soft"
+                    : "border-status-danger/40 bg-status-danger-soft",
+                )}
+                data-testid="lidar-export-preflight"
+              >
+                <div className="font-semibold text-foreground">
+                  {lidarPreflight.ready
+                    ? `预检通过 · ${lidarPreflight.checked_tasks} 帧`
+                    : `预检阻止 · ${lidarPreflight.issue_count} 个问题`}
+                </div>
+                {lidarPreflight.issues.slice(0, 8).map((issue, index) => (
+                  <div
+                    key={`${issue.code}-${issue.task_id ?? "global"}-${index}`}
+                    className="text-muted-foreground"
+                  >
+                    <code className="font-mono text-foreground">{issue.code}</code>
+                    {issue.task_display_id || issue.frame_key
+                      ? ` · ${issue.task_display_id ?? issue.frame_key}`
+                      : ""}
+                    {` · ${issue.message}`}
+                  </div>
+                ))}
+                {(lidarPreflight.issue_count > 8 || lidarPreflight.issues_truncated) && (
+                  <div className="text-muted-foreground">
+                    仅显示前 8 项；预检共发现 {lidarPreflight.issue_count} 项。
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {isVideoProject && (
+          <section className="flex flex-col gap-2 border-t border-border pt-3">
+            <label htmlFor="video-export-scope" className="text-xs font-semibold text-foreground">
+              导出范围
+            </label>
+            <NativeSelect
+              id="video-export-scope"
+              size="md"
+              wrapperClassName="w-full"
+              value={scopeMode}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next === "project" || next === "task") setScopeMode(next);
+              }}
+            >
+              <option value="project">整个项目</option>
+              <option value="task">单个视频范围</option>
+            </NativeSelect>
+            {scopeMode === "task" && (
+              <div className="flex flex-col gap-2" data-testid="video-export-range-fields">
+                <FilterCombobox
+                  mode="async"
+                  label="视频任务"
+                  placeholder={videoTasks.length === 0 ? "暂无视频任务" : "搜索并选择视频任务"}
+                  options={filteredVideoTaskOptions}
+                  value={selectedTaskId || null}
+                  clearable={false}
+                  disabled={videoTasks.length === 0}
+                  search={taskSearch}
+                  onSearchChange={setTaskSearch}
+                  loading={tasksLoading}
+                  loadingMore={loadingMoreTasks}
+                  hasMore={Boolean(taskCursor)}
+                  onLoadMore={() => void loadMoreTasks()}
+                  loadMoreLabel="加载更多视频"
+                  onValueChange={(next) => {
+                    if (!next) return;
+                    setSelectedTaskId(next);
+                    setSegments([]);
+                    setStartSegmentId("");
+                    setEndSegmentId("");
+                    setFrameTo("");
+                  }}
+                  className="w-full"
+                />
+                <label htmlFor="video-export-range-kind" className="text-xs text-muted-foreground">
+                  范围方式
+                </label>
+                <NativeSelect
+                  id="video-export-range-kind"
+                  size="md"
+                  wrapperClassName="w-full"
+                  value={rangeKind}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (next === "segments" || next === "frames") setRangeKind(next);
+                  }}
+                >
+                  <option value="segments">按 Segment</option>
+                  <option value="frames">按帧区间</option>
+                </NativeSelect>
+                {rangeKind === "segments" ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      起始 Segment
+                      <NativeSelect
+                        size="md"
+                        wrapperClassName="w-full"
+                        aria-label="起始 Segment"
+                        value={startSegmentId}
+                        onChange={(event) => setStartSegmentId(event.target.value)}
+                      >
+                        {segments.map((segment) => (
+                          <option key={segment.id} value={segment.id}>
+                            #{segment.segment_index + 1} · {segment.start_frame}–{segment.end_frame}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      结束 Segment
+                      <NativeSelect
+                        size="md"
+                        wrapperClassName="w-full"
+                        aria-label="结束 Segment"
+                        value={endSegmentId}
+                        onChange={(event) => setEndSegmentId(event.target.value)}
+                      >
+                        {segments.map((segment) => (
+                          <option key={segment.id} value={segment.id}>
+                            #{segment.segment_index + 1} · {segment.start_frame}–{segment.end_frame}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </label>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      起始帧
+                      <Input
+                        aria-label="起始帧"
+                        type="number"
+                        min={0}
+                        max={maxFrame >= 0 ? maxFrame : undefined}
+                        value={frameFrom}
+                        onChange={(event) => setFrameFrom(event.target.value)}
+                        className="tabular-nums"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      结束帧
+                      <Input
+                        aria-label="结束帧"
+                        type="number"
+                        min={0}
+                        max={maxFrame >= 0 ? maxFrame : undefined}
+                        value={frameTo}
+                        onChange={(event) => setFrameTo(event.target.value)}
+                        className="tabular-nums"
+                      />
+                    </label>
+                  </div>
+                )}
+                {scopeError && <div className="text-xs text-status-danger">{scopeError}</div>}
+                {!scopeLoading && !scopeError && !scopeValid && (
+                  <div className="text-xs text-status-caution">请选择有效的连续范围</div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {showFrameMode && (
+          <section className="flex flex-col gap-2 border-t border-border pt-3">
+            <div id="export-frame-mode-label" className="text-xs font-semibold text-foreground">
+              帧模式（单选）
+            </div>
+            <RadioGroup
+              aria-labelledby="export-frame-mode-label"
+              value={videoFrameMode}
+              onValueChange={(next) => {
+                if (next === "keyframes" || next === "all_frames") setVideoFrameMode(next);
+              }}
+              className="grid grid-cols-2 gap-2"
+            >
+              {FRAME_MODES.map((item) => {
+                const on = videoFrameMode === item.value;
+                return (
+                  <label
+                    key={item.value}
+                    className={cn(
+                      OPTION_BUTTON_CLASS,
+                      on ? OPTION_BUTTON_ACTIVE_CLASS : OPTION_BUTTON_IDLE_CLASS,
+                    )}
+                  >
+                    <Radio
+                      value={item.value}
+                      className="mt-px flex size-4 flex-shrink-0 items-center justify-center rounded-full border-[1.5px] border-border bg-card data-checked:border-[4px] data-checked:border-primary"
+                    >
+                      <RadioIndicator />
+                    </Radio>
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <span className={OPTION_LABEL_CLASS}>{item.label}</span>
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {item.description}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </RadioGroup>
+          </section>
+        )}
+
+        {formatsWithOptions.map(({ format, schema }) => (
+          <section
+            key={format.format_id}
+            data-testid={`export-format-options-${format.format_id}`}
+            className="flex flex-col gap-2 border-t border-border pt-3"
+          >
+            <div className="text-xs font-semibold text-foreground">{format.label} 选项</div>
+            <SchemaForm
+              schema={schema}
+              value={formatOptionsById[format.format_id] ?? deriveDefaults(schema)}
+              onChange={(next) =>
+                setFormatOptionsById((prev) => ({ ...prev, [format.format_id]: next }))
+              }
+              disabled={busy}
+              columns={2}
+            />
+          </section>
+        ))}
+
+        <section className="flex flex-col gap-1.5 border-t border-border pt-3">
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs">
+            <input
+              type="checkbox"
+              checked={includeAttributes}
+              onChange={(e) => setIncludeAttributes(e.target.checked)}
+              className="cursor-pointer"
+            />
+            <span className="text-foreground">包含属性数据</span>
+          </label>
+          <div className="text-xs leading-snug text-muted-foreground">
+            {includeAttributes
+              ? "导出包将包含每个标注的 attributes 字段。"
+              : "不包含属性，兼容旧格式。"}
+          </div>
+          <div className="text-xs leading-snug text-muted-foreground">
+            仅对 COCO / YOLO / Video JSON / LiDAR 标准格式生效；原生 JSON 始终包含，MOT 无此字段。
+          </div>
+        </section>
+
+        {preflight && (
+          <div
+            className={cn(
+              "flex flex-col gap-2 rounded-md border px-3 py-2.5 text-xs",
+              preflight.loss_class === "unsupported"
+                ? "border-status-danger/40 bg-status-danger-soft"
+                : preflight.loss_class === "lossy"
+                  ? "border-status-caution/40 bg-status-caution-soft"
+                  : "border-status-positive/40 bg-status-positive-soft",
+            )}
+            data-testid="mask-format-preflight"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-semibold text-foreground">
+                {preflight.loss_class === "lossless"
+                  ? "预检通过 · 无损"
+                  : preflight.loss_class === "lossy"
+                    ? "预检通过 · 有损"
+                    : "预检阻止 · 不支持"}
+              </span>
+              <span className="tabular-nums text-muted-foreground">
+                {preflight.estimated_objects} 对象 · {preflight.estimated_files} 文件
+              </span>
+            </div>
+            {(preflight.losses.length > 0 ||
+              preflight.plans.some((plan) =>
+                plan.items.some((item) => item.warnings.length > 0),
+              )) && (
+              <div className="flex flex-col gap-1 text-muted-foreground">
+                {preflight.losses.map((loss, index) => (
+                  <div key={`${loss.code}-${index}`}>
+                    <code className="font-mono text-foreground">{loss.code}</code> · {loss.message}
+                  </div>
+                ))}
+                {preflight.plans.flatMap((plan) =>
+                  plan.items.flatMap((item) =>
+                    item.warnings.map((warning, index) => (
+                      <div key={`${item.item_id}-${warning.code}-${index}`}>
+                        <code className="font-mono text-foreground">{warning.code}</code> ·{" "}
+                        {warning.message}
+                      </div>
+                    )),
+                  ),
+                )}
+              </div>
+            )}
+            {preflight.loss_class === "lossy" && (
+              <label className="flex cursor-pointer items-center gap-2 text-foreground">
+                <input
+                  type="checkbox"
+                  checked={lossyConfirmed}
+                  onChange={(event) => setLossyConfirmed(event.target.checked)}
+                />
+                我已了解以上格式损失，继续导出
+              </label>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

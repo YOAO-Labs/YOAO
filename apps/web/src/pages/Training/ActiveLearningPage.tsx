@@ -3,7 +3,7 @@ import { VirtualListFooter } from "@/components/ui/VirtualListFooter";
 import { VirtualListViewport } from "@/components/ui/VirtualListViewport";
 import { useVirtualInfiniteList } from "@/hooks/useVirtualInfiniteList";
 import { useMemo, useRef } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, Outlet, useParams, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Plus, Sparkles } from "lucide-react";
 import { activeLearningApi, type SelectionTask } from "@/api/activeLearning";
@@ -93,6 +93,7 @@ function RoundList({
   );
   const total = list.data?.pages[0]?.total ?? undefined;
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const createButtonRef = useRef<HTMLAnchorElement | null>(null);
   const infinite = useVirtualInfiniteList({
     itemCount: items.length,
     estimateSize: 72,
@@ -118,6 +119,7 @@ function RoundList({
         ]}
         actions={
           <Link
+            ref={createButtonRef}
             data-text-edges="end"
             className={buttonVariants({ size: "sm" })}
             to={`/projects/${projectId}/learning/active-learning/new`}
@@ -224,6 +226,7 @@ function RoundList({
           </VirtualListViewport>
         </div>
       )}
+      <Outlet context={{ createButtonRef }} />
     </Page>
   );
 }

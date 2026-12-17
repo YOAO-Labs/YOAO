@@ -72,6 +72,11 @@ export function ProjectSettingsPage() {
     section === "members" ||
     section === "datasets" ||
     section === "ml-backends";
+  const formSection =
+    section === "general" ||
+    section === "video-sampling" ||
+    section === "rendering" ||
+    section === "readiness";
   const [workbench] = projectWorkbenchEntries(project, capabilities, location);
   const WorkbenchIcon = workbench?.role === "reviewer" ? ClipboardCheck : Target;
   const statusLabel = PROJECT_STATUS_LABELS[project.status as ProjectStatus];
@@ -162,5 +167,7 @@ export function ProjectSettingsPage() {
       </section>
     </>
   );
-  return listSection ? <Page layout="fill">{content}</Page> : <Page>{content}</Page>;
+  if (listSection) return <Page layout="fill">{content}</Page>;
+  if (formSection) return <Page width="form">{content}</Page>;
+  return <Page>{content}</Page>;
 }

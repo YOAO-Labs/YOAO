@@ -1,7 +1,8 @@
-import { useState, useRef, lazy, Suspense } from "react";
+import { useState, useRef, lazy, Suspense, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { Page, PageHeader } from "@/components/layout/Page";
-import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/shadcn/ui/input";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToastStore } from "@/components/ui/Toast";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -27,16 +28,9 @@ const AvatarPickerDialog = lazy(() =>
   })),
 );
 
-const FORM_CLASS = "flex flex-col gap-3.5 p-4";
-const LABEL_CLASS = "mb-[5px] text-xs font-medium text-muted-foreground";
-const INPUT_CLASS =
-  "box-border h-(--sc-ctrl-h-md) w-full appearance-none rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-0 text-sm leading-none text-foreground focus-visible:outline-2 focus-visible:outline-ring";
-const INPUT_BUTTON_CLASS =
-  "inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground disabled:cursor-not-allowed";
-const PRIMARY_BUTTON_CLASS =
-  "inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-primary px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-primary-foreground enabled:hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60";
-const ACTIONS_END_CLASS = "flex justify-end";
-const SECTION_HEADER_CLASS = "flex items-center justify-between px-4 py-3";
+const LABEL_CLASS = "mb-1.5 block text-xs font-medium text-muted-foreground";
+const ROW_GRID_CLASS =
+  "grid grid-cols-1 items-start gap-x-8 gap-y-4 py-5 md:grid-cols-[minmax(0,1fr)_minmax(280px,420px)]";
 
 const AVATAR_ACCEPT = "image/png,image/jpeg,image/webp";
 const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
@@ -50,10 +44,44 @@ const AVATAR_DECLARED_TYPES = new Set([
 
 export function SettingsProfilePage() {
   return (
-    <Page>
+    <Page width="form">
       <PageHeader title="个人资料" description="管理个人姓名、头像、密码与登录会话。" />
       <ProfileSection />
     </Page>
+  );
+}
+
+function SplitSection({
+  title,
+  description,
+  tone = "default",
+  children,
+}: {
+  title: string;
+  description: string;
+  tone?: "default" | "danger";
+  children: ReactNode;
+}) {
+  return (
+    <section className={ROW_GRID_CLASS}>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <h2
+            className={clsx(
+              "m-0 text-sm font-semibold",
+              tone === "danger" ? "text-status-danger" : "text-foreground",
+            )}
+          >
+            {title}
+          </h2>
+          {tone === "danger" && <Icon name="warning" size={14} className="text-status-danger" />}
+        </div>
+        <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
+          {description}
+        </p>
+      </div>
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
+    </section>
   );
 }
 
@@ -105,41 +133,42 @@ function ProfileSection() {
   const requiresPasswordChange = Boolean(user.password_admin_reset_at);
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <SectionHeader title="基本资料" />
-        <div className={FORM_CLASS}>
-          <AvatarField />
-        </div>
-        <form onSubmit={submitName} className={FORM_CLASS}>
+    <div className="divide-y divide-border border-t border-border">
+      <SplitSection
+        title="基本资料"
+        description="更新头像与显示名称；邮箱、角色与数据组由管理员统一维护。"
+      >
+        <AvatarField />
+        <form onSubmit={submitName} className="flex flex-col gap-3.5 border-t border-border pt-4">
           <ReadOnly label="邮箱" value={user.email} mono />
           <ReadOnly label="角色" value={ROLE_LABELS[user.role as UserRole] ?? user.role} />
           {user.group_name && <ReadOnly label="数据组" value={user.group_name} />}
           <Field label="姓名">
-            <input
+            <Input
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={100}
-              className={INPUT_CLASS}
             />
           </Field>
           {updateProfile.isError && <ErrorBanner msg={(updateProfile.error as Error).message} />}
-          <div className={ACTIONS_END_CLASS}>
-            <button
+          <div className="flex justify-end">
+            <Button
               type="submit"
+              variant="primary"
               disabled={!name.trim() || name === user.name || updateProfile.isPending}
-              className={PRIMARY_BUTTON_CLASS}
             >
               {updateProfile.isPending ? "保存中..." : "保存"}
-            </button>
+            </Button>
           </div>
         </form>
-      </Card>
+      </SplitSection>
 
-      <Card>
-        <SectionHeader title={requiresPasswordChange ? "请先修改密码" : "修改密码"} />
-        <form onSubmit={submitPwd} className={FORM_CLASS}>
+      <SplitSection
+        title={requiresPasswordChange ? "请先修改密码" : "修改密码"}
+        description="新密码至少 8 位，需同时包含大小写字母与数字。"
+      >
+        <form onSubmit={submitPwd} className="flex flex-col gap-3.5">
           {requiresPasswordChange && (
             <div
               role="alert"
@@ -149,23 +178,21 @@ function ProfileSection() {
             </div>
           )}
           <Field label="原密码">
-            <input
+            <Input
               required
               type="password"
               value={oldPwd}
               onChange={(e) => setOldPwd(e.target.value)}
-              className={INPUT_CLASS}
             />
           </Field>
-          <Field label="新密码（至少 8 位，需含大小写字母和数字）">
-            <input
+          <Field label="新密码">
+            <Input
               required
               type="password"
               value={newPwd}
               onChange={(e) => setNewPwd(e.target.value)}
               minLength={8}
               maxLength={128}
-              className={INPUT_CLASS}
             />
             {newPwd && !passwordValid && (
               <div className="mt-1 text-xs text-status-danger">
@@ -174,39 +201,39 @@ function ProfileSection() {
             )}
           </Field>
           <Field label="再次输入新密码">
-            <input
+            <Input
               required
               type="password"
               value={newPwd2}
               onChange={(e) => setNewPwd2(e.target.value)}
-              className={clsx(INPUT_CLASS, showPasswordMismatch && "border-status-danger")}
+              aria-invalid={showPasswordMismatch || undefined}
             />
             {showPasswordMismatch && (
               <div className="mt-1 text-xs text-status-danger">两次密码不一致</div>
             )}
           </Field>
           {changePwd.isError && <ErrorBanner msg={(changePwd.error as Error).message} />}
-          <div className={ACTIONS_END_CLASS}>
-            <button
+          <div className="flex justify-end">
+            <Button
               type="submit"
+              variant="primary"
               disabled={
                 !oldPwd || !passwordValid || !newPwd2 || !passwordsMatch || changePwd.isPending
               }
-              className={PRIMARY_BUTTON_CLASS}
             >
               {changePwd.isPending ? "提交中..." : "修改密码"}
-            </button>
+            </Button>
           </div>
         </form>
-      </Card>
+      </SplitSection>
 
-      <SecuritySessionsCard />
-      <DangerZoneCard />
+      <SecuritySessionsSection />
+      <DangerZoneSection />
     </div>
   );
 }
 
-function SecuritySessionsCard() {
+function SecuritySessionsSection() {
   const logoutAllMut = useLogoutAll();
   const pushToast = useToastStore((s) => s.push);
 
@@ -220,29 +247,26 @@ function SecuritySessionsCard() {
   };
 
   return (
-    <Card>
-      <SectionHeader title="登录会话" />
-      <div className="flex flex-col gap-3 p-4">
-        <div className="text-sm text-muted-foreground">
-          退出其他设备上的登录会话，当前设备继续使用。个人 API 密钥是独立入口，不会被此操作撤销。
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            className={INPUT_BUTTON_CLASS}
-            disabled={logoutAllMut.isPending}
-            onClick={logoutOtherDevices}
-          >
-            {logoutAllMut.isPending ? "退出中..." : "退出其他设备"}
-          </button>
-          <LogoutButton />
-        </div>
+    <SplitSection
+      title="登录会话"
+      description="退出其他设备上的登录会话，当前设备继续使用。个人 API 密钥是独立入口，不会被此操作撤销。"
+    >
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+        <Button
+          type="button"
+          variant="default"
+          disabled={logoutAllMut.isPending}
+          onClick={logoutOtherDevices}
+        >
+          {logoutAllMut.isPending ? "退出中..." : "退出其他设备"}
+        </Button>
+        <LogoutButton />
       </div>
-    </Card>
+    </SplitSection>
   );
 }
 
-function DangerZoneCard() {
+function DangerZoneSection() {
   const user = useAuthStore((s) => s.user);
   const pushToast = useToastStore((s) => s.push);
   const requestMut = useRequestDeactivation();
@@ -275,118 +299,98 @@ function DangerZoneCard() {
   };
 
   return (
-    <div className="[&>*]:border [&>*]:border-status-danger">
-      <Card>
-        <div className="flex items-center justify-between border-b border-status-danger px-4 py-3">
-          <h3 className="m-0 text-sm font-semibold text-status-danger">危险区</h3>
-          <Icon name="warning" size={14} className="text-status-danger" />
-        </div>
-        <div className="flex flex-col gap-3 p-4">
-          {isPending ? (
-            <>
-              <div className="text-sm text-foreground">
-                <div className="mb-1 font-medium">注销申请已提交</div>
-                <div className="tabular-nums text-muted-foreground">
-                  提交时间：
-                  {requestedAt
-                    ? new Date(requestedAt).toLocaleString("zh-CN", { hour12: false })
-                    : "—"}
-                </div>
-                <div className="tabular-nums text-muted-foreground">
-                  生效时间：{new Date(scheduledAt!).toLocaleString("zh-CN", { hour12: false })}
-                  （届时账号自动停用）
-                </div>
+    <SplitSection
+      title="危险区"
+      description="自助申请注销账号，提交后进入 7 天冷静期，期间可随时撤销；历史标注与审计记录会保留。"
+      tone="danger"
+    >
+      <div className="flex flex-col gap-3 border-s-2 border-status-danger ps-4">
+        {isPending ? (
+          <>
+            <div className="text-sm text-foreground">
+              <div className="mb-1 font-medium">注销申请已提交</div>
+              <div className="text-muted-foreground tabular-nums">
+                提交时间：
+                {requestedAt
+                  ? new Date(requestedAt).toLocaleString("zh-CN", { hour12: false })
+                  : "—"}
               </div>
-              <div>
-                <button
-                  type="button"
-                  onClick={cancel}
-                  disabled={cancelMut.isPending}
-                  className={PRIMARY_BUTTON_CLASS}
-                >
-                  {cancelMut.isPending ? "撤销中..." : "撤销注销申请"}
-                </button>
+              <div className="text-muted-foreground tabular-nums">
+                生效时间：{new Date(scheduledAt!).toLocaleString("zh-CN", { hour12: false })}
+                （届时账号自动停用）
               </div>
-            </>
-          ) : confirmOpen ? (
-            <>
-              <div className="text-sm text-foreground">
-                注销账号后，您将无法再登录此系统；标注历史与审计记录会保留以满足合规要求。
-                <strong>提交后将进入 7 天冷静期，期间可随时撤销。</strong>
-              </div>
-              <Field label="注销原因（可选）">
-                <textarea
-                  rows={3}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={500}
-                  placeholder="如：不再使用 / 切换账号 / 隐私顾虑..."
-                  className="box-border w-full resize-y appearance-none rounded-md border border-border bg-card px-(--sc-ctrl-px-md-icon) py-1.5 text-sm text-foreground outline-none [font:inherit]"
-                />
-              </Field>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={acknowledged}
-                  onChange={(e) => setAcknowledged(e.target.checked)}
-                />
-                我已知晓 7 天冷静期 + 历史数据保留
-              </label>
-              {requestMut.isError && <ErrorBanner msg={(requestMut.error as Error).message} />}
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmOpen(false);
-                    setAcknowledged(false);
-                    setReason("");
-                  }}
-                  className="inline-flex h-(--sc-ctrl-h-md) w-auto cursor-pointer items-center justify-center rounded-md border border-border bg-card px-(--sc-ctrl-px-md) py-0 text-sm leading-none text-foreground"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={!acknowledged || requestMut.isPending}
-                  onClick={submit}
-                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border-0 bg-destructive px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-destructive-foreground enabled:hover:bg-destructive/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-                >
-                  {requestMut.isPending ? "提交中..." : "确认申请注销"}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="text-sm text-muted-foreground">
-                如不再需要本账号，可申请自助注销。提交后将进入 7 天冷静期，期间可撤销。
-              </div>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setConfirmOpen(true)}
-                  className="inline-flex h-(--sc-ctrl-h-md) cursor-pointer items-center justify-center rounded-md border border-status-danger bg-transparent px-(--sc-ctrl-px-md) py-0 text-sm leading-none font-medium text-status-danger"
-                >
-                  申请注销账号
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </Card>
-    </div>
+            </div>
+            <div>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={cancel}
+                disabled={cancelMut.isPending}
+              >
+                {cancelMut.isPending ? "撤销中..." : "撤销注销申请"}
+              </Button>
+            </div>
+          </>
+        ) : confirmOpen ? (
+          <>
+            <div className="text-sm text-foreground">
+              注销账号后，您将无法再登录此系统；标注历史与审计记录会保留以满足合规要求。
+              <strong className="font-semibold">提交后将进入 7 天冷静期，期间可随时撤销。</strong>
+            </div>
+            <Field label="注销原因（可选）">
+              <textarea
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                maxLength={500}
+                placeholder="如：不再使用 / 切换账号 / 隐私顾虑..."
+                className="box-border w-full resize-y appearance-none rounded-md border border-input bg-card px-(--sc-ctrl-px-md-icon) py-1.5 text-sm text-foreground outline-none [font:inherit] focus-visible:outline-2 focus-visible:outline-ring"
+              />
+            </Field>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(e) => setAcknowledged(e.target.checked)}
+              />
+              我已知晓 7 天冷静期 + 历史数据保留
+            </label>
+            {requestMut.isError && <ErrorBanner msg={(requestMut.error as Error).message} />}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => {
+                  setConfirmOpen(false);
+                  setAcknowledged(false);
+                  setReason("");
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={!acknowledged || requestMut.isPending}
+                onClick={submit}
+              >
+                {requestMut.isPending ? "提交中..." : "确认申请注销"}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex justify-start md:justify-end">
+            <Button type="button" variant="danger" onClick={() => setConfirmOpen(true)}>
+              申请注销账号
+            </Button>
+          </div>
+        )}
+      </div>
+    </SplitSection>
   );
 }
 
-function SectionHeader({ title, right }: { title: string; right?: React.ReactNode }) {
-  return (
-    <div className={SECTION_HEADER_CLASS}>
-      <h3 className="m-0 text-sm font-semibold">{title}</h3>
-      {right}
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
       <div className={LABEL_CLASS}>{label}</div>
@@ -404,7 +408,7 @@ function ReadOnly({
   label: string;
   value: string;
   mono?: boolean;
-  hint?: React.ReactNode;
+  hint?: ReactNode;
 }) {
   return (
     <div>
@@ -494,30 +498,33 @@ function AvatarField() {
         <UserAvatar user={user} size="lg" className="size-14 text-sm" />
         <div className="flex min-w-0 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
               type="button"
-              className={INPUT_BUTTON_CLASS}
+              size="sm"
+              variant="default"
               disabled={pending}
               onClick={() => inputRef.current?.click()}
             >
               {progress === null ? "上传图片" : `上传中 ${Math.round(progress)}%`}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className={INPUT_BUTTON_CLASS}
+              size="sm"
+              variant="default"
               disabled={pending}
               onClick={() => setPickerOpen(true)}
             >
               选择内置头像
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className={INPUT_BUTTON_CLASS}
+              size="sm"
+              variant="ghost"
               disabled={pending || !user.avatar_ref}
               onClick={restoreDefault}
             >
               恢复默认
-            </button>
+            </Button>
           </div>
           <p className="m-0 text-xs text-muted-foreground">
             PNG / JPEG / WebP，不超过 2 MB；上传后自动居中裁成方形。未设置头像时显示姓名首字母。

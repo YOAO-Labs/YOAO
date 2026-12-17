@@ -6,7 +6,14 @@ import type { DatasetItemFilters } from "@/api/datasets";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { batchesApi } from "@/api/batches";
 import { asyncJobsApi } from "@/api/asyncJobs";
@@ -35,6 +42,12 @@ import { Modal } from "@/components/ui/Modal";
 import { confirmDialog } from "@/components/ui/decisionDialog";
 import { ProjectTrainingDataVersions } from "./ProjectTrainingDataVersions";
 import { TrainingError } from "../Training/TrainingFeedback";
+import {
+  clearLearningDrawerParams,
+  LearningDetailDrawer,
+  learningDrawerUrl,
+  parseLearningDrawer,
+} from "../Training/LearningDetailDrawer";
 import { LineageOriginLink } from "../Training/LineageOriginLink";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useTrainingListFilters, trainingRecordPath } from "../Training/TrainingListControls";
@@ -123,8 +136,13 @@ export function ProjectLearningDataPage() {
 }
 
 function ProjectLearningDataContent({ projectId, scope }: { projectId: string; scope: string }) {
+  const location = useLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const drawerTarget = parseLearningDrawer(params.get("drawer"));
+  const closeDrawer = () => {
+    setParams((prev) => clearLearningDrawerParams(prev), { replace: true });
+  };
   const { owner, owns, assert } = useTrainingViewOwner(projectId, scope);
   const datasetOwner = useCallback(
     (task: "detect" | "segment", bridge?: InstanceMaskBridge): TrainingDatasetDraftOwner => ({
@@ -1209,7 +1227,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
         onFetchNextPage={fetchNextVersions}
         resetKey={`${browseTask}:${datasetSearch}:${datasetList.filters.status}:${datasetList.filters.created_from}:${datasetList.filters.created_to}`}
         onRetry={() => void versions.refetch()}
-        href={(id) => trainingRecordPath(projectId, "data", id, params)}
+        href={(id) => learningDrawerUrl(location.pathname, params, { kind: "dataset", id })}
         onAction={(kind, version) => action.mutate({ kind, version })}
         filters={datasetList.filters}
         onFilter={datasetList.update}
@@ -1849,6 +1867,7 @@ function ProjectLearningDataContent({ projectId, scope }: { projectId: string; s
           )}
         </section>
       </Modal>
+      <LearningDetailDrawer projectId={projectId} target={drawerTarget} onClose={closeDrawer} />
     </Page>
   );
 }

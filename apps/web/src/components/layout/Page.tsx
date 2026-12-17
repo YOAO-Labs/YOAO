@@ -5,14 +5,17 @@ import { cn } from "@/lib/utils";
 export type PageLayout = "flow" | "fill";
 
 const PAGE_WIDTHS = {
+  form: "max-w-[1040px]",
   standard: "max-w-[1480px]",
   wide: "max-w-[1800px]",
   full: "max-w-none",
 } as const;
 
+export type PageWidth = keyof typeof PAGE_WIDTHS;
+
 export interface PageProps extends ComponentProps<"div"> {
   layout?: PageLayout;
-  width?: keyof typeof PAGE_WIDTHS;
+  width?: PageWidth;
 }
 
 export function Page({ layout = "flow", width = "standard", className, ...rest }: PageProps) {

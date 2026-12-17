@@ -42,6 +42,10 @@
 
 - Python SDK 与 CLI 补齐推理就绪清单、GPU 账本重置与数据集媒体回填状态查询接口：`client.ml_diagnostics.inference_readiness()`（`yoao ml-diagnostics inference-readiness`）、`client.ml_diagnostics.reset_gpu_arbiter_ledger()`（`yoao ml-diagnostics reset-gpu-ledger`）以及 `client.datasets.get_backfill_media_status()`（`yoao datasets backfill-media-status`），同步更新 `packages/python-sdk/api-coverage.toml` 与离线操作目录。
 
+- 升级「执行预标」页与 `predict-test` 单任务实时试跑闭环：
+  - 后端 `POST /api/v1/projects/{project_id}/ml-backends/{backend_id}/predict-test` 新增向后兼容的可选临时配置请求体（`model_id`、`task`、`model_variants`、`params`、`prompt`、`class_filter`、`box_threshold`、`text_threshold` 与视频单帧 `frame_index`），透传未保存配置执行无副作用实时推理，并返回归一化前端渲染图形（`normalized_items`）及 `wall_time_ms`、`inference_time_ms`、`model_version`、`cache_hit` 等诊断字段。
+  - 项目「执行预标」工作区升级为左配置扁平分区加右侧 Sticky 实时试跑与执行摘要面板：支持从勾选范围随机抽样或「换一张」预览单张图片或视频首帧、一键实时试跑看框/多边形/掩码叠加、拖动置信度滑块本地即时重筛候选、在类别白名单与摘要中展示模型类别到项目类别的同名/别名命中对照与 0 命中预警，并将主操作按钮固定在右侧摘要底栏（窄屏自动吸底）。
+
 - 工作台「类别面板」支持项目负责人与超级管理员直接快捷新增类别（覆盖 2D 图像、视频、3D 点云与多模态 2D 相机画布面，支持多工具单位切换、同工具重名校验与零延迟颜色同步，无需跳出工作台或中断当前视频帧与视口状态）；同时修正类别面板 0 类别空态文案。
 
 - 优化推理插件运维与排障体验：
@@ -104,6 +108,12 @@
 ### Changed
 
 - 整理仓库根目录 Compose 文件结构：根目录仅保留三个主入口文件（`docker-compose.yml`、`docker-compose.prod.yml`、`docker-compose.lan-prod.yml`），其余 17 个模块拆分、开发覆写与实验 Compose 叠加文件统一迁入 `infra/compose/`（叠加使用无需额外参数，单独调用时从仓库根目录传入 `--project-directory .`），并同步更新后端装配清单、运维脚本、CI 路由与文档引用。
+
+- 全站宽屏表单布局、共享推理表单与在线学习导航体验升级：
+  - 全局 `<Page>` 新增 `width="form"`（`1040px`）表单宽度档位；共享参数引擎 `SchemaForm` 支持双列紧凑网格及滑块与精确数字框双向联动；`VariantSelector` 在 5 档以内支持横向 Radio Cards 直接呈现显存、分档、推荐与说明，下拉态改为简洁选项标签；`PreannotateConfigForm` 支持预设选择器内嵌至推理参数标题栏右侧并统一采用 `NativeSelect`。
+  - 「个人资料」（`/settings/profile`）、「通知偏好」（`/settings/notifications`）及项目设置表单子页（`general`、`video-sampling`、`rendering`、`readiness`）统一收敛至 `<Page width="form">` 扁平分区，消除宽屏 1400px 拉伸输入框与 672px/1480px 右侧空白断层；项目设置 `SettingsSaveBar` 在有未保存修改时自动吸底对齐表单宽度；视频帧采样 3 档升级为横向 Radio Cards。
+  - Data Manager 分派/导出/预标弹窗与项目导出弹窗统一采用固定底部动作栏 `<Modal footer>`、双列 `SchemaForm` 及工作区预标表单，减少矮屏纵向滚动。
+  - 在线学习「新建主动学习轮次」（`/learning/active-learning/new`）与「新建逐样本评估」（`/learning/evaluations/new`）升级为叠加在列表页之上的宽模态窗口加右侧摘要栏，训练模型、训练数据与血缘节点支持在列表页通过 `?drawer=` 右侧贴边 `Sheet` 抽屉连续查看且完整保留原有独立深链路由。
 
 - 升级站内通知中心为顶栏右上角统一通知抽屉：将管理端通知铃铛从左侧导航栏底部移至顶栏右侧操作区（与工作台顶栏右上角位置一致，窄屏下一键打开右侧抽屉，移除左侧汉堡菜单中的二级通知页）；容器升级为右侧贴边全高抽屉，合并原「通知 / 后台任务」双页签为单一通知流，将排队与运行中的后台任务实时进度（含 AI 预标注帧级进度、取消与查看详情）直接融入通知列表并在任务结束时与持久化通知原地去重接力，顶部整合为「全部 / 未读 / 进行中」状态分段筛选与类型筛选组合框，同时在抽屉关闭时保持零高频轮询。
 

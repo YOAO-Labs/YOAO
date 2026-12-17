@@ -2,7 +2,14 @@ import { ScrollArea } from "@/components/shadcn/ui/scroll-area";
 import { randomId } from "@/utils/id";
 import { CopyableError } from "@/components/ui/CopyableError";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck, Plus, RefreshCw } from "lucide-react";
 import {
@@ -112,6 +119,7 @@ function EvaluationContent({
   );
   const evaluationTotal = list.data?.pages[0]?.total ?? undefined;
   const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const createButtonRef = useRef<HTMLAnchorElement | null>(null);
   const listInfinite = useVirtualInfiniteList({
     itemCount: evaluationItems.length,
     estimateSize: 72,
@@ -274,6 +282,7 @@ function EvaluationContent({
           <>
             <LineageOriginLink projectId={projectId} returnTo={params.get("returnTo")} />
             <Link
+              ref={createButtonRef}
               to={`/projects/${projectId}/learning/evaluations/new`}
               data-text-edges="end"
               className={buttonVariants({ size: "sm" })}
@@ -766,6 +775,7 @@ function EvaluationContent({
           )}
         </div>
       )}
+      {!evaluationId && <Outlet context={{ createButtonRef }} />}
     </Page>
   );
 }

@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/combobox";
 
 import { Button } from "@/components/ui/Button";
+import type { ClassMatchEntry } from "./PreannotateClassMappingSummary";
 import styles from "./ProjectDetailPanel.module.css";
 
 const MAX_SUGGESTIONS = 8;
@@ -24,9 +25,17 @@ interface Props {
   onChange: (next: Set<number>) => void;
   onWarm?: () => void;
   warming?: boolean;
+  matchByIndex?: ReadonlyMap<number, ClassMatchEntry>;
 }
 
-export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming }: Props) {
+export function ClassWhitelistRow({
+  classes,
+  selected,
+  onChange,
+  onWarm,
+  warming,
+  matchByIndex,
+}: Props) {
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -34,9 +43,13 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
     const q = draft.trim().toLowerCase();
     if (!q) return [];
     return (classes ?? [])
-      .filter((c) => c.name.toLowerCase().includes(q))
+      .filter((c) => {
+        if (c.name.toLowerCase().includes(q)) return true;
+        const matched = matchByIndex?.get(c.index)?.projectClassName;
+        return Boolean(matched && matched.toLowerCase().includes(q));
+      })
       .slice(0, MAX_SUGGESTIONS);
-  }, [classes, draft]);
+  }, [classes, draft, matchByIndex]);
 
   const pick = (idx: number) => {
     const next = new Set(selected);
@@ -145,6 +158,15 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
       <ScrollArea className={styles.aliasList} role="group" aria-label="类别白名单">
         {classes.map((c) => {
           const active = selected.has(c.index);
+          const match = matchByIndex?.get(c.index);
+          const matchHint =
+            match?.kind === "exact"
+              ? ` · 同名命中项目类「${match.projectClassName}」`
+              : match?.kind === "alias"
+                ? ` · 别名命中项目类「${match.projectClassName}」`
+                : match?.kind === "unmatched"
+                  ? " · 未匹配项目类别"
+                  : "";
           return (
             <button
               key={c.index}
@@ -152,12 +174,25 @@ export function ClassWhitelistRow({ classes, selected, onChange, onWarm, warming
               aria-pressed={active}
               onClick={() => toggle(c.index)}
               className={cx(styles.aliasChip, active && styles.aliasChipActive)}
-              title={`类别 [${c.index}] ${c.name}`}
+              title={`类别 [${c.index}] ${c.name}${matchHint}`}
             >
+              {match && match.kind !== "unmatched" && (
+                <span
+                  aria-hidden="true"
+                  className={
+                    match.kind === "exact"
+                      ? "size-1.5 rounded-full bg-status-positive"
+                      : "size-1.5 rounded-full bg-status-info"
+                  }
+                />
+              )}
               <span>
                 {active ? "✓ " : ""}
                 {c.name}
               </span>
+              {match?.kind === "alias" && match.projectClassName && (
+                <span className={styles.aliasName}>→{match.projectClassName}</span>
+              )}
               <span className={styles.aliasName}>[{c.index}]</span>
             </button>
           );

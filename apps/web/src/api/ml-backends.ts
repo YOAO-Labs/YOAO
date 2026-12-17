@@ -165,6 +165,47 @@ export function mlBackendSetupQueryKey(
   return ["ml-backends", projectId, backendId, "setup"] as const;
 }
 
+export interface PredictTestRequest {
+  model_id?: string | null;
+  task?: string | null;
+  task_type?: string | null;
+  model_variants?: Record<string, unknown> | null;
+  params?: Record<string, unknown> | null;
+  prompt?: string | null;
+  prompt_type?: string | null;
+  output_mode?: string | null;
+  class_filter?: number[] | null;
+  box_threshold?: number | null;
+  text_threshold?: number | null;
+  frame_index?: number | null;
+  frame_width?: number;
+}
+
+export interface PredictTestNormalizedItem {
+  type?: string;
+  class_name?: string;
+  geometry?: Record<string, unknown>;
+  confidence?: number;
+  tool_unit_id?: string;
+  attributes?: Record<string, unknown>;
+}
+
+export interface PredictTestResultItem {
+  task_id: string;
+  result: Array<Record<string, unknown>>;
+  normalized_items: PredictTestNormalizedItem[];
+  score: number | null;
+  inference_time_ms: number | null;
+  model_version: string | null;
+  cache_hit: boolean | null;
+}
+
+export interface PredictTestResponse {
+  results: PredictTestResultItem[];
+  wall_time_ms: number | null;
+  frame_index: number | null;
+}
+
 export const mlBackendsApi = {
   list: (projectId: string) =>
     apiClient.get<MLBackendResponse[]>(`/projects/${projectId}/ml-backends`),
@@ -230,9 +271,17 @@ export const mlBackendsApi = {
       variant || modality ? { ...(variant ?? {}), ...(modality ? { modality } : {}) } : undefined,
     ),
 
-  predictTest: (projectId: string, backendId: string, taskId: string) =>
-    apiClient.post(
-      `/projects/${projectId}/ml-backends/${backendId}/predict-test?task_id=${taskId}`,
+  predictTest: (
+    projectId: string,
+    backendId: string,
+    taskId: string,
+    payload?: PredictTestRequest,
+    signal?: AbortSignal,
+  ) =>
+    apiClient.post<PredictTestResponse>(
+      `/projects/${projectId}/ml-backends/${backendId}/predict-test?task_id=${encodeURIComponent(taskId)}`,
+      payload,
+      signal ? { signal } : undefined,
     ),
 
   interactiveAnnotate: (
