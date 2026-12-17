@@ -23,7 +23,7 @@ The script shares `.env` and optional `.env.local`. It shares `node_modules` and
 
 For Vite font requests returning 403, look for "outside of Vite serving allow list" and compare the resolved paths to the checkout root. If shared dependencies resolve outside it, use a checkout-local install with the frozen lockfile after detaching the verified links.
 
-`apps/api/.venv`, `packages/python-sdk/.venv`, and `apps/web/src/api/generated` must remain local. Setup initializes TrackEval through `scripts/ensure-api-vendor.sh`, verifies or fetches the pinned plugin wheel via `scripts/ci/fetch-python-artifacts.py`, syncs the locked API and SDK test environments and runs `pnpm codegen`. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
+`apps/api/.venv`, `packages/python-sdk/.venv`, `apps/web/src/api/generated`, and `third-party` (with `YOAO-Docs`, `YOAO-Plugins`, and `Plugin-SDK`) must remain local to each worktree. Setup initializes TrackEval through `scripts/ensure-api-vendor.sh`, verifies or fetches the pinned plugin wheel via `scripts/ci/fetch-python-artifacts.py`, syncs the locked API and SDK test environments, and runs `pnpm codegen`. Setup then shallow-clones any missing `YOAO-Labs` sibling repositories into `third-party/` and leaves existing valid checkouts untouched. Missing generated types after a branch switch can be stale ignored output: check the snapshot and regenerate before changing consumers.
 
 A setup fix must exist in the base commit used for future worktrees. Recheck that base's manifests and lockfile; a successful install in one feature branch does not fix the primary branch. For setup-script changes, use `scripts/tests/test-orca-worktree-setup.py`.
 

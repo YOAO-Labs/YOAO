@@ -34,14 +34,79 @@ for lock_path, dependencies in (
         )
 
 
+THIRD_PARTY_REPOS = ("YOAO-Docs", "YOAO-Plugins", "Plugin-SDK")
+
+
+def git_env():
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(key, None)
+    return env
+
+
+def run_git(cwd, *args):
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def commit_file(repo, filename, content, message):
+    (repo / filename).write_text(content)
+    run_git(repo, "add", filename)
+    run_git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        message,
+    )
+
+
+def create_bare_remote(remotes, staging, name):
+    source = staging / name
+    source.mkdir(parents=True)
+    run_git(source, "init", "-b", "main")
+    commit_file(source, "README.md", f"{name} v1\n", "initial commit")
+    commit_file(source, "README.md", f"{name} v2\n", "second commit")
+    bare = remotes / f"{name}.git"
+    run_git(staging, "clone", "--bare", str(source), str(bare))
+    return bare
+
+
+def assert_shallow_checkouts(third_party):
+    assert third_party.is_dir() and not third_party.is_symlink()
+    for repo in THIRD_PARTY_REPOS:
+        checkout = third_party / repo
+        assert checkout.is_dir() and not checkout.is_symlink()
+        assert not (checkout / ".git").is_symlink()
+        assert (checkout / "README.md").read_text() == f"{repo} v2\n"
+        assert (
+            run_git(checkout, "rev-parse", "--is-shallow-repository").stdout.strip()
+            == "true"
+        )
+        assert run_git(checkout, "rev-list", "--count", "HEAD").stdout.strip() == "1"
+
+
 def test_setup(launcher):
     with tempfile.TemporaryDirectory(prefix="worktree setup ") as temporary:
         base = Path(temporary).resolve()
-        root, worktree, binaries = (
-            base / name for name in ("primary", "worktree", "bin")
+        root, worktree, binaries, remotes, staging = (
+            base / name for name in ("primary", "worktree", "bin", "remotes", "staging")
         )
-        for directory in (root, worktree, binaries):
+        for directory in (root, worktree, binaries, remotes, staging):
             directory.mkdir()
+        for repo in THIRD_PARTY_REPOS:
+            create_bare_remote(remotes, staging, repo)
         dependencies = (
             "node_modules",
             "apps/web/node_modules",
@@ -65,7 +130,8 @@ def test_setup(launcher):
         installed_lock = root / "node_modules/.pnpm/lock.yaml"
         installed_lock.write_text("same\n")
         (root / "apps/api/.venv").mkdir()
-        (worktree / ".env.example").write_text("EXAMPLE=preserve\n")
+        run_git(worktree, "init", "-b", "main")
+        commit_file(worktree, ".env.example", "EXAMPLE=preserve\n", "worktree root")
         (worktree / "scripts").mkdir()
         shutil.copy2(script, worktree / "scripts" / script.name)
         shutil.copy2(script.with_name("ensure-api-vendor.sh"), worktree / "scripts")
@@ -122,6 +188,7 @@ def test_setup(launcher):
             TEST_PYTHON=sys.executable,
             CODEX_SOURCE_TREE_PATH=str(root),
             CODEX_WORKTREE_PATH=str(worktree),
+            YOAO_THIRD_PARTY_GIT_BASE_URL=remotes.as_uri(),
         )
 
         def run():
@@ -150,11 +217,22 @@ def test_setup(launcher):
         ]
         assert not (worktree / "apps/api/.venv").is_symlink()
         assert not (worktree / "packages/python-sdk/.venv").is_symlink()
+        third_party = worktree / "third-party"
+        assert_shallow_checkouts(third_party)
+
+        docs_checkout = third_party / "YOAO-Docs"
+        (docs_checkout / "README.md").write_text("local edit\n")
+        (docs_checkout / "untracked.txt").write_text("keep untracked\n")
+        env["YOAO_THIRD_PARTY_GIT_BASE_URL"] = (base / "missing-remotes").as_uri()
         (worktree / ".env").write_text("LOCAL_VALUE=preserve\n")
         assert (worktree / ".env.example").read_text() == "EXAMPLE=preserve\n"
         primary_wheel.unlink()
-        assert run().returncode == 0
+        result = run()
+        assert result.returncode == 0, result.stderr
         assert (root / ".env").read_text() == "LOCAL_VALUE=preserve\n"
+        assert (docs_checkout / "README.md").read_text() == "local edit\n"
+        assert (docs_checkout / "untracked.txt").read_text() == "keep untracked\n"
+        env["YOAO_THIRD_PARTY_GIT_BASE_URL"] = remotes.as_uri()
 
         local_wheel.unlink()
         (local_wheel.parent / "manifest.json").unlink()
@@ -210,7 +288,94 @@ def test_setup(launcher):
         (root / "apps/api/.venv").rmdir()
         assert run().returncode != 0
         assert calls.read_text() == previous_calls
+        (worktree / "apps/api/.venv").unlink()
 
+        shutil.rmtree(docs_checkout)
+        root_docs = root / "third-party" / "YOAO-Docs"
+        root_docs.mkdir(parents=True)
+        docs_checkout.symlink_to(root_docs, target_is_directory=True)
+        previous_calls = calls.read_text()
+        result = run()
+        assert result.returncode != 0
+        assert "third-party/YOAO-Docs must be local to this worktree" in result.stderr
+        assert calls.read_text() == previous_calls
+        root_docs.rmdir()
+        result = run()
+        assert result.returncode != 0
+        assert "third-party/YOAO-Docs must be local to this worktree" in result.stderr
+        assert calls.read_text() == previous_calls
+        docs_checkout.unlink()
+
+        shutil.rmtree(third_party)
+        third_party.symlink_to(root / "third-party", target_is_directory=True)
+        previous_calls = calls.read_text()
+        result = run()
+        assert result.returncode != 0
+        assert "third-party must be local to this worktree" in result.stderr
+        assert calls.read_text() == previous_calls
+        (root / "third-party").rmdir()
+        result = run()
+        assert result.returncode != 0
+        assert "third-party must be local to this worktree" in result.stderr
+        assert calls.read_text() == previous_calls
+        third_party.unlink()
+
+        third_party.write_text("not a directory\n")
+        previous_calls = calls.read_text()
+        result = run()
+        assert result.returncode != 0
+        assert "third-party must be a directory." in result.stderr
+        assert calls.read_text() == previous_calls
+        third_party.unlink()
+
+        docs_checkout.mkdir(parents=True)
+        assert run_git(docs_checkout, "rev-parse", "--verify", "HEAD").returncode == 0
+        previous_calls = calls.read_text()
+        result = run()
+        assert result.returncode != 0
+        assert (
+            "third-party/YOAO-Docs exists and is not a valid git checkout."
+            in result.stderr
+        )
+        assert calls.read_text() == previous_calls
+        (docs_checkout / ".git").symlink_to(worktree / ".git")
+        result = run()
+        assert result.returncode != 0
+        assert (
+            "third-party/YOAO-Docs exists and is not a valid git checkout."
+            in result.stderr
+        )
+        assert calls.read_text() == previous_calls
+        (docs_checkout / ".git").unlink()
+        (docs_checkout / ".git").mkdir()
+        assert run_git(docs_checkout, "rev-parse", "--verify", "HEAD").returncode == 0
+        result = run()
+        assert result.returncode != 0
+        assert (
+            "third-party/YOAO-Docs exists and is not a valid git checkout."
+            in result.stderr
+        )
+        assert calls.read_text() == previous_calls
+        shutil.rmtree(third_party)
+
+        missing_remote = remotes / "YOAO-Plugins.git"
+        stashed_remote = base / "YOAO-Plugins.git.stashed"
+        missing_remote.rename(stashed_remote)
+        result = run()
+        assert result.returncode != 0
+        assert "Failed to clone" in result.stderr
+        assert "third-party/YOAO-Plugins" in result.stderr
+        assert (third_party / "YOAO-Docs").is_dir()
+        assert not (third_party / "YOAO-Plugins").exists()
+        assert not list(third_party.glob(".*.tmp.*"))
+        stashed_remote.rename(missing_remote)
+        env["YOAO_THIRD_PARTY_GIT_BASE_URL"] = f"{remotes.as_uri()}/"
+        result = run()
+        assert result.returncode == 0, result.stderr
+        assert_shallow_checkouts(third_party)
+        assert not list(third_party.glob(".*.tmp.*"))
+
+        previous_calls = calls.read_text()
         env["ORCA_WORKTREE_PATH"] = str(root)
         env["CODEX_WORKTREE_PATH"] = str(root)
         (root / "scripts").mkdir()
