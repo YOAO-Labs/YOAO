@@ -182,7 +182,7 @@ function AllowlistEditorBlock({
         </div>
       </div>
 
-      <form onSubmit={handleAdd} className="flex items-start gap-2">
+      <form onSubmit={handleAdd} className="flex max-w-xl items-start gap-2">
         <div className="min-w-0 flex-1">
           <Input
             aria-label={`添加条目到${item.label}`}

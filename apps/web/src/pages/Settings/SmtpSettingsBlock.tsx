@@ -69,7 +69,7 @@ export function SmtpSettingsBlock({
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+      <div className="mt-4 grid max-w-3xl grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
         <div className="min-w-0">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <label htmlFor="smtp-host" className="text-xs font-medium text-muted-foreground">
