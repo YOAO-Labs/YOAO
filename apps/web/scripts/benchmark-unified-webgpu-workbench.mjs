@@ -1,23 +1,25 @@
 const VIEWPORT = { width: 1280, height: 800 };
 const SOFTWARE_GPU = /swiftshader|llvmpipe|lavapipe|software|microsoft basic render/i;
 
-export function launchBenchmarkBrowser({ chromium, browserEnvironment }) {
+export function launchBenchmarkBrowser({ chromium, browserEnvironment, browserDefaults = false }) {
   const isMac = process.platform === "darwin";
   return chromium.launch({
     headless: process.env.UNIFIED_GPU_BENCH_HEADED !== "1",
     env: browserEnvironment({ dropForwardedDisplay: true }),
     channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || (isMac ? "chromium" : undefined),
-    args: [
-      "--enable-unsafe-webgpu",
-      ...(isMac
-        ? []
-        : [
-            "--enable-features=Vulkan",
-            "--use-angle=vulkan",
-            "--disable-vulkan-surface",
-            "--ignore-gpu-blocklist",
-          ]),
-    ],
+    args: browserDefaults
+      ? []
+      : [
+          "--enable-unsafe-webgpu",
+          ...(isMac
+            ? []
+            : [
+                "--enable-features=Vulkan",
+                "--use-angle=vulkan",
+                "--disable-vulkan-surface",
+                "--ignore-gpu-blocklist",
+              ]),
+        ],
   });
 }
 
@@ -164,6 +166,236 @@ async function measureVideoSeeks(page) {
   };
 }
 
+async function measureVideoPlayback(page, durationMs) {
+  const stage = page.getByTestId("video-konva-stage");
+  const controls = page.getByRole("region", { name: "播放控制" });
+  const playStart = performance.now();
+  await controls.getByRole("button", { name: "播放", exact: true }).click();
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector('[data-testid="video-konva-source"]');
+      return (
+        video &&
+        !video.paused &&
+        video.readyState >= 2 &&
+        document.querySelector('[data-testid="video-konva-stage"]')?.dataset.videoPlaybackBackend
+      );
+    },
+    null,
+    { timeout: 10_000 },
+  );
+  const playResponseMs = performance.now() - playStart;
+  const sample = await stage.evaluate(async (root, durationMs) => {
+    const video = root.querySelector("video");
+    const start = video.getVideoPlaybackQuality();
+    const before = video.currentTime;
+    const initial = window.__workbenchGpuDiagnostics?.getStatus();
+    const started = performance.now();
+    const buffered = () => {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (
+          video.buffered.start(i) <= video.currentTime &&
+          video.currentTime <= video.buffered.end(i)
+        ) {
+          return video.buffered.end(i) - video.currentTime;
+        }
+      }
+      return 0;
+    };
+    const bufferStartSeconds = buffered();
+    const events = [];
+    const mark = (type) => {
+      events.push({
+        type,
+        atMs: performance.now() - started,
+        mediaTime: video.currentTime,
+        backend: root.dataset.videoPlaybackBackend ?? null,
+        overlay: root.dataset.videoOverlayBackend ?? null,
+      });
+    };
+    const longTasks = [];
+    const observer = PerformanceObserver.supportedEntryTypes.includes("longtask")
+      ? new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            longTasks.push({ atMs: entry.startTime - started, durationMs: entry.duration });
+          }
+        })
+      : null;
+    observer?.observe({ type: "longtask" });
+    let last = started;
+    let hidden = document.hidden;
+    let waits = 0;
+    let stalls = 0;
+    const intervals = [];
+    const backends = new Set([root.dataset.videoPlaybackBackend]);
+    const overlays = new Set([root.dataset.videoOverlayBackend]);
+    const onVisibility = () => {
+      hidden ||= document.hidden;
+      mark(document.hidden ? "hidden" : "visible");
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const wait = () => {
+      waits++;
+      mark("waiting");
+    };
+    const stall = () => {
+      stalls++;
+      mark("stalled");
+    };
+    video.addEventListener("waiting", wait);
+    video.addEventListener("stalled", stall);
+    let raf;
+    const tick = () => {
+      const now = performance.now();
+      intervals.push(now - last);
+      last = now;
+      hidden ||= document.hidden;
+      const backend = root.dataset.videoPlaybackBackend ?? null;
+      const overlay = root.dataset.videoOverlayBackend ?? null;
+      if (backend !== lastBackend || overlay !== lastOverlay) {
+        lastBackend = backend;
+        lastOverlay = overlay;
+        mark("presentation-change");
+      }
+      backends.add(backend);
+      overlays.add(overlay);
+      raf = requestAnimationFrame(tick);
+    };
+    let lastBackend = root.dataset.videoPlaybackBackend ?? null;
+    let lastOverlay = root.dataset.videoOverlayBackend ?? null;
+    raf = requestAnimationFrame(tick);
+    await new Promise((resolve) => setTimeout(resolve, durationMs));
+    cancelAnimationFrame(raf);
+    observer?.disconnect();
+    document.removeEventListener("visibilitychange", onVisibility);
+    video.removeEventListener("waiting", wait);
+    video.removeEventListener("stalled", stall);
+    const quality = video.getVideoPlaybackQuality();
+    const status = window.__workbenchGpuDiagnostics?.getStatus();
+    return {
+      events,
+      longTasks: observer ? longTasks : null,
+      bufferStartSeconds,
+      bufferEndSeconds: buffered(),
+      interrupted: !root.isConnected || video.paused || video.ended,
+      intervals,
+      hidden: hidden || document.hidden,
+      wallTimeMs: performance.now() - started,
+      videoWidth: video.videoWidth,
+      videoHeight: video.videoHeight,
+      playbackRate: video.playbackRate,
+      backends: [...backends],
+      overlays: [...overlays],
+      unifiedGpu: root.dataset.videoUnifiedGpu === "true",
+      pixelEnhancement: root.dataset.videoPixelEnhancement === "true",
+      fallbackReason: status?.fallbackReason ?? null,
+      runtimeSubmittedFrames:
+        initial && status ? status.renderedFrames - initial.renderedFrames : null,
+      importedVideoFrames:
+        initial && status && status.ingestedVideoFrames >= initial.ingestedVideoFrames
+          ? status.ingestedVideoFrames - initial.ingestedVideoFrames
+          : null,
+      externalImportFailures:
+        initial && status && status.externalImportFailures >= initial.externalImportFailures
+          ? status.externalImportFailures - initial.externalImportFailures
+          : null,
+      adapter: status
+        ? {
+            vendor: status.adapterVendor,
+            architecture: status.adapterArchitecture,
+            isFallbackAdapter: status.isFallbackAdapter,
+          }
+        : null,
+      mediaStart: before,
+      mediaSeconds: video.currentTime - before,
+      totalFrames: quality.totalVideoFrames - start.totalVideoFrames,
+      droppedFrames: quality.droppedVideoFrames - start.droppedVideoFrames,
+      waits,
+      stalls,
+      secureContext: window.isSecureContext,
+      webGpuAvailable: Boolean(navigator.gpu),
+      webCodecsAvailable: typeof VideoDecoder === "function",
+      devicePixelRatio: window.devicePixelRatio,
+    };
+  }, durationMs);
+  const pauseStart = performance.now();
+  await controls.getByRole("button", { name: "暂停", exact: true }).click({ timeout: 5000 });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="video-konva-source"]')?.paused &&
+      document.querySelector(
+        '[data-testid="video-konva-stage"]:not([data-video-playback-backend])',
+      ),
+    null,
+    { timeout: 5000 },
+  );
+  const pauseResponseMs = performance.now() - pauseStart;
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector('[data-testid="video-konva-source"]');
+      const stage = document.querySelector('[data-testid="video-konva-stage"]');
+      return (
+        video?.paused &&
+        !video.seeking &&
+        video.readyState >= 2 &&
+        stage &&
+        (stage.dataset.videoFrameSource !== "webcodecs" ||
+          stage.dataset.videoPaintedFrameIndex === stage.dataset.videoFrameIndex)
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+  const pauseReadyMs = performance.now() - pauseStart;
+  const { intervals, ...metrics } = sample;
+  return {
+    ...metrics,
+    playResponseMs,
+    pauseResponseMs,
+    pauseReadyMs,
+    rafIntervals: summarize(intervals),
+  };
+}
+
+export async function runVideoPlaybackBenchmark(page, rounds, durationMs = 1000) {
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || durationMs > 2_147_483_647) {
+    throw new Error(
+      "Playback duration must be a positive integer in milliseconds within the timer range",
+    );
+  }
+  const samples = [];
+  for (let i = 0; i < rounds; i++) {
+    if (i > 0) await page.reload();
+    await page.getByTestId("video-konva-stage").waitFor({ state: "visible" });
+    await page
+      .getByRole("region", { name: "播放控制" })
+      .getByRole("button", { name: "第一帧", exact: true })
+      .click();
+    const play = await measureVideoPlayback(page, durationMs);
+    const resume = await measureVideoPlayback(page, durationMs);
+    samples.push({ play, resume });
+  }
+  const windows = samples.flatMap(({ play, resume }) => [play, resume]);
+  const backend = windows[0].backends[0];
+  const measurementValid =
+    Boolean(backend) &&
+    windows.every(
+      (s) =>
+        !s.hidden &&
+        !s.interrupted &&
+        s.rafIntervals.samples > 0 &&
+        s.mediaSeconds > 0 &&
+        s.totalFrames > s.droppedFrames &&
+        s.unifiedGpu === windows[0].unifiedGpu &&
+        s.pixelEnhancement === windows[0].pixelEnhancement &&
+        s.backends.length === 1 &&
+        s.backends[0] === backend &&
+        s.overlays.length === 1 &&
+        s.overlays[0] === windows[0].overlays[0],
+    );
+  return { samples, measurementValid };
+}
+
 export async function runWorkbenchBenchmark({ chromium, browserEnvironment, rounds }) {
   const target = process.env.UNIFIED_GPU_WORKBENCH_URL;
   const kind = process.env.UNIFIED_GPU_WORKBENCH_KIND;
@@ -181,7 +413,13 @@ export async function runWorkbenchBenchmark({ chromium, browserEnvironment, roun
   ) {
     throw new Error("UNIFIED_GPU_WORKBENCH_URL must be an authorized HTTP(S) annotation task URL");
   }
-  const browser = await launchBenchmarkBrowser({ chromium, browserEnvironment });
+  const playback = process.argv.includes("--playback");
+  if (playback && kind !== "video") throw new Error("--playback requires a video task");
+  const browser = await launchBenchmarkBrowser({
+    chromium,
+    browserEnvironment,
+    browserDefaults: playback,
+  });
   try {
     const browserGpu = await readBrowserGpuEvidence(browser);
     const page = await browser.newPage({
@@ -194,6 +432,39 @@ export async function runWorkbenchBenchmark({ chromium, browserEnvironment, roun
       if (message.type() === "error") errors.push(message.text());
     });
     await page.goto(url.href);
+    if (playback) {
+      const durationMs = Number(process.env.UNIFIED_GPU_PLAYBACK_MS ?? 1000);
+      const result = await runVideoPlaybackBenchmark(page, rounds, durationMs);
+      const hardwareWebGpuObserved =
+        errors.length === 0 &&
+        result.measurementValid &&
+        browserGpu.hardwareWebGpu &&
+        result.samples.every(({ play, resume }) =>
+          [play, resume].every(
+            (s) =>
+              s.backends[0] === "webgpu" &&
+              s.adapter?.isFallbackAdapter === false &&
+              Boolean(s.adapter.vendor) &&
+              !SOFTWARE_GPU.test(s.adapter.architecture ?? ""),
+          ),
+        );
+      return {
+        mode: "workbench-video-playback",
+        durationMs,
+        pauseReady: summarize(
+          result.samples.flatMap(({ play, resume }) => [play.pauseReadyMs, resume.pauseReadyMs]),
+        ),
+        kind,
+        origin: url.origin,
+        viewport: VIEWPORT,
+        browserVersion: browser.version(),
+        browserGpu,
+        samples: result.samples,
+        errorCount: errors.length,
+        measurementValid: result.measurementValid && errors.length === 0,
+        hardwareWebGpuObserved,
+      };
+    }
     const [stageTestId, rendererTestId, backendAttr] = {
       image: ["workbench-stage", "workbench-media-gpu-underlay", "data-gpu-backend"],
       video: ["video-konva-stage", "workbench-video-gpu-underlay", "data-gpu-backend"],

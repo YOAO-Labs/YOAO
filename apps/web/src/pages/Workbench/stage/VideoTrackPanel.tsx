@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useInspectorDockHost, useInspectorListQuery } from "../shell/inspectorDockHost";
+import { WorkbenchPanelVisibleContext } from "../layout/workbenchPanelRegistry";
 import { INSPECTOR_CHEVRON_CLASS, InspectorCollapsible } from "../shell/AIInspectorPanel";
 import { QueueRow, QueueText } from "../components/QueueRow";
 import type { DiffMode } from "../modes/types";
 import { displayClassName, getTrackColor } from "./colors";
-import { deriveTrackNumber, resolveTrackAtFrame } from "./videoStageGeometry";
+import {
+  deriveTrackNumber,
+  resolveTrackAtFrame,
+  sortedKeyframes,
+  trackKeyframeAt,
+} from "./videoStageGeometry";
 import { isFrameOutside } from "./videoTrackOutside";
 import { VideoTrackColorPicker } from "./VideoTrackColorPicker";
 import { VideoTrackComposeDialog, type VideoTrackGapMode } from "./VideoTrackComposeDialog";
@@ -77,7 +83,11 @@ function sourceChipClass(source: VideoFrameEntry["source"] | null): string | nul
   return null;
 }
 
-function KeyframeSourceStrip({ keyframes }: { keyframes: readonly VideoTrackKeyframe[] }) {
+const KeyframeSourceStrip = memo(function KeyframeSourceStrip({
+  keyframes,
+}: {
+  keyframes: readonly VideoTrackKeyframe[];
+}) {
   if (keyframes.length === 0 || !keyframes.some((kf) => kf.source === "prediction")) return null;
   const frames = keyframes.map((kf) => kf.frame_index);
   const min = Math.min(...frames);
@@ -111,7 +121,25 @@ function KeyframeSourceStrip({ keyframes }: { keyframes: readonly VideoTrackKeyf
       ))}
     </div>
   );
+});
+
+function TrackRowsView<T>({
+  visible,
+  tracks,
+  children,
+  empty,
+}: {
+  visible: boolean;
+  tracks: readonly T[];
+  children: (track: T) => ReactNode;
+  empty?: ReactNode;
+}) {
+  return visible ? (
+    <div className="grid min-w-0">{tracks.length ? tracks.map(children) : empty}</div>
+  ) : null;
 }
+
+export const TrackRows = memo(TrackRowsView, (_, next) => !next.visible) as typeof TrackRowsView;
 
 export function VideoTrackPanel({
   videoTracks,
@@ -160,6 +188,7 @@ export function VideoTrackPanel({
     !readOnly && selectedBboxCount > 1 && Boolean(onAggregateSelectedBboxes);
   const showBatchDock = selectedBboxCount > 1 || batchCount > 1;
   const inspectorDockHost = useInspectorDockHost();
+  const panelVisible = useContext(WorkbenchPanelVisibleContext);
   const listQuery = useInspectorListQuery();
   const [joinOpen, setJoinOpen] = useState(false);
   const [colorPickerTrackId, setColorPickerTrackId] = useState<string | null>(null);
@@ -201,14 +230,10 @@ export function VideoTrackPanel({
     return () => register([]);
   }, [listQuery.registerExtraClasses, trackClassSignature]);
 
-  const filteredVideoTracks = useMemo(() => {
+  const matchingTracks = useMemo(() => {
     const q = listQuery.searchQuery.trim().toLowerCase();
     const classSet = listQuery.classFilters.length > 0 ? new Set(listQuery.classFilters) : null;
     const matched = videoTracks.filter((ann) => {
-      if (trackFilter !== "all") {
-        const currentSource = resolveTrackAtFrame(ann.geometry, frameIndex)?.source ?? null;
-        if (!currentSource || !visibleInReviewMode(currentSource, reviewDisplayMode)) return false;
-      }
       if (classSet && !classSet.has(ann.class_name)) return false;
       if (q) {
         const clsLabel = displayClassName(ann.class_name).toLowerCase();
@@ -235,15 +260,19 @@ export function VideoTrackPanel({
     }
     return matched;
   }, [
-    frameIndex,
     listQuery.classFilters,
     listQuery.searchQuery,
     listQuery.sortMode,
-    reviewDisplayMode,
-    trackFilter,
     trackNumbers,
     videoTracks,
   ]);
+  const filteredVideoTracks = useMemo(() => {
+    if (!panelVisible || trackFilter === "all") return matchingTracks;
+    return matchingTracks.filter((ann) => {
+      const source = resolveTrackAtFrame(ann.geometry, frameIndex)?.source;
+      return source && visibleInReviewMode(source, reviewDisplayMode);
+    });
+  }, [panelVisible, trackFilter, matchingTracks, frameIndex, reviewDisplayMode]);
   const hasQueryFilter =
     listQuery.searchQuery.trim().length > 0 || listQuery.classFilters.length > 0;
 
@@ -421,8 +450,20 @@ export function VideoTrackPanel({
       </div>
       <InspectorCollapsible open={!collapsed} className="pb-2">
         <div className={cn("grid gap-2 py-0.5", selectedTrack && "order-2")}>
-          <div className="grid min-w-0">
-            {filteredVideoTracks.map((ann) => {
+          <TrackRows
+            visible={panelVisible}
+            tracks={filteredVideoTracks}
+            empty={
+              <div className="px-5 py-1.5 text-xs text-muted-foreground">
+                {videoTracks.length === 0
+                  ? "暂无轨迹。暂停后画框会创建第一条轨迹。"
+                  : hasQueryFilter
+                    ? "无匹配轨迹。"
+                    : "当前帧暂无轨迹。"}
+              </div>
+            }
+          >
+            {(ann) => {
               const track = ann.geometry;
               const color = getTrackColor(track.track_id, ann.class_name, trackColorOverrides);
               const hasColorOverride = Boolean(trackColorOverrides?.[track.track_id]);
@@ -430,11 +471,14 @@ export function VideoTrackPanel({
               const selected = selectedTrackIds.has(ann.id) || primarySelected;
               const hidden = hiddenTrackIds.has(track.track_id);
               const locked = lockedTrackIds.has(track.track_id);
-              const exact = track.keyframes.find((kf) => kf.frame_index === frameIndex);
+              const exact = trackKeyframeAt(track, frameIndex);
               const outside = isFrameOutside(track, frameIndex);
               const currentSource = resolveTrackAtFrame(track, frameIndex)?.source ?? null;
               const sourceLabel = ann.source === "prediction_based" ? "AI 采纳" : "手动";
-              const frames = track.keyframes.map((kf) => kf.frame_index);
+              const keys = sortedKeyframes(track);
+              const frames = keys.length
+                ? [keys[0].frame_index, keys[keys.length - 1].frame_index]
+                : [];
               return (
                 <QueueRow
                   key={ann.render_key ?? ann.id}
@@ -646,18 +690,8 @@ export function VideoTrackPanel({
                   </div>
                 </QueueRow>
               );
-            })}
-            {videoTracks.length === 0 && (
-              <div className="px-5 py-1.5 text-xs text-muted-foreground">
-                暂无轨迹。暂停后画框会创建第一条轨迹。
-              </div>
-            )}
-            {videoTracks.length > 0 && filteredVideoTracks.length === 0 && (
-              <div className="px-5 py-1.5 text-xs text-muted-foreground">
-                {hasQueryFilter ? "无匹配轨迹。" : "当前帧暂无轨迹。"}
-              </div>
-            )}
-          </div>
+            }}
+          </TrackRows>
           {batchDockNode &&
             (inspectorDockHost ? createPortal(batchDockNode, inspectorDockHost) : batchDockNode)}
         </div>

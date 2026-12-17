@@ -154,4 +154,72 @@ describe("PointCloudScene main interaction coordinates", () => {
     expect(resolveFrameDampingFactor(0, 500)).toBe(0);
     expect(resolveFrameDampingFactor(1, 16)).toBe(1);
   });
+
+  it("caps unselected TriView overview geometry to evenly strided samples and restores full AABB precision when a box is selected", () => {
+    const count = 12_000;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      positions[i * 3] = i === 100 || i === 101 ? 1 + (i - 100) * 0.2 : 50 + i * 0.01;
+      positions[i * 3 + 1] = i === 100 || i === 101 ? 0 : 50;
+      positions[i * 3 + 2] = i === 100 || i === 101 ? 1 : 0;
+      colors[i * 3] = i / count;
+      colors[i * 3 + 1] = 0.5;
+      colors[i * 3 + 2] = 1 - i / count;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geometry.setDrawRange(0, count);
+
+    let assignedGeometry: THREE.BufferGeometry | null = null;
+    const scene = Object.create(PointCloudScene.prototype) as unknown as {
+      syncTriViewGeometry: () => void;
+      triViewBox: {
+        center: [number, number, number];
+        size: [number, number, number];
+        rotation: [number, number, number];
+      } | null;
+      triViewLocalGeometry: THREE.BufferGeometry | null;
+    };
+    Object.assign(scene, {
+      pointGeometry: geometry,
+      renderedPointCount: count,
+      spatialGrid: null,
+      triViewBox: null,
+      triViewLocalGeometry: null,
+      triViewLocalCapacity: 0,
+      triViewVicinityMargin: 1.5,
+      triViewPass: {
+        setGeometry: (next: THREE.BufferGeometry | null) => {
+          assignedGeometry = next;
+        },
+        getInflightPrewarm: () => null,
+      },
+    });
+
+    scene.syncTriViewGeometry();
+    expect(assignedGeometry).not.toBeNull();
+    expect(assignedGeometry).not.toBe(geometry);
+    expect(assignedGeometry!.drawRange.count).toBe(4_096);
+    const overviewPositions = assignedGeometry!.getAttribute("position").array as Float32Array;
+    const overviewColors = assignedGeometry!.getAttribute("color").array as Float32Array;
+    expect(overviewPositions[0]).toBeCloseTo(positions[0], 5);
+    expect(overviewPositions[4_095 * 3]).toBeGreaterThan(150);
+    expect(overviewColors[4_095 * 3]).toBeGreaterThan(0.99);
+
+    const reusedGeometry = assignedGeometry;
+    scene.triViewBox = { center: [1, 0, 1], size: [2, 2, 2], rotation: [0, 0, 0] };
+    scene.syncTriViewGeometry();
+    expect(assignedGeometry).toBe(reusedGeometry);
+    expect(assignedGeometry!.drawRange.count).toBe(2);
+
+    scene.triViewBox = null;
+    scene.syncTriViewGeometry();
+    expect(assignedGeometry).toBe(reusedGeometry);
+    expect(assignedGeometry!.drawRange.count).toBe(4_096);
+
+    scene.triViewLocalGeometry?.dispose();
+    geometry.dispose();
+  });
 });

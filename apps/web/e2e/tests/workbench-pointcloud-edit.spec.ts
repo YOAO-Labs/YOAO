@@ -1373,8 +1373,9 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
       { count: 6, width: 1920, height: 1080, closeSidebar: false, selectBox: false },
     ];
 
-    for (const item of matrix) {
+    for (const [index, item] of matrix.entries()) {
       cameraCount = item.count;
+      if (index > 0) await page.goto("about:blank");
       await page.setViewportSize({ width: item.width, height: item.height });
       await page.goto(`/projects/${lidar.lidar_project_id}/annotate`);
       await expect(page.getByTestId("pointcloud-stats")).toBeVisible({ timeout: 20_000 });
@@ -1413,13 +1414,20 @@ test.describe("workbench pointcloud edit (PSR 交互守护)", () => {
         "backdrop-filter",
         "none",
       );
-      await settings.locator("summary").filter({ hasText: "面板与高级布局" }).click();
+      await expect(settings).toHaveCSS("filter", "none");
+      await expect(settings).toHaveCSS("transform", "none");
+      await expect(settings).toHaveCSS("transition-property", "opacity");
+      const advanced = settings.locator("details");
+      if ((await advanced.getAttribute("open")) === null) {
+        await advanced.locator("summary").filter({ hasText: "面板与高级布局" }).click();
+      }
       for (const name of ["框体精修", "传感器融合", "点级分割"]) {
         const command = settings.getByRole("button", { name, exact: true });
         await command.scrollIntoViewIfNeeded();
         await expectCenterHitTarget(command);
       }
       await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
+      await expect(settings).toBeHidden();
       for (const name of ["上一个任务", "提交", "跳过", "下一个任务"]) {
         await expectCenterHitTarget(page.getByRole("button", { name, exact: true }));
       }

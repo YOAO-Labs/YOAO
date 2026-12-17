@@ -14,7 +14,7 @@ export function LazyVideoGpuUnderlay({
 }: LazyVideoGpuUnderlayProps) {
   useEffect(() => {
     if (!enabled) {
-      onPresentingChange?.(false, "legacy-canvas2d");
+      onPresentingChange?.("none");
     }
   }, [enabled, onPresentingChange]);
 

@@ -94,6 +94,15 @@ export interface WorkbenchGpuAdapterInfo {
   readonly isFallbackAdapter: boolean | null;
 }
 
+export function isSoftwareAdapter(info: WorkbenchGpuAdapterInfo): boolean {
+  return (
+    info.isFallbackAdapter === true ||
+    /swiftshader|llvmpipe|lavapipe|microsoft basic render/i.test(
+      [info.architecture, info.device, info.description].join(" "),
+    )
+  );
+}
+
 export interface WorkbenchGpuStatus {
   readonly requested: boolean;
   readonly active: boolean;

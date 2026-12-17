@@ -2,7 +2,8 @@ import { GPU_TEXTURE_USAGE, type GpuTileDrawEntry } from "./schemas";
 
 interface AtlasSlot {
   layer: number;
-  fullKey: string | null;
+  sourceIdentity: string | null;
+  tileKey: string | null;
   sourceRef: CanvasImageSource | null;
   decodedWidth: number;
   decodedHeight: number;
@@ -17,7 +18,7 @@ export interface GpuTileAtlasOptions {
 }
 
 const DEFAULT_SLOT_SIZE = 512;
-const DEFAULT_MAX_LAYERS = 48;
+const INITIAL_LAYERS = 48;
 const MAX_ATLAS_BYTES = 192 * 1024 * 1024;
 
 function nextPowerOfTwo(value: number, minVal: number, maxVal: number): number {
@@ -36,7 +37,11 @@ export class GpuTileAtlas {
   private texture: GPUTexture | null = null;
   private view: GPUTextureView | null = null;
   private slots: AtlasSlot[] = [];
-  private readonly keyToLayer = new Map<string, number>();
+  private readonly sourceKeyToLayer = new Map<string, Map<string, number>>();
+  private cachedSourceId: string | null = null;
+  private cachedSourceMap: Map<string, number> | null = null;
+  private residentCount = 0;
+  private generationCounter = 0;
   private tick = 1;
 
   constructor(options: GpuTileAtlasOptions) {
@@ -46,7 +51,8 @@ export class GpuTileAtlas {
     const initial = Math.min(options.initialSlotSize ?? DEFAULT_SLOT_SIZE, maxDim);
     this.slotWidth = initial;
     this.slotHeight = initial;
-    this.maxLayers = Math.max(1, Math.min(options.maxLayers ?? DEFAULT_MAX_LAYERS, maxArr));
+    const memoryLimit = Math.floor(MAX_ATLAS_BYTES / (initial * initial * 4));
+    this.maxLayers = Math.max(1, Math.min(options.maxLayers ?? maxArr, maxArr, memoryLimit));
     this.onVramBytesChange = options.onVramBytesChange;
   }
 
@@ -63,7 +69,11 @@ export class GpuTileAtlas {
   }
 
   get residentTileCount(): number {
-    return this.keyToLayer.size;
+    return this.residentCount;
+  }
+
+  get generation(): number {
+    return this.generationCounter;
   }
 
   get allocatedBytes(): number {
@@ -71,17 +81,27 @@ export class GpuTileAtlas {
     return this.slotWidth * this.slotHeight * this.slots.length * 4;
   }
 
-  private ensureTexture(minWidth: number, minHeight: number): GPUTexture | null {
+  private ensureTexture(minWidth: number, minHeight: number, visibleLayers = 1): GPUTexture | null {
     const maxDim = this.device.limits?.maxTextureDimension2D ?? 8192;
     if (minWidth > maxDim || minHeight > maxDim) return null;
     const neededW = nextPowerOfTwo(minWidth, this.slotWidth, maxDim);
     const neededH = nextPowerOfTwo(minHeight, this.slotHeight, maxDim);
-    if (this.texture && neededW <= this.slotWidth && neededH <= this.slotHeight) {
+    const limit = Math.min(this.maxLayers, Math.floor(MAX_ATLAS_BYTES / (neededW * neededH * 4)));
+    if (!limit) return null;
+    const neededLayers = Math.min(limit, visibleLayers);
+    if (
+      this.texture &&
+      neededW === this.slotWidth &&
+      neededH === this.slotHeight &&
+      this.slots.length >= neededLayers
+    ) {
       return this.texture;
     }
 
-    const layers = Math.min(this.maxLayers, Math.floor(MAX_ATLAS_BYTES / (neededW * neededH * 4)));
-    if (!layers) return null;
+    const layers = Math.min(
+      limit,
+      Math.max(INITIAL_LAYERS, nextPowerOfTwo(neededLayers, 1, limit)),
+    );
     this.destroyTextureOnly();
     this.slotWidth = neededW;
     this.slotHeight = neededH;
@@ -97,15 +117,40 @@ export class GpuTileAtlas {
     this.view = this.texture.createView({ dimension: "2d-array" });
     this.slots = Array.from({ length: layers }, (_, layer) => ({
       layer,
-      fullKey: null,
+      sourceIdentity: null,
+      tileKey: null,
       sourceRef: null,
       decodedWidth: 0,
       decodedHeight: 0,
       lastUsedTick: 0,
     }));
-    this.keyToLayer.clear();
+    this.clearLookupMaps();
+    this.generationCounter += 1;
     this.onVramBytesChange?.(this.allocatedBytes);
     return this.texture;
+  }
+
+  private clearLookupMaps(): void {
+    this.sourceKeyToLayer.clear();
+    this.cachedSourceId = null;
+    this.cachedSourceMap = null;
+    this.residentCount = 0;
+  }
+
+  private getSourceMap(sourceIdentity: string, create: boolean): Map<string, number> | null {
+    if (this.cachedSourceId === sourceIdentity && this.cachedSourceMap) {
+      return this.cachedSourceMap;
+    }
+    let map = this.sourceKeyToLayer.get(sourceIdentity) ?? null;
+    if (!map && create) {
+      map = new Map<string, number>();
+      this.sourceKeyToLayer.set(sourceIdentity, map);
+    }
+    if (map) {
+      this.cachedSourceId = sourceIdentity;
+      this.cachedSourceMap = map;
+    }
+    return map;
   }
 
   getView(): GPUTextureView | null {
@@ -120,7 +165,7 @@ export class GpuTileAtlas {
       width = Math.max(width, tile.decodedWidth);
       height = Math.max(height, tile.decodedHeight);
     }
-    return this.ensureTexture(width, height) ? this.slots.length : 0;
+    return this.ensureTexture(width, height, tiles.length) ? this.slots.length : 0;
   }
 
   beginFrame(): void {
@@ -132,8 +177,8 @@ export class GpuTileAtlas {
     const h = Math.max(1, Math.floor(tile.decodedHeight));
     const tex = this.ensureTexture(w, h);
     if (!tex) return null;
-    const fullKey = `${sourceIdentity}::${tile.key}`;
-    const existingLayer = this.keyToLayer.get(fullKey);
+    const sourceMap = this.getSourceMap(sourceIdentity, false);
+    const existingLayer = sourceMap?.get(tile.key);
     if (existingLayer !== undefined) {
       const slot = this.slots[existingLayer];
       if (slot && slot.sourceRef === tile.image) {
@@ -148,13 +193,23 @@ export class GpuTileAtlas {
       for (const slot of this.slots) {
         if (slot.lastUsedTick === this.tick) continue;
         if (!victim || slot.lastUsedTick < victim.lastUsedTick) victim = slot;
-        if (slot.fullKey === null) break;
+        if (slot.tileKey === null) break;
       }
     }
     if (!victim) return null;
 
-    if (victim.fullKey !== null) {
-      this.keyToLayer.delete(victim.fullKey);
+    if (victim.sourceIdentity !== null && victim.tileKey !== null) {
+      const prevMap = this.sourceKeyToLayer.get(victim.sourceIdentity);
+      if (prevMap?.delete(victim.tileKey)) {
+        this.residentCount -= 1;
+        if (prevMap.size === 0) {
+          this.sourceKeyToLayer.delete(victim.sourceIdentity);
+          if (this.cachedSourceId === victim.sourceIdentity) {
+            this.cachedSourceId = null;
+            this.cachedSourceMap = null;
+          }
+        }
+      }
     }
 
     this.device.queue.copyExternalImageToTexture(
@@ -163,12 +218,16 @@ export class GpuTileAtlas {
       [w, h],
     );
 
-    victim.fullKey = fullKey;
+    victim.sourceIdentity = sourceIdentity;
+    victim.tileKey = tile.key;
     victim.sourceRef = tile.image;
     victim.decodedWidth = w;
     victim.decodedHeight = h;
     victim.lastUsedTick = this.tick;
-    this.keyToLayer.set(fullKey, victim.layer);
+    const targetMap = this.getSourceMap(sourceIdentity, true)!;
+    targetMap.set(tile.key, victim.layer);
+    this.residentCount += 1;
+    this.generationCounter += 1;
     return victim.layer;
   }
 
@@ -187,7 +246,8 @@ export class GpuTileAtlas {
     this.texture = null;
     this.view = null;
     this.slots = [];
-    this.keyToLayer.clear();
+    this.clearLookupMaps();
+    this.generationCounter += 1;
   }
 
   dispose(): void {

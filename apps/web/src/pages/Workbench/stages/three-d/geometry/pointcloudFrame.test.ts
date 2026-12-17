@@ -7,6 +7,8 @@ import {
 } from "./pointcloudFrame";
 import {
   decodePointCloudFrameAsync,
+  getPointCloudDepthSession,
+  getPointCloudComputeDiagnostics,
   retainPointCloudComputeSession,
   type PointCloudWorkerFailure,
 } from "./pointCloudComputeSession";
@@ -65,6 +67,52 @@ describe("decodePointCloudFrame", () => {
       expect(Array.from(frame.positions)).toEqual([2, -1, 3]);
     },
   );
+
+  it("shares a lane with depth work without losing the next request on cancellation", async () => {
+    const workers: TestWorker[] = [];
+    class TestWorker {
+      onmessage?: (event: MessageEvent) => void;
+      postMessage = vi.fn();
+      terminate = vi.fn();
+      constructor() {
+        workers.push(this);
+      }
+    }
+    vi.stubGlobal("Worker", TestWorker);
+    const release = retainPointCloudComputeSession();
+    try {
+      const controller = new AbortController();
+      const old = decodePointCloudFrameAsync(asciiPcd([[1, 2, 3]]), "y_forward", 4, {
+        lane: "active",
+        signal: controller.signal,
+      });
+      const next = getPointCloudDepthSession("active").buildDepthRasters(new Float32Array(), []);
+      const prefetch = getPointCloudDepthSession("prefetch").buildDepthRasters(
+        new Float32Array(),
+        [],
+      );
+      expect(workers).toHaveLength(2);
+      const [active, background] = workers;
+      controller.abort();
+      await expect(old).rejects.toMatchObject({ name: "AbortError" });
+      expect(active.terminate).not.toHaveBeenCalled();
+      const reply = (worker: TestWorker, index: number) => {
+        const { reqId, kind } = worker.postMessage.mock.calls[index][0];
+        worker.onmessage?.(
+          new MessageEvent("message", { data: { reqId, kind, ok: true, rasters: [] } }),
+        );
+      };
+      reply(background, 0);
+      reply(active, 0);
+      expect(getPointCloudComputeDiagnostics().pendingRequests).toBe(1);
+      reply(active, 1);
+      await expect(Promise.all([next, prefetch])).resolves.toEqual([[], []]);
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+    }
+    for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
+  });
 
   it("does not retry worker PCD rejection on the main thread", async () => {
     class RejectingWorker {

@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ImageTileScheduler } from "../stage/imageTileScheduler";
-import type { MediaEnhanceFullParams, MediaRasterFrame } from "../stage/shared/mediaImageEnhancer";
+import {
+  needsPixelEnhancementPass,
+  type MediaEnhanceFullParams,
+  type MediaRasterFrame,
+} from "../stage/shared/mediaImageEnhancer";
+import { MediaEnhancementUnavailable } from "./MediaEnhancementUnavailable";
 import { WebGpuClaheSurfaceRenderer } from "./clahePipeline";
 import { GpuR32UintPicker } from "./gpuPicker";
 import {
@@ -9,7 +14,12 @@ import {
   type PackedBitMaskSceneBuffers,
 } from "./maskBitTileShader";
 import { getWorkbenchGpuRuntime, type WorkbenchGpuReadySession } from "./runtime";
-import type { GpuTileDrawEntry, GpuViewportTransform, WorkbenchGpuBackendKind } from "./schemas";
+import {
+  isSoftwareAdapter,
+  type GpuTileDrawEntry,
+  type GpuViewportTransform,
+  type WorkbenchGpuBackendKind,
+} from "./schemas";
 import type {
   GpuDeclutteredLabelViewportQuery,
   GpuStagePickController,
@@ -65,6 +75,80 @@ type ActiveCanvasMode =
 
 const EMPTY_TILES: readonly GpuTileDrawEntry[] = [];
 
+function isSameStringSet(
+  a: ReadonlySet<string> | undefined,
+  b: ReadonlySet<string> | undefined,
+): boolean {
+  if (a === b) return true;
+  if ((a?.size ?? 0) === 0 && (b?.size ?? 0) === 0) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function isSameEmptyableArray<T>(
+  a: readonly T[] | undefined,
+  b: readonly T[] | undefined,
+): boolean {
+  return a === b || ((a?.length ?? 0) === 0 && (b?.length ?? 0) === 0);
+}
+
+function isSameVectorSceneInput(
+  a: MediaGpuVectorSceneInput | null,
+  b: MediaGpuVectorSceneInput | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.imgW === b.imgW &&
+    a.imgH === b.imgH &&
+    a.visual === b.visual &&
+    a.fadedOpacity === b.fadedOpacity &&
+    a.objectColorState.mode === b.objectColorState.mode &&
+    a.objectColorState.seed === b.objectColorState.seed &&
+    a.colorConfig === b.colorConfig &&
+    a.keypointSchema === b.keypointSchema &&
+    isSameEmptyableArray(a.aiBoxes, b.aiBoxes) &&
+    isSameStringSet(a.fadedAiIds, b.fadedAiIds) &&
+    isSameEmptyableArray(a.visibleSortedUserBoxes, b.visibleSortedUserBoxes) &&
+    isSameStringSet(a.selectedIds, b.selectedIds) &&
+    isSameEmptyableArray(a.siblingHighlightChildBoxes, b.siblingHighlightChildBoxes) &&
+    isSameStringSet(a.excludedIds, b.excludedIds)
+  );
+}
+
+function isSameMaskSceneInput(
+  a: MediaGpuMaskSceneInput | null,
+  b: MediaGpuMaskSceneInput | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.imgW === b.imgW &&
+    a.imgH === b.imgH &&
+    a.visual === b.visual &&
+    a.fadedOpacity === b.fadedOpacity &&
+    a.objectColorState.mode === b.objectColorState.mode &&
+    a.objectColorState.seed === b.objectColorState.seed &&
+    isSameEmptyableArray(a.aiBoxes, b.aiBoxes) &&
+    isSameStringSet(a.fadedAiIds, b.fadedAiIds) &&
+    a.visibleUserBoxById === b.visibleUserBoxById &&
+    isSameEmptyableArray(a.predictionMaskRecords, b.predictionMaskRecords) &&
+    isSameEmptyableArray(a.annotationMaskRecords, b.annotationMaskRecords) &&
+    isSameEmptyableArray(a.videoMaskRecords, b.videoMaskRecords) &&
+    a.maskColorById === b.maskColorById &&
+    isSameEmptyableArray(a.tiledEditorTiles, b.tiledEditorTiles) &&
+    a.tiledEditorColor?.[0] === b.tiledEditorColor?.[0] &&
+    a.tiledEditorColor?.[1] === b.tiledEditorColor?.[1] &&
+    a.tiledEditorColor?.[2] === b.tiledEditorColor?.[2] &&
+    a.tiledEditorOpacity === b.tiledEditorOpacity &&
+    isSameEmptyableArray(a.compareTiles, b.compareTiles) &&
+    isSameStringSet(a.excludedIds, b.excludedIds)
+  );
+}
+
 export function MediaGpuUnderlay({
   sourceIdentity,
   canvasWidth,
@@ -80,8 +164,8 @@ export function MediaGpuUnderlay({
   tileRevision = 0,
   imageSmoothingEnabled,
   mediaEnhance,
-  vectorSceneInput = null,
-  maskSceneInput = null,
+  vectorSceneInput: requestedVectors = null,
+  maskSceneInput: requestedMasks = null,
   className,
   dprOverride,
   forceWebGl2Fallback = false,
@@ -91,7 +175,14 @@ export function MediaGpuUnderlay({
 }: MediaGpuUnderlayProps) {
   const runtime = getWorkbenchGpuRuntime();
   const [mode, setMode] = useState<ActiveCanvasMode>({ kind: "probing" });
+  const vectorSceneInput = mode.kind === "webgpu" ? requestedVectors : null;
+  const maskSceneInput = mode.kind === "webgpu" ? requestedMasks : null;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const inFlight = useRef<{
+    sourceIdentity: string;
+    redraw: boolean;
+    done: Promise<void>;
+  } | null>(null);
   const webgpuRendererRef = useRef<WebGpuClaheSurfaceRenderer | null>(null);
   const webgl2RendererRef = useRef<WebGl2ClaheFallbackRenderer | null>(null);
   const vectorMaskPassRef = useRef<VectorMaskGpuPass | null>(null);
@@ -153,6 +244,15 @@ export function MediaGpuUnderlay({
     const controller: GpuStagePickController = {
       backend: "webgpu",
       sceneRevision,
+      async prepareHover(signal) {
+        const frame = inFlight.current;
+        if (frame) await frame.done;
+        if (signal.aborted || document.hidden || frame?.redraw || inFlight.current) return;
+        const picker = gpuPickerRef.current;
+        const pass = vectorMaskPassRef.current;
+        if (!picker || !pass || publishedPickRevRef.current !== sceneRevision) return;
+        await picker.prepareViewport(pass, latestViewportRef.current.viewport);
+      },
       pickImmediateAtClient(clientX: number, clientY: number, containerRect: DOMRect) {
         const picker = gpuPickerRef.current;
         const vecPacker = vectorPackerRef.current;
@@ -206,8 +306,6 @@ export function MediaGpuUnderlay({
         ) {
           return null;
         }
-        const cached = picker.getCachedHoverPick(cssX, cssY, 1.0);
-        if (cached !== undefined) return cached;
         const res = await picker.pickAtScreenPoint(pass, cur.viewport, cssX, cssY);
         return res.annotationId;
       },
@@ -233,10 +331,17 @@ export function MediaGpuUnderlay({
 
   useEffect(() => {
     let cancelled = false;
-    let fallbackGen = 0;
+    let request = 0;
+    let awaitingRecovery = false;
+    const selectFallback = () =>
+      setMode((prev) =>
+        prev.kind === "webgl2" || prev.kind === "disabled"
+          ? prev
+          : { kind: "webgl2", generation: 1 },
+      );
 
     if (forceWebGl2Fallback) {
-      setMode((prev) => (prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: 1 }));
+      selectFallback();
       return () => {
         cancelled = true;
         clearPickController();
@@ -245,31 +350,33 @@ export function MediaGpuUnderlay({
     }
 
     const syncFromRuntime = async () => {
+      const current = ++request;
       const session = await runtime.acquireSession();
-      if (cancelled) return;
-      if (session) {
+      if (cancelled || current !== request) return;
+      if (session && !isSoftwareAdapter(session.adapterInfo)) {
         setMode((prev) =>
           prev.kind === "webgpu" && prev.session.generation === session.generation
             ? prev
             : { kind: "webgpu", session },
         );
       } else {
-        fallbackGen += 1;
-        setMode((prev) =>
-          prev.kind === "webgl2" ? prev : { kind: "webgl2", generation: fallbackGen },
-        );
+        selectFallback();
       }
     };
 
-    void syncFromRuntime();
     const unsub = runtime.subscribe(() => {
       if (cancelled) return;
       const status = runtime.getStatus(true);
       if (status.fallbackReason !== null) {
-        fallbackGen += 1;
-        setMode({ kind: "webgl2", generation: fallbackGen });
+        request++;
+        awaitingRecovery = true;
+        selectFallback();
+      } else if (awaitingRecovery && status.active) {
+        awaitingRecovery = false;
+        void syncFromRuntime();
       }
     });
+    void syncFromRuntime();
 
     return () => {
       cancelled = true;
@@ -328,6 +435,7 @@ export function MediaGpuUnderlay({
     }
 
     return () => {
+      inFlight.current = null;
       clearPickController();
       vectorMaskPassRef.current?.dispose();
       vectorMaskPassRef.current = null;
@@ -340,56 +448,119 @@ export function MediaGpuUnderlay({
     };
   }, [mode, runtime]);
 
-  useLayoutEffect(() => {
-    if (mode.kind === "webgl2" || mode.kind === "disabled") {
-      onVectorBackendChange?.("fallback");
-    } else if (mode.kind === "probing") {
-      onVectorBackendChange?.("initializing");
+  const latestPaintArgsRef = useRef({
+    mode,
+    sourceIdentity,
+    canvasWidth,
+    canvasHeight,
+    panX,
+    panY,
+    scale,
+    baseImage,
+    rasterFrame,
+    imageWidth,
+    imageHeight,
+    scheduler,
+    imageSmoothingEnabled,
+    mediaEnhance,
+    vectorSceneInput,
+    maskSceneInput,
+    onVectorBackendChange,
+    dprOverride,
+  });
+  latestPaintArgsRef.current = {
+    mode,
+    sourceIdentity,
+    canvasWidth,
+    canvasHeight,
+    panX,
+    panY,
+    scale,
+    baseImage,
+    rasterFrame,
+    imageWidth,
+    imageHeight,
+    scheduler,
+    imageSmoothingEnabled,
+    mediaEnhance,
+    vectorSceneInput,
+    maskSceneInput,
+    onVectorBackendChange,
+    dprOverride,
+  };
+
+  const paintCurrentFrameRef = useRef<() => void>(() => {});
+  paintCurrentFrameRef.current = () => {
+    const args = latestPaintArgsRef.current;
+    if (inFlight.current?.sourceIdentity === args.sourceIdentity && args.mode.kind === "webgpu") {
+      inFlight.current.redraw = true;
+      if (
+        !isSameVectorSceneInput(args.vectorSceneInput, lastVectorInputRef.current) ||
+        !isSameMaskSceneInput(args.maskSceneInput, lastMaskInputRef.current)
+      ) {
+        clearPickController();
+      }
+      return;
     }
-    if (canvasWidth <= 0 || canvasHeight <= 0 || imageWidth <= 0 || imageHeight <= 0) {
+    inFlight.current = null;
+    if (args.mode.kind === "webgl2" || args.mode.kind === "disabled") {
+      args.onVectorBackendChange?.("fallback");
+    } else if (args.mode.kind === "probing") {
+      args.onVectorBackendChange?.("initializing");
+    }
+    if (
+      args.canvasWidth <= 0 ||
+      args.canvasHeight <= 0 ||
+      args.imageWidth <= 0 ||
+      args.imageHeight <= 0
+    ) {
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
       return;
     }
     const dpr =
-      dprOverride ??
+      args.dprOverride ??
       (typeof window !== "undefined" ? Math.max(1, window.devicePixelRatio || 1) : 1);
     const viewport: GpuViewportTransform = {
-      canvasWidth,
-      canvasHeight,
+      canvasWidth: args.canvasWidth,
+      canvasHeight: args.canvasHeight,
       dpr,
-      panX,
-      panY,
-      scale,
+      panX: args.panX,
+      panY: args.panY,
+      scale: args.scale,
     };
 
     const prevVp = latestViewportRef.current.viewport;
     const imageSizeChanged =
-      latestViewportRef.current.imageWidth !== imageWidth ||
-      latestViewportRef.current.imageHeight !== imageHeight;
+      latestViewportRef.current.imageWidth !== args.imageWidth ||
+      latestViewportRef.current.imageHeight !== args.imageHeight;
     if (
-      prevVp.panX !== panX ||
-      prevVp.panY !== panY ||
-      prevVp.scale !== scale ||
-      prevVp.canvasWidth !== canvasWidth ||
-      prevVp.canvasHeight !== canvasHeight
+      prevVp.panX !== args.panX ||
+      prevVp.panY !== args.panY ||
+      prevVp.scale !== args.scale ||
+      prevVp.canvasWidth !== args.canvasWidth ||
+      prevVp.canvasHeight !== args.canvasHeight
     ) {
       gpuPickerRef.current?.invalidateHoverCache();
     }
-    latestViewportRef.current = { viewport, imageWidth, imageHeight };
+    latestViewportRef.current = {
+      viewport,
+      imageWidth: args.imageWidth,
+      imageHeight: args.imageHeight,
+    };
 
-    const tiles = scheduler?.getTiles() ?? EMPTY_TILES;
-    if (!baseImage && !rasterFrame && tiles.length === 0) {
+    const tiles = args.scheduler?.getTiles() ?? EMPTY_TILES;
+    if (!args.baseImage && !args.rasterFrame && tiles.length === 0) {
       clearPickController();
       updatePresenting(false, "legacy-canvas2d");
       return;
     }
 
-    if (mode.kind === "webgpu" && webgpuRendererRef.current) {
+    if (args.mode.kind === "webgpu" && webgpuRendererRef.current) {
       const overlayPass = vectorMaskPassRef.current;
       let combinedRevision = 0;
 
-      if (overlayPass && (vectorSceneInput || maskSceneInput)) {
+      if (overlayPass && (args.vectorSceneInput || args.maskSceneInput)) {
         if (!maskPackerRef.current) {
           maskPackerRef.current = new IncrementalBitMaskPacker();
         }
@@ -400,36 +571,36 @@ export function MediaGpuUnderlay({
         const prevMaskRev = latestPackedMasksRef.current?.revision ?? -1;
 
         const maskUnchanged =
-          maskSceneInput === lastMaskInputRef.current &&
-          (maskSceneInput === null || latestPackedMasksRef.current !== null);
+          isSameMaskSceneInput(args.maskSceneInput, lastMaskInputRef.current) &&
+          (args.maskSceneInput === null || latestPackedMasksRef.current !== null);
         const packedMasks = maskUnchanged
           ? latestPackedMasksRef.current
-          : maskSceneInput
+          : args.maskSceneInput
             ? maskPackerRef.current.packMaskScene({
-                ...maskSceneInput,
+                ...args.maskSceneInput,
                 startingDrawRank: 0,
                 startingPickId: 1,
               })
             : null;
-        lastMaskInputRef.current = maskSceneInput;
+        lastMaskInputRef.current = args.maskSceneInput;
 
         const nextVecStartRank = packedMasks?.nextDrawRank ?? 0;
         const nextVecStartPickId = packedMasks?.nextPickId ?? 1;
         const vecUnchanged =
-          vectorSceneInput === lastVectorInputRef.current &&
+          isSameVectorSceneInput(args.vectorSceneInput, lastVectorInputRef.current) &&
           nextVecStartRank === lastVectorRankSeedRef.current.drawRank &&
           nextVecStartPickId === lastVectorRankSeedRef.current.pickId &&
-          (vectorSceneInput === null || latestPackedVectorsRef.current !== null);
+          (args.vectorSceneInput === null || latestPackedVectorsRef.current !== null);
         const packedVectors = vecUnchanged
           ? latestPackedVectorsRef.current
-          : vectorSceneInput
+          : args.vectorSceneInput
             ? vectorPackerRef.current.packImageScene({
-                ...vectorSceneInput,
+                ...args.vectorSceneInput,
                 startingDrawRank: nextVecStartRank,
                 startingPickId: nextVecStartPickId,
               })
             : null;
-        lastVectorInputRef.current = vectorSceneInput;
+        lastVectorInputRef.current = args.vectorSceneInput;
         lastVectorRankSeedRef.current = {
           drawRank: nextVecStartRank,
           pickId: nextVecStartPickId,
@@ -447,8 +618,8 @@ export function MediaGpuUnderlay({
           overlayPass.syncScene({
             masks: packedMasks,
             vectors: packedVectors,
-            imageWidth,
-            imageHeight,
+            imageWidth: args.imageWidth,
+            imageHeight: args.imageHeight,
           });
         }
 
@@ -461,50 +632,69 @@ export function MediaGpuUnderlay({
         overlayPass.syncScene({
           masks: null,
           vectors: null,
-          imageWidth,
-          imageHeight,
+          imageWidth: args.imageWidth,
+          imageHeight: args.imageHeight,
         });
       }
 
       const ok = webgpuRendererRef.current.renderFrame({
-        sourceIdentity,
+        sourceIdentity: args.sourceIdentity,
         viewport,
-        baseImage,
-        rasterFrame,
-        imageWidth,
-        imageHeight,
+        baseImage: args.baseImage,
+        rasterFrame: args.rasterFrame,
+        imageWidth: args.imageWidth,
+        imageHeight: args.imageHeight,
         tiles,
-        smoothing: imageSmoothingEnabled,
-        enhanceParams: mediaEnhance,
-        vectorMaskOverlay: vectorSceneInput || maskSceneInput ? overlayPass : null,
+        smoothing: args.imageSmoothingEnabled,
+        enhanceParams: args.mediaEnhance,
+        vectorMaskOverlay: args.vectorSceneInput || args.maskSceneInput ? overlayPass : null,
       });
       if (ok) {
+        const sessionGeneration = args.mode.session.generation;
+        const submitted = {
+          sourceIdentity: args.sourceIdentity,
+          redraw: false,
+          done: args.mode.session.device.queue.onSubmittedWorkDone(),
+        };
+        inFlight.current = submitted;
+        void submitted.done.then(
+          () => {
+            if (inFlight.current !== submitted) return;
+            inFlight.current = null;
+            if (submitted.redraw) paintCurrentFrameRef.current();
+          },
+          () => {
+            if (inFlight.current !== submitted) return;
+            inFlight.current = null;
+            setMode({ kind: "webgl2", generation: sessionGeneration });
+          },
+        );
         updatePresenting(true, "webgpu");
-        if (vectorSceneInput || maskSceneInput) {
+        if (args.vectorSceneInput || args.maskSceneInput) {
           publishPickController(combinedRevision);
-          onVectorBackendChange?.("active");
+          args.onVectorBackendChange?.("active");
         } else {
           clearPickController();
         }
         return;
       }
       clearPickController();
-      setMode({ kind: "webgl2", generation: mode.session.generation + 2000 });
+      setMode({ kind: "webgl2", generation: args.mode.session.generation + 2000 });
       return;
     }
 
     clearPickController();
 
-    if (mode.kind === "webgl2" && webgl2RendererRef.current) {
+    if (args.mode.kind === "webgl2" && webgl2RendererRef.current) {
       const t0 = performance.now();
       const ok = webgl2RendererRef.current.renderFrame({
         viewport,
-        baseImage,
-        imageWidth,
-        imageHeight,
+        baseImage: args.baseImage,
+        imageWidth: args.imageWidth,
+        imageHeight: args.imageHeight,
         tiles,
-        smoothing: imageSmoothingEnabled,
-        enhanceParams: mediaEnhance,
+        smoothing: args.imageSmoothingEnabled,
+        enhanceParams: args.mediaEnhance,
       });
       if (ok) {
         runtime.recordFrameTelemetry({
@@ -516,10 +706,15 @@ export function MediaGpuUnderlay({
       }
       runtime.setFallbackBackend("legacy-canvas2d");
       updatePresenting(false, "legacy-canvas2d");
+      setMode({ kind: "disabled" });
       return;
     }
 
     updatePresenting(false, "legacy-canvas2d");
+  };
+
+  useLayoutEffect(() => {
+    paintCurrentFrameRef.current();
   }, [
     mode,
     runtime,
@@ -543,6 +738,9 @@ export function MediaGpuUnderlay({
     dprOverride,
   ]);
 
+  if (mode.kind === "disabled" && needsPixelEnhancementPass(mediaEnhance)) {
+    return <MediaEnhancementUnavailable />;
+  }
   if (mode.kind === "disabled" || mode.kind === "probing") {
     return null;
   }

@@ -386,3 +386,97 @@
     transition: none !important;
   }
 }
+
+:global(:root[data-workbench-shared-3d="true"] .sc-dialog-backdrop[data-slot]) {
+  transition-duration: var(--sc-duration-swap);
+  transition-timing-function: var(--sc-ease-out);
+}
+
+:global(
+  :root[data-workbench-shared-3d="true"] .sc-dialog-backdrop[data-slot].backdrop-blur-overlay
+) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:global(:root[data-workbench-shared-3d="true"] .sc-dialog-surface),
+:global(:root[data-workbench-shared-3d="true"] .sc-dialog-surface[data-surface-role="palette"]),
+:global(
+  :root[data-workbench-shared-3d="true"] .sc-popover-surface:not([data-workbench-context-toolbar])
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    [data-slot="popover-content"]:not([data-workbench-context-toolbar])
+),
+:global(:root[data-workbench-shared-3d="true"] .sc-tooltip-surface),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="tooltip-content"]),
+:global(:root[data-workbench-shared-3d="true"] .sc-menu-surface),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="menu-content"]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="select-content"]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="combobox-content"]) {
+  filter: none;
+  transform: none;
+  transition-property: opacity;
+  transition-duration: var(--sc-duration-swap);
+  transition-timing-function: var(--sc-ease-out);
+}
+
+:global(:root[data-workbench-shared-3d="true"] .sc-dialog-surface[data-starting-style]),
+:global(:root[data-workbench-shared-3d="true"] .sc-dialog-surface[data-ending-style]),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-dialog-surface[data-surface-role="palette"][data-starting-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-dialog-surface[data-surface-role="palette"][data-ending-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-popover-surface:not([data-workbench-context-toolbar])[data-starting-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-popover-surface:not([data-workbench-context-toolbar])[data-ending-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    [data-slot="popover-content"]:not([data-workbench-context-toolbar])[data-starting-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    [data-slot="popover-content"]:not([data-workbench-context-toolbar])[data-ending-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-tooltip-surface:not([data-instant], [data-tooltip-instant])[data-starting-style]
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    [data-slot="tooltip-content"]:not([data-instant], [data-tooltip-instant])[data-starting-style]
+),
+:global(:root[data-workbench-shared-3d="true"] .sc-tooltip-surface[data-ending-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="tooltip-content"][data-ending-style]),
+:global(:root[data-workbench-shared-3d="true"] .sc-menu-surface[data-starting-style]),
+:global(:root[data-workbench-shared-3d="true"] .sc-menu-surface[data-ending-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="menu-content"][data-starting-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="menu-content"][data-ending-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="select-content"][data-starting-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="select-content"][data-ending-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="combobox-content"][data-starting-style]),
+:global(:root[data-workbench-shared-3d="true"] [data-slot="combobox-content"][data-ending-style]) {
+  opacity: 0;
+  filter: none;
+  transform: none;
+}
+
+:global(
+  :root[data-workbench-shared-3d="true"]
+    .sc-tooltip-surface:is([data-instant], [data-tooltip-instant])
+),
+:global(
+  :root[data-workbench-shared-3d="true"]
+    [data-slot="tooltip-content"]:is([data-instant], [data-tooltip-instant])
+) {
+  transition-duration: 0ms;
+}

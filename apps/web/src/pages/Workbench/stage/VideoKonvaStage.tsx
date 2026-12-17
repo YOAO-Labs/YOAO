@@ -89,9 +89,9 @@ import {
 } from "./shared/mediaImageEnhancer";
 import { Minimap } from "./Minimap";
 import { LazyVideoGpuUnderlay } from "../engine-gpu/LazyVideoGpuUnderlay";
-import type { WorkbenchGpuBackendKind } from "../engine-gpu/schemas";
 import type {
   VideoGpuMaskOverlayInput,
+  VideoGpuPresentation,
   VideoGpuVectorOverlayInput,
 } from "../engine-gpu/VideoGpuUnderlay";
 import { useUnifiedWebGpuExperiment } from "../engine-gpu/unifiedGpuExperiment";
@@ -177,7 +177,11 @@ import {
 import { deriveVideoTrackContext } from "./videoTrackContext";
 import { removeOutsideFrame } from "./videoTrackOutside";
 import { pickTopVideoEntryAt, pickTopVideoMaskAt } from "./videoStagePicking";
-import { useVideoMaskFrames, type VideoMaskCandidate } from "./videoMaskFrames";
+import {
+  useVideoMaskFrames,
+  type VideoMaskCandidate,
+  type VideoMaskRenderRecord,
+} from "./videoMaskFrames";
 import { useVideoTrackActions } from "./useVideoTrackActions";
 import { buildVideoContextMenuItems } from "./videoContextMenuItems";
 import type { VideoMaskKeyframeActionHandlers } from "./videoMaskKeyframeActions";
@@ -227,6 +231,8 @@ const EMPTY_SAM_MASK_RECORDS: RasterMaskRenderRecord<"interactive">[] = [];
 const EMPTY_SESSION_POINTS: { pt: [number, number]; polarity: 1 | 0; obj?: number }[] = [];
 const EMPTY_SESSION_BOXES: { bbox: [number, number, number, number]; obj?: number }[] = [];
 const EMPTY_ANNOTATIONS: AnnotationResponse[] = [];
+const EMPTY_VIDEO_LABELS: VideoLabelView[] = [];
+const EMPTY_MASK_RECORDS: VideoMaskRenderRecord[] = [];
 const EMPTY_ENTRIES: never[] = [];
 const EMPTY_AI_BOXES: AiBox[] = [];
 const EMPTY_LOCKED = new Set<string>();
@@ -924,17 +930,11 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const unifiedGpuEnabled = useUnifiedWebGpuExperiment();
     const { resolved: theme } = useTheme();
     const occludedDotFillHex = useMemo(() => cssVarToHex("--sc-canvas-surface", theme), [theme]);
-    const [videoGpuPresenting, setVideoGpuPresenting] = useState(false);
-    const [videoGpuBackend, setVideoGpuBackend] =
-      useState<WorkbenchGpuBackendKind>("legacy-canvas2d");
-    const handleVideoGpuPresentingChange = useCallback(
-      (presenting: boolean, backend: WorkbenchGpuBackendKind) => {
-        setVideoGpuPresenting(presenting);
-        setVideoGpuBackend(presenting ? backend : "legacy-canvas2d");
-      },
-      [],
-    );
-    const videoGpuVectorActive = videoGpuPresenting && videoGpuBackend === "webgpu";
+    const [videoPresentation, setVideoPresentation] = useState<VideoGpuPresentation>("none");
+    const videoGpuPresenting =
+      videoPresentation === "webgpu" || videoPresentation === "webgl2-media-fallback";
+    const videoGpuVectorActive =
+      videoPresentation === "webgpu" || videoPresentation === "webgpu-overlay";
     const [showTrackTrajectories, setShowTrackTrajectories] = useState(true);
     const referenceConfig = useVideoReferenceConfig();
     const frameViews = useMemo(
@@ -971,23 +971,35 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       ],
     );
 
-    const visibleMaskAnnotations = useMemo(
-      () =>
-        annotations.filter((annotation) => {
-          if (annotation.is_hidden) return false;
-          if (annotation.geometry.type === "video_mask") {
-            return (
-              annotation.geometry.frame_index === frameIndex &&
-              visibleInReviewMode("legacy", reviewDisplayMode)
-            );
-          }
-          if (annotation.geometry.type !== "video_track_mask") return false;
-          if (hiddenTrackIds?.has(annotation.geometry.track_id)) return false;
-          const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
-          return resolved !== null && visibleInReviewMode(resolved.source, reviewDisplayMode);
-        }),
-      [annotations, frameIndex, hiddenTrackIds, reviewDisplayMode],
+    const annotationById = useMemo(
+      () => new Map(annotations.map((annotation) => [annotation.id, annotation])),
+      [annotations],
     );
+    const maskAnnotations = useMemo(
+      () =>
+        annotations.filter(
+          (annotation) =>
+            annotation.geometry.type === "video_mask" ||
+            annotation.geometry.type === "video_track_mask",
+        ),
+      [annotations],
+    );
+    const visibleMaskAnnotations = useMemo(() => {
+      if (maskAnnotations.length === 0) return EMPTY_ANNOTATIONS;
+      return maskAnnotations.filter((annotation) => {
+        if (annotation.is_hidden) return false;
+        if (annotation.geometry.type === "video_mask") {
+          return (
+            annotation.geometry.frame_index === frameIndex &&
+            visibleInReviewMode("legacy", reviewDisplayMode)
+          );
+        }
+        if (annotation.geometry.type !== "video_track_mask") return false;
+        if (hiddenTrackIds?.has(annotation.geometry.track_id)) return false;
+        const resolved = resolveVideoMaskTrackAtFrame(annotation.geometry, frameIndex);
+        return resolved !== null && visibleInReviewMode(resolved.source, reviewDisplayMode);
+      });
+    }, [frameIndex, hiddenTrackIds, maskAnnotations, reviewDisplayMode]);
     const maskColorForAnnotation = useCallback(
       (annotation: AnnotationResponse) => {
         if (annotation.geometry.type === "video_mask") {
@@ -1035,11 +1047,17 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       colorForPrediction: maskColorForPrediction,
     });
     const committedMaskRecords = useMemo(
-      () => maskRecords.filter((record) => record.source === "annotation"),
+      () =>
+        maskRecords.length === 0
+          ? EMPTY_MASK_RECORDS
+          : maskRecords.filter((record) => record.source === "annotation"),
       [maskRecords],
     );
     const selectableMaskRecords = useMemo(
-      () => maskRecords.filter((record) => record.source !== "tracker"),
+      () =>
+        maskRecords.length === 0
+          ? EMPTY_MASK_RECORDS
+          : maskRecords.filter((record) => record.source !== "tracker"),
       [maskRecords],
     );
     const maskTrackNumbers = useMemo(
@@ -1058,9 +1076,9 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       [annotations],
     );
     const maskLabels = useMemo<VideoLabelView[]>(() => {
-      const byId = new Map(annotations.map((annotation) => [annotation.id, annotation]));
+      if (committedMaskRecords.length === 0) return EMPTY_VIDEO_LABELS;
       return committedMaskRecords.flatMap((record) => {
-        const annotation = byId.get(record.id);
+        const annotation = annotationById.get(record.id);
         if (
           !annotation ||
           !shouldShowLabel(record.selected, visual.labelVisibility) ||
@@ -1101,7 +1119,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         ];
       });
     }, [
-      annotations,
+      annotationById,
       committedMaskRecords,
       frameIndex,
       maskTrackNumbers,
@@ -1110,20 +1128,22 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     ]);
     const displayedMaskRecords = useMemo(
       () =>
-        maskRecords.filter((record) => {
-          if (
-            !maskCompareCompanionVisible(maskCompareStore?.display, {
-              source: record.source === "prediction" ? "ai" : record.source,
-              id: record.id,
-            })
-          )
-            return false;
-          return (
-            !(maskEditor?.active && selectedId) ||
-            record.source === "tracker" ||
-            record.id !== selectedId
-          );
-        }),
+        maskRecords.length === 0
+          ? EMPTY_MASK_RECORDS
+          : maskRecords.filter((record) => {
+              if (
+                !maskCompareCompanionVisible(maskCompareStore?.display, {
+                  source: record.source === "prediction" ? "ai" : record.source,
+                  id: record.id,
+                })
+              )
+                return false;
+              return (
+                !(maskEditor?.active && selectedId) ||
+                record.source === "tracker" ||
+                record.id !== selectedId
+              );
+            }),
       [maskCompareStore, maskEditor?.active, maskRecords, selectedId],
     );
     const maskCompareActive = !!maskCompareStore?.display;
@@ -1134,6 +1154,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       : [];
 
     const frameAiBoxes = useMemo(() => {
+      if (aiBoxes.length === 0) return EMPTY_AI_BOXES;
       const maskBounds = new Map(
         maskRecords
           .filter((record) => record.source === "prediction")
@@ -1155,7 +1176,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
     const frameCategories = useMemo(() => {
       const ai: FrameObjectRef[] = frameAiBoxes.map((b) => ({ id: b.id, x: b.x, y: b.y }));
       const entries = frameViews.entries.map((entry) => {
-        const ann = annotations.find((a) => a.id === entry.id);
+        const ann = annotationById.get(entry.id);
         return {
           id: entry.id,
           x: entry.geom.x,
@@ -1176,7 +1197,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
         : null;
       return collectFrameCategories({ ai, entries, carryOverGhosts, selectedTrackGhost });
     }, [
-      annotations,
+      annotationById,
       committedMaskRecords,
       frameAiBoxes,
       frameViews.carryOverGhosts,
@@ -2970,6 +2991,12 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
       <div
         ref={setContainerNode}
         data-testid="video-konva-stage"
+        data-video-unified-gpu={unifiedGpuEnabled}
+        data-video-pixel-enhancement={needsPixelEnhancementPass(mediaEnhanceParams)}
+        data-video-playback-backend={
+          isPlaybackActive ? (videoGpuPresenting ? videoPresentation : "native") : undefined
+        }
+        data-video-overlay-backend={videoGpuVectorActive ? "webgpu" : "konva"}
         data-video-frame-source={
           frameSource === "webcodecs"
             ? "webcodecs"
@@ -3057,7 +3084,7 @@ export const VideoKonvaStage = forwardRef<VideoStageControls, VideoKonvaStagePro
             mediaEnhance={mediaEnhanceParams}
             videoVectorInput={videoGpuVectorInput}
             videoMaskInput={videoGpuMaskInput}
-            onPresentingChange={handleVideoGpuPresentingChange}
+            onPresentingChange={setVideoPresentation}
           />
           <Stage
             ref={stageRef}

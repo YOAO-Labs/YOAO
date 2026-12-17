@@ -60,6 +60,7 @@ import {
   panelMinimumWidth,
   panelSupportsContext,
   workbenchPanelTitle,
+  WorkbenchPanelVisibleContext,
   type WorkbenchPanelSlots,
   type WorkbenchWorkspaceCommands,
   type WorkbenchWorkspaceState,
@@ -67,6 +68,7 @@ import {
 import "dockview-react/dist/styles/dockview.css";
 import styles from "./WorkbenchDockWorkspace.module.css";
 import {
+  acquireShared3dOverlayHost,
   Workbench3DLayoutContext,
   type ThreeDLayoutActions,
   type ThreeDPanelId,
@@ -166,10 +168,14 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
       data-workbench-panel={api.id}
       aria-hidden={!visible}
     >
-      {hasBeenVisible ||
-      !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(api.id)
-        ? slots[api.id as PanelId]
-        : null}
+      <WorkbenchPanelVisibleContext.Provider value={visible}>
+        {hasBeenVisible ||
+        !["history", "ai-task", "video-tracker", "video-chapters", "track-workbench"].includes(
+          api.id,
+        )
+          ? slots[api.id as PanelId]
+          : null}
+      </WorkbenchPanelVisibleContext.Provider>
     </div>
   );
 }
@@ -386,6 +392,11 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     () => createWorkspacePreset("standard", bounds(), context),
     [bounds, context],
   );
+  const isShared3D = context.endsWith(":3d");
+  useLayoutEffect(() => {
+    if (!isShared3D || typeof document === "undefined") return;
+    return acquireShared3dOverlayHost(document.documentElement);
+  }, [isShared3D]);
   const owner = useWorkbenchWorkspaceLayout(context, fallback, standard, compact);
   const [api, setApi] = useState<DockviewApi | null>(null);
   const dropOverlays = useMemo(

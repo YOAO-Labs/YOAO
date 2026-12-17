@@ -1,5 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { test, expect, type SeedAPI } from "../fixtures/seed";
+import { runVideoPlaybackBenchmark } from "../../scripts/benchmark-unified-webgpu-workbench.mjs";
 
 const API = process.env.PLAYWRIGHT_API_BASE ?? "http://127.0.0.1:8010";
 const source = (page: Page) => page.getByTestId("video-konva-source");
@@ -61,6 +62,27 @@ async function polygonDraft(page: Page) {
 
 test.describe("verified original native video", () => {
   test.setTimeout(90_000);
+
+  test("plain playback stays on the native plane across pause, resume and reload", async ({
+    page,
+    seed,
+  }) => {
+    const data = await fixture(page, seed);
+    await page.goto(`/projects/${data.project_id}/annotate?task=${data.task_id}`);
+    await ready(page);
+    const result = await runVideoPlaybackBenchmark(page, 2);
+    expect(result.measurementValid).toBe(true);
+    for (const { play, resume } of result.samples) {
+      for (const sample of [play, resume]) {
+        expect(sample.unifiedGpu).toBe(true);
+        expect(sample.backends).toEqual(["native"]);
+        expect(sample.overlays).toEqual(["konva"]);
+        expect(sample.mediaSeconds).toBeGreaterThan(0);
+      }
+      expect(resume.mediaStart).toBeGreaterThan(play.mediaStart);
+    }
+    await seek(page, 12);
+  });
 
   test("native source uses scoped cookie and current raw pixels; leaving releases it", async ({
     page,

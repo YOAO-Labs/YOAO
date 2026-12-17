@@ -24,4 +24,25 @@ export const Workbench3DLayoutContext = createContext<{
   registerActions(actions: ThreeDLayoutActions | null): void;
 } | null>(null);
 
+export const SHARED_3D_OVERLAY_ATTR = "data-workbench-shared-3d";
+
+const shared3dOverlayHostCounts = new WeakMap<HTMLElement, number>();
+
+export function acquireShared3dOverlayHost(target: HTMLElement): () => void {
+  let released = false;
+  shared3dOverlayHostCounts.set(target, (shared3dOverlayHostCounts.get(target) ?? 0) + 1);
+  target.setAttribute(SHARED_3D_OVERLAY_ATTR, "true");
+  return () => {
+    if (released) return;
+    released = true;
+    const next = Math.max(0, (shared3dOverlayHostCounts.get(target) ?? 1) - 1);
+    if (next === 0) {
+      shared3dOverlayHostCounts.delete(target);
+      target.removeAttribute(SHARED_3D_OVERLAY_ATTR);
+    } else {
+      shared3dOverlayHostCounts.set(target, next);
+    }
+  };
+}
+
 export const useWorkbench3DLayout = () => useContext(Workbench3DLayoutContext);
